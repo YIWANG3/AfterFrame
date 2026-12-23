@@ -402,7 +402,8 @@ describe("Save As", () => {
     await host.result.handleSaveAs();
     await host.result.writeSlices(host.result.buildSave(), { savePaths: ["/out/1.jpg"] });
     const recipe = {
-      source: { assetId: "raw", path: "/photos/a.cr3", rendition: "raw-hd", version: "of its file" }, provenance: { via: "editor" },
+      sources: { [SID]: { assetId: "raw", path: "/photos/a.cr3", rendition: "raw-hd", version: "of its file", pixelPath: "/renders/a.jpg" } },
+      provenance: { via: "editor" },
     };
     expect(saveDocument.mock.calls.map(([, , target]) => target.recipe)).toEqual([recipe, recipe]);
     await mount({ layers: [layer("one")] }).result.handleOverwrite();
@@ -776,7 +777,7 @@ describe("a save of an edit that is opened again", () => {
     expect([overDoc, overEnv]).toEqual([doc, env]);
     expect(env.sources[SID]).toMatchObject({ pixelPath: S, version: "as loaded" });
     expect(over).toEqual({ ...copy, savePath: photo.image_path, overwrite: { id: "1", from: { version: OF_ITS_FILE } } });
-    expect(copy).toMatchObject({ originPath: S, quality: 0.9, recipe: { source: { assetId: "s", path: S } } });
+    expect(copy).toMatchObject({ originPath: S, quality: 0.9, recipe: { sources: { [SID]: { assetId: "s", path: S } } } });
     expect(api.holdOriginal).toHaveBeenCalledWith(photo.image_path, "as opened");
     expect(host.result.hasChanges).toBe(false);
   });

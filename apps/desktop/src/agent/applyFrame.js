@@ -83,7 +83,7 @@ export async function saveFrame(payload, { picture, mine = [], profile = {}, log
       blobs,
       pictures: layerDrawer(frame.pictures),
       ...(api ? { api } : null),
-    }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(payload), format: "jpeg", quality });
+    }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(doc, payload), format: "jpeg", quality });
     // The camera a mockup settled on ("auto" became the photo's own).
     return { ...saved, template, camera: frameOf(doc)?.params.mockup?.id };
   } finally {

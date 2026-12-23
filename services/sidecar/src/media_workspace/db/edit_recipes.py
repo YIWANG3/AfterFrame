@@ -5,7 +5,11 @@ relation_type 'edit_source', from the output (parent) to its original (child).
 shared/editRecipe.mjs is the one with the rules of what is in it: it makes,
 checks and reads it. Here it is text, stored as it came; what the catalog
 needs itself is read off it (`kind`, `v`, `assets`, `file.fingerprint`,
-`file.slice`, and the original's `assetId` and `path` in the document).
+`file.slice`, and each source's `assetId` and `path` in the document).
+
+A document may have more sources than its original: pictures made of that, a
+repaint or the edit flattened, each a photo of the library too. The row is to
+the original even where the edit is on one of those. They have no rows.
 
 An original taken out of the library leaves its outputs' recipes behind, each
 as a row from the output to itself (keep_recipes_of): the photo added again is
@@ -27,7 +31,8 @@ RELATION = "edit_source"
 RECIPE_KIND = "afterframe.edit-recipe"
 RECIPE_VERSION = 1
 MAX_RECIPE_BYTES = 256 * 1024
-SOURCE_ID = "s1"  # the photo's name among a document's sources
+SOURCE_ID = "s1"  # the original's name among a document's sources
+PHOTO_ID = "photo"  # the layer it is drawn in
 
 # A picture in edit-assets that no recipe names is left this long: a save
 # copies its pictures there before its recipe is stored.
@@ -76,6 +81,24 @@ def _slice_of(recipe: dict[str, Any]) -> dict[str, int] | None:
     return {"index": index, "count": count} if _is_int(index) and _is_int(count) else None
 
 
+def _sources(recipe: dict[str, Any]) -> dict[str, Any]:
+    """What a document says of each of its sources, by their names."""
+    return _within(recipe, "doc", "sources")
+
+
+def _version_in_use(recipe: dict[str, Any]) -> Any:
+    """What a document says of the source its photo is drawn from, None where
+    that is the original."""
+    boards = _within(recipe, "doc").get("artboards")
+    for board in boards if isinstance(boards, list) else []:
+        nodes = _within(board).get("children")
+        for node in nodes if isinstance(nodes, list) else []:
+            if _within(node).get("id") == PHOTO_ID:
+                sid = _within(node, "source").get("sid")
+                return _sources(recipe).get(sid) if isinstance(sid, str) and sid != SOURCE_ID else None
+    return None
+
+
 def _is_of(recipe: dict[str, Any], file: Path) -> bool:
     """Whether the file is the one the recipe was written with, by its size
     and its date in whole ms, rounded down as the main process has it."""
@@ -104,7 +127,7 @@ def _given(recipe_file: Path) -> tuple[str, dict[str, Any], str | None]:
     sound = (
         _unread(recipe) is None
         and _is_int(fingerprint.get("size")) and _is_int(fingerprint.get("mtimeMs"))
-        and bool(_within(recipe, "doc", "sources", SOURCE_ID))
+        and bool(_within(_sources(recipe), SOURCE_ID))
     )
     return text, recipe, None if sound else "invalid"
 
@@ -122,6 +145,16 @@ def _photo_at(connection: sqlite3.Connection, path: object) -> str | None:
     return row["asset_id"] if row else None
 
 
+def _named(connection: sqlite3.Connection, source: Any, *others: str | None) -> list[str]:
+    """The photos of the library a document's source may be, the likeliest
+    first: the one of its id, `others`, the one at its path. An id is made of
+    the content too, so a photo that was written over and then removed comes
+    back with another."""
+    known = _within(source)
+    photos: tuple[Any, ...] = (known.get("assetId"), *others, _photo_at(connection, known.get("path")))
+    return [photo for photo in photos if _in_library(connection, photo)]
+
+
 def store_edit_recipe(
     connection: sqlite3.Connection,
     asset_id: str,
@@ -135,7 +168,8 @@ def store_edit_recipe(
     `file`, in place of the one it had: {"stored": true}, or {"stored": false,
     "reason": one of editRecipe.mjs's NOT_STORED}. The original is the one the
     document names, or where the library lacks it `origin_asset_id`, or the
-    photo at the path the document has.
+    photo at the path the document has. A file written over one of its sources
+    has no recipe: that picture is not there to edit it from.
 
     One that cannot be stored takes the old one away (_drop), unless
     `keep_old`. But where the file is not the recipe's any more, it was
@@ -146,26 +180,25 @@ def store_edit_recipe(
     locked, so that of two saves of one file the later has the last word. Where
     the catalog refuses (_warned), all of it stays as it was."""
     text, recipe, reason = _given(recipe_file)
-    source = None
+    originals: list[str] = []
     try:
         connection.execute("BEGIN IMMEDIATE")
         with connection:
             if reason is None and not _is_of(recipe, file):
                 reason = "file_changed"
             if reason is None:
-                named = _within(recipe, "doc", "sources", SOURCE_ID)
-                photos = (named.get("assetId"), origin_asset_id, _photo_at(connection, named.get("path")))
-                source = next((photo for photo in photos if _in_library(connection, photo)), None)
-                if source is None:
+                photos = {sid: _named(connection, source) for sid, source in _sources(recipe).items()}
+                originals = photos[SOURCE_ID] = _named(connection, _sources(recipe)[SOURCE_ID], origin_asset_id)
+                if not originals:
                     reason = "source_not_in_library"
-                elif source == asset_id:
-                    reason = "invalid"  # written over its original: there is none to edit it from
+                elif any(found[:1] == [asset_id] for found in photos.values()):
+                    reason = "invalid"
             if reason is None:
                 _delete(connection, asset_id)
                 connection.execute(
                     "INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json)"
                     " VALUES (?, ?, ?, ?, ?)",
-                    (f"link_{RELATION}_{asset_id}", asset_id, source, RELATION, text),
+                    (f"link_{RELATION}_{asset_id}", asset_id, originals[0], RELATION, text),
                 )
             elif not keep_old and reason != "file_changed":
                 _drop(connection, asset_id, file)
@@ -222,14 +255,16 @@ def keep_recipes_of(connection: sqlite3.Connection, original_id: str) -> None:
 def original_of(connection: sqlite3.Connection, asset_id: str, child_id: str, text: str) -> str | None:
     """The original of the output `asset_id`, whose row has `child_id` and
     `text`: the child or, for a row to itself, the photo its document names
-    where the library has that again. By its path where the id is gone: an id
-    is made of the content too, so a photo that was written over before it was
-    removed comes back with another."""
+    where the library has that again."""
     if child_id != asset_id:
         return child_id
-    named = _within(_parsed(text), "doc", "sources", SOURCE_ID)
-    photos = (named.get("assetId"), _photo_at(connection, named.get("path")))
-    return next((photo for photo in photos if photo != asset_id and _in_library(connection, photo)), None)
+    return _photo_of(connection, asset_id, _sources(_parsed(text)).get(SOURCE_ID))
+
+
+def _photo_of(connection: sqlite3.Connection, asset_id: str, source: Any) -> str | None:
+    """The photo of the library that `source` of the output `asset_id` is:
+    never the output itself, which may have been put where that was."""
+    return next((photo for photo in _named(connection, source) if photo != asset_id), None)
 
 
 def known_originals(connection: sqlite3.Connection) -> dict[str, str | None]:
@@ -245,8 +280,9 @@ def known_originals(connection: sqlite3.Connection) -> dict[str, str | None]:
 
 
 def get_edit_recipe(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
-    """An output's recipe, as it was stored, and its original as the library
-    has it now, both null where there is none. None: no such photo."""
+    """An output's recipe, as it was stored, its original as the library has it
+    now, both null where there is none, and each of its sources likewise, by
+    their names in the document. None: no such photo."""
     row = connection.execute(
         """
         SELECT a.canonical_path, al.child_asset_id, al.recipe_json
@@ -259,15 +295,25 @@ def get_edit_recipe(connection: sqlite3.Connection, asset_id: str) -> dict[str, 
         return None
     text = row["recipe_json"]
     original = None if text is None else original_of(connection, asset_id, row["child_asset_id"], text)
-    source = connection.execute(
-        "SELECT asset_id, asset_type, canonical_path AS path FROM assets WHERE asset_id = ?", (original,)
-    ).fetchone()
+    source = _record(connection, original)
+    made = {
+        sid: _record(connection, _photo_of(connection, asset_id, named))
+        for sid, named in _sources(_parsed(text or "")).items() if sid != SOURCE_ID
+    }
     return {
         "asset_id": asset_id,
         "path": row["canonical_path"],
         "recipe_text": text,
-        "source": dict(source) if source else None,
+        "source": source,
+        "sources": {} if text is None else {SOURCE_ID: source, **made},
     }
+
+
+def _record(connection: sqlite3.Connection, asset_id: str | None) -> dict[str, Any] | None:
+    row = connection.execute(
+        "SELECT asset_id, asset_type, canonical_path AS path FROM assets WHERE asset_id = ?", (asset_id,)
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def edit_source_summary(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
@@ -281,34 +327,44 @@ def edit_source_summary(connection: sqlite3.Connection, asset_id: str) -> dict[s
     if source:
         source_id, name = source["asset_id"], os.path.basename(source["path"])
     else:
-        path = _within(recipe, "doc", "sources", SOURCE_ID).get("path")
+        path = _within(_sources(recipe), SOURCE_ID).get("path")
         # It may have been saved on another system.
         source_id, name = None, re.split(r"[\\/]", path)[-1] if isinstance(path, str) else None
     return {"asset_id": source_id, "name": name, "slice": _slice_of(recipe)}
 
 
 def list_edit_outputs(connection: sqlite3.Connection, asset_ids: Collection[str]) -> list[dict[str, Any]]:
-    """The files made from these originals, in the order they were saved."""
+    """The files that can be edited again only while these photos are there, in
+    the order they were saved: `made_from` says whether one is the file's
+    "original", or the "version" of it the edit is on."""
     rows = connection.execute(
         """
         SELECT a.asset_id, a.canonical_path, al.child_asset_id, al.recipe_json
         FROM asset_links al JOIN assets a ON a.asset_id = al.parent_asset_id
         WHERE al.relation_type = ?
-          AND (al.child_asset_id = al.parent_asset_id OR al.child_asset_id IN (SELECT value FROM json_each(?)))
+          AND (al.child_asset_id = al.parent_asset_id OR al.child_asset_id IN (SELECT value FROM json_each(?))
+               OR CASE WHEN json_valid(al.recipe_json) THEN (SELECT COUNT(*) FROM json_each(al.recipe_json, '$.doc.sources')) END > 1)
         ORDER BY al.created_at, a.canonical_path
         """,
         (RELATION, json.dumps(list(asset_ids))),
     ).fetchall()
-    return [
-        {
+    outputs = []
+    for row in rows:
+        recipe = _parsed(row["recipe_json"])
+        if original_of(connection, row["asset_id"], row["child_asset_id"], row["recipe_json"]) in asset_ids:
+            made_from = "original"
+        elif _photo_of(connection, row["asset_id"], _version_in_use(recipe)) in asset_ids:
+            made_from = "version"
+        else:
+            continue
+        outputs.append({
             "asset_id": row["asset_id"],
             "path": row["canonical_path"],
             "name": os.path.basename(row["canonical_path"]),
-            "slice": _slice_of(_parsed(row["recipe_json"])),
-        }
-        for row in rows
-        if original_of(connection, row["asset_id"], row["child_asset_id"], row["recipe_json"]) in asset_ids
-    ]
+            "slice": _slice_of(recipe),
+            "made_from": made_from,
+        })
+    return outputs
 
 
 # ── Cleaning up ──

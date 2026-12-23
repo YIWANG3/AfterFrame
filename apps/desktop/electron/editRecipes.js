@@ -133,8 +133,7 @@ const SOURCE_LIMIT_MS = 2000; // as long as the sidecar asks a drive (source_pre
  *   personalLogos() → the user's logos ([{ id }]); sourceLimitMs: for the tests
  */
 function createRecipeReader({ commands, catalogPath, versionOf, luts = () => null, personalLogos = () => [], sourceLimitMs = SOURCE_LIMIT_MS }) {
-  async function stateOf({ asset_id: assetId, path: file }) {
-    const states = await commands.checkSources({ assetIds: [assetId] }).catch(() => ({}));
+  async function stateOf({ asset_id: assetId, path: file }, states) {
     if (states[assetId]) return states[assetId].state;
     // It answers for the photos of the grid: a RAW that is only another photo's source is none.
     const isThere = await within(sourceLimitMs, originals.exists(file));
@@ -150,12 +149,22 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
     return { version, changed: !(await isUnchanged(was, file)) };
   }
 
-  async function sourceNow(source, was) {
-    if (!source) return null;
-    const { asset_id: assetId, asset_type: assetType, path: file } = source;
-    const state = await stateOf(source);
-    const now = state === "present" ? await within(sourceLimitMs, compared(file, was)) : null;
-    return { assetId, assetType, path: file, state: state === "present" && !now ? "unknown" : state, ...(now ?? { version: null, changed: null }) };
+  const UNREAD = { version: null, changed: null };
+  async function sourceNow(record, named, states) {
+    if (!record) return { assetId: null, assetType: null, path: named?.path ?? null, state: "notInLibrary", ...UNREAD };
+    const { asset_id: assetId, asset_type: assetType, path: file } = record;
+    const state = await stateOf(record, states);
+    const now = state === "present" ? await within(sourceLimitMs, compared(file, named?.fingerprint)) : null;
+    return { assetId, assetType, path: file, state: state === "present" && !now ? "unknown" : state, ...(now ?? UNREAD) };
+  }
+
+  // What became of each source, by its name: `records` are the library's of them, `named` what
+  // the document says of them. The sidecar is asked once for all.
+  async function sourcesNow(records, named) {
+    const assetIds = Object.values(records).flatMap((record) => record?.asset_id ?? []);
+    const states = assetIds.length ? await commands.checkSources({ assetIds }).catch(() => ({})) : {};
+    const now = await Promise.all(Object.entries(records).map(async ([sid, record]) => [sid, await sourceNow(record, named?.[sid], states)]));
+    return Object.fromEntries(now);
   }
 
   async function lutNow(doc) {
@@ -188,9 +197,12 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
    *   output: { path, version, changed }: the saved file; version is of it before it was
    *     compared, null where it is not there, and what an overwrite of it is held to
    *     (hold-original)
-   *   source: { assetId, assetType, path, state, version, changed }: the photo, null where it
-   *     is not in the library; state "present", "missing", "offline" or "unknown", version
-   *     and changed null in all but the first; version as the output's (overwrite's `from`)
+   *   sources: { [sid]: { assetId, assetType, path, state, version, changed } }, each of the
+   *     document's: the original first, always, then the pictures made of it. state "present",
+   *     "missing", "offline", "unknown" or "notInLibrary", version and changed null in all but
+   *     the first; version as the output's (overwrite's `from`). Of one the library has not,
+   *     assetId is null and path what the document says
+   *   source: the original among them, null where it is not in the library
    *   missing: [{ ref, at }], the pictures that are not there whole; lut: null or { id, name, state },
    *     "same", "changed" (the id's file is another by now, and is what is used) or "missing"
    */
@@ -200,13 +212,14 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
     if (!stored?.recipe_text) return null;
     const { recipe, doc: read, readOnly } = readRecipe(stored.recipe_text);
     const placed = read && placedIn(root, read);
-    const [output, source, missing, { doc, lut }] = await Promise.all([
+    const [output, sources, missing, { doc, lut }] = await Promise.all([
       compared(stored.path, recipe?.file?.fingerprint),
-      sourceNow(stored.source, recipe?.doc?.sources?.[SOURCE_ID]?.fingerprint),
+      sourcesNow(stored.sources, recipe?.doc?.sources),
       placed ? missingFrom(placed) : [],
       placed ? lutNow(placed) : { doc: null, lut: null },
     ]);
-    return { assetId, recipe, doc, readOnly, output: { path: stored.path, ...output }, source, missing, lut };
+    const source = sources[SOURCE_ID].state === "notInLibrary" ? null : sources[SOURCE_ID];
+    return { assetId, recipe, doc, readOnly, output: { path: stored.path, ...output }, source, sources, missing, lut };
   };
 }
 

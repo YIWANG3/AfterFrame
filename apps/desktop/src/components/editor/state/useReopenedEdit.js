@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadSystemFontFamilies } from "../fontFamilies";
-import { OPENING_TOASTS, isLacking } from "../openRecipe";
+import { OPENING_TOASTS, overwriteReasonOf } from "../openRecipe";
 import { missingFonts } from "../render/drawLayers";
 import { needsResources } from "../doc/layout";
 import { isBehindSubject } from "../doc/legacyLayers";
@@ -28,7 +28,7 @@ const hasBehind = ({ layers, offBoard }) => layers.some((layer) => isBehindSubje
  * @param {object} options
  *   recipe: api.getEditRecipe's answer, with the frame's camera among what is missing
  *     (withCameraMissing); null for a photo that is opened as it is
- *   opened: openRecipe's of it; original: useHeldOriginal's
+ *   original: useHeldOriginal's
  *   doc: the document there is; partsNow: useEditDocument's
  *   depth: useSceneDepth's; rendition: which picture it is of, null until that is known
  *   luts: { library, refresh } of useLutTool; envRef: { current }, what the artboard is laid
@@ -36,7 +36,7 @@ const hasBehind = ({ layers, offBoard }) => layers.some((layer) => isBehindSubje
  *   savedOf(parts): what of an edit goes into the file (saveArgs.savedEdit's), of partsNow's
  */
 export function useReopenedEdit({
-  recipe, opened, original, doc, partsNow, depth, rendition, luts, envRef, settle, savedOf, pushToast, t,
+  recipe, original, doc, partsNow, depth, rendition, luts, envRef, settle, savedOf, pushToast, t,
 }) {
   const { stay } = original;
   // Of this opening: { stay, isAsSaved, wantsDepth }, null until its document is there.
@@ -119,7 +119,7 @@ export function useReopenedEdit({
       return depthFailed && hasBehind(partsNow()) ? t("overlay.reedit.depth") : null;
     },
     /** Why the file can't be written over, or null. */
-    overwriteReason: opened.overwriteReason === "missing" && !isLacking(doc, recipe.missing) ? null : opened.overwriteReason,
+    overwriteReason: recipe && overwriteReasonOf(recipe, doc),
     /** useLayoutEnv's settle, and until it is known what the file holds. */
     async settle({ limit, isWanted }) {
       const until = performance.now() + limit;

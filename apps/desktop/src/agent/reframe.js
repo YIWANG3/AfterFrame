@@ -1,6 +1,6 @@
-// apply_frame on a file that was saved with its edit: another frame on its original, with the
-// edit's own layers, in place of the one it has. A frame put on the file itself would go
-// around the old one.
+// apply_frame on a file that was saved with its edit: another frame on its original, or on the
+// picture made of that the edit is on, with the edit's own layers, in place of the one it has.
+// A frame put on the file itself would go around the old one.
 
 import { openRecipe } from "../components/editor/openRecipe";
 import { boardOf, setNodeFields } from "../components/editor/doc/commands";
@@ -20,16 +20,17 @@ function hasOwnMargins(doc) {
 /**
  * Why a file's frame is not replaced, or null where it can be.
  * @param {object} answer  electron/editRecipes.js getEditRecipe's, of the file
- * @returns {string|null}  one of openRecipe's reasons, "pictures" or "lut" (what the file was
- *   drawn with is not here, or is another one), or "ownMargins". electron/mcp/editAgain.js
- *   (WHY) has the sentence of each
+ * @returns {null | { reason, via }}  reason: one of openRecipe's, "pictures" or "lut" (what the
+ *   file was drawn with is not here, or is another one), or "ownMargins"; via: openRecipe's, of
+ *   which picture that is so. electron/mcp/editAgain.js (whyOf) has the sentence of each
  */
 export function reframeRefusal(answer, { capabilities = null } = {}) {
-  const { opens, reason } = openRecipe(answer, { capabilities });
-  if (opens !== "original") return reason;
-  if (answer.missing.length) return "pictures";
-  if (answer.lut && answer.lut.state !== "same") return "lut";
-  return hasOwnMargins(answer.doc) ? "ownMargins" : null;
+  const { opens, reason, via } = openRecipe(answer, { capabilities });
+  if (opens !== "original") return { reason, via };
+  const word = answer.missing.length ? "pictures"
+    : answer.lut && answer.lut.state !== "same" ? "lut"
+      : hasOwnMargins(answer.doc) ? "ownMargins" : null;
+  return word && { reason: word, via: null };
 }
 
 /**

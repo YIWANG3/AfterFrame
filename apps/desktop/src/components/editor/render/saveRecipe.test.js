@@ -32,7 +32,9 @@ const [behind] = layerGroups().depth();
 
 const ORIGIN = "/photos/photo.jpg";
 const AS = { savePath: "/out/photo_edited.jpg", originPath: ORIGIN };
-const RECIPE = { source: { assetId: "a", path: ORIGIN, rendition: "original", version: "as loaded" }, provenance: { via: "editor" } };
+const RECIPE = {
+  sources: { s1: { assetId: "a", path: ORIGIN, rendition: "original", version: "as loaded", pixelPath: ORIGIN } }, provenance: { via: "editor" },
+};
 const printOf = (file) => ({ size: file.length, mtimeMs: 1, quick: "0".repeat(40) });
 const sha1 = (data) => [...data].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(40, "0");
 
@@ -46,9 +48,9 @@ beforeEach(() => {
     has: vi.fn(() => true),
     fileVersion: vi.fn(async () => "as loaded"),
     // The main process's (electron/ipc/editAssets.js), its files left out.
-    prepareEditRecipe: vi.fn(async ({ doc, blobs, source: { version, pixelPath, ...source } }) => {
+    prepareEditRecipe: vi.fn(async ({ doc, blobs, sources: { s1: { version, pixelPath, ...source } } }) => {
       const stored = storedDoc(doc, {
-        source: { ...source, fingerprint: printOf(version) },
+        sources: { s1: { ...source, fingerprint: printOf(version) } },
         keep: (ref) => (ref.kind === "blob" ? { kind: "asset", sha1: sha1(blobs[ref.sha1]), ext: "png" } : undefined),
       });
       const problem = checkStoredDoc(stored);
@@ -109,8 +111,7 @@ describe("a new file's recipe", () => {
     expect(recipe.render).toEqual({ route: "sharp", app: APP_VERSION, maskKeys: null });
     expect(recipe.provenance).toEqual({ via: "editor", batchId: null, derivedFrom: null, at: expect.any(String) });
     expect(recipe.doc.sources.s1).toMatchObject({ assetId: "a", path: ORIGIN, rendition: "original", fingerprint: printOf("as loaded") });
-    // What the main process is told of the photo: what was read, besides what is known of it.
-    expect(bridge.prepareEditRecipe.mock.calls[0][0].source).toEqual({ ...RECIPE.source, pixelPath: ORIGIN });
+    expect(bridge.prepareEditRecipe.mock.calls[0][0].sources).toEqual(RECIPE.sources);
   });
 
   it("is prepared with the hash of the LUT it is graded by, where the grade knows it", async () => {

@@ -96,13 +96,14 @@ async function setup(t, { change = () => {}, recipe: patch = {}, deps = {}, ...a
   change(doc);
   const file = { format: "jpeg", quality: 95, width: 60, height: 40, fingerprint: await fingerprintOf(output) };
   const recipe = { ...createRecipe({ doc, file }), ...patch };
+  const records = { s1: "source" in answers ? answers.source : { asset_id: "a1", asset_type: "image", path: photo }, ...answers.made };
   const asked = [];
   const read = createRecipeReader({
     commands: {
       getEditRecipe: async (assetId) => {
         asked.push(["getEditRecipe", assetId]);
         return "stored" in answers ? answers.stored
-          : { asset_id: assetId, path: output, recipe_text: JSON.stringify(recipe), source: "source" in answers ? answers.source : { asset_id: "a1", asset_type: "image", path: photo } };
+          : { asset_id: assetId, path: output, recipe_text: JSON.stringify(recipe), source: records.s1, sources: records };
       },
       checkSources: async ({ assetIds }) => {
         asked.push(["checkSources", ...assetIds]);
@@ -121,10 +122,11 @@ test("a recipe comes with the paths of its pictures, its photo and what the file
   const { root, photo, output, recipe, asked, read } = await setup(t);
   assert.equal(checkRecipe(recipe), null);
   const answer = await read();
+  const source = { assetId: "a1", assetType: "image", path: photo, state: "present", version: await fileIdentity(photo), changed: false };
   assert.deepEqual({ ...answer, recipe: null, doc: null }, {
     assetId: "out1", recipe: null, doc: null, readOnly: null,
     output: { path: output, version: await fileIdentity(output), changed: false },
-    source: { assetId: "a1", assetType: "image", path: photo, state: "present", version: await fileIdentity(photo), changed: false },
+    source, sources: { s1: source },
     missing: [], lut: { id: LUT.id, name: LUT.name, state: "same" },
   });
   // What is stored has no path of this computer; the document that is opened has them.
@@ -173,7 +175,7 @@ test("a recipe that is not to be opened says why, and what it is of", async (t) 
   assert.deepEqual([answer.recipe.v, answer.recipe.layers], [recipe.v, recipe.layers]);
   assert.deepEqual([answer.output.path, answer.output.changed, answer.source.state], [output, false, "present"]);
 
-  const unreadable = await setup(t, { stored: { asset_id: "out1", path: output, recipe_text: "{", source: null } });
+  const unreadable = await setup(t, { stored: { asset_id: "out1", path: output, recipe_text: "{", source: null, sources: { s1: null } } });
   const none = await unreadable.read();
   assert.deepEqual([none.recipe, none.doc, none.readOnly.reason, none.source, none.output.changed], [null, null, "unreadable", null, true]);
 });
@@ -183,7 +185,37 @@ test("a photo that is not there is not read, and is not said to have changed", a
     const { photo, read } = await setup(t, { states: { a1: { state } } });
     assert.deepEqual((await read()).source, { assetId: "a1", assetType: "image", path: photo, state, version: null, changed: null });
   }
-  assert.equal((await (await setup(t, { source: null })).read()).source, null);
+  const { photo, read } = await setup(t, { source: null });
+  const { source, sources } = await read();
+  assert.equal(source, null);
+  assert.deepEqual(sources, { s1: { assetId: null, assetType: null, path: photo, state: "notInLibrary", version: null, changed: null } });
+});
+
+test("each picture that was made of the photo is looked up as the photo is, in one question", async (t) => {
+  const [repaint, flat, gone] = ["repaint.png", "flat.png", "gone.png"].map((name) => path.join(folder(t), name));
+  fs.writeFileSync(repaint, "a repaint");
+  fs.writeFileSync(flat, "the edit, flattened");
+  const prints = { s2: await fingerprintOf(repaint), s3: await fingerprintOf(flat), s4: null, s5: null };
+  const at = { s2: repaint, s3: flat, s4: gone, s5: "/photos/removed.png" };
+  const { asked, read, recipe } = await setup(t, {
+    change(doc) {
+      const versions = Object.keys(prints).map((sid) => ({ source: { kind: "source", sid }, via: "repaint" }));
+      for (const [sid, fingerprint] of Object.entries(prints)) doc.sources[sid] = { ...doc.sources.s1, assetId: sid, path: at[sid], fingerprint };
+      Object.assign(findNode(doc, "photo").node, { source: versions[0].source, sourceVersions: versions });
+    },
+    made: { ...Object.fromEntries(["s2", "s3", "s4"].map((sid) => [sid, { asset_id: sid, asset_type: "image", path: at[sid] }])), s5: null },
+    states: { a1: { state: "present" }, s2: { state: "present" }, s3: { state: "present" } },
+  });
+  assert.equal(checkRecipe(recipe), null);
+  fs.writeFileSync(flat, "another program's");
+  const { source, sources } = await read();
+  assert.equal(source, sources.s1);
+  const one = (sid, state, version, changed) => ({ assetId: state === "notInLibrary" ? null : sid, assetType: state === "notInLibrary" ? null : "image", path: at[sid], state, version, changed });
+  assert.deepEqual({ ...sources, s1: null }, {
+    s1: null, s2: one("s2", "present", await fileIdentity(repaint), false), s3: one("s3", "present", await fileIdentity(flat), true),
+    s4: one("s4", "missing", null, null), s5: one("s5", "notInLibrary", null, null),
+  });
+  assert.deepEqual(asked, [["getEditRecipe", "out1"], ["checkSources", "a1", "s2", "s3", "s4"]]);
 });
 
 // The sidecar answers for the photos of the grid. A RAW that belongs to another photo is none.

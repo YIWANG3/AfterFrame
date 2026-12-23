@@ -15,22 +15,30 @@ import { madeInCatalog } from "../utils/madeInCatalog";
 // of them to show, and few enough processes for a long list.
 const THUMBNAIL_PASS = 100;
 
-// The versions that are left behind without the original they can be edited from, once these
-// photos are gone. The question doesn't wait for a busy library: it says nothing of them then.
+// The versions that are left behind without what they can be edited from, once these photos are
+// gone: how many without their original, and how many without the picture made of it, a repaint
+// say, that their edit is on. The question doesn't wait for a busy library: it says nothing of
+// them then.
 const COUNT_LIMIT_MS = 500;
 async function versionsLeftBehind(ids) {
-  if (!api.has("listEditOutputs")) return 0;
+  if (!api.has("listEditOutputs")) return {};
   const late = new Promise((resolve) => { setTimeout(resolve, COUNT_LIMIT_MS, []); });
   const outputs = await Promise.race([api.listEditOutputs(ids), late]).catch(() => []);
   const going = new Set(ids);
-  return outputs.filter((output) => !going.has(output.asset_id)).length;
+  const left = outputs.filter((output) => !going.has(output.asset_id));
+  const onVersion = left.filter((output) => output.made_from === "version").length;
+  return { edited: left.length - onVersion, onVersion };
 }
 
 export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
   const { t } = useTranslation("app");
   const withVersions = async (detail, ids) => {
-    const count = await versionsLeftBehind(ids);
-    return count ? `${detail} ${t("deleteDetailEdited", { count })}` : detail;
+    const { edited, onVersion } = await versionsLeftBehind(ids);
+    return [
+      detail,
+      edited && t("deleteDetailEdited", { count: edited }),
+      onVersion && t("deleteDetailOnVersion", { count: onVersion }),
+    ].filter(Boolean).join(" ");
   };
   const pathsOf = (ids) => [...new Set((ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean))];
 

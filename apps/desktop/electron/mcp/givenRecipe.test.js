@@ -112,6 +112,27 @@ test("whatever the agent calls the photo, its source and its frame, they are s1,
   assert.ok(!JSON.stringify(now).includes("p-1"));
 });
 
+test("the pictures made of the photo keep their names, and of each only its shape is taken as given", async (t) => {
+  const { read } = computer(t);
+  const doc = example();
+  const [board] = doc.artboards;
+  const photo = photoIn(doc);
+  Object.assign(photo, { id: "p-1", source: { kind: "source", sid: "s3" } });
+  photo.sourceVersions = [["s2", "flatten"], ["s3", "repaint"]].map(([sid, via]) => ({ source: { kind: "source", sid }, via, at: "2026-12-23T08:00:00Z", job: null }));
+  Object.assign(board, { driver: "p-1", size: { ...board.size, target: "p-1" } });
+  board.children.find(({ type }) => type === "instance").slots.photo = "p-1";
+  Object.assign(doc.sources, { s2: { ...doc.sources.s1, assetId: 7, path: "/etc/passwd", s1Aspect: 0.8 }, s3: { ...doc.sources.s1, assetId: null } });
+  const { doc: now, photoId, made } = await read(doc);
+  assert.deepEqual([photoId, made], ["a1", { s2: "7", s3: null }]);
+  const unknown = { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1 };
+  assert.deepEqual(now.sources, { s1: { ...unknown, s1Aspect: 0.6667 }, s2: { ...unknown, s1Aspect: 0.8 }, s3: { ...unknown, s1Aspect: 0.6667 } });
+  assert.deepEqual([photoIn(now).id, photoIn(now).source, photoIn(now).sourceVersions], ["photo", photo.source, photo.sourceVersions]);
+  assert.deepEqual((await read(example())).made, {});
+  // The photo itself is s1 where there are others, and is there.
+  const renamed = JSON.parse(JSON.stringify(doc).replaceAll('"s1"', '"mine"'));
+  assert.match(await why(read(renamed)), /^recipe\.sources: it is of one photo: its source s1, .*\(sources\)$/);
+});
+
 test("what a node leaves out is filled in", async (t) => {
   const { read } = computer(t);
   const doc = example();

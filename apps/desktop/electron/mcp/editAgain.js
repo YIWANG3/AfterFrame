@@ -6,6 +6,7 @@
 // rule (src/components/editor/openRecipe.js, src/agent/reframe.js), in a word each.
 
 const { DEFAULT_QUALITY, qualityOf } = require("../../shared/saveQuality.mjs");
+const { SOURCE_ID, sourceIdOf, versionsOf, viaOf } = require("../../shared/editRecipe.mjs");
 const { EXPORT_FORMATS } = require("../../shared/formats.mjs");
 const { fingerprintOf, isUnchanged, lutOf } = require("../editRecipes");
 
@@ -24,11 +25,21 @@ const WHY = {
   ownMargins: "its margins, or what is placed beside the photo, are not a template's, and are kept",
   framedOriginal: "the photo it was made from has a frame of its own",
 };
-const whyOf = (word) => WHY[word] ?? word;
+// Where the edit is on a picture made of its original, what is said there of the original is
+// said of that one, by how it was made (editRecipe.mjs viaOf).
+const MADE = { repaint: "the AI repaint its edit is on", flatten: "the new version its edit is on" };
+const whyOf = (word, via = null) => (MADE[via] ? WHY[word]?.replace("its original", MADE[via]) : WHY[word]) ?? word;
 
 const idOf = (value) => (value === null || value === undefined ? null : String(value));
 
-const CHANGED = "The original has changed since the recipe was stored: it is drawn on it as it is now.";
+const capital = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
+const changedNote = (via = null) => `${capital(MADE[via] ?? "the original")} has changed since the recipe was stored: it is drawn on it as it is now.`;
+
+// Neither file that has it is there: not the photo's, not the one that was saved.
+const NO_METADATA = "The photo's own file can't be read now, nor can the saved one: nothing of the camera, date or place is in the new file.";
+
+// Why a picture is not drawn on, by what became of it (editRecipes.js).
+const goneWord = ({ state }) => (["notInLibrary", "missing"].includes(state) ? state : "offline");
 
 // Whether a photo's file is another by now than the recipe's fingerprint is of. One that can't
 // be read, or that the recipe says nothing of, is not said to be.
@@ -38,15 +49,17 @@ async function hasChanged(fingerprint, file) {
 
 /**
  * Whether a RAW is to be the neutral render: the one the edit was made on, or what a LUT is
- * for that is new to the edit. One that was saved on the camera's own picture with its LUT (the
+ * for that is new to the photo. One that was saved on the camera's own picture with its LUT (the
  * render had failed, or not come yet) is drawn on that again, as the editor and apply_frame do.
  * @param {object} given  readGivenRecipe's
  * @param {boolean} isOwn  whether it goes on the photo it says it is of
- * @param {object|null} stored  the document its file was saved with, where that was read
+ * @param {object|null} stored  the document its file was saved with, where that was read. A LUT
+ *   on a picture made of the photo was never on the photo itself
  */
 function needsNeutral({ photo, lut }, isOwn, stored = null) {
   if (photo.rendition === "raw-neutral") return true;
-  return !!lut && !(isOwn && (stored ? !!lutOf(stored) : lut.isStored));
+  const wasGraded = stored ? sourceIdOf(stored) === SOURCE_ID && !!lutOf(stored) : lut?.isStored;
+  return !!lut && !(isOwn && wasGraded);
 }
 
 // Whether a stored recipe has a frame template on, by its text: one this version can't read
@@ -67,6 +80,24 @@ function encodeOf(args, { format, quality } = {}) {
   return { format: known(args.format) ?? known(format) ?? "jpeg", quality: qualityOf(args.quality ?? kept) };
 }
 
+// A document's sources where the library has each now.
+const placedNow = (sources, now) => Object.fromEntries(Object.entries(sources).map(([sid, source]) => (
+  [sid, { ...source, assetId: idOf(now[sid].assetId) ?? source.assetId, path: now[sid].path }]
+)));
+
+// A given document with its sources as its file was saved with them. Which of them it still has,
+// and which it uses, is all an agent may change there: each is one of its file's.
+function withStoredSources(doc, stored, now) {
+  const [board] = doc.artboards;
+  const [photo, ...rest] = board.children;
+  const has = (sid) => Object.hasOwn(doc.sources, sid);
+  return {
+    ...doc,
+    sources: placedNow(Object.fromEntries(Object.entries(stored.sources).filter(([sid]) => has(sid))), now),
+    artboards: [{ ...board, children: [{ ...photo, sourceVersions: versionsOf(stored).filter(({ source }) => has(source.sid)) }, ...rest] }],
+  };
+}
+
 module.exports = { WHY, whyOf, encodeOf, createEditAgain };
 
 /**
@@ -81,44 +112,76 @@ function createEditAgain({ commands, deps }) {
     return detail;
   }
 
+  // What an edit of `saved` (its details) is drawn on, by getEditRecipe's answer: { original,
+  // picture, metadataPath }. original: whose version the new file is, and whose EXIF it has;
+  // picture: the one made of the original that is drawn, null for the original itself;
+  // metadataPath: the saved file, which has the same EXIF, where the original's can't be read:
+  // for an edit on another picture it is enough that the original is in the library.
+  async function photosOf({ source, sources }, sid, saved) {
+    const [original, picture] = await Promise.all([detailOf(source), sid === SOURCE_ID ? null : detailOf(sources[sid])]);
+    return { original, picture, metadataPath: source.state === "present" ? null : saved.image_path };
+  }
+
   /**
    * The photo a recipe is drawn on where an agent names `assetId` with it: that asset; or its
    * original, where the asset is a file saved with its edit and the recipe is of the original.
-   * On the file itself the edit would be there twice.
+   * On the file itself the edit would be there twice. One that has pictures made of its photo
+   * is only drawn with those its file was saved with, whichever of them it uses.
    * @param {object} given  readGivenRecipe's (givenRecipe.js)
-   * @returns {Promise<{ detail, isRebased, isNeutral, note, madeOn }>} isNeutral: needsNeutral's;
-   *   madeOn: the details of the photo the recipe is of, where it is drawn on another: {} where
-   *   there is no telling which it is of, or that is not in the library any more
+   * @returns {Promise<{ document, detail, picture, metadataPath, isRebased, isNeutral, note, madeOn }>}
+   *   document: the recipe's, on that photo; detail: the photo's; picture, metadataPath:
+   *   photosOf's; isNeutral: needsNeutral's; madeOn: the details of the photo the recipe is of,
+   *   where it is drawn on another: {} where there is no telling which it is of, or that is not
+   *   in the library any more
    */
   async function photoOfRecipe(assetId, given) {
-    const { photoId } = given;
+    const { doc, photoId, made } = given;
     const detail = await detailOf({ assetId });
-    if (photoId === assetId) {
-      return { detail, isRebased: false, isNeutral: needsNeutral(given, true), note: await hasChanged(given.photo.fingerprint, detail.image_path) ? CHANGED : null };
+    const hasMade = Object.keys(made).length > 0;
+    const on = ({ asset_id: id, image_path: file }) => ({ ...doc, sources: placedNow(doc.sources, { [SOURCE_ID]: { assetId: id ?? assetId, path: file } }) });
+    if (!hasMade && photoId === assetId) {
+      return {
+        document: on(detail), detail, isRebased: false, isNeutral: needsNeutral(given, true),
+        note: await hasChanged(given.photo.fingerprint, detail.image_path) ? changedNote() : null,
+      };
     }
-    const itself = async () => ({
-      detail, isRebased: false, isNeutral: needsNeutral(given, false), note: null,
-      madeOn: photoId ? await commands.assetDetail({ assetId: photoId }).catch(() => ({})) : {},
-    });
-    if (!photoId || !detail.edit_source) return itself();
-    const answer = await deps.getEditRecipe(assetId);
-    const source = answer?.source;
-    // Its original may have another id by now than when it was saved.
-    const was = answer?.recipe?.doc?.sources?.s1?.assetId;
-    if (![idOf(source?.assetId), idOf(was)].includes(photoId)) return itself();
-    if (source?.state !== "present") {
-      const word = !source ? "notInLibrary" : source.state === "missing" ? "missing" : "offline";
-      throw new Error(`The recipe is of the original of asset ${assetId}, and can't be drawn: ${whyOf(word)}. On the file itself the edit would be there twice.`);
+    const answer = detail.edit_source && (photoId || hasMade) ? await deps.getEditRecipe(assetId) : null;
+    const written = answer?.recipe?.doc;
+    // Each may have another id by now than when the file was saved.
+    const isItsOwn = (sid, id) => id !== null && [idOf(answer?.sources[sid]?.assetId), idOf(written?.sources?.[sid]?.assetId)].includes(id);
+    if (hasMade) {
+      const other = Object.entries({ [SOURCE_ID]: photoId, ...made }).find(([sid, id]) => !answer?.doc || !isItsOwn(sid, id));
+      if (other) {
+        throw new Error(`Source ${other[0]} of the recipe is none that asset ${assetId} was saved with. A recipe with pictures made of its photo (an AI repaint, a new version) is handed back with the asset_id of the file it was read of, and with no other sources than it has there. To draw it on a photo itself, take the others out: only s1 in sources, s1 as the photo's source, and none in its sourceVersions.`);
+      }
+    } else if (!isItsOwn(SOURCE_ID, photoId)) {
+      if (Object.keys(answer?.sources ?? {}).some((sid) => isItsOwn(sid, photoId))) {
+        throw new Error(`The recipe has a picture made of the photo of asset ${assetId} as its only source. Leave s1, the photo itself, in sources beside it, and it among the photo's sourceVersions, as you read them.`);
+      }
+      return {
+        document: on(detail), detail, isRebased: false, isNeutral: needsNeutral(given, false), note: null,
+        madeOn: photoId ? await commands.assetDetail({ assetId: photoId }).catch(() => ({})) : {},
+      };
     }
+    const { source, sources } = answer;
+    const own = hasMade ? withStoredSources(doc, answer.doc, sources) : doc;
+    const inUse = sourceIdOf(own);
+    const via = viaOf(own, inUse);
+    const drawn = source ? sources[inUse] : sources[SOURCE_ID];
+    if (drawn.state !== "present") {
+      throw new Error(`The recipe is of the original of asset ${assetId}, and can't be drawn: ${whyOf(goneWord(drawn), source && via)}. On the file itself the edit would be there twice.`);
+    }
+    const { original, picture, metadataPath } = await photosOf(answer, inUse, detail);
     return {
-      detail: await detailOf(source),
+      document: hasMade ? own : on(original),
+      detail: original, picture, metadataPath,
       isRebased: true,
-      isNeutral: needsNeutral(given, true, answer.recipe.doc),
-      note: source.changed ? CHANGED : null,
+      isNeutral: !picture && needsNeutral(given, true, answer.doc),
+      note: [drawn.changed && changedNote(via), metadataPath && !answer.output.version && NO_METADATA].filter(Boolean).join(" ") || null,
     };
   }
 
-  // Whether the photo, or one it was itself made from, has a frame in its pixels: another one
+  // Whether a photo, or one it was itself made from, has a frame in its pixels: another one
   // would go around that.
   async function isFramedUnder(assetId) {
     const seen = new Set();
@@ -135,9 +198,10 @@ function createEditAgain({ commands, deps }) {
    * How another frame goes on an asset: null for a photo, as ever; for a file saved with its
    * edit, in place of the frame that has, on its original; or why it can't, and the file is
    * framed as it is. Throws for one panel of a split photo.
-   * @returns {Promise<null | { reason: string } | { original: object, edit: object }>}
-   *   original: the original's details; edit: what the renderer is told of the edit
-   *   (src/agent/renderBridge.js handleFrame's `document` …), `neutral` for its pixels
+   * @returns {Promise<null | { reason: string } | { original, picture, metadataPath, neutral, edit }>}
+   *   original, picture, metadataPath: photosOf's; neutral: whether its pixels are a RAW's
+   *   neutral render; edit: what the renderer is told of the edit (src/agent/renderBridge.js
+   *   handleFrame's `document` …)
    */
   async function toReframe(assetId, detail) {
     if (!detail.edit_source) return null;
@@ -148,13 +212,17 @@ function createEditAgain({ commands, deps }) {
     const answer = await deps.getEditRecipe(assetId);
     if (!answer) return null; // deleted, or saved over, since
     const { refusal } = await deps.askRenderer("reframe", { answer });
-    if (refusal) return { reason: whyOf(refusal) };
-    if (await isFramedUnder(answer.source.assetId)) return { reason: whyOf("framedOriginal") };
+    if (refusal) return { reason: whyOf(refusal.reason, refusal.via) };
+    const { doc, sources } = answer;
+    const inUse = sourceIdOf(doc);
+    for (const sid of new Set([inUse, SOURCE_ID])) {
+      if (await isFramedUnder(sources[sid].assetId)) return { reason: whyOf("framedOriginal") };
+    }
     return {
-      original: await detailOf(answer.source),
+      ...await photosOf(answer, inUse, detail),
+      neutral: doc.sources[inUse].rendition === "raw-neutral",
       edit: {
-        document: answer.doc,
-        neutral: answer.doc.sources.s1.rendition === "raw-neutral",
+        document: { ...doc, sources: placedNow(doc.sources, sources) },
         needsDepth: answer.recipe.render.maskKeys !== null,
         derivedFrom: assetId,
       },

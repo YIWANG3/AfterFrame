@@ -6,8 +6,8 @@ vi.mock("../../../api", () => ({ default: { releaseOriginal: vi.fn() } }));
 vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: env.loadSystemFontFamilies }));
 vi.mock("../render/drawLayers", () => ({ missingFonts: (texts) => env.missing.filter((name) => texts.includes(name)) }));
 vi.mock("../doc/layout", async (original) => ({ ...(await original()), needsResources: ({ fonts = [] }) => ({ fonts }) }));
-// What of the document is missing: openRecipe.test.js.
-vi.mock("../openRecipe", async (original) => ({ ...(await original()), isLacking: ({ lacks }) => !!lacks }));
+// What of the document speaks against it: openRecipe.test.js.
+vi.mock("../openRecipe", async (original) => ({ ...(await original()), overwriteReasonOf: (recipe, { refused = null }) => refused }));
 
 import { effectHost } from "../../../testing/effectHost";
 import { OPENING_TOASTS } from "../openRecipe";
@@ -41,14 +41,14 @@ beforeEach(() => {
 function mount(patch = {}) {
   const asOpened = { layers: patch.layers ?? [FRONT], lut: patch.lut ?? null };
   let host = null;
-  host = effectHost(({ owner, recipe, doc = {}, depth, rendition = PICTURE, library = { luts: [] }, overwriteReason = null }) => {
+  host = effectHost(({ owner, recipe, doc = {}, depth, rendition = PICTURE, library = { luts: [] } }) => {
     const original = useHeldOriginal(owner, { reopens: !!recipe });
     const parts = (of) => ({ layers: of.layers, state: { lut: of.lut }, offBoard: [] });
     const field = (!depth.cleared && depth.field) || null;
     return {
       original,
       ...useReopenedEdit({
-        recipe, opened: { overwriteReason }, original, doc, rendition, envRef: { current: {} }, luts: { library, refresh },
+        recipe, original, doc, rendition, envRef: { current: {} }, luts: { library, refresh },
         // Of the document there is by then, not the one of this render.
         partsNow: ({ asOpened: first } = {}) => parts(first ? asOpened : { layers: [FRONT], lut: null, ...host?.props }),
         depth: {
@@ -213,10 +213,10 @@ describe("what is not on this computer", () => {
     expect((await begun({ recipe: recipeOf({ lut: { ...LUT, state: "same" } }), lut: LUT })).result.keptBack()).toBe(null);
   });
 
-  it("keeps Overwrite back for as long as a picture that is missing is in it", async () => {
-    const host = await begun({ overwriteReason: "missing", doc: { lacks: true } });
+  it("keeps Overwrite back by the document there is by now", async () => {
+    const host = await begun({ doc: { refused: "missing" } });
     expect(host.result.overwriteReason).toBe("missing");
     expect(host.render({ doc: {} }).overwriteReason).toBe(null);
-    expect(host.render({ overwriteReason: "sourceChanged" }).overwriteReason).toBe("sourceChanged");
+    expect(host.render({ doc: { refused: "sourceChanged" } }).overwriteReason).toBe("sourceChanged");
   });
 });

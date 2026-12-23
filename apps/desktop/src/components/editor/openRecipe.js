@@ -4,6 +4,10 @@
 // (electron/editRecipes.js) and reads nothing itself, so that App, the editor and the
 // Inspector's row never tell the user two things of one file.
 //
+// An edit may be on a picture that was made of the original, a repaint or the edit flattened:
+// what is asked of the original is asked of that one then, and it is named. The original has
+// only to be in the library, as the file is a version of it.
+//
 // What only the open editor finds out is EditorOverlay's, and is said after what is said
 // here:
 //   a camera of the frame this build has no picture of (mockups.js mockupById): counted with
@@ -13,7 +17,7 @@
 //   a depth the file was drawn with (recipe.render.maskKeys) that can't be worked out:
 //     overlay.reedit.depth, and no save until it is cleared
 
-import { SOURCE_ID, picturesToKeep, readOnlyKind, readRecipe } from "../../../shared/editRecipe.mjs";
+import { SOURCE_ID, picturesToKeep, readOnlyKind, readRecipe, sourceIdOf, viaOf } from "../../../shared/editRecipe.mjs";
 import { frameOf } from "./doc/frameCommands";
 import { sameShape } from "./state/sceneDepthModel";
 
@@ -27,18 +31,31 @@ const OPENS_IF_ASKED = ["sourceChanged", "outputChanged"];
 // The saved file itself is not there.
 const isGone = ({ output }) => output?.version === null;
 
-// Why the file is opened and not its original: the first thing that is so, what is wrong with
-// the original before what is with the file. Null where nothing is.
-function whyNotOriginal({ recipe, readOnly, source, output }, capabilities) {
-  // The main process read it without what this computer lacks.
-  const unread = readOnly ?? readRecipe(recipe, { capabilities }).readOnly;
-  if (unread) return readOnlyKind(unread);
-  if (!source) return "notInLibrary";
-  if (source.state === "missing") return "missing";
-  if (source.state !== "present") return "offline"; // or its drive does not answer
-  if (source.changed) return "sourceChanged";
-  return output.changed ? "outputChanged" : null;
+// Of the picture the edit is on: which source that is, what became of it (the answer's), and
+// how it was made (viaOf), null for the original.
+function inUse({ recipe: { doc }, source, sources }) {
+  const sid = sourceIdOf(doc);
+  return { sid, source: sid === SOURCE_ID ? source : sources[sid], via: viaOf(doc, sid) };
 }
+
+// Why the file is opened and not its original: the first thing that is so, what is wrong with
+// the picture the edit is on before what is with the file. `via`: of which picture that is so.
+// Null where nothing is.
+function whyNotOriginal(answer, capabilities) {
+  // The main process read it without what this computer lacks.
+  const unread = answer.readOnly ?? readRecipe(answer.recipe, { capabilities }).readOnly;
+  if (unread) return { reason: readOnlyKind(unread), via: null };
+  if (!answer.source) return { reason: "notInLibrary", via: null };
+  const { source, via } = inUse(answer);
+  if (["notInLibrary", "missing"].includes(source.state)) return { reason: source.state, via };
+  if (source.state !== "present") return { reason: "offline", via }; // or its drive does not answer
+  if (source.changed) return { reason: "sourceChanged", via };
+  return answer.output.changed ? { reason: "outputChanged", via: null } : null;
+}
+
+// A string there is one of for the original and one for each way a picture is made of it, which
+// i18next tells by `context`.
+const named = (key, via) => ({ key, ...(via && { values: { context: via } }) });
 
 /**
  * What a file opens as.
@@ -46,53 +63,48 @@ function whyNotOriginal({ recipe, readOnly, source, output }, capabilities) {
  * @param {object} [options]
  *   capabilities: this build's (api.capabilities)
  *   from: what was asked for: "original", "file", or undefined for the default, which is the
- *     original only where neither it nor the file has changed since
- *   size: { w, h }, the picture there is of the original, upright, as the answer does not have
- *     it. Without one the crop is taken to fit
- * @returns {{ opens, reason, says, overwriteReason, inSplit, resetsCrop }}
- *   opens: "original", "file", or null where the file is not there
+ *     original only where neither the picture the edit is on nor the file has changed since
+ *   size: { w, h }, what there is of the picture the edit is on, upright, as the answer does
+ *     not have it. Without one the crop is taken to fit
+ * @returns {{ opens, reason, via, says, inSplit, resetsCrop }}
+ *   opens: "original", with the edit on it, on the picture made of it the edit is on; "file",
+ *     or null where the file is not there
  *   reason: why it is not the original, for an agent: "newer", "unsupported", "unreadable",
  *     "notInLibrary", "missing", "offline", "sourceChanged", "outputChanged"; "fileMissing"
  *     where nothing opens; else null, as for a file that was asked for or has no recipe
+ *   via: where that is so of a picture made of the original, how it was made ("repaint",
+ *     "flatten"); else null
  *   says: [{ key, values }] of the editor's strings, in the order they are said
- *   overwriteReason: why Overwrite can't be pressed (a key of overlay.overwriteRefused), null
- *     where this has nothing against it. "missing" only holds while one of the answer's
- *     `missing` is in the document. A LUT that is missing keeps every save back, which is told
- *     by the document and not by this
  *   inSplit: whether it opens in the Split tool: a slice, whose set is what is made again
- *   resetsCrop: whether the turns and the crop go: the original has another shape by now
+ *   resetsCrop: whether the turns and the crop go: the picture has another shape by now
  */
 export function openRecipe(answer, { capabilities = null, from, size = null } = {}) {
-  const asFile = { opens: "file", reason: null, says: [], overwriteReason: null, inSplit: false, resetsCrop: false };
+  const asFile = { opens: "file", reason: null, via: null, says: [], inSplit: false, resetsCrop: false };
   if (!answer) return asFile;
   if (isGone(answer)) return { ...asFile, opens: null, reason: "fileMissing" };
   if (from === "file") return asFile;
-  const reason = whyNotOriginal(answer, capabilities);
-  if (reason && !(from === "original" && OPENS_IF_ASKED.includes(reason))) {
+  const why = whyNotOriginal(answer, capabilities);
+  if (why && !(from === "original" && OPENS_IF_ASKED.includes(why.reason))) {
     // A file that was changed since is a photo like any other: nothing is said.
-    return { ...asFile, reason, says: reason === "outputChanged" ? [] : [{ key: `overlay.openedFile.${reason}` }] };
+    return { ...asFile, ...why, says: why.reason === "outputChanged" ? [] : [named(`overlay.openedFile.${why.reason}`, why.via)] };
   }
 
-  const { recipe, source, output, missing, lut } = answer;
-  const isSlice = recipe.file.slice !== null;
-  const resetsCrop = source.changed && !sameShape({ w: recipe.doc.sources[SOURCE_ID].s1Aspect, h: 1 }, size);
+  const { recipe, output, missing, lut } = answer;
+  const { sid, source, via } = inUse(answer);
+  const resetsCrop = source.changed && !sameShape({ w: recipe.doc.sources[sid].s1Aspect, h: 1 }, size);
   return {
     opens: "original",
     reason: null,
+    via: null,
     says: [
-      source.changed && { key: "overlay.reedit.sourceChanged" },
-      resetsCrop && { key: "overlay.reedit.cropReset" },
+      source.changed && named("overlay.reedit.sourceChanged", via),
+      resetsCrop && named("overlay.reedit.cropReset", via),
       output.changed && { key: "overlay.reedit.outputChanged" },
       missing.length > 0 && { key: "overlay.reedit.pictures", values: { count: missing.length } },
       lut?.state === "missing" && { key: "overlay.reedit.lutMissing" },
       lut?.state === "changed" && { key: "overlay.reedit.lutChanged" },
     ].filter(Boolean),
-    // What stays so for as long as it is open before what the user can put right.
-    overwriteReason: isSlice ? "slice"
-      : source.changed ? "sourceChanged"
-        : output.changed ? "outputChanged"
-          : missing.length > 0 ? "missing" : null,
-    inSplit: isSlice,
+    inSplit: recipe.file.slice !== null,
     resetsCrop,
   };
 }
@@ -106,22 +118,27 @@ const WORDS = {
 
 /**
  * The Inspector's row "Edited from …" by the same answer, null where that is.
- * @returns {null | { word, primary, canEditOriginal }}
- *   word: of the state, a key of the Inspector's editedFrom strings, or null
+ * @returns {null | { word, via, primary, canEditOriginal, relinks }}
+ *   word: of the state, a key of the Inspector's editedFrom strings, or null; via: openRecipe's,
+ *     of what that is so
  *   primary: the button that stands out: what the default opens, "original" or "file";
- *     "original" where it can't be pressed either, "relink" in its place where the original
- *     is missing; null for no buttons, the file itself not being there
+ *     "original" where it can't be pressed either, "relink" in its place where the picture the
+ *     edit is on is missing; null for no buttons, the file itself not being there
  *   canEditOriginal: whether Edit from Original can be pressed
+ *   relinks: the photo "relink" is of (its asset's id), else null
  */
 export function editedFromRow(answer, { capabilities = null } = {}) {
   if (!answer) return null;
-  if (isGone(answer)) return { word: null, primary: null, canEditOriginal: false };
-  const reason = whyNotOriginal(answer, capabilities);
+  if (isGone(answer)) return { word: null, via: null, primary: null, canEditOriginal: false, relinks: null };
+  const { reason = null, via = null } = whyNotOriginal(answer, capabilities) ?? {};
   const isAskedFor = OPENS_IF_ASKED.includes(reason);
+  const isMissing = reason === "missing";
   return {
     word: WORDS[reason] ?? null,
-    primary: isAskedFor ? "file" : reason === "missing" ? "relink" : "original",
+    via,
+    primary: isAskedFor ? "file" : isMissing ? "relink" : "original",
     canEditOriginal: !reason || isAskedFor,
+    relinks: isMissing ? inUse(answer).source.assetId : null,
   };
 }
 
@@ -157,4 +174,16 @@ export function isLacking(doc, missing) {
   const camera = cameraIn(doc);
   const there = new Set([...picturesToKeep(doc).map(({ ref }) => keyOf(ref)), ...(camera ? [keyOf({ kind: "camera", key: camera })] : [])]);
   return missing.some(({ ref }) => there.has(keyOf(ref)));
+}
+
+/** Why the file of an edit that is opened again can't be written over with the document there
+ *  is by now (a key of overlay.overwriteRefused), or null: what stays so for as long as it is
+ *  open before what the user can put right. A LUT that is missing keeps every save back, not
+ *  this one alone (useReopenedEdit's keptBack). */
+export function overwriteReasonOf({ recipe, sources, output, missing }, doc) {
+  if (recipe.file.slice !== null) return "slice";
+  // A picture made since it was opened is none of the answer's.
+  if (sources[sourceIdOf(doc)]?.changed) return "sourceChanged";
+  if (output.changed) return "outputChanged";
+  return isLacking(doc, missing) ? "missing" : null;
 }

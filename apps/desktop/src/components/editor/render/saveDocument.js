@@ -109,10 +109,10 @@ function leftOut(pictures) {
  *     pixels' own; metadataPath: the file its EXIF is read from, likewise (its XMP is
  *     the pixels' file's: a RAW's holds another program's develop settings)
  *   register: "best-effort" (the editor's) or "required" (an agent's)
- *   recipe: null, or { source, provenance }: a recipe is stored with each new file, and with
+ *   recipe: null, or { sources, provenance }: a recipe is stored with each new file, and with
  *     one that was saved and is written over (overwrite's `from`), where the
- *     bridge has a library to store it in. source: prepareEditRecipe's, but for the
- *     pixelPath; provenance: createRecipe's
+ *     bridge has a library to store it in. sources: prepareEditRecipe's; provenance:
+ *     createRecipe's
  *   overwrite: null, or { id, restore, tooLargeLabel, from }: write over the photo of the held
  *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
  *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written.
@@ -196,7 +196,7 @@ export async function saveDocument(doc, env, target) {
   // Every new file goes to the catalog by this: `made` is its size, its fingerprint, the way
   // it was made and, of the slices, which it is.
   const prepared = recipe && bridge.has("prepareEditRecipe")
-    ? prepareRecipe(bridge, doc, { blobs, source: { ...recipe.source, pixelPath }, lutHash: grade?.hash }) : null;
+    ? prepareRecipe(bridge, doc, { blobs, sources: recipe.sources, lutHash: grade?.hash }) : null;
   const field = isBehind ? depth[sid] : null;
   const maskKeys = field && { [sid]: { renditionKey: field.renditionKey, modelKey: field.modelKey } };
   const record = (path, { route, ...made }) => (prepared

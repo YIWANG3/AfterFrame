@@ -17,13 +17,15 @@ const NOT_OPENED = {
   superseded: "another photo was opened, or the user went elsewhere, before it was ready",
 };
 function openedInEditor(answer) {
-  const { opened, reason } = answer;
-  if (!reason) return answer;
+  // `via`: of which picture made of the original that is so (openRecipe.js).
+  const { via, ...said } = answer;
+  const { opened, reason } = said;
+  if (!reason) return said;
   return {
-    ...answer,
+    ...said,
     reason: opened
-      ? `The saved file is open, not its original with the edit on it: ${whyOf(reason)}.`
-      : `Nothing was opened: ${NOT_OPENED[reason] ?? whyOf(reason)}.`,
+      ? `The saved file is open, not its original with the edit on it: ${whyOf(reason, via)}.`
+      : `Nothing was opened: ${NOT_OPENED[reason] ?? whyOf(reason, via)}.`,
   };
 }
 

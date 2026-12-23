@@ -2,7 +2,7 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
-const { readOnlyKind, readRecipe } = require("../../../shared/editRecipe.mjs");
+const { readOnlyKind, readRecipe, sourceIdOf, viaOf } = require("../../../shared/editRecipe.mjs");
 const { withKnownWords } = require("../boundWords");
 const { asksForMissing, ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
@@ -223,9 +223,11 @@ module.exports = (ctx) => {
       effect: "read",
       description:
         "The edit a file was saved with: the crop, text, stickers, frame, LUT and margins, as a recipe to change and " +
-        "hand back to edit_asset. For files saved with Save As, Save All or Split, and by edit_asset, add_text, " +
-        "crop_assets and apply_frame. asset_id is the saved file's, not its original's. Returns sources (the photo it " +
-        "was made from: asset_id; missing: its file can't be read now; changed: it is another file than was edited), " +
+        "hand back to edit_asset. For files saved with Save As, Save as New Version, Save All or Split, and by edit_asset, " +
+        "add_text, crop_assets and apply_frame. asset_id is the saved file's, not its original's. Returns sources (the photo it " +
+        "was made from, then the pictures made of that its edit can be on, an AI repaint or the edit saved as a new version: " +
+        "sid, its name in the recipe; asset_id; via: 'repaint', 'flatten' for a new version, null for the photo itself; " +
+        "in_use: whether the edit is on it; missing: its file can't be read now; changed: it is another file than was edited), " +
         "recipe, read_only (null, or the reason and where in the recipe it is, for one this app or this computer can't " +
         "draw: don't hand that back), output_changed (another program has changed the file since, so the recipe is not " +
         "all that is in it) and slice (which panel of a split photo it is, or null; the recipe is of the whole " +
@@ -247,12 +249,20 @@ module.exports = (ctx) => {
             note: "This file has no edit stored: it is a photo as it was imported, a collage or an AI repaint, or it was saved before edits were stored, or as a file that can't have one.",
           };
         }
-        const { recipe, source, output } = answer;
+        const { recipe, sources, output } = answer;
         const readOnly = answer.readOnly ?? readRecipe(recipe, { capabilities: deps.capabilities() }).readOnly;
-        const was = recipe?.doc?.sources?.s1?.assetId ?? null;
+        // Which is used, and how each was made, is not known of a document that can't be read.
+        const { doc } = answer;
         return {
           asset_id: assetId,
-          sources: [{ asset_id: source?.assetId ?? was, missing: source?.state !== "present", changed: source?.changed ?? null }],
+          sources: Object.entries(sources).map(([sid, { assetId: id, state, changed }]) => ({
+            sid,
+            asset_id: id ?? recipe?.doc?.sources?.[sid]?.assetId ?? null,
+            via: doc && viaOf(doc, sid),
+            in_use: doc && sid === sourceIdOf(doc),
+            missing: state !== "present",
+            changed,
+          })),
           // With what each text bound to the photo's data said, for edit_asset to tell words
           // that were changed (../boundWords.js).
           recipe: readOnly ? recipe : { ...recipe, doc: withKnownWords(recipe.doc) },

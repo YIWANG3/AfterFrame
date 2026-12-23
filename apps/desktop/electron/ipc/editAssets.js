@@ -12,7 +12,7 @@ const { createRecipeReader, fingerprintOf, isWhole, lutOf, withLut } = require("
 const { withCatalog } = require("./guard");
 const { personalLogosIn } = require("./frameTemplates");
 const { stableHash, validateDoc } = require("../../shared/editDocument.mjs");
-const { SOURCE_ID, assetPathOf, checkStoredDoc, picturesToKeep, storedDoc } = require("../../shared/editRecipe.mjs");
+const { assetPathOf, checkStoredDoc, picturesToKeep, sourceIdOf, storedDoc } = require("../../shared/editRecipe.mjs");
 const { needsBrowserTranscode } = require("../../shared/formats.mjs");
 
 const EXTENSION_OF = { png: "png", jpeg: "jpg", webp: "webp" }; // by what is in it, not its name
@@ -48,7 +48,7 @@ function fingerprintOfGone(version) {
 }
 
 /**
- * prepareEditRecipe({ doc, blobs, source }): a session's document as a recipe stores it, all
+ * prepareEditRecipe({ doc, blobs, sources }): a session's document as a recipe stores it, all
  * that has to be asked of files done. It fails no save: why there is none is its answer.
  * @param {object} deps
  *   catalogPath() → the open library; isAllowed(path) → media://'s check; transcodeToJpeg(path)
@@ -108,8 +108,8 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     return hash ? withLut(doc, { hash }) : doc;
   }
 
-  // What is known of the photo, over what the session has of it: the fingerprint of the
-  // version the edit was made on, while that is still on the disk.
+  // What is known of a source, over what the session has of it: the fingerprint of the version
+  // the edit was made on, while that is still on the disk.
   async function sourceOf(session, { version = null, pixelPath = null, ...known }) {
     const file = known.path ?? session.path;
     const isAsLoaded = async () => !!version && !!file && (await versionOf(file)) === version;
@@ -125,19 +125,23 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
   /**
    * @param {object} request
    *   doc: the session's; blobs: { [key]: data: URL } of the pictures it has no file of
-   *   source: { version, pixelPath, … }: what file-version answered of the photo's own file
-   *     before it was loaded (a RAW's: the RAW's), and the file the pixels were read from,
-   *     which has the orientation; anything else is put over the document's own `sources.s1`
-   *     ({ assetId, path, rendition })
+   *   sources: { [sid]: { version, pixelPath, … } } of the document's: what file-version
+   *     answered of its own file before that was loaded (a RAW's: the RAW's), null where
+   *     nobody knows, and the file its pixels were read from, which has the orientation;
+   *     anything else is put over the document's own entry ({ assetId, path, rendition }).
+   *     One that is not in it is stored as the document has it; the one the photo is drawn
+   *     from has to be
    *   lutHash: the hash of the LUT it is graded by (lutLibrary's `read`), null for the hash of
    *     its file as it is
    * @returns {Promise<object>} { doc, reason, at }: createRecipe's `doc`; or null, with why
    *   (NOT_STORED) and where in the document
    */
-  return async function prepareEditRecipe({ doc, blobs = {}, source = {}, lutHash = null } = {}) {
+  return async function prepareEditRecipe({ doc, blobs = {}, sources = {}, lutHash = null } = {}) {
     const none = (reason, at = "") => ({ doc: null, reason, at });
     const [unsound] = validateDoc(doc);
     if (unsound) return none("invalid", unsound.path);
+    // Which version of it the edit was made on is for the save to say, if only that nobody knows.
+    if (!sources?.[sourceIdOf(doc)]) return none("invalid", "sources");
     const root = catalogPath();
     const stored = new Map();
     for (const { ref, at } of picturesToKeep(doc)) {
@@ -148,8 +152,9 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
         return none("assets", at);
       }
     }
+    const known = Object.entries(doc.sources).filter(([sid]) => sources[sid]);
     const ready = await withLutHash(storedDoc(doc, {
-      source: await sourceOf(doc.sources?.[SOURCE_ID] ?? {}, source ?? {}),
+      sources: Object.fromEntries(await Promise.all(known.map(async ([sid, entry]) => [sid, await sourceOf(entry, sources[sid])]))),
       keep: (ref) => stored.get(stableHash(ref)),
     }), lutHash);
     const problem = checkStoredDoc(ready);

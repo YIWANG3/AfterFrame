@@ -9,13 +9,13 @@ import { UNREAD, editedFromRow } from "../components/editor/openRecipe";
 const SETTLE_MS = 150;
 
 // Until the answer is there nothing speaks against the original, and App asks again as it opens.
-const UNASKED = { word: null, primary: "original", canEditOriginal: true };
-const NO_FILE = { word: null, primary: null, canEditOriginal: false };
+const UNASKED = { word: null, via: null, primary: "original", canEditOriginal: true, relinks: null };
+const NO_FILE = { ...UNASKED, primary: null, canEditOriginal: false };
 
 /**
  * @param {object|null} detail  the photo shown, as the catalog has it (asset-detail)
- * @returns {null | { assetId, word, primary, canEditOriginal }} openRecipe.js's editedFromRow of
- *   that photo, never of the one before; null for one without a recipe
+ * @returns {null | { assetId, word, via, primary, canEditOriginal, relinks }} openRecipe.js's
+ *   editedFromRow of that photo, never of the one before; null for one without a recipe
  */
 export default function useEditedFrom(detail) {
   const { asset_id: assetId, edit_source: source } = detail ?? {};
