@@ -3,7 +3,7 @@
 // (Any order of edits: editHistory.sequences.test.js.)
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { patchPhotoStyle } from "../photoStyle";
 import { carriedNodes, carryCrop, turnEdit } from "../state/cropGestures";
@@ -19,6 +19,7 @@ import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
 import { convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
+import { gathered } from "./nodeTree";
 import { createTransition } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
@@ -838,6 +839,18 @@ describe("what is copied by the document's nodes", () => {
     for (const copy of h.copiedLayers) expect(copy).toEqual(read.get(copy.id));
   });
 
+  it("is for a group all that is in it, on the photo and on the artboard, each once, hidden or in a hidden group or not", () => {
+    const read = new Map(h.layers.map((layer) => [layer.id, layer]));
+    h.command((doc) => gathered(gathered(doc, ["b"], createGroup({ id: "h", visible: false })), ["a", "h"], createGroup({ id: "g" })));
+    h.command((doc) => setNodeFields(gathered(doc, ["own", "mine"], createGroup({ id: "k", visible: false })), "own", { visible: false }));
+    for (const [ids, copied] of [[["g"], ["a", "b"]], [["k"], ["own", "mine"]], [["h"], ["b"]], [["k", "mine", "g", "b", "frame/model"], ["a", "b", "frame/model", "own", "mine"]]]) {
+      h.copyNodes(ids);
+      expect(h.copiedLayers.map(({ id }) => id), String(ids)).toEqual(copied);
+      for (const copy of h.copiedLayers) expect(copy).toEqual(read.get(copy.id));
+      expect(h.copiedOnBoard).toEqual(new Set(copied.filter((id) => !["a", "b"].includes(id))));
+    }
+  });
+
   it("not the template, the photo, the artboard, or an element of a template that is hidden", () => {
     h.copyNodes(["b"]);
     for (const ids of [["frame", "photo", "artboard"], ["frame/nothing"]]) h.copyNodes(ids);
@@ -940,7 +953,7 @@ describe("what is pasted on another photo", () => {
 
   // Read just after the same text as the ground colours it, a text whose colour was picked
   // is read as the same values, and its copy keeps the colour all the same.
-  it("of a text whose colour was picked keeps it, though it was read as one whose colour is the ground's", () => {
+  it.each([["", (doc) => doc], [", in a group", (doc) => gathered(doc, ["t"], createGroup({ id: "g" }))]])("of a text whose colour was picked keeps it, though it was read as one whose colour is the ground's%s", (_where, put) => {
     const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
     h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
     open();
@@ -949,7 +962,7 @@ describe("what is pasted on another photo", () => {
     const auto = h.live.doc;
     const transition = createTransition({ s1: S1, blobs: h.blobs, env: () => env });
     const seen = transition.layers(auto).find(({ id }) => id === "t");
-    const picked = setNodeFields(auto, "t", { autoColor: false, fillColor: seen.fillColor, shadowColor: seen.shadowColor });
+    const picked = put(setNodeFields(auto, "t", { autoColor: false, fillColor: seen.fillColor, shadowColor: seen.shadowColor }));
     const layers = transition.layers(picked);
     const read = layers.find(({ id }) => id === "t");
     expect(valueEquals(read, seen)).toBe(true);

@@ -16,6 +16,7 @@ import { pinsAt } from "./boxes";
 import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
+import { placeIn, withChildren } from "./nodeTree";
 import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
@@ -435,7 +436,9 @@ export function addPlaced(doc, node) {
   return setBoardChildren(doc, [...boardOf(doc).children, node]);
 }
 
-/** The artboard with another node in place of the one of its id. */
+/** The artboard with another node in place of the one of its id, in a group there too. */
 export function replaceOnBoard(doc, node) {
-  return setBoardChildren(doc, boardOf(doc).children.map((other) => (other.id === node.id ? node : other)));
+  const { side, parent } = placeIn(doc, node.id) ?? {};
+  if (side !== "board" || !parent) return doc;
+  return withChildren(doc, parent.id, parent.children.map((other) => (other.id === node.id ? node : other)));
 }

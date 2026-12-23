@@ -33,12 +33,13 @@ import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
 import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
+import { leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
@@ -445,7 +446,7 @@ export default function EditorOverlay({
     const doc = editRef.current.doc;
     const layout = layoutRef.current;
     const frame = frameOf(doc);
-    const node = (frame && layout?.resolved?.[frame.id]?.find((part) => part.id === id)) ?? placedOf(doc).find((own) => own.id === id);
+    const node = (frame && layout?.resolved?.[frame.id]?.find((part) => part.id === id)) ?? placeIn(doc, id)?.node;
     const shift = node && layout?.size?.w > 0 ? pinnedShift(node, text, { measure: layoutMeasureRef.current }) : 0;
     layerCanvasRef.current?.draft(id, text, shift ? { dx: shift / layout.size.w } : null);
   }, [editRef, layoutRef]);
@@ -802,7 +803,7 @@ export default function EditorOverlay({
 
   // What of the layers is attached to the photo, by id: the rest is on the artboard
   // around it, where no depth goes over it.
-  const attachedIds = useMemo(() => new Set(photoOf(edit.doc).children.map(({ id }) => id)), [edit.doc]);
+  const attachedIds = useMemo(() => new Set(leavesOn(edit.doc, "photo").map(({ id }) => id)), [edit.doc]);
   // What the canvas lets the pointer through: what is locked, and a locked template's elements.
   const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
   // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
@@ -810,7 +811,7 @@ export default function EditorOverlay({
   function pinnedSide(id) {
     const frame = frameOf(edit.doc);
     const node = (frame && editLayout.resolved?.[frame.id]?.find((part) => part.id === id))
-      ?? placedOf(edit.doc).find((own) => own.id === id);
+      ?? placeIn(edit.doc, id)?.node;
     return node?.place?.h?.edge ?? null;
   }
 
@@ -1268,7 +1269,7 @@ export default function EditorOverlay({
   // a drag of the slider is one step, which its release ends.
   const depthPosition = {
     onDepthPosition: (id, z) => commandCoalesced(`${id}|zPosition`, (doc) => (
-      photoOf(doc).children.some((child) => child.id === id) ? setOcclusion(doc, id, z) : doc
+      placeIn(doc, id)?.side === "photo" ? setOcclusion(doc, id, z) : doc
     )),
     onDepthCommit: flushLayerCommit,
   };

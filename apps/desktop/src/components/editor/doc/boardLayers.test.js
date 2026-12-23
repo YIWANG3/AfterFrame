@@ -6,6 +6,7 @@ import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, patchOverride, placedOf } from "./frameCommands";
 import { createStickerLayer } from "../textState";
 import { resolveArtboard } from "./layout";
+import { gathered } from "./nodeTree";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
 
@@ -73,10 +74,30 @@ describe("layersOnBoard", () => {
 
   it("has nothing of what today's tools have nothing like", () => {
     const edit = openBoard().add(ownText());
-    const group = createGroup({ id: "g", children: [createTextLayer({ id: "x", text: "x", fontSize: 60, place })] });
     const photo = createImageLayer({ id: "p", source: { kind: "source", sid: "s1" }, width: 0.2, place });
-    edit.set(setBoardChildren(edit.doc, [...boardOf(edit.doc).children, group, photo]));
+    edit.set(setBoardChildren(edit.doc, [...boardOf(edit.doc).children, photo]));
     expect(idsOf(readOf(edit).onBoard)).toEqual(["mine"]);
+  });
+
+  // `mine`, then `x` and in a group of its own `y`, in a group.
+  const grouped = ({ outer, inner } = {}) => {
+    const edit = openBoard().add(ownText());
+    const [x, y] = ["x", "y"].map((id) => createTextLayer({ id, text: id, fontSize: 60, place }));
+    const group = createGroup({ id: "g", opacity: 50, ...outer, children: [x, createGroup({ id: "h", ...inner, children: [y] })] });
+    return edit.set(setBoardChildren(edit.doc, [...boardOf(edit.doc).children, group]));
+  };
+
+  it("has what is in a group each by itself, as it would be out of it, and no layer of the group", () => {
+    const { onBoard } = readOf(grouped());
+    expect(idsOf(onBoard)).toEqual(["mine", "x", "y"]);
+    const edit = grouped();
+    edit.set(setBoardChildren(edit.doc, boardOf(edit.doc).children.flatMap((node) => (node.type === "group" ? [node.children[0], ...node.children[1].children] : [node]))));
+    expect(onBoard).toEqual(readOf(edit).onBoard);
+  });
+
+  it("has nothing of what is in a group that is not shown, or in one in that", () => {
+    expect(idsOf(readOf(grouped({ inner: { visible: false } })).onBoard)).toEqual(["mine", "x"]);
+    expect(idsOf(readOf(grouped({ outer: { visible: false } })).onBoard)).toEqual(["mine"]);
   });
 
   it.each([
@@ -123,6 +144,15 @@ describe("offBoardIds", () => {
     expect(edit.board.offBoardOf(edit.doc)).toEqual(["mine"]);
     // Laid out with what is attached, by its box there: the same.
     expect(offBoardIds(edit.doc, ctxOf(edit, resolveArtboard(edit.doc, { ...envOf(EXIF["Canon R5"]), version: 1 })))).toEqual(["mine"]);
+  });
+
+  it("is what is in a group and all off it, and not what is in it with that", () => {
+    const edit = openBoard().margins({ bottom: 0.3 }).add(ownText({ y: 3 }), ownText({ id: "near", y: 1.1 }))
+      .attach(ownText({ id: "far", x: 3, y: 0.5 })).attach(ownText({ id: "on", x: 0.5, y: 0.5 }));
+    const { doc } = edit;
+    edit.set(gathered(gathered(doc, ["mine", "near"], createGroup({ id: "g" })), ["far", "on"], createGroup({ id: "h" })));
+    expect(offBoardIds(edit.doc, ctxOf(edit))).toEqual(["mine", "far"]);
+    expect(offBoardIds(edit.doc, ctxOf(edit, resolveArtboard(edit.doc, { ...envOf(EXIF["Canon R5"]), version: 1 })))).toEqual(["mine", "far"]);
   });
 
   it("is not what is attached and still partly on the artboard, nor what is on the photo", () => {

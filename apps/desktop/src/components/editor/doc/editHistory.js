@@ -14,6 +14,7 @@ import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, rem
 import { createCrossings } from "./crossings";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
+import { leafIdsOf, leavesOf, leavesOn } from "./nodeTree";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
 import { createTransition } from "./transition";
 
@@ -83,15 +84,16 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   const head = () => steps[index];
   // The ids of what is drawn on the artboard, hidden ones too, in the order the v1 layers
-  // have: a template's elements on the photo, what is attached to it, what is over it.
+  // have: a template's elements on the photo, what is attached to it, what is over it. Of a
+  // group, what is in it.
   function drawnIds(doc) {
     const photo = photoOf(doc);
     const frame = frameOf(doc);
     const parts = frame ? transition.layoutOf(doc).resolved[frame.id] ?? [] : [];
     return [
       ...idsOf(parts.filter(({ place }) => !place)),
-      ...idsOf(photo.children),
-      ...boardOf(doc).children.filter((node) => node !== photo).flatMap((node) => (node === frame ? idsOf(parts.filter(({ place }) => place)) : [node.id])),
+      ...idsOf(leavesOf(photo.children)),
+      ...leavesOf(boardOf(doc).children).filter((node) => node !== photo).flatMap((node) => (node === frame ? idsOf(parts.filter(({ place }) => place)) : [node.id])),
     ];
   }
   const stateOf = ({ doc }) => transition.state(doc);
@@ -224,13 +226,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   /** What copyNodes copies of these of the document's nodes (the layers panel's rows, an
    *  array of ids), in the order they are drawn: what is attached to the photo and what
-   *  the user put on the artboard, hidden or not, and a template's elements that are
-   *  shown. Not the template, the photo or the artboard. */
+   *  the user put on the artboard, hidden or not, all that is in a group for the group, and a
+   *  template's elements that are shown. Not the template, the photo or the artboard. */
   function copiesOf(ids) {
     const { doc } = live;
-    const chosen = new Set(ids);
+    const chosen = new Set(leafIdsOf(doc, ids));
     const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
-    const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
+    const attached = new Map(leavesOn(doc, "photo").map((node) => [node.id, node]));
     return drawnIds(doc).filter((id) => chosen.has(id)).flatMap((id) => {
       const node = attached.get(id);
       if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];

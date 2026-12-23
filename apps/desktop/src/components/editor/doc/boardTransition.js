@@ -19,7 +19,7 @@ import { addPlaced, componentOf, frameOf, placedOf, replaceOnBoard, setHidden, s
 import { boundSidOf, boundTextOf, resolveArtboard } from "./layout";
 import { FRAME_ID, withOwnIds } from "./legacy";
 import { boardOf as boardBox, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
-import { leavesOf } from "./nodeTree";
+import { isShownIn, leavesOf, leavesOn, placeIn, withoutEmptyGroups } from "./nodeTree";
 
 // As many as a gesture goes back and forth between: the live document, the head, and the
 // live one with the head's own of something.
@@ -81,6 +81,14 @@ const SAID_BY = {
 export function attachedWordsOf(node, photo, sids, env) {
   if (node.type !== "text" || !node.bind) return undefined;
   return boundTextOf(node, boundSidOf(node.bind.from, photo.id, { ...sids, [photo.id]: photo.source.sid }), env);
+}
+
+/** The ids of all there is on one side, "photo" or "board" (nodeTree.js), hidden or not, the
+ *  groups with what is in them. */
+export function idsOn(doc, side) {
+  const ids = [];
+  walkNodes(doc, ({ id }) => { if (placeIn(doc, id)?.side === side) ids.push(id); });
+  return ids;
 }
 
 /**
@@ -201,7 +209,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     // of one is the user's own, and keeps that colour.
     const overrides = frameOf(doc)?.overrides ?? {};
     const picked = new Set([
-      ...idsOf(placedOf(doc).filter(keepsColour)),
+      ...idsOf(leavesOn(doc, "board").filter(keepsColour)),
       ...Object.keys(overrides).filter((key) => overrides[key]?.autoColor === false || overrides[key]?.fillColor != null).map((key) => `${ELEMENT}${key}`),
     ]);
     for (const layer of [...onPhoto, ...onBoard]) if (picked.has(layer.id) && (layer.type === "text" || !isElementId(layer.id))) layer[PICKED] = true;
@@ -251,12 +259,12 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   const layerIn = (doc, id) => layersOf(doc).find((layer) => layer.id === id);
 
   /** The v1 layer of one the user put on the artboard, shown or hidden: what is read of it,
-   *  and of a hidden one what would be. Null for none, for what today's tools have nothing
-   *  like, and for a logo with no picture. */
+   *  and of one that is hidden, or in a group that is, what would be. Null for none, for what
+   *  today's tools have nothing like, and for a logo with no picture. */
   function placedLayer(doc, id) {
     const node = nodeIn(doc, id);
     if (!node || !isLayer(node)) return null;
-    if (node.visible) return layerIn(doc, id) ?? null;
+    if (isShownIn(doc, id)) return layerIn(doc, id) ?? null;
     const layout = layoutOf(doc);
     if (layout.logos[id] === null) return null;
     const layer = legacyFromNode(node, framesOf(doc), layout, { blobs });
@@ -267,16 +275,16 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   // ── Whose a layer is ────────────────────────────────────────────────────────
 
   /** Whether a layer a tool writes is the frame's: an element's, what is on the artboard,
-   *  or was at the current step, and of what is new what the tool puts there (`onBoard`,
-   *  their ids). A wash the user has is always the photo's. */
+   *  in a group there too, or was at the current step, and of what is new what the tool puts
+   *  there (`onBoard`, their ids). A wash the user has is always the photo's. */
   function owns(doc, layer, head = null, onBoard = NO_IDS) {
     const { id } = layer;
     if (isElementId(id)) return true;
     if (isOverlayLayer(layer)) return false;
-    const has = (nodes) => nodes.some((node) => node.id === id);
     for (const at of head ? [doc, head] : [doc]) {
-      if (has(placedOf(at))) return true;
-      if (has(photoOf(at).children)) return false;
+      const { side, node } = placeIn(at, id) ?? {};
+      if (side === "photo") return false;
+      if (nodeIn(at, id) || node?.type === "group") return true;
     }
     return onBoard.has(id);
   }
@@ -290,16 +298,16 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
 
   /**
    * Of the layers a tool gives, those a move takes to the other side: id → "board" or
-   * "photo". Only what moved counts, never a crop, a turn or other margins.
+   * "photo". Only what moved counts, never a crop, a turn or other margins. What is in a
+   * group stays in it, wherever it is moved.
    * @param attachedLayer  (node) → the layer one attached to the photo reads as on it now
    */
   function parentsOf(doc, given, head, attachedLayer) {
     const moves = new Map();
-    const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
     for (const layer of given) {
-      const node = attached.get(layer.id) ?? nodeIn(doc, layer.id);
-      if (!node || isElementId(layer.id) || isOverlayLayer(layer) || !canMove(node)) continue;
-      const isAttached = attached.has(layer.id);
+      const isAttached = !!attachedIn(doc, layer.id);
+      const node = attachedIn(doc, layer.id) ?? nodeIn(doc, layer.id);
+      if (!node || placeIn(doc, node.id).groups.length || isElementId(layer.id) || isOverlayLayer(layer) || !canMove(node)) continue;
       const before = isAttached ? attachedLayer(node) : layerIn(doc, layer.id);
       if (!before || (before.x === layer.x && before.y === layer.y)) continue;
       const to = parentOf(doc, layer, head, { isAttached, attachedLayer });
@@ -316,7 +324,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   // photo's, as it always was. Without margins nothing goes off the photo.
   function parentOf(doc, layer, head, { isAttached, attachedLayer }) {
     const { id } = layer;
-    const headsAttached = head && photoOf(head).children.find((node) => node.id === id);
+    const headsAttached = head && attachedIn(head, id);
     const headsPlaced = !headsAttached && head && nodeIn(head, id);
     const wasAttached = headsAttached ? true : headsPlaced ? false : isAttached;
     if (headsAttached && atPoint(attachedLayer(headsAttached), layer)) return "photo";
@@ -354,15 +362,22 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   // changes of its elements: where each of the head's would be seen here, as the photo may
   // be on another geometry and the camera turned or hidden. The instance keeps this one's
   // camera and whether it is shown, which size the artboard the user's own are pinned to,
-  // and the user's own do not lay each other out: so this is one layout for all of them.
+  // and the user's own do not lay each other out: so this is one layout for all of them. A
+  // group is this one's, with the head's of what is in it, and the head's very object where
+  // that makes it the same: a drag of what is in it is one layout too.
   function asHeadsIn(doc, head) {
     const frame = frameOf(doc);
     const headFrame = frameOf(head);
-    const heads = new Map(placedOf(head).map((node) => [node.id, node]));
-    return setBoardChildren(doc, boardOf(doc).children.map((node) => {
-      if (node !== frame) return heads.get(node.id) ?? node;
-      return headFrame?.component === frame.component ? laidOutAs(headFrame, frame) : node;
-    }));
+    const asHeads = (node) => {
+      if (node === frame) return headFrame?.component === frame.component ? laidOutAs(headFrame, frame) : node;
+      if (node.type !== "group") return nodeIn(head, node.id) ?? node;
+      const children = sameItems(node.children, node.children.map(asHeads));
+      const own = placeIn(head, node.id)?.node;
+      const isHeads = own?.type === "group" && sameItems(own.children, children) === own.children && valueEquals({ ...own, children }, { ...node, children });
+      if (isHeads) return own;
+      return children === node.children ? node : { ...node, children };
+    };
+    return setBoardChildren(doc, boardOf(doc).children.map(asHeads));
   }
   const asHeadsOf = (doc, id, head) => layerIn(asHeadsIn(doc, head), id);
 
@@ -465,9 +480,11 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   /**
    * The frame's layers are `given`: all of them that were read of `doc` and are still
    * there, and new ones (`owns`). What was not read, a logo this camera has none of, is
-   * neither changed nor taken away. An element that is none of this template's, one it
-   * does not have or another template's by the same key, is nothing: there is nothing of
-   * this one it could change.
+   * neither changed nor taken away. What is in a group is written where it is; the group is
+   * nothing a tool gives, stays where it is among the others, and goes with the last thing
+   * that is taken out of it. An element that is none of this template's, one it does not have
+   * or another template's by the same key, is nothing: there is nothing of this one it could
+   * change.
    *
    * All else is taken as it is given, as transition.js takes its own: a tool makes its
    * array of what is read of `doc` now (layerEdits), and one it read before an undo or a
@@ -487,7 +504,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     const frame = frameOf(doc);
     const isOfAnother = !frame || !frame.visible || named.some((layer) => layer[TEMPLATES] && !layer[TEMPLATES].has(componentOf(doc, frame).id));
     const elements = isOfAnother ? [] : named;
-    const taken = [FRAME_ID, photoOf(doc).id, ...idsOf(photoOf(doc).children)];
+    const taken = [FRAME_ID, photoOf(doc).id, ...idsOn(doc, "photo")];
     const inDoc = [];
     walkNodes(doc, ({ id }) => inDoc.push(id));
     const own = withOwnIds(given.filter(({ id }) => !isElementId(id)), taken, ELEMENT, inDoc);
@@ -499,6 +516,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
       if (!isElementId(id)) out = removeNode(out, id);
       else if (!isOfAnother) out = setHidden(out, keyOf(id), true);
     }
+    out = withoutEmptyGroups(out, doc);
     const written = [];
     for (const layer of elements) {
       out = setHidden(out, keyOf(layer.id), false);
@@ -511,7 +529,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     for (const layer of own) {
       const before = was.get(layer.id);
       if (!before) {
-        if (!nodeIn(out, layer.id)) out = add(out, layer, head, { offPhoto: offPhoto.has(layer.id), locked: locked.has(layer.id) });
+        if (!placeIn(out, layer.id)) out = add(out, layer, head, { offPhoto: offPhoto.has(layer.id), locked: locked.has(layer.id) });
       } else if (!valueEquals(before, layer)) {
         out = setNodeFields(out, layer.id, placedFields(nodeIn(out, layer.id), before, layer, contextOf(doc, layoutOf(doc))));
         written.push(layer);
@@ -533,20 +551,19 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     return back;
   }
 
-  // The user's own in the order they are given. One that was not read is again above what
-  // it was above, and so is one of the head's that a drag took to the photo and back, and
-  // the template's instance, which no layer is of: the layers panel can have the user's own
-  // under it.
+  // The user's own in the order they are given, but for what is in a group, which has its
+  // place there. One that was not read is again above what it was above, a group with them,
+  // and so is one of the head's that a drag took to the photo and back, and the template's
+  // instance, which no layer is of: the layers panel can have the user's own under it.
   function inOrder(out, given, { doc, was, head, offPhoto }) {
-    const unread = idsOf(placedOf(doc)).filter((id) => !was.has(id));
     const frame = frameOf(out);
+    const unread = overPhoto(doc).filter((id) => !was.has(id) && id !== frame?.id);
     const before = [...(head ? overPhoto(head) : []), ...overPhoto(doc)];
     const again = [...unread, ...(frame ? [frame.id] : []), ...(head ? idsOf(placedOf(head)).filter((id) => offPhoto.has(id)) : [])];
     const { driver, children } = boardOf(out);
     const byId = new Map(children.map((node) => [node.id, node]));
     const order = putBack(given, again, before).filter((id) => byId.has(id) && id !== driver);
-    const rest = children.filter((node) => node.id !== driver && !order.includes(node.id));
-    return setBoardChildren(out, [...children.filter((node) => node.id === driver), ...order.map((id) => byId.get(id)), ...rest]);
+    return setBoardChildren(out, [...children.filter((node) => node.id === driver), ...order.map((id) => byId.get(id))]);
   }
 
   // What of the user's is wholly off the artboard (offBoardIds), by document, its layout and
@@ -570,7 +587,17 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   return { layoutOf, attachedWords, contextOf: (doc) => contextOf(doc, layoutOf(doc)), offBoardOf, read, placedLayer, owns, parentsOf, write };
 }
 
-const nodeIn = (doc, id) => placedOf(doc).find((node) => node.id === id);
+// What the user attached to the photo, and put on the artboard, by its id, in a group there
+// too: a layer, never the group.
+function leafIn(doc, id, side) {
+  const place = placeIn(doc, id);
+  return place?.side === side && place.node.type !== "group" ? place.node : undefined;
+}
+const attachedIn = (doc, id) => leafIn(doc, id, "photo");
+function nodeIn(doc, id) {
+  const node = leafIn(doc, id, "board");
+  return node?.place && node.type !== "instance" ? node : undefined;
+}
 // What is on the artboard over its photo, hidden or not.
 const overPhoto = (doc) => boardOf(doc).children.filter((node) => node.id !== boardOf(doc).driver).map(({ id }) => id);
 const overrideOf = ({ overrides }, key) => (Object.hasOwn(overrides, key) ? overrides[key] : undefined);

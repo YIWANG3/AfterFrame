@@ -703,8 +703,8 @@ describe("the rest of the edit", () => {
     made.board.children.pop();
     // What is not shown is not a layer.
     made.photo.children.push({ id: "y", visible: false, type: "shape" }, { id: "z", visible: true, type: "shape" });
-    made.board.children.push({ id: "x", visible: false, type: "group", children: [] });
     made.frame.visible = false;
+    made.board.children = [...made.board.children, { id: "x", visible: false, type: "group", children: [] }];
     expect(made.back().layers.map(({ id }) => id)).toEqual(["z"]);
   });
 

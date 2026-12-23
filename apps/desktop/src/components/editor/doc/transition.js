@@ -17,18 +17,19 @@ import { scaledSizes } from "../layerSizeFields";
 import { photoStyleEquals } from "../photoStyle";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals } from "../state/editorStateModel";
 import { followTurn } from "./artboardCommands";
-import { attachedWordsOf, createBoardLayers, near } from "./boardTransition";
+import { attachedWordsOf, createBoardLayers, idsOn, near } from "./boardTransition";
 import {
   addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, putBack, removeNode, reorderChildren,
   sameItems, setGeometry, setNodeFields,
 } from "./commands";
 import { withColors } from "./frameColors";
-import { frameOf, placedOf, withCameraPad } from "./frameCommands";
+import { frameOf, withCameraPad } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import {
   FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, withOwnIds,
 } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached, withLaidOutWords } from "./legacyLayers";
+import { leavesOn, placeIn, shownLeaves, withChildren, withoutEmptyGroups } from "./nodeTree";
 import { basisKeyOf, storedFramesOf } from "./shownBasis";
 
 const NONE = {};
@@ -104,11 +105,12 @@ const MADE = {
 
 // ── What is attached to the photo ────────────────────────────────────────────
 
-// A child of the photo, in place of the one of this id if there is one.
+// The node attached to the photo, in place of the one of this id if there is one, in a group
+// there too.
 function putNode(doc, node) {
-  const { id, children } = photoOf(doc);
-  const rest = children.some((child) => child.id === node.id) ? removeNode(doc, node.id) : doc;
-  return addAttached(rest, { layerId: id, node });
+  const { side, parent } = placeIn(doc, node.id) ?? {};
+  if (side !== "photo") return addAttached(doc, { layerId: photoOf(doc).id, node });
+  return withChildren(doc, parent.id, parent.children.map((other) => (other.id === node.id ? node : other)));
 }
 
 // The ids in their order, but those of `back`, each of which is again above what it was
@@ -205,7 +207,8 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   const arraysFor = memoizedBy();
 
   /** The v1 layers, in the order they are drawn: what the template has on the photo,
-   *  what is attached to it, what is on the artboard. What is hidden is in none. */
+   *  what is attached to it, what is on the artboard. What is in a group is there each by
+   *  itself. What is hidden, or in a group that is, is in none. */
   function layers(doc) {
     const { geometry, children } = photoOf(doc);
     const basis = basisOf(geometry);
@@ -214,7 +217,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const memo = arraysFor([children, ofBoard, texts], () => ({ key: null, array: [] }));
     if (memo.key !== basis.key) {
       memo.key = basis.key;
-      const attached = children.filter((node) => node.visible).map((node) => layerOf(node, basis, texts));
+      const attached = shownLeaves(children).map((node) => layerOf(node, basis, texts));
       memo.array = sameItems(memo.array, [...ofBoard.onPhoto, ...attached, ...ofBoard.onBoard]);
     }
     return memo.array;
@@ -328,12 +331,15 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  new one is attached to the photo, but those of `onBoard` (their ids), which are put on
    *  the artboard as the user's own. What is hidden was not read (layers): it is neither
    *  changed nor taken away, and a layer by its id, of an array read before it was hidden,
-   *  is none. */
+   *  is none. Neither is a group, which no layer is of: what is in it is written where it is,
+   *  whatever its place in `given`, and the group stays where it is among the others. It goes
+   *  only with the last thing in it that is taken away. */
   function writeLayers(doc, given, head = null, { onBoard = [] } = {}) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
     const toBoard = new Set(onBoard);
-    const hidden = idsOf(photo.children.filter((node) => !node.visible));
+    const read = new Set(idsOf(shownLeaves(photo.children)));
+    const hidden = idsOn(doc, "photo").filter((id) => !read.has(id));
     const shown = hidden.length ? given.filter(({ id }) => !hidden.includes(id)) : given;
     const texts = textsOf(doc);
     const headTexts = head && textsOf(head);
@@ -341,9 +347,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const moves = board.parentsOf(doc, shown, head, (node) => layerOf(node, basis, texts));
     const goes = (id, to) => moves.get(id) === to;
     const isBoards = (layer) => (moves.has(layer.id) ? goes(layer.id, "board") : board.owns(doc, layer, head, toBoard));
-    const live = new Map(photo.children.map((node) => [node.id, node]));
+    const live = new Map(leavesOn(doc, "photo").map((node) => [node.id, node]));
     // Wherever the head has the photo turned: its nodes are read on the basis there is now.
-    const before = new Map(head ? photoOf(head).children.map((node) => [node.id, node]) : []);
+    const before = new Map(head ? leavesOn(head, "photo").map((node) => [node.id, node]) : []);
     // Off the artboard and onto the photo, a layer is as deep as it was when it left it,
     // which the head need not have yet (a depth set just before is no step until nothing
     // more comes); on the artboard nothing is behind the subject.
@@ -351,7 +357,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const offBoard = shown.filter((layer) => !isBoards(layer)).map((layer) => (goes(layer.id, "photo") ? deep(layer) : layer));
     // An id of the artboard's, or that a template's elements have, is none of these, and
     // a new one is not named as what is hidden is.
-    const reserved = idsOf(placedOf(doc)).filter((id) => !goes(id, "photo"));
+    const reserved = idsOn(doc, "board").filter((id) => !goes(id, "photo"));
     const attached = withOwnIds(offBoard, [photo.id, FRAME_ID, ...reserved], `${FRAME_ID}/`, hidden);
     const ids = idsOf(attached);
 
@@ -362,6 +368,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     }
     const kept = new Set(ids);
     for (const id of live.keys()) if (!kept.has(id) && !hidden.includes(id)) out = removeNode(out, id);
+    out = withoutEmptyGroups(out, doc);
     for (const layer of attached) {
       const node = live.get(layer.id);
       const was = node && layerOf(node, basis, texts);
@@ -379,9 +386,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
       if (was && valueEquals(was, layer)) continue;
       const { fields, whole } = node ? changesOf(was, layer, basis) : { whole: attachedFromLegacy(layer, basis.frames, { blobs }) };
       // A lock is none of a v1 layer's fields: what comes off the artboard keeps its own.
-      const locked = !node && goes(layer.id, "photo") && placedOf(doc).some(({ id, locked: own }) => id === layer.id && own === true);
+      const locked = !node && goes(layer.id, "photo") && placeIn(doc, layer.id).node.locked === true;
       out = whole ? putNode(out, locked ? { ...whole, locked: true } : whole) : setNodeFields(out, layer.id, fields);
-      const now = photoOf(out).children.find(({ id }) => id === layer.id);
+      const now = placeIn(out, layer.id).node;
       if (travels) travelled.add(now);
       // The same node, of what it has no place for, or of a number that is a last bit away
       // at an angle: it goes on being read as it was.
@@ -391,11 +398,16 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
         remember(now, basis, settled(legacyFromAttached(withLaidOutWords(now, own), basis.frames, { blobs }), layer), own);
       }
     }
+    // The photo's own children: what is in a group has its place there.
+    const top = new Set(idsOf(photoOf(out).children));
+    const headsOrder = head ? idsOf(photoOf(head).children) : [];
     // What came back onto the photo is again where the head has it among the others.
-    const back = [...moves.keys()].filter((id) => goes(id, "photo") && before.has(id));
-    const order = inPlaceOf(ids, back, [...before.keys()]);
-    // What is hidden is above what it was above where the head has it, or here.
-    out = reorderChildren(out, photo.id, hidden.length ? putBack(order, hidden, [...before.keys(), ...live.keys()]) : order);
+    const back = [...moves.keys()].filter((id) => goes(id, "photo") && headsOrder.includes(id));
+    const order = inPlaceOf(ids.filter((id) => top.has(id)), back, headsOrder);
+    // What was not read, hidden or a group, is above what it was above where the head has it,
+    // or here.
+    const unread = hidden.filter((id) => top.has(id));
+    out = reorderChildren(out, photo.id, unread.length ? putBack(order, unread, [...headsOrder, ...idsOf(photo.children)]) : order);
     const onTheBoard = shown.filter(isBoards).map((layer) => (goes(layer.id, "board") ? { ...layer, zPosition: 1 } : layer));
     const offPhoto = new Set([...moves.keys()].filter((id) => goes(id, "board")));
     // And what goes onto it keeps the lock it had on the photo.
