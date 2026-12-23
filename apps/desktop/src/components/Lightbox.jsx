@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Images, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -205,6 +206,7 @@ export default function Lightbox({
   onToggleProof,
   onAudition,
   onEdit,
+  onCopySmallImage,
   onLeave = undefined, // the user closes it: before it has faded, which onClose is called after
   onClose,
   closeRef,
@@ -287,6 +289,7 @@ export default function Lightbox({
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
+  const canCopySmall = useSmallImageAvailable(currentItem, open && !deferDetail && !onPassOn && onCopySmallImage);
   // While paging, keep the base image moving. Drop the previous RAW demand
   // and wait to request detail until we know which photo the user kept.
   const thumbnail = currentItem?.image_preview_path || currentItem?.preview_path || currentItem?.raw_preview_path;
@@ -965,6 +968,14 @@ export default function Lightbox({
           <div className="lightbox-tools flex items-center rounded-full border border-white/15 bg-black/40 p-0.5 text-white">
             {isPicture && onStartSlideshow && (
               <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
+            )}
+            {onCopySmallImage && isPicture && !onPassOn && (
+              <HeaderAction
+                icon={Images}
+                label={t("gallery.menu.copySmallImage")}
+                disabled={!canCopySmall}
+                onClick={() => onCopySmallImage(currentItem)}
+              />
             )}
             {onEdit && isPicture && !onPassOn && (
               <HeaderAction

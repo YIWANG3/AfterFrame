@@ -729,6 +729,7 @@
       "refreshFromDisk_other": "从磁盘刷新 {{count}} 项",
       "copy": "拷贝",
       "copyPath": "复制文件路径",
+      "copySmallImage": "复制小图",
       "copyName": "复制名称",
       "openWith": "打开方式",
       "openWithMany": "打开方式（{{count}} 项）",

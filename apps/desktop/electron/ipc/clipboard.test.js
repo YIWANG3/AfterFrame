@@ -94,3 +94,81 @@ test("Linux: a text/uri-list goes through Electron's clipboard", async () => {
   assert.equal(spawned.length, 0);
   assert.deepEqual(written, [{ format: "text/uri-list", buffer: "file:///photos/a%20b.jpg\r\nfile:///photos/c.jpg\r\n" }]);
 });
+
+function imageClipboard() {
+  const handlers = new Map();
+  const waiting = new Map();
+  const cancelled = [];
+  const writes = [];
+  const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+  const clipboard = {
+    writeImage(image) { writes.push(image.data); this.image = image; },
+    readImage() { return this.image; },
+    writeText(text) { writes.push(text); },
+  };
+  const { cancelSmallImage } = register({
+    ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+    clipboard,
+    nativeImage: {
+      createFromBuffer: (data) => ({
+        data, isEmpty: () => !data, getSize: () => ({ width: 12, height: 8 }),
+      }),
+    },
+  }, {
+    cancel: (id) => cancelled.push(id),
+    smallImage: ({ id, source }) => new Promise((resolve) => {
+      waiting.set(source, { id, finish: (result) => resolve({ data: source, width: 12, height: 8, ...result }) });
+    }),
+  });
+  const ask = (channel, value) => handlers.get("app:" + channel)({ sender }, value);
+  const start = (source) => ask("copy-small-image", { id: source, source, catalog: "here" });
+  return { start, ask, cancelSmallImage, sender, waiting, writes, clipboard, cancelled };
+}
+
+test("a late small image cannot replace a newer image or a copied path", async () => {
+  const { start, ask, waiting, writes, cancelled, sender } = imageClipboard();
+  const slow = start("slow");
+  const next = start("next");
+  ask("cancel-small-image", "slow");
+  waiting.get("next").finish();
+  assert.deepEqual(await next, { width: 12, height: 8 });
+  waiting.get("slow").finish();
+  assert.deepEqual(await slow, { problem: "cancelled" });
+  const other = start("other");
+  ask("copy-text", "a path");
+  waiting.get("other").finish();
+  assert.deepEqual(await other, { problem: "cancelled" });
+  assert.deepEqual(writes, ["next", "a path"]);
+  assert.deepEqual(cancelled, [waiting.get("slow").id, waiting.get("other").id]);
+  assert.deepEqual(sender.eventNames(), []);
+});
+
+test("no clipboard write on cancellation, a lost window, a catalog switch or a bad image", async () => {
+  const { start, ask, waiting, writes, sender, cancelSmallImage, clipboard } = imageClipboard();
+  for (const stop of [
+    () => ask("cancel-small-image", "photo"),
+    () => sender.emit("destroyed"),
+    () => sender.emit("did-start-loading"),
+    () => sender.emit("render-process-gone"),
+    () => cancelSmallImage(),
+  ]) {
+    const copy = start("photo");
+    stop();
+    waiting.get("photo").finish();
+    assert.deepEqual(await copy, { problem: "cancelled" });
+  }
+  for (const result of [{ problem: "missing" }, { data: null }, { width: 999 }]) {
+    const copy = start("bad");
+    waiting.get("bad").finish(result);
+    assert.deepEqual(await copy, { problem: result.problem || "decode" });
+  }
+  assert.deepEqual(writes, []);
+  clipboard.writeImage = () => { throw new Error("clipboard busy"); };
+  const busy = start("busy");
+  waiting.get("busy").finish();
+  assert.deepEqual(await busy, { problem: "clipboard" });
+  clipboard.writeImage = () => {};
+  const ignored = start("ignored");
+  waiting.get("ignored").finish();
+  assert.deepEqual(await ignored, { problem: "clipboard" });
+});

@@ -72,6 +72,7 @@ import PeopleInspector from "./components/PeopleInspector";
 import usePeopleGroups from "./hooks/usePeopleGroups";
 import DesignSystemPanel from "./components/DesignSystemPanel";
 import ToastStack, { useToasts } from "./components/Toast";
+import { useCopySmallImage } from "./hooks/useCopySmallImage";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
@@ -353,6 +354,7 @@ export default function App() {
   // AI annotation locations into map points (offline gazetteer backfill).
   // New annotations resolve inline at save time in the sidecar.
   const activeCatalogPath = workspace.info?.catalogPath || null;
+  const copySmallImage = useCopySmallImage(activeCatalogPath, pushToast, dismissToast);
   const tagShortcuts = useTagShortcuts(activeCatalogPath, workspace.applyTagShortcut, pushToast);
   useCatalogCatchUp(mapExpanded ? activeCatalogPath : null, async () => {
     const stats = await api.resolveAiLocations();
@@ -2363,6 +2365,7 @@ export default function App() {
                   onDeleteFromCatalog={deleteAssets}
                   onDeleteFromDisk={deleteFromDisk}
                   onCopy={copyAssets}
+                  onCopySmallImage={copySmallImage}
                   onCopyPath={(ids) => copyAssetField(ids, "path")}
                   onCopyName={(ids) => copyAssetField(ids, "name")}
                   onTransferFiles={transferAssets}
@@ -2465,6 +2468,7 @@ export default function App() {
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
         onEdit={featureView ? undefined : openEditor}
+        onCopySmallImage={featureView ? undefined : copySmallImage}
         touch={touch}
         sheet={phoneLayout.sheet}
         onPassOn={phoneLayout.phone ? async () => {

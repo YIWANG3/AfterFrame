@@ -256,7 +256,20 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     });
   }
 
-  return { inspectBatch, measure, preview, isCurrent, clearPreview, write, cancel };
+  // Clipboard consumers get only a new, verified, upright PNG in memory.
+  // No options from the export dialog, no raw file URLs or catalog writes.
+  async function smallImage({ source, id, catalog }, cancelled = () => false) {
+    if (!catalog || catalog !== getCatalogState().currentCatalogPath) return { problem: "cancelled" };
+    const info = await inspect(source);
+    if (info.problem) return info;
+    if (cancelled() || catalog !== getCatalogState().currentCatalogPath) return { problem: "cancelled" };
+    const options = checked({
+      source, id, version: info.version, format: "png", metadata: "strip", size: { mode: "edge", edge: 1600 },
+    });
+    return run(options, null, (result) => result);
+  }
+
+  return { inspectBatch, measure, preview, isCurrent, clearPreview, write, cancel, smallImage };
 }
 
 module.exports = { createPhotoExporter };

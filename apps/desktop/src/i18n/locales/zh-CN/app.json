@@ -154,6 +154,11 @@
     "more": "显示更多"
   },
   "exportPhotos": {
+    "copySmall": {
+      "preparing": "正在准备小图…",
+      "copied": "已复制 {{width}} × {{height}} 像素",
+      "failed": "无法复制小图"
+    },
     "unverified": "无法确认元数据已按要求清理，未导出此照片。",
     "metadata": {
       "label": "元数据",

@@ -11,7 +11,7 @@
 | [压缩和体积上限](03-compression.md) | [#704](https://github.com/YIWANG3/AfterFrame/issues/704) |
 | [预览](04-preview.md) | [#705](https://github.com/YIWANG3/AfterFrame/issues/705) |
 | [元数据和位置隐私](05-metadata.md) | [#706](https://github.com/YIWANG3/AfterFrame/issues/706) |
-| 复制小图 | [#707](https://github.com/YIWANG3/AfterFrame/issues/707) |
+| [复制小图](06-copy-small.md) | [#707](https://github.com/YIWANG3/AfterFrame/issues/707) |
 
 ## 共用规则
 

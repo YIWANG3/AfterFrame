@@ -156,6 +156,11 @@
     "more": "Show more"
   },
   "exportPhotos": {
+    "copySmall": {
+      "preparing": "Preparing a small image…",
+      "copied": "Copied {{width}} × {{height}} px",
+      "failed": "Couldn’t copy the image"
+    },
     "unverified": "Couldn’t verify metadata removal. This photo was withheld.",
     "metadata": {
       "label": "Metadata",

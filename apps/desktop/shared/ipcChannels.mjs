@@ -271,6 +271,8 @@ export const CORE_IPC_METHODS = [
   ["revealPaths", "workspace:reveal-paths", 1],
   ["copyText", "app:copy-text", 1],
   ["copyFiles", "app:copy-files", 1],
+  ["copySmallImage", "app:copy-small-image", 1],
+  ["cancelSmallImage", "app:cancel-small-image", 1],
   ["getDevStaleness", "app:dev-staleness", 0],
   ["relaunchApp", "app:relaunch", 0],
   ["getMcpStatus", "app:mcp-status", 0],

@@ -267,7 +267,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     files: payload?.permanent ? payload?.files : null,
     trashItem: (file) => shell.trashItem(file),
   }));
-  return { clearPhotoPreview: () => photos.clearPreview() };
+  return { clearPhotoPreview: () => photos.clearPreview(), photos };
 }
 
 module.exports = { register };
