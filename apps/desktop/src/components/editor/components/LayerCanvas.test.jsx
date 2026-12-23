@@ -541,7 +541,7 @@ describe("LayerCanvas", () => {
           id: "t", drawn: true, occluded: false, density: 1200, box: { x: 400, y: 300, width: 80, height: 40 },
           piece: { x: 100, y: 60, width: 1000, height: 600 }, cut: true, covered: false, standIn: "drawn", fits: false,
         }, { id: "u", drawn: true, occluded: false, density: 1200, box: { x: 0, y: 0, width: 10, height: 10 }, piece: null, cut: false, covered: null, standIn: null, fits: true }],
-        pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1,
+        pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1, groupComposes: 2,
       });
       await show({ nodes: [{ id: "t", layer: text }, { id: "u", layer: { ...text, id: "u" } }] });
       const stats = handle.stats();
@@ -552,7 +552,7 @@ describe("LayerCanvas", () => {
         },
         { id: "u", drawn: true, occluded: false, density: 1200, box: { x: 0.5, y: 10, width: 5, height: 5 }, piece: null, cut: false, covered: null, standIn: null, fits: true },
       ]);
-      expect(stats).toMatchObject({ pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1 });
+      expect(stats).toMatchObject({ pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1, groupComposes: 2 });
       // The output's box as composed, in the canvas's px.
       expect(stats.target).toEqual({ x: 200, y: 100, width: 1201, height: 801 });
     });

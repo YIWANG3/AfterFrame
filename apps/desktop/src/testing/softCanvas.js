@@ -116,6 +116,14 @@ class SoftContext {
     this.paint(quad(this.matrix, x, y, w, h), () => color);
   }
 
+  clearRect(x, y, width, height) {
+    const { matrix, clips, canvas } = this;
+    if (matrix.some((v, i) => v !== IDENTITY[i]) || clips.length || x || y || width !== canvas.width || height !== canvas.height) {
+      throw new Error("softCanvas: a whole canvas cleared only");
+    }
+    canvas.pixels.fill(0);
+  }
+
   // (image, dx, dy), (image, dx, dy, dw, dh), or with a part of the image first.
   drawImage(image, ...rest) {
     const part = rest.length === 8 ? rest.splice(0, 4) : [0, 0, image.width, image.height];
