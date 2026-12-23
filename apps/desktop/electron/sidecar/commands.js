@@ -405,8 +405,13 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv);
     },
 
-    catalogRoots() {
-      return callJson(["catalog-roots"]).then((rows) => rows || []);
+    catalogSource(request) {
+      const args = ["catalog-source", "--request", JSON.stringify(request)];
+      if (request.action === "list") return callJson(args);
+      return callJsonOneShot(args, 3_600_000, { background: true });
+    },
+    catalogRoots(references = false) {
+      return callJson(references ? ["catalog-roots", "--references"] : ["catalog-roots"]).then((rows) => rows || []);
     },
 
     summary() {
@@ -817,8 +822,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
     // A full-size JPEG of an original the renderer can't decode (HEIF, PSD,
     // TIFF, where there is no sips); media:// serves it in the original's place.
-    transcodeImage(sourcePath, outputPath, { quality } = {}) {
+    transcodeImage(sourcePath, outputPath, { quality, exportPng } = {}) {
       const argv = ["transcode-image", "--source", String(sourcePath), "--output", String(outputPath)];
+      if (exportPng) argv.push("--export-png");
       if (quality) argv.push("--quality", String(quality));
       return callJson(argv);
     },

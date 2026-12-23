@@ -34,6 +34,8 @@ export const CORE_IPC_METHODS = [
   ["getSummary", "workspace:summary", 0],
   ["getCatalogRoots", "workspace:roots", 0],
   ["registerRoots", "workspace:register-roots", 3],
+  ["catalogSource", "workspace:catalog-source", 1],
+  ["catalogHistory", "workspace:catalog-history", 1],
   ["switchCatalog", "workspace:switch-catalog", 1],
   // ── browse & assets ──
   ["browseImages", "workspace:browse", 1],
@@ -98,6 +100,8 @@ export const CORE_IPC_METHODS = [
   ["saveImage", "workspace:save-image", 4],
   ["savePickList", "workspace:save-pick-list", 1],
   ["planCollectionExport", "workspace:plan-collection-export", 1],
+  ["inspectPhotoExport", "workspace:inspect-photo-export", 1],
+  ["exportPhotoCopy", "workspace:export-photo-copy", 1],
   ["exportCollectionItem", "workspace:export-collection-item", 2],
   ["processAndSave", "workspace:process-and-save", 1],
   ["processAndSavePanels", "workspace:process-and-save-panels", 1],

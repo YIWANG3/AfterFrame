@@ -512,7 +512,9 @@ node scripts/mirror-release-cn.mjs v<version>
 It downloads the installers with `gh`, checks each against the SHA-256 GitHub lists, uploads them
 to `v<version>/`, then copies them to `latest/`, and reads every file back anonymously to compare
 its size and MD5. `--dir <path>` uses files already on disk (still checked against GitHub);
-`--dry-run` stops before the upload. It needs `COS_SECRET_ID` and `COS_SECRET_KEY` in the
+`--dry-run` stops before the upload. Last, it starts `deploy-pages.yml`: the deploy writes the newest
+installers' GitHub links into the download pages (`site/scripts/release-links.mjs`), so they download
+the file where the browser can't reach GitHub's API. It needs `COS_SECRET_ID` and `COS_SECRET_KEY` in the
 environment or in the repository's `.env`: the key of a CAM sub-user that can write this bucket
 and nothing else.
 

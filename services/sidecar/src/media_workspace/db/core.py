@@ -66,6 +66,9 @@ _LATEST_COLUMNS = [
     ("assets", "app_rating", "INTEGER"),
     # Pick / reject flag, Lightroom's: 1 picked, -1 rejected, NULL or 0 none.
     ("assets", "app_flag", "INTEGER"),
+    ("assets", "rating_origin", "TEXT"),
+    ("assets", "flag_origin", "TEXT"),
+    ("collection_items", "catalog_source", "TEXT"),
     # How the photo shows: portrait / landscape / square, read off its
     # thumbnail (pixels and EXIF orientation, as the browser draws it). The
     # file's own width/height are as stored, so a camera's upright shot

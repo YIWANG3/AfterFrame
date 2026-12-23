@@ -25,6 +25,7 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
   const realpathLater = realpath ? async (p) => realpath(p) : originals.realpath;
   const isDirectoryLater = isDirectory ? async (p) => isDirectory(p) : async (p) => (await originals.stat(p)).isDirectory();
   const allowedMediaDirs = new Set();
+  const exactFiles = new Set();
   const baselineMediaDirs = []; // catalog-independent entries, survive resets
   const pendingDirs = new Set(); // in-flight addAllowedMediaDir resolutions
   let mediaRootsLoaded = null; // promise — lazily refreshed per catalog
@@ -75,6 +76,7 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
 
   function resetMediaAllowlist() {
     allowedMediaDirs.clear();
+    exactFiles.clear();
     pendingDirs.clear();
     mediaRootsLoaded = null;
     generation += 1;
@@ -88,9 +90,13 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
         if (!getCatalogPath() || !catalogHasDb()) return;
         try {
           const roots = await loadCatalogRoots();
+          if (loading !== generation) return;
+          // Indexed references already use canonical file paths. Authorize
+          // only those originals and never stat the whole external library.
+          for (const root of roots) if (root?.exact && root.path) exactFiles.add(path.resolve(root.path));
           // Roots are on any disk, network shares among them: resolved
           // together, none in step (see the top).
-          const dirs = await Promise.all(roots.filter((root) => root?.path).map(async (root) => {
+          const dirs = await Promise.all(roots.filter((root) => root?.path && !root.exact).map(async (root) => {
             const found = [await canonicalizeLater(root.path)];
             // Roots are often registered per-file (the user imports individual
             // images from anywhere), which would only allow that exact file and
@@ -114,6 +120,7 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
   }
 
   function isAllowedCanonical(resolved, catalog) {
+    if (exactFiles.has(resolved)) return true;
     if (catalog && (resolved === catalog || resolved.startsWith(catalog + path.sep))) return true;
     for (const dir of allowedMediaDirs) {
       if (resolved === dir || resolved.startsWith(dir + path.sep)) return true;

@@ -92,10 +92,10 @@ async function repairLegacySamplePreviews({ catalogPath, source, transport, comm
 //   registerRoots    main.js — allowlist + sidecar register-roots
 function createSampleCatalog({ catalog, source, transport, commands, startImportTask, switchCatalogTo, registerRoots }) {
   // The job id of the import it started, or null.
-  async function prepareCatalogPath() {
+  async function prepareCatalogPath({ existing = false } = {}) {
     console.log("[prepareCatalogPath] catalog:", catalog.path());
     if (!catalog.path()) return null;
-    fs.mkdirSync(catalog.path(), { recursive: true });
+    if (!existing) fs.mkdirSync(catalog.path(), { recursive: true });
     if (!catalog.hasDb()) {
       console.log("[prepareCatalogPath] empty catalog, skipping sidecar migration");
       return null;

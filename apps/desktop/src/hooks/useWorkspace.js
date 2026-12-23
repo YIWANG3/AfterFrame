@@ -1167,6 +1167,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // goes back to the remembered one.
     const fresh = startScope();
     installLoadedScope(fresh, { rows: [] });
+    detailRequestRef.current += 1;
+    setSelectedAssetId(null);
+    setRevealAssetRequest(null);
     setItems([]);
     setDetail(null);
     sourceCheckQueueRef.current.clear();

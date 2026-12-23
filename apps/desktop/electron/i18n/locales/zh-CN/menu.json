@@ -1,4 +1,8 @@
 {
+  "catalogSources": "从其他图库导入与同步…",
+  "copyOriginals": "选择原片副本的存放位置",
+  "recentCatalogs": "打开最近使用的图库",
+  "allCatalogs": "所有图库…",
   "about": "关于 AfterFrame",
   "checkUpdates": "检查更新…",
   "settings": "设置…",

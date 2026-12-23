@@ -426,6 +426,7 @@ _USER_MADE_SQL = """
         OR COALESCE(app_flag, 0) != 0
         OR user_description IS NOT NULL
         OR EXISTS (SELECT 1 FROM asset_tags WHERE asset_id = :id AND source = 'user')
+        OR EXISTS (SELECT 1 FROM catalog_source_items WHERE asset_id = :id)
         OR EXISTS (SELECT 1 FROM collection_items WHERE asset_id = :id)
         OR EXISTS (SELECT 1 FROM asset_locations WHERE asset_id = :id AND source = 'manual')
         OR EXISTS (SELECT 1 FROM asset_links WHERE parent_asset_id = :id AND relation_type = 'edit_source')

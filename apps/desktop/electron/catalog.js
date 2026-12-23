@@ -71,6 +71,7 @@ function createCatalogState({
 
   // The bundled demo library lives under userData — app-owned, apart from
   // real catalogs (see openSampleCatalog in sampleCatalog.js).
+  let generation = 0;
   const samplePath = () => path.join(getUserDataDir(), "afterframe", "sample.afcatalog");
   const isSample = () => !!current && current === samplePath();
 
@@ -80,7 +81,9 @@ function createCatalogState({
   return {
     scratchCatalogPath,
     path: () => current,
+    generation: () => generation,
     set(next) {
+      generation += 1;
       current = next || null;
       return current;
     },

@@ -373,3 +373,21 @@ test("an idle sweep queries listActiveJobs once and disarms its timer until work
     pipeline.stop();
   }
 });
+
+test("a new catalog can start importing while the previous one is still syncing", async () => {
+  const { pipeline } = setup();
+  let release;
+  let began;
+  const entered = new Promise((resolve) => { began = resolve; });
+  const old = pipeline.runCatalogImport(() => new Promise((resolve) => { release = resolve; began(); }));
+  await entered;
+  pipeline.catalogChanged();
+  try {
+    const result = await pipeline.runCatalogImport(() => "ready");
+    assert.equal(result, "ready");
+  } finally {
+    release("finished");
+    await assert.rejects(old, /Catalog changed/);
+    pipeline.stop();
+  }
+});

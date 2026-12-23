@@ -876,6 +876,7 @@ def run_import_job(
     generate_hd: bool = True,
     analyze_colors: bool = True,
     respect_tombstones: bool = False,
+    persist_roots: bool = True,
 ) -> dict[str, Any]:
     thresholds = Thresholds()
     phase_results: list[dict[str, Any]] = []
@@ -1078,6 +1079,7 @@ def run_import_job(
                 refresh=True,
                 progress_callback=resolve_progress,
                 respect_tombstones=respect_tombstones,
+                persist_roots=persist_roots,
                 batch_callback=batch_previews,
                 # Importing a folder again reads only what changed. A photo
                 # that didn't is still matched against the RAW sources, from

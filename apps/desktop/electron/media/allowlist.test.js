@@ -121,3 +121,18 @@ test("a roots load the catalog changed under adds nothing to the next one", asyn
   assert.equal(gate.isAllowedMediaPath("/one-photos/a.jpg"), false, "the first catalog's root");
   assert.equal(await gate.isAllowedMediaPathLoaded("/two-photos/a.jpg"), true);
 });
+
+test("external catalogs authorize individual files, not siblings or recursive roots", async () => {
+  const file = path.resolve("/photos/lr.jpg");
+  const gate = createMediaAllowlist({
+    getCatalogPath: () => path.resolve("/lib.afcatalog"),
+    catalogHasDb: () => true,
+    loadCatalogRoots: async () => [{ exact: true, path: file }],
+    realpath: (p) => p,
+    isDirectory: () => assert.fail("One stat per referenced file would stall a large library"),
+  });
+  assert.equal(await gate.isAllowedMediaPathLoaded(file), true);
+  assert.equal(await gate.isAllowedMediaPathLoaded(path.resolve("/photos/neighbour.jpg")), false);
+  gate.resetMediaAllowlist();
+  assert.equal(gate.isAllowedMediaPath(file), false);
+});

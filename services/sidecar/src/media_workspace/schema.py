@@ -1,9 +1,43 @@
 # Catalog schema version. This is the only authoritative version declaration;
 # migration code and the public db package both import it from here.
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 SCHEMA_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS catalog_sources (
+        source_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        identity TEXT NOT NULL,
+        linked INTEGER NOT NULL,
+        revision TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        albums_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    # No FK to assets: a forgotten photo must stay forgotten on the next sync.
+    """
+    CREATE TABLE IF NOT EXISTS catalog_source_items (
+        source_id TEXT NOT NULL REFERENCES catalog_sources(source_id) ON DELETE CASCADE,
+        file_key TEXT NOT NULL,
+        asset_id TEXT,
+        data_json TEXT NOT NULL,
+        PRIMARY KEY (source_id, file_key)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_source_asset ON catalog_source_items(asset_id)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS catalog_source_tags (
+        source_id TEXT NOT NULL REFERENCES catalog_sources(source_id) ON DELETE CASCADE,
+        asset_id TEXT NOT NULL REFERENCES assets(asset_id) ON DELETE CASCADE,
+        tag TEXT NOT NULL,
+        PRIMARY KEY (asset_id, tag, source_id)
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS catalog_info (
         catalog_id INTEGER PRIMARY KEY CHECK (catalog_id = 1),

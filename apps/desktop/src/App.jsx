@@ -44,6 +44,8 @@ import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
+import CatalogSources from "./components/CatalogSources";
+import CatalogHistory, { showCatalogHistory } from "./components/CatalogHistory";
 import WelcomeOverlay from "./components/WelcomeOverlay";
 import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import MissingFilesBar from "./components/MissingFilesBar";
@@ -242,6 +244,7 @@ export default function App() {
   const [exportCollection, setExportCollection] = useState(null);
   const onExportTree = api.has("planCollectionExport") ? setExportCollection : null;
   const [exportItems, setExportItems] = useState(null);
+  if (exportItems && exportItems.catalog !== workspace.info?.catalogPath) setExportItems(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
   const [jumpCatalog, setJumpCatalog] = useState(null);
@@ -521,6 +524,18 @@ export default function App() {
     setPrimaryId: workspace.setSelectedAssetId,
     setRelatedPrimaryId: workspace.revealAsset,
   });
+  const lastCatalog = useRef(activeCatalogPath);
+  useEffect(() => {
+    if (lastCatalog.current && lastCatalog.current !== activeCatalogPath) {
+      setSelectedIds([]);
+      setSelectionAnchorId(null);
+      setEditorItem(null);
+      setLightboxOpen(false);
+      invalidateAnnotations();
+      invalidateTags();
+    }
+    lastCatalog.current = activeCatalogPath;
+  }, [activeCatalogPath, setSelectedIds, setSelectionAnchorId, setEditorItem]);
   const selectedAssetIds = selectedIds;
   const canPlaySlideshow = viewMode === "assets" && !featureView;
   const { start: startSlideshow, show } = useSlideshow({
@@ -1635,7 +1650,7 @@ export default function App() {
     const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video" && item.asset_type !== "audio");
     if (photos.length) {
       const full = await workspace.completeRows(photos);
-      if (full.length) setExportItems(full);
+      if (full.length) setExportItems({ catalog: workspace.info?.catalogPath, photos: full });
     }
     else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
   }
@@ -2066,6 +2081,7 @@ export default function App() {
               web={!!api.capabilities.web}
               onCreate={handleCreateCatalog}
               onOpen={handleOpenCatalog}
+              onHistory={showCatalogHistory}
               onSample={handleOpenSampleCatalog}
               sampleBusy={sampleBusy}
             />
@@ -2476,6 +2492,14 @@ export default function App() {
         onToggleInfo={() => setLightboxInfo((current) => !current)}
         editedFrom={editedFrom}
       />
+      {api.has("catalogSource") && <CatalogSources key={`sources:${activeCatalogPath}`} target={activeCatalogPath}
+        onShow={() => setSettingsOpen(false)} onApplied={() => {
+          invalidateTags();
+          invalidateAnnotations();
+          void workspace.refreshAll({ preserveView: true });
+          void diskFolders.refresh();
+        }} />}
+      {api.has("catalogHistory") && <CatalogHistory current={catalogPath} onShow={() => setSettingsOpen(false)} onSwitch={workspace.switchCatalog} />}
       <SettingsOverlay
         tagShortcuts={tagShortcuts}
         open={settingsOpen}
@@ -2493,7 +2517,7 @@ export default function App() {
         <CollectionExportDialog collection={exportCollection} onClose={() => setExportCollection(null)} />
       )}
       {exportItems && (
-        <ExportPhotosDialog items={exportItems} onClose={() => setExportItems(null)} pushToast={pushToast} />
+        <ExportPhotosDialog items={exportItems.photos} onClose={() => setExportItems(null)} pushToast={pushToast} />
       )}
       {tagDialog && (
         <TagBatchDialog
@@ -2519,7 +2543,7 @@ export default function App() {
       )}
       {semanticCatalog && (
         <SemanticSearch
-          key={semanticCatalog}
+          key={`semantic:${semanticCatalog}`}
           catalogPath={semanticCatalog}
           initial={workspace.reference?.description || ""}
           scope={workspace.semanticScope}

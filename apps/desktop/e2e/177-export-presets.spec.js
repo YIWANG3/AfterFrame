@@ -5,7 +5,8 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, importAndWait } = require("./helpers/app");
+const { turnHeifClockwise, writeSyntheticDng, readExif } = require("./helpers/images");
 
 sharp.cache(false);
 
@@ -260,6 +261,129 @@ test("Export follows the grid selection, only the visible lightbox photo, and a 
     const jpeg = outputs[0].replace(/\.png$/, ".jpg");
     expect((await sharp(jpeg).metadata()).format).toBe("jpeg");
     expect(fs.readdirSync(out)).toHaveLength(4);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+async function exportShots(dialog, name) {
+  if (!process.env.AF_EXPORT_SHOTS) return;
+  for (const theme of ["dark", "light"]) {
+    await dialog.evaluate((el, value) => { el.ownerDocument.documentElement.dataset.theme = value; }, theme);
+    await dialog.screenshot({ path: path.join(process.env.AF_EXPORT_SHOTS, name + "-" + theme + ".png"), animations: "disabled" });
+  }
+}
+
+// #702. A per-export format never changes the shared preset. The file on
+// disk, including a turned HEIC and a RAW with a small preview, is the test.
+test("convert a mixed selection to WebP, then choose a JPEG background in Chinese", async () => {
+  const ctx = await launchApp({ testName: "export-format", catalogFixture: "empty", lightboxGpu: false });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const phone = path.join(dir, "phone.heic");
+    fs.copyFileSync(path.join(__dirname, "fixtures/heic/iphone-style.heic"), phone);
+    turnHeifClockwise(phone);
+    const model = readExif(phone)["IFD0:Model"];
+    expect(model).toBeTruthy();
+    await writeSyntheticDng(path.join(dir, "camera.dng"), { previewWidth: 256, previewHeight: 144 });
+    await sharp({ create: { width: 180, height: 120, channels: 4, background: "#ff000000" } })
+      .png().toFile(path.join(dir, "logo.png"));
+    await sharp({ create: { width: 250, height: 120, channels: 3, background: "#15af90" } })
+      .webp().toFile(path.join(dir, "graphic.webp"));
+    await sharp({ create: { width: 320, height: 200, channels: 3, background: "#4455af" } })
+      .jpeg().toFile(path.join(dir, "photo.jpg"));
+    const originals = fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name))]);
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(5);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(4).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 5 photos" });
+    const format = dialog.getByLabel("File format", { exact: true });
+    await expect(format).toHaveValue("png");
+    await format.selectOption("webp");
+    await expect(dialog.getByText("This export only")).toBeVisible();
+    await expect(dialog.getByLabel("Fill transparency")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 40_000 });
+    for (const [name, width, height] of [
+      ["phone", 533, 800], ["camera", 2048, 1152], ["logo", 180, 120], ["graphic", 250, 120], ["photo", 320, 200],
+    ]) {
+      const meta = await sharp(path.join(out, name + ".webp")).metadata();
+      expect(meta).toMatchObject({ format: "webp", width, height });
+      if (name === "logo") expect(meta.hasAlpha).toBe(true);
+    }
+    expect(readExif(path.join(out, "phone.webp"))["IFD0:Model"]).toBe(model);
+    await dismissResults(w);
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    await w.keyboard.press(exportKey);
+    const again = w.getByRole("dialog", { name: "导出 5 张照片" });
+    const choose = again.getByLabel("文件格式", { exact: true });
+    await expect(choose).toHaveValue("png");
+    await choose.selectOption("jpeg");
+    const background = again.getByLabel("透明区域填充");
+    await expect(background).toHaveValue("#ffffff");
+    await background.selectOption("#000000");
+    if (process.env.AF_EXPORT_SHOTS) {
+      const presets = again.getByRole("combobox").first();
+      await presets.selectOption("");
+      await exportShots(again, "format");
+      await presets.selectOption({ label: "Prints" });
+      await choose.selectOption("jpeg");
+    }
+    await again.getByRole("button", { name: "导出", exact: true }).click();
+    await expect(again).toHaveCount(0, { timeout: 40_000 });
+    const jpeg = await sharp(path.join(out, "logo.jpg")).raw().toBuffer();
+    expect([...jpeg.subarray(0, 3)]).toEqual([0, 0, 0]);
+    expect(fs.readdirSync(out)).toHaveLength(10);
+    await expect(cards).toHaveCount(5);
+    for (const [name, data] of originals) expect(fs.readFileSync(path.join(dir, name)).equals(data)).toBe(true);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+// A source can disappear after preflight. Keep finished files out of retry,
+// even when the selection also contains something that cannot be flattened.
+test("skip animation, show an offline original, then export only the repaired file", async () => {
+  const ctx = await launchApp({ testName: "export-retry", catalogFixture: "empty" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const source = path.join(dir, "away.jpg");
+    await sharp({ create: { width: 64, height: 48, channels: 3, background: "#236fff" } }).jpeg().toFile(source);
+    await sharp({ create: { width: 64, height: 48, channels: 3, background: "#23ff6f" } })
+      .jpeg().toFile(path.join(dir, "here.jpg"));
+    await sharp(Buffer.concat([Buffer.alloc(4800), Buffer.alloc(4800, 255)]), {
+      raw: { width: 40, height: 80, channels: 3, pageHeight: 40 },
+    }).webp({ loop: 0 }).toFile(path.join(dir, "moving.webp"));
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(3);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(2).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 3 photos" });
+    await expect(dialog.getByText(/Skipped .* Animated/)).toBeVisible();
+    const moved = path.join(userDataDir, "restore.jpg");
+    fs.renameSync(source, moved);
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog.getByText("Original missing or offline")).toBeVisible();
+    expect(fs.readdirSync(out)).toEqual(["here.png"]);
+    fs.renameSync(moved, source);
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await dialog.getByRole("button", { name: "Retry remaining" }).click();
+    await expect(dialog.getByText("1 photo left")).toBeVisible();
+    await expect(dialog.getByText(/Skipped .* Animated/)).toBeVisible();
+    expect(fs.readdirSync(out).sort()).toEqual(["away.png", "here.png"]);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
   } finally {
     await closeApp(app, userDataDir);
   }
