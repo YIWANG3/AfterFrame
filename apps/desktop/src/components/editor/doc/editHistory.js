@@ -16,7 +16,7 @@ import { regrouped, treesOf } from "./copiedTrees";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { leafIdsOf, leavesOf, leavesOn } from "./nodeTree";
-import { ORIGINAL, carriedOver, isOnOriginal, previewSize, sourceEntry, sourceIdOf } from "./photoSources";
+import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, sourceEntry, sourceIdOf } from "./photoSources";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
 import { createTransition } from "./transition";
 
@@ -72,13 +72,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let untouched = null; // { doc }: the baseline, or of an edit opened again the photo before it
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
-  // [{ layer, node, onBoard, on }]; the node of one on the photo there is, or null; `on` the
-  // picture it was copied on, { sid, aspect }
-  let copied = [];
+  let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
   let copiedTrees = []; // how they are grouped (copiedTrees.treesOf)
   let kept = 0; // how many blobs the last pruning left
   let named = 1; // the last number a picture of the photo was named by, in this opening
   let known = {}; // sid → what is known of its file (knowSource)
+  let carriedBy; // how mapHistory carried the steps over to the rendition setPhoto then has
   // What went from the photo to the artboard or back while it is open, and how: what a drag
   // took off it goes back onto it if it is dragged back. No document's, and another photo's
   // is nothing of it.
@@ -93,11 +92,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   }
 
   // That of a document, by the picture its photo is drawn from. One of the photo's very own
-  // shape reads as the photo does, and as the same objects.
+  // shape reads as the photo does, and as the same objects; and goes on so once the photo has a
+  // rendition of another (setPhoto).
   function transitionOf(doc) {
     const { s1Aspect } = sourceEntry(doc);
-    if (isOnOriginal(doc) || s1Aspect === aspect) return ofPhoto;
-    if (!ofShape.has(s1Aspect)) ofShape.set(s1Aspect, createTransition({ s1: { w: s1Aspect, h: 1 }, blobs, env, fromPhoto }));
+    if (isOnOriginal(doc)) return ofPhoto;
+    if (!ofShape.has(s1Aspect)) ofShape.set(s1Aspect, s1Aspect === aspect ? ofPhoto : createTransition({ s1: { w: s1Aspect, h: 1 }, blobs, env, fromPhoto }));
     return ofShape.get(s1Aspect);
   }
   const editOn = (doc) => ({ doc, transition: transitionOf(doc) });
@@ -137,9 +137,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     if (zoom !== cropView.get().zoom) cropView.set({ zoom });
   }
 
-  // Lets go of the pixels nothing can come back to any more: what is copied of what is
-  // attached to the photo is read again to be pasted.
+  // All there is of the edit, and can come back.
+  const documents = () => [live, ...steps, baseline, untouched].flatMap((at) => (at ? [at.doc] : []));
+
+  // Lets go of what nothing can come back to any more: what was read of pictures of a shape,
+  // and pixels. What is copied of what is attached to the photo is read again to be pasted.
   function prune() {
+    const shapes = new Set(documents().map((doc) => sourceEntry(doc).s1Aspect));
+    for (const shape of ofShape.keys()) if (!shapes.has(shape)) ofShape.delete(shape);
     const keys = new Set();
     for (const { doc } of [live, ...steps]) {
       for (const key of blobKeysOf(boardOf(doc).children)) keys.add(key);
@@ -198,9 +203,8 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // change the zoom and not the crop on its way, and the step it began on is to keep
   // the zoom it began at. `carried`: the crop carried over to another rendition of the photo
   // (transition.writeState), which is nothing to another picture. `from`: the document a drag
-  // of the crop began on. Its
-  // margins, where neither the live document nor the current step has them any more, are
-  // worked out from it (transition.writeState).
+  // of the crop began on. Its margins, where neither the live document nor the current step
+  // has them any more, are worked out from it (transition.writeState).
   function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false, from = null } = {}) {
     if (carried && !isOnOriginal(live.doc)) return;
     if (stash) stashView();
@@ -245,16 +249,27 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     push();
   }
 
+  // What is copied of what is attached to the photo goes from picture to picture with that, in
+  // the step from one document to another, or back as far as that step had taken it.
+  function carryCopies(from, to, { isUndo = false } = {}) {
+    if (sourceIdOf(from) === sourceIdOf(to)) return;
+    const [before, after] = isUndo ? [to, from] : [from, to];
+    const { mapNode, mapBack } = carriedOver(before, sourceIdOf(after), sourceEntry(after));
+    const map = isUndo ? mapBack : mapNode;
+    copied = copied.map((copy) => (copy.node ? { ...copy, node: map(copy.node) } : copy));
+  }
+
   // One step back or on. The zoom only moves with the crop: zoomed in, a letter typed
   // and undone, it stays zoomed in.
   function step(by) {
     flushLayerCommit();
-    const to = steps[index + by];
+    const [from, to] = [head(), steps[index + by]];
     if (!to) return;
     stashView();
     const view = sameView(to.doc, live.doc) ? cropView.get() : to.cropView;
     index += by;
     setLive(to.doc);
+    carryCopies(from.doc, to.doc, { isUndo: by < 0 });
     zoomTo(view);
   }
 
@@ -275,16 +290,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     });
   }
 
-  // A node that is copied, on the picture the photo is drawn from now: carried over from the
-  // one it was copied on, as what is attached to the photo is (photoSources.js carriedOver).
-  // The photo's own copies are of the rendition there is (mapHistory).
-  function copiedOnto(doc, node, on) {
-    const from = on.sid === ORIGINAL ? aspect : on.aspect;
-    const { s1Aspect: to } = sourceEntry(doc);
-    if (from === to) return node;
-    return carriedOver(photoOf(doc), { from: previewSize(from), to: previewSize(to), original: previewSize(aspect) }).mapNode(node);
-  }
-
   return {
     get live() { return live; },
     get state() { return stateOf(live); },
@@ -297,7 +302,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** What was copied last (copyNodes), as layers of the photo as it is now. */
     get copiedLayers() {
       const { doc, transition } = live;
-      return copied.map(({ layer, node, on }) => (node ? transition.read(doc, copiedOnto(doc, node, on)) : layer));
+      return copied.map(({ layer, node }) => (node ? transition.read(doc, node) : layer));
     },
     /** The ids of what was copied last that was on the artboard, not on the photo: a copy
      *  of it goes there too. */
@@ -359,11 +364,17 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       if (opening) forgetPictures();
       const given = opening ? photo : { ...photo, slices: boardOf(blank).slices };
       const was = sourceEntry(blank, ORIGINAL);
+      const by = carriedBy;
+      carriedBy = undefined;
       // What the layers read as depends on its shape.
       const reshaped = photo.s1.w / photo.s1.h !== aspect;
       if (reshaped) begin(given);
       const { sources, ...opened } = blankOf(given);
       if (!opening && !reshaped && valueEquals(sources[ORIGINAL], was)) return;
+      if (!opening && reshaped) {
+        const made = new Set(documents().flatMap(({ sources: { [ORIGINAL]: _own, ...others } }) => Object.values(others)));
+        for (const entry of made) onNextRendition(entry, { from: was, to: sources[ORIGINAL], by });
+      }
       // Those that shared a table of their pictures go on sharing one: what is laid out is
       // known by it (boardTransition.js).
       const tables = new Map();
@@ -419,7 +430,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const sources = pictures.length === 1 ? blank.sources : {
         ...doc.sources,
         [ORIGINAL]: blank.sources[ORIGINAL],
-        ...(size && inUse !== ORIGINAL ? { [inUse]: { ...sourceEntry(doc), s1Aspect: size.w / size.h } } : null),
+        ...(size && inUse !== ORIGINAL ? { [inUse]: entryOfSize(sourceEntry(doc), size) } : null),
       };
       named = Math.max(named, ...pictures.map((sid) => Number(/^s(\d+)$/.exec(sid)?.[1] ?? 0)));
       const opened = { ...patchBoard(doc, { slices: slices ?? boardOf(blank).slices }), sources };
@@ -462,6 +473,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       stashView();
       const { doc, transition } = live;
       setLive(transition.writeSource(doc, make, head()?.doc));
+      carryCopies(doc, live.doc);
       if (!sameView(doc, live.doc)) zoomTo({ zoom: 1 });
       push();
     },
@@ -482,8 +494,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** The files the photo is or can again be drawn from, as an array of their paths, each
      *  once: of every step, of the edit there is and of what it began as. */
     sourceFiles() {
-      const documents = [live, ...steps, baseline, untouched].filter(Boolean);
-      const paths = documents.flatMap(({ doc }) => Object.values(doc.sources).map(({ path }) => path));
+      const paths = documents().flatMap(({ sources }) => Object.values(sources).map(({ path }) => path));
       return [...new Set(paths)].filter(Boolean);
     },
     /** `regroup`: the groups new ones among them are put in (copiedTrees.regroupOf), in the
@@ -569,15 +580,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
     /** Copies these of the document's nodes, if copiesOf has any of them; else what was
      *  copied stays. On the photo they stay at their points of it, whatever is done to it,
-     *  or to them, meanwhile, and on another picture of it they are where what is attached
-     *  to it goes (copiedOnto). Each remembers whether it was on the photo or on the
+     *  or to them, meanwhile, and go from picture to picture of it with what is attached to
+     *  it (carryCopies). Each remembers whether it was on the photo or on the
      *  artboard (copiedOnBoard), and the groups it was in (copiedTrees). A copy of a hidden
      *  one is shown, but for what is hidden in a group that is copied. */
     copyNodes(ids) {
       const copies = copiesOf(ids);
       if (!copies.length) return;
-      const on = { sid: sourceIdOf(live.doc), aspect: sourceEntry(live.doc).s1Aspect };
-      copied = copies.map((copy) => ({ ...copy, on }));
+      copied = copies;
       copiedTrees = treesOf(live.doc, ids, copies);
     },
 
@@ -588,8 +598,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      * @param {(state: object) => object} map
      * @param {(node: object) => object} mapNode  of what is attached to the photo: the
      *   live one's and the copied ones' too
+     * @param {number[]} by  how the fractions of the one are the other's (carriedCrop.shapeChange):
+     *   the pictures made of the photo go on being of the same of it (photoSources.onNextRendition)
      */
-    mapHistory(map, mapNode = (node) => node) {
+    mapHistory(map, mapNode = (node) => node, by) {
+      carriedBy = by;
       const mapped = (at, before) => {
         if (!at || !isOnOriginal(at.doc)) return at;
         return { ...at, doc: ofPhoto.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before, { carried: true }) };
@@ -603,8 +616,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
         if (isOnOriginal(next.doc)) before = next.doc;
         return next;
       }), index);
-      if (isOnOriginal(live.doc)) setLive(mapAttached(live.doc, mapNode, head()?.doc));
-      copied = copied.map((copy) => (copy.node && copy.on.sid === ORIGINAL ? { ...copy, node: mapNode(copy.node) } : copy));
+      if (!isOnOriginal(live.doc)) return;
+      setLive(mapAttached(live.doc, mapNode, head()?.doc));
+      copied = copied.map((copy) => (copy.node ? { ...copy, node: mapNode(copy.node) } : copy));
     },
   };
 }
