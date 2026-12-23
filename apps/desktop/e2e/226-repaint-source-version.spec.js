@@ -6,13 +6,14 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
   launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, lacks,
 } = require("./helpers/app");
 const { fingerprintOf } = require("../electron/editRecipes");
-const { writeBlocks, discShift } = require("./helpers/parity");
-const { readRaw } = require("./helpers/pixels");
+const { DISCS, writeBlocks, discShift } = require("./helpers/parity");
+const { readRaw, pixelAt } = require("./helpers/pixels");
 const { repaintPicture, fakeRepaintProvider, addRepaintProvider, startRepaint, repaintEnd, repaint } = require("./helpers/repaint");
 const { registerPhoto } = require("./helpers/slices");
 const { sqlite } = require("./helpers/sqlite");
@@ -589,6 +590,49 @@ test("of five repaints the first is let go of, and is there again for an undo", 
   expect([await sidNow(), await stepsNow()]).toEqual(["s3", [6, 7]]);
   expect(near(await call("sampleSourcePixel"), RED)).toBe(true);
   await dismissToasts(ctx.window);
+});
+
+test("a subject found in the repaint in use is placed on the photo, over itself and over what covers it", async () => {
+  const photo = await photoFor("cliff");
+  await openEditorOn(ctx.window, photo, "ai");
+  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  await call("setTestLayers", [{ id: "wash", type: "overlay", mode: "solid", color: "#000000", opacity: 100, coverage: 1 }]);
+  await call("waitForRender");
+  const steps = await stepsNow();
+
+  // The detection answers with the first disc: a PNG of it, with a pixel of room on each side,
+  // where the app may read it.
+  const [{ at: [fx, fy], rgb }] = DISCS;
+  const [cx, cy, r] = [Math.round(fx * 1536), Math.round(fy * 1024), 50];
+  const file = path.join(dir, "cliff-disc.png");
+  const size = 2 * r + 2;
+  await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><circle cx="${r + 1}" cy="${r + 1}" r="${r}" fill="rgb(${rgb})"/></svg>`)).png().toFile(file);
+  await ctx.app.evaluate(({ ipcMain }, answer) => {
+    ipcMain.removeHandler("workspace:sticker-detect");
+    ipcMain.handle("workspace:sticker-detect", () => answer);
+  }, { scratchDir: null, instances: [{ index: 1, absolutePath: file, width: size, height: size, bbox: { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r } }] });
+
+  await call("selectLayers", ["photo"]);
+  await openTool(ctx.window, "inspect");
+  await ctx.window.getByTestId("image-cutout").click();
+  await ctx.window.getByRole("button", { name: "Detect subjects", exact: true }).click();
+  await ctx.window.getByTestId("place-cutout").click();
+  await expect.poll(async () => (await call("getState")).layers.length, { timeout: 15_000 }).toBe(2);
+
+  // One step: a layer over the wash, picked, with its panel; and nothing in the library.
+  await call("waitForRender");
+  expect(await stepsNow()).toEqual([steps[0] + 1, steps[1] + 1]);
+  const { layers, selectedIds, tool } = await call("getState");
+  const cut = layers.find(({ id }) => id !== "wash");
+  expect([cut.type, selectedIds, tool]).toEqual(["sticker", [cut.id], "inspect"]);
+  expect(await ctx.window.evaluate(() => window.mediaWorkspace.stickerList())).toEqual([]);
+  // The repaint's own pixels, inside the rim and nowhere out of it.
+  const out = await readRaw(await saved());
+  for (const [dx, dy] of [[0, 0], [r - 2, 0], [1 - r, 0], [0, r - 2], [0, 1 - r]]) expect(pixelAt(out, cx + dx, cy + dy).slice(0, 3), `${dx},${dy}`).toEqual(rgb);
+  for (const [dx, dy] of [[r + 1, 0], [-r - 2, 0], [0, r + 1], [0, -r - 2]]) expect(pixelAt(out, cx + dx, cy + dy).slice(0, 3), `${dx},${dy}`).toEqual([0, 0, 0]);
+  await call("undo");
+  await call("waitForRender");
+  expect((await call("getState")).layers.map(({ id }) => id)).toEqual(["wash"]);
 });
 
 for (const [how, closes] of [["over one on its repaint", false], ["after one on its repaint was closed", true]]) {
