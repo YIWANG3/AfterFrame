@@ -19,6 +19,13 @@ export function resizeRatio(center, start, cur) {
   return Math.hypot(cur.x - center.x, cur.y - center.y) / sd;
 }
 
+/** The upright box about these points: { x, y, width, height }. */
+export function boundsOf(points) {
+  const [xs, ys] = [0, 1].map((axis) => points.map((point) => point[axis]));
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
 // Smart-guide snap for one axis: try the dragged element's [left, center, right]
 // (center ± half) against each target line; when one is within `thresh`, return
 // the adjusted center + the guide line. Used for element-to-element alignment.

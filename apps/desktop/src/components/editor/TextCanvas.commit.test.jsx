@@ -16,6 +16,7 @@ import { elementsOf, hookHost } from "../../testing/hookHost";
 import TextCanvas from "./TextCanvas";
 
 const imageRect = { x: 0, y: 0, width: 1920, height: 1080 };
+const MOVED = { ids: ["t"], leaves: ["t"], isOne: true };
 const text = { id: "t", type: "text", text: "Tokyo", x: 0.3, y: 0.3, rotation: 0, fontSize: 72 };
 
 let listeners;
@@ -40,7 +41,8 @@ function rendered(canvas, kind) {
 
 function host(props) {
   return hookHost(TextCanvas, {
-    tool: "text", layers: [text], selectedIds: new Set(["t"]), imageRect, onSelectionChange() {}, onPatch() {}, onLayersCommit() {}, ...props,
+    tool: "text", layers: [text], selection: { moved: MOVED, hasHandles: true, outlined: [] }, imageRect,
+    onPick: () => ({ drags: true, released: null, moved: MOVED }), onSelect() {}, onOpen: () => true, onPatch() {}, onLayersCommit() {}, ...props,
   });
 }
 const layerProps = (canvas) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t").props;
@@ -63,13 +65,13 @@ describe("TextCanvas tells the layer canvas", () => {
     const onResizingChange = vi.fn();
     const canvas = host({ onResizingChange });
     const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
-    for (const type of ["move", "rotate"]) {
-      layerProps(canvas).onDragStart(pointer([600, 300]), type);
+    for (const press of [(e) => layerProps(canvas).onPress(e), (e) => layerProps(canvas).onHandle(e, "rotate")]) {
+      press(pointer([600, 300]));
       listeners.pointermove(pointer([640, 320]));
       listeners.pointerup(pointer([640, 320]));
     }
     expect(onResizingChange).not.toHaveBeenCalled();
-    layerProps(canvas).onDragStart(pointer([700, 324]), "resize");
+    layerProps(canvas).onHandle(pointer([700, 324]), "resize");
     expect(onResizingChange.mock.calls).toEqual([["t"]]);
     listeners.pointermove(pointer([760, 324]));
     listeners.pointerup(pointer([760, 324]));
@@ -81,7 +83,7 @@ describe("TextCanvas tells the layer canvas", () => {
     const canvas = host({ onGesture, onGestureEnd });
     const at = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
     const stops = effects.passive.map((run) => run()).filter(Boolean);
-    layerProps(canvas).onDragStart(at([600, 300]), "move");
+    layerProps(canvas).onPress(at([600, 300]));
     listeners.pointermove(at([640, 320]));
     expect(onGesture).toHaveBeenCalledTimes(1);
     for (const stop of stops) stop();

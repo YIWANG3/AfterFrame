@@ -100,6 +100,7 @@ const fire = (node, name, event = {}) => act(async () => propsOf(node)[name]({ c
 
 const IMAGE = { x: 100, y: 50, width: 960, height: 540 };
 const STAGE = { width: 1200, height: 700 };
+const NOTHING = { moved: { ids: [], leaves: [], isOne: false }, hasHandles: false, outlined: [] };
 const layer = (fields) => ({
   id: "t", type: "text", text: "Hello", fontFamily: "Inter", fontSize: 96, fontWeight: 400, italic: false, tracking: 0, lineHeight: 1.2,
   textCase: "none", align: "center", fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, x: 0.5, y: 0.5,
@@ -134,7 +135,7 @@ function Stage({ initial, pinned = null, seen }) {
     <div>
       <LayerCanvas ref={canvasRef} compositor={compositor} nodes={nodes} rect={image} size={STAGE} typed={typed} typedBox={boxRef} pictures={new Map()} />
       <TextCanvas
-        tool="text" layers={layers} selectedIds={new Set()} imageRect={image} onSelectionChange={() => {}} pinnedSide={() => pinned}
+        tool="text" layers={layers} selection={NOTHING} imageRect={image} onPick={() => {}} onSelect={() => {}} onOpen={() => true} pinnedSide={() => pinned}
         onPatch={(patch) => setLayers((was) => was.map((one) => ({ ...one, ...patch[one.id] })))}
         onLayersCommit={() => { seen.steps += 1; }}
         onEditingChange={setTyped} onDraft={(id, text) => canvasRef.current?.draft(id, text)} editBoxRef={boxRef}

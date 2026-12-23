@@ -714,17 +714,17 @@ export function LayerCanvas({
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold,
       panning: now < timers.current.panUntil, editing: typed, now,
     });
-    const { queued, waiting, nodes: drawn, drafts, stillIn = 0, rasters } = compositor.stats();
+    const { queued, waiting, nodes: drawn, drafts, stillIn = 0, rasters, groupComposes } = compositor.stats();
     // A piece waits for what it needs to stand still (R5's C6), a group moved by a part of a
     // px to be still: drawn again once they are, or once what is held is no longer, the later
     // (`later` keeps one timer).
     if (stillIn > 0) later(Math.max(stillIn, timers.current.heldUntil - now));
-    // Written down for a test that traces this canvas: the pictures made so far, what was
-    // held (true: all), each node's size by id (a text's fontSize, a sticker's scale), the
-    // words each text was drawn with (its draft's or its own), and when, by the clock what is
-    // held is timed by.
+    // Written down for a test that traces this canvas: the pictures and the groups' canvases
+    // made so far, what was held (true: all), each node's size by id (a text's fontSize, a
+    // sticker's scale), the words each text was drawn with (its draft's or its own), and
+    // when, by the clock what is held is timed by.
     testHooks()?.layersComposed(canvas, () => ({
-      rasters, held: hold === true ? true : hold ? [...hold] : null,
+      rasters, groupComposes, held: hold === true ? true : hold ? [...hold] : null,
       sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
       texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
       time: now,
