@@ -56,6 +56,7 @@ module.exports = (ctx) => {
         const { provider: active, model: uiModel } = configured;
         const status = await deps.startAiRepaintTask({
           sourcePath: detail.image_path,
+          originAssetId: String(args.asset_id),
           prompt: String(args.prompt),
           provider: active.id,
           providerType: active.type,
