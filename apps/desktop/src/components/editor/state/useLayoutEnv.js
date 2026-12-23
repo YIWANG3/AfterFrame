@@ -69,7 +69,7 @@ function sidOf(doc) {
  *   settle({ limit, isWanted }) → Promise<boolean>: until what is laid out is as it will
  *     be (everything it needs come, or failed, and laid out with), true; false when that
  *     took longer than `limit` ms, or it is not wanted any more
- *   prepare(make, { limit, isWanted }) → Promise<{ exif, pictures } | null>: until what a
+ *   prepare(make, { limit, isWanted }) → Promise<{ exif, pictures, env } | null>: until what a
  *     command makes of the edit can be drawn whole (prepare's own comment)
  *   readPhoto({ limit, isWanted }) → Promise<boolean>: until the photo as it is seen is
  *     read, for a background made from it that is about to be put on (readPhoto's comment)
@@ -336,9 +336,10 @@ export function useLayoutEnv({
    * @param {object} options
    *   limit: how long, in ms
    *   isWanted: whether it is still worth waiting
-   * @returns {Promise<{ exif: object, pictures: Map } | null>} that EXIF, and the logos it
-   *   is drawn with by their src (a save draws them from the sticker cache); null when it is
-   *   not wanted any more
+   * @returns {Promise<{ exif: object, pictures: Map, env: object } | null>} that EXIF, the
+   *   logos it is drawn with by their src (a save draws them from the sticker cache), and what
+   *   it was laid out with, for a command that goes by the layout; null when it is not wanted
+   *   any more
    */
   const prepare = useCallback(async (make, { limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
     const deadline = performance.now() + limit;
@@ -383,7 +384,7 @@ export function useLayoutEnv({
       return had.pending(needsResources(doc, laidWith), missing);
     };
     await had.ready(left, { limit: Math.max(0, deadline - performance.now()), isWanted });
-    return isWanted() ? { exif, pictures } : null;
+    return isWanted() ? { exif, pictures, env: laidWith } : null;
   }, [store, readPhotoBy]);
 
   const tryOn = useCallback((make) => setTried(make ? { make, visit } : null), [visit]);

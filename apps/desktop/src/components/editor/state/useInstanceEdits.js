@@ -1,29 +1,34 @@
 // What the editor does to the template's instance, of its elements (docs/edit-document.md 3.9,
 // 7.4 and U2): what of them is changed and deleted, for the Frame panel's row; one shown in an
 // inspector, whether it can be restored and detached; and those commands, each one step. A
-// detached one is a node of the user's own, and selected.
+// detached one is a node of the user's own, and selected; so is everything of the template at
+// once (detachAll).
 
 import { useMemo } from "react";
 import { isTaken } from "../doc/commands";
 import {
-  componentOf, deletedElementsOf, detachableOf, detachElement, frameOf, restoreAll, restoreElement,
+  componentOf, deletedElementsOf, detachableOf, detachedIn, detachElement, detachFrame, frameOf, restoreAll, restoreElement, whyFrameStays,
 } from "../doc/frameCommands";
 import { kindOf } from "../doc/layerCommands";
 import { resolveArtboard } from "../doc/layout";
 import { FRAME_ID } from "../doc/legacy";
 import { changesOf, isChanged } from "../doc/overrides";
 import { elementKeys } from "../doc/resolveInstance";
+import { layOutColoured } from "../doc/transition";
+import { templateName } from "../layers/layerLabels";
+import { newGroupId } from "../textState";
 
 const ELEMENT = `${FRAME_ID}/`;
 
 /** The key of an element's id: "frame/model" → "model". */
 export const keyOfElement = (id) => id.slice(ELEMENT.length);
 
-/** The id a detached element is given: one of its own, after its key. */
-export function detachedIdOf(doc, key) {
+/** The id a detached element is given: one of its own, after its key. `taken`: a Set of others
+ *  it cannot have. */
+export function detachedIdOf(doc, key, taken = null) {
   for (let n = 1; ; n += 1) {
     const id = n === 1 ? `detached-${key}` : `detached-${key}-${n}`;
-    if (!isTaken(doc, id)) return id;
+    if (!isTaken(doc, id) && !taken?.has(id)) return id;
   }
 }
 
@@ -37,11 +42,16 @@ export function detachedIdOf(doc, key) {
  *   changeFrame(run): runs a command of the frame's, the view fitted where the output has
  *     another shape (EditorOverlay)
  *   setSelectedIds, t: the editor's
- * @returns {{ changed, removed, elementOf, restore, restoreAll, detach }}
+ * @returns {{ changed, removed, elementOf, restore, restoreAll, detach, detachAll }}
  *   changed: how many of the elements shown are changed; removed: those deleted, as
  *     deletedElementsOf has them
  *   elementOf(id): of a template's element, { restorable, detach: detachableOf's }; else null
  *   restore(key), restoreAll(), detach(key): one step each; detach says whether it was done
+ *   detachAll(): the whole template, once what is made of it can be drawn whole
+ *     (useLayoutEnv.prepare, which waits for a logo in the colour it is given then): null
+ *     where it cannot be detached (whyFrameStays), else
+ *     made(doc): the document that would be, to be asked what it needs
+ *     command(exif, env): the step, laid out with prepare's `env`, and what it made selected
  */
 export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command, changeFrame, setSelectedIds, t }) {
   const frame = frameOf(doc);
@@ -67,17 +77,36 @@ export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command,
   function detach(key) {
     const now = editRef.current.doc;
     const env = envRef.current;
-    // Laid out without the colours the app gives it on this background: the node starts
-    // from the template's own.
-    const laidOut = env && resolveArtboard(now, env);
-    if (!laidOut || !detachableOf(now, laidOut, key).ok) return false;
+    const seen = env && layOutColoured(now, env);
+    if (!seen || !detachableOf(now, seen, key).ok) return false;
     const id = detachedIdOf(now, key);
     framed((live) => {
-      const at = live === now ? laidOut : resolveArtboard(live, env);
-      return detachableOf(live, at, key).ok && !isTaken(live, id) ? detachElement(live, key, { layout: at, id, blobs }) : live;
+      const at = live === now ? seen : layOutColoured(live, env);
+      return detachableOf(live, at, key).ok && !isTaken(live, id) ? detachElement(live, key, { env, seen: at, id, blobs }) : live;
     });
     setSelectedIds(new Set([id]));
     return true;
+  }
+
+  function detachAll() {
+    const now = editRef.current.doc;
+    const env = envRef.current;
+    if (!env || whyFrameStays(now, resolveArtboard(now, env))) return null;
+    // One group, however often it is made.
+    const groupId = newGroupId();
+    const detached = (live, laidWith) => detachFrame(live, {
+      env: laidWith, seen: layOutColoured(live, laidWith), blobs, groupId,
+      idOf: (key, taken) => detachedIdOf(live, key, taken), name: templateName(componentOf(live), t),
+    });
+    return {
+      made: (live) => detached(live, envRef.current ?? env),
+      command(_exif, laidWith) {
+        const before = editRef.current.doc;
+        command((live) => detached(live, laidWith));
+        const after = editRef.current.doc;
+        if (after !== before) setSelectedIds(new Set(detachedIn(before, after)));
+      },
+    };
   }
 
   return {
@@ -87,5 +116,6 @@ export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command,
     restore: (key) => framed((live) => restoreElement(live, key)),
     restoreAll: () => framed(restoreAll),
     detach,
+    detachAll,
   };
 }
