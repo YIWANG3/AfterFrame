@@ -48,6 +48,10 @@ Choosing the sample library during setup starts a short tour. The tour can be
 replayed from the sample banner and ends when the user leaves that library.
 Tour progress stays in memory.
 
+[Setup in English, dark theme](review/assets/first-run/setup-dark.jpg) ·
+[Setup in Simplified Chinese, light theme](review/assets/first-run/setup-light.jpg) ·
+[Sample library tour](review/assets/first-run/sample-tour.jpg)
+
 ## Tag shortcuts
 
 In **Settings → Shortcuts → Tag shortcuts**, choose an existing tag and press
