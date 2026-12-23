@@ -1,5 +1,5 @@
-// Several layers of an edit, or a group, moved on the stage as one (docs/edit-document.md 11,
-// U3): a drag by any of them takes them all, as one step and with no picture drawn anew; what
+// Several layers of an edit, or a group, moved on the stage as one (docs/edit-document.md 3.8
+// and 3.13): a drag by any of them takes them all, as one step and with no picture drawn anew; what
 // the photo's own data says and logos keep their side, what is locked and selected by itself
 // stays, what is locked or hidden in a group that goes, goes along; the edges and the middle of
 // all of it snap to what stays, never to one another. What the user put on the artboard and

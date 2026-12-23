@@ -593,8 +593,8 @@ describe("a layer's hit box and a sticker's shape", () => {
 });
 
 // Where a layer is drawn is the plan's (R5 plan 丙4): its box is there, at the plan's angle
-// and size; what a drag gives is how far the pointer went (丙5), for the layer's own place to
-// go as far, and it snaps by where the boxes are drawn.
+// and size; what a drag gives is how far the pointer went, for the layer's own place to go as
+// far, and it snaps by where the boxes are drawn.
 describe("a layer placed by the plan", () => {
   const other = { ...text, id: "other", x: 0.8, y: 0.3 };
   // Drawn elsewhere than the layers say: a text 2/1920 of the output to the right and

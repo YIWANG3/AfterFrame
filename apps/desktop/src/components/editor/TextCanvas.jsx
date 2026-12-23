@@ -376,8 +376,9 @@ export default function TextCanvas({
   // A ref this puts the element the typed text's editor is placed by in (null once none is
   // typed in): the layer canvas moves it to where it draws the words (LayerCanvas's typedBox).
   editBoxRef = null,
-  // Told the ids of the layers a handle resizes (a Set) as that begins, null once it ends (the
-  // layer canvas holds a text with effects resized: R5's risk 18; and each text of several).
+  // Told the ids of the layers a handle resizes (a Set) as that begins, null once it ends:
+  // meanwhile the layer canvas stretches a text with effects, and each text of several, and
+  // makes it at its size once the pointer rests.
   onResizingChange = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
@@ -398,8 +399,8 @@ export default function TextCanvas({
   // Where each layer is drawn, by id (R5 plan 丙4): the plan's layers as the stage and the
   // file draw them (EditorOverlay's, drawablesOf), in the same units as `layers`. A layer's
   // box is there, at its angle and size; one the plan does not draw (hidden, wholly off
-  // the artboard) is where `layers` has it. What a gesture writes is of `layers`, by the
-  // pointer's way from where it began (丙5).
+  // the artboard) is where `layers` has it. A gesture is told as how far the pointer went from
+  // where it began (onGesture), never as a place.
   placed = null,
 }) {
   const dragRef = useRef(null);
@@ -512,7 +513,7 @@ export default function TextCanvas({
       if (type === "move") {
         // Where it is drawn, moved with the pointer, then snapped there: its left/center/right
         // edges snap to other layers' edges/centers (and the canvas's). What is given is how
-        // far that is: the place of each layer that goes is moved as far (丙5).
+        // far that is: the place of each layer that goes is moved as far.
         let nx = shown.x + (me.clientX - e.clientX) / imageRect.width;
         let ny = shown.y + (me.clientY - e.clientY) / imageRect.height;
         const sx = snapAxis(nx, half.hw, targetsX, 6 / imageRect.width);
