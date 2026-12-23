@@ -9,9 +9,10 @@
 // takes the one without, read already. Read where they are `wanted`: at once for another
 // picture, a LUT or a cut on its own (an undo), and for a cut that goes on changing (the
 // crop's box or the ruler dragged) once it has been still a moment. Until they are read
-// there are none, never those of another picture.
+// there are none, never those of another picture: one that is about to be shown can have
+// them read before (`prepare`).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { releaseCanvasImage } from "../render/canvasHelpers";
 import { paletteOfSamples, paletteSampleOf } from "../render/frameBackdrop";
 import { inMemoryCopy } from "../render/inMemoryCopy";
@@ -20,9 +21,24 @@ import { drawPlainLayer, plainLayerPlan, plainPartsKey } from "../render/plainLa
 import { sourceId } from "../render/roiRaster";
 
 // How long a cut that goes on changing has to be still before its colours are read (as
-// sampleBase and useSettledPalette wait), and how many samples are kept.
+// sampleBase and useSettledPalette wait), and how many samples are kept: of four pictures of
+// the photo, the last cut or two and a LUT or two of each.
 const SETTLE_MS = 150;
-const KEPT_SAMPLES = 6;
+const KEPT_SAMPLES = 24;
+
+// The samples the colours of a picture of the photo are mixed of, { key, picture, strength }:
+// it without the LUT, then its graded copy where there is one. None without a picture.
+// `turned`: { base, s1, grade }, see prepare.
+function samplesOf({ base, s1, grade = null }, edit) {
+  const picture = pickPicture({
+    preview: base, transformedPreview: base, s1,
+    gradedPreview: grade?.canvas, gradedTransformed: grade?.canvas, gradedId: grade?.id, lutShown: !!grade,
+  }, { tier: "preview" });
+  if (!picture) return [];
+  const key = plainPartsKey(edit, { s1, base });
+  const without = { key, picture, strength: 0 };
+  return picture.turned.graded ? [without, { key: `${key}|${grade.id}:${grade.revision}`, picture, strength: 1 }] : [without];
+}
 
 /**
  * @param {object} o
@@ -36,6 +52,12 @@ const KEPT_SAMPLES = 6;
  *   ready: there is one, graded by the LUT chosen
  *   draw(): it as it is now, on a canvas the caller releases; null without a picture
  *   palette: { key, ready, get() } its colours ({ top, bottom }), null until they are read
+ *   prepare(turned, edit) → Promise<boolean>: reads the colours of a picture that is about
+ *     to be shown, with that edit. `turned`: { base, s1, grade }, it turned and mirrored,
+ *     the size of the photo it is of, and the turned copy under the LUT, useLutTool's
+ *     gradeOf(): { canvas, id, revision }, null without one. Whether they could be read;
+ *     never rejects
+ *   isReady(turned, edit): whether there is nothing of them left to read
  */
 export function usePlainLayer({
   open, pictures, edit, strength = 1, gradedRevision = null, gradeCurrent = true, paletteWanted = false,
@@ -61,14 +83,43 @@ export function usePlainLayer({
   // The two samples: of the picture without the LUT (`baseKey`), and of its graded copy
   // where there is one, seen or not (`gradedKey`). Each kept by its key, the last few, a
   // sample or null where it could not be read.
-  const graded = open && pictures.gradedTransformed ? pickPicture({ ...pictures, lutShown: true }, { tier: "preview" }) : null;
-  const baseKey = picture && s1
-    ? plainPartsKey(edit, { s1, base: picture.turned.base })
-    : null;
-  const gradedKey = baseKey && graded?.turned.graded ? `${baseKey}|${graded.lutId}:${gradedRevision}` : null;
-  const [samples, setSamples] = useState(() => new Map());
-  const wanted = !!(open && paletteWanted && baseKey);
-  const toRead = wanted ? [baseKey, gradedKey].filter((k) => k && !samples.has(k)) : [];
+  const { gradedTransformed, gradedId } = pictures;
+  const grading = gradedTransformed && { canvas: gradedTransformed, id: gradedId, revision: gradedRevision };
+  const own = picture ? samplesOf({ base: picture.turned.base, s1, grade: grading }, edit) : [];
+  const [baseKey = null, gradedKey = null] = own.map((sample) => sample.key);
+  const [samples] = useState(() => new Map());
+  const [, sampled] = useReducer((count) => count + 1, 0);
+  const inUse = useRef([]);
+  inUse.current = [baseKey, gradedKey];
+  const toRead = paletteWanted ? own.filter((sample) => !samples.has(sample.key)) : [];
+
+  // Draws them now and reads them in the worker, of one picture and edit; not kept where
+  // `isWanted` says by then that they are not any more.
+  const read = useCallback(async (wanted, { s1: size, edit: e }, isWanted = () => true) => {
+    const drawn = [];
+    let found = [];
+    try {
+      const plan = plainLayerPlan(e, { s1: size, tier: wanted[0].picture.turned.size });
+      for (const sample of wanted) drawn.push(drawPlainLayer(plan, sample.picture, sample.strength));
+      const copies = await Promise.all(drawn.map((canvas) => inMemoryCopy(canvas, "palette")));
+      found = copies.map((copy) => copy && paletteSampleOf(copy));
+      copies.forEach((copy) => copy && releaseCanvasImage(copy));
+    } catch (error) {
+      console.warn("[usePlainLayer] the photo's colours could not be read:", error?.message || error);
+    }
+    drawn.forEach((canvas) => releaseCanvasImage(canvas));
+    if (!isWanted()) return;
+    for (const [i, sample] of wanted.entries()) {
+      samples.delete(sample.key);
+      samples.set(sample.key, found[i] ?? null);
+    }
+    // The oldest go, but never the two now in use (a LUT browsed reads graded ones only).
+    for (const k of samples.keys()) {
+      if (samples.size <= KEPT_SAMPLES) break;
+      if (!inUse.current.includes(k)) samples.delete(k);
+    }
+    sampled();
+  }, [samples]);
 
   // When the cut last changed, and whether that came on the heels of the change before it,
   // of the same picture: a drag of the crop's box or of the ruler, whose next step is a
@@ -82,55 +133,20 @@ export function usePlainLayer({
     cutRef.current = { key: baseKey, source, at, quick: was.source === source && at - was.at < SETTLE_MS };
   }, [baseKey, source]);
 
-  const asked = toRead.join("\n");
+  const asked = toRead.map((sample) => sample.key).join("\n");
   useEffect(() => {
     if (!asked) return undefined;
-    const keys = asked.split("\n");
     let alive = true;
     // Of this render's picture and edit, which the keys are of.
-    const read = () => {
-      let drawn = [];
-      try {
-        const plan = plainLayerPlan(edit, { s1, tier: picture.turned.size });
-        drawn = keys.map((k) => (k === baseKey ? drawPlainLayer(plan, picture, 0) : drawPlainLayer(plan, graded, 1)));
-      } catch (error) {
-        console.warn("[usePlainLayer] the photo could not be drawn for its colours:", error?.message || error);
-      }
-      const done = (read) => {
-        if (!alive) return;
-        setSamples((was) => {
-          const next = new Map(was);
-          for (const [i, k] of keys.entries()) {
-            next.delete(k);
-            next.set(k, read[i] ?? null);
-          }
-          // The oldest go, but never the two now in use (a LUT browsed reads graded ones only).
-          for (const k of next.keys()) {
-            if (next.size <= KEPT_SAMPLES) break;
-            if (k !== baseKey && k !== gradedKey) next.delete(k);
-          }
-          return next;
-        });
-      };
-      Promise.all(drawn.map((canvas) => inMemoryCopy(canvas, "palette")))
-        .then((copies) => {
-          const read = copies.map((copy) => copy && paletteSampleOf(copy));
-          copies.forEach((copy) => copy && releaseCanvasImage(copy));
-          done(read);
-        }, (error) => {
-          console.warn("[usePlainLayer] the photo's colours could not be read:", error?.message || error);
-          done([]);
-        })
-        .finally(() => drawn.forEach((canvas) => releaseCanvasImage(canvas)));
-    };
+    const start = () => { void read(toRead, { s1, edit }, () => alive); };
     // A cut that goes on changing is read once it has been still: nothing shows the colours
     // while it does (the crop tool's stage has no frame), and they are read by the time it
     // is left. Anything else at once, a cut that changed quickly but has been still since
     // (dragged before the colours were wanted, the Frame tool opened after the crop) too.
     const { key: cut, quick, at } = cutRef.current;
-    const settle = quick && cut === baseKey && performance.now() - at < SETTLE_MS && keys.includes(baseKey);
-    const timer = settle ? setTimeout(read, SETTLE_MS) : null;
-    if (!settle) read();
+    const settle = quick && cut === baseKey && performance.now() - at < SETTLE_MS && toRead[0].key === baseKey;
+    const timer = settle ? setTimeout(start, SETTLE_MS) : null;
+    if (!settle) start();
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -155,5 +171,13 @@ export function usePlainLayer({
     };
   }, [baseKey, gradedKey, ready, lutOn, baseSample, gradedSample, strength]);
 
-  return { key, ready: !!picture && !!s1 && gradeCurrent, draw, palette };
+  const isReady = useCallback((turned, e) => samplesOf(turned, e).every((sample) => samples.has(sample.key)), [samples]);
+  const prepare = useCallback(async (turned, e) => {
+    const all = samplesOf(turned, e);
+    const missing = all.filter((sample) => !samples.has(sample.key));
+    if (missing.length) await read(missing, { s1: turned.s1, edit: e });
+    return all.length > 0 && all.every((sample) => !!samples.get(sample.key));
+  }, [samples, read]);
+
+  return { key, ready: !!picture && !!s1 && gradeCurrent, draw, palette, prepare, isReady };
 }
