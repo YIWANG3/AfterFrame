@@ -55,6 +55,8 @@ function sidOf(doc) {
  *   sizes: { [sid]: { w, h } }, the size of the picture each of them is shown with;
  *     `sourceImage`'s for the one there is, where it has none here
  *   blobs: the edit's blob store
+ *   pictures: the pictures its stickers are drawn from (useStickerImageCache): the size of one
+ *     (pictureSize) is that of the same
  *   plain: usePlainLayer's, the photo as it is seen; whenGraded: useLutTool's
  *   envRef: { current }, set to `env` as soon as it is known in a render: the edit's
  *     history lays its document out with it (useEditDocument)
@@ -84,7 +86,7 @@ function sidOf(doc) {
  *   tried: the `make` laid out, if one is
  */
 export function useLayoutEnv({
-  open, item, itemKey, active, doc, sourceImage, sids = [], sizes = {}, blobs = null, plain, whenGraded, envRef = null, layoutOf = null,
+  open, item, itemKey, active, doc, sourceImage, sids = [], sizes = {}, blobs = null, pictures, plain, whenGraded, envRef = null, layoutOf = null,
 }) {
   // Another photo, and the same one opened again: nothing is known of it. The editor
   // stays mounted while it is closed, so a time it is open is counted.
@@ -100,7 +102,7 @@ export function useLayoutEnv({
   const own = open && boardOf(doc).children.length > 1;
   const needed = !!trying || own;
 
-  const resources = useFrameResources({ active, needed, item, photoKey, blobs });
+  const resources = useFrameResources({ active, needed, item, photoKey, blobs, pictures });
   const { exif, exifKey, profile, logos: read, frame } = resources;
   const [store] = useState(() => createLayoutEnv({ dom: measureTextWidthDOM, isLoaded: fontLoaded }));
   const [samples] = useState(() => createSampleBase({ onChange: () => store.touch() }));

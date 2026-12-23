@@ -106,8 +106,10 @@ const AS_DATA = { same: valueEquals };
  *   photoKey: what tells this photo from the next (and this time it is open from the
  *     last); the pictures are had again for another
  *   blobs: the edit's blob store, for a picture that is in it
+ *   pictures: useStickerImageCache's, which its layers are drawn from: a sticker's is one of
+ *     them. The same for as long as the editor is there
  */
-export function useFrameResources({ active, needed = false, item, photoKey = item?.asset_id ?? null, blobs = null }) {
+export function useFrameResources({ active, needed = false, item, photoKey = item?.asset_id ?? null, blobs = null, pictures }) {
   const wanted = active || needed;
   // Reads under way (the photo's detail, the profile, the registry), so that what waits
   // for them knows when there are none.
@@ -230,7 +232,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   const listenersRef = useRef(new Set());
   const frameRef = useRef(null);
   const frame = useMemo(() => {
-    const load = frameLoaders({ logos: loadLogos, blobs: () => blobsRef.current });
+    const load = frameLoaders({ logos: loadLogos, blobs: () => blobsRef.current, pictures });
     let came = new Set();
     let telling = null;
     const tell = () => {

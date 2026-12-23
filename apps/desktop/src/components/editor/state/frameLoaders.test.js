@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mine = vi.hoisted(() => ({ logos: [] }));
 vi.mock("../../../api", () => ({ default: { listPersonalLogos: async () => ({ logos: mine.logos }) } }));
 
+import { createBlobStore } from "../doc/blobStore";
 import { invalidatePersonalLogos } from "../render/personalLogos";
+import { createStickerPictures } from "../render/stickerPictures";
 import { frameLoaders } from "./frameLoaders";
 
 // A picture that has loaded as soon as it has a src, but for one that is not there; and a
@@ -57,5 +59,18 @@ describe("a sticker", () => {
   it("that a recipe kept is loaded from where it is", async () => {
     expect((await load.stickers(asset("/library/edit-assets/00/cat.png"))).src).toBe("media:///library/edit-assets/00/cat.png");
     expect(await load.stickers(asset(undefined))).toBeNull();
+  });
+
+  it("of the edit is the picture its layer is drawn from, a file's or the edit's own pixels", async () => {
+    const pictures = createStickerPictures();
+    const blobs = createBlobStore();
+    const own = { kind: "blob", sha1: blobs.put("data:image/png;base64,AAAA") };
+    const { stickers } = frameLoaders({ logos: async () => ({}), blobs: () => blobs, pictures });
+    const drawn = new Picture();
+    pictures.set("data:image/png;base64,AAAA", drawn);
+    expect(await stickers(own)).toBe(drawn);
+    expect(await stickers(asset("/kept/cat.png"))).toBe(pictures.get("/kept/cat.png"));
+    expect(pictures.size).toBe(2);
+    expect(await stickers({ kind: "blob", sha1: "b0" })).toBeNull();
   });
 });

@@ -96,5 +96,10 @@ export function createFrameResources({ load, onSettled = () => {} }) {
     }
   }
 
-  return { get, during, pending, ready };
+  /** Lets go of all there is of a kind. What is asked for again is had again. */
+  function forget(kind) {
+    for (const [key, resource] of all) if (resource.kind === kind) all.delete(key);
+  }
+
+  return { get, during, pending, ready, forget };
 }

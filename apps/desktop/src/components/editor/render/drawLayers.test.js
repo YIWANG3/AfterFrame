@@ -123,6 +123,19 @@ describe("layerDrawer", () => {
     expect(drawn).toContain(pictures[0]);
     expect(cache.size).toBe(0);
   });
+
+  // Split's is made once, before there is any.
+  it("takes one that came to the cache since, and does not load it again", async () => {
+    vi.stubGlobal("Image", class { constructor() { throw new Error("loaded again"); } });
+    const cache = new Map();
+    const { loadLayerPictures, drawLayersToCtx } = layerDrawer(cache);
+    const picture = { complete: true, naturalWidth: 10, naturalHeight: 10 };
+    cache.set("data:recoloured", picture);
+    await loadLayerPictures(LAYERS);
+    cache.delete("data:recoloured");
+    drawLayersToCtx(context(), 100, 100, LAYERS);
+    expect(drawn).toContain(picture);
+  });
 });
 
 describe("what is drawn without", () => {

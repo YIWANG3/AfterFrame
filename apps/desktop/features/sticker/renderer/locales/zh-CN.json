@@ -29,8 +29,13 @@
   "pickColor": "选择自定义颜色",
   "name": "名称",
   "stickerName": "贴纸名称",
+  "placeOnPhoto": "放到照片上",
+  "placing": "正在放置…",
+  "placeFailed": "没能放到照片上。",
+  "cutoutName": "抠图",
   "saveSticker": "保存贴纸",
   "saving": "正在保存…",
+  "saveFailed": "贴纸没能保存",
   "savedTitle": "贴纸已保存",
   "savedMsg": "已添加到贴纸库",
   "view": {

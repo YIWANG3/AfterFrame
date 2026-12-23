@@ -1,11 +1,11 @@
 // Detection as the panel runs it: the real panel on react-dom, the picture and
 // the main process played by the test.
 
-import { act, StrictMode } from "react";
+import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recorder } from "../../../src/components/editor/render/testing/recordingContext";
-import { drawOutlinePreview } from "./bakeOutline";
+import { drawOutlinePreview, loadImage } from "./bakeOutline";
 import StickerPanel from "./StickerPanel";
 
 const api = vi.hoisted(() => ({
@@ -15,7 +15,16 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../src/api", () => ({ default: api }));
-vi.mock("../../../src/ui", () => ({ SliderRow: () => null, TextInput: () => null }));
+// What is typed in a field, by its placeholder.
+const fields = vi.hoisted(() => ({}));
+vi.mock("../../../src/ui", () => ({
+  SliderRow: () => null,
+  TextInput: ({ placeholder, onChange }) => { fields[placeholder] = onChange; return null; },
+}));
+const cutout = vi.hoisted(() => ({ cutoutPixels: null }));
+vi.mock("./cutoutLayer", () => ({ cutoutPixels: (...args) => cutout.cutoutPixels(...args) }));
+const baking = vi.hoisted(() => ({ bakeOutline: null }));
+vi.mock("./bakeOutline", async (original) => ({ ...(await original()), bakeOutline: (...args) => baking.bakeOutline(...args) }));
 vi.mock("../../../src/components/collage/ColorPickerPopover", () => ({ default: () => null }));
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [fallback, () => {}] }));
 
@@ -46,7 +55,7 @@ function stubDocument() {
   Object.assign(document, {
     createElement: (tag) => new FakeNode(tag.toUpperCase(), document),
     createElementNS: (ns, tag) => new FakeNode(tag, document),
-    createTextNode: (data) => ({ nodeType: 3, data }),
+    createTextNode: (data) => ({ nodeType: 3, data, set nodeValue(text) { this.data = text; } }),
   });
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", { document, addEventListener: () => {}, removeEventListener: () => {}, HTMLIFrameElement: class {} });
@@ -78,6 +87,7 @@ const panel = (props) => (
 const show = (props) => act(async () => root.render(panel(props)));
 const hide = () => act(async () => root.render(null));
 const detectButton = () => all(container).find((node) => node.nodeName === "BUTTON" && textOf(node).includes("detectSubjects"));
+const buttonOf = (label) => all(container).find((node) => node.nodeName === "BUTTON" && textOf(node) === label);
 // Not waited for: a detection may take until the test says so.
 const detect = () => act(async () => { propsOf(detectButton()).onClick(); });
 const shown = () => textOf(container);
@@ -221,6 +231,251 @@ describe("leaving the panel during a detection", () => {
   });
 });
 
+describe("putting a found subject on the photo", () => {
+  const LUT = { id: "teal", strength: 0.6 };
+  const CUT = { dataUrl: "data:image/png;base64,AQID", natural: { w: 9, h: 9 }, anchor: { u: 0.4, v: 0.5 }, scale: 0.2 };
+  const LOOKED_AT = { source: { name: "the photo" }, geometry: { angle: 2 }, plan: { ops: [] } };
+  const TWO = { ...FOUND, instances: [...FOUND.instances, { index: 2, absolutePath: "/tmp/afterframe-sticker-1/instance_1.png", width: 5, height: 5 }] };
+  const grader = ({ id, strength }) => `${id} at ${strength}`;
+  let onPlace;
+  let props;
+  beforeEach(() => {
+    renderInput.mockImplementation(async () => ({ pngBytes: PNG, ...LOOKED_AT }));
+    cutout.cutoutPixels = vi.fn(async () => CUT);
+    onPlace = vi.fn();
+    props = { onPlace, grader, lut: LUT, picture: 1 };
+  });
+
+  const placeButton = () => all(container).find((node) => node.attributes["data-testid"] === "place-cutout");
+  const place = () => act(async () => { propsOf(placeButton()).onClick(); });
+  const isOff = (button) => "disabled" in button.attributes;
+
+  it("gives what was cut of the one that is chosen, graded by the photo's LUT, under its name, and leaves the library alone", async () => {
+    api.stickerDetect = vi.fn(async () => TWO);
+    api.stickerSave = vi.fn();
+    await show(props);
+    await detect();
+    const cells = all(all(container).find((node) => node.attributes["data-testid"] === "detected-sticker-grid")).filter((node) => node.nodeName === "BUTTON");
+    await act(async () => propsOf(cells[1]).onClick());
+    await act(async () => fields.stickerName(" tabby "));
+    await place();
+    expect(cutout.cutoutPixels.mock.calls).toEqual([[{ ...LOOKED_AT, instance: TWO.instances[1], grade: "teal at 0.6" }]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+    expect(api.stickerSave).not.toHaveBeenCalled();
+  });
+
+  it("calls each of several by its number, until one is given a name", async () => {
+    api.stickerDetect = vi.fn(async () => TWO);
+    await show(props);
+    await detect();
+    const cells = all(all(container).find((node) => node.attributes["data-testid"] === "detected-sticker-grid")).filter((node) => node.nodeName === "BUTTON");
+    const choose = (index) => act(async () => propsOf(cells[index]).onClick());
+    await place();
+    await choose(1);
+    await place();
+    await act(async () => fields.stickerName("tabby"));
+    await choose(0);
+    await place();
+    expect(onPlace.mock.calls.map(([{ name }]) => name)).toEqual(["cat 1", "cat 2", "tabby"]);
+  });
+
+  it("calls it what the panel does, and where that was cleared by what it is", async () => {
+    await show(props);
+    await detect();
+    await place();
+    await act(async () => fields.stickerName(" "));
+    await place();
+    expect(onPlace.mock.calls.map(([{ name }]) => name)).toEqual(["cat", "cutoutName"]);
+  });
+
+  it("says it is at it, and does nothing else meanwhile", async () => {
+    const cutting = waiting();
+    cutout.cutoutPixels = vi.fn(() => cutting.promise);
+    await show(props);
+    await detect();
+    const button = placeButton();
+    expect(textOf(button)).toBe("placeOnPhoto");
+    await place();
+    expect(textOf(button)).toBe("placing");
+    // From the keys the focus is on it, and stays: it is off by its aria-disabled alone.
+    expect(button.attributes).toMatchObject({ "aria-disabled": "true" });
+    expect(isOff(button)).toBe(false);
+    expect(isOff(buttonOf("saveSticker"))).toBe(true);
+    expect(isOff(all(container).filter((node) => node.nodeName === "BUTTON" && textOf(node) === "").at(-1))).toBe(true); // Reset
+    await place();
+    expect(cutout.cutoutPixels).toHaveBeenCalledTimes(1);
+    await act(async () => cutting.resolve(CUT));
+    expect(onPlace).toHaveBeenCalledTimes(1);
+  });
+
+  it("is cut again where the photo's LUT was undone meanwhile", async () => {
+    const [first, second] = [waiting(), waiting()];
+    cutout.cutoutPixels = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await show(props);
+    await detect();
+    await place();
+    await show({ ...props, lut: { ...LUT } }); // the same one
+    await show({ ...props, lut: { ...LUT, strength: 1 } });
+    await act(async () => first.resolve({ ...CUT, dataUrl: "data:before" }));
+    expect(onPlace).not.toHaveBeenCalled();
+    await act(async () => second.resolve(CUT));
+    expect(cutout.cutoutPixels.mock.calls.map(([{ grade }]) => grade)).toEqual(["teal at 0.6", "teal at 1"]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cat" }, placeButton()]]);
+  });
+
+  it("has the name it was given meanwhile, and goes to the editor as it is by then", async () => {
+    const cutting = waiting();
+    cutout.cutoutPixels = vi.fn(() => cutting.promise);
+    const before = vi.fn();
+    await show({ ...props, onPlace: before });
+    await detect();
+    await place();
+    await act(async () => fields.stickerName("tabby"));
+    await show(props);
+    await act(async () => cutting.resolve(CUT));
+    expect(before).not.toHaveBeenCalled();
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+  });
+
+  it("says that it could not, and can be asked again", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    cutout.cutoutPixels = vi.fn().mockRejectedValueOnce(new Error("no table"));
+    await show(props);
+    await detect();
+    await place();
+    expect(shown()).toContain("placeFailed");
+    expect(said).toHaveBeenCalledTimes(1);
+    said.mockRestore();
+    expect(onPlace).not.toHaveBeenCalled();
+    cutout.cutoutPixels = vi.fn(async () => CUT);
+    await place();
+    expect(shown()).not.toContain("placeFailed");
+    expect(onPlace).toHaveBeenCalledTimes(1);
+  });
+
+  // The tool left, or its photo another one: `after` is what is on screen by then.
+  const ends = {
+    "the tool was left": () => hide(),
+    "it is another picture": () => show({ ...props, picture: 2 }),
+  };
+  for (const [what, end] of Object.entries(ends)) {
+    it(`does nothing once ${what}, whether it could be cut or not`, async () => {
+      for (const how of ["resolve", "reject"]) {
+        const said = vi.spyOn(console, "error").mockImplementation(() => {});
+        const cutting = waiting();
+        cutout.cutoutPixels = vi.fn(() => cutting.promise);
+        await show(props);
+        await detect();
+        await place();
+        await end();
+        await act(async () => cutting[how](how === "resolve" ? CUT : new Error("the PNG is gone")));
+        expect(onPlace).not.toHaveBeenCalled();
+        expect(shown()).not.toContain("placeFailed");
+        expect(said).not.toHaveBeenCalled();
+        said.mockRestore();
+        await hide();
+      }
+    });
+  }
+});
+
+// Outside act(), as in the app: an effect is undone a task after the render that did it, and
+// the pixels can come in between.
+it("does nothing where the pixels come just as the panel goes", async () => {
+  const cutting = waiting();
+  cutout.cutoutPixels = () => cutting.promise;
+  const onPlace = vi.fn();
+  await show({ onPlace, grader: () => null, lut: null });
+  await detect();
+  await act(async () => { propsOf(all(container).find((node) => node.attributes["data-testid"] === "place-cutout")).onClick(); });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  await new Promise((resolve) => {
+    const Gone = () => {
+      useLayoutEffect(() => {
+        cutting.resolve({});
+        setTimeout(resolve, 20);
+      }, []);
+      return null;
+    };
+    root.render(<Gone />);
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  expect(onPlace).not.toHaveBeenCalled();
+});
+
+describe("saving a found subject", () => {
+  const ENTRY = { id: "s1", sourceLabel: "cat" };
+  const BAKED = { bytes: PNG, width: 25, height: 25 };
+  const save = () => act(async () => { propsOf(buttonOf("saveSticker")).onClick(); });
+  beforeEach(() => {
+    baking.bakeOutline = vi.fn(async () => BAKED);
+    api.stickerSave = vi.fn(async () => ENTRY);
+  });
+
+  it("goes on where the photo is turned back, or the tool left, meanwhile: its folder stays until it is over", async () => {
+    for (const end of [() => show({ picture: 2 }), hide]) {
+      const reading = waiting();
+      baking.bakeOutline = vi.fn(() => reading.promise);
+      api.stickerCleanupScratch.mockClear();
+      toasts = [];
+      await show({ picture: 1 });
+      await detect();
+      await save();
+      await end();
+      expect(api.stickerCleanupScratch).not.toHaveBeenCalled();
+      await act(async () => reading.resolve(BAKED));
+      expect(api.stickerSave).toHaveBeenLastCalledWith(expect.objectContaining({ ...BAKED, name: "cat", instanceIndex: 1 }));
+      expect(toasts).toMatchObject([{ title: "savedTitle" }]);
+      expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+      await hide();
+      expect(api.stickerCleanupScratch).toHaveBeenCalledTimes(1);
+    }
+    expect(api.stickerSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("says what went wrong, in the panel, where it can be tried again, or where that is gone all the same", async () => {
+    api.stickerSave = vi.fn().mockRejectedValueOnce(new Error("disk full"));
+    await show();
+    await detect();
+    await save();
+    expect(shown()).toContain("disk full");
+    expect(api.stickerCleanupScratch).not.toHaveBeenCalled();
+    const writing = waiting();
+    api.stickerSave = vi.fn(() => writing.promise);
+    await save();
+    await hide();
+    await act(async () => writing.reject(new Error("still full")));
+    expect(toasts).toMatchObject([{ title: "saveFailed", message: "still full" }]);
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+  });
+});
+
+describe("another picture", () => {
+  it("lets go of what was found in the one before, and of its folder, and detects anew", async () => {
+    await show({ picture: 1 });
+    await detect();
+    await show({ picture: 1, cropped: true }); // another crop box is the same picture
+    expect(shown()).toContain("detected");
+    await show({ picture: 2 });
+    expect(shown()).not.toContain("detected");
+    expect(detectButton()).toBeTruthy();
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+    await detect();
+    expect(shown()).toContain("detected");
+  });
+
+  it("is not looked at by a detection of the one before that comes back late", async () => {
+    const looking = waiting();
+    api.stickerDetect = vi.fn(() => looking.promise);
+    await show({ picture: 1 });
+    await detect();
+    await show({ picture: 2 });
+    await act(async () => looking.resolve(FOUND));
+    expect(shown()).not.toContain("detected");
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+  });
+});
+
 describe("what the caption says will be looked at", () => {
   it("is the whole image, the cropped photo, or the selection with its size", async () => {
     await show();
@@ -233,6 +488,11 @@ describe("what the caption says will be looked at", () => {
     expect(shown()).toContain("25% × 10%");
     expect(shown()).not.toContain("detectsCrop");
   });
+});
+
+it("says of a picture that is gone that it could not be read", async () => {
+  vi.stubGlobal("Image", class { set src(_) { this.onerror({ type: "error" }); } });
+  await expect(loadImage("media:///tmp/gone.png")).rejects.toThrow("The picture could not be read: gone.png");
 });
 
 // What will be saved, with the outline as thick against the picture as it will be in the

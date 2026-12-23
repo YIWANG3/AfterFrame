@@ -191,6 +191,17 @@ describe("what is laid out", () => {
     expect(Object.isFrozen(laidWith)).toBe(true);
   });
 
+  it("has a sticker's size of the picture its layer is drawn from", async () => {
+    const pictures = { ready: vi.fn(async () => ({ naturalWidth: 300, naturalHeight: 200 })) };
+    const cat = { kind: "file", path: "/stickers/cat.png" };
+    const sizes = [];
+    layouts.asks = (laidWith) => sizes.push(laidWith.pictureSize(cat));
+    await show({ doc: docOf([TEXT]), pictures });
+    await later();
+    expect([sizes[0], sizes.at(-1)]).toEqual([null, { w: 300, h: 200 }]);
+    expect(pictures.ready.mock.calls).toEqual([["/stickers/cat.png"]]);
+  });
+
   // apply_frame's (frameEnv.js): the same parts, of the same photo.
   it("is the env envFor makes of the photo", async () => {
     await show({ doc: docOf([TEXT]) });
