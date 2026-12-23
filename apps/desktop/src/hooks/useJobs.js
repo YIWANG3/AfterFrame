@@ -37,7 +37,7 @@ export default function useJobs(bridgeRef) {
       else if (meta.jobType === "preview") final = await api.getPreviewStatus();
       else if (meta.jobType === "enrichment") final = await api.getEnrichmentStatus();
       else if (meta.jobType === "annotation") final = await api.getAnnotationJobStatus();
-      else if (meta.jobType === "ai_repaint") final = await api.getAiRepaintStatus();
+      else if (meta.jobType === "ai_repaint") final = await api.getAiRepaintStatus({ jobId: meta.jobId });
       else if (meta.jobType === "people_index") final = await api.getPeopleIndexStatus();
       else if (meta.jobType === "colors") final = await api.getColorsStatus();
       else if (meta.jobType === "semantic") final = await api.getSemanticJob(meta.jobId);

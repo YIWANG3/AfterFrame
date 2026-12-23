@@ -14,6 +14,8 @@ vi.mock("../api", () => ({
     getEnrichmentStatus: async () => ({ status: "succeeded" }),
     getPreviewStatus: async () => ({ status: "succeeded" }),
     getPreviewSettings: async () => ({ generateHd: false }),
+    // Another repaint has started by then: the latest is not the one that ended.
+    getAiRepaintStatus: async ({ jobId } = {}) => (jobId ? { jobId, status: "failed", error: "HTTP 503" } : { jobId: "next", status: "running" }),
   },
 }));
 
@@ -58,6 +60,16 @@ it("delivers Verify Files and both other completions once when React batches all
   expect(jobs.lastFinishedJob.jobId).toBe("p");
   expect(window.dispatchEvent).toHaveBeenCalledTimes(1);
   expect(window.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "semantic:changed" }));
+});
+
+it("reports how the repaint that ended did, not the one that started since, and shows its photo in the grid", async () => {
+  const onFinish = vi.fn();
+  const refreshAll = vi.spyOn(bridge.current, "refreshAll");
+  act(() => root.render(<Host onFinish={onFinish} />));
+  jobs.pokeJobs({ jobId: "r", jobType: "ai_repaint" });
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(onFinish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ jobId: "r", jobType: "ai_repaint", status: "failed", error: "HTTP 503" }));
+  expect(refreshAll).toHaveBeenCalledExactlyOnceWith({ preserveView: true });
 });
 
 it("discards completions on a catalog switch, including any still in flight", async () => {
