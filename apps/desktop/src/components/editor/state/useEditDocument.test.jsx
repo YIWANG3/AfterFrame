@@ -5,13 +5,14 @@ import { env } from "node:process";
 import { act, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createGroup, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { boardOf, featherOf, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
+import { gathered, placeIn } from "../doc/nodeTree";
 import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
 import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
@@ -654,6 +655,20 @@ for (const strict of [false, true]) {
       });
       expect(editor.editorState).toMatchObject({ quarterTurns: 0, crop: BASE_STATE.crop });
       expect(editor.layers).toHaveLength(1);
+    });
+
+    it("says how what is copied is grouped, and groups what is pasted so, in one step", () => {
+      run((h) => h.commitLayers(() => TEXT));
+      const [{ id }] = TEXT;
+      run((h) => h.command((doc) => gathered(doc, [id], createGroup({ id: "g", name: "Sky" }))));
+      editor.copyNodes(["g"]);
+      expect(editor.getCopiedTrees()).toEqual([{ group: { name: "Sky", opacity: 100, visible: true, locked: false }, children: [{ leaf: 0, visible: true, locked: false }] }]);
+      const { historyIndex } = editor;
+      const regroup = [{ id: "g2", ids: ["pasted"], group: editor.getCopiedTrees()[0].group, leaves: { pasted: { visible: false, locked: true } } }];
+      run((h) => h.commitLayers((now) => [...now, { ...h.getCopiedLayers()[0], id: "pasted" }], { regroup }));
+      expect(editor.historyIndex).toBe(historyIndex + 1);
+      expect(placeIn(editor.edit.doc, "pasted")).toMatchObject({ groups: ["g2"], node: { visible: false, locked: true } });
+      expect(editor.layers).toEqual(TEXT);
     });
 
     it("renders what it was before as what it was, and nothing for a write of nothing", () => {

@@ -15,6 +15,7 @@ import { quadOfLayer } from "../boardLayers";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
 import { boardOf, isTaken, patchBoard, photoOf, setOcclusion } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
+import { regroupOf } from "../copiedTrees";
 import { createEditHistory } from "../editHistory";
 import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
 import { componentOf, detachableOf, detachElement, frameOf, restoreAll, restoreElement, unitOf } from "../frameCommands";
@@ -982,10 +983,11 @@ function operations(chance, sides) {
   // What makes groups: some of one side in one, a group's own put in its place, and one with
   // nothing in it, as an edit that was saved can have.
   let count = 0;
-  const newGroup = () => {
+  const newId = () => {
     count += 1;
-    return createGroup({ id: `group-${count}`, name: pick([null, "Sky"]), opacity: pick([100, 100, 40, 0]), visible: random() < 0.9, locked: random() < 0.1 });
+    return `group-${count}`;
   };
+  const newGroup = () => createGroup({ id: newId(), name: pick([null, "Sky"]), opacity: pick([100, 100, 40, 0]), visible: random() < 0.9, locked: random() < 0.1 });
   const ofGroups = {
     grouped() {
       const { doc } = history.live;
@@ -1013,6 +1015,27 @@ function operations(chance, sides) {
       const [parent] = pick(orders(doc));
       const group = newGroup();
       history.command((now) => withChildren(now, parent, [...childrenOf(now, parent), group]));
+    },
+    // Copied, with groups or not, and pasted as the Text tool does it: what it was grouped as,
+    // but for the groups that are empty.
+    pastedGrouped() {
+      usual.copiedNodes();
+      const { doc } = history.live;
+      if (history.layers.length > 14) return;
+      const pasted = history.copiedLayers.map((layer) => layers.pastedOf(layer, history.copiedOnBoard.has(layer.id)));
+      const { regroup, top } = regroupOf(history.copiedTrees, idsOf(pasted), newId);
+      const given = [...history.layers, ...pasted];
+      history.commitLayers(given, { ...layers.written(given), regroup });
+      const now = history.live.doc;
+      const asTree = (tree) => (tree.group ? { ...tree.group, children: tree.children.map(asTree) } : { visible: tree.visible, locked: tree.locked });
+      const nodeTree = (node) => (isGroup(node)
+        ? { name: node.name, opacity: node.opacity, visible: node.visible, locked: node.locked, children: node.children.map(nodeTree) }
+        : { visible: node.visible, locked: node.locked });
+      const found = difference(top.map((id) => nodeTree(nodeIn(now, id))), history.copiedTrees.map((tree) => ({ ...asTree(tree), visible: true, locked: false })));
+      if (found) throw new Error(`pasted, it is grouped in another way: ${found}`);
+      const made = new Set(idsOf(pasted));
+      for (const { id } of [...attachedOf(now), ...ownOf(now)]) if (!made.has(id) && !valueEquals(placeIn(now, id).groups, placeIn(doc, id).groups)) throw new Error(`${id} is in another group`);
+      moved.pasted += regroup.length;
     },
   };
   return { usual, unusual, rare, ofGroups };
@@ -1274,7 +1297,7 @@ function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
 
 // What takes groups apart or brings others: back and forth in the steps, the text panel's
 // Reset, a photo opened, and what is done to the groups themselves.
-const MAKES_GROUPS = new Set([...LOSES_HIDDEN, "grouped", "ungrouped", "groupEmpty"]);
+const MAKES_GROUPS = new Set([...LOSES_HIDDEN, "grouped", "ungrouped", "groupEmpty", "pastedGrouped"]);
 const ORDERS = new Set(["orderedNodes", "stepped"]);
 const NAMES = new Set(["shown", "locked", "renamed", "staleHidden"]);
 
@@ -1351,7 +1374,7 @@ export const STEPS = 200;
 /** What the edits of a run came to, for a run to see that it did what it is for. */
 export const newReport = () => ({
   steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, hidden: 0, stale: 0,
-  regionsBack: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0,
+  regionsBack: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0,
 });
 
 // What goes back and forth in the steps, sets the slices, or makes the steps anew: the
@@ -1403,8 +1426,8 @@ export function runEdit(seed, report, { groups = false } = {}) {
   // often one half past a margin's far edge went, and how often one that may go was dragged
   // all past the artboard's edge and stayed whose it was.
   // `stale`: how often one was hidden after a tool read the layers that wrote them then.
-  // `groupedOnPhoto` …: how many groups were made there, and with one in them.
-  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0 };
+  // `groupedOnPhoto` …: how many groups were made there, with one in them, and pasted.
+  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0 };
   // `touched`: the ids the layers panel's last operation named.
   // `detachedIds`: how many ids detached elements have been given.
   const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, env, moved, touched: new Set(), detachedIds: 0 };
@@ -1483,5 +1506,6 @@ export function runEdit(seed, report, { groups = false } = {}) {
   report.groupedOnPhoto += moved.groupedOnPhoto;
   report.groupedOnBoard += moved.groupedOnBoard;
   report.nested += moved.nested;
+  report.pasted += moved.pasted;
   return { ...sides, ops: Object.keys(ops), fail };
 }

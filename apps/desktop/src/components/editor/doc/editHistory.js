@@ -12,6 +12,7 @@ import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
 import { createCrossings } from "./crossings";
+import { regrouped, treesOf } from "./copiedTrees";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { leafIdsOf, leavesOf, leavesOn } from "./nodeTree";
@@ -66,6 +67,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
+  let copiedTrees = []; // how they are grouped (copiedTrees.treesOf)
   let kept = 0; // how many blobs the last pruning left
   // What went from the photo to the artboard or back while it is open, and how: what a drag
   // took off it goes back onto it if it is dragged back. No document's, and another photo's
@@ -259,6 +261,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get copiedOnBoard() {
       return new Set(copied.filter(({ onBoard }) => onBoard).map(({ layer }) => layer.id));
     },
+    /** The groups what was copied last was in, by where each layer is in copiedLayers
+     *  (copiedTrees.treesOf). */
+    get copiedTrees() { return copiedTrees; },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
@@ -380,9 +385,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       zoomTo({ zoom });
       push();
     },
-    commitLayers(layers, options) {
+    /** `regroup`: the groups new ones among them are put in (copiedTrees.regroupOf), in the
+     *  same step. `options`: writeLayers's. */
+    commitLayers(layers, { regroup = [], ...options } = {}) {
       flushLayerCommit();
       applyLayers(layers, options);
+      setLive(regrouped(live.doc, regroup));
       push();
     },
     /** What a command of the document's makes of it (doc/commands.js …), as a step. */
@@ -455,10 +463,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** Copies these of the document's nodes, if copiesOf has any of them; else what was
      *  copied stays. On the photo they stay at their points of it, whatever is done to it,
      *  or to them, meanwhile. Each remembers whether it was on the photo or on the
-     *  artboard (copiedOnBoard). A copy of a hidden one is shown. */
+     *  artboard (copiedOnBoard), and the groups it was in (copiedTrees). A copy of a hidden
+     *  one is shown, but for what is hidden in a group that is copied. */
     copyNodes(ids) {
       const copies = copiesOf(ids);
-      if (copies.length) copied = copies;
+      if (!copies.length) return;
+      copied = copies;
+      copiedTrees = treesOf(live.doc, ids, copies);
     },
 
     /**

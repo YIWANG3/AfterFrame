@@ -28,7 +28,7 @@ describe("the history over long edits with groups", () => {
   it("did everything there is, with groups on both sides and one in another", ({ skip }) => {
     skip(report.steps < EDITS * STEPS, "not all the edits ran");
     expect([...report.done].sort()).toEqual(ops.sort());
-    const counts = ["off", "on", "hidden", "stale", "groupedOnPhoto", "groupedOnBoard", "nested"].map((name) => [name, report[name]]);
+    const counts = ["off", "on", "hidden", "stale", "groupedOnPhoto", "groupedOnBoard", "nested", "pasted"].map((name) => [name, report[name]]);
     expect(counts.filter(([, count]) => !(count > 0))).toEqual([]);
   });
 });

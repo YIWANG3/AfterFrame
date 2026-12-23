@@ -244,7 +244,7 @@ export default function EditorOverlay({
     depthFeather, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef, untouchedRef, partsNow,
     end: endEdit, seed: seedEdit, reopen: reopenEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
-    copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
+    copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard, getCopiedTrees,
     mapHistory, apply: applyState, applyDoc: applyDocEdit, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
@@ -291,7 +291,7 @@ export default function EditorOverlay({
   const {
     moveLayer: handleMoveLayer, addText, addTextLayer, copySelection, pasteClipboard,
   } = useTextTool({
-    layersRef, commit: commitLayers, copyNodes, getCopiedLayers, getCopiedOnBoard, displayBasisRef, selectedIds, setSelectedIds,
+    layersRef, commit: commitLayers, copyNodes, getCopiedLayers, getCopiedOnBoard, getCopiedTrees, displayBasisRef, selectedIds, setSelectedIds,
   });
   // RAW originals (.cr3/.3fr/…) can't be decoded by the renderer or sharp, so
   // edit from the HD preview: the camera's embedded JPEG, made when first
