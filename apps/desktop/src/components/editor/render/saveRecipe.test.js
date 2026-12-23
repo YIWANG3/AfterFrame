@@ -320,7 +320,7 @@ describe("a file that was saved, written over from its photo", () => {
 
 describe("what a save says it is without", () => {
   it("is the stickers that were not drawn, in one file, in slices and over the photo", async () => {
-    const missing = { drawLayersToCtx: () => {}, missing: () => ({ stickers: ["a", "b"], fonts: ["Gone"] }) };
+    const missing = { drawLayersToCtx: () => {}, missing: () => ({ stickers: ["a", "b"] }) };
     expect(await save(text, {}, { pictures: missing })).toMatchObject({ missing: 2 });
     expect(await save(text, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "" } }, { pictures: missing })).toMatchObject({ missing: 2 });
     const env = envOf(text, { pictures: missing });

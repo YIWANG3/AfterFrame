@@ -136,11 +136,11 @@ describe("what is drawn without", () => {
     vi.stubGlobal("document", r.document);
     const unreadable = { complete: true, naturalWidth: 0 };
     const drawer = layerDrawer(new Map([["/cat.png", r.picture("cat", 300, 100)], ["/broken.png", unreadable], ["/late.png", { complete: false, naturalWidth: 0 }]]));
-    expect(drawer.missing()).toEqual({ stickers: [], fonts: [] });
+    expect(drawer.missing()).toEqual({ stickers: [] });
     const layers = [sticker("cat", "/cat.png"), sticker("broken", "/broken.png"), sticker("late", "/late.png"), sticker("gone", "/gone.png"), text("Inter")];
     const ctx = document.createElement("canvas").getContext("2d");
     for (let strip = 0; strip < 2; strip += 1) drawer.drawLayersToCtx(ctx, 400, 200, layers);
-    expect(drawer.missing()).toEqual({ stickers: ["broken", "late", "gone"], fonts: [] });
+    expect(drawer.missing()).toEqual({ stickers: ["broken", "late", "gone"] });
     expect(r.log.filter(([, method, name]) => method === "drawImage" && name === "cat")).toHaveLength(2);
   });
 
@@ -155,7 +155,7 @@ describe("what is drawn without", () => {
     expect(missingFonts(layers)).toEqual(["Futura"]);
     const drawer = layerDrawer(new Map());
     drawer.drawLayersToCtx(document.createElement("canvas").getContext("2d"), 400, 200, layers);
-    expect(drawer.missing()).toEqual({ stickers: ["s"], fonts: ["Futura"] });
+    expect(drawer.missing()).toEqual({ stickers: ["s"] });
   });
 });
 

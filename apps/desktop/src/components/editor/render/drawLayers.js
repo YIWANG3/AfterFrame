@@ -66,20 +66,17 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
  *  shows it (useStickerImageCache), and the save may still have that layer. One
  *  that was just added, or whose layer an undo brought back, may not be in the
  *  cache yet, or not loaded: what is drawn is waited for (loadLayerPictures).
- *  missing() is what all of it so far was drawn without: { stickers: the ids of those left
- *  out, fonts: missingFonts of its texts }. */
+ *  missing() is what all of it so far was drawn without: { stickers: the ids of
+ *  those left out }. */
 export function layerDrawer(stickerImageCache) {
   const pictures = new Map(stickerImageCache);
-  // By their ids: a layer is drawn once for each strip or slice of a canvas.
-  const drawn = new Map();
-  const leftOut = new Set();
+  const leftOut = new Set(); // by their ids: a layer is drawn once for each strip or slice
   return {
     loadLayerPictures: (layers) => loadStickers(layers, pictures),
     drawLayersToCtx(ctx, width, height, layers) {
-      for (const layer of layers) drawn.set(layer.id, layer);
       for (const { id } of drawLayersOnCanvas(ctx, width, height, layers, pictures)) leftOut.add(id);
     },
-    missing: () => ({ stickers: [...leftOut], fonts: missingFonts([...drawn.values()]) }),
+    missing: () => ({ stickers: [...leftOut] }),
   };
 }
 

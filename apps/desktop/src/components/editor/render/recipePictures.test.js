@@ -110,7 +110,7 @@ async function expectTheSame(entry) {
   const elsewhere = (value) => moved.get(value) ?? value;
   expect(is.log, name).toEqual(was.log.map((call) => call.map(elsewhere)));
   expect(is.boxes, name).toEqual(was.boxes);
-  expect(is.missing, name).toEqual({ stickers: [], fonts: [] });
+  expect(is.missing, name).toEqual({ stickers: [] });
 
   expect(recipeOf(again, none), name).toEqual(recipe);
 
