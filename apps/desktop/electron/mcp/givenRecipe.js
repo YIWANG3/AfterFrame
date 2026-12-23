@@ -10,9 +10,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { migrateDoc, validateDoc, walkNodes } = require("../../shared/editDocument.mjs");
 const {
-  FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, assetPathOf, mapPictures, readRecipe,
+  FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, mapPictures, readRecipe,
 } = require("../../shared/editRecipe.mjs");
-const { isWhole, lutOf, withLut } = require("../editRecipes");
+const { findLut, isWhole, lutOf, placedIn, withLut } = require("../editRecipes");
 const { withTypedWords } = require("./boundWords");
 const { said, refused } = require("./recipeWords");
 const { undrawnIn } = require("./undrawnRecipe");
@@ -140,16 +140,6 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     return "the user has no such logo";
   }
 
-  // By its id, as the editor finds it; else by what is in it. `isAnother`: the id's file is
-  // not the one the recipe was made with.
-  async function lutNow(lut) {
-    const library = luts();
-    const { hash } = (await library?.read(lut.id)) ?? {};
-    if (hash) return { id: lut.id, hash, isAnother: !!lut.hash && lut.hash !== hash };
-    const id = typeof lut.hash === "string" ? await library?.idOfHash(lut.hash) : null;
-    return id ? { id, hash: lut.hash, isAnother: false } : null;
-  }
-
   async function withLutNow(doc, within) {
     const adjustment = lutAdjustmentOf(doc);
     if (!adjustment) return { doc, isAnother: false };
@@ -158,7 +148,7 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     const lut = lutOf(doc);
     if (!(typeof strength === "number" && strength >= 0 && strength <= 1)) throw refused(`${at}.strength`, "a LUT's strength is from 0 to 1");
     if (typeof lut?.id !== "string") throw refused(`${at}.lut.id`, "a LUT is named by its id");
-    const now = await lutNow(lut);
+    const now = await findLut(luts(), lut);
     if (!now) throw refused(`${at}.lut`, `the user has no such LUT: ${lut.name ?? lut.id}`);
     const { isAnother, ...found } = now;
     return { doc: withLut(doc, { ...found, name: String(lut.name ?? lut.id) }), isAnother };
@@ -196,8 +186,7 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     const undrawn = undrawnIn(read, raw);
     if (undrawn) throw refused(within(undrawn.at), undrawn.why);
 
-    const root = catalogPath();
-    const placed = mapPictures(read, ({ ref }) => (ref.kind === "asset" ? { ...ref, path: path.join(root, ...assetPathOf(ref)) } : undefined));
+    const placed = placedIn(catalogPath(), read);
     const pictures = [];
     mapPictures(placed, (picture) => { pictures.push(picture); });
     for (const picture of pictures) {

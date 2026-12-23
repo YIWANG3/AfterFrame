@@ -107,6 +107,19 @@ function withLut(doc, members) {
   return { ...doc, artboards: [{ ...board, children: board.children.map((node) => (node.id === PHOTO_ID ? ofPhoto(node) : node)) }, ...others] };
 }
 
+/** Which LUT of the library a document's is, { id, hash, isAnother }, null where there is
+ *  none: by its id, which is its path's; where that is gone, by what is in it, among the
+ *  app's own. `isAnother`: the id's file is not the one the recipe was made with. */
+async function findLut(library, { id, hash: was }) {
+  const { hash } = (await library?.read(id)) ?? {};
+  if (hash) return { id, hash, isAnother: !!was && was !== hash };
+  const moved = typeof was === "string" ? await library?.idOfHash(was) : null;
+  return moved ? { id: moved, hash: was, isAnother: false } : null;
+}
+
+/** A document with the path of each picture kept in the catalog's folder `root`. */
+const placedIn = (root, doc) => mapPictures(doc, ({ ref }) => (ref.kind === "asset" ? { ...ref, path: path.join(root, ...assetPathOf(ref)) } : undefined));
+
 // ── A stored recipe ──────────────────────────────────────────────────────────
 
 const SOURCE_LIMIT_MS = 2000; // as long as the sidecar asks a drive (source_presence.py)
@@ -145,16 +158,13 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
     return { assetId, assetType, path: file, state: state === "present" && !now ? "unknown" : state, ...(now ?? { version: null, changed: null }) };
   }
 
-  // By its id, which is its path's; where that is gone, by what is in it, among the app's own.
   async function lutNow(doc) {
     const lut = lutOf(doc);
-    const library = lut && luts();
-    if (!library) return { doc, lut: lut && { id: lut.id, name: lut.name, state: "missing" } };
-    const { hash } = await library.read(lut.id);
-    if (hash) return { doc: withLut(doc, { hash }), lut: { id: lut.id, name: lut.name, state: !lut.hash || lut.hash === hash ? "same" : "changed" } };
-    const id = lut.hash ? await library.idOfHash(lut.hash) : null;
-    if (!id) return { doc, lut: { id: lut.id, name: lut.name, state: "missing" } };
-    return { doc: withLut(doc, { id }), lut: { id, name: lut.name, state: "same" } };
+    if (!lut) return { doc, lut: null };
+    const found = await findLut(luts(), lut);
+    if (!found) return { doc, lut: { id: lut.id, name: lut.name, state: "missing" } };
+    const { id, hash, isAnother } = found;
+    return { doc: withLut(doc, { id, hash }), lut: { id, name: lut.name, state: isAnother ? "changed" : "same" } };
   }
 
   // A logo of the user's is drawn as it is today, and as it was kept once it is deleted. One
@@ -189,7 +199,7 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
     const stored = await commands.getEditRecipe(assetId);
     if (!stored?.recipe_text) return null;
     const { recipe, doc: read, readOnly } = readRecipe(stored.recipe_text);
-    const placed = read && mapPictures(read, ({ ref }) => (ref.kind === "asset" ? { ...ref, path: path.join(root, ...assetPathOf(ref)) } : undefined));
+    const placed = read && placedIn(root, read);
     const [output, source, missing, { doc, lut }] = await Promise.all([
       compared(stored.path, recipe?.file?.fingerprint),
       sourceNow(stored.source, recipe?.doc?.sources?.[SOURCE_ID]?.fingerprint),
@@ -200,4 +210,4 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
   };
 }
 
-module.exports = { fingerprintOf, isUnchanged, writtenAs, isWhole, createRecipeFiles, createRecipeReader, lutOf, withLut };
+module.exports = { fingerprintOf, isUnchanged, writtenAs, isWhole, createRecipeFiles, createRecipeReader, lutOf, withLut, findLut, placedIn };
