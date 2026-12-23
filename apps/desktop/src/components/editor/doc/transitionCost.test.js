@@ -34,7 +34,7 @@ vi.mock("./layout", async (original) => {
   const real = await original();
   return { ...real, resolveArtboard: (...args) => { laid.layouts += 1; return real.resolveArtboard(...args); } };
 });
-vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read" }));
+vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", placedFromLegacy: "placed", legacyFromAttached: "read" }));
 vi.mock("./legacy", counted.module({
   docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", lutToLegacy: "lut",
 }));
@@ -170,9 +170,9 @@ describe("a drag of thirty layers", () => {
     expect(costOf(() => { gesture = startGesture(doc, THIRTY, h.contextOf(doc)); })).toEqual({});
     laid.layouts = 0;
     for (let i = 1; i < 4; i += 1) {
-      expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(i / 100), { judges: "panel" })))).toEqual({ read: 30 });
+      expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(i / 100), { judges: "drag" })))).toEqual({ read: 30 });
     }
-    expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(0), { judges: "panel" })))).toEqual({ read: 30 });
+    expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(0), { judges: "drag" })))).toEqual({ read: 30 });
     expect(laid.layouts).toBe(0);
     expect(costOf(() => h.commitCurrent())).toEqual({ docEquals: 1 });
   });
@@ -236,11 +236,11 @@ describe("what is made to every step", () => {
 });
 
 // What a gesture costs on a frame, in layouts and in the widths of text measured for them
-// (docs/edit-document.md, D4 plan 5.9): a template of four elements, twenty texts of the
-// user's own on the artboard, five on the photo. The widths a layout measures are its
+// (docs/edit-document.md, D4 plan 5.9): a template of four elements, twenty-five texts of
+// the user's own on the artboard, five on the photo. The widths a layout measures are its
 // elements' and one for each text of the user's.
 describe("a gesture on a frame", () => {
-  const OWN = 20;
+  const OWN = 25;
   let f;
   const readFrame = () => [f.layers, f.state, f.layoutOf(f.live.doc)];
   beforeEach(() => {
@@ -267,7 +267,7 @@ describe("a gesture on a frame", () => {
   }
   // From how they were at the press, which is no part of the cost.
   let begun;
-  const dragged = (ids) => f.applyDoc((now) => transformed(now, begun, Object.fromEntries(ids.map((id) => [id, { dx: 0.01, dy: 0 }])), { judges: "panel" }));
+  const dragged = (ids, dx = 0.01) => f.applyDoc((now) => transformed(now, begun, Object.fromEntries(ids.map((id) => [id, { dx, dy: 0 }])), { judges: "drag" }));
   const movedTo = (...ids) => f.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
 
   it("has what it is said to have", () => {
@@ -284,7 +284,7 @@ describe("a gesture on a frame", () => {
     ["a drag of the user's own", () => f.applyLayers(movedTo("own3")), [0, 1], 12],
     ["a drag of the crop", () => f.apply({ ...f.state, crop: { ...f.state.crop, w: 0.6 } }), [1, 1], 10],
     ["a LUT's slider", () => f.apply({ ...f.state, lut: { id: "a", name: "A", strength: 0.4 } }), [0, 0], -OWN],
-    ["a drag of twenty of the user's own, as nodes", () => dragged(times(OWN, (i) => `own${i}`)), [1, 1], 10],
+    ["a drag of all of the user's own, as nodes", () => dragged(times(OWN, (i) => `own${i}`)), [1, 1], 10],
     ["a drag of the photo's text, as a node", () => dragged(["t3"]), [0, 0], 1 - OWN],
     ["a turn", () => f.recordGeometry(turnGeometry(photoOf(f.live.doc).geometry, 1)), [1, 1], 10],
     ["another template", () => f.applyTemplate(componentFromBuiltin({ id: "bar-id" })), [1, 1], 10],
@@ -294,5 +294,17 @@ describe("a gesture on a frame", () => {
     expect(layouts).toBeGreaterThanOrEqual(fewest);
     expect(layouts).toBeLessThanOrEqual(most);
     expect(measured).toBeLessThanOrEqual(measures + OWN);
+  });
+
+  // Those on the photo and those beside it at once: the photo's are read once each, the
+  // artboard's with the layout.
+  it("a drag of all thirty texts converts none to be written, and lays out once a move", () => {
+    const thirty = f.layers.map(({ id }) => id).filter((id) => !id.startsWith("frame/"));
+    expect(thirty).toHaveLength(30);
+    for (let i = 1; i < 4; i += 1) {
+      for (const key of Object.keys(calls)) delete calls[key];
+      expect(costOn(() => dragged(thirty, i / 100)).layouts).toBe(1);
+      expect(calls).toEqual({ read: 5 });
+    }
   });
 });

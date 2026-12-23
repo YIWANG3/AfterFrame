@@ -8,7 +8,8 @@
 //   frame the zoom that stays on the export's lattice, R5's C5b); layers-100 (G6); text-resize, text-rotate,
 //   sticker-rotate (G15); type-stage-fx (G16); tool-switch crop-text, crop-frame with 10
 //   layers (G17); layers-open (G9); layers-mem (G13); past the cap (R5's C6, its plan's
-//   section 5): layers-pan-20x, framed-pan-10x (G4), layers-drag-20x (G3).
+//   section 5): layers-pan-20x, framed-pan-10x (G4), layers-drag-20x (G3); several layers and
+//   groups, each beside one layer in the same run (TOGETHER; their limits are the README's).
 // "Drawn" is read from the stage: until R5 the layers are the DOM's and getLayerCanvas() is
 // null (its numbers are then null too); from R5's C4 on, its draws, rasters and
 // occlusionBuilds.
@@ -17,16 +18,21 @@ const os = require("node:os");
 const path = require("node:path");
 const {
   DESKTOP, PHOTOS, helpers, installSampler, sample, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
-  installCanvasRegistry, canvasMemory,
+  installCanvasRegistry, canvasMemory, canvasSizes,
 } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
+const TOGETHER = [
+  "layers-multi-drag-10", "layers-multi-drag-30", "layers-multi-drag-margin", "layers-multi-drag-behind-3", "layers-multi-rotate-10",
+  "layers-multi-scale-10", "group-drag-10", "group-opacity-drag", "group-opacity-drag-behind-3", "group-opacity-child",
+  "group-opacity-slider",
+];
 const ALL = [
   "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-1.5x", "layers-zoom-5x",
   "layers-zoom-20x", "layers-zoom-50", "window-wheel", "window-wheel-framed", "layers-100", "text-resize", "text-rotate",
   "sticker-rotate", "type-stage-fx", "tool-switch", "layers-open", "layers-mem", "layers-pan-20x", "layers-drag-20x",
-  "framed-pan-10x",
+  "framed-pan-10x", ...TOGETHER, "layers-open-groups",
 ];
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : ALL;
 const REPS = Number(process.env.REPS || 5);
@@ -50,7 +56,8 @@ const state = (window) => api(window, "getState");
 // From C6 (its plan's section 5; null each on a build without them): the pieces and
 // stand-ins made (pieceRasters, standInRasters: in `rasters` too) and the framed stage's
 // window drawn (windowDraws, getPlanCanvas's; the photo's picture under it is `draws`), each
-// a difference too; and, as they are at the segment's end, not differences (END): how many
+// a difference too, and so are the canvases of see-through groups composed (groupComposes; null
+// on a build without groups); and, as they are at the segment's end, not differences (END): how many
 // nodes drawn are drawn below 0.75 × the stage's W, the output's width on the layer canvas
 // (view.width × density; `drawnBelowFull`: from C6 a node past its cap is drawn at W once
 // settled, before C6 at the density it fits at, stretched), the pieces and stand-ins kept,
@@ -69,18 +76,19 @@ const layerCounts = (window) => window.evaluate(() => {
     overBudget: c ? !!c.overBudget : null, belowFull: c ? widths.filter((w) => w < most * 0.75).length : null,
     backingBytes: c ? c.width * c.height * 4 : null,
     pieceRasters: c?.pieceRasters ?? null, standInRasters: c?.standInRasters ?? null, windowDraws: plan?.windowDraws ?? null,
+    groupComposes: c?.groupComposes ?? null,
     drawnBelowFull: W ? drawn.filter((node) => node.density < 0.75 * W).length : null,
     pieces: c?.pieces ?? null, standIns: c?.standIns ?? null, margin: c?.margin ?? null, overBudgetEnd: c ? Number(!!c.overBudget) : null,
   };
 });
 const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, END.includes(k) ? a[k] : a[k] == null || b[k] == null ? null : a[k] - b[k]]));
 
-// The counters while a gesture went on (R5's C6 rows, `during`), read as it ends (the
+// The counters while a gesture went on (R5's C6 rows and TOGETHER, `during`), read as it ends (the
 // frames sample() waits for, then the counters cost() and counted() read: a few tens of ms):
 // what was made, drawn and built in it, each `during…`; `duringAtMs`, ms from its last wheel
 // or pointer event (noteInput) to this read. A piece is made once the view has been still
 // 150 ms (C6's still rule), so under 150 none of the settle's is in them.
-const DURING = ["rasters", "layerDraws", "occlusionBuilds", "pieceRasters", "standInRasters", "windowDraws"];
+const DURING = ["rasters", "layerDraws", "occlusionBuilds", "pieceRasters", "standInRasters", "windowDraws", "groupComposes"];
 async function duringCounts(window, l0) {
   const now = await layerCounts(window);
   const atMs = await window.evaluate(() => (window.__lastInput == null ? null : Math.round(performance.now() - window.__lastInput)));
@@ -88,22 +96,25 @@ async function duringCounts(window, l0) {
   return { ...Object.fromEntries(counts), duringAtMs: atMs };
 }
 
-// One segment REPS times: its cost (main-thread ms per event, frames, long tasks), the
-// stage's draws of the photo, the layer canvas's counters; the median after. `before`
-// runs before each, untimed (what the segment starts from), `after` after each; `during`,
-// the layer canvas's counters as the gesture ends too (duringCounts).
-async function segment(label, { cdp, window }, fn, events, { before = null, after = null, during = false } = {}) {
+// One run of a segment: its cost (main-thread ms per event, frames, long tasks), the
+// stage's draws of the photo, the layer canvas's counters. `before` runs before it, untimed
+// (what the segment starts from), `after` after it; `during`, the layer canvas's counters as
+// the gesture ends too (duringCounts).
+async function runOnce(label, rep, { cdp, window }, fn, events, { before = null, after = null, during = false } = {}) {
+  if (before) await before(rep);
+  const l0 = await layerCounts(window);
+  const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
+  const mid = during ? await duringCounts(window, l0) : null;
+  const extra = after ? await after(rep) : null;
+  const run = { ...out, draws, readbacks: readbacks.total, ...minus(await layerCounts(window), l0), ...mid, ...extra };
+  console.log("layers", label, `rep ${rep + 1}/${REPS}`, fmt(run));
+  await pause(400);
+  return run;
+}
+// One segment REPS times, and the median after.
+async function segment(label, env, fn, events, options) {
   const runs = [];
-  for (let rep = 0; rep < REPS; rep++) {
-    if (before) await before(rep);
-    const l0 = await layerCounts(window);
-    const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
-    const mid = during ? await duringCounts(window, l0) : null;
-    const extra = after ? await after(rep) : null;
-    runs.push({ ...out, draws, readbacks: readbacks.total, ...minus(await layerCounts(window), l0), ...mid, ...extra });
-    console.log("layers", label, `rep ${rep + 1}/${REPS}`, fmt(runs.at(-1)));
-    await pause(400);
-  }
+  for (let rep = 0; rep < REPS; rep++) runs.push(await runOnce(label, rep, env, fn, events, options));
   if (runs.length > 1) console.log("layers", label, "median", fmt(medianOf(runs)));
   return runs;
 }
@@ -307,8 +318,8 @@ async function noteWheels(window) {
 }
 
 // When the page's last wheel or pointer event came (performance.now()'s clock): the C6 rows'
-// reads as a gesture ends (duringCounts) and a drag's settle. Installed for those rows only,
-// which run after every other (a listener on each pointer event is a cost of its own).
+// and TOGETHER's reads as a gesture ends (duringCounts) and a drag's settle. Installed for those
+// rows only, which run after every other (a listener on each pointer event is a cost of its own).
 async function noteInput(window) {
   await window.evaluate(() => {
     if (window.__lastInput !== undefined) return;
@@ -336,21 +347,21 @@ async function untilSettled(window, clock = "__lastWheel") {
   }), clock);
 }
 
-// The `ms` after a wheeled gesture stops (G4 to G6), from now (a few tens of ms after its
-// last event): `afterLongestTask`, the longest task the Long Tasks API reports, which reports
+// The `ms` after a gesture stops (wheeled: G4 to G6; `clock` as untilSettled's), from now (a few
+// tens of ms after its last event): `afterLongestTask`, the longest task the Long Tasks API reports, which reports
 // none under 50 ms (the gates' limit); `afterTaskMs`, the longest task of the page's main
 // thread in a trace of the same time, of any length (R5's C5b draws a settle's new plan, the
 // framed canvas and the layer canvas's compose in one task, 150 ms after the last change);
-// `settledMs`, from the last wheel event to settled (untilSettled), read alongside; and
-// `tracedFromMs`, from the last wheel event to when the trace began: a settle before it is
+// `settledMs`, from the last event to settled (untilSettled), read alongside; and
+// `tracedFromMs`, from the last event to when the trace began: a settle before it is
 // not in `afterTaskMs` (settledMs below it says so).
-async function afterStop({ cdp, window }, ms = 500) {
+async function afterStop({ cdp, window }, ms = 500, clock = "__lastWheel") {
   const events = [];
   const collect = ({ value }) => { events.push(...value); };
   cdp.on("Tracing.dataCollected", collect);
   await cdp.send("Tracing.start", { categories: "toplevel", transferMode: "ReportEvents" });
-  const tracedFromMs = await window.evaluate(() => Math.round(performance.now() - window.__lastWheel));
-  const [sampled, settledMs] = await Promise.all([sample(window, () => pause(ms)), untilSettled(window)]);
+  const tracedFromMs = await window.evaluate((from) => Math.round(performance.now() - window[from]), clock);
+  const [sampled, settledMs] = await Promise.all([sample(window, () => pause(ms)), untilSettled(window, clock)]);
   const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve));
   await cdp.send("Tracing.end");
   await complete;
@@ -678,6 +689,307 @@ async function grabOn(window, id, stage) {
   throw new Error(`layers-drag-20x: no point of ${id} on the stage takes the pointer`);
 }
 
+// ── A document opened ────────────────────────────────────────────────────────
+
+// The photo opened anew in the text tool and `doc`, of `count` layers, put on it (loadDocument),
+// to its layers seen: { openMs, longestTask, p95 }. Seen: until R5, its fonts loaded, every
+// layer's DOM there and each <img> in the hit boxes complete and decoded, then the next frame;
+// from R5's C4 on, the layer canvas settled. The editor is left open.
+async function openedWith(window, photo, doc, count) {
+  await openRow(window, photo);
+  await api(window, "setTool", "text");
+  await pause(800);
+  const r = await sample(window, () => window.evaluate(async ({ d, n }) => {
+    const t0 = performance.now();
+    await window.__afterframeTest.loadDocument(d);
+    await new Promise((resolve) => {
+      const tick = async () => {
+        const layers = window.__afterframeTest.getLayerCanvas?.();
+        let seen;
+        if (layers) seen = layers.settled;
+        // C0's (and any build before R5's C4: getLayerCanvas null), which A B B A runs against.
+        else {
+          const wrappers = document.querySelectorAll("[data-editor-layer-wrapper]");
+          const pictures = [...document.querySelectorAll("[data-editor-layer-wrapper] img")];
+          seen = document.fonts.status === "loaded" && wrappers.length >= n && pictures.every((img) => img.complete);
+          if (seen) await Promise.all(pictures.map((img) => img.decode().catch(() => {})));
+        }
+        if (seen) return requestAnimationFrame(() => resolve());
+        if (performance.now() - t0 > 10000) return resolve();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    window.__opened = Math.round(performance.now() - t0);
+  }, { d: doc, n: count }));
+  return { openMs: await window.evaluate(() => window.__opened), longestTask: r.longestTask, p95: r.p95 && +r.p95.toFixed(1) };
+}
+
+// ── Several layers, and groups, as one ───────────────────────────────────────
+
+// How much more it is to drag (turn, scale, fade) several layers, or a group, than one: each
+// row has its parts on the same photo, "one" layer first, and runs them turn about, so that
+// what else the machine does is in all of them alike. In a build that moves one layer at a
+// time (no getSelectionBox) "one" alone is run: the rest is skipped, and said.
+
+const STEPS = 120;
+const GROUP = "bench-group";
+const takesSeveral = (window) => window.evaluate(() => typeof window.__afterframeTest.getSelectionBox === "function");
+
+// The pointer pressed at `at`, taken (dx, dy) from there in half of STEPS, back to `rest` of the
+// way in the other half, 8 ms apart, and held there: what comes back to where it began is as it
+// was, with nothing left to make once it stands still. `atFar` once it is (dx, dy) away.
+async function pull(window, at, { dx, dy, rest = 0.5 }, atFar = null) {
+  const half = STEPS / 2;
+  await window.mouse.move(at.x, at.y);
+  await window.mouse.down();
+  for (let i = 1; i <= STEPS; i++) {
+    const f = i <= half ? i / half : 1 - (1 - rest) * (i / half - 1);
+    await window.mouse.move(at.x + dx * f, at.y + dy * f);
+    await pause(8);
+    if (atFar && i === half) await atFar();
+  }
+}
+
+// A document's nodes by id, each without what is in it, and the side it is on.
+function nodesIn(doc) {
+  const [board] = doc.artboards;
+  const nodes = {};
+  const walk = (list, side) => {
+    for (const { children = [], ...node } of list) {
+      nodes[node.id] = { side, own: JSON.stringify(node) };
+      walk(children, node.id === board.driver ? "photo" : side);
+    }
+  };
+  walk(board.children, "board");
+  return nodes;
+}
+const nodesNow = async (window) => nodesIn(await api(window, "getDocument"));
+
+// `doc` with layers of the photo in groups, as ⌘G makes them: [{ id, ids, opacity }], `ids`
+// next to one another.
+function withGroups(doc, groups) {
+  const out = structuredClone(doc);
+  const [board] = out.artboards;
+  const photo = board.children.find((node) => node.id === board.driver);
+  for (const { id, ids, opacity } of groups) {
+    const at = photo.children.findIndex((node) => node.id === ids[0]);
+    const children = photo.children.slice(at, at + ids.length);
+    if (children.map((node) => node.id).join() !== ids.join()) throw new Error(`withGroups: ${ids} are not next to one another on the photo`);
+    photo.children.splice(at, ids.length, { id, type: "group", kind: "group", name: null, visible: true, locked: false, opacity, blend: "normal", children });
+  }
+  return out;
+}
+
+// Layers with their places and sizes given anew: `k` times as large, at `at(layer, i)`.
+const laidAs = (layers, k, at) => layers.map((layer, i) => ({
+  ...layer, ...(layer.type === "sticker" ? { scale: layer.scale * k } : { fontSize: Math.round(layer.fontSize * k) }), ...at(layer, i),
+}));
+
+// Three large ones across the depth field's edge, all behind the subject.
+const threeBehind = (picture) => [
+  { ...TEXT, id: "bench-text-0", text: "Behind it", x: 0.45, y: 0.25, fontSize: 320, zPosition: 0.5, ...SHADOW },
+  {
+    id: "bench-sticker-1", type: "sticker", stickerPath: picture, naturalWidth: 600, naturalHeight: 600, scale: 0.28, x: 0.5, y: 0.5, rotation: 0,
+    opacity: 100, zPosition: 0.5, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, shadow: false, glow: false,
+  },
+  { ...TEXT, id: "bench-text-2", text: "And this", x: 0.52, y: 0.75, fontSize: 320, zPosition: 0.5, ...STROKE },
+];
+
+// The rows: { layers, parts(scene) }, the first of the layers the one that is pressed; a scene
+// { doc, ids, held, photoHeight }: its document, its layers' ids, the first of them, and css px.
+// A part: { name, doc, selected, at(), way, goes, isLater, far, stopMs }: the document it is on,
+// what is selected of it, where the pointer is pressed and its way from there (or a function of
+// what `at` gave and of the run), the ids of what changes and nothing else does, whether only a
+// build that takes several has it, the side those are on at the far end of the way, and how
+// long is read after it.
+function rowsTogether(window, picture) {
+  // The first above the rest, and no nearer them where it is dragged to: one dragged among
+  // others snaps to them, and where it snaps both ways at once nothing is drawn, which would
+  // make "one" cheaper than it is.
+  const spread = (n) => laidAs(layerSet(n, picture, { depth: false }), 0.7, ({ x, y }, i) => (i ? { x: 0.5 + (x - 0.5) * 0.7, y: 0.42 + y * 0.4 } : { x: 0.35, y: 0.12 }));
+  // In a row at the photo's lower edge: the margin under it is 0.15 of its height.
+  const atEdge = laidAs(layerSet(10, picture, { depth: false }), 0.4, (_layer, i) => ({ x: 0.05 + i / 10, y: 0.94 }));
+
+  const middleOfLayer = (id) => async () => middleOf(await hitBox(window, id));
+  const one = (s, way = DRAG) => ({ name: "one", doc: s.doc, selected: [s.held], at: middleOfLayer(s.held), way, goes: [s.held] });
+  const all = (s, way = DRAG) => ({ ...one(s, way), name: "all", selected: s.ids, goes: s.ids, isLater: true });
+  const inGroup = (s, opacity) => ({ ...all(s), name: "group", doc: withGroups(s.doc, [{ id: GROUP, ids: s.ids, opacity }]), selected: [GROUP] });
+  const byHandle = (part, selector, way, more) => ({ ...part, at: async () => middleOf(await window.locator(selector).last().boundingBox()), way, ...more });
+  const handles = (s, own, box, way, more) => [
+    byHandle(one(s), `[data-editor-layer-wrapper='${s.held}'] [data-selection-handle='${own}']`, way, more),
+    byHandle(all(s), `[data-selection-box-handle='${box}']`, way, more),
+  ];
+  // By the thumb of the panel's opacity slider, which is in its middle at 50 %.
+  const slider = (part, selector) => ({
+    ...part,
+    at: async () => {
+      const range = window.locator(selector).first();
+      await range.scrollIntoViewIfNeeded();
+      const box = await range.boundingBox();
+      return { ...middleOf(box), width: box.width };
+    },
+    way: ({ width }) => ({ dx: 0.35 * width, dy: 0 }),
+  });
+  const faded = (doc, id) => {
+    const out = structuredClone(doc);
+    const [board] = out.artboards;
+    board.children.find((node) => node.id === board.driver).children.find((node) => node.id === id).opacity = 50;
+    return out;
+  };
+
+  const ten = { layers: spread(10), parts: (s) => [one(s), all(s)] };
+  const behind = threeBehind(picture);
+  return {
+    "layers-multi-drag-10": ten,
+    "layers-multi-drag-30": { ...ten, layers: spread(30) },
+    "layers-multi-drag-margin": {
+      layers: atEdge,
+      parts: (s) => {
+        const over = { dx: 60, dy: 0.13 * s.photoHeight, rest: 0.1 };
+        return [{ ...one(s, over), far: "board" }, { ...all(s, { dx: -over.dx, dy: -over.dy, rest: over.rest }), name: "inside" }, { ...all(s, over), far: "board" }];
+      },
+    },
+    "layers-multi-drag-behind-3": { ...ten, layers: behind },
+    "layers-multi-rotate-10": { ...ten, parts: (s) => handles(s, "rotate", "rotate", { dx: 80, dy: 40 }) },
+    // Left at another size each run: the pictures of a size it has been at are kept.
+    "layers-multi-scale-10": { ...ten, parts: (s) => handles(s, "resize", "se", (_at, rep) => ({ dx: 60, dy: 40, rest: 0.4 + 0.03 * rep }), { stopMs: 1000 }) },
+    "group-drag-10": { ...ten, parts: (s) => [one(s), inGroup(s, 100)] },
+    "group-opacity-drag": { ...ten, parts: (s) => [one(s), inGroup(s, 50)] },
+    "group-opacity-drag-behind-3": { layers: behind, parts: (s) => [one(s), inGroup(s, 50)] },
+    "group-opacity-child": { ...ten, parts: (s) => [one(s), { ...inGroup(s, 50), name: "child", selected: [s.held], goes: [s.held] }] },
+    "group-opacity-slider": {
+      ...ten,
+      parts: (s) => {
+        // A sticker's: a text has the slider with its fill off alone.
+        const sticker = s.ids.find((id) => id.startsWith("bench-sticker"));
+        return [
+          slider({ ...one(s), doc: faded(s.doc, sticker), selected: [sticker], goes: [sticker] }, "[data-editor-panel] input[type='range'][aria-label='Opacity']"),
+          slider({ ...inGroup(s, 50), goes: [GROUP] }, "[data-testid='selection-opacity']"),
+        ];
+      },
+    },
+  };
+}
+
+// A row: its parts once untimed, to see that each does what it says (at the far end of the way
+// what goes is on the side it is to be on), then turn about, REPS times. Every run begins at the
+// part's document, loaded again, and ends with what it changed read: it throws where that is
+// not what `goes` says. After: each part's medians, the most of each counter in any run (a limit
+// of none is of every run), and how much more each part takes than those before it, an event
+// and a compose (`perComposeMs`: an event that snaps where the last did composes nothing).
+async function togetherRow(env, photo, label, { layers, parts }, { depth }) {
+  const { window } = env;
+  await staged(window, photo, layers, { depth });
+  const scene = {
+    doc: await api(window, "getDocument"), ids: layers.map(({ id }) => id), held: layers[0].id,
+    photoHeight: (await state(window)).outputContentRect.height,
+  };
+  const several = await takesSeveral(window);
+  const all = parts(scene);
+  const those = all.filter(({ isLater }) => several || !isLater);
+  if (those.length < all.length) console.log("layers", label, "skipped, not in this build:", all.filter((part) => !those.includes(part)).map(({ name }) => name).join(", "));
+
+  let grab = null;
+  let begun = null;
+  const before = async ({ doc, selected, at }) => {
+    await api(window, "loadDocument", doc);
+    await api(window, "selectLayers", selected);
+    await pause(300);
+    await settledSoon(window);
+    begun = await nodesNow(window);
+    grab = await at();
+  };
+  const go = ({ way }, rep, atFar) => pull(window, grab, typeof way === "function" ? way(grab, rep) : way, atFar);
+  // Let go of: the stop, then what it changed.
+  const after = async ({ name, goes, stopMs = 500 }) => {
+    await window.mouse.up();
+    const stopped = await afterStop(env, stopMs, "__lastInput");
+    const now = await nodesNow(window);
+    const changed = Object.keys({ ...begun, ...now }).filter((id) => begun[id]?.own !== now[id]?.own || begun[id]?.side !== now[id]?.side);
+    if (changed.sort().join() !== [...goes].sort().join()) throw new Error(`${label} ${name}: changed ${changed.join() || "nothing"}, not ${goes}`);
+    const nodes = Object.values((await layerNodes(window)).nodes).filter((node) => node.drawn).length;
+    return { ...stopped, changed: changed.length, nodes };
+  };
+
+  for (const part of those) {
+    const { name, goes, far = "photo" } = part;
+    await before(part);
+    let sides = null;
+    await go(part, -1, async () => { sides = await nodesNow(window); });
+    const { changed, nodes } = await after(part);
+    const elsewhere = goes.filter((id) => sides[id]?.side !== far);
+    if (elsewhere.length) throw new Error(`${label} ${name}: ${elsewhere} not on the ${far} at the far end of the way`);
+    console.log("layers", label, name, "does", fmt({ changed, nodes, farSide: far }));
+  }
+  const runs = new Map(those.map((part) => [part, []]));
+  for (let rep = 0; rep < REPS; rep++) {
+    for (const part of rep % 2 ? [...those].reverse() : those) {
+      const run = await runOnce(`${label} ${part.name}`, rep, env, () => go(part, rep), STEPS, { during: true, before: () => before(part), after: () => after(part) });
+      const composes = run.duringLayerDraws / run.nodes;
+      runs.get(part).push({ ...run, composes: Math.round(composes), perComposeMs: +(run.taskMs / composes).toFixed(2) });
+    }
+  }
+  const medians = those.map((part) => ({ name: part.name, ...medianOf(runs.get(part)) }));
+  for (const part of those) {
+    if (REPS > 1) console.log("layers", label, part.name, "median", fmt(medianOf(runs.get(part))));
+    console.log("layers", label, part.name, "most", fmt(mostOf(runs.get(part))));
+  }
+  medians.forEach((more, i) => {
+    for (const less of medians.slice(0, i)) {
+      const over = ["perEventMs", "perComposeMs", "p95"].map((key) => [key, [more[key] - less[key], less[key], more[key]].map((v) => +v.toFixed(2))]);
+      console.log("layers", label, more.name, `over ${less.name}`, fmt(Object.fromEntries(over)));
+    }
+  });
+  await closeEd(window);
+}
+
+// The most of each counter in any of the runs: while the gesture went on (`during…`), and with
+// its stop; and of the pictures behind the subject and the groups' canvases, how many a compose.
+function mostOf(runs) {
+  const most = (of) => Math.max(...runs.map(of));
+  const each = (key) => (runs.some((run) => run[key] == null) ? null : most((run) => +(run[key] / run.composes).toFixed(2)));
+  const counters = ["draws", "duringRasters", "rasters", "duringOcclusionBuilds", "duringGroupComposes", "groupComposes", "readbacks", "duringAtMs"];
+  return {
+    ...Object.fromEntries(counters.map((key) => [key, runs.some((run) => run[key] == null) ? null : most((run) => run[key])])),
+    occlusionBuildsACompose: each("duringOcclusionBuilds"), groupComposesACompose: each("duringGroupComposes"),
+    settledMs: most((run) => run.settledMs ?? Infinity), afterTaskMs: most((run) => run.afterTaskMs),
+  };
+}
+
+// layers-open-groups: `layers` opened as they are and in three groups at 50 %, turn about, and
+// what the page's canvases hold then, after a forced GC. What it holds more in groups is to be
+// the groups' canvases alone: their sizes are said.
+async function openGroups(window, photo, layers) {
+  await staged(window, photo, layers);
+  const ids = layers.map(({ id }) => id);
+  const third = Math.ceil(ids.length / 3);
+  const doc = await api(window, "getDocument");
+  const count = (await state(window)).layers.length;
+  const parts = [{ name: "none", doc }];
+  if (await takesSeveral(window)) parts.push({ name: "groups", doc: withGroups(doc, [0, 1, 2].map((i) => ({ id: `${GROUP}-${i}`, ids: ids.slice(i * third, (i + 1) * third), opacity: 50 }))) });
+  else console.log("layers", "layers-open-groups", "skipped, not in this build: groups");
+  await closeEd(window);
+  const runs = Object.fromEntries(parts.map(({ name }) => [name, []]));
+  for (let rep = 0; rep < REPS; rep++) {
+    const sizes = {};
+    for (const part of rep % 2 ? [...parts].reverse() : parts) {
+      const opened = await openedWith(window, photo, part.doc, count);
+      await pause(1000);
+      runs[part.name].push({ ...opened, ...(await canvasMemory(window)) });
+      sizes[part.name] = await canvasSizes(window);
+      console.log("layers", "layers-open-groups", part.name, `rep ${rep + 1}/${REPS}`, fmt(runs[part.name].at(-1)));
+      await closeEd(window);
+    }
+    if (parts.length > 1) {
+      const more = [...sizes.groups];
+      const fewer = sizes.none.filter((size) => { const at = more.indexOf(size); if (at >= 0) more.splice(at, 1); return at < 0; });
+      console.log("layers", "layers-open-groups", "canvases of the groups' alone, and of none's", fmt([more, fewer]));
+    }
+  }
+  if (REPS > 1) for (const { name } of parts) console.log("layers", "layers-open-groups", name, "median", fmt(medianOf(runs[name])));
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -965,9 +1277,7 @@ async function main() {
     }
 
     // A document of 10 layers (bar-id's and the user's texts and stickers) put on the photo
-    // just opened (loadDocument: an edit is not kept between opens), to the layers seen:
-    // until R5, its fonts loaded, every layer's DOM there and each <img> in the hit boxes
-    // complete and decoded, then the next frame; from R5's C4 on, the layer canvas settled.
+    // just opened (an edit is not kept between opens), to the layers seen (openedWith).
     if (wants("layers-open")) {
       await staged(window, row(STEM), [], { frame: "bar-id" });
       const frameLayers = (await state(window)).layers.filter((l) => l.fromPreset);
@@ -978,33 +1288,7 @@ async function main() {
       await closeEd(window);
       const runs = [];
       for (let rep = 0; rep < REPS; rep++) {
-        await openRow(window, row(STEM));
-        await api(window, "setTool", "text");
-        await pause(800);
-        const r = await sample(window, () => window.evaluate(async ({ d, n }) => {
-          const t0 = performance.now();
-          await window.__afterframeTest.loadDocument(d);
-          await new Promise((resolve) => {
-            const tick = async () => {
-              const layers = window.__afterframeTest.getLayerCanvas?.();
-              let seen;
-              if (layers) seen = layers.settled;
-              // C0's (and any build before R5's C4: getLayerCanvas null), which A B B A runs against.
-              else {
-                const wrappers = document.querySelectorAll("[data-editor-layer-wrapper]");
-                const pictures = [...document.querySelectorAll("[data-editor-layer-wrapper] img")];
-                seen = document.fonts.status === "loaded" && wrappers.length >= n && pictures.every((img) => img.complete);
-                if (seen) await Promise.all(pictures.map((img) => img.decode().catch(() => {})));
-              }
-              if (seen) return requestAnimationFrame(() => resolve());
-              if (performance.now() - t0 > 10000) return resolve();
-              requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-          });
-          window.__opened = Math.round(performance.now() - t0);
-        }, { d: doc, n: count }));
-        runs.push({ openMs: await window.evaluate(() => window.__opened), longestTask: r.longestTask, p95: r.p95 && +r.p95.toFixed(1) });
+        runs.push(await openedWith(window, row(STEM), doc, count));
         console.log("layers", "layers-open", `rep ${rep + 1}/${REPS}`, fmt(runs.at(-1)));
         await closeEd(window);
       }
@@ -1071,6 +1355,18 @@ async function main() {
         await closeEd(window);
       }
     }
+
+    // Several layers, or a group, dragged, turned, scaled and made more or less opaque as one,
+    // each beside one layer the same way (togetherRow). After every other segment too (noteInput).
+    if (TOGETHER.some(wants)) {
+      await noteInput(window);
+      const together = rowsTogether(window, picture);
+      for (const label of TOGETHER) if (wants(label)) await togetherRow(env, row(STEM), label, together[label], { depth });
+    }
+
+    // 30 layers put on the photo just opened, as they are and in three groups at 50 % (each
+    // drawn on a canvas of its own), turn about: to the layers seen, then what the canvases hold.
+    if (wants("layers-open-groups")) await openGroups(window, row(STEM), layerSet(30, picture, { depth: false }));
   } finally {
     await closeApp(app, ctx.userDataDir);
     fs.rmSync(importDir, { recursive: true, force: true });
