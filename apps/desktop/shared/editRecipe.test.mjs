@@ -9,7 +9,7 @@ import {
 } from "./editDocument.mjs";
 import {
   FRAME_ID, MAX_RECIPE_BYTES, NOT_STORED, RECIPE_VERSION, RENDITIONS,
-  assetPathOf, checkRecipe, checkStoredDoc, createRecipe, mapPictures, picturesToKeep, readOnlyKind, readRecipe,
+  assetPathOf, checkRecipe, checkStoredDoc, createRecipe, isAnyBehind, mapPictures, picturesToKeep, readOnlyKind, readRecipe,
   refOfText, renditionOf, sameFile, storedDoc,
 } from "./editRecipe.mjs";
 
@@ -483,6 +483,20 @@ test("a recipe with what this computer lacks is read-only there, and not anywher
   assert.equal(readOnlyKind(read.readOnly), "unsupported");
   assert.equal(readOnlyKind(readRecipe(recipeOf(), { capabilities: { depth: false } }).readOnly), "unsupported");
   assert.equal(readRecipe(recipeOf(), { capabilities: { lut: true, depth: true } }).readOnly, null);
+});
+
+test("the photo's depth is asked for by what is shown behind its subject, in a group too", () => {
+  const asked = (change) => isAnyBehind(broken(change, () => EXAMPLES.groups));
+  const behind = { mask: "depth", invert: false, z: 0.4 };
+  assert.equal(asked(() => {}), true); // t1, in a group
+  const front = (doc) => { node(doc, "t1").occlusion = null; };
+  assert.equal(asked(front), false);
+  assert.equal(asked((doc) => { node(doc, "t1").occlusion.z = 1; }), false); // 1 is before everything
+  assert.equal(asked((doc) => { front(doc); node(doc, "t2").occlusion = behind; }), true); // in a group in that
+  assert.equal(asked((doc) => { front(doc); node(doc, "photo").children.push({ ...node(doc, "t1"), id: "t3", occlusion: behind }); }), true);
+  for (const id of ["t1", "group-1"]) assert.equal(asked((doc) => { node(doc, id).visible = false; }), false, `${id} is hidden`);
+  assert.equal(asked((doc) => { front(doc); node(doc, "t2").occlusion = behind; node(doc, "group-2").visible = false; }), false);
+  assert.equal(isAnyBehind(EXAMPLES.framed), true);
 });
 
 test("fields this version does not know are in the envelope still, and in the document", () => {

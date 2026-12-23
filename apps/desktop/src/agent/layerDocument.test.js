@@ -4,7 +4,7 @@
 // asked for when, editAgain.test.js's; the pictures that come out, e2e 219's.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
+import { createGroup, createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
 import { storedDoc } from "../../shared/editRecipe.mjs";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 import { createDefaultLayer } from "../components/editor/textState";
@@ -66,7 +66,7 @@ class Picture {
 }
 
 const { registerRenderBridge } = await import("./renderBridge");
-const { TEXT_DEFAULTS } = await import("./layerDocument");
+const { TEXT_DEFAULTS, readyToSave } = await import("./layerDocument");
 registerRenderBridge();
 
 beforeEach(() => {
@@ -282,6 +282,52 @@ describe("what a document is drawn with", () => {
       expect((await ask("edit", { document: doc })).error).toBe(undefined);
       expect(calls("computeDepth")).toEqual([]);
     });
+  });
+});
+
+// Laid out, and all it is drawn with fetched: what comes before the file.
+describe("a document with groups in it", () => {
+  const OUTSIDE = { h: { edge: "left", d: -4 }, v: { edge: "top", d: 0 }, of: "parent" };
+  const ready = (doc, payload) => readyToSave(doc, { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }) });
+  // The groups on the photo, and those beside it.
+  async function grouped(onPhoto, onBoard = []) {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    io.calls = [];
+    at(doc, "photo").children.push(...onPhoto);
+    doc.artboards[0].children.push(...onBoard);
+    return doc;
+  }
+  const group = (id, children, patch) => createGroup({ id, children, ...patch });
+  const words = (id, patch) => createTextLayer({ id, text: id, anchor: { u: 0.5, v: 0.5 }, ...patch });
+  const beside = (id, patch) => createTextLayer({ id, text: id, place: { h: { edge: "left", d: 0.1 }, v: { edge: "top", d: 0.1 }, of: "parent" }, ...patch });
+
+  it("a text in one says no font, size or colour: a new one's, as one in none", async () => {
+    const { doc } = await ready(await grouped([group("g", [group("h", [words("deep")])])], [group("b", [beside("side")])]));
+    for (const id of ["deep", "side"]) expect(at(doc, id)).toMatchObject(TEXT_DEFAULTS);
+  });
+
+  it("what is not to be seen is told of what is in one, and of nothing that one hides", async () => {
+    const lost = (prefix) => [words(`${prefix} far`, { anchor: { u: 9, v: 9 } }), words(`${prefix} blank`, { text: " " })];
+    const { unseen } = await ready(await grouped(
+      [group("g", [...lost("shown"), words("bound", { text: "", bind: { content: "{lens_model}", from: "driver" } })]), group("hidden", [group("in it", lost("hidden"))], { visible: false })],
+      [group("b", [beside("in"), beside("out", { place: OUTSIDE })]), group("c", [beside("gone", { place: OUTSIDE })], { visible: false })],
+    ), { exifItem: { image_metadata: { lens_model: "RF 50mm" } } });
+    expect(unseen).toEqual([{ id: "shown far", why: "outside" }, { id: "shown blank", why: "empty" }, { id: "out", why: "outside" }]);
+  });
+
+  it("one behind the subject in one has the photo's depth worked out, or is an error; one that is hidden with it has not", async () => {
+    const behind = async (patch) => {
+      const doc = await grouped([group("g", [group("h", [words("deep", { occlusion: { mask: "depth", invert: false, z: 0.4 } })])], patch)]);
+      at(doc, "photo").masks = [{ id: "depth", kind: "depth", v: 1, feather: 0.08, model: null }];
+      return doc;
+    };
+    await ready(await behind());
+    expect(calls("computeDepth")).toEqual([[{ sourcePath: PHOTO.pixelPath }]]);
+    await ready(await behind({ visible: false }));
+    expect(calls("computeDepth")).toEqual([]);
+    io.can = { depth: false };
+    await expect(ready(await behind())).rejects.toThrow(/^A layer is behind the photo's subject, and how deep/);
+    await ready(await behind(), { needsDepth: false });
   });
 });
 

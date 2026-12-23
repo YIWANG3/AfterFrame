@@ -8,7 +8,7 @@ import api from "../api";
 import { fullSizeParallelism, gradeCanvas } from "../../features/lut/renderer/lut/lutPool";
 import { walkNodes } from "../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeometry.mjs";
-import { mapPictures } from "../../shared/editRecipe.mjs";
+import { isAnyBehind, mapPictures } from "../../shared/editRecipe.mjs";
 import { createBlobStore } from "../components/editor/doc/blobStore";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
 import { lutToLegacy } from "../components/editor/doc/legacy";
@@ -58,13 +58,11 @@ function onPhoto(doc, { w, h, assetId, path }) {
   return patchPhoto({ ...doc, sources: { ...doc.sources, [sid]: source } }, { geometry: constrainCrop(photo.geometry, size) });
 }
 
-const isBehind = ({ visible, occlusion }) => visible && !!occlusion && occlusion.z < 1;
-
 // The photo's depth where a layer is behind its subject: { [sid]: field }. null, drawn in
 // front, only for who says that will do (`needsDepth`).
 async function depthFor(doc, { pixelPath, size, needsDepth }) {
-  const { source: { sid }, children } = photoOf(doc);
-  if (!children.some(isBehind)) return {};
+  if (!isAnyBehind(doc)) return {};
+  const { sid } = photoOf(doc).source;
   if (!needsDepth) return { [sid]: null };
   const cannot = "A layer is behind the photo's subject, and how deep the photo is cannot be worked out";
   if (!depthAvailable()) throw new Error(`${cannot} on this computer. Nothing was saved.`);
