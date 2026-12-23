@@ -14,7 +14,7 @@ const NOT_OPENED = {
   notFound: "there is no such photo in the library",
   notAPhoto: "it is no photo: the editor doesn't open videos and audio",
   fileMissing: "its file is not on the disk",
-  superseded: "another photo was opened meanwhile",
+  superseded: "another photo was opened, or the user went elsewhere, before it was ready",
 };
 function openedInEditor(answer) {
   const { opened, reason } = answer;
