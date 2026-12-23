@@ -352,6 +352,8 @@ def gc_edit_assets(connection: sqlite3.Connection, folder: Path) -> dict[str, An
     names: set[str] = set()
     read_at = None
     for path in pictures:
+        if path.name in names:
+            continue  # one whose recipe went meanwhile is the next round's
         # A save meanwhile names more: this changes with every commit another
         # connection makes.
         version = connection.execute("PRAGMA data_version").fetchone()[0]

@@ -798,6 +798,25 @@ class CleaningUpTest(EditRecipeCase):
         self.assertEqual(answer, {"removed": 1, "kept": 1, "skipped": None})
         self.assertEqual(len(gone), 1)
 
+    def test_the_recipes_are_read_again_only_for_a_picture_that_may_go(self) -> None:
+        """An import commits all the time, and reading them is slow in a large library."""
+        used = [self.asset(digit) for digit in "abc"]
+        self.edited(assets=[path.name for path in used])
+        read = recipes._assets_in_use
+
+        def beside_an_import(connection: sqlite3.Connection) -> tuple[set[str], str | None]:
+            found = read(connection)
+            self.connection.execute("UPDATE asset_links SET confidence = confidence / 2")
+            self.connection.commit()
+            return found
+
+        cleaning = connect(self.catalog.db_path)
+        self.addCleanup(cleaning.close)
+        with mock.patch.object(recipes, "_assets_in_use", side_effect=beside_an_import) as reading:
+            answer = recipes.gc_edit_assets(cleaning, self.catalog.edit_assets_dir)
+        self.assertEqual(answer, {"removed": 0, "kept": 3, "skipped": None})
+        self.assertEqual(reading.call_count, 1)
+
     def test_one_that_cannot_be_deleted_is_left_for_the_next_time(self) -> None:
         self.asset("a")
         with mock.patch.object(Path, "unlink", side_effect=PermissionError):
