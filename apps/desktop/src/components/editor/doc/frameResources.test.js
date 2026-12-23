@@ -50,6 +50,20 @@ describe("createFrameResources", () => {
     expect(resources.get("fonts", { ...FONT, weight: 700 })).toBe(null);
   });
 
+  it("has a kind again once it was let go of, and nothing of another", async () => {
+    const { resources, load, settle } = open();
+    const CAT = { key: "cat" };
+    resources.get("logos", LOGO);
+    resources.get("stickers", CAT);
+    await settle(LOGO);
+    await settle(CAT);
+    resources.forget("stickers");
+    expect(resources.get("stickers", CAT)).toBe(null);
+    expect(resources.get("logos", LOGO)).toEqual({ src: "canon" });
+    await promises();
+    expect([load.stickers, load.logos].map((loader) => loader.mock.calls.length)).toEqual([2, 1]);
+  });
+
   it.each([["fails", new Error("no")], ["is nothing", null]])("one that %s is settled, and is not asked for again", async (_what, value) => {
     const { resources, load, onSettled, settle } = open();
     expect(resources.pending({ logos: [LOGO] })).toHaveLength(1);

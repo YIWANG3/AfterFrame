@@ -42,7 +42,7 @@ export function useFrameTool({
   active, transformedPreview, plain, resources, doc = null, blobs = null, stickerImageCache = null, depth = null,
 }) {
   const { key: plainKey, ready: plainReady, draw: drawPlain } = plain;
-  const { exif, exifKey, profile, userTemplates, logos, loadLogos } = resources;
+  const { exif, exifKey, profile, userTemplates, logos, loadLogos, frame } = resources;
 
   const [thumbs, setThumbs] = useState(new Map()); // templateId -> dataURL
   const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
@@ -55,8 +55,11 @@ export function useFrameTool({
   }, [thumbs]);
   // What the thumbnails are drawn with, kept from one set to the next: the pictures by
   // their src (a user template's stickers are laid out with those they are drawn from), and
-  // what is loaded for these logos (logos, fonts, cameras, stickers).
+  // what is loaded for these logos (logos, fonts, cameras, stickers). The stickers for as
+  // long as the photo is open (`frame` is another for the next): a subject cut out of it can
+  // be tens of megabytes.
   const [pictures] = useState(createStickerPictures);
+  const picturesOfRef = useRef(null);
   const thumbResourcesRef = useRef(null);
   const blobsRef = useRef(blobs);
   blobsRef.current = blobs;
@@ -181,10 +184,16 @@ export function useFrameTool({
       // whatever is waiting gets to run.
       const small = await inMemoryCopy(scaled, "frame-thumbs");
       if (!alive) return;
+      const loaded = thumbResources();
+      if (picturesOfRef.current !== frame) {
+        picturesOfRef.current = frame;
+        pictures.clear();
+        loaded.forget("stickers");
+      }
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
       const made = await drawThumbnails({
         doc, small, photoKey: plainKey, templates: [...FRAME_TEMPLATES, ...userTemplates],
-        exif, profile, logos, blobs, resources: thumbResources(), pictures, depth: thumbsDepth, isAlive: () => alive,
+        exif, profile, logos, blobs, resources: loaded, pictures, depth: thumbsDepth, isAlive: () => alive,
       });
       if (!made || !alive) return;
       thumbsKeyRef.current = { key: thumbsKey, logos, depth: thumbsDepth };

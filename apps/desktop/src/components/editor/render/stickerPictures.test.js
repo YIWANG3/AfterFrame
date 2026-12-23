@@ -116,6 +116,22 @@ describe("the pictures of an edit", () => {
     expect([...pictures]).toEqual([["data:a", picture]]);
   });
 
+  it("are waited for as long by who asks late as by who asked first", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pictures = createStickerPictures();
+    const first = asked(pictures, "data:a");
+    await vi.advanceTimersByTimeAsync(STICKER_DEADLINE_MS - 100);
+    const save = waiting([sticker("data:a")], pictures);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(first.picture).toBeNull();
+    expect(save.over).toBe(false);
+    pictures.get("data:a").arrive();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save.over).toBe(true);
+    expect(pictures.get("data:a").decode).toHaveBeenCalledTimes(1);
+  });
+
   it("are had at once where they are there, whoever put them there", async () => {
     const pictures = createStickerPictures();
     const logo = loaded();

@@ -158,6 +158,23 @@ describe("the thumbnails", () => {
     expect(props.stickerImageCache.size).toBe(1); // the edit's has no more for it
   });
 
+  it("let go of a photo's stickers with it: one cut out of it can be tens of megabytes", async () => {
+    vi.stubGlobal("Image", class { complete = true; naturalWidth = 8; });
+    const cut = { kind: "file", path: "/stickers/cat.png" };
+    await show({ stickerImageCache: new Map([["data:cut", {}], ["/stickers/cat.png", { complete: true, naturalWidth: 300 }]]) });
+    await later(300);
+    const [{ resources, pictures }] = drawn.sets;
+    resources.get("stickers", cut);
+    await later(0);
+    expect(resources.get("stickers", cut)).not.toBeNull();
+    await show({ item: { asset_id: "b" }, stickerImageCache: new Map([["data:other", {}]]), plain: { key: "another photo" } });
+    await later(300);
+    expect(drawn.sets).toHaveLength(2);
+    expect(drawn.sets[1]).toMatchObject({ resources, pictures }); // the logos' and cameras' stay
+    expect([...pictures.keys()]).toEqual(["data:other"]);
+    expect(resources.get("stickers", cut)).toBeNull();
+  });
+
   it("are not made before the photo is under the LUT chosen", async () => {
     await show({ plain: { ready: false } });
     await later(1000);

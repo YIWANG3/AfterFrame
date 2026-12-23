@@ -20,17 +20,19 @@ export function loadSticker(path) {
   return img;
 }
 
-// The wait for each picture that is loading, while there is one.
-const waits = new WeakMap();
+// The decode of each picture that is waited for: one for all who wait.
+const decodes = new WeakMap();
 
-// Whether a picture can be drawn: once it has loaded, could not be read, or has not come
-// in time.
+// Whether a picture can be drawn: once it has loaded, could not be read, or has not come in
+// time. Who asks late waits as long as who asked first: a save is not to go without a
+// picture because the stage has waited for it for a while. After that it is asked for anew.
 async function drawable(picture) {
   if (picture.complete) return picture.naturalWidth > 0;
-  if (!waits.has(picture)) {
-    waits.set(picture, decodeWithin(picture, "sticker", STICKER_DEADLINE_MS).finally(() => waits.delete(picture)));
-  }
-  return waits.get(picture);
+  if (!decodes.has(picture)) decodes.set(picture, picture.decode());
+  const decode = decodes.get(picture);
+  const came = await decodeWithin({ decode: () => decode }, "sticker", STICKER_DEADLINE_MS);
+  decodes.delete(picture);
+  return came;
 }
 
 /**
