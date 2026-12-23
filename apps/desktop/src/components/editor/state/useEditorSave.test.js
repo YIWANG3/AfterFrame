@@ -98,6 +98,7 @@ function mount(patch = {}, strict = false) {
         copyOf,
         again,
         keptBack,
+        pathOf: (sid, doc) => doc.sources[sid].path, using: () => {}, knownSources: () => ({}), sourceFiles: () => [],
         ...pictures,
       }),
     };
@@ -420,7 +421,7 @@ describe("Save As", () => {
     const source = { ...photo, asset_id: "raw", asset_type: "raw", image_path: "/photos/a.cr3" };
     const host = mount({ source, layers: [layer("one")], sourcePath: "/renders/a.jpg" });
     await host.result.handleSaveAs();
-    await host.result.writeSlices(host.result.buildSave(), { savePaths: ["/out/1.jpg"] });
+    await host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg"] });
     const recipe = {
       sources: { [SID]: { assetId: "raw", path: "/photos/a.cr3", rendition: "raw-hd", version: OF_ITS_FILE, pixelPath: "/renders/a.jpg" } },
       provenance: { via: "editor" },
@@ -768,7 +769,7 @@ describe("a save of an output that is edited from another file", () => {
 // A file that was saved, with the edit it was saved with on the photo it is of (RC1).
 describe("a save of an edit that is opened again", () => {
   const S = "/photos/s.jpg";
-  const AGAIN = { version: OF_ITS_FILE, quality: 0.9, overwriteReason: null };
+  const AGAIN = { versions: { [SID]: OF_ITS_FILE }, quality: 0.9, overwriteReason: null };
   // As it is open, once it is known that the file holds `layers`.
   function reopen({ holds = [layer("one")], ...patch } = {}, strict = false) {
     const host = mount({ source: { ...photo, asset_id: "s", image_path: S }, layers: [layer("one")], again: AGAIN, ...patch }, strict);

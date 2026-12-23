@@ -60,7 +60,7 @@ function mount(patch = {}) {
     return {
       original,
       ...useSplitExport({
-        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, writeSlices: (...args) => writeSlices(...args),
         buildSave: () => {
           edits.push(edit);
           return edit;
@@ -151,7 +151,7 @@ describe("a split export", () => {
     const host = effectHost(({ owner, buildSave }) => {
       const original = useHeldOriginal(owner);
       return useSplitExport({
-        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, writeSlices: (...args) => writeSlices(...args),
         buildSave, getWindows: () => WINDOWS, t,
       });
     }, { owner: "a", buildSave: () => preview });

@@ -99,8 +99,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
 export function useEditorSave({
   output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, shownEdit, buildSave, savedEdit, canSave,
   onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null, again = null, keptBack = () => null,
-  shownSid = ORIGINAL, pathOf = (sid, doc) => doc.sources[sid].path, using = () => {}, knownSources = () => ({}), sourceFiles = () => [],
-  contextOf, take,
+  shownSid, pathOf, using, knownSources, sourceFiles, contextOf, take,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite" | "version"
@@ -128,7 +127,7 @@ export function useEditorSave({
   const canOverwrite = ofItsFormat && !refusal;
   const overwriteReason = ofItsFormat ? refusal : null;
   const whyNot = () => (overwriteReason ? t(`overlay.overwriteRefused.${overwriteReason}`) : t("overlay.overwriteUnsupported"));
-  const openedOn = again ? again.versions ?? { [ORIGINAL]: again.version } : {};
+  const openedOn = again ? again.versions : {};
   const { stay } = original;
   // Does a save of this edit put anything in the file that it doesn't have? Not said until
   // it is known what the file has.
@@ -459,7 +458,7 @@ export function useEditorSave({
     takeEdit, usingPicture,
     /** The slices of `edit` (takeEdit's) written as Save As reads the photo
      *  (saveDocument's target.slices): its result. */
-    writeSlices: (edit, slices, options) => usingPicture(edit, writeDocument({ sources: sourcesOf(edit), ...edit }, null, { slices, options })),
+    writeSlices: (edit, slices, options) => usingPicture(edit, writeDocument(edit, null, { slices, options })),
     // The Save key: where the photo can't be overwritten, Save As.
     handleSave: canOverwrite ? handleOverwrite : handleSaveAs,
   };

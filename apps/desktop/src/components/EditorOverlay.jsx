@@ -40,6 +40,7 @@ import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { ORIGINAL, addSource, isOnOriginal, previewSize as previewSizeOf, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
+import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
@@ -93,6 +94,7 @@ import { useEditorViewport } from "./editor/state/useEditorViewport";
 import { useExportPresets } from "../exports/presets";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useHeldOriginal } from "./editor/state/useHeldOriginal";
+import { until } from "./editor/state/until";
 import { filesOf, openingOf, useOpening } from "./editor/state/useOpening";
 import { useReopenedEdit } from "./editor/state/useReopenedEdit";
 import { openRecipe, toastOf, withCameraMissing } from "./editor/openRecipe";
@@ -404,6 +406,8 @@ export default function EditorOverlay({
   const { isRaw, lutSource } = originalPicture;
   const awaitingSource = onOriginal && originalPicture.waiting;
   const sourcePath = sourcePathOf(openDoc, sid, { recipe, original: originalPicture.path });
+  // Those of all of them, a step back too: where the edit has each, and where the library has it.
+  const versionFiles = () => [...sourceFiles(), ...Object.values(recipe?.sources ?? {}).map(({ path }) => path)].filter(Boolean);
   // The files of the photo itself, whichever picture of it is in use.
   const { originPath, outputPath, pixelPath } = filesOf({ output, source, sourcePath: originalPicture.path, copyPath: original.copyPath });
   // The file the pixels of one of its pictures are read from, which is held or shown as `path`.
@@ -414,7 +418,7 @@ export default function EditorOverlay({
     pictures: photoPictures, open, path: sourcePath,
     waiting: awaitingSource,
     needed: originalPicture.files,
-    known: () => [...sourceFiles(), ...Object.values(recipe?.sources ?? {}).map(({ path }) => path)],
+    known: versionFiles,
     decodeErrorLabel: t("overlay.decodeError"),
     missingSourceLabel: t("overlay.noSource"),
   });
@@ -1180,16 +1184,18 @@ export default function EditorOverlay({
   });
   const {
     saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
-    ready: saveReady, writeSlices,
+    handleNewVersion, isMakingVersion, isBusy: isSaving, whyNotTo, ready: saveReady, takeEdit, usingPicture, writeSlices,
   } = useEditorSave({
     preset,
     output, outputPath,
     outputVersion: recipe ? recipe.output.version : originalPicture.version, // the photo was opened from that file
     copyOf: opened.inSplit ? originPath : outputPath, // a panel's copy is one of the photo
-    again: recipe && { version: recipe.source.version, quality: recipe.recipe.file.quality, overwriteReason: reopened.overwriteReason },
+    again: recipe && {
+      versions: Object.fromEntries(Object.entries(recipe.sources).map(([of, { version }]) => [of, version])),
+      quality: recipe.recipe.file.quality, overwriteReason: reopened.overwriteReason,
+    },
     keptBack: reopened.keptBack,
-    source, originPath, sourceVersion: originalPicture.version,
-    original,
+    source, originPath, original,
     shownEdit: {
       ...savedEdit({
         state: editorState, layers, groups: savedGroups(edit.doc, { offBoard, isAgain: !!recipe }), depthFeather, layout: editLayout, offBoard,
@@ -1205,12 +1211,25 @@ export default function EditorOverlay({
     pushToast,
     t,
     joinFolder: folderJoin.joinFolder,
-    // What the edit is drawn with comes first.
-    settle: reopened.settle,
+    // What the edit is drawn with comes first, and the picture of the photo: a step back can be
+    // to one that is read again.
+    settle: async ({ limit, isWanted }) => {
+      const end = performance.now() + limit;
+      const isRead = () => !!photoPictures.heldOf(photoSources.pathOf(sourceIdOf(editRef.current.doc)));
+      if (!(await reopened.settle({ limit, isWanted }))) return false;
+      await until(() => isRead() || !isWanted() || performance.now() > end);
+      return isRead();
+    },
+    // The pictures the photo can be drawn from (usePhotoSources, below).
+    shownSid: sid,
+    pathOf: (...of) => photoSources.pathOf(...of),
+    using: photoPictures.using,
+    knownSources, sourceFiles: versionFiles, contextOf,
+    take: (made) => photoSources.take(made),
   });
 
   const splitExport = useSplitExport({
-    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, writeSlices, buildSave,
+    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, whyNotTo, usingPicture, writeSlices, buildSave: takeEdit,
     getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
@@ -1276,7 +1295,7 @@ export default function EditorOverlay({
     // Nothing in hand: no slider or number, no drag, no text typed in on the stage, no save, and
     // nothing open over the editor (the question before an overwrite, a menu, Settings).
     isIdle: () => !onItsWay && !zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
-      && !typedLayerId && !saving && !choosing && !splitExport.exporting && !splitExport.choosing && ownsKeys(editorLayer),
+      && !typedLayerId && !isSaving() && !splitExportingRef.current && ownsKeys(editorLayer),
     async settle() {
       await frameTurns.take(() => {}); // a template asked for just before
       flushWheelCommit();
@@ -1288,6 +1307,15 @@ export default function EditorOverlay({
     onChanged: (via) => pushToast?.({ title: t("overlay.reedit.sourceChanged", { context: via }), ttl: 20_000 }),
   });
   const versionRows = photoSources.rows;
+  // The photo saved with what is on it as one more of them, for its panel and for the menu of its
+  // row, which say the same. There is no file to write on the web.
+  const newVersionReason = isInHistory ? whyNoVersion(edit.doc, photoPictures.heldOf(sourcePath)) : null;
+  const newVersion = api.can("fileSystem") ? {
+    onSave: handleNewVersion,
+    disabled: !!saving || choosing || !isInHistory || loadState !== "ready" || !!newVersionReason,
+    reason: newVersionReason && t(`newVersion.${newVersionReason}`),
+    busy: isMakingVersion, // until the edit is on the new file: that is after the save
+  } : null;
 
   // What the AI Repaint panel's list is pressed on: one of them, or a repaint of the photo that
   // only the library has.
@@ -1489,6 +1517,7 @@ export default function EditorOverlay({
     else if (key === "attach") treeEdits.attach(ids);
     else if (key === "detach") treeEdits.detach(ids);
     else if (key === "detachFrame") treeEdits.detachFrame();
+    else if (key === "newVersion") void handleNewVersion();
     else if (key === "copy") copyNodes(ids);
     else if (key === "paste") pasteClipboard();
     else if (key === "delete") deleteRows(ids);
@@ -2339,6 +2368,7 @@ export default function EditorOverlay({
           onMove={treeEdits.move}
           allows={treeEdits.allows}
           actionsOf={treeEdits.actionsOf}
+          newVersion={newVersion}
           onAction={layerMenuAction}
           canPaste={() => getCopiedLayers().length > 0}
           canCopy={canCopy}
@@ -2405,11 +2435,11 @@ export default function EditorOverlay({
                       onOpen: (button) => openToolFrom("ai", button),
                       busy: !!repaintingAssetId && repaintingAssetId === source?.asset_id,
                     },
-                    versions: versionRows.length > 1 ? {
+                    versions: newVersion || versionRows.length > 1 ? {
                       rows: versionRows,
                       onUse: photoSources.use,
                       onCompare: (of) => setCompareState({ afterPath: versionRows.find((row) => row.sid === of).path }),
-                      newVersion: null,
+                      newVersion,
                     } : null,
                     depth: {
                       hasSceneDepth: !!depthField,
@@ -2554,7 +2584,6 @@ export default function EditorOverlay({
                     key={openingKey}
                     inputPath={pixelPathOf(sid, sourcePath)}
                     outputBasePath={originPath}
-                    historyPath={originPath}
                     originAssetId={source?.asset_id}
                     versions={versionRows.map((row) => ({
                       ...row,

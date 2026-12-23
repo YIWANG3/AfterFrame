@@ -76,7 +76,7 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
  *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, whyNotTo = async () => null, usingPicture = (_save, work) => work, writeSlices, buildSave, getWindows,
+  originPath, original, ready, whyNotTo, usingPicture, writeSlices, buildSave, getWindows,
   pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
