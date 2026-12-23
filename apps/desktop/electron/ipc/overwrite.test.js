@@ -479,18 +479,21 @@ test("a photo whose metadata can't be read is no reason not to save, where anoth
 
 test("nothing is written where the photo is another by now, whenever that was", async (t) => {
   const theirs = await solid("#00ff00", 20, 10).jpeg().toBuffer();
-  let whileItIsRead = () => {};
-  const { photo, output, held, from, overwrite, refreshed, heldOriginals } = await editedAgain(t, {
-    readSourceMetadata: async () => { whileItIsRead(); return SOURCE_FIELDS; },
-  });
+  const { photo, output, held, from, overwrite, refreshed, heldOriginals } = await editedAgain(t);
   const before = fs.readFileSync(output);
   const edit = { bytes: await solid("#c0c0c0").jpeg().toBuffer(), from };
-  whileItIsRead = () => fs.writeFileSync(photo, theirs);
+  // Between its reading and the file's writing. Not while it is read: libvips has it mapped
+  // then, and one that is cut short under it ends the process.
+  const { startTakingIn } = heldOriginals;
+  t.mock.method(heldOriginals, "startTakingIn", (hold) => {
+    fs.writeFileSync(photo, theirs);
+    return startTakingIn(hold);
+  }, { times: 1 });
   assert.deepEqual(await overwrite(held.id, edit), { refused: "changed" });
   assert.deepEqual(await overwrite(held.id, edit), { refused: "changed" });
   // Without its version nothing says that it is the one.
   assert.deepEqual(await overwrite(held.id, { ...edit, from: { path: photo } }), { refused: "changed" });
-  whileItIsRead = () => {};
+  assert.ok(fs.readFileSync(photo).equals(theirs));
   fs.rmSync(photo);
   for (const gone of [edit, { transform: { flipX: true }, from }]) assert.deepEqual(await overwrite(held.id, gone), { refused: "changed" });
   assert.ok(fs.readFileSync(output).equals(before));
