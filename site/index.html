@@ -241,6 +241,7 @@
             <h1>All your photos, <br>in one place.</h1>
             <p><i>Bring photos from different folders and drives into one catalog to browse, filter, rate, tag, and collect.</i> <span>The originals stay where they are.</span></p>
             <div class="actions"><a class="primary" href="download.html">Download for macOS <span>↓</span></a><a class="secondary" href="try/web.html">Try in browser <span>→</span></a></div>
+            <script>if (/Windows NT/.test(navigator.userAgent)) document.querySelector(".film-head .primary").firstChild.data = "Download for Windows ";</script>
           </div>
           <div class="film-scrim"></div>
           <img class="film-still" src="assets/film/05.webp" width="900" height="591" alt="The Matterhorn, a photo in an AfterFrame library" />

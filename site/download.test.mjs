@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { BUILDS, MIRROR, assetUrl, mirrorUrl, pickBuild } from "./download.js";
+import vm from "node:vm";
+import { BUILDS, MIRROR, assetUrl, mirrorUrl, pickBuild, versionOf } from "./download.js";
+import { newestLinks, writeLinks } from "./scripts/release-links.mjs";
 import { installers, mirrorBase } from "../apps/desktop/scripts/lib/cos.mjs";
 
 const pages = ["download.html", "download-zh.html"].map((name) => [
@@ -62,5 +64,70 @@ test("both download pages have the main button and a row per build", () => {
   for (const [name, html] of pages) {
     for (const part of ['data-main="github"', 'data-main="mirror"', "data-main-label", "data-main-for"]) assert.ok(html.includes(part), `${name}: ${part}`);
     assert.deepEqual([...html.matchAll(/data-build="([^"]+)"/g)].map((match) => match[1]), BUILDS, name);
+  }
+});
+
+test("the homepages' first button names Windows on Windows, in the download page's words", () => {
+  const agents = {
+    windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+  };
+  for (const [home, download] of [["index.html", "download.html"], ["workspace-zh.html", "download-zh.html"]]) {
+    const html = fs.readFileSync(new URL(home, import.meta.url), "utf8");
+    const [, written] = html.match(new RegExp(`<div class="actions"><a class="primary" href="${download}">([^<]+)<span>`));
+    const [, script] = html.match(/<script>(if \(\/Windows NT\/[^<]+)<\/script>/);
+    const label = (build) => pages.find(([name]) => name === download)[1].match(new RegExp(`data-build="${build}" data-label="([^"]+)"`))[1];
+    const shown = (userAgent) => {
+      const text = { data: written };
+      const document = { querySelector: (selector) => (selector === ".film-head .primary" ? { firstChild: text } : null) };
+      vm.runInNewContext(script, { navigator: { userAgent }, document });
+      return text.data.trim();
+    };
+    assert.equal(shown(agents.windows), label("x64-setup.exe"), home);
+    assert.equal(shown(agents.mac), label("arm64.dmg"), home);
+    assert.equal(shown(agents.iphone), label("arm64.dmg"), home);
+  }
+});
+
+// A release as GitHub's API gives it, with the builds named.
+const releaseOf = (version, published_at, builds = BUILDS, more = {}) => ({
+  tag_name: `v${version}`,
+  published_at,
+  draft: false,
+  prerelease: false,
+  assets: builds.map((build) => {
+    const name = `AfterFrame-${version}-${build}`;
+    return { name, browser_download_url: `https://github.com/YIWANG3/AfterFrame/releases/download/v${version}/${name}` };
+  }),
+  ...more,
+});
+
+test("newestLinks: each build's newest published file", () => {
+  const macs = BUILDS.filter((build) => build.endsWith(".dmg"));
+  const releases = [
+    releaseOf("0.5.30", "2026-12-05T07:09:46Z"),
+    releaseOf("0.5.33", "2026-12-30T00:00:00Z", BUILDS, { draft: true }),
+    // Published, its Windows installer not up yet.
+    releaseOf("0.5.32", "2026-12-28T00:00:00Z", macs),
+    releaseOf("0.5.31", "2026-12-21T21:06:27Z"),
+    { tag_name: "models", published_at: "2026-12-29T00:00:00Z", draft: false, prerelease: true, assets: [] },
+  ];
+  const versions = Object.fromEntries(Object.entries(newestLinks(releases)).map(([build, url]) => [build, versionOf(url)]));
+  assert.deepEqual(versions, { "arm64.dmg": "0.5.32", "macOS12-arm64.dmg": "0.5.32", "macOS12-Intel.dmg": "0.5.32", "x64-setup.exe": "0.5.31" });
+  assert.throws(() => newestLinks([releaseOf("0.5.32", "2026-12-28T00:00:00Z", macs)]), /x64-setup\.exe/);
+});
+
+test("writeLinks: no link of the published download pages is the release page's", () => {
+  const links = newestLinks([releaseOf("0.5.31", "2026-12-21T21:06:27Z")]);
+  for (const [name, html] of pages) {
+    const written = writeLinks(html, links);
+    assert.ok(html.includes("/releases/latest"), `${name}: written in the repository without a version`);
+    assert.ok(!written.includes("/releases/latest"), name);
+    for (const build of BUILDS) assert.ok(written.includes(`data-github="${build}" href="${links[build]}"`), `${name}: ${build}`);
+    assert.ok(written.includes(`data-main="github" href="${links["arm64.dmg"]}"`), name);
+    assert.ok(written.includes(`<span data-release-version>${name === "download-zh.html" ? "版本" : "Version"} 0.5.31</span>`), name);
+    // A page that lost a link stops the deploy, not the button.
+    assert.throws(() => writeLinks(html.replace('data-github="x64-setup.exe"', ""), links), /x64-setup/);
   }
 });
