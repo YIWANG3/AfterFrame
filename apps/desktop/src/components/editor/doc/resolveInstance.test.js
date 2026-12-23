@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInstance, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { createRecipe, readRecipe } from "../../../../shared/editRecipe.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { blobKeysOf } from "./blobStore";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
@@ -37,6 +38,26 @@ function framed(component, { overrides = {}, pad, geometry, exif = CANON, instan
 
 const builtin = (id) => componentFromBuiltin({ id });
 const textsOf = ({ nodes }) => [...nodes.values()].filter(({ type }) => type === "text").map(({ element, text }) => [element, text]);
+
+describe("an edit stored with a template that is another in the app by now", () => {
+  it("is drawn by the document's own copy of it, read back from its recipe too", () => {
+    const today = builtin("bar-id");
+    const { elements } = today.def;
+    // The first version of it: the camera twice as large, and no lens yet.
+    const old = { ...today, def: { ...today.def, elements: elements.filter(({ key }) => key !== "lens").map((element) => (
+      element.key === "model" ? { ...element, content: "By {camera_model}", style: { ...element.style, size: element.style.size * 2 } } : element)) } };
+    const now = framed(today);
+    const drawn = framed(old);
+    expect(componentId(old.def)).toBe(componentId(today.def));
+    expect(textsOf(now).map(([key]) => key)).toEqual(["model", "lens"]);
+    expect(textsOf(drawn)).toEqual([["model", `By ${now.nodes.get("model").text}`]]);
+    expect(drawn.nodes.get("model").fontSize).toBeCloseTo(now.nodes.get("model").fontSize * 2, 9);
+
+    const { doc, readOnly } = readRecipe(JSON.stringify(createRecipe({ doc: drawn.doc, file: { format: "jpeg", quality: 95, width: 6000, height: 4488, fingerprint: { quick: "0".repeat(40), size: 1, mtimeMs: 1 } } })));
+    expect(readOnly).toBeNull();
+    expect(resolveArtboard(doc, drawn.env).resolved.frame).toEqual(drawn.layout.resolved.frame);
+  });
+});
 
 describe("a template's text the user emptied", () => {
   const BOTH = [["a built-in one", builtin("bar-id"), "model"], ["one of the user's", componentFromUserTemplate(savedTemplate()), "l3"]];

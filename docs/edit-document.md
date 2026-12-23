@@ -2366,12 +2366,11 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 保存时字体没有不提示，只在再次打开时说（MH-10 的一半；贴纸没画上已经会说）。
   - 退回画布的原因不给用户看（MH-19），另开一个小 PR。
   - 后门的 `loadRecipe` 还是自己备贴纸大小、字体和量字，没有和产品合成一处（MH-15）。
-  - 「另存为」拉直过的照片留着 EXIF 和 XMP（N28）还没有自己的 e2e。
   - 网格里标出哪些能再次编辑；从 recipe 重做一份丢了的输出；拼图（U5）和 AI 重绘的 recipe。
 - 依赖：R2；2026-12-15 审查留下的几项在 R5、T1 之后。
 - 测试：
   - 单测：`tests/test_edit_recipe.py`；`shared/editRecipe.test.mjs`；`electron/` 的 `editRecipes.test.js`、`ipc/editAssets.test.js`、`ipc/overwrite.test.js`、`mcp/givenRecipe.test.js`、`mcp/editAgain.test.js`；`src/agent/` 的 `layerDocument.test.js`、`checkDocument.test.js`；编辑器的 `openRecipe.test.js`、`render/saveRecipe.test.js`、`render/recipePictures.test.js`、`state/useReopenedEdit.test.js`、`state/useOpening.test.jsx`。
-  - e2e：新的 218 到 221（8.14）；`215-lut-replaced` 加了一条（recipe 里的哈希是调色时那个文件的）。因为行为变了而改的：`08-mcp-http`（41 个工具）、`67-lut` 的帮手（它存出来的文件现在打开的是原图，所以挑库里原有的照片）。
+  - e2e：新的 218 到 221（8.14）；`215-lut-replaced` 加了一条（recipe 里的哈希是调色时那个文件的）。`107-straighten-save` 加了一条（「另存为」拉直过的照片留着 EXIF 和 XMP，N28）。因为行为变了而改的：`08-mcp-http`（41 个工具）、`67-lut` 的帮手（它存出来的文件现在打开的是原图，所以挑库里原有的照片）。
   - 存图语料：这个 PR 前后存出来的图要逐字节相同，读数写在 PR 里。
 - 行为（拍板第 11、13 项）：每次新保存都存 recipe；打开存过的文件默认从原图再次编辑；以前存的不补；`apply_frame` 用在有 recipe 的输出上是换边框，不再叠一层；新增 `get_edit_recipe`，`edit_asset` 收 `recipe`。没能加入图库、有贴纸没画上，现在都会说。
 
