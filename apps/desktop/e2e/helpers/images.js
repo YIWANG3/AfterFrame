@@ -76,9 +76,10 @@ function writeExif(file, tags) {
 }
 
 // Every EXIF tag of a file, as { "IFD0:Artist": value }, numbers as numbers.
-function readExif(file) {
+function readExif(file, { allGroups = false } = {}) {
   const [command, ...script] = EXIFTOOL;
-  const args = ["-json", "-G1", "-n", "-EXIF:all", "-charset", "filename=utf8", file];
+  const tags = allGroups ? ["-G1:4", "-a", "-u", "-struct"] : ["-G1", "-EXIF:all"];
+  const args = ["-json", ...tags, "-n", "-charset", "filename=utf8", file];
   return JSON.parse(execFileSync(command, [...script, "-@", "-"], { input: args.join("\n") }).toString("utf8"))[0];
 }
 

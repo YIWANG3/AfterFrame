@@ -112,4 +112,4 @@ async function optimizePng(buffer) {
     .map((chunk) => chunk === parts[0] ? block : chunk.bytes)]);
 }
 
-module.exports = { isAnimatedPng, isCompletePng, pngSize, readPngText, withPngText, optimizePng };
+module.exports = { isAnimatedPng, isCompletePng, pngSize, readChunks, readPngText, withPngText, optimizePng };

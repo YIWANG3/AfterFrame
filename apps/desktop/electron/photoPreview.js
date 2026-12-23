@@ -19,8 +19,8 @@ async function sampleSource(source, pixels, original, result) {
 }
 
 // A change of destination alone never affects the pixels or the byte count.
-function previewKey({ source, version, format, background, size, compression }, catalog, owner) {
-  return JSON.stringify([catalog, owner, source, version, format, format === "jpeg" && background, size, compression]);
+function previewKey({ source, version, format, background, size, compression, metadata }, catalog, owner) {
+  return JSON.stringify([catalog, owner, source, version, format, format === "jpeg" && background, size, compression, metadata]);
 }
 
 module.exports = { sampleSource, previewKey };
