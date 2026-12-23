@@ -34,7 +34,7 @@ vi.mock("./layout", async (original) => {
   const real = await original();
   return { ...real, resolveArtboard: (...args) => { laid.layouts += 1; return real.resolveArtboard(...args); } };
 });
-vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", legacyFromAttached: "read" }));
+vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", placedFromLegacy: "placed", legacyFromAttached: "read" }));
 vi.mock("./legacy", counted.module({
   docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", lutToLegacy: "lut",
 }));
@@ -296,7 +296,8 @@ describe("a gesture on a frame", () => {
     expect(measured).toBeLessThanOrEqual(measures + OWN);
   });
 
-  // Those on the photo and those beside it at once. Only the photo's are read by a conversion.
+  // Those on the photo and those beside it at once: the photo's are read once each, the
+  // artboard's with the layout.
   it("a drag of all thirty texts converts none to be written, and lays out once a move", () => {
     const thirty = f.layers.map(({ id }) => id).filter((id) => !id.startsWith("frame/"));
     expect(thirty).toHaveLength(30);
