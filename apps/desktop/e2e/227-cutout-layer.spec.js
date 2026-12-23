@@ -1,0 +1,609 @@
+// A subject cut out of the photo and put on it as a layer (the Sticker tool's Place on
+// photo): exactly over itself, so that a text that was on the photo already is behind it,
+// without scene depth. Held to the photo as it is with nothing on it, inside the subject, and
+// to the text, around it, on the stage and in the saved file. Then the rest of what it is: a
+// layer like any other, one step, stored with the edit, and nothing of the sticker library's;
+// and when what was found is let go of.
+//
+// What is found is this spec's to say: the main process asks it instead of the macOS tool,
+// and it answers with the pixels of the subject's colour, as the tool answers. The last test
+// alone has the tool look.
+
+const { test, expect } = require("@playwright/test");
+const fs = require("node:fs");
+const path = require("node:path");
+const sharp = require("sharp");
+const {
+  launchApp, closeApp, closeEditor, dismissToasts, expectSoundDocument, lacks, onMacOS14, openEditorOn, openTool, waitForEditor,
+} = require("./helpers/app");
+const { crop, readRaw } = require("./helpers/pixels");
+const { captureElement } = require("./helpers/screenshot");
+const { registerPhoto } = require("./helpers/slices");
+const { stageBox } = require("./helpers/stage");
+
+// libvips keeps a file it has read open: on Windows the app then cannot write that name
+// again (e2e/28-mcp-render.spec.js).
+sharp.cache(false);
+
+let ctx;
+let dir;
+const inDir = (name) => path.join(dir, name);
+const page = () => ctx.window;
+const call = (name, ...args) => page().evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const state = () => call("getState");
+const viewport = () => page().locator("[data-editor-viewport='true']");
+const press = (keys) => page().keyboard.press(keys);
+async function rendered() {
+  await call("waitForRender");
+  return state();
+}
+
+// ── The photos ───────────────────────────────────────────────────────────────
+
+// Two subjects, each a disc with a smaller one at its shoulder, so that turned or mirrored it
+// is another shape: a red one left of the middle, a blue one right of it. All over the photo
+// are waves, of which a picture a pixel off is 6 levels off somewhere in the subject.
+const SUBJECTS = { red: { channel: 0, at: [0.36, 0.5] }, blue: { channel: 2, at: [0.7, 0.5] } };
+const RADIUS = 0.24; // of the photo's shorter side, as the waves' lengths are
+const isIn = (dx, dy, r) => Math.hypot(dx, dy) < r || Math.hypot(dx - 0.75 * r, dy + 0.85 * r) < 0.4 * r;
+
+// `grain`: squares of 3 px a little lighter and darker than the waves, lost where a picture of
+// it was made smaller. `lone`: the red one alone, on a ground of one colour.
+async function writePhoto(name, { width, height, orientation = null, grain = 0, lone = false }) {
+  const side = Math.min(width, height);
+  const wave = (v, length) => 30 * Math.sin((2 * Math.PI * v) / (length * side));
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      const own = grain && (Math.floor(x / 3) + Math.floor(y / 3)) % 2 ? grain : -grain;
+      pixels[i] = 80 + wave(x, 0.04) + own;
+      pixels[i + 1] = 128 + 1.6 * wave(x + 2 * y, 0.08) + own;
+      pixels[i + 2] = 80 + wave(y, 0.045) + own;
+      const { channel } = Object.values(SUBJECTS)
+        .find(({ at: [u, v] }) => isIn(x + 0.5 - u * width, y + 0.5 - v * height, RADIUS * side)) ?? {};
+      if (lone && channel !== 0) pixels.set([40, 90, 120], i);
+      else if (channel !== undefined) pixels[i + channel] += 110;
+    }
+  }
+  const image = sharp(pixels, { raw: { width, height, channels: 3 } });
+  await (orientation
+    ? image.withMetadata({ orientation }).jpeg({ quality: 95, chromaSubsampling: "4:4:4" })
+    : image.png()).toFile(inDir(name));
+  await registerPhoto(page(), inDir(name));
+}
+
+// Which pixels of a picture are the subject's, 1 or 0 each: those of its colour.
+function maskOf({ data, width, height }, { channel }) {
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) mask[i] = data[i * 4 + channel] > 135 ? 1 : 0;
+  return { mask, width, height };
+}
+// The mask with every pixel within `by` px, across and down, of one it has.
+function grown({ mask, width, height }, by) {
+  const along = (from, count, length, step, next) => {
+    const out = new Uint8Array(from.length);
+    for (let line = 0; line < count; line++) {
+      let last = -Infinity;
+      for (let i = 0; i < length; i++) {
+        const p = line * next + i * step;
+        if (from[p]) last = i;
+        if (i - last <= by) out[p] = 1;
+      }
+      last = Infinity;
+      for (let i = length - 1; i >= 0; i--) {
+        const p = line * next + i * step;
+        if (from[p]) last = i;
+        if (last - i <= by) out[p] = 1;
+      }
+    }
+    return out;
+  };
+  return { mask: along(along(mask, height, width, 1, width), width, height, width, 1), width, height };
+}
+const without = (one, other) => ({ ...one, mask: one.mask.map((v, i) => (v && !other.mask[i] ? 1 : 0)) });
+const all = ({ width, height }) => ({ mask: new Uint8Array(width * height).fill(1), width, height });
+
+// How far apart two pictures are where the mask is: the largest channel's difference of each
+// pixel, the most and the least of them, and how many there are.
+function apart(a, b, { mask }) {
+  let [most, least, count] = [0, Infinity, 0];
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue;
+    let off = 0;
+    for (let c = 0; c < 3; c++) off = Math.max(off, Math.abs(a.data[i * 4 + c] - b.data[i * 4 + c]));
+    if (off > most) most = off;
+    if (off < least) least = off;
+    count += 1;
+  }
+  return { most, least, count };
+}
+
+// ── What is found ────────────────────────────────────────────────────────────
+
+const DETECT = "workspace:sticker-detect";
+const detectButton = () => page().getByRole("button", { name: "Detect subjects", exact: true });
+const placeButton = () => page().getByTestId("place-cutout");
+const nameField = () => page().getByPlaceholder("Sticker name");
+const foundNow = () => page().getByTestId("detected-sticker-grid").getByRole("button");
+const scratchFolders = () => fs.readdirSync(dir).filter((name) => name.startsWith("afterframe-sticker-"));
+
+// The app's question, once it has asked: the picture it wants looked at.
+async function asked() {
+  await expect.poll(() => ctx.app.evaluate(() => !!globalThis.__detection), { timeout: 20_000 }).toBe(true);
+  return Buffer.from(await ctx.app.evaluate(() => globalThis.__detection.png), "base64");
+}
+// The answer to it: these subjects, each in a PNG of its own as native/extract-sticker.swift
+// writes them, with an edge a few px soft and a pixel of room around it.
+async function answer(png, subjects) {
+  const picture = await readRaw(png);
+  const { width, height } = picture;
+  const scratchDir = fs.mkdtempSync(inDir("afterframe-sticker-"));
+  const instances = [];
+  for (const [index, subject] of subjects.entries()) {
+    const hard = Buffer.from(maskOf(picture, SUBJECTS[subject]).mask.map((v) => v * 255));
+    const alpha = await sharp(hard, { raw: { width, height, channels: 1 } }).blur(1).extractChannel(0).raw().toBuffer();
+    let [x0, y0, x1, y1] = [width, height, -1, -1];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!alpha[y * width + x]) continue;
+        [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+      }
+    }
+    expect(x1, `the ${subject} subject is in what is looked at`).toBeGreaterThan(x0);
+    const cut = Buffer.from(picture.data);
+    for (let i = 0; i < alpha.length; i++) cut[i * 4 + 3] = alpha[i];
+    const box = { left: Math.max(0, x0 - 1), top: Math.max(0, y0 - 1) };
+    box.width = Math.min(width - box.left, x1 - x0 + 3);
+    box.height = Math.min(height - box.top, y1 - y0 + 3);
+    const absolutePath = path.join(scratchDir, `instance_${index}.png`);
+    await sharp(cut, { raw: { width, height, channels: 4 } }).extract(box).png().toFile(absolutePath);
+    instances.push({
+      index, absolutePath, filename: path.basename(absolutePath),
+      bbox: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, width: box.width, height: box.height,
+    });
+  }
+  await ctx.app.evaluate((_electron, found) => {
+    globalThis.__detection.answer(found);
+    globalThis.__detection = null;
+  }, { scratchDir, sourceWidth: width, sourceHeight: height, instances });
+  return picture;
+}
+// Looked for in the Sticker tool, as the user does, and found. → the picture looked at
+async function detect(...subjects) {
+  await detectButton().click();
+  const picture = await answer(await asked(), subjects);
+  await expect(foundNow()).toHaveCount(subjects.length);
+  return picture;
+}
+// The subject chosen put on the photo: one step. → its layer
+async function place(how = () => placeButton().click()) {
+  const before = await rendered();
+  await dismissToasts(page()); // a save's lies over the button
+  await how();
+  await expect.poll(async () => (await state()).historyIndex, { timeout: 30_000 }).toBe(before.historyIndex + 1);
+  const after = await rendered();
+  expect(after.layers).toHaveLength(before.layers.length + 1);
+  const layer = after.layers.at(-1);
+  expect(after.attachedLayers.at(-1)).toBe(layer.id);
+  return layer;
+}
+
+// ── The editor ───────────────────────────────────────────────────────────────
+
+async function open(name) {
+  await openEditorOn(page(), inDir(name), "inspect");
+  return rendered();
+}
+// A box dragged around a part of the photo ({ x, y, w, h }, fractions of it as it is held) in
+// the Sticker tool, which shows all of it.
+async function select({ x, y, w, h }) {
+  const { outputRect: o } = await rendered();
+  const at = await viewport().boundingBox();
+  const on = (u, v) => [at.x + o.x + u * o.width, at.y + o.y + v * o.height];
+  await page().mouse.move(...on(x, y));
+  await page().mouse.down();
+  await page().mouse.move(...on(x + w, y + h), { steps: 8 });
+  await page().mouse.up();
+  await expect.poll(() => call("getStickerSelection")).toMatchObject({ w: expect.closeTo(w, 1), h: expect.closeTo(h, 1) });
+}
+// The photo's geometry patched ({ orient, angle, crop }), as one step; then through the crop
+// tool and back, which fits the view to it.
+async function setGeometry(patch) {
+  const doc = await call("getDocument");
+  Object.assign(photoIn(doc).geometry, patch);
+  await call("loadDocument", doc);
+  const { tool } = await state();
+  await openTool(page(), "crop");
+  await call("setTool", tool);
+  await rendered();
+}
+const photoIn = ({ artboards: [board] }) => board.children.find(({ id }) => id === board.driver);
+
+// A text on the photo from one side of the subjects to the other, on a ground of its own that
+// nothing is seen through. Yellow on white, so that no letter's edge has a colour the photo
+// has too. It is as wide on every photo here: its size goes by the width of what is on screen.
+async function writeOver({ lines = 5, fontSize = 150 } = {}) {
+  await call("setTestLayers", [{
+    id: "over", type: "text", text: Array(lines).fill("WRITTEN BEHIND IT").join("\n"), fontFamily: "Inter", fontSize, fontWeight: 800, tracking: 0, lineHeight: 1.2,
+    textCase: "none", align: "center", fillMode: "solid", fillColor: "#ffff00", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+    bgMode: "solid", bgColor: "#ffffff", bgOpacity: 100, bgPadTop: 20, bgPadRight: 60, bgPadBottom: 20, bgPadLeft: 60,
+    strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 4, shadowBlur: 12, glow: false, glowBlur: 24,
+  }]);
+  await rendered();
+}
+
+// The photo with what is on it, as it is on the stage, left of the panel, and as it is saved;
+// `scale`: px of it for one of the file.
+let saves = 0;
+async function pictures() {
+  await openTool(page(), "inspect");
+  await call("selectLayers", []);
+  await dismissToasts(page());
+  await page().mouse.move(1, 1);
+  await rendered();
+  await expect.poll(async () => (await call("getPlanCanvas")).settled && (await call("getLayerCanvas")).settled, { timeout: 10_000 }).toBe(true);
+  // What the page has now is on the screen: the outline of what was selected can still be.
+  await page().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+  const shot = await readRaw(await captureElement(ctx.app, page(), viewport()));
+  const at = await viewport().boundingBox();
+  const { clear } = await stageBox(page());
+  const panel = await page().locator("[data-editor-wheel-scope='panel']").boundingBox();
+  const { outputRect: o } = await state();
+  const k = shot.width / at.width;
+  const [left, top] = [Math.max(clear.x - at.x, o.x) * k, Math.max(0, o.y) * k].map(Math.ceil);
+  const [right, bottom] = [Math.min(panel.x - at.x, o.x + o.width) * k, Math.min(at.height, o.y + o.height) * k].map(Math.floor);
+  const stage = crop(shot, { x: left + 1, y: top + 1, w: right - left - 2, h: bottom - top - 2 });
+  const file = inDir(`saved-${++saves}.png`);
+  await call("saveAs", file);
+  const saved = await readRaw(file);
+  return { file, stage: { ...stage, scale: (o.width * k) / saved.width }, saved: { ...saved, scale: 1 } };
+}
+
+// Two pictures of one thing: what the GPU does not draw the same twice is this little.
+function expectSame(one, other, label) {
+  for (const where of ["stage", "saved"]) {
+    const { most } = apart(one[where], other[where], all(one[where]));
+    expect(most, `${label}, ${where}`).toBeLessThanOrEqual(2);
+  }
+}
+
+// Of a picture with nothing on the photo: the pixels a subject may have changed, and those
+// well inside it. `rim`: how far from its edge it is soft, in px.
+function partsOf(picture, subject, rim) {
+  const seen = maskOf(picture, SUBJECTS[subject]);
+  return { reached: grown(seen, rim), inside: without(all(picture), grown(without(all(picture), seen), rim)) };
+}
+// `placed` is `photo` in the subject and `over` around it, and in the file its edge is of these
+// two and nothing else. `shape`: the photo in its own colours, by which the subject is known.
+// `soft`: how far from the subject's edge what was found of it is soft, in px of the file.
+//
+// The file is exact: 0 or 1 level was measured. The stage shows the subject and the photo made
+// smaller or larger, each by its own filter: up to 4 levels were measured, 6 in the smallest
+// window, where a pixel of the stage is two of the file, and 18 for the long photo there, where it
+// is nine. The limit is 5, under what a pixel makes (6), of the larger of the two. `aside`: how
+// far the stage has the photo from where the file has it, in px of the file.
+function expectOverItself({ photo, over, placed }, { subject = "red", shape = photo, soft = 4, aside = 0 } = {}) {
+  for (const where of ["saved", "stage"]) {
+    const [p, t, c] = [photo, over, placed].map((of) => of[where]);
+    const { reached, inside } = partsOf(shape[where], subject, Math.ceil(soft * p.scale) + (where === "stage" ? 1 : 0));
+    const most = where === "saved" ? 2 : 5 * Math.max(1, 1 / p.scale) + 6 * aside;
+
+    expect(apart(p, t, reached).least, `${where}: the text is all over the subject`).toBeGreaterThan(50);
+    const own = apart(p, c, inside);
+    expect(own.count, `${where}: the subject is in sight`).toBeGreaterThan(2000);
+    expect(own.most, `${where}: the subject over itself`).toBeLessThanOrEqual(most);
+    expect(apart(t, c, without(all(p), reached)).most, `${where}: around it`).toBeLessThanOrEqual(2);
+    if (where === "saved") expect(beyond(c, p, t, without(reached, inside)), "its edge").toBeLessThanOrEqual(3);
+  }
+}
+// How far `one` is from what lies between two pictures where the mask is, at the most.
+function beyond(one, a, b, { mask }) {
+  let most = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue;
+    for (let c = i * 4; c < i * 4 + 3; c++) {
+      most = Math.max(most, Math.min(a.data[c], b.data[c]) - one.data[c], one.data[c] - Math.max(a.data[c], b.data[c]));
+    }
+  }
+  return most;
+}
+
+test.beforeAll(async () => {
+  ctx = await launchApp({ testName: "cutout-layer", catalogFixture: "empty" });
+  dir = path.join(fs.realpathSync.native(ctx.userDataDir), "photos");
+  fs.mkdirSync(dir);
+  await writePhoto("plain.png", { width: 1200, height: 800 });
+  // 800 × 1200 as it is shown.
+  await writePhoto("tagged.jpg", { width: 1200, height: 800, orientation: 6 });
+  await writePhoto("long.png", { width: 5200, height: 1300, grain: 6 });
+  await ctx.app.evaluate(({ ipcMain }, channel) => {
+    globalThis.__detectForReal = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (_event, { pngBytes }) => new Promise((resolve) => {
+      globalThis.__detection = { png: Buffer.from(pngBytes).toString("base64"), answer: resolve };
+    }));
+  }, DETECT);
+});
+
+test.afterEach(async () => {
+  if (await call("getEditorOpen")) {
+    await expectSoundDocument(page());
+    await closeEditor(page());
+  }
+});
+
+test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
+
+// The photo that is open; a text over the subject; and the subject, found, over that.
+async function placedOverText({ subject = "red", box = null } = {}) {
+  const photo = await pictures();
+  await writeOver();
+  const over = await pictures();
+  await call("setTool", "sticker");
+  if (box) await select(box);
+  const lookedAt = await detect(subject);
+  const layer = await place();
+  return { photo, over, placed: await pictures(), layer, lookedAt };
+}
+const hide = (id, hidden = true) => call("setLayerFields", [id], { visible: !hidden });
+const library = () => page().evaluate(() => window.mediaWorkspace.stickerList());
+const childrenOf = async () => photoIn(await call("getDocument")).children;
+
+test("a subject on the photo is over itself, and over the text that was there: one step, that undo takes away and redo gives back; hidden, the text is over it; it goes with the photo's crop", async () => {
+  test.setTimeout(120_000);
+  await open("plain.png");
+  const photo = await pictures();
+  await writeOver();
+  const over = await pictures();
+
+  await call("setTool", "sticker");
+  await expect(detectButton()).toBeEnabled();
+  await expect(placeButton()).toHaveCount(0);
+  const lookedAt = await detect("red");
+  expect([lookedAt.width, lookedAt.height]).toEqual([1200, 800]);
+  const { count } = await call("getLastEncode", "cutout");
+  // What the button says from here on: it is there while it works, and says so.
+  await expect(placeButton()).toHaveText("Place on photo");
+  await placeButton().evaluate((button) => {
+    window.__placeSaid = [];
+    new MutationObserver(() => window.__placeSaid.push([button.textContent, button.getAttribute("aria-disabled")]))
+      .observe(button, { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+  // From the keys: the focus goes on to the tool that is open then.
+  const layer = await place(async () => {
+    await placeButton().focus();
+    await press("Enter");
+  });
+  expect(await page().evaluate(() => window.__placeSaid)).toContainEqual(["Placing…", "true"]);
+  await expect(page().locator("[data-tool='inspect']")).toBeFocused();
+  expect(await state()).toMatchObject({ tool: "inspect", panel: "layer", selectedIds: [layer.id] });
+  // First of what is on the photo, called as the panel had it.
+  const rows = (await call("getLayerTree")).filter(({ parentId }) => parentId === "photo");
+  expect(rows.map(({ id, label }) => [id, label])).toEqual([[layer.id, "plain"], ["over", expect.any(String)]]);
+  expect(await call("getLastEncode", "cutout")).toMatchObject({ count: count + 1, format: "png" });
+  // Not the library's, and nothing is left of the looking.
+  expect(await library()).toEqual([]);
+  await expect.poll(scratchFolders).toEqual([]);
+
+  const placed = await pictures();
+  expectOverItself({ photo, over, placed });
+  await press("ControlOrMeta+z");
+  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over"]);
+  expectSame(await pictures(), over, "undone");
+  await press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over", layer.id]);
+  expectSame(await pictures(), placed, "redone");
+  await hide(layer.id);
+  expectSame(await pictures(), over, "hidden");
+  await hide(layer.id, false);
+
+  await setGeometry({ crop: { cx: 0.42, cy: 0.5, w: 0.65, h: 0.7 } });
+  const cropped = { placed: await pictures() };
+  await hide(layer.id);
+  cropped.over = await pictures();
+  await hide("over");
+  cropped.photo = await pictures();
+  expect([cropped.photo.saved.width, cropped.photo.saved.height]).toEqual([780, 560]);
+  expectOverItself(cropped);
+});
+
+test("on a photo with a LUT it has the photo's look", async () => {
+  test.skip(lacks("lut"), "this build has no LUT tool");
+  test.setTimeout(120_000);
+  // Red and blue change places.
+  const pack = path.join(ctx.userDataDir, "Cut-out pack");
+  fs.mkdirSync(pack);
+  fs.writeFileSync(path.join(pack, "Swap.cube"), ["LUT_3D_SIZE 2", ...[0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((r) => `${b} ${g} ${r}`)))].join("\n"));
+  await page().evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+
+  await open("plain.png");
+  const shape = await pictures();
+  await openTool(page(), "lut");
+  await call("refreshLuts");
+  await page().locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap']").click();
+  await page().getByTestId("lut-strength").fill("50");
+  await expect.poll(async () => {
+    const { lut, gradedReady } = await call("getLutState");
+    return gradedReady && lut.strength;
+  }, { timeout: 15_000 }).toBe(0.5);
+  const seen = await placedOverText();
+  expect(apart(shape.saved, seen.photo.saved, maskOf(shape.saved, SUBJECTS.red)).least, "the LUT is seen").toBeGreaterThan(20);
+  expectOverItself(seen, { shape });
+});
+
+test("on a photo turned by its tag, turned and mirrored by the user, one found in a box is over itself", async () => {
+  test.setTimeout(120_000);
+  await open("tagged.jpg");
+  await setGeometry({ orient: { q: 1, flop: true } });
+  const seen = await placedOverText({ box: { x: 0.35, y: 0.1, w: 0.55, h: 0.75 } });
+  expect(seen.lookedAt.width).toBeLessThan(0.6 * 1200);
+  expectOverItself(seen);
+});
+
+test("on a straightened, cropped photo too, and it is there again, in its place, when the saved file is opened with its edit", async () => {
+  test.setTimeout(120_000);
+  await open("plain.png");
+  await setGeometry({ angle: 7, crop: { cx: 0.45, cy: 0.5, w: 0.75, h: 0.75 } });
+  const { layer, ...seen } = await placedOverText();
+  // A save turns a straightened photo about a point up to a pixel of it away from the crop's
+  // middle, which the stage turns it about (renderPlan.js, cutOf): on the stage the subject,
+  // cut on the save's pixels, is that much aside.
+  expectOverItself(seen, { aside: 1 });
+  const node = (await childrenOf()).at(-1);
+  expect(node.source.kind).toBe("blob");
+  await closeEditor(page());
+
+  const row = (await page().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })))
+    .find(({ image_path: file }) => path.basename(file) === path.basename(seen.placed.file));
+  const { doc } = await page().evaluate((id) => window.mediaWorkspace.getEditRecipe(id), row.asset_id);
+  expect(JSON.stringify(doc)).not.toContain("data:");
+  expect(await call("openEditor", row, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+  await waitForEditor(page(), { preview: true });
+  const again = (await childrenOf()).at(-1);
+  expect({ ...again, source: null }).toEqual({ ...node, source: null });
+  expect(again.id).toBe(layer.id);
+  expectSame(await pictures(), seen.placed, "opened again");
+});
+
+test("on a photo longer than the picture that is looked at it is as sharp as the photo", async () => {
+  test.setTimeout(120_000);
+  await open("long.png");
+  const { layer, lookedAt, ...seen } = await placedOverText();
+  expect(lookedAt.width).toBe(4096);
+  // In the photo's own pixels: the subject is 671 of them wide, 529 in what was looked at.
+  expect(layer.naturalWidth).toBeGreaterThan(660);
+  expectOverItself(seen);
+});
+
+test("a turn, a mirror, another angle and another photo take away what was found, and the box; another crop leaves both, and it is over itself all the same", async () => {
+  test.setTimeout(120_000);
+  const BOX = { x: 0.2, y: 0.12, w: 0.6, h: 0.5 };
+  await open("plain.png");
+  for (const patch of [
+    { orient: { q: 1, flop: false } }, { orient: { q: 1, flop: true } },
+    { angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.8 } }, { crop: { cx: 0.5, cy: 0.45, w: 0.7, h: 0.6 } },
+  ]) await setGeometry(patch);
+  await call("setTool", "sticker");
+  await select(BOX);
+  const box = await call("getStickerSelection");
+  await detect("red");
+  const undo = async () => {
+    const { historyIndex } = await rendered();
+    await press("ControlOrMeta+z");
+    await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex - 1);
+    await rendered();
+  };
+  const nothing = async () => {
+    await expect(foundNow()).toHaveCount(0);
+    await expect(detectButton()).toBeEnabled();
+    expect(await call("getStickerSelection")).toBeNull();
+    await expect.poll(scratchFolders).toEqual([]);
+  };
+
+  await undo(); // the crop
+  await expect(foundNow()).toHaveCount(1);
+  expect(await call("getStickerSelection")).toEqual(box);
+  const layer = await place();
+  const placed = await pictures();
+  await hide(layer.id);
+  const photo = await pictures();
+  expect(apart(photo.saved, placed.saved, partsOf(photo.saved, "red", 4).inside).most, "over itself").toBeLessThanOrEqual(2);
+  // Its edge, 110 levels high, is up to a tenth of a pixel off where no GPU draws it.
+  expect(apart(photo.saved, placed.saved, all(photo.saved)).most, "its edge").toBeLessThanOrEqual(11);
+  await undo();
+  await undo();
+
+  await call("setTool", "sticker");
+  await detect("red");
+  await undo(); // the angle
+  await nothing();
+  await select(BOX);
+  await detect("red");
+  await undo(); // the mirror
+  await nothing();
+  // One still looked for: its answer is nobody's.
+  await detectButton().click();
+  const png = await asked();
+  await undo(); // the turn
+  await answer(png, ["red"]);
+  await nothing();
+  await select(BOX);
+  await detect("red");
+  await call("openEditor", inDir("tagged.jpg"));
+  await expect(page().locator(".editor-header-title")).toContainText("tagged.jpg");
+  await waitForEditor(page(), { preview: true });
+  await call("setTool", "sticker");
+  await nothing();
+});
+
+test("each of several has a name of its own until one is given; one saved to the library as the tool is left is in it", async () => {
+  test.setTimeout(120_000);
+  await open("plain.png");
+  await call("setTool", "sticker");
+  await detect("red", "blue");
+  await expect(nameField()).toHaveValue("plain 1");
+  await foundNow().nth(1).click();
+  await expect(nameField()).toHaveValue("plain 2");
+  await place();
+  const [node] = await childrenOf();
+  expect(node.name).toBe("plain 2");
+  expect(node.anchor.u).toBeGreaterThan(0.6); // the blue one
+  expect(await library()).toEqual([]);
+
+  await call("setTool", "sticker");
+  await detect("red", "blue");
+  await nameField().fill("Mine");
+  await foundNow().nth(1).click();
+  await expect(nameField()).toHaveValue("Mine");
+  // Its PNG is read only once the panel has gone, and is still there then.
+  await page().evaluate(() => {
+    const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    const held = [];
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      ...src,
+      set(url) {
+        if (String(url).includes("afterframe-sticker-")) held.push(() => src.set.call(this, url));
+        else src.set.call(this, url);
+      },
+    });
+    window.__readHeld = () => {
+      Object.defineProperty(HTMLImageElement.prototype, "src", src);
+      held.forEach((read) => read());
+      return held.length;
+    };
+  });
+  await page().getByRole("button", { name: "Save sticker", exact: true }).click();
+  await call("setTool", "text");
+  await expect(foundNow()).toHaveCount(0);
+  await rendered();
+  expect(await library()).toEqual([]);
+  expect(scratchFolders()).toHaveLength(1);
+  expect(await page().evaluate(() => window.__readHeld())).toBe(1);
+  await expect(page().getByTestId("toast-card").filter({ hasText: "Sticker saved" })).toBeVisible({ timeout: 15_000 });
+  expect(await library()).toMatchObject([{ name: "Mine", instanceIndex: 1 }]);
+  await expect.poll(scratchFolders).toEqual([]);
+  expect((await state()).layers).toHaveLength(1);
+});
+
+// The one that says that what this spec answers with is what the tool does.
+test("one the tool itself found is over itself", async () => {
+  test.skip(!onMacOS14() || lacks("stickerExtract"), "needs macOS 14+ and a build with extract-sticker");
+  test.setTimeout(180_000);
+  await ctx.app.evaluate(({ ipcMain }, channel) => {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, globalThis.__detectForReal);
+  }, DETECT);
+  await writePhoto("lifted.png", { width: 1200, height: 800, lone: true });
+  await open("lifted.png");
+  const photo = await pictures();
+  await writeOver();
+  const over = await pictures();
+  await call("setTool", "sticker");
+  await detectButton().click();
+  // The first run loads the model.
+  await expect(foundNow()).toHaveCount(1, { timeout: 120_000 });
+  await place();
+  // Its edge is the tool's to find: soft, and a few px from where the disc's is.
+  expectOverItself({ photo, over, placed: await pictures() }, { soft: 16 });
+});
