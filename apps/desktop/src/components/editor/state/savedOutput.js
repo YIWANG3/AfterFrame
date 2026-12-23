@@ -6,7 +6,8 @@
 // `outputOf` takes what of the edit goes into the file (saveArgs.savedEdit, by the names
 // the save before the document had for it), with the depth field: what is drawn, not the
 // document, so a logo or an author's name that is another is another output. And so is
-// another picture of the photo (`rendition`), where the file has the one it was saved on.
+// another picture of the photo (`rendition`): one that was made of it, by its name in the
+// document, or another rendition of the photo itself, where the file has the one it was saved on.
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { isNativeScale } from "../doc/layout";
