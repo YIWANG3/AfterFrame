@@ -49,11 +49,12 @@ function checkSize(value) {
 
 // ── Its names ────────────────────────────────────────────────────────────────
 
-// A sound document's nodes by other ids, with all that refers to them: `name(id)`.
-function withNames(doc, sid, name) {
+// A sound document's nodes and sources by other ids, with all that refers to them: `name(id)`,
+// `nameOf(sid)`.
+function withNames(doc, nameOf, name) {
   const [board] = doc.artboards;
   const ofSource = (source) => {
-    if (source?.kind === "source") return { ...source, sid: source.sid === sid ? SOURCE_ID : source.sid };
+    if (source?.kind === "source") return { ...source, sid: nameOf(source.sid) };
     return typeof source?.bind === "string" ? { ...source, bind: name(source.bind) } : source;
   };
   const ofBind = (bind) => (typeof bind?.from === "string" ? { ...bind, from: name(bind.from) } : bind);
@@ -71,7 +72,7 @@ function withNames(doc, sid, name) {
   });
   return {
     ...doc,
-    sources: { [SOURCE_ID]: doc.sources[sid] },
+    sources: Object.fromEntries(Object.entries(doc.sources).map(([sid, source]) => [nameOf(sid), source])),
     artboards: [{
       ...board,
       driver: name(board.driver),
@@ -83,8 +84,9 @@ function withNames(doc, sid, name) {
 }
 
 // The document with the names the editor finds its photo, its source and its frame by
-// (editRecipe.mjs), or null for one that isn't sound, or isn't of one photo: readRecipe says
-// what is wrong with that. Two nodes that come to one name are said there too.
+// (editRecipe.mjs), or null for one that isn't sound: readRecipe says what is wrong with that.
+// Two nodes that come to one name are said there too. Of more sources than one each keeps its
+// name: by that it is one of the file's the recipe was read of (editAgain.js).
 function withOwnNames(raw) {
   let doc;
   try {
@@ -92,14 +94,15 @@ function withOwnNames(raw) {
   } catch {
     return null;
   }
-  if (validateDoc(doc).length || Object.keys(doc.sources).length !== 1) return null;
+  if (validateDoc(doc).length) return null;
   const { children, driver } = doc.artboards[0];
-  const sid = children.find(({ id }) => id === driver)?.source?.sid;
-  if (!sid) return null;
+  const inUse = children.find(({ id }) => id === driver)?.source?.sid;
+  if (!inUse) return null;
+  const isOnlyOne = Object.keys(doc.sources).length === 1;
   const names = new Map([[driver, PHOTO_ID]]);
   const frame = children.find(({ type }) => type === "instance");
   if (frame) names.set(frame.id, FRAME_ID);
-  return withNames(doc, sid, (id) => names.get(id) ?? id);
+  return withNames(doc, (sid) => (isOnlyOne && sid === inUse ? SOURCE_ID : sid), (id) => names.get(id) ?? id);
 }
 
 // ── What of it is drawn ──────────────────────────────────────────────────────
@@ -156,9 +159,10 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
    * @param {object} value  edit_asset's `recipe`
    * @returns {Promise<object>}
    *   doc: the document to draw, sound, by the editor's names, its pictures by their paths; of
-   *     its source only the shape is what was given
+   *     its sources only the shape is what was given
    *   photoId: the asset it says it is of, or null
    *   photo: what else it says of that: { rendition, fingerprint }, as they were given
+   *   made: { [sid]: the asset it says each picture made of that is, or null }
    *   lut: { isStored } of the LUT it is graded with, or null: whether it has its file's
    *     hash, which one an agent puts in has not
    *   needsDepth: false where the file it was read of was drawn without: what is behind the
@@ -173,11 +177,12 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     const within = (at) => (isAlone ? at : `doc.${at}`);
     const raw = isAlone ? value : value.doc;
     const named = withOwnNames(raw);
-    const given = named?.sources[SOURCE_ID];
     const own = named && {
       ...withTypedWords(named),
-      // What it says of the photo's file is asked of the file: only its shape is the edit's.
-      sources: { [SOURCE_ID]: { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, s1Aspect: given.s1Aspect } },
+      // What it says of the photo's files is asked of the files: only their shapes are the edit's.
+      sources: Object.fromEntries(Object.entries(named.sources).map(([sid, { s1Aspect }]) => [
+        sid, { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, s1Aspect },
+      ])),
     };
     const { doc: read, readOnly } = readRecipe(own ? (isAlone ? own : { ...value, doc: own }) : value, { capabilities: capabilities(), given: true });
     if (readOnly) throw refused(readOnly.at, said(readOnly.at === "kind" ? "kind" : readOnly.code, readOnly.at));
@@ -193,6 +198,8 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     }
     const { doc, isAnother } = await withLutNow(placed, within);
 
+    const { [SOURCE_ID]: given, ...made } = named.sources;
+    const idOf = ({ assetId }) => (assetId == null ? null : String(assetId));
     const needsDepth = isAlone || value.render?.maskKeys !== null;
     const faint = faintLayers(doc);
     const lut = lutAdjustmentOf(placed)?.lut;
@@ -204,8 +211,9 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     ].filter(Boolean);
     return {
       doc,
-      photoId: given.assetId == null ? null : String(given.assetId),
+      photoId: idOf(given),
       photo: { rendition: given.rendition, fingerprint: given.fingerprint ?? null },
+      made: Object.fromEntries(Object.entries(made).map(([sid, source]) => [sid, idOf(source)])),
       lut: lut ? { isStored: typeof lut.hash === "string" } : null,
       needsDepth,
       encode: isAlone ? doc.encode : { format: value.file?.format ?? doc.encode?.format, quality: value.file?.quality ?? doc.encode?.quality },

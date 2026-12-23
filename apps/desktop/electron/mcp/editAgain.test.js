@@ -8,9 +8,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createRecipe, storedDoc } = require("../../shared/editRecipe.mjs");
+const { checkStoredDoc, createRecipe, storedDoc } = require("../../shared/editRecipe.mjs");
 const { createMcpServer } = require("./server");
-const { WHY } = require("./editAgain");
+const { WHY, whyOf } = require("./editAgain");
 const { fingerprintOf } = require("../editRecipes");
 const { framed } = require("../../shared/fixtures/edit-document.json");
 
@@ -31,6 +31,21 @@ function docOf(assetId, { frame = true } = {}) {
   }
   return storedDoc(doc, { sources: { s1: { assetId, path: `/photos/${assetId}.jpg`, rendition: "original", fingerprint: PRINT, orientation: 1 } } });
 }
+// The same on `inUse` of three: a repaint of it, or a new version made before that, which has
+// words that are not in this example.
+function madeOf(inUse = "s3", doc = docOf("original")) {
+  const at = (id, more) => ({ ...doc.sources.s1, assetId: id, path: `/photos/${id}.png`, ...more });
+  Object.assign(doc.sources, { s2: at("flattened"), s3: at("repainted", { fingerprint: { ...PRINT, size: 30 } }) });
+  const [photo] = doc.artboards[0].children;
+  photo.source = { kind: "source", sid: inUse };
+  photo.sourceVersions = [["s2", "flatten"], ["s3", "repaint"]].map(([sid, via]) => ({ source: { kind: "source", sid }, via, at: "2026-12-23T08:00:00Z", job: null }));
+  return doc;
+}
+const useOf = (doc, sid) => {
+  const next = JSON.parse(JSON.stringify(doc));
+  next.artboards[0].children[0].source = { kind: "source", sid };
+  return next;
+};
 const recipeOf = (doc, { slice = null, format = "jpeg", maskKeys = { s1: { renditionKey: "r", modelKey: "m" } } } = {}) => createRecipe({
   doc, file: { format, quality: 90, width: 100, height: 100, slice, fingerprint: PRINT }, render: { route: "canvas", app: "0.6.0", maskKeys },
 });
@@ -38,7 +53,8 @@ const recipeOf = (doc, { slice = null, format = "jpeg", maskKeys = { s1: { rendi
 /**
  * A server on a library of `original` and `out`, saved from it by `recipe`.
  * @param {object} options
- *   recipe: out's; null for none. answer: what of getEditRecipe's answer is otherwise
+ *   recipe: out's; null for none. answer: what of getEditRecipe's answer is otherwise, and
+ *   `sources`, what became of the pictures made of the original
  *   refusal: the renderer's word on whether the frame can be replaced; cannot: what it
  *   answers for one it couldn't draw; more: other assets, { [id]: { recipe, source } };
  *   made: what of its answer for one it drew is otherwise
@@ -52,6 +68,8 @@ async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, re
     original: photo("original", "IMG_1.jpg"),
     other: photo("other", "IMG_2.jpg"),
     raw: { ...photo("raw", "raw.dng"), asset_type: "raw" },
+    flattened: photo("flattened", "IMG_1_edited.png"),
+    repainted: photo("repainted", "IMG_1_repaint.png"),
     out: photo("out", "IMG_1_edit.jpg", recipe && { asset_id: "original", name: "IMG_1.jpg", slice: recipe.file.slice }),
     ...Object.fromEntries(Object.keys(more).map((id) => [id, photo(id, `${id}.jpg`)])),
   };
@@ -78,11 +96,18 @@ async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, re
     services: {
       luts: { read: async () => ({ text: "", hash: HASH }), idOfHash: async () => null },
       editRecipes: {
-        getEditRecipe: async (id) => recipes[id] && {
-          assetId: id, recipe: recipes[id].recipe, doc: recipes[id].recipe.doc, readOnly: null,
-          output: { path: assets[id].image_path, version: "1", changed: false },
-          source: { assetId: "original", assetType: "image", path: assets.original.image_path, state: "present", version: "1", changed: false },
-          missing: [], lut: null, ...answer,
+        getEditRecipe: async (id) => {
+          if (!recipes[id]) return null;
+          const { recipe: { doc } } = recipes[id];
+          const now = (of) => ({ assetId: of, assetType: "image", path: assets[of]?.image_path, state: "present", version: "1", changed: false });
+          const { source = now("original"), sources, ...more } = answer;
+          const made = Object.keys(doc.sources).filter((sid) => sid !== "s1").map((sid) => [sid, { ...now(doc.sources[sid].assetId), ...sources?.[sid] }]);
+          return {
+            assetId: id, recipe: recipes[id].recipe, doc, readOnly: null,
+            output: { path: assets[id].image_path, version: "1", changed: false },
+            source, sources: { s1: source ?? { assetId: null, path: doc.sources.s1.path, state: "notInLibrary", version: null, changed: null }, ...Object.fromEntries(made) },
+            missing: [], lut: null, ...more,
+          };
         },
       },
     },
@@ -125,7 +150,7 @@ test("get_edit_recipe gives the recipe as it is stored, and what there is of its
   const recipe = recipeOf(docOf("original"));
   const { call } = await server(t, { recipe });
   assert.deepEqual(await call("get_edit_recipe", { asset_id: "out" }), {
-    asset_id: "out", sources: [{ asset_id: "original", missing: false, changed: false }],
+    asset_id: "out", sources: [{ sid: "s1", asset_id: "original", via: null, in_use: true, missing: false, changed: false }],
     recipe, read_only: null, output_changed: false, slice: null,
   });
   assert.deepEqual((await call("get_asset", { asset_id: "out" })).edit_source, { asset_id: "original", name: "IMG_1.jpg", slice: null });
@@ -158,7 +183,7 @@ test("get_edit_recipe says what is gone, changed, a slice, or not to be drawn he
   });
   const { recipe: _recipe, ...said } = await gone.call("get_edit_recipe", { asset_id: "out" });
   assert.deepEqual(said, {
-    asset_id: "out", sources: [{ asset_id: "original", missing: true, changed: null }],
+    asset_id: "out", sources: [{ sid: "s1", asset_id: "original", via: null, in_use: true, missing: true, changed: null }],
     read_only: { reason: "newer (newer-recipe)", at: "v" }, output_changed: true, slice,
   });
   // No depth helper in this native/bin: what the main process read without knowing it.
@@ -176,6 +201,20 @@ test("get_edit_recipe of a photo without one says why, and is an error only for 
   assert.deepEqual(none, { asset_id: "original", sources: [], recipe: null, read_only: null, output_changed: false, slice: null });
   assert.match(note, /^This file has no edit stored: /);
   assert.match((await call("get_edit_recipe", { asset_id: "nothing" })).error, /Unknown export asset/);
+});
+
+test("get_edit_recipe lists every picture of the photo, the photo itself first, and which is used", async (t) => {
+  const { call } = await server(t, { recipe: recipeOf(madeOf()), answer: { sources: { s2: { assetId: null, state: "notInLibrary", changed: null }, s3: { changed: true } } } });
+  const { sources, recipe } = await call("get_edit_recipe", { asset_id: "out" });
+  assert.deepEqual(sources, [
+    { sid: "s1", asset_id: "original", via: null, in_use: false, missing: false, changed: false },
+    { sid: "s2", asset_id: "flattened", via: "flatten", in_use: false, missing: true, changed: null },
+    { sid: "s3", asset_id: "repainted", via: "repaint", in_use: true, missing: false, changed: true },
+  ]);
+  assert.deepEqual(recipe.doc, madeOf());
+  // Of one of a later version only what the library has is known.
+  const later = await server(t, { answer: { doc: null, readOnly: { reason: "newer-recipe", at: "v", code: "newer-recipe" } } });
+  assert.deepEqual((await later.call("get_edit_recipe", { asset_id: "out" })).sources, [{ sid: "s1", asset_id: "original", via: null, in_use: null, missing: false, changed: false }]);
 });
 
 // ── edit_asset by a recipe ───────────────────────────────────────────────────
@@ -240,6 +279,94 @@ test("where the original can't be read, the edit is not put on the file a second
   }
   const changed = await server(t, { recipe, answer: { source: { assetId: "original", state: "present", changed: true } } });
   assert.match((await changed.call("edit_asset", { asset_id: "out", recipe })).note, /^The original has changed since/);
+});
+
+test("a recipe on a picture made of the photo is drawn on that, as a version of the photo with its data", async (t) => {
+  const recipe = recipeOf(madeOf());
+  const { call, drawn, assets } = await server(t, { recipe });
+  const made = await call("edit_asset", { asset_id: "out", recipe });
+  assert.deepEqual([made.source_asset_id, made.original_asset_id, made.rebased, made.note], ["out", "original", true, undefined]);
+  const [payload] = drawn();
+  assert.deepEqual([payload.pixelPath, payload.source, payload.originPath, payload.assetId, payload.derivedFrom],
+    [assets.repainted.image_path, "original", assets.original.image_path, "original", "out"]);
+  assert.deepEqual(payload.exifItem.image_metadata, { camera_model: "original" });
+  assert.ok(!("metadataPath" in payload) && !("neutral" in payload));
+  assert.match(nameOf(payload.savePath), /^IMG_1_edit_/);
+  // Each where the library has it now, the rest as it was stored.
+  const now = madeOf();
+  for (const [sid, id] of [["s1", "original"], ["s2", "flattened"], ["s3", "repainted"]]) now.sources[sid].path = assets[id].image_path;
+  assert.deepEqual(payload.document.sources, now.sources);
+  assert.deepEqual(payload.document.artboards[0].children[0].sourceVersions, now.artboards[0].children[0].sourceVersions);
+  assert.equal(checkStoredDoc(payload.document), null);
+});
+
+test("it may use another of them, and leave out the others, and nothing it says of their files counts", async (t) => {
+  const { call, drawn, assets } = await server(t, { recipe: recipeOf(madeOf()), answer: { sources: { s2: { assetId: "moved" } } } });
+  assets.moved = { ...assets.flattened, asset_id: "moved" };
+  const doc = useOf(madeOf(), "s2");
+  delete doc.sources.s3;
+  doc.artboards[0].children[0].sourceVersions.pop();
+  Object.assign(doc.artboards[0].children[0].sourceVersions[0], { via: "repaint", job: "mine" });
+  Object.assign(doc.sources.s2, { path: "/etc/passwd", fingerprint: { ...PRINT, size: 7 } });
+  await call("edit_asset", { asset_id: "out", recipe: doc });
+  const { pixelPath, document: { sources, artboards: [{ children: [photo] }] } } = drawn()[0];
+  assert.equal(pixelPath, assets.flattened.image_path);
+  assert.deepEqual(Object.keys(sources), ["s1", "s2"]);
+  assert.deepEqual(sources.s2, { ...madeOf().sources.s2, assetId: "moved", path: assets.flattened.image_path });
+  assert.deepEqual([photo.source.sid, photo.sourceVersions], ["s2", madeOf().artboards[0].children[0].sourceVersions.slice(0, 1)]);
+  // Or the photo itself, with them and without; that it was a RAW's neutral render counts then only.
+  for (const [recipe, sids] of [[useOf(madeOf(), "s1"), ["s1", "s2", "s3"]], [docOf("original"), ["s1"]]]) {
+    recipe.sources.s1.rendition = "raw-neutral";
+    await call("edit_asset", { asset_id: "out", recipe });
+    const { pixelPath: file, document: drawnDoc } = drawn().at(-1);
+    assert.deepEqual([file, Object.keys(drawnDoc.sources)], [assets.original.image_path, sids]);
+  }
+});
+
+test("it is refused with another photo, and with a source its file was not saved with", async (t) => {
+  const { call, drawn, assets } = await server(t, { recipe: recipeOf(madeOf()), more: { plain: { recipe: recipeOf(docOf("original")), source: "original" } } });
+  assets.plain.edit_source = assets.out.edit_source; // saved from the same photo, without them
+  const refusal = async (assetId, recipe) => (await call("edit_asset", { asset_id: assetId, recipe })).error;
+  const none = (sid, id) => new RegExp(`^Source ${sid} of the recipe is none that asset ${id} was saved with\\. .*leave s1 alone in sources`);
+  for (const id of ["original", "other", "repainted"]) assert.match(await refusal(id, madeOf()), none("s1", id));
+  assert.match(await refusal("plain", madeOf()), none("s2", "plain"));
+  const added = madeOf("s4");
+  added.sources.s4 = { ...added.sources.s3, assetId: "other", path: "/photos/other.jpg" };
+  added.artboards[0].children[0].sourceVersions.push({ ...added.artboards[0].children[0].sourceVersions[1], source: { kind: "source", sid: "s4" } });
+  assert.match(await refusal("out", added), none("s4", "out"));
+  for (const [sid, assetId] of [["s2", "other"], ["s2", "repainted"], ["s3", null], ["s1", "other"]]) {
+    const doc = madeOf();
+    doc.sources[sid].assetId = assetId;
+    assert.match(await refusal("out", doc), none(sid, "out"));
+  }
+  // Taken for the photo itself it would be drawn on the file, with the edit there twice.
+  const alone = docOf("repainted");
+  assert.match(await refusal("out", alone), /^The recipe has a picture made of the photo of asset out as its only source\./);
+  // One that the photo names nowhere is no source of it, whoever's it is.
+  const unnamed = madeOf("s1");
+  unnamed.artboards[0].children[0].sourceVersions = [];
+  assert.match(await refusal("out", unnamed), /^recipe\.sources: it is of one photo: its source s1, .*\(sources\)$/);
+  assert.deepEqual(drawn(), []);
+});
+
+test("where the picture it is on can't be read that is said by its name, and the original has only to be in the library", async (t) => {
+  const recipe = recipeOf(madeOf());
+  for (const [state, sid, via] of [["missing", "s3", "repaint"], ["offline", "s2", "flatten"], ["notInLibrary", "s2", "flatten"]]) {
+    const { call, drawn } = await server(t, { recipe, answer: { sources: { [sid]: { state, assetId: state === "notInLibrary" ? null : "repainted" } } } });
+    const { error } = await call("edit_asset", { asset_id: "out", recipe: useOf(recipe.doc, sid) });
+    assert.ok(error.includes(`can't be drawn: ${whyOf(state, via)}.`), error);
+    assert.deepEqual(drawn(), []);
+  }
+  assert.equal(whyOf("missing", "repaint"), "the AI repaint its edit is on is missing from the disk");
+  assert.equal(whyOf("sourceChanged", "flatten"), "the new version its edit is on has changed since it was saved");
+
+  const gone = await server(t, { recipe, answer: { source: null } });
+  assert.ok((await gone.call("edit_asset", { asset_id: "out", recipe })).error.includes(`can't be drawn: ${WHY.notInLibrary}.`));
+
+  const { call, drawn, assets } = await server(t, { recipe, answer: { source: { assetId: "original", state: "missing", changed: null }, sources: { s3: { changed: true } } } });
+  assert.match((await call("edit_asset", { asset_id: "out", recipe })).note, /^The AI repaint its edit is on has changed since the recipe was stored/);
+  // What its camera wrote is read from the file the recipe is of.
+  assert.deepEqual([drawn()[0].originPath, drawn()[0].metadataPath, drawn()[0].pixelPath], [assets.original.image_path, assets.out.image_path, assets.repainted.image_path]);
 });
 
 test("that the original has changed is said where it is named itself, too", async (t) => {
@@ -344,12 +471,35 @@ test("a frame on a file with one goes in its place, on the original", async (t) 
   const { results: [row] } = await call("apply_frame", { asset_ids: ["out"], template: "border-stack" });
   assert.deepEqual([row.source_asset_id, row.original_asset_id, row.rebased, row.reason], ["out", "original", true, undefined]);
   const [payload] = drawn();
-  assert.deepEqual(payload.document, recipe.doc);
+  // As it is stored, of the photo where the library has it now.
+  assert.deepEqual(payload.document, storedDoc(recipe.doc, { sources: { s1: { ...recipe.doc.sources.s1, path: assets.original.image_path } } }));
   assert.deepEqual([payload.pixelPath, payload.originPath, payload.assetId, payload.derivedFrom], [assets.original.image_path, assets.original.image_path, "original", "out"]);
   assert.deepEqual(payload.exifItem, { image_metadata: { camera_model: "original" }, raw_metadata: null });
   assert.equal(payload.templateId, "border-stack");
   assert.match(nameOf(payload.savePath), /^IMG_1_frame_/);
   assert.equal(asked.find(({ kind }) => kind === "reframe").payload.answer.assetId, "out");
+});
+
+test("on a picture made of the photo the frame goes on that, or the file is framed and the row names it", async (t) => {
+  const recipe = recipeOf(madeOf());
+  const { call, drawn, assets } = await server(t, { recipe, answer: { source: { assetId: "original", path: "/moved/IMG_1.jpg", state: "missing", changed: null } } });
+  const { results: [row] } = await call("apply_frame", { asset_ids: ["out"], template: "border-stack" });
+  assert.deepEqual([row.original_asset_id, row.rebased], ["original", true]);
+  const [payload] = drawn();
+  assert.deepEqual([payload.pixelPath, payload.originPath, payload.assetId, payload.metadataPath, payload.derivedFrom],
+    [assets.repainted.image_path, assets.original.image_path, "original", assets.out.image_path, "out"]);
+  assert.deepEqual(Object.values(payload.document.sources).map(({ path: file }) => file), ["/moved/IMG_1.jpg", assets.flattened.image_path, assets.repainted.image_path]);
+  assert.ok(!("neutral" in payload));
+
+  const refused = await server(t, { recipe, refusal: { reason: "missing", via: "repaint" } });
+  const { results: [asItIs] } = await refused.call("apply_frame", { asset_ids: ["out"], template: "border-stack" });
+  assert.deepEqual([asItIs.rebased, asItIs.reason], [false, "Framed as the picture it is, with all that is on it: the AI repaint its edit is on is missing from the disk."]);
+  assert.equal(refused.drawn()[0].pixelPath, refused.assets.out.image_path);
+  // Of a photo that has a frame itself, or a picture made of it that has.
+  for (const id of ["original", "repainted"]) {
+    const framedOne = await server(t, { recipe, more: { [id]: { recipe: recipeOf(docOf("first")), source: "first" } } });
+    assert.ok((await framedOne.call("apply_frame", { asset_ids: ["out"], template: "border-stack" })).results[0].reason.endsWith(`${WHY.framedOriginal}.`));
+  }
 });
 
 test("where it can't, the picture is framed as it is, and the row says why", async (t) => {
@@ -359,7 +509,7 @@ test("where it can't, the picture is framed as it is, and the row says why", asy
     assert.match(nameOf(payload.savePath), /^IMG_1_edit_frame_/);
   };
   for (const [word, sentence] of Object.entries(WHY)) {
-    const { call, drawn, assets } = await server(t, { refusal: word });
+    const { call, drawn, assets } = await server(t, { refusal: { reason: word, via: null } });
     const { results: [row] } = await call("apply_frame", { asset_ids: ["out"], template: "border-stack" });
     assert.deepEqual([row.rebased, row.reason], [false, `Framed as the picture it is, with all that is on it: ${sentence}.`]);
     plain(drawn()[0], assets);
@@ -416,6 +566,10 @@ test("show_in_app says what the editor opened, and why it is not the original", 
     assert.equal(said.reason, `The saved file is open, not its original with the edit on it: ${WHY[word]}.`);
     assert.equal(said.editing, "file");
   }
+  // Of the picture made of the original that it is so of, where it is one.
+  const { reason, via } = await show({ opened: "editor", asset_id: "out", editing: "file", reason: "offline", via: "repaint" });
+  assert.equal(reason, "The saved file is open, not its original with the edit on it: the AI repaint its edit is on is on a drive or a share that is not connected.");
+  assert.equal(via, undefined);
   for (const [word, sentence] of [
     ["notFound", "there is no such photo in the library"], ["notAPhoto", "it is no photo: the editor doesn't open videos and audio"],
     ["fileMissing", "its file is not on the disk"], ["superseded", "another photo was opened, or the user went elsewhere, before it was ready"],

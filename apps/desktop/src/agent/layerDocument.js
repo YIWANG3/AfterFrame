@@ -47,10 +47,10 @@ function withTextDefaults(doc) {
 
 const ratioOf = ({ w, h }) => (w / h).toFixed(3);
 
-// The document on this photo: its shape is the picture's, and the crop is held to it where
-// the two are a hair apart (a RAW's preview and its render). Of a photo of another shape the
-// crop and all that is placed by it would be somewhere else.
-function onPhoto(doc, { w, h, assetId, path }) {
+// The document on this picture: its shape is the picture's, and the crop is held to it where
+// the two are a hair apart (a RAW's preview and its render). On one of another shape the crop
+// and all that is placed by it would be somewhere else.
+function onPicture(doc, { w, h }) {
   const photo = photoOf(doc);
   const { sid } = photo.source;
   const { s1Aspect } = doc.sources[sid];
@@ -58,7 +58,7 @@ function onPhoto(doc, { w, h, assetId, path }) {
     throw new Error(`The recipe is of a photo ${ratioOf({ w: s1Aspect, h: 1 })} wide to its height, and this one is ${ratioOf({ w, h })} (${w} × ${h}). Nothing was saved.`);
   }
   const size = d4Dims(photo.geometry.orient, w, h);
-  const source = { ...doc.sources[sid], assetId, path, s1Aspect: w / h };
+  const source = { ...doc.sources[sid], s1Aspect: w / h };
   return patchPhoto({ ...doc, sources: { ...doc.sources, [sid]: source } }, { geometry: constrainCrop(photo.geometry, size) });
 }
 
@@ -148,13 +148,15 @@ function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, 
 /**
  * A document made ready to be saved on a photo: all it is drawn with has come, and nothing is
  * written. Throws where something of it can't be had.
- * @param {object} doc  a sound one of one photo, each of its pictures with its path
- * @param {object} payload  the bridge's: { pixelPath, originPath, assetId, source, version,
- *   neutral, derivedFrom, exifItem, madeOnExif, savePath, quality, needsDepth }. exifItem: the
- *   photo's { image_metadata, raw_metadata }, for the words of a frame; madeOnExif: likewise,
- *   of the photo the document was made on where that is another, for its camera's logo;
- *   needsDepth: false where a layer behind the subject may be drawn in front of it for want of
- *   the depth; the others as saveRecipe's and savedRecipe.js have them
+ * @param {object} doc  a sound one of one photo, each of its sources and pictures with its path
+ * @param {object} payload  the bridge's: { pixelPath, originPath, metadataPath, source, version,
+ *   neutral, derivedFrom, exifItem, madeOnExif, savePath, quality, needsDepth }. pixelPath: of
+ *   the source the document is on; originPath: the photo's own file, whatever source that is;
+ *   metadataPath: where the EXIF is read from, by default there; exifItem: the photo's
+ *   { image_metadata, raw_metadata }, for the words of a frame; madeOnExif: likewise, of the
+ *   photo the document was made on where that is another, for its camera's logo; needsDepth:
+ *   false where a layer behind the subject may be drawn in front of it for want of the depth;
+ *   the others as saveRecipe's and savedRecipe.js have them
  * @param {object} context
  *   picture: pixelPath's picture, loaded; loadImage(path) → Promise of a picture, or throws
  *   profile, logos: the watermark profile and loadLogoRegistry()'s; limit: frameEnv.settle's
@@ -162,9 +164,9 @@ function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, 
  *   save() → saveDocument's
  */
 export async function readyToSave(doc, payload, { picture, loadImage, profile = {}, logos = null, limit }) {
-  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, madeOnExif, savePath, quality, needsDepth = true } = payload;
+  const { pixelPath, originPath = pixelPath, metadataPath = originPath, exifItem, madeOnExif, savePath, quality, needsDepth = true } = payload;
   const { width: w, height: h } = getSourceDimensions(picture);
-  let own = withTextDefaults(onPhoto(doc, { w, h, assetId, path: originPath }));
+  let own = withTextDefaults(onPicture(doc, { w, h }));
   const photo = photoOf(own);
   const { sid } = photo.source;
   // Each picture once before it is laid out: there, one that fails counts as come.
@@ -200,7 +202,7 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
         grade: grader,
         measure,
         pictureSize,
-      }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(own, payload), quality }),
+      }, { savePath, originPath, metadataPath, register: "required", recipe: recipeOfAgent(own, payload), quality }),
     };
   } finally {
     preview.release();

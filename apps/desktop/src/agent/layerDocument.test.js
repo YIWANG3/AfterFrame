@@ -22,8 +22,8 @@ vi.mock("../api", () => ({
     capabilities: null,
     computeDepth: async (request) => { io.calls.push(["computeDepth", request]); return io.depth(request); },
     prepareEditRecipe: async (request) => {
-      const { version: _version, pixelPath: _pixelPath, ...source } = request.sources.s1;
-      return { doc: storedDoc(request.doc, { sources: { s1: { ...source, fingerprint: PRINT } } }), reason: null };
+      const sources = Object.fromEntries(Object.entries(request.sources).map(([sid, { version: _version, pixelPath: _pixelPath, ...source }]) => [sid, { ...source, fingerprint: PRINT }]));
+      return { doc: storedDoc(request.doc, { sources }), reason: null };
     },
     fileVersion: async () => "v1",
     processAndSave: async (args) => {
@@ -143,10 +143,43 @@ describe("a document handed back", () => {
 
   it("is a version of the photo it is drawn on, made from the file it was read of", async () => {
     const doc = await edited();
-    await ask("edit", { ...PHOTO, assetId: "8", originPath: "/photos/b.jpg", pixelPath: "/photos/b.jpg", document: doc, derivedFrom: "out" });
+    Object.assign(doc.sources.s1, { assetId: "8", path: "/photos/b.jpg" }); // the main process's
+    await ask("edit", { ...PHOTO, originPath: "/photos/b.jpg", pixelPath: "/photos/b.jpg", document: doc, derivedFrom: "out" });
     expect(calls("quickRegister")[0].slice(0, 2)).toEqual(["/out/edit.jpg", "/photos/b.jpg"]);
     expect(stored().doc.sources.s1).toMatchObject({ assetId: "8", path: "/photos/b.jpg" });
     expect(stored().provenance).toMatchObject({ via: "agent", derivedFrom: "out" });
+  });
+
+  it("on a picture made of the photo is drawn of that, and is a version of the photo with its data", async () => {
+    const doc = await edited();
+    const { s1 } = doc.sources;
+    const OLD = { ...PRINT, size: 99 };
+    doc.sources = {
+      s1: { ...s1, rendition: "raw-hd", fingerprint: OLD },
+      s2: { ...s1, assetId: "20", path: "/photos/a_repaint.png", fingerprint: OLD },
+      s3: { ...s1, assetId: "30", path: "/photos/a_repaint 2.png", fingerprint: OLD, s1Aspect: 0.8 },
+    };
+    const photo = at(doc, "photo");
+    photo.source = { kind: "source", sid: "s2" };
+    photo.sourceVersions = ["s2", "s3"].map((sid) => ({ source: { kind: "source", sid }, via: "repaint", at: "2026-12-23T08:00:00Z", job: null }));
+    // A frame's words are of the photo's camera.
+    const answer = await ask("frame", {
+      ...PHOTO, pixelPath: "/photos/a_repaint.png", originPath: "/photos/a.dng", document: doc, templateId: "bar-id",
+      exifItem: { image_metadata: { camera_make: "Canon", camera_model: "Canon EOS R5m2" } }, derivedFrom: "out",
+    });
+    expect(answer).toMatchObject({ width: expect.any(Number), recipe: { stored: true } });
+    expect(io.loads).toContainEqual(expect.stringContaining("/photos/a_repaint.png"));
+    expect(io.loads.filter((url) => url.includes("a.dng"))).toEqual([]);
+    expect(calls("quickRegister")[0].slice(0, 2)).toEqual(["/out/frame.jpg", "/photos/a.dng"]);
+    expect(calls("saveImage")[0]).toContainEqual(expect.objectContaining({ exifPath: "/photos/a.dng" }));
+    // Only the one it is drawn of is another by now: the others are as they were stored.
+    expect(stored().doc.sources).toEqual({ ...doc.sources, s2: { ...doc.sources.s2, rendition: "original", fingerprint: PRINT } });
+    expect(at(stored().doc, "photo")).toMatchObject({ source: photo.source, sourceVersions: photo.sourceVersions });
+
+    // The original's file is not there: its data is in the file the recipe was read of.
+    await ask("edit", { ...PHOTO, pixelPath: "/photos/a_repaint.png", originPath: "/photos/a.dng", metadataPath: "/photos/a_edit.jpg", document: doc });
+    expect(calls("saveImage")[0]).toContainEqual(expect.objectContaining({ exifPath: "/photos/a_edit.jpg" }));
+    expect(calls("quickRegister")[0][1]).toBe("/photos/a.dng");
   });
 
   it("on a photo of another shape is an error with both, and one a hair apart is held to it", async () => {
@@ -464,7 +497,8 @@ describe("whether a file's frame can be replaced", () => {
     recipe: { kind: "afterframe.edit-recipe", v: 1, doc, file: { format: "jpeg", quality: 92, width: 1, height: 1, slice: null, fingerprint: PRINT }, render: { route: "canvas", app: "0", maskKeys: null }, provenance: { via: "agent" }, assets: [] },
     source: { assetId: "7", state: "present", changed: false }, output: { version: "1", changed: false }, ...patch,
   });
-  const refusal = async (doc, patch) => (await ask("reframe", { answer: answerOf(doc, patch) })).refusal;
+  const asked = async (doc, patch) => (await ask("reframe", { answer: answerOf(doc, patch) })).refusal;
+  const refusal = async (doc, patch) => (await asked(doc, patch))?.reason ?? null;
 
   it("is where it has a template's, or no margins at all", async () => {
     expect(await refusal(await framed())).toBe(null);
@@ -497,5 +531,19 @@ describe("whether a file's frame can be replaced", () => {
     expect(await refusal(doc, { lut: { state: "missing" } })).toBe("lut");
     expect(await refusal(doc, { lut: { state: "changed" } })).toBe("lut");
     expect(await refusal(doc, { lut: { state: "same" } })).toBe(null);
+  });
+
+  it("goes by the picture the edit is on, and says which that is", async () => {
+    const doc = await framed();
+    doc.sources.s2 = { ...doc.sources.s1, assetId: "20", path: "/photos/a_repaint.png" };
+    const photo = at(doc, "photo");
+    photo.source = { kind: "source", sid: "s2" };
+    photo.sourceVersions = [{ source: photo.source, via: "repaint", at: "2026-12-23T08:00:00Z", job: null }];
+    const source = { state: "missing", changed: null };
+    const sources = (state, changed = null) => ({ source, sources: { s1: source, s2: { state, changed } } });
+    expect(await asked(doc, sources("present", false))).toBe(null);
+    expect(await asked(doc, sources("missing"))).toEqual({ reason: "missing", via: "repaint" });
+    expect(await asked(doc, sources("present", true))).toEqual({ reason: "sourceChanged", via: "repaint" });
+    expect(await asked(doc, { source: null })).toEqual({ reason: "notInLibrary", via: null });
   });
 });
