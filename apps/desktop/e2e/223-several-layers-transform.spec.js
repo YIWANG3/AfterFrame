@@ -680,3 +680,27 @@ test("in CI's window, the layers panel open, each corner of the box can be pulle
     }
   });
 });
+
+test("one layer's own handles turn it and scale it about its middle as it is on the page", async () => {
+  await open();
+  await put(square("a", "red", { x: 0.4, y: 0.5, scale: 0.12 }));
+  await click("a");
+  const middle = middleOf(await boxOf("a"));
+  const from = middleOf(await window().locator('[data-selection-handle="rotate"]').boundingBox());
+  // Round it by 60°, clockwise.
+  const [far, angle] = [Math.hypot(from.x - middle.x, from.y - middle.y), Math.atan2(from.y - middle.y, from.x - middle.x) + Math.PI / 3];
+  await window().mouse.move(from.x, from.y);
+  await window().mouse.down();
+  await window().mouse.move(middle.x + far * Math.cos(angle), middle.y + far * Math.sin(angle), { steps: 12 });
+  await step(() => window().mouse.up());
+  expect(Math.abs((await nodesNow()).a.rotation - 60), `turned to ${(await nodesNow()).a.rotation}`).toBeLessThan(1);
+
+  await step(() => press("ControlOrMeta+z"), -1);
+  await click("a");
+  const corner = middleOf(await window().locator('[data-selection-handle="resize"]').last().boundingBox());
+  await window().mouse.move(corner.x, corner.y);
+  await window().mouse.down();
+  await window().mouse.move(middle.x + 1.5 * (corner.x - middle.x), middle.y + 1.5 * (corner.y - middle.y), { steps: 12 });
+  await step(() => window().mouse.up());
+  expect(Math.abs((await nodesNow()).a.scale / 0.12 - 1.5), `scaled to ${(await nodesNow()).a.scale}`).toBeLessThan(0.02);
+});

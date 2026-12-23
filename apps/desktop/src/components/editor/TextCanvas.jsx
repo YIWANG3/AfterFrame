@@ -501,9 +501,11 @@ export default function TextCanvas({
       targetsX.push(other.x - h.hw, other.x, other.x + h.hw);
       targetsY.push(other.y - h.hh, other.y, other.y + h.hh);
     }
-    // About what it turns and grows.
-    const cx = imageRect.x + shown.x * imageRect.width;
-    const cy = imageRect.y + shown.y * imageRect.height;
+    // About what it turns and grows: its middle on the page, as the pointer is, for the stage is
+    // under the header.
+    const stage = containerRef.current.getBoundingClientRect();
+    const cx = stage.left + imageRect.x + shown.x * imageRect.width;
+    const cy = stage.top + imageRect.y + shown.y * imageRect.height;
 
     const go = (me) => {
       if (type === "move") {

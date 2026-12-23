@@ -40,10 +40,12 @@ function rendered(canvas, kind) {
 }
 
 function host(props) {
-  return hookHost(TextCanvas, {
+  const canvas = hookHost(TextCanvas, {
     tool: "text", layers: [text], selection: { moved: MOVED, hasHandles: true, outlined: [] }, imageRect,
     onPick: () => ({ drags: true, released: null, moved: MOVED }), onSelect() {}, onOpen: () => true, onPatch() {}, onLayersCommit() {}, ...props,
   });
+  canvas.tree.props.ref.current = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  return canvas;
 }
 const layerProps = (canvas) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t").props;
 

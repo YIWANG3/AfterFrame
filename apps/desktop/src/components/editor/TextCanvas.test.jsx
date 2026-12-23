@@ -31,10 +31,16 @@ const at = ([clientX, clientY], more) => ({
 });
 
 function canvasWith(layers, more) {
-  return hookHost(TextCanvas, {
+  const canvas = hookHost(TextCanvas, {
     tool: "text", layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onOpen: vi.fn(() => true),
     onPatch: vi.fn(), onLayersCommit: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
   });
+  if (canvas.tree) underHeader(canvas, 0);
+  return canvas;
+}
+// The container is where the stage is on the page, under a header this high.
+function underHeader(canvas, top) {
+  canvas.tree.props.ref.current = { getBoundingClientRect: () => ({ left: 0, top }) };
 }
 const layerEl = (canvas, id) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === id);
 
@@ -370,10 +376,10 @@ describe("the one box about several, or a group", () => {
   const both = { moved: { ids: ["g"], leaves: ["a", "b"], isOne: false }, hasHandles: true, outlined: [] };
   const boxIn = (canvas) => elementsOf(canvas.tree).find(({ type }) => type === SelectionBox)?.props;
   const close = (want) => Object.fromEntries(Object.entries(want).map(([key, value]) => [key, typeof value === "number" ? expect.closeTo(value, 9) : close(value)]));
-  // The container is where the stage is on the page: under a header 50 px high.
+  // Under a header 50 px high.
   function boxed(layers = [a, b, c], more) {
     const canvas = canvasWith(layers, { selection: both, onResizingChange: vi.fn(), ...more });
-    canvas.tree.props.ref.current = { getBoundingClientRect: () => ({ left: 0, top: 50 }) };
+    underHeader(canvas, 50);
     return canvas;
   }
   // A handle taken from where it is through each point; what the gesture and the box are at the last.
@@ -619,20 +625,21 @@ describe("a layer placed by the plan", () => {
     expect(moves.at(-1).dy).toBeCloseTo((bottom + half(80) - 0.45 * 1080) / 1080, 12);
   });
 
-  it("turns and grows about where it is drawn", () => {
+  it("turns and grows about where it is drawn, under the header as the stage is", () => {
     const moves = [];
     const canvas = canvasOf([text], { onGesture: (move) => moves.push(move) });
+    underHeader(canvas, 50);
     // 100 px right of where it is drawn, out to 200: twice as large, from its own size.
-    propsOf(canvas, "t").onHandle(at([960 + 100, 486]), "resize");
-    listeners.pointermove(at([960 + 200, 486]));
-    listeners.pointerup(at([1160, 486]));
+    propsOf(canvas, "t").onHandle(at([960 + 100, 536]), "resize");
+    listeners.pointermove(at([960 + 200, 536]));
+    listeners.pointerup(at([1160, 536]));
     expect(moves).toEqual([{ k: 2 }]);
     moves.length = 0;
     // A quarter turn about it, from its own angle.
     canvas.render({ layers: [{ ...text, rotation: 20 }] });
-    propsOf(canvas, "t").onHandle(at([960 + 100, 486]), "rotate");
-    listeners.pointermove(at([960, 486 + 100]));
-    listeners.pointerup(at([960, 586]));
+    propsOf(canvas, "t").onHandle(at([960 + 100, 536]), "rotate");
+    listeners.pointermove(at([960, 536 + 100]));
+    listeners.pointerup(at([960, 636]));
     expect(moves).toEqual([{ turn: 90 }]);
   });
 });
