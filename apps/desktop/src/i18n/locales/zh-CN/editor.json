@@ -72,7 +72,7 @@
     },
     "savedSmaller": "已存为 {{w}} × {{h}}",
     "savedSmallerMsg": "照片太大，带这些编辑时没法按原尺寸画。",
-    "savedNotUsed": "已存为 {{name}}，编辑仍用原来那张图。",
+    "savedNotUsed": "已存为 {{name}}，当前编辑没有改用它。",
     "savedWithoutCameraData": "已保存，但没有相机信息",
     "savedWithoutCameraDataMsg": "找不到原图的文件，读不到相机信息。",
     "savedWithoutRecipe": "已保存，但以后不能从原图再次编辑。",

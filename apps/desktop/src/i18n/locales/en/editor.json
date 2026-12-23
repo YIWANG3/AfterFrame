@@ -73,7 +73,7 @@
     },
     "savedSmaller": "Saved at {{w}} × {{h}}",
     "savedSmallerMsg": "The photo is too large to draw at full size with these edits.",
-    "savedNotUsed": "Saved as {{name}}. The edit goes on with the picture it was on.",
+    "savedNotUsed": "Saved as {{name}}. This edit doesn’t use it.",
     "savedWithoutCameraData": "Saved without the camera’s data",
     "savedWithoutCameraDataMsg": "The original’s file isn’t there to read it from.",
     "savedWithoutRecipe": "Saved, but it can’t be edited from the original later.",
