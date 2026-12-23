@@ -392,13 +392,15 @@ const MAKE = { text: createTextLayer, image: createImageLayer, shape: createShap
 // An element of `frame` as a node of the user's own: with its words, look, binding and
 // picture, and its `place` where it has one. A text's `autoColor` is the part's: false where
 // the template's colour is for the photo's pixels, or the user chose one (resolveInstance
-// withOverride). So it is of a camera's logo they chose a colour for. `seen`: the layout it
-// is seen in, with the app's colours.
+// withOverride). So it is of a camera's logo they chose a colour for. Hidden with the
+// instance, it is by itself. `seen`: the layout it is seen in, with the app's colours.
 function nodeOfPart(part, frame, { seen, id, blobs }) {
   const fields = Object.fromEntries(Object.entries(part).filter(([field]) => !RESOLVED_ONLY.includes(field)));
   const isTinted = part.source?.kind === "brand-logo" && !!frame.overrides[part.element]?.tint;
   const { src } = seen.resolved[frame.id].find(({ element }) => element === part.element);
-  return MAKE[part.type]({ ...fields, ...picturePixels(part, src, blobs), ...(isTinted ? { autoColor: false } : null), id });
+  return MAKE[part.type]({
+    ...fields, ...picturePixels(part, src, blobs), ...(isTinted ? { autoColor: false } : null), ...(frame.visible === false ? { visible: false } : null), id,
+  });
 }
 
 function checkIsFree(doc, id) {
@@ -462,8 +464,9 @@ export function whyFrameStays(doc, layout) {
  * template's name where there is more than one, each pinned as the template pins it; what is
  * on the photo attached to it, a wash too, under what the user attached. The margins, the
  * background and the photo's style, which are the document's own, stay. What was changed of
- * an element is its look; one that is deleted, detached before, or emptied of its words is
- * none. Hidden or locked with the instance, each of them is by itself.
+ * an element is its look. There is none of one that is deleted, detached before, emptied of
+ * its words, or that this photo has nothing for. Hidden or locked with the instance, each is
+ * by itself.
  *
  * The document itself where it cannot be done (whyFrameStays).
  * @param {object} options
@@ -476,7 +479,6 @@ export function detachFrame(doc, { env, seen, idOf, blobs = null, name = null, g
   const layout = resolveArtboard(doc, env);
   if (whyFrameStays(doc, layout)) return doc;
   const frame = frameOf(doc);
-  const own = { ...(frame.visible === false ? { visible: false } : null), ...(frame.locked ? { locked: true } : null) };
   const made = new Map();
   const taken = new Set([groupId]);
   const nodes = layout.resolved[frame.id].filter(({ type, text }) => type !== "text" || text !== "").map((part) => {
@@ -485,7 +487,8 @@ export function detachFrame(doc, { env, seen, idOf, blobs = null, name = null, g
     if (taken.has(id)) throw new RangeError(`Not an id of its own: ${id}`);
     taken.add(id);
     made.set(part.id, id);
-    return { ...nodeOfPart(part, frame, { seen, id, blobs }), ...own };
+    const node = nodeOfPart(part, frame, { seen, id, blobs });
+    return frame.locked ? { ...node, locked: true } : node;
   });
   const onBoard = nodes.filter(({ place }) => place);
   const inItsPlace = onBoard.length > 1 ? [createGroup({ id: groupId, name, children: onBoard })] : onBoard;

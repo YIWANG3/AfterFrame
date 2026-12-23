@@ -4,7 +4,7 @@
 // thing, and by other rules to a template's than to what is the user's own. A line of a
 // margin moved onto the photo went back to the template's colour once detached, a camera's
 // logo in a colour chosen for it was coloured for the background, and so was a shadow whose
-// colour was chosen. Held to the stage and to the saved file, on the catalog's Canon photo
+// colour was chosen. One of a hidden template was seen once detached. Held to the stage and to the saved file, on the catalog's Canon photo
 // (54's) with its EXIF. The layers panel is open: CI collapses it.
 
 const { test, expect } = require("@playwright/test");
@@ -105,20 +105,25 @@ async function pictures() {
 const colorOf = (s, id) => { const { type, fillColor, logoRef } = layerOf(s, id); return type === "text" ? fillColor : logoRef.color; };
 const nodeOf = async (id) => (await call("getDocument")).artboards[0].children.find((node) => node.id === id);
 
-// The element made a layer of the user's own from its inspector: one step, and it looks as it
-// did. → the colour it is in.
+// The element made a layer of the user's own from its inspector: one step, and the picture
+// is as it was.
 async function detachAndCompare(key) {
-  const was = colorOf(await rendered(), `frame/${key}`);
   const before = await pictures();
   await select(`frame/${key}`);
-  const after = await step(() => inspectorOf(`frame/${key}`).getByTestId("instance-detach").click());
+  await step(() => inspectorOf(`frame/${key}`).getByTestId("instance-detach").click());
   await expect.poll(async () => (await state()).selectedIds).toEqual([`detached-${key}`]);
-  expect(colorOf(after, `detached-${key}`), "its colour").toBe(was);
   const now = await pictures();
   for (const kind of ["stage", "saved"]) {
     expect([now[kind].width, now[kind].height], kind).toEqual([before[kind].width, before[kind].height]);
     expect(difference(before[kind], now[kind]).max, `the ${kind === "stage" ? "stage" : "saved file"}`).toBeLessThanOrEqual(2);
   }
+}
+
+// Likewise, and in the colour it was. → that colour
+async function keepsColor(key) {
+  const was = colorOf(await rendered(), `frame/${key}`);
+  await detachAndCompare(key);
+  expect(colorOf(await state(), `detached-${key}`), "its colour").toBe(was);
   return was;
 }
 
@@ -147,7 +152,7 @@ test("a line of the margin moved onto the photo keeps the colour it has there on
     await window().mouse.up();
   });
   // White is the template's; dark, what it was given on a white margin, which it keeps on the photo.
-  expect(await detachAndCompare("model")).toBe("#1a1a1a");
+  expect(await keepsColor("model")).toBe("#1a1a1a");
 });
 
 test("a camera's logo in a colour chosen for it keeps it once detached, on this background and the next", async () => {
@@ -158,7 +163,7 @@ test("a camera's logo in a colour chosen for it keeps it once detached, on this 
     ...doc,
     artboards: doc.artboards.map((board) => ({ ...board, children: board.children.map((node) => (node.type === "instance" ? { ...node, overrides: { ...node.overrides, logo: dark } } : node)) })),
   });
-  expect(await detachAndCompare("logo")).toBe("#141414");
+  expect(await keepsColor("logo")).toBe("#141414");
   await onBackground("#ffffff");
   expect(colorOf(await rendered(), "detached-logo")).toBe("#141414");
 });
@@ -174,6 +179,14 @@ test("a shadow in a colour chosen for it keeps it once detached", async () => {
   });
   await window().keyboard.press("Escape");
   await expect(picker()).toHaveCount(0);
-  expect(await detachAndCompare("model")).toBe("#f4f4f4");
+  expect(await keepsColor("model")).toBe("#f4f4f4");
   expect(await nodeOf("detached-model")).toMatchObject({ fillColor: "#f4f4f4", shadow: true, shadowColor: RED });
+});
+
+test("a line of a hidden template stays hidden once detached", async () => {
+  await withTemplate("bar-id", "#ffffff");
+  const row = window().locator('[data-layer-row="frame"]');
+  await step(() => row.getByTestId("layer-visibility").click());
+  await detachAndCompare("model");
+  expect((await nodeOf("detached-model")).visible).toBe(false);
 });

@@ -650,6 +650,14 @@ describe("detachElement", () => {
     expect(drawn(detached(doc, keys.at(-1)))).toEqual(before);
   });
 
+  it("of a template that is hidden is hidden, with the margins it left", () => {
+    const doc = deepFreeze(setNodeFields(of("bar-full"), "frame", { visible: false }));
+    const out = detached(doc, "model");
+    sound(out);
+    expect(drawn(out)).toEqual(drawn(doc));
+    expect(boardOf(out).children[2]).toMatchObject({ id: "own-model", visible: false });
+  });
+
   it("a user's template: what is on the artboard is drawn as it was", () => {
     const doc = deepFreeze(applyTemplate(bare(), userTemplate(), CANON));
     const before = drawn(doc);
