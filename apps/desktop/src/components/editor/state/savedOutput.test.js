@@ -3,13 +3,15 @@ import { createGroup } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { setExportScale } from "../doc/artboardCommands";
 import { boardOf, setBoardChildren, setNodeFields } from "../doc/commands";
-import { setHidden } from "../doc/frameCommands";
+import { detachFrame, setHidden } from "../doc/frameCommands";
 import { gathered } from "../doc/nodeTree";
 import { attachToImage, detachFromImage } from "../doc/reparent";
+import { setSliceCount } from "../doc/slices";
 import { savedScaleOf } from "../render/renderPlan";
 import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createCrossings } from "../doc/crossings";
+import { resolveArtboard } from "../doc/layout";
 import { createTransition } from "../doc/transition";
 import { savedEdit, savedGroups } from "../render/saveArgs";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
@@ -235,7 +237,38 @@ describe("what a save of a document puts in the file", () => {
         expect(same(none, command, again), name).toBe(false);
         expect(same(command, command, again), name).toBe(true);
       }
-      expect(grouping(openBoard(), true)).toEqual(grouping(openBoard(), false));
+    });
+
+    // Closing would lose it: what is stored with the file is the document, seen or not.
+    it("is another of one made again from its original by all its recipe keeps, though the picture is the same", () => {
+      const again = { isAgain: true };
+      const hidden = fields("g", { visible: false });
+      const inHidden = (patch) => (doc) => setNodeFields(hidden(doc), "a", patch);
+      for (const [name, before, after] of [
+        ["the words of a layer in a hidden group", hidden, inHidden({ text: "Other" })],
+        ["its size", hidden, inHidden({ fontSize: 90 })],
+        ["its own eye", hidden, inHidden({ visible: false })],
+        ["the words of a layer that is hidden itself", inHidden({ visible: false }), inHidden({ visible: false, text: "Other" })],
+        ["a layer's name", none, (doc) => setNodeFields(doc, "a", { name: "Title" })],
+        ["its lock", none, (doc) => setNodeFields(doc, "a", { locked: true })],
+        ["a layer off the artboard, turned", none, (doc) => setNodeFields(doc, "off", { rotation: 20 })],
+        ["how it is split", none, (doc) => setSliceCount(doc, 4, resolveArtboard(doc, env))],
+      ]) {
+        expect(same(before, before, again), name).toBe(true);
+        expect(same(before, after, again), name).toBe(false);
+        expect(same(before, after), name).toBe(true);
+      }
+    });
+
+    it("is another of one made again from its original with its frame taken apart, though the frame says nothing", () => {
+      env = { ...envOf(EXIF.none), version: 1 };
+      const edit = framed("palette-card", { exif: EXIF.none });
+      const whole = grouping(edit, true);
+      const drawn = grouping(edit, false);
+      expect(sameOutput(grouping(framed("palette-card", { exif: EXIF.none }), true), whole)).toBe(true);
+      edit.run((doc) => detachFrame(doc, { env, seen: resolveArtboard(doc, env), idOf: (key) => key, groupId: "k" }));
+      expect(sameOutput(grouping(edit, false), drawn)).toBe(true);
+      expect(sameOutput(grouping(edit, true), whole)).toBe(false);
     });
   });
 

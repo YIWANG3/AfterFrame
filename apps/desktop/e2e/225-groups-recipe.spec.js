@@ -1,7 +1,7 @@
 // Groups in the recipe an edit is stored with. The editor's own: saved, opened again from its
 // original and written over, where nothing of the picture is another too: layers put in a
-// group, or on the other side of the photo's edge, are a change to keep. And the one an agent
-// gives and gets back: stored, changed, drawn and refused.
+// group, or on the other side of the photo's edge, or changed where they are not seen, are a
+// change to keep. And the one an agent gives and gets back: stored, changed, drawn and refused.
 //
 // And a recipe from before there were any, opened as the edit it was: the one in
 // shared/fixtures/rc1-recipe.json was stored by the first build that stores any (main at
@@ -39,6 +39,7 @@ test.beforeAll(async () => {
     IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
     IFD2: { LensModel: "RF50mm F1.8 STM", FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400", FocalLength: "50/1" },
   }).jpeg({ quality: 95 }).toFile(inDir("photo.jpg"));
+  await sharp(gradient).jpeg({ quality: 95 }).toFile(inDir("scan.jpg")); // no camera took this one
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
 });
 test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
@@ -78,8 +79,8 @@ const idsIn = (node) => node.children.map(({ id }) => id);
 const contentsOf = ({ artboards: [board] }) => ({ ...board, slices: null });
 
 // These on the photo, and saved as `name` beside it.
-async function savedWith(name, layers, edit = async () => {}) {
-  await openEditorOn(page(), await rowOf(await assetOf(inDir("photo.jpg"))), "text");
+async function savedWith(name, layers, edit = async () => {}, photo = "photo.jpg") {
+  await openEditorOn(page(), await rowOf(await assetOf(inDir(photo))), "text");
   await call("setPad", { bottom: 0.3 });
   await call("setTestLayers", layers);
   await edit();
@@ -186,6 +187,50 @@ test("a layer of an edit opened again taken off the photo by its row's menu, or 
   await closeEditor(page());
   expect(sides(await openAgain("sides.jpg"))).toEqual([["on", "beside"], ["photo"]]);
   await closeEditor(page());
+});
+
+test("what is not seen of an edit opened again is written over it as well: a layer in a hidden group, by its words and its eye, and a frame that says nothing, taken apart", async () => {
+  test.setTimeout(120_000);
+  const row = (id) => page().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+  // Made in the edit there is, taken back and made again: Overwrite is there with it alone.
+  const isTold = async (name, change, read) => {
+    const { historyIndex } = await rendered();
+    await change();
+    await expect.poll(async () => (await rendered()).historyIndex, { message: name }).toBe(historyIndex + 1);
+    await expect(overwriteButton(), name).toBeEnabled();
+    const after = read(await call("getDocument"));
+    await call("undo");
+    await expect(overwriteButton(), `${name}, undone`).toBeDisabled();
+    await call("redo");
+    expect(read(await overwrite(`${name}.jpg`)), `${name}, stored`).toEqual(after);
+    await closeEditor(page());
+    expect(read(await openAgain(`${name}.jpg`)), `${name}, opened again`).toEqual(after);
+    await closeEditor(page());
+    return after;
+  };
+
+  for (const [name, change, is] of [
+    ["words", async () => { await row("a").click(); await page().locator('[data-editor-section="Content"] textarea').fill("Night boats"); }, { text: "Night boats" }],
+    ["eye", async () => { await row("a").hover(); await row("a").getByTestId("layer-visibility").click(); }, { visible: false }],
+  ]) {
+    let group;
+    await savedWith(`${name}.jpg`, [text("a", { y: 0.3 }), text("b", { y: 0.5 }), text("seen", { y: 0.7 })], async () => {
+      await call("groupLayers", ["a", "b"]);
+      [group] = (await rendered()).selectedIds;
+      await call("setLayerFields", [group], { visible: false });
+    });
+    await openAgain(`${name}.jpg`);
+    await call("setLayersPanel", true);
+    if (await row(group).getAttribute("aria-expanded") !== "true") await row(group).getByRole("button", { name: "Expand", exact: true }).click();
+    expect(await isTold(name, change, (doc) => nodeIn(doc, "a"))).toMatchObject(is);
+  }
+
+  await savedWith("card.jpg", [], async () => {
+    await call("applyFramePreset", "palette-card");
+    await expect.poll(async () => (await rendered()).historyIndex).toBe(2); // the margins, and it
+  }, "scan.jpg");
+  expect(idsIn((await openAgain("card.jpg")).artboards[0])).toEqual(["photo", "frame"]);
+  expect(await isTold("card", () => call("detachFrame"), (doc) => idsIn(doc.artboards[0]))).toEqual(["photo"]);
 });
 
 // ── An agent's ───────────────────────────────────────────────────────────────
