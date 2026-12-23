@@ -12,7 +12,10 @@ import { useLutTool } from "./useLutTool";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 const library = vi.hoisted(() => ({ luts: null }));
 vi.mock("../../../src/api", () => ({
-  default: { has: (name) => name === "listLuts" && !!library.luts, listLuts: async () => ({ luts: library.luts }) },
+  default: {
+    has: (name) => name === "listLuts" && !!library.luts, listLuts: async () => ({ luts: library.luts }),
+    trashLut: async (id) => { library.luts = library.luts.filter((lut) => lut.id !== id); return {}; },
+  },
 }));
 vi.mock("../../../src/components/confirm", () => ({ confirm: async () => true }));
 
@@ -75,12 +78,14 @@ const photo = (mark) => ({ mark, width: 3, height: 2 });
 let root;
 let tool; // what the hook returned last
 const renders = []; // whether the grade was the one asked for, in each render
+const seen = []; // what each render had to show: the LUT's grade of which photo, and how
 function Host(props) {
   tool = useLutTool({
     open: true, active: true, previewSource: null, lut: null, editorStateRef: { current: { lut: null } },
     apply: () => {}, record: () => {}, ...props,
   });
   renders.push(tool.gradeCurrent);
+  seen.push({ id: tool.gradedId, of: tool.gradedPreview?.mark ?? null, shown: tool.shown, grading: tool.grading, turned: tool.gradedTransformed });
   return null;
 }
 const show = (props) => act(async () => root.render(<Host {...props} />));
@@ -334,9 +339,9 @@ describe("the sharp raster's grade", () => {
     await use("b");
     await landed();
     await finish("roi");
-    await use("a", {}, held);
-    await finish("preview");
+    await use("a", {}, held); // the preview's is there from before as well
     expect(tool.gradedRoi.canvas).toBe(canvas);
+    expect(underWay()).toEqual([]);
   });
 
   it.each([
@@ -427,10 +432,9 @@ describe("the sharp raster's grade", () => {
     await wait(150);
     await finish("roi");
     expect(tool.gradedRoi.id).toBe("b");
-    // Back at the first, its copy is still there.
+    // Back at the first, both of its own are still there.
     await use("a");
-    await finish("preview");
-    expect(tool.gradedRoi.id).toBe("a");
+    expect([tool.gradedId, tool.gradedRoi.id]).toEqual(["a", "a"]);
     await wait(1000);
     expect(underWay()).toEqual([]);
   });
@@ -480,6 +484,20 @@ describe("the sharp raster's grade", () => {
     expect(tool.gradedRoi).toBe(null);
     await finish("roi");
     expect(tool.gradedRoi.id).toBe("f");
+  });
+
+  it("comes once the preview's grade has been seen for 150 ms, though that was made long before", async () => {
+    await use("a");
+    await finish("preview");
+    await use("b");
+    await finish("preview");
+    await wait(60);
+    await use("a");
+    expect(tool.gradedId).toBe("a");
+    await wait(149);
+    expect(underWay()).toEqual([]);
+    await wait(1);
+    expect(underWay()).toEqual(["roi by a"]);
   });
 
   it("a LUT on its way out, while the next one's preview is made, is not graded either", async () => {
@@ -830,5 +848,240 @@ describe("LUT thumbnails when a LUT's file is replaced", () => {
     await act(async () => fresh.resolve());
     expect(tool.thumbFor("a")).toBe("photo 1");
     expect(underWay()).toEqual([]);
+  });
+});
+
+// The photo goes from one picture to another and back: a repaint taken, undone, done again.
+describe("pictures of the photo that come and go", () => {
+  const [p1, p2, p3] = [1, 2, 3].map((mark) => ({ mark, width: 600, height: 400 }));
+  const gradings = []; // { of: the picture's mark, id, revision, canvas, done(), fail() }, under way
+  const lut = (id, strength = 1) => id && { id, name: id, strength };
+  // Shows a picture under a LUT; what its first render had.
+  async function first(previewSource, id = "a", props = {}) {
+    seen.length = 0;
+    await show({ previewSource, lut: lut(id), ...props });
+    return seen[0];
+  }
+  const done = () => act(async () => gradings.splice(0).forEach((job) => job.done()));
+  const graded = () => pool.gradeCanvas.mock.calls.map(([{ mark }, id]) => `${id} of ${mark}`);
+  const under = (id, { mark }) => ({ id, of: mark, shown: true, grading: false });
+
+  beforeEach(() => {
+    gradings.length = 0;
+    pool.gradeCanvas = vi.fn(({ mark, width, height }, id, strength, { revision }) => new Promise((resolve, reject) => {
+      const canvas = { mark, width, height };
+      gradings.push({ of: mark, id, revision, canvas, done: () => resolve(canvas), fail: () => reject(new Error("broken")) });
+    }));
+  });
+
+  it("each is graded once: from then on it is under the LUT in the first render that shows it", async () => {
+    for (const picture of [p1, p2, p3]) {
+      await first(picture);
+      await done();
+    }
+    for (const picture of [p2, p1, p2, p3, p1]) expect(await first(picture)).toMatchObject(under("a", picture));
+    expect(graded()).toEqual(["a of 1", "a of 2", "a of 3"]);
+  });
+
+  it("one that was never shown is graded before it is, and is under the LUT as it comes", async () => {
+    await first(p1);
+    await done();
+    expect(tool.isReady(p2, lut("a"))).toBe(false);
+    seen.length = 0;
+    const prepared = tool.prepare(p2, lut("a"));
+    await done();
+    expect(await prepared).toBe(true);
+    expect(tool.isReady(p2, lut("a"))).toBe(true);
+    expect(seen).toEqual([]); // nothing of it is on screen
+    expect(await first(p2)).toMatchObject(under("a", p2));
+    expect(graded()).toEqual(["a of 1", "a of 2"]);
+  });
+
+  it("nothing is prepared without a LUT, or for one at no strength", async () => {
+    await first(p1, null);
+    for (const none of [null, lut("a", 0)]) {
+      expect(tool.isReady(p2, none)).toBe(true);
+      expect(await tool.prepare(p2, none)).toBe(true);
+    }
+    expect(graded()).toEqual([]);
+  });
+
+  it("is graded once for a preparation and a render that ask at the same time", async () => {
+    await first(p1);
+    const both = [tool.prepare(p1, lut("a")), tool.prepare(p1, lut("a"))];
+    await done();
+    expect(await Promise.all(both)).toEqual([true, true]);
+    expect(graded()).toEqual(["a of 1"]);
+  });
+
+  it("a step without the LUT between them drops nothing", async () => {
+    await first(p1);
+    await done();
+    expect(await first(p3, null)).toMatchObject({ id: null, shown: false, grading: false });
+    expect(await first(p1)).toMatchObject(under("a", p1));
+    await first(p1, null);
+    expect(await first(p1)).toMatchObject(under("a", p1));
+    expect(graded()).toEqual(["a of 1"]);
+  });
+
+  it("a LUT changed on one of them: each comes back under the one it had, of two", async () => {
+    await first(p1, "a");
+    await done();
+    await first(p2, "a");
+    await done();
+    expect(await first(p2, "b")).toMatchObject({ id: "a", of: 2, shown: true, grading: true }); // the last one's stands in
+    await done();
+    expect(await first(p2, "a")).toMatchObject(under("a", p2));
+    expect(await first(p1, "a")).toMatchObject(under("a", p1));
+    expect(await first(p2, "b")).toMatchObject(under("b", p2));
+    expect(graded()).toEqual(["a of 1", "a of 2", "b of 2"]);
+    // A third takes the place of the one asked for longest ago.
+    await first(p2, "c");
+    await done();
+    expect(await first(p2, "b")).toMatchObject(under("b", p2));
+    expect(await first(p2, "a")).toMatchObject({ id: "b", grading: true });
+  });
+
+  it("another picture's grade never stands in for one that is not there", async () => {
+    await first(p1, "a");
+    await done();
+    expect(await first(p2, "a")).toMatchObject({ id: null, of: null, shown: false, grading: true });
+    await done();
+    await first(p1, "b"); // on its way when the picture goes
+    expect(await first(p2, "b")).toMatchObject({ id: null, of: null, shown: false });
+    expect(await first(p1, "b")).toMatchObject({ id: null, of: null, shown: false });
+  });
+
+  it("one let go of meanwhile is kept for when it comes back", async () => {
+    await first(p1);
+    await first(p2);
+    await done();
+    expect(await first(p1)).toMatchObject(under("a", p1));
+    expect(graded()).toEqual(["a of 1", "a of 2"]);
+  });
+
+  it("a grade passed on the way does not take the place of the one on screen", async () => {
+    await first(p1, "a");
+    await done();
+    await first(p1, "b");
+    await first(p1, "c");
+    await first(p1, "a");
+    await done(); // of b and of c, both late
+    expect(await first(p1, "a")).toMatchObject(under("a", p1));
+    expect(graded()).toEqual(["a of 1", "b of 1", "c of 1"]);
+  });
+
+  it("has the same turned copy as before, so nothing drawn of it is drawn again", async () => {
+    await first(p1);
+    await done();
+    const { gradedTransformed } = tool;
+    await first(p2);
+    await done();
+    expect((await first(p1)).turned).toBe(gradedTransformed);
+    const turn = { discreteRotationDeg: 90, flipX: true, flipY: false };
+    const sideways = await first(p1, "a", turn);
+    expect(sideways).toMatchObject(under("a", p1));
+    expect(sideways.turned).not.toBe(gradedTransformed);
+    expect((await first(p1)).turned).toBe(gradedTransformed);
+    expect(tool.gradeOf(p1, lut("a"), turn)).toEqual({ canvas: sideways.turned, id: "a", revision: tool.versionOf("a") });
+    expect(tool.gradeOf(p3, lut("a"), turn)).toBe(null);
+    expect(tool.gradeOf(p1, null, turn)).toBe(null);
+  });
+
+  it("one that can't be graded is not waited for, and is tried again once it is shown", async () => {
+    await first(p1);
+    await done();
+    const prepared = tool.prepare(p2, lut("a"));
+    await act(async () => gradings.splice(0)[0].fail());
+    expect(await prepared).toBe(false);
+    expect(tool.isReady(p2, lut("a"))).toBe(true);
+    expect(tool.errors).toEqual({}); // said of the picture on screen only
+    expect(await first(p2)).toMatchObject({ shown: false, grading: true });
+    await done();
+    expect(await first(p2)).toMatchObject(under("a", p2));
+  });
+
+  it("is ready by the file as it is: one replaced in place is prepared again", async () => {
+    await listed(["f", "v1"]);
+    await first(p1, "f");
+    await done();
+    void tool.prepare(p2, lut("f"));
+    await done();
+    expect(tool.isReady(p2, lut("f"))).toBe(true);
+    await listed(["f", "v2"]);
+    await done();
+    expect([p1, p2].map((picture) => tool.isReady(picture, lut("f")))).toEqual([true, false]);
+    void tool.prepare(p2, lut("f"));
+    expect(gradings[0].revision).toBe("v2");
+  });
+
+  it("one that is let go of takes its grades with it, and what is still being made", async () => {
+    await first(p1);
+    await done();
+    await first(p2);
+    const prepared = tool.prepare(p3, lut("a"));
+    tool.forget(p3);
+    const late = gradings.find(({ of }) => of === 3).canvas;
+    await done();
+    expect(await prepared).toBe(false);
+    expect(late.width).toBe(0);
+    const kept = tool.gradeOf(p1, lut("a"), { discreteRotationDeg: 0, flipX: false, flipY: false }).canvas;
+    tool.forget(p1);
+    expect(kept.width).toBe(0);
+    expect(tool.isReady(p1, lut("a"))).toBe(false);
+    expect(tool.isReady(p2, lut("a"))).toBe(true);
+  });
+
+  it("one graded before the library was read is not bare when it comes back: its grade stands in for the file's own", async () => {
+    for (const picture of [p1, p2]) {
+      await first(picture, "unread");
+      await done();
+    }
+    await listed(["unread", "v1"]);
+    await done();
+    expect(tool.isReady(p1, lut("unread"))).toBe(false);
+    expect(await first(p1, "unread")).toEqual({ ...under("unread", p1), grading: true, turned: expect.anything() });
+    expect(gradings[0]).toMatchObject({ of: 1, revision: "v1" });
+    await done();
+    expect(await first(p1, "unread")).toMatchObject(under("unread", p1));
+  });
+
+  it("one whose LUT was moved to the Trash is not shown under it any more, and says why, as a save would", async () => {
+    await listed(["gone", "v1"], ["there", "v1"]);
+    for (const id of ["there", "gone"]) {
+      await first(p1, id);
+      await done();
+    }
+    await act(async () => { await tool.trash({ id: "gone", name: "Gone" }); });
+    await first(p1, null); // as the tool takes it off the photo
+    expect(tool.isReady(p1, lut("gone"))).toBe(false);
+    expect(await first(p1, "gone")).toMatchObject({ id: null, shown: false, grading: true }); // undone
+    await act(async () => gradings.splice(0)[0].fail());
+    expect(tool.errors).toEqual({ gone: "failed" });
+    expect(await first(p1, "there")).toMatchObject(under("there", p1));
+  });
+
+  it("the editor closed drops them all, and grades nothing more", async () => {
+    await first(p1);
+    await done();
+    const prepared = tool.prepare(p2, lut("a"));
+    const [{ canvas }] = gradings;
+    await first(p1, "a", { open: false });
+    await done();
+    expect([await prepared, canvas.width]).toEqual([false, 0]);
+    // Whoever was about to show one has nothing to wait for.
+    expect(tool.isReady(p3, lut("a"))).toBe(true);
+    void tool.prepare(p3, lut("a"));
+    expect(graded()).toEqual(["a of 1", "a of 2"]);
+    expect(await first(p1)).toMatchObject({ id: null, shown: false, grading: true });
+  });
+
+  it("says it is grading only while the LUT chosen is", async () => {
+    await first(p1);
+    expect(tool.grading).toBe(true);
+    await first(p1, null); // before it is there
+    expect(tool.grading).toBe(false);
+    await done();
+    expect(tool.grading).toBe(false);
   });
 });

@@ -10,11 +10,12 @@ import { usePlainLayer } from "./usePlainLayer";
 
 // The worker's copy: a canvas in memory of the same size, made at once (`asked`: how many
 // were asked for, made or not).
-const copies = vi.hoisted(() => ({ made: [], hold: null, asked: 0 }));
+const copies = vi.hoisted(() => ({ made: [], hold: null, asked: 0, fails: false }));
 vi.mock("../render/inMemoryCopy", () => ({
   inMemoryCopy: async (source) => {
     copies.asked += 1;
     if (copies.hold) await copies.hold;
+    if (copies.fails) throw new Error("no worker");
     const copy = document.createElement("canvas");
     copy.width = source.width;
     copy.height = source.height;
@@ -43,8 +44,10 @@ let root;
 let plain; // what the hook returned last
 let props;
 let strict;
+const readiness = []; // whether the colours were there, in each render
 function Host(hookProps) {
   plain = usePlainLayer(hookProps);
+  readiness.push(plain.palette.ready);
   return null;
 }
 const show = (patch = {}) => {
@@ -70,10 +73,12 @@ beforeEach(() => {
   copies.made = [];
   copies.hold = null;
   copies.asked = 0;
+  copies.fails = false;
   root = createRoot(stubDocument());
   props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true, strength: 1, gradedRevision: "1" };
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
 });
@@ -241,5 +246,127 @@ describe("its colours", () => {
     await show({ paletteWanted: true });
     await act(async () => {});
     expect(plain.palette.get()).toBeTruthy();
+  });
+});
+
+// The photo goes from one picture to another and back: a repaint taken, undone, done again.
+describe("the colours of pictures that come and go", () => {
+  // Three of the photo, each turned and graded, as whoever shows them keeps them.
+  const three = ({ lut = false } = {}) => [1, 2, 3].map(() => ({ ...picturesOf({ lut }), gradedId: lut ? "lut" : null }));
+  // What prepare takes of one.
+  const turnedOf = ({ transformedPreview, gradedTransformed, gradedId }) => ({
+    base: transformedPreview, s1: S1, grade: gradedTransformed && { canvas: gradedTransformed, id: gradedId, revision: "1" },
+  });
+  // Shows one: whether its first render had its colours.
+  async function first(pictures, patch = {}) {
+    readiness.length = 0;
+    await show({ pictures, paletteWanted: true, ...patch });
+    return readiness[0];
+  }
+
+  it.each([["without a LUT", false, 1], ["under one", true, 2]])("%s are read once each, and there in the first render of one that is back", async (_, lut, each) => {
+    const all = three({ lut });
+    for (const pictures of all) expect(await first(pictures)).toBe(false);
+    expect(copies.asked).toBe(3 * each);
+    for (const i of [1, 0, 1, 2, 0]) expect(await first(all[i])).toBe(true);
+    expect(copies.asked).toBe(3 * each);
+  });
+
+  it("are still there with two cuts and two LUTs of each of four pictures", async () => {
+    const all = [...three({ lut: true }), ...three({ lut: true })].slice(0, 4);
+    const looks = [edit(), cut(0.3)].flatMap((e) => [{ edit: e, gradedRevision: "1" }, { edit: e, gradedRevision: "2" }]);
+    vi.useFakeTimers({ toFake: ["performance"] });
+    for (const pictures of all) {
+      for (const look of looks) {
+        vi.advanceTimersByTime(1000); // each a step on its own, not a drag
+        await first(pictures, look);
+      }
+    }
+    expect(copies.asked).toBe(4 * 6);
+    for (const pictures of all) for (const look of looks) expect(await first(pictures, look)).toBe(true);
+    expect(copies.asked).toBe(4 * 6);
+  });
+
+  it("of one that is left while they are read are kept for when it is back", async () => {
+    const [one, two] = three({ lut: true });
+    let go;
+    copies.hold = new Promise((resolve) => { go = resolve; });
+    await first(one);
+    await first(two);
+    await act(async () => go());
+    expect(await first(one)).toBe(true);
+    expect(copies.asked).toBe(4);
+  });
+
+  it("of one are not let go of for another's, however many LUTs are gone through on that", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one);
+    for (let n = 0; n < 25; n += 1) await first(two, { gradedRevision: `lut ${n}` });
+    expect(await first(one, { gradedRevision: "1" })).toBe(true);
+  });
+
+  it("are all there of one prepared again and again, as the LUT goes on changing", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one);
+    await act(async () => {
+      for (let n = 0; n < 25; n += 1) {
+        const under = { ...turnedOf(two), grade: { ...turnedOf(two).grade, revision: `lut ${n}` } };
+        expect(await plain.prepare(under, edit())).toBe(true);
+        expect(plain.isReady(under, edit())).toBe(true);
+      }
+    });
+    expect(copies.asked).toBe(2 + 26); // the one without the LUT once
+  });
+
+  it("are read before it is shown, and there as it comes, the same as if read then", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one, { strength: 0.5 });
+    expect([plain.isReady(turnedOf(one), edit()), plain.isReady(turnedOf(two), edit())]).toEqual([true, false]);
+    let read;
+    await act(async () => { read = await plain.prepare(turnedOf(two), edit()); });
+    expect([read, copies.asked]).toEqual([true, 4]);
+    expect(plain.isReady(turnedOf(two), edit())).toBe(true);
+    expect(plain.isReady(turnedOf(two), cut(0.3))).toBe(false); // another cut of it is another
+    expect(await first(two)).toBe(true);
+    expect(copies.asked).toBe(4);
+    const prepared = plain.palette.get();
+    await act(async () => root.unmount());
+    root = createRoot(stubDocument());
+    await first(two);
+    expect(plain.palette.get()).toEqual(prepared);
+  });
+
+  it("are ready the moment they are prepared, asked in the render of before", async () => {
+    const [one, two] = three();
+    await first(one);
+    const { prepare, isReady } = plain;
+    await act(async () => {
+      expect(await prepare(turnedOf(two), edit())).toBe(true);
+      expect(isReady(turnedOf(two), edit())).toBe(true);
+    });
+  });
+
+  it("only what is missing is read: the LUT put on since", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one);
+    const without = { ...turnedOf(two), grade: null };
+    await act(async () => { await plain.prepare(without, edit()); });
+    expect(copies.asked).toBe(3);
+    expect(plain.isReady(turnedOf(two), edit())).toBe(false);
+    await act(async () => { await plain.prepare(turnedOf(two), edit()); });
+    expect(copies.asked).toBe(4);
+  });
+
+  it("that can't be read, or of no picture, are not waited for", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const [one, two] = three();
+    await first(one);
+    copies.fails = true;
+    let read;
+    await act(async () => { read = await plain.prepare(turnedOf(two), edit()); });
+    expect([read, plain.isReady(turnedOf(two), edit())]).toEqual([false, true]);
+    const none = { base: { width: 0, height: 0 }, s1: S1, grade: null }; // let go of
+    expect([await plain.prepare(none, edit()), plain.isReady(none, edit())]).toEqual([false, true]);
+    vi.restoreAllMocks();
   });
 });

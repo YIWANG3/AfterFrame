@@ -28,22 +28,27 @@ const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc, env), 
 
 /**
  * The parts of a layout's env (layoutEnv.envWith), all but `measure` and `version`, for
- * the photo `sid`. Nothing where there is no photo.
+ * a photo: for each of its versions the documents may have (their sources), a repaint and a
+ * flattened copy too, of the one shot. Nothing where there is none.
  * @param {object} parts
+ *   sizes: { [sid]: { w, h } }, the versions, each with the size of the picture it is drawn
+ *     from, turned upright; null or 0 where that is not known
  *   exif: the photo's (exifFromItem's); labelled: as a frame has it (labelledExif's)
  *   profile: the watermark profile; logos: loadLogoRegistry()'s, null until it is read
- *   size: { w, h } of the picture the photo is drawn from, turned upright
  *   logoImage(need), pictureSize(source): what is loaded of them, null until it is
  *   samples: createSampleBase's
  */
-export function envOf({ sid, exif, labelled = exif, profile, logos, size, logoImage, pictureSize, samples }) {
-  if (!sid) return {};
+export function envOf({ sizes, exif, labelled = exif, profile, logos, logoImage, pictureSize, samples }) {
+  const sids = Object.keys(sizes);
+  if (!sids.length) return {};
+  const ofEach = (value) => Object.fromEntries(sids.map((sid) => [sid, value]));
+  const known = Object.entries(sizes).filter(([, size]) => size?.w && size.h);
   return {
-    exif: { [sid]: labelled },
+    exif: ofEach(labelled),
     profile,
     registry: logos?.registry,
-    label: logos ? { [sid]: cameraLabel(exif, logos) ?? null } : undefined,
-    renditions: size?.w && size?.h ? { [sid]: { w: size.w, h: size.h } } : undefined,
+    label: logos ? ofEach(cameraLabel(exif, logos) ?? null) : undefined,
+    renditions: known.length ? Object.fromEntries(known.map(([sid, { w, h }]) => [sid, { w, h }])) : undefined,
     logoImage,
     pictureSize,
     hasGlyph: fontHasGlyph,
@@ -95,8 +100,7 @@ export function envFor({
   const labelled = labelledExif(exif, logos);
   const { width, height } = getSourceDimensions(source);
   store.envWith(envOf({
-    sid, exif, labelled, profile, logos, samples,
-    size: { w: width, h: height },
+    sizes: { [sid]: { w: width, h: height } }, exif, labelled, profile, logos, samples,
     logoImage(need) {
       const image = resources.get("logos", need);
       if (image?.src) pictures.set(image.src, image);
