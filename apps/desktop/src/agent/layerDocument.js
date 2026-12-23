@@ -115,10 +115,10 @@ async function previewOf(picture, photo, size) {
 // photo, with its middle where it was, in the colour it is asked for in, and called by this camera
 // where it was called by the other; one this camera has none for is hidden, as there is nothing of
 // it beside the photo. All stay as they are where the camera is the same, or the photo does not
-// say. `madeOn`: the EXIF of the other photo, {} where nobody knows which that was; pictures: what
-// is loaded, by its path. → { doc, without }: the ids of those there is none for, which were to be
-// seen
-function withThisCamerasLogos(doc, { env, madeOn, logos: marks, pictures, blobs }) {
+// say. `exif`: this photo's; `madeOn`: the other's, {} where nobody knows which that was; pictures:
+// what is loaded, by its path. → { doc, without }: the ids of those there is none for, which were to
+// be seen
+function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, blobs }) {
   const { sid } = photoOf(doc).source;
   const without = [];
   if (!env.registry || !exifOf(env, sid).make) return { doc, without };
@@ -136,7 +136,7 @@ function withThisCamerasLogos(doc, { env, madeOn, logos: marks, pictures, blobs 
     const was = naturalSize(pictures.get(pixels.path));
     const [aspect, aspectWas] = [natural, was].map(({ w, h }) => w / h);
     return setNodeFields(next, id, {
-      ...(madeOn.make && name === cameraLabel(madeOn, marks) ? { name: env.label[sid] } : null),
+      ...(madeOn.make && name === cameraLabel(madeOn, marks, ref.scope) ? { name: cameraLabel(exif, marks, ref.scope) } : null),
       pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source,
       natural,
       scale: scale * (aspect / aspectWas) * (logoHeightFactor(aspect) / logoHeightFactor(aspectWas)),
@@ -175,15 +175,16 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
   const blobs = createBlobStore();
   const preview = await previewOf(picture, photo, { w, h });
   try {
+    const exif = exifFromItem(exifItem || {});
     const frame = envFor({
-      sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs, cut: preview.cut,
+      sid, source: picture, photoKey: pixelPath, exif, profile, logos, blobs, cut: preview.cut,
       load: loadersWith(pictures, { logos, blobs }),
     });
     const settled = () => frame.settle(own, limit ? { limit } : undefined);
     let layout = await settled();
     let without = [];
     if (madeOnExif) {
-      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, madeOn: exifFromItem(madeOnExif), logos, pictures, blobs }));
+      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, exif, madeOn: exifFromItem(madeOnExif), logos, pictures, blobs }));
       layout = await settled();
     }
     const { measure, pictureSize } = frame.env;

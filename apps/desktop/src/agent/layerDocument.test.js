@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
 import { storedDoc } from "../../shared/editRecipe.mjs";
 import { registry } from "../components/editor/doc/testing/todaysFrame";
-import { cameraNamer, logoHeightFactor } from "../components/editor/render/frameLogos";
+import { cameraNamer, logoHeightFactor, withBrandLogos } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 import { createDefaultLayer } from "../components/editor/textState";
 
@@ -349,11 +349,11 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
     id, anchor: { u: 0.2, v: 0.9 }, rotation: 10, scale: 0.3, natural: { w: 1200, h: 800 }, tint: { color: "#b0b0b0" },
     source: { kind: "brand-logo", logoRef: { variant: "wordmark" }, bind: "driver" }, pixels: { kind: "asset", sha1: "c".repeat(40), ext: "png", path: "/canon.png" }, ...more,
   });
-  async function drawn(nodes, payload) {
+  async function drawn(nodes, payload, logos = LOGOS) {
     const doc = await edited({ geometry: {}, layers: [CAPTION] });
     at(doc, "photo").children = nodes;
     io.logos = [];
-    return readyToSave(doc, { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }), logos: LOGOS });
+    return readyToSave(doc, { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }), logos });
   }
 
   it("is this one's camera's, of the same weight, with its middle where it was and in its colour, in a group too", async () => {
@@ -377,6 +377,14 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
     expect(["one", "mine", "none"].map((id) => at(doc, id).name)).toEqual(["Sony", "Corner", null]);
   });
 
+  it("is called by the brand where it is the brand's, whichever logo the user has for one model of it", async () => {
+    const personal = [["logo_r5", "My R5"], ["logo_a7c", "My A7C"]].map(([id, name]) => ({ id, name, aspect: 2, path: `/${id}.png` }));
+    const own = withBrandLogos(registry, { "canon#canon eos r5": "logo_r5", "sony#ilce-7cm2": "logo_a7c" }, personal);
+    const brands = logo("brand", { name: "Canon", source: { kind: "brand-logo", logoRef: { variant: "wordmark", scope: "brand" }, bind: "driver" } });
+    const { doc } = await drawn([brands, logo("model", { name: "My R5" })], { exifItem: SONY, madeOnExif: CANON }, { ...LOGOS, registry: own, personal });
+    expect(["brand", "model"].map((id) => at(doc, id).name)).toEqual(["Sony", "My A7C"]);
+  });
+
   it("stays as it is where the camera is the same, the photo says none, or it is the photo it was made on", async () => {
     const nodes = [logo("one"), createGroup({ id: "g", children: [logo("two")] })];
     for (const payload of [{ exifItem: CANON, madeOnExif: CANON }, { exifItem: NONE, madeOnExif: CANON }, { exifItem: SONY }]) {
@@ -385,9 +393,15 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
   });
 
   it("is this one's camera's too where nobody knows any more which photo it was made on", async () => {
-    for (const [exifItem, key] of [[CANON, "canon"], [SONY, "sony"]]) {
-      expect(at((await drawn([logo("one")], { exifItem, madeOnExif: {} })).doc, "one").pixels.kind).toBe("blob");
-      expect(io.logos).toEqual([`${key}:wordmark:#b0b0b0`]);
+    // By its shape it could be Canon's as it is.
+    PICTURE.width = Math.round(PICTURE.height * registry.byId.get("canon").variants.find(({ id }) => id === "wordmark").aspect);
+    try {
+      for (const [exifItem, key] of [[CANON, "canon"], [SONY, "sony"]]) {
+        expect(at((await drawn([logo("one")], { exifItem, madeOnExif: {} })).doc, "one").pixels.kind).toBe("blob");
+        expect(io.logos).toEqual([`${key}:wordmark:#b0b0b0`]);
+      }
+    } finally {
+      PICTURE.width = 1200;
     }
   });
 
