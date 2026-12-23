@@ -119,16 +119,18 @@ export function groupsAround(doc, id) {
   return around.length ? around.map((group) => ({ id: group.id, opacity: group.opacity })) : NONE;
 }
 
+/** An opacity, in percent, as it is written: more than nothing is at least 1. A number between
+ *  0 and 1 is refused as a share of 1 where an agent gives the document
+ *  (electron/mcp/undrawnRecipe.js). */
+export const atLeastOne = (percent) => (percent > 0 ? Math.max(1, percent) : 0);
+
 const HAS_BACKGROUND = ["solid", "gradient"];
 
 /** A leaf or a group, or a layer of v1, seen through as much as it is in a group this opaque;
  *  a text's background with it, which is drawn by an opacity of its own
- *  (layerRaster.drawTextBackground). Between nothing and 1 % it is 1, as setOpacity has it. */
+ *  (layerRaster.drawTextBackground). */
 export function fadedBy(node, percent) {
-  const faded = (own) => {
-    const opacity = ((own ?? 100) * percent) / 100;
-    return opacity > 0 ? Math.max(1, opacity) : 0;
-  };
+  const faded = (own) => atLeastOne(((own ?? 100) * percent) / 100);
   return { ...node, opacity: faded(node.opacity), ...(HAS_BACKGROUND.includes(node.bgMode) ? { bgOpacity: faded(node.bgOpacity) } : null) };
 }
 

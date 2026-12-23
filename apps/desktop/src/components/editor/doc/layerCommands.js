@@ -7,7 +7,7 @@
 import { boardOf, featherOf, patchFeather, removeNode, reorderChildren, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, frameOf, patchOverride, removeFrame, setHidden } from "./frameCommands";
 import { FRAME_ID } from "./legacy";
-import { childrenOf, placeIn, topmost, withoutEmptyGroups } from "./nodeTree";
+import { atLeastOne, childrenOf, placeIn, topmost, withoutEmptyGroups } from "./nodeTree";
 import { elementKeys } from "./resolveInstance";
 
 const ELEMENT = `${FRAME_ID}/`;
@@ -56,14 +56,12 @@ export const setLocked = (doc, ids, locked) => setFlag(doc, ids, "locked", !!loc
 
 /** How opaque these are, in percent, each by itself: a layer, a wash and a group by their own,
  *  an element by its override. The photo, the artboard and the template's instance have none
- *  to set. More than nothing is at least 1 %: a number between 0 and 1 is refused as a share
- *  of 1 where an agent gives the document (electron/mcp/undrawnRecipe.js).
- *  An element with none in its override gets one, also of what it is seen with: what its
- *  template gives it goes by the photo (resolveInstance), and only a layout has it. Who has
- *  one leaves out those that are that opaque already. */
+ *  to set. An element with none in its override gets one, also of what it is seen with: what
+ *  its template gives it goes by the photo (resolveInstance), and only a layout has it. Who
+ *  has one leaves out those that are that opaque already. */
 export function setOpacity(doc, ids, value) {
   if (!(typeof value === "number" && value >= 0 && value <= 100)) throw new RangeError(`Not a percentage: ${value}`);
-  const opacity = value > 0 ? Math.max(1, value) : 0;
+  const opacity = atLeastOne(value);
   let out = doc;
   for (const id of new Set(ids)) {
     const kind = kindOf(out, id);
