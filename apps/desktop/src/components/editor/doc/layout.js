@@ -40,6 +40,14 @@ export const cameraOf = (layout) => layout.camera ?? null;
  *  size go by it. */
 export const pictureShapeOf = (node, env) => (isHandwriting(node) ? null : env?.pictureSize?.(node.source)) ?? node.natural;
 
+// A shape of no size is a square.
+const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });
+const ratioOf = ({ w, h }) => w / h;
+
+/** How wide to its height a picture is seen that is itself of the shape `size` { w, h }: as
+ *  its node has it turned and cropped. */
+export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3);
+
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
  *   One that is read-only (3.11) is laid out as far as it is known: a size of
@@ -296,7 +304,7 @@ function layOut(board, layout, context) {
   function centreOf(stored, node, size, parent) {
     const centre = placedCentre(node, size, parent);
     if (node === stored) return centre;
-    const asStored = sizeOf(stored, context.aspectIn(stored, stored.natural));
+    const asStored = sizeOf(stored, seenAspect(stored, stored.natural));
     return { ...centre, y: placedCentre(stored, asStored, parent).y };
   }
 
@@ -488,10 +496,6 @@ function contextOf(doc, env) {
   for (const node of nodes.values()) if (node.type === "image" && node.source?.kind === "source") sids[node.id] = node.source.sid;
   const sidOf = (from) => boundSidOf(from, board.driver, sids);
 
-  // A shape of no size is a square.
-  const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });
-  const ratioOf = ({ w, h }) => w / h;
-
   // A photo's shape is its source's: the rendition it is shown in has pixels, and
   // their ratio is rounded. A logo's or a sticker's is its picture's.
   function shapeOf(node) {
@@ -518,8 +522,6 @@ function contextOf(doc, env) {
     component: (node) => doc.components[node.component],
     framesOf,
     aspectOf: (node) => ratioOf(framesOf(node).s3),
-    /** And of one in a shape of the given size, cropped like it. */
-    aspectIn: (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3),
     ratioOf: (size) => ratioOf(soundSize(size)),
   };
 }

@@ -19,6 +19,7 @@ import { addPlaced, componentOf, frameOf, placedOf, replaceOnBoard, setHidden, s
 import { boundSidOf, boundTextOf, resolveArtboard } from "./layout";
 import { FRAME_ID, withOwnIds } from "./legacy";
 import { boardOf as boardBox, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
+import { leavesOf } from "./nodeTree";
 
 // As many as a gesture goes back and forth between: the live document, the head, and the
 // live one with the head's own of something.
@@ -33,10 +34,11 @@ const NO_IDS = new Set();
 // Under a symbol, a copy of the layer ({ ...layer }) has it too, and neither JSON nor a
 // comparison of values (valueEquals) sees it.
 const TEMPLATES = Symbol("templates");
-// A text whose colour was picked (no `autoColor`, or a colour in its element's override),
-// on its layer as TEMPLATES is: a copy of it keeps that colour wherever it is pasted, as the
-// text does (F5).
+// A text whose colour was picked (no `autoColor`, or a colour in its element's override), or
+// a camera's logo that keeps the one it has (`autoColor` false), on its layer as TEMPLATES
+// is: a copy of it keeps that colour wherever it is pasted, as the text does (F5).
 const PICKED = Symbol("picked");
+const keepsColour = ({ autoColor }) => autoColor === false;
 // Pictures that are a camera's logo or the user's.
 const LOGOS = ["brand-logo", "personal-logo"];
 // What an element's id is, and its key.
@@ -136,7 +138,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     const now = env();
     const texts = {};
     let key = "";
-    for (const node of photo.children) {
+    for (const node of leavesOf(photo.children)) {
       const words = attachedWordsOf(node, photo, layout.sids, now);
       if (words === undefined) continue;
       texts[node.id] = words;
@@ -176,7 +178,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   /** The words the texts attached to the photo and bound to its data are laid out with,
    *  { [id]: words }, or null where there are none: the same object for the same words
    *  (withAttachedWords). Nothing is laid out for a photo with none bound. */
-  const attachedWords = (doc) => (photoOf(doc).children.some((node) => node.type === "text" && node.bind) ? wordsIn.get(layoutOf(doc)) ?? null : null);
+  const attachedWords = (doc) => (leavesOf(photoOf(doc).children).some((node) => node.type === "text" && node.bind) ? wordsIn.get(layoutOf(doc)) ?? null : null);
 
   // ── Reading ─────────────────────────────────────────────────────────────────
 
@@ -191,15 +193,15 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   let reads = []; // { onPhoto, onBoard }, the last few, the newest first
   function readAnew(doc, layout) {
     const { onPhoto, onBoard } = layersOnBoard(doc, framesOf(doc), layout, blobs);
-    // Picked: a text of the user's that says so, and a template's line with a colour of the
-    // user's, which what is behind it no longer colours (frameColors). A copy of either is a
-    // text of the user's own, and keeps that colour.
+    // Picked: a text of the user's that says so, or a logo, and a template's line with a
+    // colour of the user's, which what is behind it no longer colours (frameColors). A copy
+    // of one is the user's own, and keeps that colour.
     const overrides = frameOf(doc)?.overrides ?? {};
     const picked = new Set([
-      ...idsOf(placedOf(doc).filter((node) => node.type === "text" && node.autoColor === false)),
+      ...idsOf(placedOf(doc).filter(keepsColour)),
       ...Object.keys(overrides).filter((key) => overrides[key]?.autoColor === false || overrides[key]?.fillColor != null).map((key) => `${ELEMENT}${key}`),
     ]);
-    for (const layer of [...onPhoto, ...onBoard]) if (layer.type === "text" && picked.has(layer.id)) layer[PICKED] = true;
+    for (const layer of [...onPhoto, ...onBoard]) if (picked.has(layer.id) && (layer.type === "text" || !isElementId(layer.id))) layer[PICKED] = true;
     const made = { onPhoto: onPhoto.map(sameLayer), onBoard: onBoard.map(sameLayer) };
     const isSame = (read) => ["onPhoto", "onBoard"].every((part) => sameItems(read[part], made[part]) === read[part]);
     const found = reads.find(isSame) ?? made;
@@ -255,7 +257,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     const layout = layoutOf(doc);
     if (layout.logos[id] === null) return null;
     const layer = legacyFromNode(node, framesOf(doc), layout, { blobs });
-    if (node.type === "text" && node.autoColor === false) layer[PICKED] = true;
+    if (keepsColour(node)) layer[PICKED] = true;
     return layer;
   }
 
@@ -452,7 +454,8 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     if (isOverlayLayer(layer)) throw new RangeError("A wash is the photo's");
     const { [TEMPLATES]: _templates, [PICKED]: picked, ...own } = layer;
     const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs, pictureSize: env().pictureSize });
-    const placed = node.type === "text" ? { ...node, autoColor: !picked && !offPhoto } : node;
+    const isLogoAsSeen = picked && node.source?.kind === "brand-logo";
+    const placed = node.type === "text" || isLogoAsSeen ? { ...node, autoColor: !picked && !offPhoto } : node;
     return withHeads(addPlaced(doc, locked ? { ...placed, locked: true } : placed), layer, head);
   }
 

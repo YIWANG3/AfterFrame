@@ -215,6 +215,25 @@ describe("off the photo", () => {
     const out = across(doc, "t", "board", contextOf(doc, blobs));
     expect(differences(affine.bbox(resolveArtboard(out, FULL).boxes.t.quad), before)).toEqual([]);
     expect(nodeOf(out, "t")).toMatchObject({ autoColor: false, fillColor: "#202020", place: { h: { edge: "left", d: expect.closeTo(before.x, 9) } } });
+    // In a group too.
+    const grouped = deepFreeze(gathered(doc, ["t"], createGroup({ id: "g" })));
+    const ctx = contextOf(grouped, blobs);
+    expect(ctx.layout.texts).toEqual({ t: "Canon EOS R5" });
+    expect(nodeOf(across(grouped, "g", "board", ctx), "t").place).toEqual(nodeOf(out, "t").place);
+  });
+
+  // An agent's document can have one turned or cut by itself.
+  it.each([
+    ["turned by itself", { orient: { q: 1, flop: false } }], ["cropped", { crop: { cx: 0.5, cy: 0.5, w: 0.25, h: 1 } }],
+    ["both", { orient: { q: 3, flop: false }, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.4 } }],
+  ])("a picture %s is as large as it was, there and back", (_name, geometry) => {
+    const { doc: bare, blobs } = opened({ nodes: (at) => [at(cat(), 0.5, 0.5)] });
+    const doc = sound(setNodeFields(bare, "cat", { geometry: { ...nodeOf(bare, "cat").geometry, ...geometry } }));
+    const before = resolveArtboard(doc, FULL).boxes.cat.quad;
+    const onPhoto = across(doc, "cat", "photo", contextOf(doc, blobs));
+    const back = across(onPhoto, "cat", "board", contextOf(onPhoto, blobs));
+    for (const out of [onPhoto, back]) expect(differences(resolveArtboard(out, FULL).boxes.cat.quad, before)).toEqual([]);
+    expect(nodeOf(back, "cat").height).toBeCloseTo(nodeOf(doc, "cat").height, 9);
   });
 });
 
@@ -233,6 +252,66 @@ describe("a camera's logo off the photo", () => {
       expect([Object.hasOwn(node, "tint"), Object.hasOwn(node, "pixels")]).toEqual([isOwn, isOwn]);
       const [a, b] = [doc, out].map((at) => drawn(at, blobs, env).get("cam"));
       expect(differences({ ...a, logoRef: null }, { ...b, logoRef: null })).toEqual([]);
+    }
+  });
+
+  // White on a white margin: one of the artboard's own would be given a dark one there.
+  it("keeps the colour it has, and so do a copy of it and it on the photo again", () => {
+    const env = { ...envOf(EXIF.iPhone), version: 1 };
+    const { doc: bare, blobs } = opened({ exif: EXIF.iPhone, fill: { kind: "solid", color: "#ffffff" } });
+    const t = createTransition({ s1: S1, blobs, env: () => env });
+    const ref = { ...WORDMARK, color: "#ffffff" };
+    const own = logoImage(logoNeed(ref, env, "s1"), env);
+    const placed = (y) => deepFreeze(t.writeLayers(bare, [camera(own, { x: 0.3, y, logoRef: ref })]));
+    for (const y of [0.98, 1.02, 1.1]) {
+      const doc = placed(y);
+      const out = across(doc, "cam", "board", contextOf(doc, blobs, { env }));
+      expect(nodeOf(out, "cam")).toMatchObject({ source: { kind: "brand-logo" }, tint: { color: "#ffffff" }, autoColor: false });
+      const back = across(out, "cam", "photo", contextOf(out, blobs, { env }));
+      expect(nodeOf(back, "cam")).not.toHaveProperty("autoColor");
+      const [before, ...after] = [doc, out, back].map((at) => drawn(at, blobs, env).get("cam"));
+      for (const layer of after) expect(differences(layer, before)).toEqual([]);
+      for (const at of [out, back]) kept(at, blobs);
+
+      const [layer] = t.layers(out);
+      expect(layer).not.toHaveProperty("autoColor");
+      const pasted = t.writeLayers(out, [layer, { ...layer, id: "copy" }], null, { onBoard: ["copy"] });
+      expect([validateDoc(pasted), drawn(pasted, blobs, env).get("copy").stickerPath]).toEqual([[], own.src]);
+    }
+    // Put on the artboard by the user, it goes by what is behind it, as ever.
+    const { doc } = opened({ exif: EXIF.iPhone, fill: { kind: "solid", color: "#ffffff" }, nodes: (at) => [at(camera(own, { logoRef: ref }), 0.5, 0.95)] });
+    expect(contextOf(doc, blobs, { env }).layout.colors.cam.tint).toEqual({ color: "#141414" });
+  });
+
+  const LEICA = { make: "Leica Camera AG", camera_model: "LEICA Q3" };
+  const XIAOMI = { make: "Xiaomi", camera_model: "24031PN0DC" };
+  const SYMBOL = { ...WORDMARK, variant: "symbol" };
+  const attachedOn = (exif, picture, more) => {
+    const env = { ...envOf(exif), version: 1 };
+    const { doc: bare, blobs } = opened({ exif });
+    const doc = createTransition({ s1: S1, blobs, env: () => env }).writeLayers(bare, [camera(picture, { x: 0.3, y: 0.4, ...more })]);
+    return { env, blobs, doc: deepFreeze(doc) };
+  };
+  const markOf = (exif, ref) => logoImage(logoNeed(ref, envOf(exif), "s1"), envOf(exif));
+
+  it("is told from another camera's of the same shape by its picture", () => {
+    const [leica, xiaomi] = [LEICA, XIAOMI].map((exif) => markOf(exif, SYMBOL));
+    expect([leica.naturalWidth, leica.naturalHeight]).toEqual([xiaomi.naturalWidth, xiaomi.naturalHeight]);
+    for (const [picture, kind] of [[xiaomi, "brand-logo"], [leica, "blob"]]) {
+      const { doc, env, blobs } = attachedOn(XIAOMI, picture, { logoRef: SYMBOL });
+      const out = across(doc, "cam", "board", contextOf(doc, blobs, { env }));
+      expect(nodeOf(out, "cam").source.kind).toBe(kind);
+      expect(drawn(out, blobs, env).get("cam").stickerPath).toBe(picture.src);
+    }
+  });
+
+  // Of an edit opened again there is the picture that was kept: nothing to hold against the camera's.
+  it("of an edit opened again, is it where no other brand has one of its shape", () => {
+    const asset = { kind: "asset", sha1: "d".repeat(40), ext: "png", path: "/edit-assets/dd/d.png" };
+    for (const [exif, ref, kind] of [[R5, WORDMARK, "brand-logo"], [EXIF["Sony α7C II"], WORDMARK, "brand-logo"], [XIAOMI, SYMBOL, "asset"]]) {
+      const { doc, env, blobs } = attachedOn(exif, markOf(exif, ref), { logoRef: ref });
+      const again = sound(setNodeFields(doc, "cam", { pixels: asset }));
+      expect(nodeOf(across(again, "cam", "board", contextOf(again, blobs, { env })), "cam").source.kind).toBe(kind);
     }
   });
 });
@@ -297,13 +376,37 @@ describe("while nothing is laid out but the photo", () => {
   it("a camera's logo waits for the photo's EXIF, and is the camera's with it", () => {
     const own = logoImage(logoNeed(WORDMARK, FULL, "s1"), FULL);
     const { doc: placed, blobs } = opened({ nodes: (at) => [at(camera(own), 0.4, 0.4), at(mine(), 0.5, 0.5), at(text("t"), 0.5, 0.5)] });
-    expect(waitsForEnv(placed, ["cam"])).toBe(false);
+    expect(waitsForEnv(placed, ["cam"], contextOf(placed, blobs))).toBe(false);
     const alone = ["cam", "me", "t"].reduce((now, id) => across(now, id, "photo", contextOf(now, blobs)), placed);
     const doc = deepFreeze(gathered(alone, ["cam", "t"], createGroup({ id: "g" })));
-    expect([["cam"], ["g"], ["me", "t"], ["me", "cam"], [], ["nothing", "photo", "artboard"]].map((ids) => waitsForEnv(doc, ids))).toEqual([true, true, false, true, false, false]);
+    const ctx = contextOf(doc, blobs, { env: BARE });
+    expect([["cam"], ["g"], ["me", "t"], ["me", "cam"], [], ["nothing", "photo", "artboard"]].map((ids) => waitsForEnv(doc, ids, ctx))).toEqual([true, true, false, true, false, false]);
     expect(nodeOf(across(doc, "g", "board", contextOf(doc, blobs)), "cam").source.kind).toBe("brand-logo");
     // Without it nothing tells it from another camera's.
     expect(nodeOf(across(doc, "g", "board", contextOf(doc, blobs, { env: BARE })), "cam").source.kind).toBe("blob");
+  });
+
+  // Its size is its picture's, which is another by now than the one it was put there with.
+  it("a picture waits until its size is known, and is as large as it was", () => {
+    const { doc: bare, blobs } = opened();
+    const ink = { rawPath: "/ink.png", text: "hello" };
+    const layers = [
+      cat({ id: "star", stickerPath: "/star.png", naturalWidth: 100, naturalHeight: 100, x: 0.4, y: 0.4 }),
+      createStickerLayer({ stickerPath: "data:ink", naturalWidth: 100, naturalHeight: 100 }, { id: "ink", scale: 0.2, x: 0.6, y: 0.4, handwriting: ink }),
+      { ...mine(), x: 0.5, y: 0.5 },
+    ];
+    const doc = deepFreeze(createTransition({ s1: S1, blobs, env: () => BARE }).writeLayers(bare, layers));
+    const alone = contextOf(doc, blobs, { env: BARE });
+    const known = { ...FULL, pictureSize: ({ path }) => (path === "/star.png" ? { w: 300, h: 600 } : null) };
+    expect(["star", "ink", "me"].map((id) => waitsForEnv(doc, [id], alone))).toEqual([true, false, false]);
+    expect(waitsForEnv(gathered(doc, ["star", "ink"], createGroup({ id: "g" })), ["g"], alone)).toBe(true);
+    const ctx = { ...alone, env: known };
+    expect(waitsForEnv(doc, ["star", "ink"], ctx)).toBe(false);
+
+    const before = resolveArtboard(doc, known).boxes;
+    const out = ["star", "ink"].reduce((now, id) => across(now, id, "board", { ...contextOf(now, blobs, { env: BARE }), env: known }), doc);
+    const { boxes } = resolveArtboard(out, known);
+    for (const id of ["star", "ink"]) expect(differences(boxes[id].quad, before[id].quad, id)).toEqual([]);
   });
 });
 
@@ -410,6 +513,13 @@ describe("whether it can go", () => {
       expect(["cam", "h", "a"].map(to("photo", inGroup, contextOf(inGroup, blobs, { env })))).toEqual(["noPicture", "noPicture", null]);
     }
     expect(to("photo", inGroup, contextOf(inGroup, blobs, { env: BARE }))("cam")).toBe(null);
+
+    // On the photo a picture has nothing on it: one with something there cannot go.
+    const on = createTextLayer({ id: "on", text: "on it", anchor: { u: 0.5, v: 0.5 } });
+    const above = opened({ nodes: (at) => [at(text("a"), 0.3, 0.3), { ...at(cat(), 0.5, 0.5), children: [on] }] });
+    const withIt = deepFreeze(gathered(above.doc, ["a", "cat"], createGroup({ id: "h" })));
+    const inIt = contextOf(withIt, above.blobs);
+    expect([["cat", "h", "a"].map(to("photo", withIt, inIt)), ["cat", "h"].map(to("board", withIt, inIt))]).toEqual([["none", "none", null], ["there", "there"]]);
 
     const inCamera = opened({ template: "camera-screen" });
     expect(canConvert(inCamera.doc, "frame", "photo", contextOf(inCamera.doc, inCamera.blobs))).toBe("camera");

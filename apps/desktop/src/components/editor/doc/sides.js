@@ -10,8 +10,8 @@
 // `ctx` is the history's (editHistory.contextOf):
 //   layout: resolveArtboard's of the document it is in, with its colours. What is attached to
 //     the photo has no box in it, but its bound texts have their words
-//   measure, pictureSize: as in resolveArtboard's env
-//   env: that env. A camera's logo asks it for the camera's (waitsForEnv)
+//   env: resolveArtboard's: a text's width, a picture's size and the camera's logo are asked
+//     of it. While the photo is alone on the artboard it has the first alone (waitsForEnv)
 //   blobs: the documents' pixels
 //   crossings: how far behind the subject it was (crossings.js)
 
@@ -21,11 +21,11 @@ import { logoImage, logoNeed, naturalSize } from "./bindings";
 import { nodeSize, pinsAt } from "./boxes";
 import { boardOf, featherOf, isTaken, patchFeather, photoOf, setOcclusion } from "./commands";
 import { kindOf } from "./layerCommands";
-import { boundSidOf, pictureShapeOf } from "./layout";
+import { boundSidOf, pictureShapeOf, seenAspect } from "./layout";
 import { withLaidOutWords } from "./legacyLayers";
 import { childrenOf, leafIdsOf, leavesOf, placeIn, shownLeaves, withChildren } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
-import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { isHandwriting, logoRefOfPicture, pictureFromLegacy } from "./pictures";
 
 const isGroup = (node) => node.type === "group";
 const isCameraLogo = (node) => node.source?.kind === "brand-logo";
@@ -57,35 +57,46 @@ function whereIn({ boxes }, id) {
 }
 
 function toBoard(node, ctx) {
-  const { layout } = ctx;
+  const { layout, env } = ctx;
   const { unit, toS1n } = layout.photo;
   const { anchor, occlusion: _occlusion, scale = 0, ...own } = cameraLogoAsSeen(node, ctx);
-  const made = { ...own, ...scaledNodeSizes(own, unit), ...(node.type === "text" ? { autoColor: false } : null) };
+  // A text and a camera's logo would be given a colour there, for what is behind them.
+  const keepsColour = node.type === "text" || isCameraLogo(own);
+  const made = { ...own, ...scaledNodeSizes(own, unit), ...(keepsColour ? { autoColor: false } : null) };
   const width = scale * unit;
-  const size = nodeSize({ ...withLaidOutWords(made, layout.texts), width }, { measure: ctx.measure, aspect: aspectOf(node, ctx) });
+  const size = nodeSize({ ...withLaidOutWords(made, layout.texts), width }, { measure: env.measure, aspect: aspectOf(node, env) });
   const [x, y] = affine.apply(affine.invert(toS1n), [anchor.u, anchor.v]);
   const place = pinsAt({ x, y }, size, node.rotation, { x: 0, y: 0, ...layout.size });
   return node.type === "text" ? createTextLayer({ ...made, place }) : createImageLayer({ ...made, place, height: size.h });
 }
 
 // A logo's is the logo's, which `natural` is: attached, it is no other than it was drawn with.
-function aspectOf(node, { pictureSize }) {
-  if (node.type !== "image") return undefined;
-  const { w, h } = (isLogo(node) ? node.natural : pictureShapeOf(node, { pictureSize })) ?? {};
-  return w > 0 && h > 0 ? w / h : 1;
-}
+const aspectOf = (node, env) => (node.type === "image" ? seenAspect(node, isLogo(node) ? node.natural : pictureShapeOf(node, env)) : undefined);
 
 // On the artboard a camera's logo is the one this photo's camera has. One that was brought
 // here from another camera's photo is a picture of its own from here on, or it would be
 // another logo, or none.
-function cameraLogoAsSeen(node, { layout, env }) {
-  if (!isCameraLogo(node) || !node.pixels) return node;
-  const sid = boundSidOf(node.source.bind, layout.driver, layout.sids);
-  const own = naturalSize(logoImage(logoNeed(logoRefOfPicture(node), env, sid), env));
-  if (own && own.w === node.natural?.w && own.h === node.natural.h) return node;
+function cameraLogoAsSeen(node, ctx) {
+  if (!isCameraLogo(node) || !node.pixels || isThisCameras(node, ctx)) return node;
   const { tint: _tint, pixels, ...picture } = node;
   return { ...picture, source: pixels };
 }
+
+// Whether what a camera's logo is drawn of is the logo this photo's camera has. Marks of
+// several brands are of one size (Leica's, Xiaomi's and OnePlus's are round), so it is told by
+// the picture too; where that is a file (an edit opened again), by no other brand having a
+// mark of that shape. Not told, it is none: a picture stays what it is.
+function isThisCameras(node, { layout, env, blobs }) {
+  const need = logoNeed(logoRefOfPicture(node), env, boundSidOf(node.source.bind, layout.driver, layout.sids));
+  const image = logoImage(need, env);
+  const own = naturalSize(image);
+  if (!own || own.w !== node.natural?.w || own.h !== node.natural.h) return false;
+  if (node.pixels.kind === "blob") return blobs.get(node.pixels.sha1) === image.src;
+  const others = [...env.registry.byId].filter(([id]) => id !== need.brandId).flatMap(([, { variants }]) => variants);
+  return !others.some(({ aspect }) => Math.abs(aspect - own.w / own.h) < SAME_SHAPE);
+}
+// A mark's shape is written down (logos.json) to the hundredth.
+const SAME_SHAPE = 0.01;
 
 /**
  * One on the artboard, no group, attached to the photo with its middle at `center` { x, y } of
@@ -95,7 +106,7 @@ function cameraLogoAsSeen(node, { layout, env }) {
  */
 export function toPhotoAt(node, { center, width }, { layout, blobs }) {
   const { unit, toS1n } = layout.photo;
-  const { place: _place, width: _width, height: _height, children: _children, ...own } = node;
+  const { place: _place, width: _width, height: _height, children: _children, autoColor: _auto, ...own } = node;
   const { src: colored, ...colors } = layout.colors?.[node.id] ?? {};
   const [u, v] = affine.apply(toS1n, [center.x, center.y]);
   const made = { ...own, ...scaledNodeSizes(own, 1 / unit), ...colors, anchor: { u, v }, occlusion: null };
@@ -128,7 +139,8 @@ export const firstRefusal = (reasons) => REFUSALS.find((reason) => reasons.inclu
 
 /**
  * Why the node of this id cannot be one of the side `to`, "photo" or "board"; null where it can.
- *   "none": there is no such layer; "main": the photo or the artboard; "instance": a
+ *   "none": there is no such layer, or none that can be there (a picture with something on
+ *   it, on the photo); "main": the photo or the artboard; "instance": a
  *   template's, "camera": one with a camera around the photo; "element": of a template;
  *   "wash", which covers what it is on; "noPicture": the camera's logo is not loaded, or it
  *   has none; "notLaidOut": where it is is not known; "there": it is on that side
@@ -151,6 +163,8 @@ function refusalOf(leaf, to, { photo, boxes, logos, colors }) {
   if (!to) return null;
   if (!photo) return "notLaidOut";
   if (to === "board") return null;
+  // Only an agent's picture has something on it, and on the photo none can.
+  if (leaf.children?.length) return "none";
   if (isCameraLogo(leaf)) {
     // One the layout knows nothing of (undefined) is as it is stored.
     const logo = logos[leaf.id];
@@ -159,13 +173,17 @@ function refusalOf(leaf, to, { photo, boxes, logos, colors }) {
   return boxes[leaf.id] ? null : "notLaidOut";
 }
 
-/** Whether one of these, in a group too, is a camera's logo attached to the photo: to put it
- *  on the artboard, `ctx.env` has to have the photo's EXIF and the logos, which it has not
- *  while the photo is alone on it. Without them it would be no camera's logo any more, and
- *  nothing would show it. */
-export const waitsForEnv = (doc, ids) => leafIdsOf(doc, ids).some((id) => {
+/** Whether one of these, in a group too, is attached to the photo and needs more of `ctx.env`
+ *  to be put on the artboard than there is while the photo is alone on it. A camera's logo,
+ *  always: the photo's EXIF and the logos. Without them it would be no camera's logo any
+ *  more, and nothing would show it. A picture whose size `env` has not (`pictureSize`): it
+ *  may be another by now than it was put there with, and it would be of another size. It is
+ *  asked once: one that could not be loaded is as it is stored. */
+export const waitsForEnv = (doc, ids, { env }) => leafIdsOf(doc, ids).some((id) => {
   const { node, side } = placeIn(doc, id) ?? {};
-  return side === "photo" && isCameraLogo(node);
+  if (side !== "photo" || node.type !== "image") return false;
+  if (isLogo(node)) return isCameraLogo(node);
+  return !isHandwriting(node) && !env.pictureSize?.(node.source);
 });
 
 // ── Where it goes ────────────────────────────────────────────────────────────

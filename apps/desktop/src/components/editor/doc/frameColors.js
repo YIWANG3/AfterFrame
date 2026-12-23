@@ -3,7 +3,8 @@
 // background, and back on the first, a thing is as if it had never been elsewhere.
 //
 // They start from the colour the template, or the node, has. One the user chose stays,
-// and a text of their own says whether its colour is the app's to give (`autoColor`).
+// and a text of their own says whether its colour is the app's to give (`autoColor`). A
+// camera's logo says it only where it is not: false, of one that was on the photo (sides.js).
 
 import { BUILTIN_FRAME_FORMAT, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
@@ -60,7 +61,7 @@ export function withColors(doc, layout, env) {
 
   function ofOwn(node) {
     if (!node.place) return null; // attached to a photo
-    if (isCameraLogo(node)) return logoColors(node, lightBehind(node.id));
+    if (isCameraLogo(node)) return node.autoColor === false ? null : logoColors(node, lightBehind(node.id));
     return node.type === "text" && node.autoColor ? textColors(node, lightBehind(node.id)) : null;
   }
 
