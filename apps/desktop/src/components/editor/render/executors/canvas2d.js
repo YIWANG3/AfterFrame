@@ -17,6 +17,7 @@ import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from
 import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
 import { drawablesOf } from "../drawables";
+import { drawInGroups } from "../drawInGroups";
 import { drawFramed, paintPhoto } from "../drawView";
 import { loadLayerFonts } from "../drawLayers";
 import { encodeOutput } from "../encodeOutput";
@@ -73,8 +74,8 @@ async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit 
   return graded;
 }
 
-// What is drawn of the artboard's nodes over the photo: none of a layer alone.
-const layersOf = (plan, blobs) => (plan.target.kind === "layer" ? [] : drawablesOf(plan, { blobs }).map(({ layer }) => layer));
+// What is drawn of the artboard's nodes over the photo (drawablesOf): none of a layer alone.
+const layersOf = (plan, blobs) => (plan.target.kind === "layer" ? [] : drawablesOf(plan, { blobs }));
 
 // The background, the camera and the photo are drawn at once (composeArtboard): what a
 // document that is not sound (driver-order) has under the photo has nowhere to go.
@@ -108,8 +109,9 @@ const drawsContent = (plan) => plan.target.kind === "export" || plan.target.kind
  *     no canvas it makes is larger
  * @param {object} [o]  layers: whether the nodes over the photo are drawn (paint's)
  * @returns {Promise<object>} the assets: { layers, cameraImage, content, graded, depth,
- *   pictures, attrs, limit, trace }; `content` the photo cut and graded, an export's and a
- *   thumbnail's, which paint() lets go of (`graded`: whether a LUT's step graded it)
+ *   pictures, attrs, limit, trace }; `layers` drawablesOf's; `content` the photo cut and
+ *   graded, an export's and a thumbnail's, which paint() lets go of (`graded`: whether a
+ *   LUT's step graded it)
  */
 export async function prepare(plan, res, { layers: withLayers = true } = {}) {
   const { picture, grade = null, depth = null, pictures, mockupImage, blobs, trace = null, inMemory = false, limit = CANVAS_LIMIT } = res;
@@ -120,9 +122,10 @@ export async function prepare(plan, res, { layers: withLayers = true } = {}) {
   if (!drawsContent(plan)) {
     if (!withLayers || plan.target.kind === "layer") return assets;
     const layers = layersOf(plan, blobs);
+    const toLoad = layers.map(({ layer }) => layer);
     const [, , cameraImage] = await Promise.all([
-      loadLayerFonts(layers),
-      pictures?.loadLayerPictures?.(layers),
+      loadLayerFonts(toLoad),
+      pictures?.loadLayerPictures?.(toLoad),
       camera && mockupImage?.(camera.spec.id),
     ]);
     return { ...assets, layers, cameraImage: cameraImage ?? null };
@@ -131,9 +134,10 @@ export async function prepare(plan, res, { layers: withLayers = true } = {}) {
   // Text in its own font, not the fallback a canvas draws while the font loads, and every
   // picture there is to draw: nothing on screen may have loaded them.
   const layers = layersOf(plan, blobs);
+  const toLoad = layers.map(({ layer }) => layer);
   const [, , cameraImage] = await Promise.all([
-    loadLayerFonts(layers),
-    pictures.loadLayerPictures?.(layers),
+    loadLayerFonts(toLoad),
+    pictures.loadLayerPictures?.(toLoad),
     camera && mockupImage(camera.spec.id),
   ]);
   trace?.("fonts loaded");
@@ -361,18 +365,35 @@ function paintPlain(ctx, plan, image, picture, strength) {
   releaseCanvasImage(cut);
 }
 
-// In the order they are drawn. One behind the subject is drawn alone first, and what the
-// photo's nearer parts hide of it taken away there; the margins are in front of it. Each by
-// drawLayersOnCanvas (pictures.drawLayersToCtx): layerRaster's beginLayer, rasterLayer and
-// finishLayer one after the other, nothing kept (R5's C2).
+// In the order they are drawn, what is in a group that is seen through on a canvas of the
+// group's as large as the output (drawInGroups). One behind the subject is drawn alone
+// first, and what the photo's nearer parts hide of it taken away there; the margins are in
+// front of it. Each by drawLayersOnCanvas (pictures.drawLayersToCtx): layerRaster's
+// beginLayer, rasterLayer and finishLayer one after the other, nothing kept (R5's C2).
 function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
   const { size } = plan;
   const behind = image.masks?.depth;
   let placement = null;
-  for (const layer of layers) {
+  const discard = (_group, { canvas }) => releaseCanvasImage(canvas);
+  const groups = {
+    open() {
+      const own = canvasOf(size, attrs).getContext("2d");
+      smooth(own);
+      return own;
+    },
+    close(group, own, target) {
+      target.save();
+      target.globalAlpha = group.opacity / 100;
+      target.drawImage(own.canvas, 0, 0);
+      target.restore();
+      discard(group, own);
+    },
+    discard,
+  };
+  drawInGroups(ctx, layers, groups, ({ layer }, target) => {
     if (!(depth && behind && layer.zPosition != null && layer.zPosition < 1)) {
-      pictures.drawLayersToCtx(ctx, size.w, size.h, [layer]);
-      continue;
+      pictures.drawLayersToCtx(target, size.w, size.h, [layer]);
+      return;
     }
     const alone = canvasOf(size, attrs);
     const aloneCtx = alone.getContext("2d");
@@ -385,9 +406,9 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
     placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
     occludeOn(aloneCtx, { field: depth, z: layer.zPosition, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
-    ctx.drawImage(alone, 0, 0);
+    target.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);
-  }
+  });
 }
 
 /**

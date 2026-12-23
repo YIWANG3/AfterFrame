@@ -1,6 +1,6 @@
 // Writing an edited image back to disk WITH the original's metadata: the
-// structured EXIF (rebuilt from the sidecar's parser, since sharp cannot copy
-// EXIF between two different pixel buffers) plus the source's XMP packet.
+// source's EXIF (its own block, or rebuilt from the sidecar's parser for a file
+// sharp reads none of: exif.js) plus the source's XMP packet.
 // Extracted from main.js (review 2026-09-16 §2).
 //
 // The parser is reached through the sidecar's `read-image-metadata` command
@@ -14,7 +14,7 @@ const sharp = require("./sharp");
 const { writeNew, writeOver, writeWhole } = require("./atomicReplace");
 const { replaces } = require("./exportSet");
 
-const { buildExifPayload } = require("./exif");
+const { composeExif, withExifBlock, withExifText } = require("./exif");
 const {
   MARKER,
   readJpegHeader,
@@ -25,7 +25,7 @@ const {
 } = require("./jpegSegments");
 const { exportFormatForTarget } = require("../shared/formats.mjs");
 
-// The source's EXIF (as a withExif payload) and XMP packet, each null when
+// The source's EXIF ({ block, fields }, exif.js) and XMP packet, each null when
 // there is none or it can't be read. `strict`: what can't be read is an error.
 // `exifPath`: the EXIF is that file's (a RAW, for the picture it is edited as),
 // the XMP the source's all the same: a RAW's XMP holds the develop settings and
@@ -34,22 +34,22 @@ const { exportFormatForTarget } = require("../shared/formats.mjs");
 async function readSourceParts(readSourceMetadata, sourceMetadataPath, { strict = false, exifPath = null } = {}) {
   const exifFrom = exifPath || sourceMetadataPath;
   if (!exifFrom) return { exif: null, xmp: null };
-  // Settled independently: a source sharp can't open (HEIC, most RAW) still
+  const sharpMeta = (file) => sharp(file, { limitInputPixels: false }).metadata();
+  // Settled independently: a source sharp can't open (most RAW) still
   // gets its EXIF, and a sidecar failure still keeps the XMP.
-  const [structured, sourceSharpMeta] = await Promise.allSettled([
+  const [structured, sourceSharpMeta, exifSharpMeta] = await Promise.allSettled([
     Promise.resolve().then(() => readSourceMetadata(exifFrom)),
-    sourceMetadataPath ? sharp(sourceMetadataPath, { limitInputPixels: false }).metadata() : Promise.resolve({ xmp: null }),
+    sourceMetadataPath ? sharpMeta(sourceMetadataPath) : Promise.resolve({ xmp: null }),
+    exifFrom === sourceMetadataPath ? null : sharpMeta(exifFrom),
   ]);
   if (strict) {
     for (const part of [structured, sourceSharpMeta]) if (part.status === "rejected") throw part.reason;
   }
-  let exif = null;
+  if (structured.status === "rejected") console.warn("[save-image] failed to read source EXIF:", structured.reason);
+  const own = (exifFrom === sourceMetadataPath ? sourceSharpMeta : exifSharpMeta).value?.exif ?? null;
+  const read = await composeExif(structured.value ?? null, own);
+  const exif = read && { block: read.block ?? withExifText(null, read.text), fields: read.fields };
   let xmp = null;
-  if (structured.status === "fulfilled") {
-    exif = buildExifPayload(structured.value) || null;
-  } else {
-    console.warn("[save-image] failed to read source EXIF:", structured.reason);
-  }
   if (sourceSharpMeta.status === "fulfilled") {
     xmp = sourceSharpMeta.value.xmp ? sourceSharpMeta.value.xmp.toString("utf8") : null;
   } else {
@@ -58,11 +58,14 @@ async function readSourceParts(readSourceMetadata, sourceMetadataPath, { strict 
   return { exif, xmp };
 }
 
-// The metadata every save writes: Orientation 1 (the pixels are upright), the
-// sRGB profile withMetadata adds, the source's EXIF and XMP when there are any.
-function withSourceMetadata(pipeline, { exif, xmp }, extra = {}) {
-  let out = pipeline.withMetadata({ orientation: 1, ...extra });
-  if (exif) out = out.withExif(exif);
+// The picture `input` (its bytes) as a sharp pipeline that writes the metadata every
+// save has: Orientation 1 (the pixels are upright), the sRGB profile withMetadata
+// adds, the source's EXIF and XMP when there are any. sharp takes no EXIF block of
+// another picture, so the source's goes into the bytes it reads.
+async function withSourceMetadata(input, { exif, xmp }, extra = {}) {
+  const picture = exif?.block ? await withExifBlock(input, exif.block) : input;
+  let out = sharp(picture, { limitInputPixels: false }).withMetadata({ orientation: 1, ...extra });
+  if (exif) out = exif.block ? out.withExifMerge(exif.fields) : out.withExif(exif.fields);
   if (xmp) out = out.withXmp(xmp);
   return out;
 }
@@ -83,8 +86,8 @@ async function spliceIntoJpeg(buffer, parts) {
   if (!info.density || (info.resolutionUnit && info.resolutionUnit !== "inch")) return null;
   if (info.icc && !iccDescribesSrgb(info.icc)) return null;
 
-  const stub = sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } });
-  const carrier = await withSourceMetadata(stub, parts, { density: info.density }).jpeg().toBuffer();
+  const stub = await sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } }).jpeg().toBuffer();
+  const carrier = await (await withSourceMetadata(stub, parts, { density: info.density })).jpeg().toBuffer();
   const carrierHeader = readJpegHeader(carrier);
   if (!carrierHeader) return null;
   const appSegments = [];
@@ -111,7 +114,7 @@ async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
 
   // Everything else is encoded here: a PNG for a PNG target stays lossless, a
   // collage's lossless PNG for a JPEG target gets its one lossy pass.
-  let pipeline = withSourceMetadata(sharp(outputBuffer, { limitInputPixels: false }), parts);
+  let pipeline = await withSourceMetadata(outputBuffer, parts);
   if (format === "png") {
     pipeline = pipeline.png();
   } else if (format === "webp") {

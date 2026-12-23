@@ -5,17 +5,19 @@ import { env } from "node:process";
 import { act, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createGroup, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
+import { boardOf, featherOf, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
+import { gathered, placeIn } from "../doc/nodeTree";
+import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
 import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { patchLayers, removeLayers } from "../layerEdits";
+import { patchLayers } from "../layerEdits";
 import { MOCKUPS } from "../mockups";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { BASE_STATE, withGeometryOf } from "./editorStateModel";
@@ -655,6 +657,20 @@ for (const strict of [false, true]) {
       expect(editor.layers).toHaveLength(1);
     });
 
+    it("says how what is copied is grouped, and groups what is pasted so, in one step", () => {
+      run((h) => h.commitLayers(() => TEXT));
+      const [{ id }] = TEXT;
+      run((h) => h.command((doc) => gathered(doc, [id], createGroup({ id: "g", name: "Sky" }))));
+      editor.copyNodes(["g"]);
+      expect(editor.getCopiedTrees()).toEqual([{ group: { name: "Sky", opacity: 100, visible: true, locked: false }, children: [{ leaf: 0, visible: true, locked: false }] }]);
+      const { historyIndex } = editor;
+      const regroup = [{ id: "g2", ids: ["pasted"], group: editor.getCopiedTrees()[0].group, leaves: { pasted: { visible: false, locked: true } } }];
+      run((h) => h.commitLayers((now) => [...now, { ...h.getCopiedLayers()[0], id: "pasted" }], { regroup }));
+      expect(editor.historyIndex).toBe(historyIndex + 1);
+      expect(placeIn(editor.edit.doc, "pasted")).toMatchObject({ groups: ["g2"], node: { visible: false, locked: true } });
+      expect(editor.layers).toEqual(TEXT);
+    });
+
     it("renders what it was before as what it was, and nothing for a write of nothing", () => {
       run((h) => h.record(ANGLED));
       run((h) => h.commitLayers(() => TEXT));
@@ -813,7 +829,7 @@ for (const strict of [false, true]) {
         run(pick([
           (h) => h.undo(),
           (h) => h.record(crop()),
-          (h) => h.commitLayers((now) => removeLayers(now, ["b"])),
+          (h) => h.commitLayers((now) => now.filter(({ id }) => id !== "b")),
           (h) => h.commitLayersCoalesced(patched({ c: { text: "meanwhile" } }), "c"),
         ]));
         const before = editor.layers;
@@ -1037,7 +1053,10 @@ for (const strict of [false, true]) {
   });
 
   describe(`what the arrow keys move${strict ? " (StrictMode)" : ""}`, () => {
-    const nudged = (h) => h.nudgeLayers((now) => now.map((layer) => ({ ...layer, x: layer.x + 0.125 })), [TEXT[0].id]);
+    const nudged = (h) => h.nudge([TEXT[0].id], (doc) => {
+      const [{ id, anchor }] = photoOf(doc).children;
+      return setNodeFields(doc, id, { anchor: { ...anchor, u: anchor.u + 0.125 } });
+    });
     const letGo = (h) => h.endNudge();
     beforeEach(() => {
       mount(strict);
@@ -1203,6 +1222,75 @@ for (const strict of [false, true]) {
       giveFonts(1);
       expect([editor.offBoard, editor.offBoardRef.current]).toEqual([[], []]);
       expect([editor.edit, editor.history, at()]).toEqual([edit, history, [1, 2]]);
+    });
+
+    // Nothing is laid out while the photo is alone on the artboard, with margins or without,
+    // and a text dragged is told where it belongs, and pinned there, by its width all the same.
+    describe("is, while it is nothing, the page's widths for a text that is dragged:", () => {
+      const moveTo = (x, y) => run((h) => h.commitLayers((now) => now.map((layer) => ({ ...layer, x, y }))));
+      beforeEach(() => {
+        pageMeasure = measure;
+        mount(strict);
+        run((h) => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0.5, bottom: 0.5, left: 0 } } }));
+        run((h) => h.commitLayers(() => [createDefaultLayer({ id: "title", text: "A title here", x: 0.4, y: 0.4, fontSize: 80 })]));
+      });
+
+      it("into the margin, it is where it was let go of once the artboard is laid out", () => {
+        moveTo(0.3, 1.15);
+        expect(placedOf(editor.edit.doc)).toHaveLength(1);
+        giveEnv(CANON);
+        expect(editor.layers).toHaveLength(1);
+        expect(editor.layers[0].x).toBeCloseTo(0.3, 9);
+        expect(editor.layers[0].y).toBeCloseTo(1.15, 9);
+      });
+
+      it("half of it off the photo, it is the photo's", () => {
+        moveTo(1.02, 0.4);
+        expect(placedOf(editor.edit.doc)).toHaveLength(0);
+      });
+
+      it("the history's own record says that a drag took it there", () => {
+        const { crossings, contextOf } = editor;
+        expect([crossings.wasDragged("title"), contextOf(editor.edit.doc).crossings]).toEqual([false, crossings]);
+        moveTo(0.3, 1.15);
+        expect([crossings.wasDragged("title"), crossings.depthOf("title")]).toEqual([true, null]);
+        expect([editor.crossings, editor.contextOf(editor.edit.doc).crossings].map((record) => record === crossings)).toEqual([true, true]);
+      });
+
+      // The words' widths are told anew; where the photo is has nothing to do with them, and a
+      // layout that is another is all of the artboard drawn and measured again.
+      it("fonts that load are no other layout while the photo is alone, and are one with a text beside it", () => {
+        const { layout, contextOf, edit } = editor;
+        const { env } = contextOf(edit.doc);
+        expect(contextOf(edit.doc).env).toBe(env);
+        for (const fonts of [1, 2]) {
+          giveFonts(fonts);
+          expect(editor.layout).toBe(layout);
+          expect(editor.contextOf(edit.doc).env).not.toBe(env);
+          expect(editor.contextOf(edit.doc).env).toBe(editor.contextOf(edit.doc).env);
+        }
+        moveTo(0.3, 1.15);
+        const beside = editor.layout;
+        giveFonts(3);
+        expect(editor.layout).not.toBe(beside);
+      });
+
+      it.each([["with margins", { right: 0.5, bottom: 0.5 }], ["with none", {}]])("taken off the photo by a command, it is where it was, pinned by its width: %s", (_name, pad) => {
+        run((h) => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0, left: 0, ...pad } } }));
+        run((h) => {
+          const [node] = photoOf(editor.edit.doc).children;
+          const { node: made } = convertNode(node, "board", editor.contextOf(editor.edit.doc));
+          h.command((doc) => {
+            const without = removeNode(doc, node.id);
+            return putConverted(without, made, placeOnBoard(without));
+          });
+        });
+        const [node] = placedOf(editor.edit.doc);
+        const width = measure("A title here", { fontPx: node.fontSize / 1920, tracking: node.tracking }); // in R
+        expect(node.place.h).toEqual({ edge: "left", d: expect.closeTo(0.4 * S1.w / S1.h - width / 2, 9) });
+        giveEnv(CANON);
+        expect([editor.layers[0].x, editor.layers[0].y]).toEqual([expect.closeTo(0.4, 9), expect.closeTo(0.4, 9)]);
+      });
     });
 
     it("is the layout of the photo alone where there is no frame", () => {

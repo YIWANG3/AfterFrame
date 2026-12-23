@@ -19,7 +19,7 @@ const { writeWhole, writeNew } = require("../atomicReplace");
 const { exportSetTargets } = require("../exportSet");
 const { writtenAs } = require("../editRecipes");
 const { savePickList } = require("../pickList");
-const { readSourceExif } = require("../exif");
+const { readSourceExif, withExifBlock, withExifText } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
 
@@ -176,7 +176,9 @@ function register({
   // `strict` (the editor's slices): the file not cut on the plan's whole pixels is
   // an error ("lattice-mismatch"), not said and cut otherwise: the panels would not
   // be where the editor read them out.
-  async function buildRegionPipeline(options, { strict = false } = {}) {
+  // `pixels`: the bytes to read them from, where they are not the file's as it is
+  // (withExifOf); what it says of itself (its orientation, its profile) is the file's.
+  async function buildRegionPipeline(options, { strict = false, pixels = null } = {}) {
     const {
       sourcePath,
       quarterTurns = 0,
@@ -221,7 +223,7 @@ function register({
     // rotate + at most one flop. This is the basis the editor's crop rect and
     // free angle are expressed in (transformedPreview).
     // 0° still needs an explicit rotate(0) to suppress sharp's EXIF auto-orient.
-    let pipeline = sharp(sourcePath, { limitInputPixels: false, sequentialRead: true, autoOrient: keepSource });
+    let pipeline = sharp(pixels ?? sourcePath, { limitInputPixels: false, sequentialRead: true, autoOrient: keepSource });
     // A 16-bit RGB or grey photo with no profile is sRGB, as the editor shows it: converted
     // as one (withMetadata), libvips would take it for another colour space. Only that one:
     // a profile says what the colours are, and CMYK is converted by its own.
@@ -298,18 +300,28 @@ function register({
   // does without is kept too: its own colour profile.
   async function encodeRegion(options, format) {
     const { quality = DEFAULT_QUALITY, exif, keepSource = false } = options || {};
-    const region = await buildRegionPipeline(options);
+    const region = await buildRegionPipeline(options, { pixels: exif ? await withExifOf(options.sourcePath, exif) : null });
     // Keep EXIF and XMP, but the pixels are upright now: a surviving
     // orientation tag (6 on every portrait phone shot) makes each viewer turn
     // the saved file a second time.
     let pipeline = keepSource
       ? withMetadataOf(region.pipeline, region.meta)
       : region.pipeline.keepMetadata().withMetadata({ orientation: 1 });
-    if (exif) pipeline = pipeline.withExifMerge({ ...exif, IFD0: { ...exif.IFD0, Orientation: "1" } });
+    if (exif) pipeline = pipeline.withExifMerge({ ...exif.fields, IFD0: { ...exif.fields.IFD0, Orientation: "1" } });
 
     if (format === "png") return pipeline.png();
     if (format === "webp") return pipeline.webp({ quality });
     return pipeline.jpeg({ quality });
+  }
+
+  // The bytes of the pixels' file with another file's EXIF (`exif`, ../exif.js) in it:
+  // that file's block for its own, or the author and copyright the other has and its own
+  // has not (a RAW's rendition). Null where the file is right as it is.
+  async function withExifOf(sourcePath, { block, text }) {
+    if (!block && !text) return null;
+    const own = block ? null : (await sharp(sourcePath, { limitInputPixels: false }).metadata()).exif ?? null;
+    const wanted = block ?? withExifText(own, text);
+    return wanted === own ? null : await withExifBlock(await fs.promises.readFile(sourcePath), wanted);
   }
 
   // The EXIF of `metadataPath`, where it is another file than the pixels': a
@@ -334,8 +346,8 @@ function register({
   // source's native resolution. Used by the editor when there are no overlay
   // layers (just rotate/flip/crop on the original image), and by the MCP
   // crop_assets tool (hence the named function).
-  // `exif` ({ IFD0, IFD2, IFD3 }, ../exif.js buildExifPayload) is merged over
-  // the source's own: crop_assets passes the original's when `sourcePath` is
+  // `exif` ({ block, fields, text }, ../exif.js composeExif) goes before the
+  // source's own: crop_assets passes the original's when `sourcePath` is
   // a render of it (../mcp/saveGeometry.js). `metadataPath`: the file whose
   // EXIF that is, read here (exifOf), where no `exif` is given.
   // Resolves to { path, width, height, fingerprint } (../editRecipes.js writtenAs).
@@ -441,4 +453,4 @@ function register({
 
 // uprightSize: crop_assets' box is worked out of it (../mcp/saveGeometry.js).
 // rotatedBounds: for saveFile.test.js, which checks it against sharp itself.
-module.exports = { register, uprightSize, rotatedBounds };
+module.exports = { register, uprightSize, uprightSizeOf, rotatedBounds };

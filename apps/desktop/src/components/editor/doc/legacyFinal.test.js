@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fixture from "../../../../shared/fixtures/edit-document.json";
-import { normalizeDoc, stableHash, validateDoc } from "../../../../shared/editDocument.mjs";
+import { createGroup, normalizeDoc, stableHash, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { hasPad } from "../imageMath";
@@ -690,22 +690,53 @@ describe("the rest of the edit", () => {
   it("needs a layout to say where things on the artboard are, and cannot say what today's editor has not", () => {
     const made = framedIn(builtin("bar-id"), REAL);
     expect(() => made.back({ layout: null })).toThrow(RangeError);
-    for (const node of [{ type: "group", children: [] }, { type: "shape", shape: "wash" }, { type: "image", source: { kind: "source", sid: "s1" }, place: {} }]) {
-      made.board.children.push({ id: "x", visible: true, ...node });
-      expect(() => made.back(), node.type).toThrow(RangeError);
-      made.board.children.pop();
+    const { children } = made.board;
+    const add = (node) => { made.board.children = [...children, { id: "x", visible: true, ...node }]; };
+    for (const node of [{ type: "shape", shape: "wash" }, { type: "image", source: { kind: "source", sid: "s1" }, place: {} }]) {
+      for (const own of [node, { type: "group", children: [{ id: "y", visible: true, ...node }] }]) {
+        add(own);
+        expect(() => made.back(), own.type).toThrow(RangeError);
+      }
     }
     // Words of the photo's are what they are now.
-    made.board.children.push({ ...made.layout.resolved.frame[0], id: "x", element: undefined, text: "before" });
+    add({ ...made.layout.resolved.frame[0], id: "x", element: undefined, text: "before" });
     made.layout.texts.x = "after";
     made.layout.boxes.x = made.layout.boxes["frame/model"];
     expect(made.back().layers.at(-1)).toMatchObject({ id: "x", text: "after" });
-    made.board.children.pop();
     // What is not shown is not a layer.
-    made.photo.children.push({ id: "y", visible: false, type: "shape" }, { id: "z", visible: true, type: "shape" });
-    made.board.children.push({ id: "x", visible: false, type: "group", children: [] });
+    made.photo.children = [{ id: "y", visible: false, type: "shape" }, { id: "z", visible: true, type: "shape" }];
     made.frame.visible = false;
+    add({ visible: false, type: "group", children: [{ id: "w", visible: true, type: "shape" }] });
     expect(made.back().layers.map(({ id }) => id)).toEqual(["z"]);
+  });
+
+  // v1 has no groups. What is seen of what is in one, by itself: of two groups, a quarter; of
+  // a text's background too, which is drawn by its own opacity, where it has one.
+  it("what is in a group is a layer by itself, seen through as it is in it", () => {
+    const layers = [
+      createDefaultLayer({ id: "a", text: "a", x: 0.3, y: 0.5, opacity: 80, bgMode: "solid", bgOpacity: 60 }),
+      createDefaultLayer({ id: "b", text: "b", x: 0.6, y: 0.5, opacity: 1, bgMode: "none", bgOpacity: 60 }),
+      createDefaultLayer({ id: "c", text: "c", x: 0.5, y: 1.1, fromPreset: true, bgMode: "gradient", bgOpacity: 1 }),
+      createStickerLayer({ stickerPath: "/cat.png", naturalWidth: 9, naturalHeight: 6 }, { id: "d", x: 0.2, y: 1.1, scale: 0.1, fromPreset: true }),
+    ];
+    const made = documentOf({ canvas: { ...bareCanvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } }, layers }, REAL);
+    const flat = made.back().layers;
+    const grouped = (outer, inner = {}) => {
+      const group = (id, children, more) => createGroup({ id, children, ...more });
+      const [photo, c, d] = made.board.children;
+      const [a, b] = made.photo.children;
+      return legacyFromDoc({ ...made.doc, artboards: [{
+        ...made.board, children: [{ ...photo, children: [group("g", [a, group("h", [b], inner)], outer)] }, group("k", [group("l", [c], inner), d], outer)],
+      }] }, { s1: REAL.s1, blobs: made.blobs, layout: made.layout }).layers;
+    };
+    expect(grouped()).toEqual(flat);
+    const [a, b, c, d] = flat;
+    expect(grouped({ opacity: 50 }, { opacity: 50 })).toEqual([
+      { ...a, opacity: 40, bgOpacity: 30 }, { ...b, opacity: 1 }, { ...c, opacity: 25, bgOpacity: 1 }, { ...d, opacity: 50 },
+    ]);
+    expect(grouped({ opacity: 0 }).map(({ opacity }) => opacity)).toEqual([0, 0, 0, 0]);
+    expect(grouped({}, { visible: false })).toEqual([a, d]);
+    expect(grouped({ visible: false })).toEqual([]);
   });
 
   it("a LUT of none reads as none", () => {

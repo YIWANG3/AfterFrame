@@ -2,16 +2,17 @@
 // node shown: shown, written through today's tools, and hidden again.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createTextLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { createGroup, createTextLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { patchLayers } from "../layerEdits";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
-import { addPlaced, applyTemplate, frameOf, patchOverride, placedOf, setHidden } from "./frameCommands";
+import { addPlaced, applyTemplate, frameOf, patchOverride, setHidden } from "./frameCommands";
 import { nodeLayerOf, writeHiddenNode } from "./hiddenLayers";
 import { docFromLegacy } from "./legacy";
+import { gathered, placeIn } from "./nodeTree";
 import { shownView } from "./testing/shownView";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createTransition } from "./transition";
@@ -26,20 +27,33 @@ const VIEW = shownView({ s1: S1, crop: { x: 0, y: 0, width: 0.5, height: 1 } });
 const place = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
 
 // A text attached to the photo, one of the user's on the artboard, and bar-full: each hidden.
+// Another of either in a group: that on the photo is shown in a group that is not, that on
+// the artboard is hidden in a hidden group, which is in one that is shown.
 function open() {
   const blobs = createBlobStore();
   const T = createTransition({ s1: S1, blobs, env: () => ENV });
-  let doc = docFromLegacy({ editorState: BASE_STATE, layers: [createDefaultLayer({ id: "t", text: "t", x: 0.3, y: 0.6, fontSize: 120 })] }, { s1: S1, blobs, env: ENV });
+  const attached = (id, x) => createDefaultLayer({ id, text: id, x, y: 0.6, fontSize: 120 });
+  let doc = docFromLegacy({ editorState: BASE_STATE, layers: [attached("t", 0.3), attached("gt", 0.7)] }, { s1: S1, blobs, env: ENV });
   doc = applyTemplate(doc, componentFromBuiltin({ id: "bar-full" }), { exif: ENV.exif.s1 });
   doc = addPlaced(doc, createTextLayer({ id: "p", text: "Mine", fontSize: 40, autoColor: true, place }));
+  doc = addPlaced(doc, createTextLayer({ id: "gp", text: "Mine too", fontSize: 40, autoColor: true, visible: false, place }));
+  doc = gathered(doc, ["gt"], createGroup({ id: "g", visible: false }));
+  doc = gathered(gathered(doc, ["gp"], createGroup({ id: "inner", visible: false, opacity: 50 })), ["inner"], createGroup({ id: "outer", name: "Two" }));
   doc = patchOverride(setNodeFields(setNodeFields(doc, "t", { visible: false }), "p", { visible: false }), "model", { visible: false });
   return { T, doc: deepFreeze(doc) };
 }
 
-// Each hidden node, and what shows and hides it as the layers panel's eye does.
+// Each hidden node, and what shows and hides it as the layers panel's eye does, those of the
+// groups around it too.
+const inGroups = (id, hidden) => {
+  const eyes = (visible) => (doc) => hidden.reduce((out, own) => setNodeFields(out, own, { visible }), doc);
+  return { id, show: eyes(true), hide: eyes(false) };
+};
 const KINDS = {
   "attached to the photo": { id: "t", show: (doc) => setNodeFields(doc, "t", { visible: true }), hide: (doc) => setNodeFields(doc, "t", { visible: false }) },
   "on the artboard": { id: "p", show: (doc) => setNodeFields(doc, "p", { visible: true }), hide: (doc) => setNodeFields(doc, "p", { visible: false }) },
+  "attached to the photo in a hidden group": inGroups("gt", ["g"]),
+  "on the artboard, hidden in a hidden group in another": inGroups("gp", ["inner", "gp"]),
   "a template's element": {
     id: "frame/model", show: (doc) => patchOverride(doc, "model", { visible: true }), hide: (doc) => patchOverride(doc, "model", { visible: false }),
   },
@@ -58,7 +72,7 @@ function viaShown(T, doc, { id, show, hide }, patch, head = null) {
   return hide(T.writeLayers(shown, patchLayers(T.layers(shown), { [id]: patch }, VIEW, null), head));
 }
 
-const nodeOf = (doc, id) => [...photoOf(doc).children, ...placedOf(doc)].find((node) => node.id === id);
+const nodeOf = (doc, id) => placeIn(doc, id).node;
 
 describe("writeHiddenNode", () => {
   it.each(EACH.flatMap(([kind, of]) => Object.entries(PATCHES).map(([what, patch]) => [kind, what, of, patch])))(
@@ -80,7 +94,7 @@ describe("writeHiddenNode", () => {
     expect(shownOf(read).fontSize).toBeCloseTo(80, 9);
     expect(read.fillColor).toBe("#ff0000");
     if (of.id === "frame/model") expect(frameOf(out).overrides.model).toMatchObject({ visible: false, fillColor: "#ff0000" });
-    else expect(nodeOf(out, of.id)).toMatchObject({ visible: false, fillColor: "#ff0000" });
+    else expect(nodeOf(out, of.id)).toMatchObject({ visible: nodeOf(doc, of.id).visible, fillColor: "#ff0000" });
   });
 
   it.each(EACH)("%s: back to what the current step shows is that step's own again", (_kind, of) => {
@@ -117,7 +131,7 @@ describe("writeHiddenNode", () => {
   it("has nothing to write of what is not there, nor of an element deleted", () => {
     const { T, doc } = open();
     const deleted = deepFreeze(setHidden(doc, "lens", true));
-    for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"]]) {
+    for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"], [doc, "g"], [doc, "outer"]]) {
       expect(() => writeHiddenNode(from, id, { fontSize: 80 }, { view: VIEW, transition: T })).toThrow(RangeError);
     }
   });
@@ -158,10 +172,10 @@ describe("nodeLayerOf", () => {
     expect(nodeLayerOf(hidden, "frame/model", T)).toBe(nodeLayerOf(hidden, "frame/model", T));
   });
 
-  it("is none of what is not there, an element deleted, the photo, the artboard or the instance", () => {
+  it("is none of what is not there, an element deleted, the photo, the artboard, the instance or a group", () => {
     const { T, doc } = open();
     const deleted = deepFreeze(setHidden(doc, "lens", true));
-    for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"], [doc, photoOf(doc).id], [doc, doc.artboards[0].id]]) {
+    for (const [from, id] of [[doc, "nothing"], [doc, "frame/never"], [deleted, "frame/lens"], [doc, "frame"], [doc, photoOf(doc).id], [doc, doc.artboards[0].id], [doc, "g"], [doc, "inner"]]) {
       expect(nodeLayerOf(from, id, T), id).toBeNull();
     }
   });

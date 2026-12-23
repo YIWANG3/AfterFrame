@@ -3,7 +3,7 @@
 // (editHistory.sequences.test.js). What holds after each of them is held against what
 // is worked out anew of the document. Only tests import this.
 
-import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { MOCKUPS } from "../../mockups";
@@ -15,11 +15,13 @@ import { quadOfLayer } from "../boardLayers";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
 import { boardOf, isTaken, patchBoard, photoOf, setOcclusion } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
+import { regroupOf } from "../copiedTrees";
 import { createEditHistory } from "../editHistory";
 import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
-import { componentOf, detachableOf, detachElement, frameOf, placedOf, restoreAll, restoreElement, unitOf } from "../frameCommands";
+import { componentOf, detachableOf, detachElement, frameOf, restoreAll, restoreElement, unitOf } from "../frameCommands";
 import { resolveArtboard } from "../layout";
 import { legacyFromDoc } from "../legacy";
+import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOn, placeIn, withChildren } from "../nodeTree";
 import { elementKeys } from "../resolveInstance";
 import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
@@ -36,6 +38,16 @@ const TEMPLATES = [
     layers: savedTemplate(canvas).layers.map((layer) => (layer.stickerPath?.startsWith("data:") && !layer.logoRef ? { ...layer, stickerPath: "/s/0.png" } : layer)),
   })),
 ];
+
+// What is attached to the photo, and what the user put on the artboard, in groups there too.
+const attachedOf = (doc) => leavesOn(doc, "photo");
+const ownOf = (doc) => leavesOn(doc, "board").filter(({ place }) => place);
+// These nodes with all that is in their groups, each group before what is in it.
+const treeOf = (nodes) => nodes.flatMap((node) => (node.type === "group" ? [node, ...treeOf(node.children)] : [node]));
+const isGroup = ({ type }) => type === "group";
+// What the user put on the artboard, and the groups of it.
+const ownTreeOf = (doc) => treeOf(boardOf(doc).children).filter((node) => isGroup(node) || (node.place && node.type !== "instance"));
+const groupsOf = (doc) => [...treeOf(photoOf(doc).children), ...treeOf(boardOf(doc).children)].filter(isGroup);
 
 const S1 = { w: 6048, h: 4024 };
 // Other renditions of it: of its shape, nearly, and not at all.
@@ -212,13 +224,15 @@ const artboardOf = ({ size }) => ({ x: 0, y: 0, ...size });
  *   photo: { s1 }, which the photo is at the time
  *   clip: { layers, nodes, keys }, what was copied last; no nodes once they are not those
  *     any more. `keys`: the blobs of the copied nodes, which the history keeps for them
+ * @returns { usual, unusual, rare }, and `ofGroups`: what makes groups, for the edits with
+ *   some (runEdit's `groups`)
  */
 function operations(chance, sides) {
   const { history, view, photo, clip, env, moved } = sides;
   const { random, pick } = chance;
   // What is the frame's: an element of the template's, or one of the user's own on the
   // artboard, as the document has it now.
-  const isFrames = ({ id }) => !photoOf(history.live.doc).children.some((node) => node.id === id);
+  const isFrames = ({ id }) => !isAttached(id);
   const layers = layersFrom(chance, isFrames);
   const states = statesFrom(chance);
   const { edits } = layers;
@@ -256,7 +270,7 @@ function operations(chance, sides) {
   };
 
   // ── Between the photo and a margin (docs/edit-document.md, 13.3 item 8) ──
-  const isAttached = (id) => photoOf(history.live.doc).children.some((node) => node.id === id);
+  const isAttached = (id) => placeIn(history.live.doc, id)?.side === "photo";
   const layerNow = (id) => history.layers.find((layer) => layer.id === id);
   // Where a v1 layer's middle is on the artboard, in R, and back: along each axis a scale
   // and a shift (legacyLayers.centreOnBoard), whatever the photo's angle.
@@ -294,8 +308,10 @@ function operations(chance, sides) {
     const board = onBoard();
     return board.toLayer(pastPoint(board, roundOf(layerNow(id), board).r));
   };
-  // What may go off the photo and back: no wash, no words bound to the photo's data, no logo.
-  const mayGo = (layer) => layer.type !== "overlay" && !layer.tokenSource && !layer.logoRef && !layer.id.startsWith("frame/");
+  // What may go off the photo and back: no wash, no words bound to the photo's data, no logo,
+  // nor what is in a group.
+  const isGrouped = (id) => !!placeIn(history.live.doc, id)?.groups.length;
+  const mayGo = (layer) => layer.type !== "overlay" && !layer.tokenSource && !layer.logoRef && !layer.id.startsWith("frame/") && !isGrouped(layer.id);
   const dragTo = (chosen, to, moves = 3) => {
     for (let i = 1; i <= moves; i += 1) {
       const at = { x: chosen.x + ((to.x - chosen.x) * i) / moves, y: chosen.y + ((to.y - chosen.y) * i) / moves };
@@ -305,21 +321,21 @@ function operations(chance, sides) {
 
   // What is copied of what is attached to the photo is read again: its node and its pixels.
   const clipNodes = (ids) => {
-    const nodes = photoOf(history.live.doc).children.filter((node) => ids.has(node.id));
+    const nodes = attachedOf(history.live.doc).filter((node) => ids.has(node.id));
     clip.nodes = new Map(nodes.map((node) => [node.id, node]));
     clip.keys = blobKeysOf(nodes);
   };
 
   // ── The layers panel's, by its rows (doc/layerCommands.js) ──
   const idsOf = (items) => items.map(({ id }) => id);
-  const nodeIn = (doc, id) => [...boardOf(doc).children, ...photoOf(doc).children].find((node) => node.id === id);
-  // Every row: the artboard, what is on it, what is attached to the photo, a template's
-  // elements (not those deleted), hidden ones too.
+  const nodeIn = (doc, id) => placeIn(doc, id)?.node;
+  // Every row: the artboard, what is on it, what is attached to the photo, in groups there
+  // too, a template's elements (not those deleted), hidden ones too.
   const rowIds = () => {
     const { doc } = history.live;
     const frame = frameOf(doc);
     const elements = frame ? idsOf(history.layoutOf(doc).resolved[frame.id] ?? []) : [];
-    return [boardOf(doc).id, ...idsOf(boardOf(doc).children), ...idsOf(photoOf(doc).children), ...elements];
+    return [boardOf(doc).id, ...idsOf(treeOf(boardOf(doc).children)), ...idsOf(treeOf(photoOf(doc).children)), ...elements];
   };
   const someOf = (ids) => {
     const chosen = ids.filter(() => random() < 0.25);
@@ -333,8 +349,13 @@ function operations(chance, sides) {
     }
     return out;
   };
-  // The children of the photo, and what is on the artboard over it.
-  const siblings = (doc) => [idsOf(photoOf(doc).children), idsOf(boardOf(doc).children).filter((id) => id !== photoOf(doc).id)];
+  // What has an order: [parent, ids], the children of the photo, what is on the artboard over
+  // it, and what each group has in it.
+  const orders = (doc) => [
+    [photoOf(doc).id, idsOf(photoOf(doc).children)],
+    [boardOf(doc).id, idsOf(boardOf(doc).children).filter((id) => id !== photoOf(doc).id)],
+    ...groupsOf(doc).map(({ id, children }) => [id, idsOf(children)]),
+  ];
   const overrideOf = (frame, key) => (Object.hasOwn(frame.overrides, key) ? frame.overrides[key] : undefined);
   // A field a row says yes or no of: its node's, or its element's override's.
   const flagged = (command, field) => () => {
@@ -346,7 +367,7 @@ function operations(chance, sides) {
     const frame = frameOf(doc);
     for (const id of ids) {
       const kind = kindOf(doc, id);
-      const is = ["attached", "placed", "instance"].includes(kind) ? nodeIn(doc, id)[field]
+      const is = ["attached", "placed", "instance", "group"].includes(kind) ? nodeIn(doc, id)[field]
         : kind === "element" && !ids.includes(frame.id) ? overrideOf(frame, id.slice("frame/".length))?.[field] ?? (field === "visible") : value;
       if (is !== value) throw new Error(`${id} is ${field} ${is}, not ${value}`);
     }
@@ -445,7 +466,7 @@ function operations(chance, sides) {
       commit();
       if (!isWellIn(roundOf(layerNow(chosen.id), back), back.layout.photo.box)) return;
       moved.depths += 1;
-      const node = photoOf(history.live.doc).children.find(({ id }) => id === chosen.id);
+      const node = attachedOf(history.live.doc).find(({ id }) => id === chosen.id);
       if ((node?.occlusion?.z ?? (node ? 1 : null)) !== deep) throw new Error(`${chosen.id} back on the photo is ${node ? `${node.occlusion?.z ?? 1} deep` : "not on it"}, not ${deep}`);
     },
     coalesced() {
@@ -632,24 +653,24 @@ function operations(chance, sides) {
       const { doc } = history.live;
       const kind = kindOf(doc, id);
       const expected = (name ?? "").trim() || null;
-      if ((kind === "photo" || ["attached", "placed", "instance"].includes(kind)) && nodeIn(doc, id).name !== expected) throw new Error(`${id} is called ${nodeIn(doc, id).name}`);
+      if (["photo", "attached", "placed", "instance", "group"].includes(kind) && nodeIn(doc, id).name !== expected) throw new Error(`${id} is called ${nodeIn(doc, id).name}`);
     },
     // Dragged in the panel: all of a parent's children, in another order.
     orderedNodes() {
       const { doc } = history.live;
-      const [attached, onBoard] = siblings(doc);
-      const [parent, ids] = pick([[photoOf(doc).id, attached], [boardOf(doc).id, onBoard]]);
+      const [parent, ids] = pick(orders(doc));
       const order = shuffled(ids);
       history.command((now) => orderSiblings(now, parent, order));
-      const after = siblings(history.live.doc)[parent === photoOf(doc).id ? 0 : 1];
+      const [, after] = orders(history.live.doc).find(([id]) => id === parent);
       if (!valueEquals(after, order)) throw new Error(`${parent}'s children are ${after}, not ${order}`);
     },
     stepped() {
       const { doc } = history.live;
       const ids = someOf(rowIds());
       history.command((now) => stepSiblings(now, ids, pick([1, -1])));
-      siblings(history.live.doc).forEach((after, i) => {
-        const before = siblings(doc)[i];
+      const was = new Map(orders(doc));
+      orders(history.live.doc).forEach(([parent, after]) => {
+        const before = was.get(parent);
         if (!valueEquals([...after].sort(), [...before].sort())) throw new Error(`stepped, ${before} are ${after}`);
         const chosen = (order) => order.filter((id) => ids.includes(id));
         if (!valueEquals(chosen(after), chosen(before))) throw new Error(`stepped, ${chosen(before)} are in another order`);
@@ -675,7 +696,7 @@ function operations(chance, sides) {
       const after = history.live.doc;
       for (const id of ids) {
         const kind = kindOf(doc, id);
-        if (["attached", "placed"].includes(kind) && nodeIn(after, id)) throw new Error(`${id} is still there`);
+        if (["attached", "placed", "group"].includes(kind) && nodeIn(after, id)) throw new Error(`${id} is still there`);
         if (kind === "instance" && frameOf(after)) throw new Error("the template is still there");
         if (kind === "element" && !ids.includes(frame.id) && !frameOf(after).hidden.includes(id.slice("frame/".length))) throw new Error(`${id} is not deleted`);
         if (kind === "photo" && !nodeIn(after, id)) throw new Error("the photo is gone");
@@ -702,13 +723,13 @@ function operations(chance, sides) {
     },
     // The layer inspector's place in front of the subject or behind it.
     occluded() {
-      const nodes = photoOf(history.live.doc).children;
+      const nodes = attachedOf(history.live.doc);
       if (!nodes.length) return;
       const { id } = pick(nodes);
       const z = pick([1, 1, 0, 0.2, 0.5, 0.8]);
       sides.touched = new Set([id]);
       history.command((doc) => setOcclusion(doc, id, z));
-      const node = photoOf(history.live.doc).children.find((one) => one.id === id);
+      const node = nodeIn(history.live.doc, id);
       if ((node.occlusion?.z ?? 1) !== z) throw new Error(`${id} is at ${node.occlusion?.z}, not ${z}`);
     },
     copiedNodes() {
@@ -722,7 +743,7 @@ function operations(chance, sides) {
       };
       const was = history.copiedLayers;
       history.copyNodes(ids);
-      const expected = ids.filter(copyable);
+      const expected = leafIdsOf(doc, ids).filter(copyable);
       if (!expected.length) {
         if (!valueEquals(idsOf(history.copiedLayers), idsOf(was))) throw new Error("nothing copied, and the clipboard is another");
         return;
@@ -737,20 +758,21 @@ function operations(chance, sides) {
     remember() {
       stale = { layers: history.layers, state: history.state };
     },
-    // Hidden after a tool read the layers, and the tool writes what it read: a node, the
-    // template's instance (one of its elements deleted first, at times) or an element.
+    // Hidden after a tool read the layers, and the tool writes what it read: a node, a group,
+    // the template's instance (one of its elements deleted first, at times) or an element.
     staleHidden() {
       const read = history.layers;
       const { doc } = history.live;
       const frame = frameOf(doc);
       const elements = idsOf(read).filter((id) => kindOf(doc, id) === "element");
       const chosen = pick([
-        ...[...photoOf(doc).children, ...placedOf(doc)].filter((node) => node.visible).map(({ id }) => id),
+        ...idsOf([...treeOf(photoOf(doc).children), ...ownTreeOf(doc)]).filter((id) => isShownIn(doc, id)),
         ...(frame?.visible ? [frame.id] : []),
         ...elements,
       ]);
       if (!chosen) return;
       if (chosen === frame?.id && elements.length && random() < 0.5) history.command((now) => deleteNodes(now, [pick(elements)]));
+      sides.touched = new Set([chosen]);
       history.command((now) => setShown(now, [chosen], false));
       // As it is now, of what is hidden: the node, the instance, or the element's change and
       // whether it is deleted.
@@ -762,7 +784,7 @@ function operations(chance, sides) {
       commitLayers(edits[pick(["moved", "sized", "typed", "same", "copied", "added", "deleted", "reordered"])](read));
       const now = hiddenOf(history.live.doc);
       if (!valueEquals(now, hidden)) throw new Error(`${chosen}, hidden, is written: ${difference(now, hidden)}`);
-      if (history.layers.some(({ id }) => id === chosen || (kind === "instance" && kindOf(history.live.doc, id) === "element"))) throw new Error(`${chosen} is hidden and read`);
+      if (history.layers.some(({ id }) => id === chosen || (kind === "instance" && kindOf(history.live.doc, id) === "element") || placeIn(history.live.doc, id)?.groups.includes(chosen))) throw new Error(`${chosen} is hidden and read`);
       moved.stale += 1;
     },
     staleLayers: () => commitLayers(edits[pick(["moved", "sized", "typed", "putBehind", "same", "copied", "added", "deleted"])](stale.layers)),
@@ -931,7 +953,7 @@ function operations(chance, sides) {
         id = `detached-${(sides.detachedIds += 1)}`;
       } while (isTaken(doc, id));
       sides.touched = new Set([`${frame.id}/${key}`]);
-      history.command((now) => detachElement(now, key, { layout: resolveArtboard(now, env), id, blobs: history.blobs }));
+      history.command((now) => detachElement(now, key, { env, seen: layOutColoured(now, env), id, blobs: history.blobs }));
       const { doc: after } = history.live;
       if (!frameOf(after).detached.includes(key) || !isTaken(after, id)) throw new Error(`${key} is not detached as ${id}`);
     },
@@ -957,7 +979,66 @@ function operations(chance, sides) {
       stale ??= { layers: history.layers, state: history.state };
     },
   };
-  return { usual, unusual, rare };
+
+  // What makes groups: some of one side in one, a group's own put in its place, and one with
+  // nothing in it, as an edit that was saved can have.
+  let count = 0;
+  const newId = () => {
+    count += 1;
+    return `group-${count}`;
+  };
+  const newGroup = () => createGroup({ id: newId(), name: pick([null, "Sky"]), opacity: pick([100, 100, 40, 0]), visible: random() < 0.9, locked: random() < 0.1 });
+  const ofGroups = {
+    grouped() {
+      const { doc } = history.live;
+      const [, ids] = pick(orders(doc));
+      const chosen = ids.filter((id) => ["attached", "placed", "group"].includes(kindOf(doc, id)) && groupDepthOf(nodeIn(doc, id)) < 3 && random() < 0.5);
+      if (!chosen.length) return;
+      const group = newGroup();
+      history.command((now) => gathered(now, chosen, group));
+      const made = nodeIn(history.live.doc, group.id);
+      if (!valueEquals(idsOf(made.children), chosen)) throw new Error(`${group.id} has ${idsOf(made.children)}, not ${chosen}`);
+      if (placeIn(history.live.doc, group.id).side === "photo") moved.groupedOnPhoto += 1;
+      else moved.groupedOnBoard += 1;
+      if (made.children.some(isGroup)) moved.nested += 1;
+    },
+    ungrouped() {
+      const { doc } = history.live;
+      const group = pick(groupsOf(doc));
+      if (!group || random() < 0.5) return;
+      const { parent } = placeIn(doc, group.id);
+      history.command((now) => withChildren(now, parent.id, childrenOf(now, parent.id).flatMap((node) => (node.id === group.id ? group.children : [node]))));
+    },
+    groupEmpty() {
+      if (random() < 0.7) return;
+      const { doc } = history.live;
+      const [parent] = pick(orders(doc));
+      const group = newGroup();
+      history.command((now) => withChildren(now, parent, [...childrenOf(now, parent), group]));
+    },
+    // Copied, with groups or not, and pasted as the Text tool does it: what it was grouped as,
+    // but for the groups that are empty.
+    pastedGrouped() {
+      usual.copiedNodes();
+      const { doc } = history.live;
+      if (history.layers.length > 14) return;
+      const pasted = history.copiedLayers.map((layer) => layers.pastedOf(layer, history.copiedOnBoard.has(layer.id)));
+      const { regroup, top } = regroupOf(history.copiedTrees, idsOf(pasted), newId);
+      const given = [...history.layers, ...pasted];
+      history.commitLayers(given, { ...layers.written(given), regroup });
+      const now = history.live.doc;
+      const asTree = (tree) => (tree.group ? { ...tree.group, children: tree.children.map(asTree) } : { visible: tree.visible, locked: tree.locked });
+      const nodeTree = (node) => (isGroup(node)
+        ? { name: node.name, opacity: node.opacity, visible: node.visible, locked: node.locked, children: node.children.map(nodeTree) }
+        : { visible: node.visible, locked: node.locked });
+      const found = difference(top.map((id) => nodeTree(nodeIn(now, id))), history.copiedTrees.map((tree) => ({ ...asTree(tree), visible: true, locked: false })));
+      if (found) throw new Error(`pasted, it is grouped in another way: ${found}`);
+      const made = new Set(idsOf(pasted));
+      for (const { id } of [...attachedOf(now), ...ownOf(now)]) if (!made.has(id) && !valueEquals(placeIn(now, id).groups, placeIn(doc, id).groups)) throw new Error(`${id} is in another group`);
+      moved.pasted += regroup.length;
+    },
+  };
+  return { usual, unusual, rare, ofGroups };
 }
 
 // What leaves what is attached to the photo alone, whichever way up it is, and what leaves
@@ -1002,7 +1083,7 @@ const NEVER_MOVES = new Set([
 // no write of the layers sees it): all but going back and forth in the steps, the text
 // panel's Reset, a photo opened, and what the panel does to those it names (`touched`).
 // What it is: all but those, and a crop carried over to another rendition.
-const LOSES_HIDDEN = new Set(["undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoLayersReset", "open"]);
+const LOSES_HIDDEN = new Set(["ungrouped", "undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoLayersReset", "open"]);
 const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes", "occluded", "detached"]);
 // What puts another template on, takes it away or changes its camera: the template's and
 // its elements' hidden ones go with it.
@@ -1024,7 +1105,7 @@ const mayMove = (node) => ["text", "image"].includes(node.type) && !node.bind &&
 // the artboard has there comes onto the photo only all of it.
 // @param drawn  (id) → the layer as the live document draws it, roughly; null where that is not known
 function expectMoves(was, now, moved, report, fail, { head, drawn }) {
-  const of = (doc) => [photoOf(doc).children, placedOf(doc)].map((nodes) => new Map(nodes.map((node) => [node.id, node])));
+  const of = (doc) => [attachedOf(doc), ownOf(doc)].map((nodes) => new Map(nodes.map((node) => [node.id, node])));
   const [[wasOn, wasOff], [nowOn, nowOff]] = [of(was), of(now)];
   const [headsOn, headsOff] = head ? of(head) : [new Map(), new Map()];
   for (const [id, node] of wasOn) {
@@ -1054,13 +1135,13 @@ function expectMoves(was, now, moved, report, fail, { head, drawn }) {
 
 // What is on the artboard is in front.
 function expectParents(name, was, now, fail) {
-  for (const node of placedOf(now)) {
+  for (const node of ownOf(now)) {
     if (node.occlusion) fail(`${node.id} is behind the subject on the artboard`);
   }
   if (!NEVER_MOVES.has(name)) return;
-  const attached = (doc) => new Set(photoOf(doc).children.map(({ id }) => id));
+  const attached = (doc) => new Set(attachedOf(doc).map(({ id }) => id));
   const [before, after] = [attached(was), attached(now)];
-  for (const node of [...placedOf(was), ...placedOf(now)]) {
+  for (const node of [...ownOf(was), ...ownOf(now)]) {
     if (before.has(node.id) || after.has(node.id)) fail(`${name} took ${node.id} between the photo and the artboard`);
   }
 }
@@ -1092,6 +1173,15 @@ function farApart(actual, expected, path = "") {
   return valueEquals(actual, expected) ? null : `${path}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`;
 }
 
+// The document with what is in its groups in their place, hidden with them.
+function ungrouped(doc) {
+  const out = (nodes) => nodes.flatMap((node) => {
+    if (!isGroup(node)) return node.id === photoOf(doc).id ? [{ ...node, children: out(node.children) }] : [node];
+    return out(node.children).map((child) => (node.visible ? child : { ...child, visible: false }));
+  });
+  return groupsOf(doc).length ? { ...doc, artboards: [{ ...boardOf(doc), children: out(boardOf(doc).children) }] } : doc;
+}
+
 /** @param {object} report  furthest, blobs: the most there was of it, kept up to date */
 function expectSound({ history, photo, clip, env }, report, fail) {
   const same = (what, actual, expected) => {
@@ -1106,11 +1196,13 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   const wrong = validateDoc(live.doc).filter(({ code }) => code !== "crop-fits");
   same("sound", [...wrong, ...history.problems.filter(({ code }) => code !== "crop-fits")], []);
 
-  // As the whole conversion has it, the numbers of layers to their last digits.
-  const layout = layOutColoured(live.doc, env);
-  const whole = legacyFromDoc(live.doc, { s1: photo.s1, blobs: history.blobs, layout });
+  // As the whole conversion has it, the numbers of layers to their last digits. Of what is in
+  // a group, as it would be out of it.
+  const flat = ungrouped(live.doc);
+  const layout = layOutColoured(flat, env);
+  const whole = legacyFromDoc(flat, { s1: photo.s1, blobs: history.blobs, layout });
   same("order", layers.map(({ id }) => id), whole.layers.map(({ id }) => id));
-  const attached = new Set(photoOf(live.doc).children.map(({ id }) => id));
+  const attached = new Set(attachedOf(live.doc).map(({ id }) => id));
   layers.forEach((layer, i) => {
     for (const key of ["type", "text", "fillColor", "shadowColor", "stickerPath", "logoRef", "tokenSource"]) {
       if (!valueEquals(layer[key], whole.layers[i][key])) fail(`${layer.id} ${key} ${JSON.stringify(layer[key])}, laid out anew ${JSON.stringify(whole.layers[i][key])}`);
@@ -1131,7 +1223,7 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   if (frame && live.doc.artboards[0].size.target === frame.id && !frame.params.mockup) fail("an artboard around a camera that is none");
   same("converted state", { ...whole.state, canvas: { ...whole.state.canvas, scrim: null } }, { ...state, canvas: { ...state.canvas, scrim: null } });
   // A layer behind the subject, hidden or not, has the mask (commands.hasLayerBehind).
-  const needsMask = photoOf(live.doc).children.some(({ occlusion }) => occlusion?.mask === "depth") || history.feather !== DEFAULT_FEATHER;
+  const needsMask = attachedOf(live.doc).some(({ occlusion }) => occlusion?.mask === "depth") || history.feather !== DEFAULT_FEATHER;
   same("mask", photoOf(live.doc).masks, needsMask ? [{ id: "depth", kind: "depth", v: 1, feather: history.feather, model: null }] : []);
   layers.forEach((layer) => {
     const other = whole.layers.find(({ id }) => id === layer.id);
@@ -1145,7 +1237,7 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   // as that is the same one, hidden or not.
   const { copiedLayers } = history;
   same("copied", copiedLayers.map(({ id }) => id), clip.layers.map(({ id }) => id));
-  for (const node of photoOf(live.doc).children) {
+  for (const node of attachedOf(live.doc)) {
     if (clip.nodes?.get(node.id) !== node) continue;
     same(`copy of ${node.id}`, copiedLayers.find(({ id }) => id === node.id), live.transition.read(live.doc, node));
   }
@@ -1159,17 +1251,25 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   report.blobs = Math.max(report.blobs, keys.size);
 }
 
-// What is hidden of the photo's and on the artboard, the template's instance, and its
-// elements hidden by their changes: id → { where, node } (an element's: its change).
+// What is hidden of the photo's and on the artboard, by itself or in a group that is, the
+// template's instance, and its elements hidden by their changes: id → { where, node } (an
+// element's: its change). A group is what it says of itself: what is in it is there too.
 function hiddenIn(doc) {
-  const of = (where, nodes) => nodes.filter((node) => !node.visible).map((node) => [node.id, { where, node }]);
+  const of = (where, nodes) => nodes.filter(({ id }) => !isShownIn(doc, id)).map((node) => [node.id, { where, node: isGroup(node) ? { ...node, children: null } : node }]);
   const frame = frameOf(doc);
   const changes = Object.entries(frame?.overrides ?? {}).filter(([, change]) => change.visible === false);
   return new Map([
-    ...of("photo", photoOf(doc).children), ...of("board", placedOf(doc)), ...of("frame", frame ? [frame] : []),
+    ...of("photo", treeOf(photoOf(doc).children)), ...of("board", ownTreeOf(doc)), ...of("frame", frame ? [frame] : []),
     ...changes.map(([key, change]) => [`${frame.id}/${key}`, { where: "element", node: change }]),
   ]);
 }
+
+// These, with all that is in the groups of them, and the groups they are in, which go with the
+// last of them.
+const withTheirs = (ids, doc) => new Set([...ids].flatMap((id) => {
+  const { node, groups } = placeIn(doc, id) ?? { groups: [] };
+  return [id, ...groups, ...(node && isGroup(node) ? treeOf(node.children).map((own) => own.id) : [])];
+}));
 
 // Hidden, a node stays where it is (`same`: and as it is) but where it was named, or, of
 // the template and its elements, where the template was (`frames`: it was not, a command of
@@ -1177,7 +1277,7 @@ function hiddenIn(doc) {
 function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
   const frame = frameOf(now);
   const there = {
-    photo: photoOf(now).children, board: placedOf(now), frame: frame ? [frame] : [],
+    photo: treeOf(photoOf(now).children), board: ownTreeOf(now), frame: frame ? [frame] : [],
     element: Object.entries(frame?.overrides ?? {}).map(([key, change]) => ({ ...change, id: `${frame.id}/${key}` })),
   };
   for (const [id, { where, node }] of hidden) {
@@ -1187,9 +1287,68 @@ function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
     if (of && (!frames || exempt.has(of) || (where === "frame" && [...exempt].some((touched) => touched.startsWith(`${of}/`))))) continue;
     const found = there[where].find((other) => other.id === id);
     if (!found) fail(`${id}, hidden, is gone`);
-    if (found.visible !== false) fail(`${id}, hidden, is shown`);
-    const as = where === "element" ? (({ id: _id, ...change }) => change)(found) : found;
+    if (where === "element" ? found.visible !== false : isShownIn(now, id)) fail(`${id}, hidden, is shown`);
+    const as = where === "element" ? (({ id: _id, ...change }) => change)(found) : isGroup(found) ? { ...found, children: null } : found;
     if (same && !valueEquals(as, node)) fail(`${id}, hidden, is another: ${difference(as, node)}`);
+  }
+}
+
+// ── What is in groups ────────────────────────────────────────────────────────
+
+// What takes groups apart or brings others: back and forth in the steps, the text panel's
+// Reset, a photo opened, and what is done to the groups themselves.
+const MAKES_GROUPS = new Set([...LOSES_HIDDEN, "grouped", "ungrouped", "groupEmpty", "pastedGrouped"]);
+const ORDERS = new Set(["orderedNodes", "stepped"]);
+const NAMES = new Set(["shown", "locked", "renamed", "staleHidden"]);
+
+// Whatever was done, a group is where it was with what was in it, in its order, but for what
+// is no more; it goes with the last of that, and one that had nothing in it stays. What it
+// says of itself is the panel's to change (`touched`).
+function expectGroups(name, was, now, touched, fail) {
+  const ids = (nodes) => nodes.map(({ id }) => id);
+  for (const group of groupsOf(was)) {
+    const left = ids(group.children).filter((id) => placeIn(now, id));
+    const place = placeIn(now, group.id);
+    const isDeleted = name === "deletedNodes" && [group.id, ...placeIn(was, group.id).groups].some((id) => touched.has(id));
+    if (isDeleted || (group.children.length && !left.length)) {
+      if (place) fail(`${group.id} is still there`);
+      continue;
+    }
+    if (!place) fail(`${group.id} is gone, with ${left} there`);
+    if (place.parent.id !== placeIn(was, group.id).parent.id) fail(`${group.id} is in ${place.parent.id}`);
+    const now_ = ids(place.node.children);
+    if (!valueEquals(ORDERS.has(name) ? [...now_].sort() : now_, ORDERS.has(name) ? [...left].sort() : left)) fail(`${group.id} has ${now_} in it, not ${left}`);
+    if (NAMES.has(name) && touched.has(group.id)) continue;
+    const found = difference({ ...place.node, children: null }, { ...group, children: null });
+    if (found) fail(`${group.id} is another: ${found}`);
+  }
+  const known = new Set(ids(groupsOf(was)));
+  for (const { id } of groupsOf(now)) if (!known.has(id)) fail(`${id} is new`);
+}
+
+// What a write of `given` leaves of the order on a side: what it read as it is given, and
+// all of it, with what it did not read (groups, what is hidden, the template), as it was
+// where it is given as it was. What changed sides is where the head had it.
+function expectOrders(was, given, now, fail) {
+  const read = given.map(({ id }) => id);
+  for (const parentOf of [photoOf, boardOf]) {
+    const [before, after] = [was, now].map((doc) => parentOf(doc).children.map(({ id }) => id));
+    const kept = (order) => order.filter((id) => before.includes(id) && after.includes(id));
+    const isRead = (id) => read.includes(id) && isShownIn(was, id) && !isGroup(placeIn(was, id).node);
+    const [a, b] = [kept(before), kept(after)];
+    const [readBefore, readAfter] = [a, b].map((order) => order.filter(isRead));
+    const asGiven = read.filter((id) => readAfter.includes(id));
+    if (!valueEquals(readAfter, asGiven)) fail(`given as ${asGiven}, they are ${readAfter}`);
+    if (valueEquals(asGiven, readBefore) && !valueEquals(b, a)) fail(`given in the order there was, ${a} are ${b}`);
+  }
+}
+
+// The layers as they were read, written again, are the document itself, and so are copies.
+function expectEmptyWrite({ history }, fail) {
+  const { live: { doc, transition }, layers } = history;
+  const head = history.steps[history.index]?.doc ?? null;
+  for (const given of [layers, layers.map((layer) => ({ ...layer }))]) {
+    if (transition.writeLayers(doc, given, head) !== doc) fail(`what was read, written, is another document: ${difference(transition.writeLayers(doc, given, head), doc)}`);
   }
 }
 
@@ -1215,7 +1374,7 @@ export const STEPS = 200;
 /** What the edits of a run came to, for a run to see that it did what it is for. */
 export const newReport = () => ({
   steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, hidden: 0, stale: 0,
-  regionsBack: 0,
+  regionsBack: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0,
 });
 
 // What goes back and forth in the steps, sets the slices, or makes the steps anew: the
@@ -1247,10 +1406,16 @@ function expectSlices(name, before, { history }, report, fail) {
   if (expected !== was) report.regionsBack += 1;
 }
 
+// Whose groups are not there again: all the layers taken away and given back are no more in
+// one (writeLayers).
+const NOT_WITH_GROUPS = ["clearedAndBack", "clearedAndBackTurned"];
+
 /**
+ * @param {{ groups: boolean }} options  whether some of the operations make groups, on the
+ *   photo and on the artboard (`ofGroups`). Without, an edit has none
  * @returns {object} its sides (operations), the names of all operations as `ops`, and `fail`
  */
-export function runEdit(seed, report) {
+export function runEdit(seed, report, { groups = false } = {}) {
   const chance = randomFrom(seed);
   const view = { zoom: 1 };
   const env = newEnv();
@@ -1261,13 +1426,18 @@ export function runEdit(seed, report) {
   // often one half past a margin's far edge went, and how often one that may go was dragged
   // all past the artboard's edge and stayed whose it was.
   // `stale`: how often one was hidden after a tool read the layers that wrote them then.
-  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0 };
+  // `groupedOnPhoto` …: how many groups were made there, with one in them, and pasted.
+  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0 };
   // `touched`: the ids the layers panel's last operation named.
   // `detachedIds`: how many ids detached elements have been given.
   const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, env, moved, touched: new Set(), detachedIds: 0 };
-  const { usual, unusual, rare } = operations(chance, sides);
-  const ops = { ...usual, ...unusual, ...rare };
-  const often = [...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual)];
+  const { usual, unusual, rare, ofGroups } = operations(chance, sides);
+  for (const name of groups ? NOT_WITH_GROUPS : []) delete unusual[name];
+  const ops = { ...usual, ...unusual, ...rare, ...(groups ? ofGroups : null) };
+  const often = [
+    ...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual),
+    ...(groups ? [...Object.keys(ofGroups), ...Array(4).fill("grouped")] : []),
+  ];
   const trail = [];
   const fail = (what) => { throw new Error(`seed ${seed}, step ${trail.length}, ${trail.slice(-6).join(" > ")}: ${what}`); };
   // Of a layer as the live document draws it: a circle about it, the photo's box and the
@@ -1289,6 +1459,7 @@ export function runEdit(seed, report) {
       const head = history.steps[history.index]?.doc ?? null;
       own(...args);
       expectMoves(doc, history.live.doc, moved, report, fail, { head, drawn: drawnNow });
+      if (groups) expectOrders(doc, args[0], history.live.doc, fail);
     };
   }
 
@@ -1306,13 +1477,17 @@ export function runEdit(seed, report) {
     expectSound(sides, report, fail);
     expectSlices(name, before, sides, report, fail);
     if (!LOSES_HIDDEN.has(name)) {
-      const exempt = TOUCHES.has(name) ? sides.touched : new Set();
+      const exempt = TOUCHES.has(name) ? withTheirs(sides.touched, doc) : new Set();
       expectHidden(hidden, history.live.doc, { exempt, same: !ALTERS_HIDDEN.has(name), frames: !CHANGES_FRAME.has(name) }, fail);
     }
     if (hidden.size && !LOSES_HIDDEN.has(name)) report.hidden += 1;
+    if (groups) {
+      if (!MAKES_GROUPS.has(name)) expectGroups(name, doc, history.live.doc, sides.touched, fail);
+      expectEmptyWrite(sides, fail);
+    }
     expectCameraMargins(name, doc, history.live.doc, fail);
     expectParents(name, doc, history.live.doc, fail);
-    if (SAME_OWN.has(name) && !(placedOf(history.live.doc).length === placedOf(doc).length && placedOf(doc).every((node, n) => node === placedOf(history.live.doc)[n]))) fail("one's own on the artboard are other nodes");
+    if (SAME_OWN.has(name) && !(ownOf(history.live.doc).length === ownOf(doc).length && ownOf(doc).every((node, n) => node === ownOf(history.live.doc)[n]))) fail("one's own on the artboard are other nodes");
     if (SAME_CHANGES.has(name) && frameOf(doc) && frameOf(history.live.doc)?.overrides !== frameOf(doc).overrides) fail("the changes of the template are others");
     if (SAME_NODES.has(name) && photoOf(history.live.doc).children !== photoOf(doc).children) fail("the layers are other nodes");
     if (SAME_LAYERS.has(name) && doc.artboards[0].children.length === 1 && history.layers !== layers) fail("the layers are another array");
@@ -1328,5 +1503,9 @@ export function runEdit(seed, report) {
   report.edges += moved.edges;
   report.beyond += moved.beyond;
   report.stale += moved.stale;
+  report.groupedOnPhoto += moved.groupedOnPhoto;
+  report.groupedOnBoard += moved.groupedOnBoard;
+  report.nested += moved.nested;
+  report.pasted += moved.pasted;
   return { ...sides, ops: Object.keys(ops), fail };
 }

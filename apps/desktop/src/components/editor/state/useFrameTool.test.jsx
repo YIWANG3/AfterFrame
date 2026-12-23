@@ -46,13 +46,14 @@ vi.mock("./frameThumbnails", () => ({
   },
 }));
 
-import { createImageLayer } from "../../../../shared/editDocument.mjs";
+import { createGroup, createImageLayer } from "../../../../shared/editDocument.mjs";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
 import { mapAttached, patchFeather } from "../doc/commands";
 import { addPlaced, setMockup } from "../doc/frameCommands";
+import { gathered } from "../doc/nodeTree";
 import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
@@ -205,7 +206,10 @@ describe("the thumbnails", () => {
 
   // R4's 乙 15: a layer behind the subject is hidden on a thumbnail where the photo's depth
   // is near, once its field is there; another field draws a photo with none the same.
-  it("are made again for the photo's depth once it is there, where something is behind the subject, and not for nothing", async () => {
+  it.each([
+    ["", (doc) => doc],
+    [", in a group", (doc) => gathered(doc, ["behind"], createGroup({ id: "g" }))],
+  ])("are made again for the photo's depth once it is there, where something is behind the subject%s, and not for nothing", async (_where, put) => {
     const edit = openBoard();
     await show({ doc: edit.doc });
     await later(300);
@@ -213,7 +217,7 @@ describe("the thumbnails", () => {
     await show({ depth: field });
     await later(300);
     expect([drawn.sets.length, drawn.sets[0].depth]).toEqual([1, null]);
-    await show({ doc: edit.run((d) => patchFeather(d, 0.3)).attach(ownText({ id: "behind", zPosition: 0.5 })).doc, depth: null });
+    await show({ doc: edit.run((d) => patchFeather(d, 0.3)).attach(ownText({ id: "behind", zPosition: 0.5 })).run(put).doc, depth: null });
     await later(300);
     expect([drawn.sets.length, drawn.sets[1].depth]).toEqual([2, null]);
     await show({ depth: field });

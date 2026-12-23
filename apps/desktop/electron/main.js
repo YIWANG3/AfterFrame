@@ -159,6 +159,7 @@ const catalog = createCatalogState({
   readAppSettings,
 });
 const { scratchCatalogPath } = catalog;
+const history = require("./catalogHistory");
 
 // The UI language — see ./locale.js. Setting it rebuilds the menu.
 const locale = createLocale({ ipcMain, readAppSettings, updateAppSettings, onChange: () => appShell.installMenu() });
@@ -191,7 +192,7 @@ const { providerCredentials } = tokens;
 const media = createMediaAllowlist({
   getCatalogPath: catalog.path,
   catalogHasDb: catalog.hasDb,
-  loadCatalogRoots: () => sidecarCommands.catalogRoots(),
+  loadCatalogRoots: () => sidecarCommands.catalogRoots(true),
 });
 const { addAllowedMediaDir, addBaselineMediaDir, resetMediaAllowlist } = media;
 // Localhost range server for <video> (media:// stays image-only).
@@ -282,6 +283,7 @@ const appShell = createAppShell({
   indexHtml: path.join(__dirname, "..", "dist", "index.html"),
   screen, nativeTheme,
   getShortcuts: () => readAppSettings()?.shortcuts || {},
+  getRecentCatalogs: () => history.entries(readAppSettings(), catalog),
   stepUiScale: (direction) => uiScale.step(direction),
 });
 const getMainWindow = () => BrowserWindow.getAllWindows()[0] || null;
@@ -304,13 +306,33 @@ const sample = createSampleCatalog({
 });
 
 // Answers with the import the switch itself started (`importJobId`, or null).
-async function switchCatalogTo(nextCatalogPath) {
+let switchingCatalog = false;
+async function switchCatalogTo(nextCatalogPath, recent = null) {
+  if (switchingCatalog) throw new Error("Catalog switch already in progress");
+  switchingCatalog = true;
+  try {
+    return await performSwitch(nextCatalogPath, recent);
+  } finally { switchingCatalog = false; }
+}
+async function performSwitch(nextCatalogPath, recent) {
   while (tasks.semanticLaunch()) await tasks.semanticLaunch().catch(() => {});
+  const previous = catalog.hasDb() ? catalog.path() : null;
+  const target = catalog.normalize(nextCatalogPath);
+  if (recent && target !== nextCatalogPath) throw new Error("Invalid catalog path");
+  const existing = target && target !== scratchCatalogPath && target !== catalog.samplePath();
+  if (existing && !(await history.checkExisting(target, recent?.hadDb))) {
+    throw new Error("Catalog unavailable");
+  }
   sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
   if (!nextCatalogPath && !scratchCatalogPath) {
     catalog.set(null);
+    resetMediaAllowlist();
+    agentBridge.clearSelection();
+    services.mcp?.clearPreviewCache();
+    clearPhotoPreview();
+    cancelSmallImage();
     services.pipeline?.catalogChanged();
     services.watcher?.rebuild?.();
     console.log("[ipc:switch-catalog] cleared catalog (packaged mode, no path)");
@@ -318,6 +340,8 @@ async function switchCatalogTo(nextCatalogPath) {
     return { importJobId: null };
   }
   catalog.set(catalog.normalize(nextCatalogPath || scratchCatalogPath) || scratchCatalogPath);
+  clearPhotoPreview();
+  cancelSmallImage();
   services.pipeline?.catalogChanged();
   services.watcher?.rebuild?.();
   console.log("[ipc:switch-catalog] catalog set to:", catalog.path());
@@ -329,11 +353,14 @@ async function switchCatalogTo(nextCatalogPath) {
   // Not `?.clearPreviewCache?.()` — the second optional chain silently no-ops
   // when the method goes missing, which is exactly how this leak survived.
   services.mcp?.clearPreviewCache();
-  const importJobId = await sample.prepareCatalogPath();
+  const importJobId = await sample.prepareCatalogPath({ existing: !!existing });
   void services.people?.recoverQueuedPeopleJobs?.();
   // Persist last catalog path for next launch
   if (catalog.path()) {
-    await updateAppSettings((s) => ({ ...s, lastCatalogPath: catalog.path() }));
+    const opened = catalog.path();
+    await updateAppSettings((s) => history.remember(s, catalog, opened, recent?.path, previous))
+      .catch((error) => console.warn("[history]", error.message));
+    appShell.installMenu();
   }
   return { importJobId };
 }
@@ -369,7 +396,9 @@ const host = createHost({
   services,
 });
 
-dialogsIpc.register(host);
+const acceptCatalogLocation = dialogsIpc.register(host);
+history.register(host, acceptCatalogLocation, switchCatalogTo);
+require("./ipc/catalogSources").register(host);
 editorsIpc.register(host);
 services.set("watcher", watcherModule.register(host));
 jobsIpc.register(host);
@@ -394,7 +423,7 @@ services.set("pipeline", createImportPipeline({
 }));
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 const browse = browseIpc.register(host);
-assetsIpc.register(host);
+const { clearPhotoPreview, photos } = assetsIpc.register(host);
 services.set("renditionInfo", renditionInfoIpc.register(host));
 
 ipcMain.on("app:get-media-port", (event) => {
@@ -420,9 +449,8 @@ ipcMain.on("app:capabilities", (event) => {
   event.returnValue = capabilitiesHere(process.platform, nativeBin);
 });
 
-// The clipboard: text (paths, names) and, like Finder, the selected photos as
-// files — see ./ipc/clipboard.js.
-clipboardIpc.register(host);
+// The clipboard: text, selected files or one resized image.
+const { cancelSmallImage } = clipboardIpc.register(host, photos);
 
 // In-app updates (Settings ▸ About) — see ./updater.js. Its first check
 // waits until the window is up (whenReady below).
@@ -509,7 +537,17 @@ app.whenReady().then(async () => {
   void heldOriginals.removeLeftovers();
   void recipeFiles.removeLeftovers();
 
-  const catalogPreparation = sample.prepareCatalogPath().finally(() => {
+  const restored = !configuredCatalogPath && !!catalog.path() && catalog.path() !== scratchCatalogPath && !catalog.isSample();
+  if (restored) {
+    const last = catalog.path();
+    const entry = history.entries(readAppSettings(), catalog).find((r) => r.path === last);
+    if (await history.checkExisting(last, entry?.hadDb)) {
+      await updateAppSettings((s) => history.remember(s, catalog, last)).catch((err) => console.warn("[history]", err.message));
+    } else {
+      catalog.set(null);
+    }
+  }
+  const catalogPreparation = sample.prepareCatalogPath({ existing: restored }).finally(() => {
     // A paused task remains paused; only queued durable people tasks are
     // resumed after an app restart. The runner uses its cursor and model path
     // stored in the task payload, so it cannot silently switch model spaces.

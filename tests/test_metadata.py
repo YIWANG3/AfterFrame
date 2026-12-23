@@ -15,12 +15,14 @@ from unittest.mock import patch
 from PIL import Image
 
 from media_workspace import exiftool
+from media_workspace.db.assets import _file_metadata_fields
 from media_workspace.metadata import (
     _from_exiftool,
     camera_stem_token,
     extract_image_candidate,
     extract_raw_metadata,
     quick_fingerprint,
+    sharing_fields,
     stem_key,
 )
 
@@ -456,12 +458,54 @@ class ExifToolTest(unittest.TestCase):
         shutil.copyfile(FIXTURES / "heic" / "iphone-style.heic", path)
         self.assertEqual(extract_image_candidate(path).camera_model, "Canon EOS R6m2")
 
+    def test_the_author_and_the_copyright_for_a_saved_edit(self) -> None:
+        # What a save writes of a file whose EXIF block only ExifTool reads: a
+        # RAW, a TIFF. In UTF-8, as every program writes a name in Chinese.
+        tiff = _build_tiff(ifd0=[(0x010F, 2, "Canon"), (0x0110, 2, "Canon EOS R6m2"), (0x013B, 2, "林晓"), (0x8298, 2, "© 2026 林晓")])
+        raw = self.root / "0Y1A6380.CR2"
+        raw.write_bytes(tiff)
+        metadata = extract_raw_metadata(raw)
+        self.assertEqual((metadata.artist, metadata.copyright), ("林晓", "© 2026 林晓"))
+        # For the save alone: the catalog keeps what it kept.
+        self.assertFalse({"artist", "copyright"} & _file_metadata_fields(metadata).keys())
+        unsigned = extract_image_candidate(FIXTURES / "heic" / "iphone-style.heic")
+        self.assertEqual((unsigned.artist, unsigned.copyright), (None, None))
+
     def test_a_file_it_cant_read_has_no_metadata(self) -> None:
         path = self.root / "IMG_0001.CR3"
         path.write_bytes(b"not a photo")
         metadata = extract_raw_metadata(path)
         self.assertIsNone(metadata.camera_model)
         self.assertIsNone(metadata.capture_time)
+
+    def test_sharing_fields_are_fresh_and_only_include_credits_and_shooting_information(self) -> None:
+        raw = self.root / "camera.dng"
+        raw.write_bytes(_build_tiff(ifd0=[
+            (0x010F, 2, "Canon"), (0x013B, 2, "林晓"), (0x8298, 2, "© 林晓"),
+            (0x010E, 2, "private caption"), (0x0131, 2, "private software"),
+        ]))
+        fields = sharing_fields(raw)
+        assert fields
+        self.assertEqual((fields["artist"], fields["copyright"], fields["camera_make"]), ("林晓", "© 林晓", "Canon"))
+        self.assertFalse({"software", "gps_longitude", "gps_latitude", "capture_ids"} & fields.keys())
+        self.assertNotIn("private", str(fields))
+        heic = sharing_fields(FIXTURES / "heic" / "iphone-style.heic")
+        assert heic
+        self.assertEqual(heic["camera_model"], "Canon EOS R6m2")
+        with patch.object(exiftool, "shared") as shared:
+            tags = {"File:FileType": "JPEG", "XMP-dc:Creator": ["林晓", "Ann"], "IPTC:CopyrightNotice": "© 林晓",
+                    "XMP-exif:GPSLatitude": "11.2", "IPTC:City": "private"}
+            shared.return_value.read.return_value = tags
+            fields = sharing_fields(raw)
+            assert fields
+            self.assertEqual((fields["artist"], fields["copyright"]), ("林晓, Ann", "© 林晓"))
+            self.assertNotIn("private", str(fields))
+            shared.return_value.read.return_value = {**tags, "ExifTool:Warning": "unreadable"}
+            self.assertIsNone(sharing_fields(raw))
+            shared.return_value.read.side_effect = exiftool.ExifToolError("private")
+            self.assertIsNone(sharing_fields(raw))
+            shared.return_value = None
+            self.assertIsNone(sharing_fields(raw))
 
     def test_threads_share_the_processes(self) -> None:
         heic = FIXTURES / "heic" / "iphone-style.heic"

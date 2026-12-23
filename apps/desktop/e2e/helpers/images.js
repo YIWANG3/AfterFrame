@@ -65,6 +65,24 @@ function tagPhotos(photos) {
   return photos.map(({ file }) => file);
 }
 
+// Writes tags as ExifTool names them ({ "IFD0:Artist": "林晓" }), in any script: read
+// from its input, as Windows' command line turns what its code page lacks into "?".
+// Returns the file.
+function writeExif(file, tags) {
+  const [command, ...script] = EXIFTOOL;
+  const args = [...Object.entries(tags).map(([tag, value]) => `-${tag}=${value}`), "-n", "-q", "-overwrite_original", "-charset", "filename=utf8", file];
+  execFileSync(command, [...script, "-@", "-"], { input: args.join("\n") });
+  return file;
+}
+
+// Every EXIF tag of a file, as { "IFD0:Artist": value }, numbers as numbers.
+function readExif(file, { allGroups = false } = {}) {
+  const [command, ...script] = EXIFTOOL;
+  const tags = allGroups ? ["-G1:4", "-a", "-u", "-struct"] : ["-G1", "-EXIF:all"];
+  const args = ["-json", ...tags, "-n", "-charset", "filename=utf8", file];
+  return JSON.parse(execFileSync(command, [...script, "-@", "-"], { input: args.join("\n") }).toString("utf8"))[0];
+}
+
 // Turns a HEIF a quarter clockwise the way an iPhone does, without touching
 // its pixels: the container's `irot` says so, and the EXIF orientation (6)
 // repeats it. Viewers follow the irot. Returns the file.
@@ -230,4 +248,4 @@ async function writeUnknownCameraArw(file, { width = 2400, height = 1600, orient
   return file;
 }
 
-module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeXmpOrientation, writeSyntheticDng, writeUnknownCameraArw };
+module.exports = { TINY_JPEG, makeImportDir, writeUniqueJpeg, tagPhotos, turnHeifClockwise, writeXmpOrientation, writeSyntheticDng, writeUnknownCameraArw, writeExif, readExif };

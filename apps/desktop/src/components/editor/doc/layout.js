@@ -40,6 +40,14 @@ export const cameraOf = (layout) => layout.camera ?? null;
  *  size go by it. */
 export const pictureShapeOf = (node, env) => (isHandwriting(node) ? null : env?.pictureSize?.(node.source)) ?? node.natural;
 
+// A shape of no size is a square.
+const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });
+const ratioOf = ({ w, h }) => w / h;
+
+/** How wide to its height a picture is seen that is itself of the shape `size` { w, h }: as
+ *  its node has it turned and cropped. */
+export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3);
+
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
  *   One that is read-only (3.11) is laid out as far as it is known: a size of
@@ -296,7 +304,7 @@ function layOut(board, layout, context) {
   function centreOf(stored, node, size, parent) {
     const centre = placedCentre(node, size, parent);
     if (node === stored) return centre;
-    const asStored = sizeOf(stored, context.aspectIn(stored, stored.natural));
+    const asStored = sizeOf(stored, seenAspect(stored, stored.natural));
     return { ...centre, y: placedCentre(stored, asStored, parent).y };
   }
 
@@ -325,16 +333,31 @@ function layOut(board, layout, context) {
       if (!(size.w >= LEAST)) return boxOfNothing(node, boxAbout(center, size, node.rotation));
       frames = context.framesOf(node, placeBox({ s3, center, width: size.w, rotation: node.rotation }));
     }
-    for (const child of node.children) boxes[child.id] = attachedBox(withWords(child), frames);
+    layOutAttached(node.children, (child) => attachedBox(withWords(child), frames));
     return boxOf(affine.mul(frames.M("S3", "A"), affine.scale(s3.w, s3.h)));
+  }
+
+  // What is attached to a photo, each thing at its own points of it, in a group too.
+  function layOutAttached(nodes, boxOfLeaf) {
+    for (const node of nodes) {
+      if (node.type === "group") layOutAttached(node.children, boxOfLeaf);
+      const box = node.type === "group" ? boxAround(node.children) : boxOfLeaf(node);
+      if (box) boxes[node.id] = box;
+    }
+  }
+
+  // A group is as large as what is in it; with nothing in it, it is nowhere.
+  function boxAround(nodes) {
+    const corners = nodes.flatMap(({ id }) => boxes[id]?.quad ?? []);
+    return corners.length ? boxOfRect(affine.bbox(corners)) : null;
   }
 
   // A picture of no size is a point, and so is what is on it.
   function boxOfNothing(node, point) {
-    for (const child of node.children) {
+    layOutAttached(node.children, (child) => {
       withWords(child);
-      boxes[child.id] = point;
-    }
+      return point;
+    });
     return point;
   }
 
@@ -347,8 +370,7 @@ function layOut(board, layout, context) {
       return boxOfRect(rect);
     }
     layOutAll(node.children, parent);
-    const corners = node.children.flatMap((child) => boxes[child.id]?.quad ?? []);
-    return corners.length ? boxOfRect(affine.bbox(corners)) : null;
+    return boxAround(node.children);
   }
 
   function instanceBox(node) {
@@ -474,16 +496,18 @@ function contextOf(doc, env) {
   for (const node of nodes.values()) if (node.type === "image" && node.source?.kind === "source") sids[node.id] = node.source.sid;
   const sidOf = (from) => boundSidOf(from, board.driver, sids);
 
-  // A shape of no size is a square.
-  const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });
-  const ratioOf = ({ w, h }) => w / h;
-
   // A photo's shape is its source's: the rendition it is shown in has pixels, and
   // their ratio is rounded. A logo's or a sticker's is its picture's.
   function shapeOf(node) {
     if (node.source?.kind === "source") return { w: doc.sources[node.source.sid].s1Aspect, h: 1 };
     const logoRef = logoRefOfPicture(node);
-    return soundSize(logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) ?? node.natural : pictureShapeOf(node, env));
+    return soundSize(logoRef ? logoShapeOf(node, logoRef) : pictureShapeOf(node, env));
+  }
+  // On the artboard a logo is the one there is for it now. On the photo it is drawn of its own
+  // pixels, which `natural` is the size of: another camera's stays that one.
+  function logoShapeOf(node, logoRef) {
+    if (!node.place && node.natural?.w >= LEAST && node.natural.h >= LEAST) return node.natural;
+    return naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) ?? node.natural;
   }
   const framesOf = (node, place = null) => makeFrames(node.geometry, { s1: shapeOf(node), place });
   return {
@@ -504,8 +528,6 @@ function contextOf(doc, env) {
     component: (node) => doc.components[node.component],
     framesOf,
     aspectOf: (node) => ratioOf(framesOf(node).s3),
-    /** And of one in a shape of the given size, cropped like it. */
-    aspectIn: (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3),
     ratioOf: (size) => ratioOf(soundSize(size)),
   };
 }

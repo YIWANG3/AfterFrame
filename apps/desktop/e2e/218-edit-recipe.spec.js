@@ -15,10 +15,13 @@ const {
 const { clickLightboxControl } = require("./helpers/lightbox");
 const { sqlite } = require("./helpers/sqlite");
 const { writeGradient } = require("./helpers/parity");
+const { writeExif, readExif } = require("./helpers/images");
 const { fingerprintOf } = require("../electron/editRecipes");
 
 const [WIDTH, HEIGHT] = [1200, 800];
 const CUT = { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } };
+// What is in pier.jpg's EXIF and none of what the library reads for itself.
+const SIGNED = { "IFD0:Artist": "林晓", "IFD0:Copyright": "© 2026 林晓", "ExifIFD:SerialNumber": "SN0123" };
 let ctx;
 let dir;
 
@@ -205,6 +208,7 @@ test.beforeAll(async () => {
     await sharp(inDir("gradient.png")).withMetadata().jpeg({ quality: 95 }).toFile(inDir(`${name}.jpg`));
   }
   fs.rmSync(inDir("gradient.png"));
+  writeExif(inDir("pier.jpg"), SIGNED);
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
   await ctx.window.evaluate(() => window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" } }));
   // Beside the photos, and no photo of the library.
@@ -355,6 +359,7 @@ test("a saved file is opened with its edit on its original, and written over as 
   await saveAs("pier-square.jpg");
   expect(await overwrite()).toContain("This version is replaced. The original stays as it is.");
   expect(bytesOf("pier-post.jpg").equals(bytesOf("pier-square.jpg"))).toBe(true);
+  expect(readExif(inDir("pier-post.jpg"))).toMatchObject(SIGNED);
   expect(bytesOf("pier.jpg").equals(sourceBytes)).toBe(true);
   const over = await rowOf(inDir("pier-post.jpg"));
   expect(over.id).toBe(saved.id);

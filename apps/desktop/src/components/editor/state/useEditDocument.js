@@ -23,16 +23,23 @@ const LAYER_COMMIT_MS = 350;
 
 const NOTHING_LAID_OUT = Object.freeze({ current: null });
 
-// What is attached to the photo and dragged wholly off the artboard, told by the widths of
-// its texts (boardLayers.offBoardIds): the env's, or while nothing is laid out (none), the
-// page's all the same, as of the fonts that have loaded (fontsRef).
-function offBoardOf(session, { doc, transition }) {
-  return transition.offBoardOf(doc, session.envRef.current?.measure ?? session.measureRef.current ?? undefined, session.fontsRef.current);
+// What the edit is laid out with: the env; while nothing is laid out (the photo alone on the
+// artboard, with margins or without) nothing is known of the photo, but a text is as wide as
+// on the page, as of the fonts that have loaded (fontsRef). It is by its width that a text
+// is told to be on the photo, in a margin (and where it is pinned there) or off the artboard.
+// The same object for the same measure and fonts; null before there is one.
+function envOf(session) {
+  if (session.envRef.current) return session.envRef.current;
+  const measure = session.measureRef.current;
+  if (!measure) return null;
+  const version = `page-${session.fontsRef.current}`;
+  if (session.pageEnv?.measure !== measure || session.pageEnv.version !== version) session.pageEnv = Object.freeze({ measure, version });
+  return session.pageEnv;
 }
 
 function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRef) {
-  const session = { envRef, measureRef, fontsRef, layerCommitTimer: null };
-  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => session.envRef.current });
+  const session = { envRef, measureRef, fontsRef, pageEnv: null, layerCommitTimer: null };
+  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => envOf(session) });
   return Object.assign(session, {
     edits,
     refs: {
@@ -41,7 +48,7 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
       editorStateRef: { get current() { return edits.state; } },
       layersRef: { get current() { return edits.layers; } },
       layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
-      offBoardRef: { get current() { return offBoardOf(session, edits.live); } },
+      offBoardRef: { get current() { return edits.live.transition.offBoardOf(edits.live.doc); } },
       depthFeatherRef: { get current() { return edits.feather; } },
       historyRef: { get current() { return edits.steps; } },
       historyIndexRef: { get current() { return edits.index; } },
@@ -58,8 +65,8 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
  *     while nothing is. Set in the same render, after this hook; the same object for as
  *     long as it is the same env
  *   measureRef: { current }, a text's width (useLayoutEnv's `measure`, there while
- *     nothing is laid out too), set likewise: what is off the artboard is told by it
- *     without an env
+ *     nothing is laid out too), set likewise: without an env, what is off the artboard is
+ *     told by it, and where a text dragged into a margin is pinned
  *   fontsRef: { current }, how many times fonts have loaded (useLayoutEnv's `fonts`), set
  *     likewise: after each, `measure` answers otherwise
  */
@@ -105,9 +112,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** Where everything on the artboard is, with the colours the app gives it, but what
      *  is attached to the photo (doc/layout.js): what the layers are read of. */
     layout: edit.transition.layoutOf(edit.doc),
+    /** What a command that takes something from the photo to the artboard or back goes by, of
+     *  a document (editHistory.contextOf); and what went there and back before
+     *  (doc/crossings.js). */
+    contextOf: edits.contextOf,
+    crossings: edits.crossings,
     /** The ids of what the user moved wholly off the artboard, attached to the photo or not:
      *  no save draws it (boardLayers.offBoardIds). */
-    offBoard: offBoardOf(session, edit),
+    offBoard: edit.transition.offBoardOf(edit.doc),
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
@@ -120,8 +132,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** The state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
      *  document it began on (editRef's): its camera's margins are worked out from there. */
     apply: rendering(edits.apply),
-    /** What a command of the document's makes of it, live: no step (a drag of the split
-     *  tool's region on its way). Its release is one, by commitCurrent. */
+    /** What a command of the document's makes of it, live: no step (a drag of layers, or
+     *  of the split tool's region, on its way). Its release is one, by commitCurrent. */
     applyDoc: rendering(edits.applyDoc),
     applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
@@ -155,12 +167,12 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       clearTimeout(session.layerCommitTimer);
       edits.setFeather(feather);
     }),
-    /** What the arrow keys move (editHistory.nudgeLayers), as the layers are written:
-     *  `ids`, those moved. A key held down is one step however long, so no timer ends
-     *  it: the key's release does (endNudge), or the next thing that is done. */
-    nudgeLayers: changing((layers, ids) => {
+    /** What the arrow keys move (editHistory.nudge): `ids`, those moved. A key held down is
+     *  one step however long, so no timer ends it: the key's release does (endNudge), or the
+     *  next thing that is done. */
+    nudge: rendering((ids, make) => {
       clearTimeout(session.layerCommitTimer);
-      edits.nudgeLayers(layers, ids);
+      edits.nudge(ids, make);
     }),
     endNudge: rendering(edits.endNudge),
     flushLayerCommit: rendering(edits.flushLayerCommit),
@@ -189,7 +201,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       const at = { transition: edits.live.transition, doc: (asOpened ? edits.baseline : edits.live).doc };
       return {
         doc: at.doc, state: at.transition.state(at.doc), layers: at.transition.layers(at.doc), depthFeather: featherOf(at.doc),
-        layout: edits.layoutOf(at.doc), offBoard: offBoardOf(session, at),
+        layout: edits.layoutOf(at.doc), offBoard: at.transition.offBoardOf(at.doc),
       };
     },
     getProblems: () => edits.problems,
@@ -201,5 +213,6 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     canCopy: (ids) => edits.copiesOf(ids).length > 0,
     getCopiedLayers: () => edits.copiedLayers,
     getCopiedOnBoard: () => edits.copiedOnBoard,
+    getCopiedTrees: () => edits.copiedTrees,
   };
 }

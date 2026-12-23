@@ -1,6 +1,5 @@
-// The system clipboard: text (paths, names, a text field's selection) and,
-// like Finder, files. Done in the main process so it works whatever the
-// renderer's focus or gesture state.
+// The system clipboard: text, files and an explicit image-only command.
+// The main process handles these regardless of the renderer's focus.
 //
 // Copying photos as files means what Finder's ⌘C means: Finder's ⌘V makes
 // copies, WeChat / Notes / anything that takes a file drop gets the file.
@@ -85,12 +84,51 @@ function runChild(spawn, [command, args]) {
 }
 
 function register({
-  ipcMain, clipboard, media: allowlist,
+  ipcMain, clipboard, nativeImage, media: allowlist,
   platform = process.platform,
   spawn = require("node:child_process").spawn,
   fileExists = originals.isFile,
-}) {
+}, photos) {
+  // Supersede the last request at the time of the gesture. In particular a
+  // slow RAW must not clobber a file or a path copied while it was decoding.
+  let pending = null;
+  function cancelSmallImage(id) {
+    if (!pending || (id !== undefined && pending.id !== id)) return;
+    photos.cancel(pending.token);
+    pending = null;
+  }
+  ipcMain.handle("app:cancel-small-image", (_event, id) => cancelSmallImage(id));
+  ipcMain.handle("app:copy-small-image", async ({ sender }, { id, source, catalog }) => {
+    cancelSmallImage();
+    const request = { id, token: Symbol() };
+    pending = request;
+    const stop = () => { if (pending === request) cancelSmallImage(id); };
+    const lost = ["destroyed", "render-process-gone", "did-start-loading"];
+    for (const event of lost) sender.once(event, stop);
+    try {
+      const result = await photos.smallImage({ source, catalog, id: request.token }, () => pending !== request);
+      if (pending !== request || sender.isDestroyed()) return { problem: "cancelled" };
+      if (result.problem) return { problem: result.problem };
+      const { data, width, height } = result;
+      const image = nativeImage.createFromBuffer(data, { scaleFactor: 1 });
+      const matches = (value) => {
+        const size = value.getSize();
+        return !value.isEmpty() && size.width === width && size.height === height;
+      };
+      if (!matches(image)) return { problem: "decode" };
+      // No await or preliminary clear between the last check and the write.
+      // Electron returns void, so check the native representation once.
+      clipboard.writeImage(image);
+      return matches(clipboard.readImage()) ? { width, height } : { problem: "clipboard" };
+    } catch {
+      return { problem: "clipboard" };
+    } finally {
+      for (const event of lost) sender.removeListener(event, stop);
+      if (pending === request) pending = null;
+    }
+  });
   ipcMain.handle("app:copy-text", (_event, text) => {
+    cancelSmallImage();
     clipboard.writeText(String(text ?? ""));
     return true;
   });
@@ -99,6 +137,7 @@ function register({
   // neither (the renderer never names one in normal use). Throws when the
   // platform's writer fails, so the renderer can say so.
   ipcMain.handle("app:copy-files", async (_event, paths) => {
+    cancelSmallImage();
     const wanted = [...new Set((Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && p))];
     const checked = await Promise.all(wanted.map(async (filePath) => {
       if (!(await allowlist.isAllowedMediaPathLoaded(filePath))) return null;
@@ -124,6 +163,7 @@ function register({
     }
     return { copied, missing };
   });
+  return { cancelSmallImage };
 }
 
 module.exports = { register, macCommand, windowsCommand, JXA_COPY_FILES };

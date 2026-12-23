@@ -27,6 +27,7 @@ const CLIPBOARD_SPECS = [
   "42-drop-and-menu.spec.js",
   "69-flags-tags-shortcuts.spec.js",
   "122-agent-clients.spec.js",
+  "224-copy-small-image.spec.js",
 ].map((file) => `**/${file}`);
 
 module.exports = defineConfig({

@@ -5,15 +5,37 @@ const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
 const { deleteFromDisk } = require("../deleteFromDisk");
 const { collectionExporter } = require("../collectionExport");
+const { createPhotoExporter } = require("../photoExport");
 const { transferFiles } = require("../fileTransfer");
 const { createRevealer } = require("../revealFiles");
 const { selectInExplorer } = require("../revealWindows");
 const originals = require("../media/originalFiles");
 
-function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
+function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir, isAllowedMediaPathLoaded }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
   const path = require("node:path");
   const { rawEditSource } = require("../rawEditSource").createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir });
+  const photos = createPhotoExporter({
+    getCatalogState, getUserDataPath, rawEditSource, isAllowed: isAllowedMediaPathLoaded,
+    readSharingFields: commands.readSharingFields,
+    transcodeImage: commands.transcodeImage, encodeCopy: (...args) => services.saveFile.encodeCopy(...args),
+  });
+  ipcMain.handle("workspace:inspect-photo-export", (_event, sources) => photos.inspectBatch(sources));
+  ipcMain.handle("workspace:measure-photo-export", (_event, options) => photos.measure(options));
+  const windows = new WeakSet();
+  ipcMain.handle("workspace:preview-photo-export", ({ sender }, options) => {
+    const owner = sender.id;
+    if (!windows.has(sender)) {
+      windows.add(sender);
+      sender.once("destroyed", () => photos.clearPreview(owner));
+      sender.on("render-process-gone", () => photos.clearPreview(owner));
+      sender.on("did-start-loading", () => photos.clearPreview(owner));
+    }
+    return photos.preview(options, owner);
+  });
+  ipcMain.handle("workspace:export-photo-copy", ({ sender }, options) => photos.write(options, sender.id));
+  ipcMain.handle("workspace:is-photo-preview-current", ({ sender }, id) => photos.isCurrent(id, sender.id));
+  ipcMain.handle("workspace:cancel-photo-export", (_event, id) => photos.cancel(id));
   const exporter = collectionExporter({
     getCatalogState, commands, rawEditSource, processAndSave: (opts) => services.saveFile.processAndSave(opts),
   });
@@ -245,6 +267,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     files: payload?.permanent ? payload?.files : null,
     trashItem: (file) => shell.trashItem(file),
   }));
+  return { clearPhotoPreview: () => photos.clearPreview(), photos };
 }
 
 module.exports = { register };

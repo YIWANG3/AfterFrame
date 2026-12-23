@@ -633,6 +633,8 @@
         "saveAs": "另存为…",
         "bringForward": "上移一层",
         "sendBackward": "下移一层",
+        "group": "编组图层",
+        "ungroup": "取消编组",
         "toggleVisible": "显示或隐藏",
         "toggleLock": "锁定或解锁"
       }

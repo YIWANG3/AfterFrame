@@ -181,6 +181,57 @@ test("a size scrubbed while the text is being edited inline stays when the edit 
   expect((await layerById(id)).fontSize).toBe(scrubbed);
 });
 
+test("words typed in one text are kept, a step of their own, as another is double-clicked, dragged or clicked, what an IME composes too", async () => {
+  const { window } = ctx;
+  const rendered = () => window.evaluate(() => window.__afterframeTest.waitForRender());
+  const editor = (id) => wrapper(id).locator("[contenteditable]");
+  const said = async () => { await rendered(); const { layers } = await state(); return layers.map(({ text }) => text); };
+  // All of its words are selected as it is double-clicked: what is typed takes their place.
+  const typeIn = async (id) => {
+    await rendered();
+    await wrapper(id).locator("div").first().dblclick();
+    await expect(editor(id)).toBeFocused();
+  };
+  const steps = async () => (await state()).historyIndex;
+  await setLayers([textLayer("one", { x: 0.3 }), textLayer("two", { x: 0.7 })]);
+  const at = await steps();
+
+  await typeIn("one");
+  await window.keyboard.type("Typed");
+  await typeIn("two");
+  await expect(window.locator("[contenteditable]")).toHaveCount(1);
+  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+  // Escape leaves the second one's words, and has nothing of the first's to take back.
+  await window.keyboard.type("Not this");
+  await window.keyboard.press("Escape");
+  await expect(window.locator("[contenteditable]")).toHaveCount(0);
+  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+
+  await typeIn("one");
+  const cdp = await window.context().newCDPSession(window);
+  try {
+    await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+  } finally {
+    await cdp.detach();
+  }
+  await expect(editor("one")).toHaveText("nihao");
+  const from = await pageCentre("two");
+  await drag(from, { x: from.x - 40, y: from.y + 50 });
+  expect([await said(), await steps()]).toEqual([["nihao", "two"], at + 3]);
+  expect((await pageCentre("two")).y).toBeGreaterThan(from.y + 40);
+  await window.keyboard.press("ControlOrMeta+z");
+  await window.keyboard.press("ControlOrMeta+z");
+  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+
+  // All of them taken out, as by a click beside it; the keys are the one's clicked from then on.
+  await typeIn("one");
+  await window.keyboard.press("Backspace");
+  await wrapper("two").locator("div").first().click();
+  expect([await said(), (await state()).selectedIds]).toEqual([["", "two"], ["two"]]);
+  await window.keyboard.press("Backspace");
+  await expect.poll(said).toEqual([""]);
+});
+
 test("a text's rows in the layers panel select, reorder by drag and delete", async () => {
   const first = await ensureLayer();
   const second = await addLayer("Bravo");
@@ -256,6 +307,54 @@ test("the font dropdown filters and applies with Enter", async () => {
   await search.press("Enter"); // Enter commits the highlighted one and closes
   await expect.poll(async () => (await layerById(layer.id)).fontFamily).toBe("Space Mono");
   await expect(search).toHaveCount(0);
+});
+
+test("a press on another text closes the font dropdown: the font looked at stays with the first, Escape is the canvas's", async () => {
+  const first = await ensureLayer();
+  const other = await addLayer("Other");
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const at = await pageCentre(other);
+  await drag(at, { x: at.x + 90, y: at.y + 120 });
+  await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), first);
+  const { fontFamily } = await layerById(other);
+  const search = ctx.window.getByPlaceholder("Search fonts…");
+  await ctx.window.getByTestId("font-select").click();
+  await search.fill("Playfair");
+  await search.press("ArrowDown");
+  await expect.poll(async () => (await layerById(first)).fontFamily).toContain("Playfair");
+  const looked = (await layerById(first)).fontFamily;
+  await wrapper(other).locator("div").first().click();
+  await expect(search).toHaveCount(0);
+  await expect.poll(async () => (await state()).selectedIds).toEqual([other]);
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+  expect(await Promise.all([first, other].map(async (id) => (await layerById(id)).fontFamily))).toEqual([looked, fontFamily]);
+  expect(await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(true);
+
+  // Escape in the list goes back to the font there was.
+  await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), other);
+  await ctx.window.getByTestId("font-select").click();
+  await search.fill("Playfair");
+  await search.press("ArrowDown");
+  await expect.poll(async () => (await layerById(other)).fontFamily).toContain("Playfair");
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect.poll(async () => (await layerById(other)).fontFamily).toBe(fontFamily);
+  expect((await state()).selectedIds).toEqual([other]);
+
+  // And it is of that text alone: closed once another is selected with no press, from the keyboard.
+  await ctx.window.getByTestId("font-select").click();
+  await search.fill("Playfair");
+  await search.press("ArrowDown");
+  await expect.poll(async () => (await layerById(other)).fontFamily).toContain("Playfair");
+  await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), first);
+  await expect(search).toHaveCount(0);
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+  expect((await layerById(first)).fontFamily).toBe(looked);
+
+  await ctx.window.evaluate((x) => window.__afterframeTest.deleteLayer(x), other);
+  await expect.poll(() => layerById(other)).toBeUndefined();
 });
 
 test("stroke and shadow switches enable their fields; typed values apply", async () => {

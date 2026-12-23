@@ -5,13 +5,14 @@
 // before's but where that was wrong.
 
 import { describe, expect, it } from "vitest";
-import { createGroup, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
+import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
 import { exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
+import { withChildren } from "../doc/nodeTree";
 import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
@@ -19,8 +20,9 @@ import { createTransition } from "../doc/transition";
 import { canvasActive, canvasMockupAsset, resolveCanvasPad } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { mockupOutputScale } from "./mockupLayout";
-import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, pictureCutOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
+import { REGION_MAX_EDGE, drawOrder, drawnNodes, exportPixelsOf, imageOf, latticeOf, pictureCutOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
+import { crowded, inGroups } from "./testing/groupedDocs";
 import { contentRect, getOutputDimensions } from "./testing/legacyCuts";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
@@ -558,14 +560,17 @@ describe("a document's render plan", () => {
     });
   });
 
-  // No command makes a group, nor puts anything under the photo: the documents below are
-  // not sound (validateDoc), and are given to the plan as they are.
-  it("refuses a group, which nothing draws yet", () => {
+  // What the documents of the next two have is not drawn yet, or not sound (validateDoc):
+  // they are given to the plan as they are.
+  it("refuses a group cut to its box, which nothing draws yet, wherever it is", () => {
     const entry = named("layers/margin-text");
-    const group = createGroup({ id: "g", children: [createTextLayer({ id: "in-group", text: "x", place: { x: { left: 0.1 }, y: { top: 0.1 } } })] });
-    const doc = setBoardChildren(entry.doc, [...boardOf(entry.doc).children, group]);
     const layout = transitionOf(entry).layoutOf(entry.doc);
-    expect(() => planDocument(doc, layout, EXPORT, { sources: sourcesOf(entry) })).toThrow(/group/);
+    const clip = createGroup({ id: "cut", kind: "clip" });
+    const onBoard = setBoardChildren(entry.doc, [...boardOf(entry.doc).children, createGroup({ id: "g", children: [clip] })]);
+    const onPhoto = withChildren(entry.doc, photoOf(entry.doc).id, [...photoOf(entry.doc).children, clip]);
+    for (const doc of [onBoard, onPhoto]) {
+      expect(() => planDocument(doc, layout, EXPORT, { sources: sourcesOf(entry) })).toThrow(/"cut" is a group cut to its box/);
+    }
   });
 
   it("draws the artboard in the order of the tree, the photo where it is", () => {
@@ -580,6 +585,67 @@ describe("a document's render plan", () => {
     expect(sound.ops.map(({ op }) => op)).toEqual(["image", "node"]);
     expect(plan.ops.map(({ op }) => op)).toEqual(["node", "image"]);
     expect(drawOrder(plan)).toEqual([...drawOrder(sound).slice(1), drawOrder(sound)[0]]);
+  });
+});
+
+// ── What is in groups ───────────────────────────────────────────────────────────
+
+describe("the plan of what is in groups", () => {
+  const entry = () => named("layers/margin-text");
+  const planned = (doc) => planOf(entry(), { doc });
+  const withinOf = (plan) => Object.fromEntries(drawnNodes(plan).map((item) => [item.id, item.within?.map(({ id, opacity }) => `${id} ${opacity}`)]));
+  const opsOf = (plan) => plan.ops.map(({ op, id, opacity }) => [op, op === "image" ? "photo" : id, ...(opacity === undefined ? [] : [opacity])]);
+
+  it("is, of opaque ones, of an empty and of a hidden one, the one of what is in them put there without", () => {
+    const doc = crowded(entry().doc);
+    const grouped = inGroups(doc);
+    const board = [
+      createGroup({ id: "empty", opacity: 50 }), createGroup({ id: "hollow", opacity: 50, children: [createGroup({ id: "in-hollow", opacity: 50 })] }),
+      createGroup({ id: "hidden", opacity: 50, visible: false, children: [{ ...boardOf(doc).children.at(-1), id: "b3" }] }),
+    ];
+    const hidden = createGroup({ id: "off", opacity: 50, visible: false, children: [{ ...photoOf(doc).children.at(-1), id: "p4" }] });
+    const full = withChildren(setBoardChildren(grouped, [...boardOf(grouped).children, ...board]), photoOf(doc).id, [hidden, ...photoOf(grouped).children]);
+    expect(validateDoc(full)).toEqual([]);
+    const [{ layout: _has, ...without }, { layout: _hasGroups, ...within }] = [planned(doc), planned(full)];
+    // Field by field, the keys with them: no `within` of nothing.
+    expect(JSON.stringify(within)).toBe(JSON.stringify(without));
+  });
+
+  it("says of each thing the see-through ones it is in, the outermost first, and of those on the artboard where they begin and end", () => {
+    const doc = inGroups(crowded(entry().doc), { onPhoto: 80, inner: 50, onBoard: 30 });
+    const plan = planned(doc);
+    const own = photoOf(entry().doc).children.map(({ id }) => id);
+    expect(own).toHaveLength(1);
+    const margin = boardOf(entry().doc).children.at(-1).id;
+    expect(withinOf(plan)).toEqual({
+      [own[0]]: ["on-photo 80"], p1: ["on-photo 80"], p2: ["on-photo 80", "inner 50"], p3: ["on-photo 80", "inner 50"],
+      [margin]: undefined, b1: ["on-board 30"], b2: ["on-board 30"],
+    });
+    expect(opsOf(plan)).toEqual([["image", "photo"], ["node", margin], ["begin", "on-board", 30], ["node", "b1"], ["node", "b2"], ["end", "on-board"]]);
+    expect(drawOrder(plan)).toEqual(drawOrder(planned(crowded(entry().doc))));
+    // An opaque one between two that are not is not named.
+    expect(withinOf(planned(inGroups(crowded(entry().doc), { inner: 50 }))).p2).toEqual(["inner 50"]);
+  });
+
+  it("nests what begins and ends, and has neither about what is not drawn", () => {
+    const doc = crowded(entry().doc);
+    const [b1, b2] = boardOf(doc).children.slice(-2);
+    const rest = boardOf(doc).children.slice(0, -2);
+    const nested = (more) => setBoardChildren(doc, [...rest, createGroup({ id: "a", opacity: 60, children: [b1, createGroup({ id: "b", opacity: 40, children: [{ ...b2, ...more }] })] })]);
+    expect(opsOf(planned(nested())).slice(-6)).toEqual([["begin", "a", 60], ["node", "b1"], ["begin", "b", 40], ["node", "b2"], ["end", "b"], ["end", "a"]]);
+    expect(withinOf(planned(nested())).b2).toEqual(["a 60", "b 40"]);
+    expect(opsOf(planned(nested({ visible: false }))).slice(-3)).toEqual([["begin", "a", 60], ["node", "b1"], ["end", "a"]]);
+    // Wholly off the artboard.
+    const away = nested({ place: { h: { edge: "right", d: 5 }, v: { edge: "center", d: 0 }, of: "parent" } });
+    expect(opsOf(planned(away)).slice(-3)).toEqual([["begin", "a", 60], ["node", "b1"], ["end", "a"]]);
+  });
+
+  it("has the depth of what is in one on the photo", () => {
+    const behind = named("layers/depth-behind");
+    const doc = inGroups(crowded(behind.doc), { onPhoto: 80 });
+    const plan = planOf(behind, { doc });
+    expect(plan.need.masks).toEqual(["depth"]);
+    expect(imageOf(plan).masks).toEqual(imageOf(planOf(behind)).masks);
   });
 });
 

@@ -1,11 +1,13 @@
 // The download pages list every build with a GitHub link and a mainland China
 // mirror link (apps/desktop/scripts/lib/cos.mjs). The mirror links are fixed;
-// GitHub's file names carry the version, so each [data-github] link starts on
-// the latest release's page and is pointed at its file here, once GitHub's API
-// says what the latest release is. Without JavaScript, or when the API can't
-// be reached, the links stay on the release page.
+// GitHub's file names carry the version, so the deploy writes the newest files'
+// links into the published pages (scripts/release-links.mjs), and here each
+// [data-github] link is pointed at a newer file if GitHub's API has one. Without
+// JavaScript, or when the API can't be reached (mainland China), the links stay
+// on the files the deploy wrote. Only the pages in the repository, never
+// deployed, start on the latest release's page.
 
-const REPO = 'YIWANG3/AfterFrame';
+export const REPO = 'YIWANG3/AfterFrame';
 export const MIRROR = 'https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com';
 export const BUILDS = ['arm64.dmg', 'macOS12-arm64.dmg', 'macOS12-Intel.dmg', 'x64-setup.exe'];
 
@@ -14,6 +16,15 @@ export const BUILDS = ['arm64.dmg', 'macOS12-arm64.dmg', 'macOS12-Intel.dmg', 'x
 export function assetUrl(release, build) {
   const name = `AfterFrame-${release.tag_name.replace(/^v/, '')}-${build}`;
   return release.assets.find((asset) => asset.name === name)?.browser_download_url ?? null;
+}
+
+// The version a file's link is of, null for the release page's.
+export function versionOf(url) {
+  return url.match(/\/releases\/download\/v([^/]+)\//)?.[1] ?? null;
+}
+
+export function versionText(version, zh) {
+  return zh ? `版本 ${version}` : `Version ${version}`;
 }
 
 export function mirrorUrl(build) {
@@ -57,8 +68,8 @@ async function thisComputer() {
   return { os, architecture: hints.architecture, version: hints.platformVersion, gpu };
 }
 
-// The main button takes that build's links and words; its own row goes from
-// the list of the others.
+// The main button takes that build's links, words and version; its own row goes
+// from the list of the others.
 async function setMain() {
   const build = pickBuild(await thisComputer());
   const rows = [...document.querySelectorAll('[data-build]')];
@@ -68,9 +79,15 @@ async function setMain() {
   document.querySelector('[data-main-label]').textContent = row.dataset.label;
   document.querySelector('[data-main-for]').textContent = row.querySelector('span').textContent;
   document.querySelector('[data-main="mirror"]').href = row.querySelector('[data-mirror]').href;
-  // The GitHub link is the release page's until GitHub answers (fill).
+  // The GitHub link can change once GitHub answers (fill). The version is the
+  // link's own: a new release has its Windows installer later than its DMGs.
   const github = row.querySelector('[data-github]');
-  const copy = () => { document.querySelector('[data-main="github"]').href = github.href; };
+  const zh = document.documentElement.lang.startsWith('zh');
+  const copy = () => {
+    document.querySelector('[data-main="github"]').href = github.href;
+    const version = versionOf(github.href);
+    if (version) document.querySelector('[data-release-version]').textContent = versionText(version, zh);
+  };
   copy();
   new MutationObserver(copy).observe(github, { attributes: true, attributeFilter: ['href'] });
 }
@@ -94,11 +111,6 @@ async function latestRelease() {
 
 async function fill() {
   const release = await latestRelease();
-  const zh = document.documentElement.lang.startsWith('zh');
-  const version = release.tag_name.replace(/^v/, '');
-  document.querySelectorAll('[data-release-version]').forEach((label) => {
-    label.textContent = zh ? `版本 ${version}` : `Version ${version}`;
-  });
   document.querySelectorAll('[data-github]').forEach((link) => {
     const url = assetUrl(release, link.dataset.github);
     if (url) link.href = url;

@@ -19,9 +19,9 @@ import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
 import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personalLogos";
 import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightness } from "../render/sampleBase";
-import { photoOf } from "../doc/commands";
-import { addPlaced, frameOf, hasCameraLogo, placedOf } from "../doc/frameCommands";
+import { addPlaced, frameOf, hasCameraLogo } from "../doc/frameCommands";
 import { placedAt } from "../doc/legacyLayers";
+import { isShownIn, leavesOn } from "../doc/nodeTree";
 
 // A layer's sizes are of 1920 px across the photo it is stored on.
 const TEXT_SIZE_BASIS = 1920;
@@ -38,16 +38,17 @@ function insideBands(geom, bands) {
 }
 
 // The rectangles what is on the artboard covers (logoPlacement.layerBoxes), in output px
-// of `geom`: what is on the photo by its layer, the rest by its box as laid out. A wash
-// is nothing a logo would collide with, and what is hidden is not drawn (the layout has
-// a box for it all the same). `layers`: the v1 layers, which have nothing hidden.
+// of `geom`: what is on the photo by its layer, the rest by its box as laid out. What is in a
+// group covers what it covers by itself, not all of the group's box. A wash is nothing a logo
+// would collide with, and what is hidden is not drawn (the layout has a box for it all the
+// same). `layers`: the v1 layers, which have nothing hidden.
 export function occupiedOn(geom, { doc, layout, layers, measure }) {
-  const attached = new Set(photoOf(doc).children.map(({ id }) => id));
+  const attached = new Set(leavesOn(doc, "photo").map(({ id }) => id));
   const frame = frameOf(doc);
   const elements = frame?.visible ? layout.resolved[frame.id] ?? [] : [];
   const ids = [
     ...elements.filter(({ type, visible }) => type !== "shape" && visible !== false).map(({ id }) => id),
-    ...placedOf(doc).filter(({ visible }) => visible).map(({ id }) => id),
+    ...leavesOn(doc, "board").filter(({ id, type }) => type !== "shape" && isShownIn(doc, id)).map(({ id }) => id),
   ];
   const boxes = ids.flatMap((id) => {
     const box = layout.boxes[id];
@@ -268,15 +269,20 @@ export function useFramePlacement({
 
   // "Save as template": the frame as it is seen (its margins, background, ratio and
   // camera, and everything on the artboard in the colours it is drawn in) becomes one of
-  // the user's frame templates. What is attached to the photo stays with the photo.
+  // the user's frame templates. What is attached to the photo stays with the photo, and the
+  // notice says so: a layer is attached by having been dragged onto it.
   async function saveFrameTemplate(name) {
     try {
       const res = await frameToolRef.current?.saveTemplate?.(name, { doc: editRef.current.doc, layout: layoutRef.current, measure });
       if (!res) return;
+      const leftOut = [
+        res.skipped && t("border.templateSkipped", { count: res.skipped }),
+        res.leftOnPhoto && t("border.templateOnPhoto", { count: res.leftOnPhoto }),
+      ].filter(Boolean);
       pushToast?.({
         title: t("border.templateSaved"),
-        message: res.skipped ? t("border.templateSkipped", { count: res.skipped }) : name,
-        ttl: res.skipped ? 7000 : 4000,
+        message: leftOut.length ? leftOut.join(" · ") : name,
+        ttl: leftOut.length ? 7000 : 4000,
       });
     } catch (error) {
       pushToast?.({ title: t("border.templateFailed"), message: String(error?.message || error), tone: "error", ttl: 7000 });

@@ -27,7 +27,7 @@ function show(crop, pad = null) {
 function showCrop(crop, { pad = null, freeAngle = 0 } = {}) {
   basis.current = shownView({ s1: PHOTO, crop, pad, freeAngle });
 }
-let options; // what the last write said besides the layers (writeLayers' onBoard)
+let options; // what the last write said besides the layers (commitLayers' onBoard, regroup)
 const commit = (change, given) => {
   layers = change(layers);
   layersRef.current = layers;
@@ -43,8 +43,9 @@ const copyNodes = (ids) => {
   if (chosen.length) copied = chosen;
 };
 const getCopiedLayers = () => copied;
-// Of which of it was on the artboard: none, unless a test says so.
+// Of which of it was on the artboard, and in groups: none, unless a test says so.
 const getCopiedOnBoard = () => new Set();
+const getCopiedTrees = () => copied.map((_, leaf) => ({ leaf, visible: true, locked: false }));
 
 beforeEach(() => {
   layers = [];
@@ -53,7 +54,7 @@ beforeEach(() => {
   layersRef.current = layers;
   basis = { current: null };
   show(null);
-  host = hookHost(useTool, { layersRef, commit, copyNodes, getCopiedLayers, getCopiedOnBoard, displayBasisRef: basis });
+  host = hookHost(useTool, { layersRef, commit, copyNodes, getCopiedLayers, getCopiedOnBoard, getCopiedTrees, displayBasisRef: basis });
 });
 
 // The tool with the selection the editor gives it.
@@ -253,7 +254,7 @@ describe("a pasted text", () => {
     host.tree.selectLayers([]);
     const pasted = paste();
     expect(pasted).toMatchObject({ x: 0.52, y: 0.52 });
-    expect(options).toEqual({ onBoard: [] });
+    expect(options).toEqual({ onBoard: [], regroup: [] });
     host.render();
     expect(host.tree.selectedIds).toEqual(new Set([pasted.id]));
   });
@@ -276,7 +277,7 @@ describe("a paste", () => {
     host.tree.pasteClipboard();
     const [ofA, ofB] = layers.slice(-2);
     expect([ofA.text, ofB.text]).toEqual(["a", "b"]);
-    expect(options).toEqual({ onBoard: [ofB.id] });
+    expect(options).toEqual({ onBoard: [ofB.id], regroup: [] });
     host.tree.pasteClipboard();
     expect(options.onBoard).toEqual([layers.at(-1).id]);
   });
@@ -287,13 +288,33 @@ describe("a paste", () => {
     const pasted = paste();
     expect(pasted.id).not.toMatch(/^frame\//);
     expect(pasted.tokenSource).toEqual({ content: "{camera_model}" });
-    expect(options).toEqual({ onBoard: [pasted.id] });
+    expect(options).toEqual({ onBoard: [pasted.id], regroup: [] });
+  });
+
+  it("of a group with a layer beside it is in a group like it, which is selected with the layer", () => {
+    copyAll([{ x: 0.3, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.6, y: 0.2 }]);
+    const group = { name: "Sky", opacity: 40, visible: false, locked: true };
+    const [a, b, c] = [0, 1, 2].map((leaf) => ({ leaf, visible: leaf !== 1, locked: leaf === 1 }));
+    host.render({ getCopiedTrees: () => [{ group, children: [b, { group, children: [a] }] }, c] });
+    expect(pasteAll(3)).toEqual(closeTo([{ x: 0.32, y: 0.52 }, { x: 0.52, y: 0.52 }, { x: 0.62, y: 0.22 }]));
+    const [ofA, ofB, ofC] = layers.slice(-3).map(({ id }) => id);
+    const [inner, outer] = options.regroup;
+    expect(inner).toEqual({ id: expect.stringMatching(/^group-\d+$/), ids: [ofA], group, leaves: { [ofA]: { visible: true, locked: false } } });
+    expect(outer).toEqual({
+      id: expect.stringMatching(/^group-\d+$/), ids: [ofB, inner.id], group: { ...group, visible: true, locked: false }, leaves: { [ofB]: { visible: false, locked: true } },
+    });
+    expect(inner.id).not.toBe(outer.id);
+    host.render();
+    expect(host.tree.selectedIds).toEqual(new Set([outer.id, ofC]));
+    // Each paste has groups of its own.
+    host.tree.pasteClipboard();
+    expect([inner.id, outer.id]).not.toContain(options.regroup[1].id);
   });
 
   it("is on the photo where none of what was copied was on the artboard", () => {
     copy(add());
     paste();
-    expect(options).toEqual({ onBoard: [] });
+    expect(options).toEqual({ onBoard: [], regroup: [] });
   });
 });
 

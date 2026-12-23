@@ -108,6 +108,7 @@ def _upsert_asset_row(
             modified_time = excluded.modified_time,
             metadata_json = excluded.metadata_json,
             app_rating = CASE
+                WHEN assets.rating_origin IS NOT NULL THEN assets.app_rating
                 WHEN assets.app_rating IS json_extract(assets.metadata_json, '$.rating') THEN excluded.app_rating
                 ELSE assets.app_rating
             END,
@@ -1050,7 +1051,7 @@ def set_asset_rating(
         updated += connection.execute(
             """
             UPDATE assets
-            SET app_rating = ?, updated_at = CURRENT_TIMESTAMP
+            SET app_rating = ?, rating_origin = 'user', updated_at = CURRENT_TIMESTAMP
             WHERE asset_id = ?
             """,
             (normalized, asset_id),
@@ -1145,7 +1146,7 @@ def set_asset_flag(
         updated += connection.execute(
             """
             UPDATE assets
-            SET app_flag = ?, updated_at = CURRENT_TIMESTAMP
+            SET app_flag = ?, flag_origin = 'user', updated_at = CURRENT_TIMESTAMP
             WHERE asset_id = ?
             """,
             (value, asset_id),

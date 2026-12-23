@@ -117,12 +117,13 @@ module.exports = (ctx) => {
     const assetId = String(args.asset_id);
     const given = await readGivenRecipe(args.recipe);
     const { format, quality } = encodeOf(args, given.encode);
-    const { detail, isRebased, isNeutral, note } = await photoOfRecipe(assetId, given);
+    const { detail, isRebased, isNeutral, note, madeOn } = await photoOfRecipe(assetId, given);
     const photoId = isRebased ? String(detail.asset_id) : assetId;
     const made = await renderEdit(photoId, {
       document: given.doc,
       needsDepth: given.needsDepth,
       exifItem: exifItemOf(detail),
+      ...(madeOn ? { madeOnExif: exifItemOf(madeOn) } : null),
       ...(isRebased ? { derivedFrom: assetId } : null),
       quality,
     }, { format, detail, neutral: isNeutral });
@@ -402,11 +403,15 @@ module.exports = (ctx) => {
               "layers need an id of their own. A picture is { kind: 'file', path } with an absolute path in the library's " +
               "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has. Its names are not " +
               "those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
-              "picture's scale is of the photo's width, beside it a layer is at place. Opacities are 0-100; fontSize, outlines, glows " +
+              "picture's scale is of the photo's width, beside it a layer is at place, and none is at both. Texts and pictures " +
+              "may be in a group, { id, type: 'group', kind: 'group', name, opacity, children }, on the photo, beside it or in " +
+              "another: each stays at its own anchor or place, the group's opacity is that of all of it at once, and it has no " +
+              "place, size or rotation of its own. A frame and a wash are in none. Opacities are 0-100; fontSize, outlines, glows " +
               "and shadows are in 1/1920 of the photo's width, beside the photo of the cropped photo's short edge; colors are " +
               "#rrggbb. A text with bind says what the photo's data does until its text is changed. A frame's words are changed " +
               "in the frame's overrides, { [key of the element in components]: { text } }, not in its template. A brand-logo is " +
-              "always that of the camera that took the photo",
+              "always that of the camera that took the photo, on the photo and beside it; one on a photo that doesn't say " +
+              "which took it stays as it is",
           },
           format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg; with a recipe, what its file is" },
           quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}, or with a recipe its file's; a PNG has none` },

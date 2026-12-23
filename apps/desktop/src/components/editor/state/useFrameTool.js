@@ -16,8 +16,8 @@ import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
 import { thumbPhoto } from "../render/thumbPhoto";
 import { mockupMatchFor } from "../mockups";
-import { photoOf } from "../doc/commands";
 import { createFrameResources } from "../doc/frameResources";
+import { leavesOn } from "../doc/nodeTree";
 import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { stableHash } from "../../../../shared/editGeometry.mjs";
@@ -145,7 +145,7 @@ export function useFrameTool({
   const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}`;
   // The depth, by which field it is, where something on the photo is behind the subject:
   // without one, another field draws them the same.
-  const behind = useMemo(() => !!doc && photoOf(doc).children.some(({ occlusion }) => occlusion && occlusion.z < 1), [doc]);
+  const behind = useMemo(() => !!doc && leavesOn(doc, "photo").some(({ occlusion }) => occlusion && occlusion.z < 1), [doc]);
   const thumbsDepth = behind ? depth : null;
 
   // Small framed previews of every template, each what clicking it puts on, so the panel
@@ -212,14 +212,14 @@ export function useFrameTool({
   // What is on the artboard as it is seen, as a new template (doc/userTemplate.js): the
   // edit's document and its layout with the colours the app gives (useEditDocument's),
   // and what the layout measures text with (useLayoutEnv's). Returns how many layers
-  // could not be kept.
+  // could not be kept, and how many stay with the photo they are on.
   async function saveTemplate(name, { doc, layout, measure }) {
     if (!transformedPreview) return null;
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
     const stickers = await stickersFor(doc);
-    const { template, skipped } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
+    const { template, skipped, leftOnPhoto } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
     await persistTemplates([template, ...userTemplates]);
-    return { template, skipped };
+    return { template, skipped, leftOnPhoto };
   }
   // The id never changes: an agent holding it keeps working after a rename.
   const renameTemplate = (id, name) => persistTemplates(userTemplates.map((t) => (t.id === id ? { ...t, name } : t)));

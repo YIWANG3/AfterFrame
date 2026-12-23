@@ -4,10 +4,13 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BringToFront, ClipboardPaste, Copy, Eye, EyeOff, Lock, LockOpen, Pencil, SendToBack, Trash2 } from "lucide-react";
+import {
+  BringToFront, ClipboardPaste, Copy, Eye, EyeOff, Group, ImageMinus, ImagePlus, Lock, LockOpen, Pencil, SendToBack, Trash2, Ungroup, Unlink,
+} from "lucide-react";
 import { Z } from "../../../ui/zIndex";
 import useDismiss from "../../../ui/useDismiss";
 import { formatKeys, shortcutLabel, shortcutPlatform, useShortcuts } from "../../../shortcuts/store";
+import { reasonLabel } from "./layerLabels";
 
 // Delete is ⌫ on a Mac, Del elsewhere (shared/shortcuts.mjs fixed.deleteLayer has both).
 const deleteKeys = () => formatKeys(shortcutPlatform() === "darwin" ? "Backspace" : "Delete");
@@ -18,10 +21,15 @@ const deleteKeys = () => formatKeys(shortcutPlatform() === "darwin" ? "Backspace
  *   hides, locks: what Show or Hide, Lock or Unlock does (layerCommands.hidesOf, locksOf):
  *     true hides or locks, false shows or unlocks, null: nothing to do it to
  *   can: { rename, forward, backward, copy, paste, delete }
- * → [[{ key, icon, label, keys, enabled }]]
+ *   actions: group, ungroup, attach or detach, and detachFrame of a template's instance: those
+ *     there are items for, each null where it can be done, else why not
+ * → [[{ key, icon, label, keys, enabled, title }]], title: why it can't be chosen
  */
-export function menuItems({ hides = null, locks = null, can = {} }, t) {
+export function menuItems({ hides = null, locks = null, can = {}, actions }, t) {
   const item = (key, icon, label, keys, enabled) => ({ key, icon, label: t(`layers.menu.${label}`), keys, enabled: !!enabled });
+  const action = (key, icon, keys = "") => (key in actions
+    ? [{ ...item(key, icon, key, keys, actions[key] === null), title: reasonLabel(actions[key], t) }]
+    : []);
   return [
     [item("rename", Pencil, "rename", "", can.rename)],
     [
@@ -32,6 +40,8 @@ export function menuItems({ hides = null, locks = null, can = {} }, t) {
       item("bringForward", BringToFront, "bringForward", shortcutLabel("editor.bringForward"), can.forward),
       item("sendBackward", SendToBack, "sendBackward", shortcutLabel("editor.sendBackward"), can.backward),
     ],
+    [...action("group", Group, shortcutLabel("editor.group")), ...action("ungroup", Ungroup, shortcutLabel("editor.ungroup"))],
+    [...action("attach", ImagePlus), ...action("detach", ImageMinus), ...action("detachFrame", Unlink)],
     [
       item("copy", Copy, "copy", formatKeys("Mod+KeyC"), can.copy),
       item("paste", ClipboardPaste, "paste", formatKeys("Mod+KeyV"), can.paste),
@@ -71,13 +81,14 @@ export default function LayerMenu({ x, y, state, t, onAction, onClose }) {
     >
       {groups.map((group, i) => (
         <div key={group[0].key} className={i ? "mt-1 border-t border-border/40 pt-1" : undefined}>
-          {group.map(({ key, icon: Icon, label, keys, enabled }) => (
+          {group.map(({ key, icon: Icon, label, keys, enabled, title }) => (
             <button
               key={key}
               type="button"
               role="menuitem"
               data-menu-item={key}
               disabled={!enabled}
+              title={title}
               className={[
                 "flex w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-[12px]",
                 enabled ? "cursor-pointer text-muted hover:bg-hover hover:text-text" : "cursor-default text-muted2/60",

@@ -43,6 +43,7 @@ TAGS = [
     "Duration#",
     "Title",
     "Artist",
+    "Copyright",
     "DateTimeOriginal",
     "CreateDate",
     "ModifyDate",
@@ -164,7 +165,7 @@ class _Process:
         self._process.stdout.close()
         self._lines.put(None)
 
-    def read(self, path: Path, timeout: float, *, artwork: bool = False) -> list[dict[str, Any]]:
+    def read(self, path: Path, timeout: float, *, artwork: bool = False, sharing: bool = False) -> list[dict[str, Any]]:
         assert self._process.stdin is not None
         self._sequence += 1
         ready = f"{{ready{self._sequence}}}".encode()
@@ -173,6 +174,10 @@ class _Process:
         # Stop at image data for photos, but a WAV may put its cover *after*
         # the samples. -fast2 would drop camera maker notes.
         options = "-G1\n-fast\n"
+        if sharing:
+            # Photo export needs credits in other namespaces, including
+            # fields after the image data. Don't change import's tag set.
+            options = "-G1\n-XMP-dc:Creator\n-XMP-dc:Rights\n-IPTC:By-line\n-IPTC:CopyrightNotice\n-Error\n-Warning\n"
         if path.suffix.lower() in AUDIO_EXTENSIONS:
             options = "-G1:4\n-Picture\n-PictureType#\n-CoverArt\n"
             if artwork:
@@ -223,7 +228,9 @@ class ExifTool:
         for _ in range(size):
             self._idle.put(None)  # started on first use
 
-    def read(self, path: Path, timeout: float = REQUEST_TIMEOUT_SECONDS, *, artwork: bool = False) -> dict[str, Any]:
+    def read(
+        self, path: Path, timeout: float = REQUEST_TIMEOUT_SECONDS, *, artwork: bool = False, sharing: bool = False
+    ) -> dict[str, Any]:
         """The file's tags as {"Group:Tag": value}; {} for a file ExifTool
         can't read. Raises ExifToolError when ExifTool itself fails."""
         if "\n" in str(path) or "\r" in str(path):  # one argument per line
@@ -234,7 +241,7 @@ class ExifTool:
                 if process is not None:
                     process.close()
                 process = _Process(self._command)
-            records = process.read(path.resolve(), timeout, artwork=artwork)
+            records = process.read(path.resolve(), timeout, artwork=artwork, sharing=sharing)
         except Exception:
             if process is not None:
                 process.close()

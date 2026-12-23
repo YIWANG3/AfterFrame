@@ -12,6 +12,7 @@ const instance = (expanded) => row("frame", { kind: "instance", parentId: "artbo
 const ELEMENTS = [row("frame/model", { kind: "element", parentId: "frame" }), row("frame/lens", { kind: "element", parentId: "frame" })];
 const opened = [ARTBOARD, instance(true), ...ELEMENTS, PHOTO, row("b"), row("a")];
 const closed = [ARTBOARD, instance(false), PHOTO, row("a")];
+const group = (expanded, hasChildren = true) => [PHOTO, row("g", { kind: "group", hasChildren, expanded }), ...(expanded ? [row("in", { parentId: "g", depth: 3 })] : [])];
 
 describe("a key on a row", () => {
   it("↑ and ↓ go to the row above and below, and stay at the ends", () => {
@@ -38,9 +39,19 @@ describe("a key on a row", () => {
     expect(treeMove(opened, "photo", "ArrowLeft")).toEqual({ focus: "artboard" });
   });
 
+  it("← and → close and open a group too, one with something in it", () => {
+    expect(treeMove(group(false), "g", "ArrowRight")).toEqual({ open: "g" });
+    expect(treeMove(group(true), "g", "ArrowRight")).toEqual({ focus: "in" });
+    expect(treeMove(group(true), "g", "ArrowLeft")).toEqual({ close: "g" });
+    expect(treeMove(group(true), "in", "ArrowLeft")).toEqual({ focus: "g" });
+    expect(treeMove(group(false), "g", "ArrowLeft")).toEqual({ focus: "photo" });
+    expect(treeMove(group(false, false), "g", "ArrowRight")).toEqual({ stay: true });
+  });
+
   it("Return and F2 name a row that can be named, and are taken on one that can't", () => {
     for (const key of ["Enter", "F2"]) {
       for (const id of ["a", "photo", "frame"]) expect(treeMove(opened, id, key)).toEqual({ rename: id });
+      expect(treeMove(group(false), "g", key)).toEqual({ rename: "g" });
       for (const id of ["artboard", "frame/model"]) expect(treeMove(opened, id, key)).toEqual({ stay: true });
     }
   });

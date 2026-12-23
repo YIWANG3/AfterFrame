@@ -3,7 +3,7 @@
 // (Any order of edits: editHistory.sequences.test.js.)
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { patchPhotoStyle } from "../photoStyle";
 import { carriedNodes, carryCrop, turnEdit } from "../state/cropGestures";
@@ -11,14 +11,16 @@ import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { rotateArtboard, setExportScale } from "./artboardCommands";
-import { boardOf, featherOf, patchPhoto, photoOf, setNodeFields, setOcclusion } from "./commands";
+import { boardOf, featherOf, patchPhoto, photoOf, removeNode, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { componentOf, detachElement, frameOf, patchOverride, placedOf, restoreAll, restoreElement, setOverride, unitOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
-import { createTransition } from "./transition";
+import { convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
+import { gathered } from "./nodeTree";
+import { createTransition, layOutColoured } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 const S1 = { w: 6048, h: 4024 };
@@ -522,7 +524,7 @@ describe("U2's commands", () => {
   it.each([
     ["restoreElement", framed, (doc) => restoreElement(doc, "model")],
     ["restoreAll", framed, restoreAll],
-    ["detachElement", framed, (doc) => detachElement(doc, "lens", { layout: layoutOf(doc), id: "mine" })],
+    ["detachElement", framed, (doc) => detachElement(doc, "lens", { env: ENV, seen: layOutColoured(doc, ENV), id: "mine" })],
     ["rotateArtboard", () => {}, (doc) => rotateArtboard(doc, layoutOf(doc))],
     ["setExportScale", () => {}, (doc) => setExportScale(doc, { mode: "long-edge", px: 2048 })],
     ["setOcclusion", () => {}, (doc) => setOcclusion(doc, "a", 0.4)],
@@ -593,7 +595,10 @@ describe("a run of layer edits that is waiting", () => {
 
 // The arrow keys (EditorOverlay's nudge): a key held down repeats, and is one step.
 describe("what the arrow keys move", () => {
-  const nudge = (ids, by) => h.nudgeLayers(h.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + by } : layer)), ids);
+  const nudge = (ids, by) => h.nudge(ids, (doc) => ids.reduce((out, id) => {
+    const { u, v } = nodeOf(out, id).anchor;
+    return setNodeFields(out, id, { anchor: { u: u + by, v } });
+  }, doc));
   beforeEach(() => h.commitLayers([text("a"), text("b")]));
 
   it("held down, is one step however many times it repeats; one undo takes it all back", () => {
@@ -837,6 +842,18 @@ describe("what is copied by the document's nodes", () => {
     for (const copy of h.copiedLayers) expect(copy).toEqual(read.get(copy.id));
   });
 
+  it("is for a group all that is in it, on the photo and on the artboard, each once, hidden or in a hidden group or not", () => {
+    const read = new Map(h.layers.map((layer) => [layer.id, layer]));
+    h.command((doc) => gathered(gathered(doc, ["b"], createGroup({ id: "h", visible: false })), ["a", "h"], createGroup({ id: "g" })));
+    h.command((doc) => setNodeFields(gathered(doc, ["own", "mine"], createGroup({ id: "k", visible: false })), "own", { visible: false }));
+    for (const [ids, copied] of [[["g"], ["a", "b"]], [["k"], ["own", "mine"]], [["h"], ["b"]], [["k", "mine", "g", "b", "frame/model"], ["a", "b", "frame/model", "own", "mine"]]]) {
+      h.copyNodes(ids);
+      expect(h.copiedLayers.map(({ id }) => id), String(ids)).toEqual(copied);
+      for (const copy of h.copiedLayers) expect(copy).toEqual(read.get(copy.id));
+      expect(h.copiedOnBoard).toEqual(new Set(copied.filter((id) => !["a", "b"].includes(id))));
+    }
+  });
+
   it("not the template, the photo, the artboard, or an element of a template that is hidden", () => {
     h.copyNodes(["b"]);
     for (const ids of [["frame", "photo", "artboard"], ["frame/nothing"]]) h.copyNodes(ids);
@@ -939,7 +956,7 @@ describe("what is pasted on another photo", () => {
 
   // Read just after the same text as the ground colours it, a text whose colour was picked
   // is read as the same values, and its copy keeps the colour all the same.
-  it("of a text whose colour was picked keeps it, though it was read as one whose colour is the ground's", () => {
+  it.each([["", (doc) => doc], [", in a group", (doc) => gathered(doc, ["t"], createGroup({ id: "g" }))]])("of a text whose colour was picked keeps it, though it was read as one whose colour is the ground's%s", (_where, put) => {
     const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
     h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
     open();
@@ -948,7 +965,7 @@ describe("what is pasted on another photo", () => {
     const auto = h.live.doc;
     const transition = createTransition({ s1: S1, blobs: h.blobs, env: () => env });
     const seen = transition.layers(auto).find(({ id }) => id === "t");
-    const picked = setNodeFields(auto, "t", { autoColor: false, fillColor: seen.fillColor, shadowColor: seen.shadowColor });
+    const picked = put(setNodeFields(auto, "t", { autoColor: false, fillColor: seen.fillColor, shadowColor: seen.shadowColor }));
     const layers = transition.layers(picked);
     const read = layers.find(({ id }) => id === "t");
     expect(valueEquals(read, seen)).toBe(true);
@@ -1680,6 +1697,79 @@ describe("what is made to every step", () => {
     expect(h.steps.map(({ cropView }) => cropView.zoom)).toEqual([1, 2, 2]);
     expect(h.index).toBe(1);
     expect(h.live).toBe(live);
+  });
+});
+
+describe("what went from the photo to the artboard and back", () => {
+  const memory = () => [h.crossings.depthOf("a"), h.crossings.wasDragged("a"), h.crossings.keptOnPhoto("a")];
+  const isAttached = () => !!nodeOf(h.live.doc, "a");
+  const dragTo = (x, y) => h.commitLayers(withLayer(h.layers, "a", { x, y }));
+  // As a command of the menu's does it: a step, and then what it was.
+  const across = (to) => {
+    const { doc } = h.live;
+    const node = [...photoOf(doc).children, ...placedOf(doc)].find(({ id }) => id === "a");
+    const { node: made, depths } = convertNode(node, to, h.contextOf(doc));
+    h.command((now) => {
+      const without = removeNode(now, "a");
+      return putConverted(without, made, (to === "photo" ? placeOnPhoto : placeOnBoard)(without), depths);
+    });
+    h.crossings.note(doc, h.live.doc, { dragged: false });
+  };
+  beforeEach(() => {
+    h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.5, left: 0 } } });
+    h.commitLayers([text("a")]);
+    h.command((doc) => setOcclusion(doc, "a", 0.4));
+  });
+
+  it("is known by how far behind the subject it was, whatever is undone", () => {
+    expect(memory()).toEqual([undefined, false, false]);
+    dragTo(0.3, 1.2);
+    expect([isAttached(), ...memory()]).toEqual([false, 0.4, true, false]);
+    h.undo();
+    expect([isAttached(), ...memory()]).toEqual([true, 0.4, true, false]);
+    h.redo();
+    dragTo(0.3, 0.4);
+    expect([isAttached(), nodeOf(h.live.doc, "a").occlusion?.z]).toEqual([true, 0.4]);
+  });
+
+  it("by a command is nothing a drag did, and the other way round", () => {
+    across("board");
+    expect([isAttached(), ...memory()]).toEqual([false, 0.4, false, false]);
+    // What a command put there stays there, dragged over the photo.
+    dragTo(0.3, 0.5);
+    expect([isAttached(), ...memory()]).toEqual([false, 0.4, false, false]);
+    across("photo");
+    expect([isAttached(), nodeOf(h.live.doc, "a").occlusion?.z, ...memory()]).toEqual([true, 0.4, 0.4, false, true]);
+    dragTo(0.3, 1.2);
+    dragTo(0.3, 0.5);
+    expect([isAttached(), ...memory()]).toEqual([true, 0.4, true, false]);
+  });
+
+  it("is of the photo that is open, in every rendition of it", () => {
+    dragTo(0.3, 1.2);
+    h.setPhoto({ s1: { w: S1.w / 2, h: S1.h / 2 }, source: { assetId: 1, path: "/a.jpg" } });
+    expect(memory()).toEqual([0.4, true, false]);
+    across("photo");
+    // The next one begins with its panels, with the editor closed in between or not.
+    h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 2, path: "/b.jpg" }, slices: BLANK_SLICES });
+    expect(memory()).toEqual([undefined, false, false]);
+    create();
+    open();
+    h.commitLayers([text("a")]);
+    across("board");
+    expect(memory()).toEqual([null, false, false]);
+    h.end();
+    expect(memory()).toEqual([undefined, false, false]);
+  });
+
+  it("is told to a command, with an env there always is", () => {
+    const nothing = createEditHistory({ get: () => view, set: () => {} }, { env: () => null });
+    nothing.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
+    for (const edits of [h, nothing]) {
+      const ctx = edits.contextOf(edits.live.doc);
+      expect(ctx.layout).toBe(edits.layoutOf(edits.live.doc));
+      expect([typeof ctx.env.measure, typeof ctx.measure, ctx.blobs, ctx.crossings]).toEqual(["function", "function", edits.blobs, edits.crossings]);
+    }
   });
 });
 

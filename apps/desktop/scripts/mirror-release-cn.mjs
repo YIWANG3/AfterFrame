@@ -10,7 +10,9 @@
 //
 // Every file is checked against the SHA-256 GitHub lists for it before it goes
 // up, so the mirror serves the same bytes as the release. After the upload each
-// one is fetched back anonymously and its size and MD5 compared.
+// one is fetched back anonymously and its size and MD5 compared. Then the site is
+// deployed again, so its download pages link this release's files
+// (site/scripts/release-links.mjs).
 //
 // Needs COS_SECRET_ID and COS_SECRET_KEY, in the environment or in the
 // repository's .env: a CAM sub-user's key that can write this bucket only.
@@ -205,6 +207,13 @@ async function main() {
     log(`✓ ${mirrorBase()}/${file.versionedKey}`);
   }
   log(`done: ${MIRROR.bucket} serves ${args.tag}, and latest/ points at it`);
+
+  try {
+    execFileSync("gh", ["workflow", "run", "deploy-pages.yml", "--repo", REPO, "--ref", "main"], { stdio: "pipe" });
+    log("started the site's deploy, for the download pages' links");
+  } catch (error) {
+    log(`note: couldn't start the site's deploy (${String(error.stderr || error.message).trim()}); run it by hand: gh workflow run deploy-pages.yml --ref main`);
+  }
 
   const notes = path.join(ROOT, "docs", "releases", `${args.tag}.md`);
   if (fs.existsSync(notes)) {

@@ -6,12 +6,13 @@ const { BIND_EXIF_FIELDS, BIND_TOKENS, MAX_GLOWS } = require("../../shared/editD
 
 const WHAT_ONE_IS = "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone";
 const PHOTO = "the artboard hugs one photo, its driver, whose source is { kind: \"source\", sid }";
-const LAYER = "a layer is a text or an image (a sticker is one); on the photo, a wash too";
-const NESTED = "only the photo has layers in it, and those have none";
+const LAYER = "a layer is a text, an image (a sticker is one) or a group of them; on the photo, a wash too";
+const NESTED = "only the photo and a group have layers in them";
+const GROUP = "a group's kind is \"group\": it is as large as what is in it, and cuts nothing off";
 const PICTURE = "a picture is { kind: \"file\", path } or { kind: \"asset\", sha1, ext }";
 const TEMPLATE = "a frame, its slots and its template stay as they were read: what is changed of an element is in the frame's overrides";
 const NAMED = "an adjustment or a mask has an id of its own, and v: 1";
-const DEPTH = "only a layer on the photo can be behind its subject: occlusion is null or { mask, z }, the id of one of the photo's masks, and from 0, the farthest, to 1, before everything";
+const DEPTH = "only a layer on the photo can be behind its subject; of a group each layer in it can, not the group: occlusion is null or { mask, z }, the id of one of the photo's masks, and from 0, the farthest, to 1, before everything";
 const RATIO = "a ratio is \"W:H\", or null for the photo's own shape";
 const SLICES = "how the picture is split stays as it was read, or is null";
 const LATER = "a later version of AfterFrame made it";
@@ -70,8 +71,10 @@ const WORDS = {
   "unknown-node": LAYER,
   "bad-node": LAYER,
   "attached-type": LAYER,
-  layer: "a layer over the photo is a text, an image or the frame",
-  "attached-children": NESTED,
+  "unknown-group": GROUP,
+  "clip-size": GROUP,
+  layer: "over the photo are texts, images, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group",
+  "attached-children": `${NESTED}: leave children out, an empty list too`,
   children: NESTED,
   anchor: "a layer on the photo is at anchor: { u, v }, its middle, 0 to 1 across the photo and down it",
   place: "a layer on the artboard is at place: { h: { edge, d }, v: { edge, d }, of: \"parent\" }: how far it is, in parts of the photo's short edge, " +
@@ -116,7 +119,7 @@ const WORDS = {
 
 // Where a code of many values is of one there is more to say of.
 const OTHERS = {
-  "fill.kind": FILL, ".blend": WORDS.blend, "place.of": WORDS.place, "encode.format": "it is \"jpeg\", \"png\" or \"webp\"",
+  "fill.kind": FILL, ".blend": WORDS.blend, ".opacity": "an opacity is a number from 0 to 100", "place.of": WORDS.place, "encode.format": "it is \"jpeg\", \"png\" or \"webp\"",
   ".glowIntensity": `it is how often the glow is drawn over itself, ${MAX_GLOWS} times at most`,
 };
 
@@ -130,4 +133,4 @@ function said(code, at = "") {
 /** The error for `at` of a recipe, or for all of it. */
 const refused = (at, why) => new Error(`recipe${at ? `.${at}` : ""}: ${why}`);
 
-module.exports = { FILL, said, refused };
+module.exports = { FILL, NESTED, said, refused };

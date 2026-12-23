@@ -1,8 +1,9 @@
 // The artboard's panel, which is the Frame tool's and Properties' with nothing selected
 // (docs/edit-document.md 8.6 and 13.3): the templates, the artboard (its ratio and turning
 // it, margins, background, the photo's corners and shadow, the export size, Split), the
-// camera when a template plays the photo back on one, and what to add to the frame. Under them the inspector of the layer selected; with none,
-// nothing: no other layer stands in.
+// camera when a template plays the photo back on one, and what to add to the frame. Under them
+// the inspector of the layer selected, or what a group and several have (SelectionSection);
+// with none, nothing: no other layer stands in.
 
 import { useTranslation } from "react-i18next";
 import { Undo2, Redo2, RotateCcw } from "lucide-react";
@@ -16,6 +17,7 @@ import { isOverlayLayer, isStickerLayer, isTextLayer } from "../layerStack";
 import { Section } from "../text/controls";
 import LayerInspector from "../text/LayerInspector";
 import { useRememberTextStyle } from "../text/textStyleMemory";
+import SelectionSection from "./SelectionSection";
 
 export default function ArtboardInspector({
   layers = [],
@@ -34,6 +36,9 @@ export default function ArtboardInspector({
   onDepthCommit,
   // What the sizes on this panel are shown against (EditorOverlay's styleBasis).
   styleBasis = "",
+  // Of a group or of two and more selected: SelectionSection's.
+  align = null,
+  opacity = null,
   onReset,
   onUndo,
   onRedo,
@@ -109,9 +114,10 @@ export default function ArtboardInspector({
   onCanvasMockup,
 }) {
   const { t } = useTranslation("editor");
-  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden.
+  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden. A
+  // group is no layer here, but one selected with it is not alone: they have what several have.
   const selected = [...selectedIds].map(layerOf).filter(Boolean);
-  const current = selected.length === 1 ? selected[0] : null;
+  const current = selected.length === 1 && !align && !opacity ? selected[0] : null;
   const inspected = isTextLayer(current) || isStickerLayer(current) || isOverlayLayer(current) ? current : null;
   useRememberTextStyle(current, isAttached, styleBasis);
 
@@ -164,6 +170,7 @@ export default function ArtboardInspector({
               onChooseCameraLogo={onChooseCameraLogo}
             />
           </Section>
+          <SelectionSection t={t} align={align} opacity={opacity} />
           <LayerInspector
             layer={inspected}
             onPatchCoalesced={onPatchCoalesced}

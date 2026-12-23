@@ -4,13 +4,16 @@ import { Select } from "../ui";
 
 // The same selection in the editor, collage and Settings. Opening Settings
 // from a tool leaves its canvas and the selected preset in place.
-export default function ExportPresetPicker({ disabled, settings = false, wide = settings }) {
+export default function ExportPresetPicker({ disabled, settings = false, wide = settings, onSelect }) {
   const { presets, preset, select } = useExportPresets();
   const { t } = useTranslation("settings");
   const destination = preset?.destination === "fixed" ? preset.folder : preset && t(`exports.${preset.destination}`);
   function change(id) {
     if (id === "manage") window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "export" } }));
-    else select(id);
+    else {
+      select(id);
+      onSelect?.();
+    }
   }
   return (
     <Select

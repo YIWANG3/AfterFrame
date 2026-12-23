@@ -3,7 +3,7 @@
 // the edit there is.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { validateDoc } from "../../../shared/editDocument.mjs";
+import { createGroup, deepFreeze, validateDoc } from "../../../shared/editDocument.mjs";
 import { testHooks } from "../../testHooks";
 import { createTestHooks } from "../../testing/createTestHooks";
 import { testHooksInPlace } from "../../testing/testHooksInPlace";
@@ -15,7 +15,8 @@ import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
 import { EXIF, envOf } from "./doc/testing/todaysFrame";
-import { artboardLayersOf, asWritten, createEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
+import { gathered } from "./doc/nodeTree";
+import { artboardLayersOf, asWritten, createEditorTestApi, framedLike, nodesOf, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { depthPlacement } from "./render/depthProjection";
@@ -720,6 +721,10 @@ describe("what the specs read and write of the layers", () => {
     expect(attachedLayers).toEqual([]);
     edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
     expect(api.getState().attachedLayers).toEqual(["on it"]);
+    // In a group, it is what is in it.
+    edit.attach(createDefaultLayer({ id: "over it", text: "over it", x: 0.5, y: 0.5 }));
+    edit.run((doc) => gathered(doc, ["over it"], createGroup({ id: "g" })));
+    expect(api.getState().attachedLayers).toEqual(["on it", "over it"]);
   });
 
   it("are not a logo the camera has none of", () => {
@@ -748,6 +753,60 @@ describe("what the specs read and write of the layers", () => {
     }
     // A deleted element is none of them.
     expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
+  });
+
+  it("are in a group too, each with the group it is in, and not drawn where that is hidden", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText(), ownText({ id: "other", x: 0.2 }));
+    const flat = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
+    expect(flat.map(({ parent }) => parent)).toEqual([null, null, null, null, null]);
+    const doc = gathered(gathered(edit.doc, ["mine"], createGroup({ id: "g" })), ["g", "other"], createGroup({ id: "h" }));
+    const of = (at) => artboardLayersOf(at, resolveArtboard(at, { ...envOf(EXIF["Canon R5"]), version: 1 }));
+    expect(of(doc)).toEqual(flat.map((layer) => ({ ...layer, parent: { mine: "g", other: "h" }[layer.id] ?? null })));
+    expect(of(setNodeFields(doc, "h", { visible: false })).map(({ id, shown, box }) => [id, shown, !!box]).slice(-2)).toEqual([["mine", false, false], ["other", false, false]]);
+  });
+});
+
+describe("the nodes of the document", () => {
+  const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
+  const grouped = () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
+    for (const [id, x] of [["a", 0.2], ["b", 0.8]]) edit.attach(createDefaultLayer({ id, text: id, x, y: 0.5 }));
+    const onPhoto = gathered(edit.doc, ["a", "b"], createGroup({ id: "g", opacity: 40, locked: true }));
+    return deepFreeze(gathered(onPhoto, ["mine"], createGroup({ id: "h", visible: false })));
+  };
+
+  it("are each with what it is in and what it says of itself, in the order they are drawn", () => {
+    const nodes = nodesOf(grouped(), env);
+    expect(nodes.map(({ quad: _quad, ...node }) => node)).toEqual([
+      { id: "artboard", type: "artboard", parentId: null, opacity: null, visible: null, locked: null },
+      { id: "photo", type: "image", parentId: "artboard", opacity: 100, visible: true, locked: false },
+      { id: "g", type: "group", parentId: "photo", opacity: 40, visible: true, locked: true },
+      { id: "a", type: "text", parentId: "g", opacity: 100, visible: true, locked: false },
+      { id: "b", type: "text", parentId: "g", opacity: 100, visible: true, locked: false },
+      { id: "frame", type: "instance", parentId: "artboard", opacity: 100, visible: true, locked: false },
+      { id: "h", type: "group", parentId: "artboard", opacity: 100, visible: false, locked: false },
+      { id: "mine", type: "text", parentId: "h", opacity: 100, visible: true, locked: false },
+    ]);
+  });
+
+  it("are where they are on the artboard, a group around what is in it, on the photo too", () => {
+    const at = Object.fromEntries(nodesOf(grouped(), env).map(({ id, quad }) => [id, quad]));
+    expect([at.artboard, at.frame]).toEqual([null, [[0, 0], [1, 0], [1, 1], [0, 1]]]);
+    const [photo, a, b, g, mine] = ["photo", "a", "b", "g", "mine"].map((id) => affine.bbox(at[id]));
+    // On the photo's middle, one left and one right of it, and under the photo.
+    expect([a.y > photo.y, b.y + b.h < photo.y + photo.h, a.x + a.w < 0.5, b.x > 0.5, mine.y > photo.y + photo.h, mine.y + mine.h < 1]).toEqual(Array(6).fill(true));
+    expect([g.x, g.y, g.x + g.w]).toEqual([a.x, a.y, b.x + b.w].map((n) => expect.closeTo(n, 12)));
+    expect(at.h.map(([x, y]) => [x, y])).toEqual(at.mine.map((point) => point.map((n) => expect.closeTo(n, 12))));
+  });
+
+  it("are read of the edit as it is now, with nothing laid out but the photo too", () => {
+    const edit = openBoard();
+    const { measure } = envOf({});
+    const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, editRef: { get current() { return { doc: edit.doc }; } }, layoutEnv: { env: null, measure, pictureSize: () => null } });
+    expect(api.getNodes().map(({ id }) => id)).toEqual(["artboard", "photo"]);
+    edit.attach(createDefaultLayer({ id: "a", text: "wide", x: 0.5, y: 0.5 }));
+    const [, , { quad }] = api.getNodes();
+    expect(affine.bbox(quad).w).toBeGreaterThan(0.01);
   });
 });
 

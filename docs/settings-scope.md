@@ -11,6 +11,8 @@ app settings are the default and do not need a repeated label:
 
 | Area | Setting or data | Scope | Storage |
 | --- | --- | --- | --- |
+| Library | Catalog history, pins and last opened path | This app, excluded from transfer | Application settings |
+| Library | Linked Lightroom Classic and Capture One catalogs, per-file version records, field and album ownership | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | Library | Watched directories | Current Catalog | `.afcatalog/settings.json` |
 | Library | Assets, roots, tags, collections, annotations, jobs | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | Library | Merge RAW+JPG with the same name (`raw_pairs`, docs/raw-jpg-pairing-plan.md) | Current Catalog | `app_settings` in `.afcatalog/catalog.sqlite3` |

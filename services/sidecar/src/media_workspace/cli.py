@@ -539,7 +539,8 @@ def build_parser() -> argparse.ArgumentParser:
     relink_folder_p.add_argument("--asset-id", action="append",
                                  help="Assets to look for; none: every asset the catalog holds as missing")
 
-    subparsers.add_parser("catalog-roots", parents=[common])
+    subparsers.add_parser("catalog-source", parents=[common]).add_argument("--request", required=True)
+    subparsers.add_parser("catalog-roots", parents=[common]).add_argument("--references", action="store_true")
     register_roots_parser = subparsers.add_parser("register-roots", parents=[common])
     register_roots_parser.add_argument("--root-type", choices=["raw", "image"], required=True)
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
@@ -911,6 +912,7 @@ def build_parser() -> argparse.ArgumentParser:
     # with sharp's withExif — sharp cannot copy EXIF between pixel buffers).
     read_meta_p = subparsers.add_parser("read-image-metadata", parents=[common])
     read_meta_p.add_argument("--path", type=Path, required=True)
+    read_meta_p.add_argument("--sharing", action="store_true", help="Read allowed fields for a filtered export")
 
     # A full-size JPEG of an original the renderer can't decode (HEIF, PSD, TIFF,
     # where there is no sips): Electron's media:// serves it in the original's place.
@@ -918,6 +920,7 @@ def build_parser() -> argparse.ArgumentParser:
     transcode_p.add_argument("--source", type=Path, required=True)
     transcode_p.add_argument("--output", type=Path, required=True)
     transcode_p.add_argument("--quality", type=int, default=None, help="JPEG quality; near-lossless by default")
+    transcode_p.add_argument("--export-png", action="store_true", help="Decode a still at full size for photo export")
 
     return parser
 
@@ -1005,13 +1008,23 @@ def _cmd_annotation_list_models(args) -> int:
 
 
 def _cmd_transcode_image(args) -> int:
-    from .preview_service import transcode_to_jpeg
-    transcode_to_jpeg(args.source, args.output, **({"quality": args.quality} if args.quality else {}))
+    if args.export_png:
+        from .imaging import decode_export_png
+        if not decode_export_png(args.source, args.output):
+            print(json.dumps({"problem": "multiple"}))
+            return 0
+    else:
+        from .preview_service import transcode_to_jpeg
+        transcode_to_jpeg(args.source, args.output, **({"quality": args.quality} if args.quality else {}))
     print(json.dumps({"output": str(args.output)}))
     return 0
 
 
 def _cmd_read_image_metadata(args) -> int:
+    if args.sharing:
+        from .metadata import sharing_fields
+        print(json.dumps(sharing_fields(args.path), ensure_ascii=False))
+        return 0
     meta = extract_image_candidate(args.path)
     print(json.dumps({
         "capture_time": meta.capture_time,
@@ -1020,6 +1033,8 @@ def _cmd_read_image_metadata(args) -> int:
         "lens_model": meta.lens_model,
         "lens_make": meta.lens_make,
         "software": meta.software,
+        "artist": meta.artist,
+        "copyright": meta.copyright,
         "iso": meta.iso,
         "aperture": meta.aperture,
         "shutter_speed": meta.shutter_speed,
@@ -1085,6 +1100,17 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(search_catalog_reference(resolve_catalog(args.catalog).db_path, sys.stdin.buffer)))
         return 0
 
+    # Checking an external catalog must not initialize a new empty target.
+    if args.command == "catalog-source" and json.loads(args.request).get("action") in ("preview", "list"):
+        import sqlite3
+        from contextlib import closing
+
+        catalog = resolve_catalog(args.catalog)
+        if not catalog.db_path.exists():
+            with closing(sqlite3.connect(":memory:")) as scratch:
+                scratch.row_factory = sqlite3.Row
+                init_db(scratch)
+                return _dispatch(parser, args, catalog, scratch)
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()
     connection = connect(catalog.db_path)
@@ -2396,6 +2422,13 @@ def _cmd_delete_image_assets(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_catalog_source(args, connection, catalog, parser):
+    from .external.sync import command
+
+    print(json.dumps(command(connection, catalog, json.loads(args.request))))
+    return 0
+
+
 def _cmd_catalog_roots(args, connection, catalog, parser):
     payload = [
         {
@@ -2406,6 +2439,10 @@ def _cmd_catalog_roots(args, connection, catalog, parser):
         }
         for row in list_catalog_roots(connection)
     ]
+    if args.references:
+        payload.extend({"path": row[0], "exact": True} for row in connection.execute(
+            "SELECT DISTINCT canonical_path FROM catalog_source_items JOIN assets USING(asset_id)"
+        ))
     print(json.dumps(payload, indent=2))
     return 0
 
@@ -2720,6 +2757,7 @@ COMMAND_HANDLERS = {
     "set-raw-pairs-mode": _cmd_set_raw_pairs_mode,
     "notice-raw-pairs": _cmd_notice_raw_pairs,
     "raw-pair-files": _cmd_raw_pair_files,
+    "catalog-source": _cmd_catalog_source,
     "catalog-roots": _cmd_catalog_roots,
     "register-roots": _cmd_register_roots,
     "summary": _cmd_summary,

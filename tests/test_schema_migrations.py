@@ -319,6 +319,7 @@ class VersionedUpgradeTest(unittest.TestCase):
         # needs an old catalog and assertions about its data after init_db.
         cases = {
             16: (self._prepare_v15_faces_and_groups, self._check_people),
+            17: (self._prepare_v16_ratings, self._check_ratings),
         }
         self.assertEqual(set(cases), set(range(16, SCHEMA_VERSION + 1)),
                          "Register an old-catalog upgrade case for each new schema version")
@@ -338,6 +339,23 @@ class VersionedUpgradeTest(unittest.TestCase):
                 version = connection.execute("SELECT schema_version FROM catalog_info").fetchone()[0]
                 self.assertEqual(version, SCHEMA_VERSION)
                 check(connection)
+
+    def _prepare_v16_ratings(self, connection: sqlite3.Connection) -> None:
+        connection.execute("ALTER TABLE assets DROP COLUMN rating_origin")
+        connection.execute("ALTER TABLE assets DROP COLUMN flag_origin")
+        connection.execute("ALTER TABLE collection_items DROP COLUMN catalog_source")
+        for table in ("catalog_source_tags", "catalog_source_items", "catalog_sources"):
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
+            "fingerprint, file_size, modified_time, app_rating, app_flag) "
+            "VALUES ('image_b', 'image', '/p/b.jpg', 'b', 'b', 'b', '.jpg', 'fp', 1, '2026-01-01', 4, 0)"
+        )
+
+    def _check_ratings(self, connection: sqlite3.Connection) -> None:
+        row = connection.execute("SELECT app_rating, app_flag, rating_origin, flag_origin FROM assets").fetchone()
+        self.assertEqual(tuple(row), (4, 0, "user", "user"))
+        self.assertEqual(connection.execute("SELECT count(*) FROM catalog_sources").fetchone()[0], 0)
 
     def _prepare_v15_faces_and_groups(self, connection: sqlite3.Connection) -> None:
         # Pets (v16) added a subject to face rows and groups. All existing

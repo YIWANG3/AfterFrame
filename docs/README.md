@@ -25,6 +25,7 @@
 
 | 文档 | 状态 |
 |---|---|
+| [catalog-history-sync.md](catalog-history-sync.md) | 历史图库切换，Lightroom Classic 和 Capture One 导入与单向同步 |
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
 | [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；Phase 3 未开始 |
 | [mcp-parity-plan.md](mcp-parity-plan.md) | Phase 1–2 已实现（17→34 tools）；Phase 3–4 未开始 |
@@ -39,7 +40,7 @@
 | [pet-recognition-design.md](pet-recognition-design.md) | 阶段 1、2 已实现（2026-11-23，`feat/pet-recognition`）：猫狗个体识别，并进人物任务、schema 16、人物与宠物同一面墙、含宠物筛选、MCP；宠物模型待传 `models` release，打包脚本等阶段 0.5；第 13 节 1 项待定（魔搭镜像） |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
 | [feature-modules-plan.md](feature-modules-plan.md) | LUT、AI 重绘、贴纸提取的迁移记录。§12 说明清单 v2 和旧版的区别，§13 记录各功能的 i18n namespace。 |
-| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做到 RC1（每次保存都存下这次编辑，能从原图再次编辑），下一步是 U3：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、T1、T2、RC1、RC2、U1 到 U6、R6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做到 U3（编组、几个图层一起变换、附着与分离），下一步是 U4：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、T1、T2、RC1、RC2、U1 到 U6、R6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 

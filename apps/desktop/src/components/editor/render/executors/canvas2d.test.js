@@ -205,7 +205,7 @@ describe("prepare and paint", () => {
     const some = asked();
     const loaded = await prepare(plan, { pictures: some, mockupImage, blobs: of.blobs }, { layers: true });
     expect(loaded.layers.length).toBeGreaterThan(0);
-    expect(some.loadLayerPictures).toHaveBeenCalledWith(loaded.layers);
+    expect(some.loadLayerPictures).toHaveBeenCalledWith(loaded.layers.map(({ layer }) => layer));
     expect(mockupImage).toHaveBeenCalledTimes(1);
     expect(loaded.cameraImage).toBe("camera");
     // A layer alone loads nothing, whatever is asked.

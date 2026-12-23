@@ -4,8 +4,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
 import api from "../api";
+import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { Z } from "../ui";
 import { menuOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
@@ -14,7 +15,7 @@ import { formatKeys, shortcutLabel } from "../shortcuts/store";
 import { flattenForPicker } from "./folderTree";
 import { submenuPlacement } from "./submenuPlacement";
 
-function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, children }) {
+function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, disabled = false, children }) {
   const { t: tc } = useTranslation("common");
   const [subOpen, setSubOpen] = useState(false);
   // Where the open submenu sits, once measured (submenuPlacement).
@@ -80,10 +81,11 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, childr
       type="button"
       className={[
         "flex w-full rounded-md items-center justify-between px-3 py-1.5 text-left text-[12px]",
-        locked ? "cursor-default text-muted2" : "cursor-pointer text-muted hover:bg-hover hover:text-text",
+        locked || disabled ? "cursor-default text-muted2" : "cursor-pointer text-muted hover:bg-hover hover:text-text",
       ].join(" ")}
       title={locked ? tc(LOCKED_HINT_KEY) : undefined}
-      onClick={locked ? undefined : onClick}
+      disabled={disabled}
+      onClick={locked || disabled ? undefined : onClick}
     >
       <span className="flex items-center gap-2.5">
         {Icon && <Icon className="h-3.5 w-3.5" />}
@@ -112,8 +114,9 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopySmallImage, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
+  const canCopySmall = useSmallImageAvailable(item, onCopySmallImage && (assetIds?.length ?? 1) === 1);
   const menuRef = useRef(null);
   useDismiss(menuRef, onClose);
 
@@ -287,6 +290,9 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
       <MenuItem icon={Files} label={t("gallery.menu.fileActions")}>
         {onExport && (
           <MenuItem icon={Download} label={t("gallery.menu.export")} shortcut={shortcutLabel("app.export")} onClick={() => { onExport(assetIds); onClose(); }} />
+        )}
+        {onCopySmallImage && (
+          <MenuItem icon={Images} label={t("gallery.menu.copySmallImage")} disabled={!canCopySmall} onClick={() => { onCopySmallImage(item); onClose(); }} />
         )}
         {onExportPickList && (
           <MenuItem icon={FileSpreadsheet} label={t("gallery.menu.exportPickList")} onClick={() => { onExportPickList(assetIds || [item.asset_id]); onClose(); }} />

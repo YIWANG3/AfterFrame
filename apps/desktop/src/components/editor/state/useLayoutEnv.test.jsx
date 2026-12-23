@@ -651,6 +651,9 @@ describe("prepare", () => {
     expect(prepared.exif).toBe(made.mock.calls[0][0]);
     expect([...prepared.pictures.keys()]).toEqual(["logo canon"]);
     expect(prepared.pictures.get("logo canon")).toBe(env.resources.frame.get("logos", { key: "canon" }));
+    // And what it was laid out with, that logo in it: a command that goes by the layout has the same.
+    expect(layouts.made.every(({ env: laidWith }) => laidWith === prepared.env)).toBe(true);
+    expect(prepared.env.logoImage({ key: "canon" })).toBe(prepared.pictures.get("logo canon"));
     // Laid out on the side: the edit's document is not, nor anything tried on.
     expect(env.doc).toBe(null);
     expect(layouts.made.every(({ doc }) => doc === FRAMED)).toBe(true);

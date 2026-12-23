@@ -1,11 +1,15 @@
 // Properties' panel of the template's instance (docs/edit-document.md 8.3, U2): the templates,
 // with what of the one that is on is changed and deleted, and the camera when it plays the
 // photo back on one. Its props are the artboard's panel's of the same names
-// (ArtboardInspector), so one set of them serves both.
+// (ArtboardInspector), so one set of them serves both; and `detachFrame`, to have what the
+// template shows as layers of the user's own: { onDetach(), reason }, reason null where it can
+// be, else why not (layerLabels.reasonLabel).
 
 import { useTranslation } from "react-i18next";
+import { Unlink } from "lucide-react";
 import MockupControls from "../components/MockupControls";
 import TemplateSection from "../components/frame/TemplateSection";
+import { reasonLabel } from "../layers/layerLabels";
 import { Section } from "../text/controls";
 
 export default function InstanceInspector({
@@ -13,11 +17,30 @@ export default function InstanceInspector({
   onApplyPreset, onClearPreset, onSaveTemplate, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate,
   changedElements = 0, removedElements = [], onRestoreAll, onRestoreRemoved,
   canvasMockup = null, mockupRotation = 0, mockupMissing = null, onCanvasMockup,
+  detachFrame,
 }) {
   const { t } = useTranslation("editor");
+  const canDetach = detachFrame.reason === null;
+  // Greyed it still shows its title, which says why.
+  const detach = (
+    <button
+      type="button"
+      data-testid="instance-detach-all"
+      disabled={!canDetach}
+      title={reasonLabel(detachFrame.reason, t)}
+      onClick={() => detachFrame.onDetach()}
+      className={[
+        "-my-1 -mr-2 inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors",
+        canDetach ? "text-muted hover:bg-hover hover:text-text" : "cursor-default text-muted2/50",
+      ].join(" ")}
+    >
+      <Unlink className="h-3 w-3" />
+      {t("layers.menu.detachFrame")}
+    </button>
+  );
   return (
     <>
-      <Section label={t("frame.templates")}>
+      <Section label={t("frame.templates")} action={detach}>
         <TemplateSection
           templates={framePresets}
           thumbs={frameThumbs}

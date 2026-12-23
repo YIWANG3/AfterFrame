@@ -10,7 +10,7 @@ import Button from "../ui/Button";
    open an existing one, or browse the bundled sample library (created on
    first click — see openSampleCatalog in main). App renders it when
    info.catalogPath is empty. */
-export default function WelcomeOverlay({ onCreate, onOpen, onSample, sampleBusy = false, web = false }) {
+export default function WelcomeOverlay({ onCreate, onOpen, onHistory, onSample, sampleBusy = false, web = false }) {
   const { t } = useTranslation("app");
 
   return (
@@ -53,6 +53,7 @@ export default function WelcomeOverlay({ onCreate, onOpen, onSample, sampleBusy 
           </Button>
         </div>
 
+        {!web && <Button variant="ghost" className="mt-2" onClick={onHistory}>{t("history.title")}</Button>}
         <p className="mt-6 text-[11px] leading-relaxed text-muted2">{t(web ? "welcome.webExplainer" : "welcome.explainer")}</p>
       </div>
     </div>

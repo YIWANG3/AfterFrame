@@ -12,6 +12,7 @@ const saveFile = require("./saveFile");
 const { createHeldOriginals } = require("../heldOriginals");
 const { createImageMetadataWriter } = require("../imageMetadata");
 const { fingerprintOf, writtenAs } = require("../editRecipes");
+const { withExifBlock, withExifText } = require("../exif");
 
 const SOURCE_FIELDS = { camera_make: "TestMake", camera_model: "TestCam X1", iso: 200 };
 const XMP = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
@@ -415,19 +416,23 @@ test("another library opened meanwhile is not asked about the photo", async (t) 
 // ── A saved file, edited again from its photo ────────────────────────────────
 
 // A Display P3 photo with an orientation tag, a file cut from it, and that one opened with
-// the photo as what it is read from.
-async function editedAgain(t, options, format = "jpeg") {
+// the photo as what it is read from. `author`: the photo's, in its EXIF.
+const AUTHOR = "林晓";
+async function editedAgain(t, options, format = "jpeg", author = AUTHOR) {
   // Each file has metadata of its own, as the copy of the saved one would be read too.
   const app = setup(t, { readSourceMetadata: async (file) => ({ ...SOURCE_FIELDS, camera_model: path.basename(file) }), ...options });
   const photo = path.join(app.photos, "photo.jpg");
   const output = path.join(app.photos, `photo edited.${format}`);
   const pixels = Buffer.from(Array.from({ length: 60 * 40 * 3 }, (_, i) => (i * 7919) % 251));
-  fs.writeFileSync(photo, await sharp(pixels, { raw: { width: 60, height: 40, channels: 3 } })
-    .withMetadata({ orientation: 6, icc: "p3", exif: { IFD0: { Make: "TestMake" } } }).withXmp(XMP).jpeg({ quality: 100 }).toBuffer());
+  const taken = await sharp(pixels, { raw: { width: 60, height: 40, channels: 3 } })
+    .withMetadata({ orientation: 6, icc: "p3", exif: { IFD0: { Make: "TestMake" } } }).withXmp(XMP).jpeg({ quality: 100 }).toBuffer();
+  fs.writeFileSync(photo, await withExifBlock(taken, withExifText((await sharp(taken).metadata()).exif, { artist: author })));
   await app.processAndSave({ sourcePath: photo, savePath: output, crop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } });
   const held = await app.hold(output);
   return { ...app, photo, output, held, from: { path: photo, metadataPath: null, version: await app.call("file-version", photo) } };
 }
+
+const hasAuthor = async (file) => (await sharp(fs.readFileSync(file)).metadata()).exif.includes(Buffer.from(`${AUTHOR}\0`));
 
 for (const format of ["jpeg", "png", "webp"]) {
   test(`a ${format} edited again from its photo is what a Save As of the edit is, byte for byte, either way it is rendered`, async (t) => {
@@ -437,6 +442,7 @@ for (const format of ["jpeg", "png", "webp"]) {
       await processAndSave({ sourcePath: from.path, savePath: saveAs, ...transform, quality: 81 });
       const answer = await overwrite(held.id, { transform, quality: 81, from });
       assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)), JSON.stringify(transform));
+      assert.ok(await hasAuthor(output), JSON.stringify(transform));
       assert.deepEqual([answer.width, answer.height], Object.values(await sharp(fs.readFileSync(saveAs)).metadata().then(({ width, height }) => ({ width, height }))));
     }
     const drawn = await solid("#c0c0c0", 30, 20)[format === "jpeg" ? "jpeg" : "png"]().toBuffer();
@@ -444,13 +450,16 @@ for (const format of ["jpeg", "png", "webp"]) {
     await call("save-image", saveAs, bytes, from.path, { quality: 81 });
     await overwrite(held.id, { bytes, quality: 81, from });
     assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)), "drawn on a canvas");
+    assert.ok(await hasAuthor(output), "drawn on a canvas");
   });
 }
 
 test("a RAW's edit has the RAW's EXIF when it is edited again, as its Save As has", async (t) => {
   const { photos, output, held, from, overwrite, processAndSave, call } = await editedAgain(t, {
-    readSourceMetadata: async (file) => ({ ...SOURCE_FIELDS, camera_model: path.extname(file) === ".dng" ? "The RAW's" : "The render's" }),
-  });
+    readSourceMetadata: async (file) => ({
+      ...SOURCE_FIELDS, ...(path.extname(file) === ".dng" ? { camera_model: "The RAW's", artist: AUTHOR } : { camera_model: "The render's" }),
+    }),
+  }, "jpeg", null);
   const metadataPath = path.join(photos, "photo.dng");
   fs.writeFileSync(metadataPath, "a RAW");
   const saveAs = path.join(photos, "save as.jpeg");
@@ -459,6 +468,7 @@ test("a RAW's edit has the RAW's EXIF when it is edited again, as its Save As ha
     assert.equal((await overwrite(held.id, { ...edit, quality: 81, from: ofTheRaw })).path, output);
     assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)));
     assert.equal((await exifr.parse(output)).Model, "The RAW's");
+    assert.ok(await hasAuthor(output));
   };
   await processAndSave({ sourcePath: from.path, savePath: saveAs, metadataPath, quarterTurns: 1, quality: 81 });
   await sameAsSaveAs({ transform: { quarterTurns: 1 } });

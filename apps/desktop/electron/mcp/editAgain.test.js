@@ -190,6 +190,7 @@ test("a recipe with the file it was read of is drawn on that file's original, an
   assert.equal(payload.assetId, "original");
   assert.equal(payload.derivedFrom, "out");
   assert.deepEqual(payload.exifItem, { image_metadata: { camera_model: "original" }, raw_metadata: null });
+  assert.ok(!("madeOnExif" in payload));
   assert.equal(payload.document.schema, "afterframe.edit");
   assert.equal(payload.quality, 90); // the file's own
   assert.match(nameOf(payload.savePath), /^IMG_1_edit_[\d_]+\.jpg$/);
@@ -206,10 +207,16 @@ test("with the original, or another photo, it is drawn on that one", async (t) =
   const [first, second] = drawn();
   assert.deepEqual([first.pixelPath, first.derivedFrom, nameOf(first.savePath).endsWith(".png")], [assets.original.image_path, undefined, true]);
   assert.deepEqual([second.pixelPath, second.quality, nameOf(second.savePath).endsWith(".jpg")], [assets.other.image_path, 70, true]);
+  // On another photo a logo on it is that one's camera's: the renderer is told whose it was.
+  assert.ok(!("madeOnExif" in first));
+  assert.deepEqual([second.exifItem, second.madeOnExif].map((item) => item.image_metadata.camera_model), ["other", "original"]);
   // A recipe of another photo, put on a file that is an edit: on the file, as on any photo.
   const elsewhere = await call("edit_asset", { asset_id: "out", recipe: recipeOf(docOf("other")) });
   assert.equal(elsewhere.rebased, undefined);
   assert.equal(drawn()[2].pixelPath, assets.out.image_path);
+  // Nobody knows by now, where the photo it is of is not in the library any more, or it says none.
+  for (const of of ["deleted", null]) await call("edit_asset", { asset_id: "other", recipe: docOf(of) });
+  for (const { madeOnExif } of drawn().slice(3)) assert.deepEqual(madeOnExif, { image_metadata: undefined, raw_metadata: undefined });
 });
 
 test("the original is known by the id it had when the file was saved, too", async (t) => {

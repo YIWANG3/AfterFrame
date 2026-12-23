@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
+import { createGroup, docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
 import { drawOrder, planDocument } from "../render/renderPlan";
@@ -8,6 +8,7 @@ import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren,
 import { applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { legacyFromAttached } from "./legacyLayers";
+import { gathered } from "./nodeTree";
 import { PHOTO_ID } from "./photoDoc";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, stubbedDocument, swapLogo } from "./testing/todaysFrame";
@@ -240,6 +241,21 @@ describe("layoutOf", () => {
     expect(edit.layouts - before).toBe(4);
   });
 
+  // Where the head's would be seen is asked of the head's own group, not of a new one each time.
+  it("is laid out once a move of what is in a group", () => {
+    const edit = framed("bar-full").add(ownText({ id: "a", x: 0.2 }), ownText({ id: "b", x: 0.8 }));
+    edit.run((doc) => gathered(gathered(doc, ["b"], createGroup({ id: "h" })), ["a", "h"], createGroup({ id: "g", opacity: 50 })));
+    const move = () => edit.write(edit.layers.map((layer) => (layer.id === "b" ? { ...layer, x: layer.x + 0.01 } : layer)));
+    move();
+    void edit.layers;
+    const before = edit.layouts;
+    for (let i = 0; i < 4; i += 1) {
+      move();
+      void edit.layers;
+    }
+    expect(edit.layouts - before).toBe(4);
+  });
+
   it("is kept for a few documents that go back and forth", () => {
     const edit = framed("bar-full");
     const docs = [0.2, 0.3, 0.4].map((bottom) => edit.margins({ bottom }).doc);
@@ -299,6 +315,12 @@ describe("owns", () => {
     expect(owns(without, { id: "mine", type: "text" }, doc)).toBe(true);
     expect(owns(without, { id: "t", type: "text" }, doc, new Set(["t"]))).toBe(false);
     expect(owns(without, { id: "mine", type: "text" })).toBe(false);
+  });
+
+  it("what is in a group is whose the side is that it is on, and so is what is given by a group's id", () => {
+    const { doc, board: { owns } } = edit().run((now) => gathered(gathered(now, ["mine"], createGroup({ id: "g" })), ["t"], createGroup({ id: "h" })));
+    for (const id of ["mine", "g"]) expect(owns(doc, { id, type: "text" }), id).toBe(true);
+    for (const id of ["t", "h"]) expect(owns(doc, { id, type: "text" }, null, new Set([id])), id).toBe(false);
   });
 
   it("where it is now comes before where it was", () => {

@@ -170,6 +170,8 @@ FIELDS = (
     "height",
     "sidecar_modified_time",
     "capture_ids",
+    "artist",
+    "copyright",
 )
 # What the RAW matcher needs; the rest waits for enrichment.
 MATCHER_FIELDS = ("capture_time", "camera_make", "camera_model", "capture_ids")
@@ -271,6 +273,34 @@ def _first(tags: dict[str, Any], keys: tuple[str, ...], convert=_text):
             if converted is not None:
                 return converted
     return None
+
+
+def sharing_fields(path: Path) -> dict[str, Any] | None:
+    """Fresh, file-only credits and camera information for a filtered copy.
+
+    Never return tag dumps, private data or diagnostics to the window.
+    """
+    try:
+        pool = exiftool.shared()
+        tags = pool.read(path, sharing=True) if pool else {}
+        if not tags.get("File:FileType") or tags.get("ExifTool:Error") or tags.get("ExifTool:Warning"):
+            return None
+
+        def credit(value: object) -> str | None:
+            if isinstance(value, list):
+                return ", ".join(text for v in value if (text := _text(v))) or None
+            return _text(value)
+
+        fields = _from_exiftool(tags)
+        result = {key: fields.get(key) for key in (
+            "capture_time", "camera_make", "camera_model", "lens_make", "lens_model", "iso",
+            "aperture", "shutter_speed", "focal_length", "flash", "white_balance",
+        )}
+        result["artist"] = _first(tags, ("IFD0:Artist", "XMP-dc:Creator", "IPTC:By-line"), credit)
+        result["copyright"] = _first(tags, ("IFD0:Copyright", "XMP-dc:Rights", "IPTC:CopyrightNotice"), credit)
+        return result
+    except (exiftool.ExifToolError, OSError, ValueError, TypeError, OverflowError):
+        return None
 
 
 def _color_space(tags: dict[str, Any]) -> int | None:
@@ -403,6 +433,8 @@ def _from_exiftool(tags: dict[str, Any]) -> dict[str, Any]:
         ),
         "lens_make": _first(tags, ("ExifIFD:LensMake", "XMP-exifEX:LensMake")),
         "software": _first(tags, ("IFD0:Software",)),
+        "artist": _first(tags, ("IFD0:Artist",)),
+        "copyright": _first(tags, ("IFD0:Copyright",)),
         "iso": _first(tags, ("ExifIFD:ISO", "Composite:ISO", "*:ISO"), lambda value: _integer(value) or None),
         "aperture": _first(tags, ("ExifIFD:FNumber", "*:FNumber", "ExifIFD:ApertureValue"), _positive),
         "shutter_speed": _first(tags, ("ExifIFD:ExposureTime", "*:ExposureTime"), _positive),

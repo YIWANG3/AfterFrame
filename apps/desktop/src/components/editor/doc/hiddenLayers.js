@@ -1,15 +1,18 @@
 // What the inspector writes of a node its eye hides (U2): one attached to the photo or put
 // on the artboard by the user, or a template's element. Today's tools write v1 layers, and
-// a hidden node has none in their array (transition.layers), so it is written as it would
-// be were it shown: shown for a moment, written as any layer is (layerEdits.patchLayers,
-// then transition.writeLayers), and hidden again. What the tools do of a layer is then
-// what they do of a hidden one, to the last digit: the depth mask, the template's
-// override, the head's own numbers again.
+// a hidden node has none in their array (transition.layers), nor has one in a group that is
+// hidden. So it is written as it would be were it shown: shown for a moment, with the groups
+// it is in, written as any layer is (layerEdits.patchLayers, then transition.writeLayers),
+// and what was hidden hidden again. What the tools do of a layer is then what they do of a
+// hidden one, to the last digit: the depth mask, the template's override, the head's own
+// numbers again.
 
 import { patchLayers } from "../layerEdits";
-import { photoOf, setNodeFields } from "./commands";
-import { frameOf, patchOverride, placedOf } from "./frameCommands";
+import { setNodeFields } from "./commands";
+import { frameOf, patchOverride } from "./frameCommands";
+import { kindOf } from "./layerCommands";
 import { FRAME_ID } from "./legacy";
+import { placeIn } from "./nodeTree";
 
 const ELEMENT = `${FRAME_ID}/`;
 
@@ -17,14 +20,11 @@ const ELEMENT = `${FRAME_ID}/`;
 // the document has no such node, and for an element that is deleted, which is not there
 // to be written.
 function revealing(doc, id) {
-  const asNode = (node) => ({
-    shown: node.visible ? doc : setNodeFields(doc, id, { visible: true }),
-    hide: node.visible ? (out) => out : (out) => setNodeFields(out, id, { visible: false }),
-  });
-  const attached = photoOf(doc).children.find((node) => node.id === id);
-  if (attached) return asNode(attached);
-  const placed = placedOf(doc).find((node) => node.id === id);
-  if (placed) return asNode(placed);
+  if (["attached", "placed"].includes(kindOf(doc, id))) {
+    const hidden = [...placeIn(doc, id).groups, id].filter((own) => placeIn(doc, own).node.visible === false);
+    const setAll = (from, visible) => hidden.reduce((out, own) => setNodeFields(out, own, { visible }), from);
+    return { shown: setAll(doc, true), hide: (out) => setAll(out, false) };
+  }
   const frame = frameOf(doc);
   if (!frame || !id.startsWith(ELEMENT)) return null;
   const key = id.slice(ELEMENT.length);

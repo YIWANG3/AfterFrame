@@ -476,8 +476,9 @@ export function PlanDepthMap({ field, preview, turn, style }) {
  *  stopped. `holdTextResize` (risk 18; G15, a text with a shadow and a glow resized at the
  *  fit 1.6 ms an event over C0): a text with a shadow or a glow resized by its handle on the
  *  stage is drawn stretched until it has been still 150 ms, as a sticker with an outline or
- *  shadows is; a plain text, and a size set in a panel, are made at each size at once (the
- *  plan's 4.2 and 乙6). The editor's LayerCanvas has these; only a unit test gives it others
+ *  shadows is, and so is each of several texts resized at once, plain ones too; a plain text by
+ *  itself, and a size set in a panel, are made at each size at once (the plan's 4.2 and 乙6).
+ *  The editor's LayerCanvas has these; only a unit test gives it others
  *  (its `fallbacks`). */
 export const LAYER_CANVAS_FALLBACKS = Object.freeze({ zoomTransform: true, holdTextResize: true });
 
@@ -507,10 +508,10 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * made: the canvas is stretched by CSS from its last drawing (LAYER_CANVAS_FALLBACKS'
  * zoomTransform; with the window, the nodes are drawn from their pictures, stretched), and
  * made at the new size once it has been still for RESIZE_SETTLE_MS; so is a sticker with an
- * outline or shadows that is resized (乙6), and a text with a shadow or a glow resized by its
- * handle (`resizing`; holdTextResize). What else such a node shows changed while it is held
- * is made (the compositor's hold). A change of the screen's density makes them again at once.
- * A sticker whose
+ * outline or shadows that is resized (乙6), and a text with a shadow or a glow, or one of
+ * several, resized by a handle (`resizing`; holdTextResize). What else such a node shows
+ * changed while it is held is made (the compositor's hold). A change of the screen's density
+ * makes them again at once. A sticker whose
  * picture has not come is loaded (loadStickers, into `pictures`, the stage's own) and drawn
  * when it has; the fonts' coming makes again what was made before its face had loaded.
  *
@@ -528,8 +529,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *
  * @param {object} p
  *   compositor  createLayerCompositor's
- *   nodes       [{ id, layer }], in the order they are drawn (drawablesOf's, and what is
- *               off the artboard: R5's 丙3)
+ *   nodes       [{ id, layer, within? }], in the order they are drawn (drawablesOf's, and
+ *               what is off the artboard: R5's 丙3)
  *   rect        the output's box on the stage (the parent's css px): what the layers' places
  *               are fractions of, as TextCanvas's imageRect
  *   size        the stage's size { width, height } (the parent's css px)
@@ -541,7 +542,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               edited look (the compositor's view.editing) while it is
  *   typedBox    a ref to the element its editor is placed by, or null: moved (its CSS
  *               `translate`) to where its words are drawn
- *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
+ *   resizing    the ids of the layers resized by a handle on the stage (TextCanvas), a Set, or
+ *               null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
  *   settled     R5's C5b, the framed stage on the export's lattice: undefined, the output's
  *               size held while it changes and RESIZE_SETTLE_MS after; false (the stage's
@@ -624,9 +626,9 @@ export function LayerCanvas({
 
   // What is held now: all of it while the output's size changes, else the nodes whose size
   // changes (a sticker with an outline or shadows; a text with a shadow or a glow resized by
-  // its handle, as risk 18 has it). With no frame, while the output moves (a pan: its corner
-  // has a part of a px), what is behind the subject is drawn moved by whole px, and drawn
-  // made where it is RESIZE_SETTLE_MS after (R5's C4b).
+  // its handle, as risk 18 has it, and any of several resized at once). With no frame, while
+  // the output moves (a pan: its corner has a part of a px), what is behind the subject is
+  // drawn moved by whole px, and drawn made where it is RESIZE_SETTLE_MS after (R5's C4b).
   // While the stage's width is not yet applied (`settled` false) all of it is held and nothing
   // waited for: its turning true makes it at its size at once.
   function heldNow(view, now) {
@@ -642,9 +644,10 @@ export function LayerCanvas({
     const held = new Set();
     let wait = Math.max(all ? timers.current.zoomUntil - now : 0, timers.current.panUntil - now);
     const seen = new Set();
+    const several = resizing?.size > 1;
     for (const { id, layer } of nodes) {
       const sticker = layer.type === "sticker";
-      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize && textHasEffects(layer))) continue;
+      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize)) continue;
       seen.add(id);
       const now_ = sticker ? layer.scale : layer.fontSize;
       const had = sizes.current.get(id);
@@ -657,8 +660,8 @@ export function LayerCanvas({
       // its size at once with the rest, not held RESIZE_SETTLE_MS more.
       if (had[0] !== now_) sizes.current.set(id, [now_, settles ? -Infinity : now]);
       const at = sizes.current.get(id)[1];
-      // A text only while its handle resizes it: a size set in a panel is made at once.
-      if (now - at < RESIZE_SETTLE_MS && (sticker || resizing === id)) {
+      // A text only while a handle resizes it: a size set in a panel is made at once.
+      if (now - at < RESIZE_SETTLE_MS && (sticker || (resizing?.has(id) && (several || textHasEffects(layer))))) {
         held.add(id);
         wait = Math.max(wait, RESIZE_SETTLE_MS - (now - at));
       }
@@ -714,16 +717,17 @@ export function LayerCanvas({
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold,
       panning: now < timers.current.panUntil, editing: typed, now,
     });
-    const { queued, waiting, nodes: drawn, drafts, stillIn = 0, rasters } = compositor.stats();
-    // A piece waits for what it needs to stand still (R5's C6): drawn again once it has, or
-    // once what is held is no longer, the later (`later` keeps one timer).
+    const { queued, waiting, nodes: drawn, drafts, stillIn = 0, rasters, groupComposes } = compositor.stats();
+    // A piece waits for what it needs to stand still (R5's C6), a group moved by a part of a
+    // px to be still: drawn again once they are, or once what is held is no longer, the later
+    // (`later` keeps one timer).
     if (stillIn > 0) later(Math.max(stillIn, timers.current.heldUntil - now));
-    // Written down for a test that traces this canvas: the pictures made so far, what was
-    // held (true: all), each node's size by id (a text's fontSize, a sticker's scale), the
-    // words each text was drawn with (its draft's or its own), and when, by the clock what is
-    // held is timed by.
+    // Written down for a test that traces this canvas: the pictures and the groups' canvases
+    // made so far, what was held (true: all), each node's size by id (a text's fontSize, a
+    // sticker's scale), the words each text was drawn with (its draft's or its own), and
+    // when, by the clock what is held is timed by.
     testHooks()?.layersComposed(canvas, () => ({
-      rasters, held: hold === true ? true : hold ? [...hold] : null,
+      rasters, groupComposes, held: hold === true ? true : hold ? [...hold] : null,
       sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
       texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
       time: now,
@@ -853,14 +857,14 @@ export function LayerCanvas({
       const stats = compositor.stats();
       const holding = timers.current.settle !== null || !!drawn.transformed;
       return {
-        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
+        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds, groupComposes: stats.groupComposes,
         settled: stats.settled && !holding && latest.current?.settled !== false,
         view: onPage(drawn.view) || null, target: drawn.view ? { ...drawn.view } : null,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
-        provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
+        provisional: stats.provisional ?? 0, stillIn: stats.stillIn, transformed: !!drawn.transformed,
         // Past the cap (R5's C6; a compositor without `pieces` has none of these).
         pieces: stats.pieces, pieceBytes: stats.pieceBytes, standIns: stats.standIns, standInBytes: stats.standInBytes,
-        margin: stats.margin, stillIn: stats.stillIn, pieceRasters: stats.pieceRasters, standInRasters: stats.standInRasters,
+        margin: stats.margin, pieceRasters: stats.pieceRasters, standInRasters: stats.standInRasters,
         nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, piece, cut, covered, standIn, fits }) => ({
           id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, piece: onPage(piece), cut, covered, standIn, fits,
         })),

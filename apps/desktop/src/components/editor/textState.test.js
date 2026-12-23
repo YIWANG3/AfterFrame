@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, PRESETS, pickTextStyle, skipIdsOf, TEXT_STYLE_KEYS,
+  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, newGroupId, PRESETS, pickTextStyle, skipIdsOf, TEXT_STYLE_KEYS,
   toggledFill, toggledStroke, withDrawnFill, withStoredFill,
 } from "./textState";
 
@@ -125,6 +125,15 @@ describe("a new layer's id", () => {
     expect([createDefaultLayer(), createStickerLayer({}), createOverlayLayer()].map(({ id }) => id)).toEqual([`text-${n + 6}`, `sticker-${n + 7}`, `overlay-${n + 8}`]);
     skipIdsOf(doc);
     expect(createDefaultLayer().id).toBe(`text-${n + 9}`);
+  });
+
+  it("is none that a group has, or what is in one, and a new group's none of a layer's", () => {
+    const n = Number(newGroupId().replace("group-", ""));
+    const photo = { id: "photo", type: "image", children: [{ id: `group-${n + 3}`, type: "group", children: [{ id: `text-${n + 7}`, type: "text" }] }] };
+    skipIdsOf({ artboards: [{ children: [photo] }] });
+    expect([newGroupId(), createDefaultLayer().id]).toEqual([`group-${n + 8}`, `text-${n + 9}`]);
+    skipIdsOf({ artboards: [{ children: [photo, { id: `group-${n + 20}`, type: "group", children: [] }] }] });
+    expect(newGroupId()).toBe(`group-${n + 21}`);
   });
 });
 

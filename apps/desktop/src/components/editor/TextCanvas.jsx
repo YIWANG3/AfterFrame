@@ -9,11 +9,12 @@
 import { useRef, useCallback, useState, useEffect, useLayoutEffect } from "react";
 import { fontWeightOf, measureTextWidthDOM, getDisplayText } from "./textState";
 import { clamp } from "../../utils/math";
+import SelectionBox from "./components/SelectionBox";
 import SelectionHandles from "./components/SelectionHandles";
 import { naturalSize } from "./doc/bindings";
+import { boxAbout } from "./doc/boxes";
 import { pictureShapeOf } from "./doc/layout";
-import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
-import { togglesSelection } from "./state/useLayerSelection";
+import { boundsOf, boxScale, commonLimit, snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { textFill } from "./render/layerRaster";
 import { CLEAR_FILL_MOST, fillNearlyClear } from "./render/editedLook";
 import { hexToRgba } from "./render/canvasHelpers";
@@ -55,6 +56,13 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
   const lineCount = displayText.split("\n").length;
   const lineH = fontPx * (layer.lineHeight ?? 1.2);
   return { hw: (wPx / 2) / imageRect.width, hh: (lineH * lineCount / 2) / imageRect.height };
+}
+
+// The corners of a layer's box as it is drawn, turned, on the stage (px).
+function drawnQuad(layer, imageRect, stickerPicture) {
+  const { hw, hh } = layerHalfFrac(layer, imageRect, stickerPicture);
+  const { x, y, width, height } = imageRect;
+  return boxAbout({ x: x + layer.x * width, y: y + layer.y * height }, { w: 2 * hw * width, h: 2 * hh * height }, layer.rotation).quad;
 }
 
 const BLOCKS = new Set(["DIV", "P"]);
@@ -276,9 +284,10 @@ const EDITOR_LOOK = Object.freeze({ color: "transparent", WebkitTextFillColor: "
 // applyTextCase gives the canvas (R5's C5, T1).
 const TEXT_TRANSFORM = { upper: "uppercase", lower: "lowercase", title: "capitalize" };
 
-// A layer the pointer is over, here or on its row in the layers panel: a hint, not a
-// control, so it takes no pointer.
+// A layer the pointer is over, here or on its row in the layers panel, and one of several that
+// are selected: a hint, not a control, so it takes no pointer.
 const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
+const SELECTED_OUTLINE = `1px solid ${ACCENT}`;
 
 /**
  * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
@@ -306,14 +315,62 @@ export function editBoxPlace({ px, rotation = 0, pinned = null, edgePx = null })
   return { left: px, transform: `translate(-50%, -50%) rotate(${rotation}deg)`, transformOrigin: undefined };
 }
 
+// The size a layer's handles change, and how small and how large they make it: no smaller, nor
+// larger, than it is already, where that is past them (a crop with margins can show one so).
+const sizeOf = (layer) => (layer.type === "sticker" ? { size: layer.scale, min: 0.02, max: 2 } : { size: layer.fontSize, min: 8, max: 2000 });
+
+// How many times its own size that is. An agent's may have none, and no other to grow to.
+const timesOf = (size, own) => (own > 0 ? size / own : 1);
+
+// A box on the stage (px) as a layer's place and half its size are given: fractions of `imageRect`.
+const middleOf = ({ x, y, width, height }, rect) => ({
+  x: (x + width / 2 - rect.x) / rect.width, y: (y + height / 2 - rect.y) / rect.height,
+  hw: width / 2 / rect.width, hh: height / 2 / rect.height,
+});
+
+// A box of the stage, the picture then at `from`, with it at `to`.
+function movedWith(box, from, to) {
+  const k = to.width / from.width;
+  return { x: to.x + k * (box.x - from.x), y: to.y + k * (box.y - from.y), width: k * box.width, height: k * box.height };
+}
+
+const NONE = Object.freeze([]);
+
+// A press here takes the focus from what has it and is not pressed itself, as any press on a page
+// does; the ones below, which drag, prevent that. So what is being typed ends, a number in the
+// right card, a layer's name in its row or the words of a text here: as it loses the focus it
+// is written to what it was typed for, and drawn, before the press gets to what it is on and
+// selects that or begins to move it. The keys are the canvas's from then on.
+function takeFocus(e) {
+  const focused = document.activeElement;
+  if (focused && !focused.contains(e.target)) focused.blur();
+}
+
 export default function TextCanvas({
   layers,
-  selectedIds,
+  // How the stage shows what is selected (layers/stageSelection.js): { moved: { ids, leaves,
+  // isOne }, hasHandles, outlined }.
+  selection,
   imageRect,
-  onSelectionChange,
-  // What a gesture changes of the layers, by id; onLayersCommit makes a step of it.
+  // A layer was pressed, with ⇧ (`toggle`) or ⌘, Ctrl on Windows (`deep`): (id, { toggle, deep })
+  // → { drags, released, moved }. What is selected then is the editor's to say, and chosen by
+  // the time it answers: whether that can be dragged from here, what is chosen (a Set for
+  // onSelect) if it is let go of where it was, or null for no other, and what is dragged.
+  onPick,
+  onSelect,
+  // A layer was double-clicked: (id) → whether its words are typed in now. What it chooses is
+  // the editor's too.
+  onOpen,
+  // The words typed in a text, { [id]: { text } }; onLayersCommit makes a step of them.
   onPatch,
   onLayersCommit = null,
+  // What is dragged, scaled or turned (state/useLayerGestures.js): `moved.ids`, once it moves;
+  // how far all of it is by now since then, { dx, dy } | { k } | { turn }, dx and dy fractions
+  // of `imageRect`, with `moving` where it is dragged, or { k, about } | { turn, about } for
+  // several about one point ({ x, y }, fractions likewise); and let go of, moved or not.
+  onGestureStart = null,
+  onGesture = null,
+  onGestureEnd = null,
   tool,
   // Told the id of the text typed in, null once none is: the one whose editor is up (none
   // while that text is not among `layers`, taken out or hidden while it is typed in; its
@@ -325,8 +382,9 @@ export default function TextCanvas({
   // A ref this puts the element the typed text's editor is placed by in (null once none is
   // typed in): the layer canvas moves it to where it draws the words (LayerCanvas's typedBox).
   editBoxRef = null,
-  // Told the id of the layer its handle resizes as that begins, null once it ends (the
-  // layer canvas holds a text with effects resized: R5's risk 18).
+  // Told the ids of the layers a handle resizes (a Set) as that begins, null once it ends:
+  // meanwhile the layer canvas stretches a text with effects, and each text of several, and
+  // makes it at its size once the pointer rests.
   onResizingChange = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
@@ -335,10 +393,11 @@ export default function TextCanvas({
   // "center"); null for one on the photo. What its box grows from as it is edited.
   pinnedSide = null,
   // The ids of the layers that are locked (layerTree.lockedIds): the pointer goes through
-  // them to what is under them, and they show no handles.
+  // them to what is under them.
   lockedIds = null,
-  // The layer the pointer is over, here or on the layers panel's row, and what reports it.
-  hoverId = null,
+  // The layers outlined for what the pointer is over, here or in the layers panel (stageSelection's
+  // hoveredOf), and what reports the layer it is over here.
+  hovered = NONE,
   onHover = null,
   // (path) → a sticker's picture, as the save draws it (an <img>, loading or not), or
   // null: the sticker's box is its shape.
@@ -346,8 +405,8 @@ export default function TextCanvas({
   // Where each layer is drawn, by id (R5 plan 丙4): the plan's layers as the stage and the
   // file draw them (EditorOverlay's, drawablesOf), in the same units as `layers`. A layer's
   // box is there, at its angle and size; one the plan does not draw (hidden, wholly off
-  // the artboard) is where `layers` has it. What a gesture writes is of `layers`, by the
-  // pointer's way from where it began (丙5).
+  // the artboard) is where `layers` has it. A gesture is told as how far the pointer went from
+  // where it began (onGesture), never as a place.
   placed = null,
 }) {
   const dragRef = useRef(null);
@@ -357,6 +416,11 @@ export default function TextCanvas({
   // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
+  // The box about several, while they are dragged or a handle of it is held: { rect, box, turn },
+  // as it was when they were pressed but for what has been done to it. (To work it out measures
+  // each of them, which every move of the pointer would.) `rect`: the imageRect it is of, for
+  // the view can be zoomed and panned meanwhile. Null: about what they are.
+  const [heldBox, setHeldBox] = useState(null);
   // A layer where it is drawn: its place, angle and size the plan's (`placed`).
   const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
 
@@ -377,144 +441,174 @@ export default function TextCanvas({
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
-      // Blur active contentEditable first so onBlur fires and saves the text
-      if (document.activeElement?.isContentEditable) {
-        document.activeElement.blur();
-      }
-      onSelectionChange(new Set());
+      onSelect(new Set());
       setEditingId(null);
     }
-  }, [onSelectionChange]);
+  }, [onSelect]);
 
   const handleBackgroundPanPointerDown = useCallback((e) => {
     if (!onBackgroundPointerDown) return;
-    // Blur active contentEditable first so onBlur fires and saves the text
-    if (document.activeElement?.isContentEditable) {
-      document.activeElement.blur();
-    }
-    onSelectionChange(new Set());
+    onSelect(new Set());
     setEditingId(null);
     onBackgroundPointerDown(e);
-  }, [onSelectionChange, onBackgroundPointerDown]);
+  }, [onSelect, onBackgroundPointerDown]);
 
-  const startDrag = useCallback((e, layerId, type) => {
-    if (editingId === layerId || lockedIds?.has(layerId)) return; // not while editing, nor a locked one
+  // The pointer followed from a press on until it is let go of: `go(e)` at each place it comes to
+  // since, which moves `ids`, then `done(isClick)`, whether it was let go of where it was.
+  const follow = useCallback((e, ids, go, done) => {
     e.stopPropagation();
     e.preventDefault();
-    const layer = layers.find((l) => l.id === layerId);
-    if (!layer || !imageRect) return;
+    const drag = { moved: false };
+    dragRef.current = drag;
+    const onMove = (me) => {
+      if (dragRef.current !== drag) return;
+      // A press may come with a pointermove that goes nowhere: not a drag, so
+      // it must not snap the layer or round its size.
+      if (!drag.moved && me.clientX === e.clientX && me.clientY === e.clientY) return;
+      if (!drag.moved) onGestureStart?.(ids);
+      drag.moved = true;
+      go(me);
+    };
+    const end = (isRelease) => {
+      const isClick = isRelease && dragRef.current === drag && !drag.moved;
+      dragRef.current = null;
+      for (const [name, listener] of listeners) window.removeEventListener(name, listener);
+      done(isClick);
+      // Land the whole drag as a SINGLE history entry (onMove only applied live).
+      // A no-op click dedups away in the history layer.
+      onGestureEnd?.();
+    };
+    // Cancelled, the page has taken the pointer (a system gesture): what has gone stays where it
+    // is by then.
+    const listeners = [["pointermove", onMove], ["pointerup", () => end(true)], ["pointercancel", () => end(false)]];
+    for (const [name, listener] of listeners) window.addEventListener(name, listener);
+  }, [onGestureStart, onGestureEnd]);
 
-    // onSelect has just run for this pointerdown; a shift- or cmd-click added the
-    // layer to the selection and must not be collapsed back to a single one
-    // here (this closure's selectedIds predates that add).
-    if (!selectedIds.has(layerId) && !togglesSelection(e)) {
-      onSelectionChange(new Set([layerId]));
-    }
+  // The box about these layers as they are drawn, on the stage (px).
+  const boxOf = useCallback((going) => boundsOf(going.flatMap((one) => drawnQuad(shownOf(one), imageRect, stickerPicture))), [shownOf, imageRect, stickerPicture]);
 
-    const startX = e.clientX;
-    const startY = e.clientY;
+  // Dragged, `moved` all of it the same way, or by a handle of the one layer that has its own.
+  // `released`: what is selected if it goes nowhere.
+  const startDrag = useCallback((e, type, moved, released = null) => {
+    const going = layers.filter(({ id }) => moved.leaves.includes(id));
+    if (!going.length || !imageRect) return;
+    const [layer] = going;
 
-    // Alignment targets: the OTHER layers' left/center/right (+ canvas 0/0.5/1),
+    // Alignment targets: the left/center/right of what does NOT go (+ canvas 0/0.5/1),
     // computed once at drag start (they don't move during the drag). Where they are drawn,
-    // as the dragged one is (`placed`): the line is where the boxes meet on screen.
-    const shown = shownOf(layer);
-    const half = layerHalfFrac(shown, imageRect, stickerPicture);
+    // as what goes is (`placed`): the line is where the boxes meet on screen. Several, and a
+    // group, meet them by the box about them all, not each by its own.
+    const box = moved.isOne ? null : boxOf(going);
+    const shown = box ? middleOf(box, imageRect) : shownOf(layer);
+    const half = box ? shown : layerHalfFrac(shown, imageRect, stickerPicture);
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
-      if (l.id === layerId || l.type === "overlay") continue;
+      if (going.includes(l) || l.type === "overlay") continue;
       const other = shownOf(l);
       const h = layerHalfFrac(other, imageRect, stickerPicture);
       targetsX.push(other.x - h.hw, other.x, other.x + h.hw);
       targetsY.push(other.y - h.hh, other.y, other.y + h.hh);
     }
+    // About what it turns and grows: its middle on the page, as the pointer is, for the stage is
+    // under the header.
+    const stage = containerRef.current.getBoundingClientRect();
+    const cx = stage.left + imageRect.x + shown.x * imageRect.width;
+    const cy = stage.top + imageRect.y + shown.y * imageRect.height;
 
-    dragRef.current = {
-      type,
-      layerId,
-      layerType: layer.type || "text",
-      startX,
-      startY,
-      origX: layer.x,
-      origY: layer.y,
-      // Where it is drawn as the drag begins, and about what it turns and grows.
-      shownX: shown.x,
-      shownY: shown.y,
-      origRotation: layer.rotation,
-      origFontSize: layer.fontSize,
-      origScale: layer.scale,
-      half, targetsX, targetsY,
-    };
-
-    const onMove = (me) => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      const dx = me.clientX - drag.startX;
-      const dy = me.clientY - drag.startY;
-      // A press may come with a pointermove that goes nowhere: not a drag, so
-      // it must not snap the layer or round its size.
-      if (!drag.moved && !dx && !dy) return;
-      drag.moved = true;
-
-      if (drag.type === "move") {
-        // Where it is drawn, moved with the pointer, then snapped there: the dragged layer's
-        // left/center/right edges snap to other layers' edges/centers (and the canvas's).
-        // What is written is the layer's own place moved as far (丙5).
-        let nx = drag.shownX + dx / imageRect.width;
-        let ny = drag.shownY + dy / imageRect.height;
-        const sx = snapAxis(nx, drag.half.hw, drag.targetsX, 6 / imageRect.width);
-        const sy = snapAxis(ny, drag.half.hh, drag.targetsY, 6 / imageRect.height);
+    const go = (me) => {
+      if (type === "move") {
+        // Where it is drawn, moved with the pointer, then snapped there: its left/center/right
+        // edges snap to other layers' edges/centers (and the canvas's). What is given is how
+        // far that is: the place of each layer that goes is moved as far.
+        let nx = shown.x + (me.clientX - e.clientX) / imageRect.width;
+        let ny = shown.y + (me.clientY - e.clientY) / imageRect.height;
+        const sx = snapAxis(nx, half.hw, targetsX, 6 / imageRect.width);
+        const sy = snapAxis(ny, half.hh, targetsY, 6 / imageRect.height);
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onPatch({ [drag.layerId]: { x: drag.origX + (nx - drag.shownX), y: drag.origY + (ny - drag.shownY) } });
-      } else if (drag.type === "rotate") {
-        const cx = imageRect.x + drag.shownX * imageRect.width;
-        const cy = imageRect.y + drag.shownY * imageRect.height;
-        const startAngle = Math.atan2(drag.startY - cy, drag.startX - cx);
+        const [dx, dy] = [nx - shown.x, ny - shown.y];
+        if (box) setHeldBox({ rect: imageRect, box: { ...box, x: box.x + dx * imageRect.width, y: box.y + dy * imageRect.height } });
+        onGesture?.({ dx, dy }, { moving: true });
+      } else if (type === "rotate") {
+        const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
-        const deg = snapAngle(drag.origRotation + ((curAngle - startAngle) * 180) / Math.PI);
-        onPatch({ [drag.layerId]: { rotation: deg } });
-      } else if (drag.type === "resize") {
+        const from = layer.rotation ?? 0;
+        onGesture?.({ turn: snapAngle(from + ((curAngle - startAngle) * 180) / Math.PI) - from });
+      } else if (type === "resize") {
         // Use distance from layer center: pulling pointer AWAY from center
         // grows the layer (regardless of which handle was grabbed); pushing
         // toward center shrinks it.
-        const cx = imageRect.x + drag.shownX * imageRect.width;
-        const cy = imageRect.y + drag.shownY * imageRect.height;
-        const ratio = resizeRatio({ x: cx, y: cy }, { x: drag.startX, y: drag.startY }, { x: me.clientX, y: me.clientY });
-
-        // The limits reach as far as the size the drag began with: a crop
-        // with margins can show one past them, and the first move must not
-        // pull it in.
-        if (drag.layerType === "sticker") {
-          const newScale = clamp(drag.origScale * ratio, Math.min(0.02, drag.origScale), Math.max(2.0, drag.origScale));
-          onPatch({ [drag.layerId]: { scale: newScale } });
-        } else {
-          const newSize = clamp(Math.round(drag.origFontSize * ratio), Math.min(8, drag.origFontSize), Math.max(2000, drag.origFontSize));
-          onPatch({ [drag.layerId]: { fontSize: newSize } });
-        }
+        const ratio = resizeRatio({ x: cx, y: cy }, { x: e.clientX, y: e.clientY }, { x: me.clientX, y: me.clientY });
+        const { size, min, max } = sizeOf(layer);
+        const grown = layer.type === "sticker" ? size * ratio : Math.round(size * ratio);
+        onGesture?.({ k: timesOf(clamp(grown, Math.min(min, size), Math.max(max, size)), size) });
       }
     };
 
-    if (type === "resize") onResizingChange?.(layerId);
-    const onUp = () => {
+    if (type === "resize") onResizingChange?.(new Set(moved.leaves));
+    follow(e, moved.ids, go, (isClick) => {
       if (type === "resize") onResizingChange?.(null);
-      dragRef.current = null;
       setGuides({ x: null, y: null });
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      // Land the whole drag as a SINGLE history entry (onMove only applied live).
-      // A no-op click dedups away in the history layer.
-      onLayersCommit?.();
-    };
+      setHeldBox(null);
+      if (released && isClick) onSelect(released);
+    });
+  }, [layers, shownOf, boxOf, imageRect, follow, onSelect, onGesture, onResizingChange, stickerPicture]);
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, onResizingChange, editingId, lockedIds, stickerPicture]);
+  // By a handle of the one box about all of it: a corner scales it, the one across staying where
+  // it is, or with ⌥ the middle; the one above turns it about its middle.
+  const startBox = useCallback((e, name, moved) => {
+    const going = layers.filter(({ id }) => moved.leaves.includes(id));
+    const box = boxOf(going);
+    const middle = [box.x + box.width / 2, box.y + box.height / 2];
+    const about = ([x, y]) => ({ x: (x - imageRect.x) / imageRect.width, y: (y - imageRect.y) / imageRect.height });
+
+    if (name === "rotate") {
+      // The stage is under the header: where the pointer is on it, not on the page.
+      const { left, top } = containerRef.current.getBoundingClientRect();
+      const angleOf = ({ clientX, clientY }) => (Math.atan2(clientY - top - middle[1], clientX - left - middle[0]) * 180) / Math.PI;
+      const from = angleOf(e);
+      follow(e, moved.ids, (me) => {
+        const turn = snapAngle(((angleOf(me) - from + 540) % 360) - 180);
+        setHeldBox({ rect: imageRect, box, turn });
+        onGesture?.({ turn, about: about(middle) });
+      }, () => setHeldBox(null));
+      return;
+    }
+
+    const xs = [box.x, box.x + box.width];
+    const ys = [box.y, box.y + box.height];
+    if (name.endsWith("w")) xs.reverse();
+    if (name.startsWith("n")) ys.reverse();
+    const [across, corner] = [[xs[0], ys[0]], [xs[1], ys[1]]];
+    const sizes = going.map(sizeOf);
+    onResizingChange?.(new Set(moved.leaves));
+    follow(e, moved.ids, (me) => {
+      const fixed = me.altKey ? middle : across;
+      const to = [corner[0] + me.clientX - e.clientX, corner[1] + me.clientY - e.clientY];
+      const k = commonLimit(sizes, boxScale(to, corner, fixed));
+      setHeldBox({ rect: imageRect, box: { x: fixed[0] + k * (box.x - fixed[0]), y: fixed[1] + k * (box.y - fixed[1]), width: k * box.width, height: k * box.height } });
+      onGesture?.({ k, about: about(fixed) });
+    }, () => {
+      onResizingChange?.(null);
+      setHeldBox(null);
+    });
+  }, [layers, boxOf, imageRect, follow, onGesture, onResizingChange]);
+
+  const pressLayer = useCallback((e, layerId) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (lockedIds?.has(layerId)) return;
+    const { drags, released, moved } = onPick(layerId, { toggle: e.shiftKey, deep: e.metaKey || e.ctrlKey });
+    // Another button than the main one lets go of nothing: several stay selected under it.
+    if (drags) startDrag(e, "move", moved, e.button ? null : released);
+  }, [lockedIds, onPick, startDrag]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
   // editor of their own: where its edge is, against where it is drawn (`placed`).
   const handleDoubleClick = useCallback((layerId, width = 0) => {
+    if (!onOpen(layerId)) return;
     const pinned = pinnedSide?.(layerId) ?? null;
     const own = layers.find((l) => l.id === layerId);
     const half = own && imageRect?.width > 0 && width > 0 ? width / (2 * imageRect.width) : null;
@@ -522,8 +616,7 @@ export default function TextCanvas({
     const edge = half === null ? null : pinned === "left" ? x - half : pinned === "right" ? x + half : null;
     setEditingId(layerId);
     setEditFrom({ pinned, edge });
-    onSelectionChange(new Set([layerId]));
-  }, [onSelectionChange, pinnedSide, layers, shownOf, imageRect]);
+  }, [onOpen, pinnedSide, layers, shownOf, imageRect]);
 
   const handleEditBlur = useCallback((layerId, newText) => {
     setEditingId(null);
@@ -538,12 +631,14 @@ export default function TextCanvas({
   if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
 
   const scale = imageRect.width / 1920;
+  const { moved, hasHandles, outlined } = selection;
 
   return (
     <div
       ref={containerRef}
       className="absolute inset-0"
       style={{ zIndex: 15 }}
+      onPointerDownCapture={takeFocus}
       onPointerDown={handleBgPointerDown}
     >
       {backgroundPanRect && onBackgroundPointerDown ? (
@@ -569,7 +664,7 @@ export default function TextCanvas({
         // Image-relative coords inside the per-layer wrapper
         const px = layer.x * imageRect.width;
         const py = layer.y * imageRect.height;
-        const isSelected = selectedIds.has(layer.id);
+        const isSelected = hasHandles && moved.isOne && moved.leaves[0] === layer.id;
         const wrapperStyle = {
           position: "absolute",
           // Every layer owns an equal-level stacking context: DOM/array order is the only
@@ -586,19 +681,9 @@ export default function TextCanvas({
           pointerEvents: "none",
         };
 
-        const onSelect = (e) => {
-          e.stopPropagation();
-          if (togglesSelection(e)) {
-            const next = new Set(selectedIds);
-            next.has(layer.id) ? next.delete(layer.id) : next.add(layer.id);
-            onSelectionChange(next);
-          } else if (!selectedIds.has(layer.id)) {
-            onSelectionChange(new Set([layer.id]));
-          }
-        };
-
         const locked = !!lockedIds?.has(layer.id);
-        const hovered = hoverId === layer.id && !isSelected;
+        const outline = outlined.includes(layer.id) ? SELECTED_OUTLINE : hovered.includes(layer.id) ? HOVER_OUTLINE : undefined;
+        const onHandle = (e, name) => startDrag(e, name, moved);
         const hover = onHover && {
           onPointerEnter: () => onHover(layer.id, true),
           onPointerLeave: () => onHover(layer.id, false),
@@ -620,11 +705,11 @@ export default function TextCanvas({
                 imageWidth={imageRect.width}
                 picture={stickerPicture?.(layer.stickerPath) ?? null}
                 isSelected={isSelected}
-                locked={locked}
-                hovered={hovered}
+                outline={outline}
                 hover={hover}
-                onDragStart={(e, type) => startDrag(e, layer.id, type)}
-                onSelect={onSelect}
+                onPress={(e) => pressLayer(e, layer.id)}
+                onHandle={onHandle}
+                onDoubleClick={() => handleDoubleClick(layer.id)}
               />
             ) : (
               <TextLayerEl
@@ -634,22 +719,24 @@ export default function TextCanvas({
                 px={px}
                 py={py}
                 isSelected={isSelected}
-                locked={locked}
-                hovered={hovered}
+                outline={outline}
                 hover={hover}
                 isEditing={editingId === layer.id}
                 editFrom={editingId === layer.id ? editFrom : null}
                 editBoxRef={editBoxRef}
-                onDragStart={(e, type) => startDrag(e, layer.id, type)}
+                onPress={(e) => pressLayer(e, layer.id)}
+                onHandle={onHandle}
                 onDoubleClick={(width) => handleDoubleClick(layer.id, width)}
                 onDraft={(text) => onDraft?.(layer.id, text)}
                 onEditBlur={(text) => handleEditBlur(layer.id, text)}
-                onSelect={onSelect}
               />
             )}
           </div>
         );
       })}
+      {hasHandles && !moved.isOne && (
+        <SelectionBox turn={heldBox?.turn} box={heldBox ? movedWith(heldBox.box, heldBox.rect, imageRect) : boxOf(layers.filter(({ id }) => moved.leaves.includes(id)))} onHandle={(e, name) => startBox(e, name, moved)} />
+      )}
       {/* Alignment guide lines — at the snapped fraction (element edge/center or canvas). */}
       {guides.x != null && (
         <div data-snap-guide="x" style={{ position: "absolute", zIndex: 2, left: imageRect.x + imageRect.width * guides.x, top: imageRect.y, width: 1, height: imageRect.height, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
@@ -678,8 +765,8 @@ function textLayout(layer, fontSize) {
 }
 
 function TextLayerEl({
-  layer, fontSize, imageWidth, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
-  editBoxRef = null, onDragStart, onDoubleClick, onDraft, onEditBlur, onSelect,
+  layer, fontSize, imageWidth, px, py, isSelected, outline, hover = null, isEditing, editFrom = null,
+  editBoxRef = null, onPress, onHandle, onDoubleClick, onDraft, onEditBlur,
 }) {
   const boxRef = useRef(null);
   const from = isEditing && editFrom ? { pinned: editFrom.pinned, edgePx: editFrom.edge === null ? null : editFrom.edge * imageWidth } : null;
@@ -708,7 +795,7 @@ function TextLayerEl({
         cursor: isEditing ? "text" : "move",
         userSelect: isEditing ? "text" : "none",
         zIndex: isSelected ? 2 : 1,
-        outline: hovered ? HOVER_OUTLINE : undefined,
+        outline,
         // Re-enable pointer events; the parent wrapper sets pointerEvents: none
         // so clicks pass through transparent areas to layers below.
         pointerEvents: "auto",
@@ -716,8 +803,7 @@ function TextLayerEl({
       {...hover}
       onPointerDown={(e) => {
         if (isEditing) { e.stopPropagation(); return; }
-        onSelect(e);
-        onDragStart(e, "move");
+        onPress(e);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -750,8 +836,8 @@ function TextLayerEl({
         </div>
       )}
 
-      {isSelected && !isEditing && !locked && (
-        <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />
+      {isSelected && !isEditing && (
+        <SelectionHandles onHandle={onHandle} />
       )}
     </div>
   );
@@ -773,7 +859,7 @@ function useDecoded(picture) {
 // A sticker's box: as wide as it is drawn, its picture's shape (the decoded picture's,
 // until then the one it was put there with), turned. The layer canvas draws it, under; its
 // handles and the hover outline are not faded or blurred with it (R5's 乙5).
-function StickerLayerEl({ layer, px, py, imageWidth, picture = null, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
+function StickerLayerEl({ layer, px, py, imageWidth, picture = null, isSelected, outline, hover = null, onPress, onHandle, onDoubleClick }) {
   const decoded = useDecoded(picture);
   const widthPx = (layer.scale || 0.4) * imageWidth;
   const heightPx = widthPx * heightOver(stickerShape(layer, decoded));
@@ -790,16 +876,17 @@ function StickerLayerEl({ layer, px, py, imageWidth, picture = null, isSelected,
         cursor: "move",
         userSelect: "none",
         zIndex: isSelected ? 2 : 1,
-        outline: hovered ? HOVER_OUTLINE : undefined,
+        outline,
         pointerEvents: "auto",
       }}
       {...hover}
-      onPointerDown={(e) => {
-        onSelect(e);
-        onDragStart(e, "move");
+      onPointerDown={onPress}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onDoubleClick();
       }}
     >
-      {isSelected && !locked && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
+      {isSelected && <SelectionHandles onHandle={onHandle} />}
     </div>
   );
 }

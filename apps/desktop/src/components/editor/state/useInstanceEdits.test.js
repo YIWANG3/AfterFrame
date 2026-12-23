@@ -5,10 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { hookHost } from "../../../testing/hookHost";
 import { BASE_STATE } from "./editorStateModel";
-import { boardOf, setBoardChildren } from "../doc/commands";
+import { boardOf, photoOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, patchOverride, setHidden } from "../doc/frameCommands";
+import { childrenOf } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { detachedIdOf, keyOfElement, useInstanceEdits } from "./useInstanceEdits";
 
@@ -18,7 +19,7 @@ const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 
 // A photo in `template`, as the editor has one, with `change` made of its document; the
 // hook over it, and what it asked of the editor.
-function edits(template = "bar-full", change = (doc) => doc, { env = ENV } = {}) {
+function edits(template = "bar-full", change = (doc) => doc, { env = ENV, t = (key) => key } = {}) {
   let view = { zoom: 1 };
   const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
   h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
@@ -29,11 +30,11 @@ function edits(template = "bar-full", change = (doc) => doc, { env = ENV } = {})
   const asked = { framed: 0, selected: [] };
   const doc = deepFreeze(h.live.doc);
   const api = hookHost(useInstanceEdits, {
-    doc, layout: h.layoutOf(doc), editRef: { current: h.live }, envRef: { current: env }, blobs: h.blobs,
+    doc, layout: h.layoutOf(doc), editRef: { get current() { return h.live; } }, envRef: { current: env }, blobs: h.blobs,
     command: (make) => h.command(make),
     changeFrame: (run) => { asked.framed += 1; run(); },
     setSelectedIds: (ids) => asked.selected.push([...ids]),
-    t: (key) => key,
+    t,
   }).tree;
   return { h, api, asked };
 }
@@ -95,6 +96,66 @@ describe("the steps", () => {
       expect(api.detach(key)).toBe(false);
       expect([h.index, asked.framed, asked.selected]).toEqual([at, 0, []]);
     }
+  });
+});
+
+describe("detachAll", () => {
+  const idsOf = (nodes) => nodes.map(({ id }) => id);
+
+  it("makes the whole template nodes of its own, in a group of its name, one step, and selects them", () => {
+    const { h, api, asked } = edits("bar-full", undefined, { t: (key) => (key === "border.templateNames.bar-full" ? "Full bar" : key) });
+    const before = h.live.doc;
+    const at = h.index;
+    const { made, command } = api.detachAll();
+    // What would be made, to be asked what it needs: nothing is changed by that.
+    const would = made(before);
+    expect([h.index, h.live.doc, asked.selected]).toEqual([at, before, []]);
+    command(ENV);
+    expect(h.live.doc).toEqual(would);
+    expect(h.index).toBe(at + 1);
+    expect(frameOf(h.live.doc)).toBe(null);
+    const group = boardOf(h.live.doc).children[1];
+    expect(group).toMatchObject({ type: "group", name: "Full bar" });
+    expect(idsOf(group.children)).toEqual(["detached-model", "detached-lens", "detached-logo", "detached-exif"]);
+    expect(asked.selected).toEqual([[group.id]]);
+    // The view is the caller's to fit, with the frame's other commands that wait.
+    expect(asked.framed).toBe(0);
+    h.undo();
+    expect(h.live.doc).toBe(before);
+  });
+
+  it("beside those detached before, by ids of their own; what is on the photo is selected too", () => {
+    const { h, api, asked } = edits("overlay-exif");
+    api.detach("exif");
+    const again = edits("overlay-exif", () => h.live.doc);
+    again.api.detachAll().command(ENV);
+    expect(idsOf(photoOf(again.h.live.doc).children)).toEqual(["detached-scrim", "detached-logo", "detached-exif"]);
+    expect(again.asked.selected).toEqual([["detached-scrim", "detached-logo"]]);
+    expect(asked.selected).toEqual([["detached-exif"]]);
+    const taken = edits("bar-full");
+    taken.api.detach("model");
+    taken.h.undo();
+    expect(detachedIdOf(taken.h.live.doc, "model", new Set(["detached-model"]))).toBe("detached-model-2");
+  });
+
+  it("goes by the layout it is given: a logo that has come only now is one of them", () => {
+    const { h, api } = edits("bar-id", undefined, { env: { ...ENV, logoImage: () => null } });
+    api.detachAll().command(ENV);
+    expect(idsOf(childrenOf(h.live.doc, boardOf(h.live.doc).children[1].id))).toContain("detached-logo");
+  });
+
+  it("is nothing without a template, in a camera, and before the artboard is laid out", () => {
+    const without = (doc) => setBoardChildren(doc, boardOf(doc).children.filter(({ type }) => type !== "instance"));
+    for (const { api } of [edits("bar-full", without), edits("camera-screen"), edits("bar-full", undefined, { env: null })]) expect(api.detachAll()).toBe(null);
+  });
+
+  it("is no step, and selects nothing, where the template is gone by the time it can be drawn", () => {
+    const { h, api, asked } = edits();
+    const { command } = api.detachAll();
+    h.command((doc) => setBoardChildren(doc, boardOf(doc).children.filter(({ type }) => type !== "instance")));
+    const at = h.index;
+    command(ENV);
+    expect([h.index, asked.selected]).toEqual([at, []]);
   });
 });
 

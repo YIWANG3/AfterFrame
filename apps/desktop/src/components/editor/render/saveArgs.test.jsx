@@ -3,17 +3,19 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGroup } from "../../../../shared/editDocument.mjs";
 import { featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
 import { frameOf } from "../doc/frameCommands";
+import { gathered } from "../doc/nodeTree";
 import { BASE_STATE } from "../state/editorStateModel";
 import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
 import { useEditDocument } from "../state/useEditDocument";
 import { useEditorView } from "../state/useEditorView";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { layerDrawer } from "./drawLayers";
-import { savedEdit } from "./saveArgs";
+import { savedEdit, savedGroups } from "./saveArgs";
 import { corpusEnv } from "./testing/saveCorpus";
 
 // Just enough of a document for a component that draws nothing.
@@ -35,7 +37,9 @@ function Host() {
   editor = {
     ...edits,
     layoutRef,
-    shown: savedEdit({ state: editorState, layers, depthFeather, layout, offBoard, lutRevision: editorState.lut && "v2" }),
+    shown: savedEdit({
+      state: editorState, layers, groups: savedGroups(edits.edit.doc, { offBoard, isAgain: false }), depthFeather, layout, offBoard, lutRevision: editorState.lut && "v2",
+    }),
     buildSave: () => {
       const { doc } = edits.editRef.current;
       const { sid } = photoOf(doc).source;
@@ -47,7 +51,8 @@ function Host() {
     },
     savedEditNow: () => ({
       ...savedEdit({
-        state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+        state: editorStateRef.current, layers: layersRef.current,
+        groups: savedGroups(edits.editRef.current.doc, { offBoard: offBoardRef.current, isAgain: false }), depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
         lutRevision: editorStateRef.current.lut && "v2",
       }),
       depthField: FIELD,
@@ -145,7 +150,7 @@ describe("a save asked for in the tick of an edit", () => {
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
       canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg,
       canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
-      lut: LUT, lutRevision: "v2", offBoard: [], // nothing of the user's is wholly off the artboard
+      lut: LUT, lutRevision: "v2", groups: [], offBoard: [], // nothing of the user's is wholly off the artboard
       exportScale: null, // the photo's own size
     });
     expect(rest.canvasMockup).toMatchObject(EDIT.canvas.mockup);
@@ -163,6 +168,18 @@ describe("a save asked for in the tick of an edit", () => {
     expect([save.env.pictures.loadLayerPictures, save.env.pictures.drawLayersToCtx].map((draw) => typeof draw)).toEqual(["function", "function"]);
     expect(save.env.grade).toBe(grader);
     expect(photoOf(save.doc).adjustments).toEqual([expect.objectContaining({ lut: expect.objectContaining({ id: LUT.id }) })]);
+  });
+
+  it("is with how its layers are grouped by now", () => {
+    let edit;
+    act(() => {
+      editor.commitLayers(() => LAYERS);
+      editor.command((doc) => gathered(doc, ["t", "s"], createGroup({ id: "g", opacity: 50 })));
+      expect(editor.shown.groups).toEqual([]);
+      edit = editor.savedEditNow();
+    });
+    expect(edit.groups).toEqual([{ opacity: 50, leaves: ["t", "s"] }]);
+    expect(editor.shown.groups).toEqual(edit.groups);
   });
 
   it("is of what is rendered next", () => {

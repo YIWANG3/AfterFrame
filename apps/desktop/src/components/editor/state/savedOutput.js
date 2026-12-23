@@ -1,7 +1,8 @@
 // What a save of the edit puts in the file, so that Overwrite can tell whether
 // the file already holds it. Not the editor's state: a photo turned twice and
 // mirrored both ways is the photo as it was, and the split region, the crop's
-// ratio or a margin's colour without a margin change nothing in the file.
+// ratio or a margin's colour without a margin change nothing in the file. (They do in the
+// recipe, which an edit made again from its original is kept by: saveArgs.savedGroups.)
 // `outputOf` takes what of the edit goes into the file (saveArgs.savedEdit, by the names
 // the save before the document had for it), with the depth field: what is drawn, not the
 // document, so a logo or an author's name that is another is another output. And so is
@@ -35,7 +36,7 @@ const unnamed = ({ sourceLabel: _name, ...layer }) => layer;
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
-  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, lutRevision = null,
+  layers = [], groups = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, lutRevision = null,
   exportScale = null, rendition = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
@@ -53,6 +54,8 @@ export function outputOf({
     // A LUT's file replaced since is another grade.
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength, revision: lutRevision } : null,
     layers: drawn,
+    // One at full opacity draws what is in it as it would be by itself (saveArgs.savedGroups).
+    groups: groups.length ? groups : null,
     depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,
     // The size it is saved at, as it is saved (renderPlan.savedScaleOf): none at the photo's own.
     scale: exportScale && !isNativeScale(exportScale) ? exportScale : null,

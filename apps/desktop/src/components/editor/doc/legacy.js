@@ -22,6 +22,7 @@ import { changesOfFrame, componentOfFrame } from "./legacyFrame";
 import {
   DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy,
 } from "./legacyLayers";
+import { fadedBy, groupsAround, shownLeaves } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { isWholeCrop } from "./slices";
 
@@ -123,7 +124,8 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
 /**
  * And back.
  * @param {object} doc  with one photo on its artboard, what is attached to it,
- *   texts and pictures on the artboard, and template instances
+ *   texts and pictures on the artboard, and template instances. v1 has no groups: what is in
+ *   one is a layer by itself, seen through as much as it is in it
  * @param {object} options
  *   s1, blobs: as in docFromLegacy
  *   layout: resolveArtboard's. Without it only a photo with nothing on its
@@ -156,17 +158,19 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
 // to it, what is on the artboard. An old scrim is a wash like the others by now.
 function layersOfArtboard(doc, photo, frames, layout, blobs) {
   const [board] = doc.artboards;
-  const others = board.children.filter((node) => node !== photo && node.visible);
+  const others = shownLeaves(board.children).filter((node) => node !== photo);
   if (others.length && !layout) throw new RangeError("What is on the artboard is only where it is once it is laid out");
   for (const node of others) {
     if (node.type !== "instance" && !isLayer(node)) throw new RangeError(`Today's editor has nothing like ${node.id}`);
   }
   const { onPhoto, onBoard } = layout ? layersOnBoard(doc, frames, layout, blobs) : { onPhoto: [], onBoard: [] };
-  const attached = photo.children.filter((node) => node.visible)
-    .map((node) => legacyFromNode(node, frames, layout ?? { texts: {}, logos: {} }, { blobs }));
+  const attached = shownLeaves(photo.children).map((node) => legacyFromNode(node, frames, layout ?? { texts: {}, logos: {} }, { blobs }));
   const mockup = others.map(({ params }) => params?.mockup).findLast(Boolean) ?? null;
   const withRole = rolesOf(doc, others, layout);
-  return { layers: [...onPhoto.map(withRole), ...attached, ...onBoard.map(withRole)], mockup, scrim: null };
+  // v1 has no groups: a layer in some is seen through as much as it is in them.
+  const outOfGroups = (layer) => groupsAround(doc, layer.id).reduce((left, { opacity }) => fadedBy(left, opacity), layer);
+  const layers = [...onPhoto.map(withRole), ...attached, ...onBoard.map(withRole)].map(outOfGroups);
+  return { layers, mockup, scrim: null };
 }
 
 // A v1 layer of the frame says so (fromPreset), and one of a template's elements which
