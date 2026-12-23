@@ -1,23 +1,14 @@
 // The text panel's small controls: section chrome, icon buttons, the
-// scrub-to-adjust number cells, segmented groups, link toggles, the preset
-// chip and the alignment bar.
+// scrub-to-adjust number cells, segmented groups, link toggles and the preset
+// chip.
 
 import { Children, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,
-  AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
-  Columns2, Rows2, Layers, Link, Unlink,
-} from "lucide-react";
+import { Layers, Link, Unlink } from "lucide-react";
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
 import { GRADIENT_ANGLE, fontWeightOf, withDrawnFill } from "../textState";
-import {
-  alignLeft, alignCenterH, alignRight,
-  alignTop, alignCenterV, alignBottom,
-  distributeH, distributeV,
-} from "../textAlign";
 
 // A section with nothing under its heading (the text tool's Add) is the heading alone.
 export function Section({ label, action, right, children }) {
@@ -199,29 +190,4 @@ export function PresetPreview({ preset }) {
   };
   const bg = s.bgMode === "solid" ? { background: s.bgColor || "#000", padding: "2px 6px", borderRadius: "3px" } : {};
   return <div className="flex h-7 items-center justify-center" style={{ ...style, ...bg }}>Aa</div>;
-}
-
-export function AlignBar({ layers, onPatch }) {
-  const { t } = useTranslation("editor");
-  const apply = (fn) => {
-    onPatch(Object.fromEntries(fn(layers).map(({ id, x, y }) => [id, { x, y }])));
-  };
-
-  const abtn = "flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text";
-  const sep = "mx-0.5 h-3.5 w-px bg-border/60";
-
-  return (
-    <div className="flex items-center gap-0.5 rounded bg-app p-1">
-      <button type="button" className={abtn} title={t("text.align.left")} onClick={() => apply(alignLeft)}><AlignHorizontalJustifyStart className="h-3.5 w-3.5" /></button>
-      <button type="button" className={abtn} title={t("text.align.centerH")} onClick={() => apply(alignCenterH)}><AlignHorizontalJustifyCenter className="h-3.5 w-3.5" /></button>
-      <button type="button" className={abtn} title={t("text.align.right")} onClick={() => apply(alignRight)}><AlignHorizontalJustifyEnd className="h-3.5 w-3.5" /></button>
-      <div className={sep} />
-      <button type="button" className={abtn} title={t("text.align.top")} onClick={() => apply(alignTop)}><AlignVerticalJustifyStart className="h-3.5 w-3.5" /></button>
-      <button type="button" className={abtn} title={t("text.align.centerV")} onClick={() => apply(alignCenterV)}><AlignVerticalJustifyCenter className="h-3.5 w-3.5" /></button>
-      <button type="button" className={abtn} title={t("text.align.bottom")} onClick={() => apply(alignBottom)}><AlignVerticalJustifyEnd className="h-3.5 w-3.5" /></button>
-      <div className={sep} />
-      <button type="button" className={abtn} title={t("text.align.distributeH")} onClick={() => apply(distributeH)}><Columns2 className="h-3.5 w-3.5" /></button>
-      <button type="button" className={abtn} title={t("text.align.distributeV")} onClick={() => apply(distributeV)}><Rows2 className="h-3.5 w-3.5" /></button>
-    </div>
-  );
 }

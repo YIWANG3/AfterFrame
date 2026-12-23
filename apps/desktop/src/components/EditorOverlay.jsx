@@ -98,6 +98,7 @@ import { panelSizeLabel } from "./editor/splitMath";
 import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
 import { useTextTool } from "./editor/state/useTextTool";
 import { useLayerSelection } from "./editor/state/useLayerSelection";
+import { useSelectionEdits } from "./editor/state/useSelectionEdits";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
@@ -285,6 +286,10 @@ export default function EditorOverlay({
   const displayBasisRef = useRef(null);
   // What is selected, of the whole document, whichever tool or panel picks it.
   const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
+  // What a group and several of them have in the right card, whichever tool it is of.
+  const selectionEdits = useSelectionEdits({
+    doc: edit.doc, layout: editLayout, ids: selectedIds, editRef, contextOf, crossings, command: documentCommand, commandCoalesced, flushLayerCommit,
+  });
   // The panel the right card shows (its data-editor-panel, the backdoor's getState().panel):
   // in Properties the one of what is selected (inspect/panelOf.js), else each tool's own.
   const panel = tool === "inspect" ? panelOf(edit.doc, selectedIds) : tool;
@@ -761,14 +766,10 @@ export default function EditorOverlay({
   // What the sizes the panels show depend on, to tell one that was changed from the same
   // one in other numbers: what the stored ones go by (transition.sizeBasis), and the scale.
   const styleBasis = [edit.transition.sizeBasis(edit.doc), shownBasis.k].join();
-  // What the panels change, and the words typed on the canvas, by id, in the numbers they
-  // show: those of the latest render by the time it is written, whichever one they were made
-  // in. (What the canvas and the arrow keys move is the document's: useLayerGestures.)
-  const patching = (write) => (patches, ...rest) => (
-    write((now, head) => patchLayers(now, patches, displayBasisRef.current, head), ...rest)
-  );
-  const patchLayersLive = patching(applyLayers);
-  const commitPatch = patching(commitLayers);
+  // The words typed on the canvas, by id, in the numbers the panels show: those of the latest
+  // render by the time they are written, as what the inspector changes. (What the canvas, the
+  // arrow keys and the align bar move is the document's: useLayerGestures, useSelectionEdits.)
+  const patchLayersLive = (patches) => applyLayers((now, head) => patchLayers(now, patches, displayBasisRef.current, head));
   // The inspector's writes, a step with what follows of the same signature. Of a layer the
   // user hid, which today's tools do not read, as it would be written shown, and hidden
   // still (doc/hiddenLayers.js; 8.11): what is no node by then is left alone.
@@ -1781,6 +1782,7 @@ export default function EditorOverlay({
     isAttached: (id) => attachedIds.has(id),
     hasSceneDepth: !!depthField,
     styleBasis,
+    ...selectionEdits,
     onReset: clearFramePreset,
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -2269,8 +2271,7 @@ export default function EditorOverlay({
                   } : null}
                   isAttached={(id) => attachedIds.has(id)}
                   styleBasis={artboardProps.styleBasis}
-                  selected={displayLayers.filter((layer) => selectedIds.has(layer.id))}
-                  onAlign={commitPatch}
+                  {...selectionEdits}
                   onReset={clearFramePreset}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
@@ -2284,7 +2285,6 @@ export default function EditorOverlay({
                   layers={displayLayers}
                   selectedIds={selectedIds}
                   layerOf={shownLayerOf}
-                  onPatch={commitPatch}
                   onPatchCoalesced={coalescePatch}
                   onAddText={addText}
                   onAdd={addShownLayers}
@@ -2302,6 +2302,7 @@ export default function EditorOverlay({
                   {...depthPosition}
                   styleBasis={styleBasis}
                   {...elementEdits}
+                  {...selectionEdits}
                 />
               </div>
             ) : tool === "split" ? (

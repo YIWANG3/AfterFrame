@@ -18,8 +18,9 @@
 // followed. A text hidden is inspected and edited all the same, and stays hidden. The
 // photo's row has a picture of it, made again once it is turned, none read back on the
 // main thread, none made for words typed. In Properties a template put on stays there,
-// Change template opens its panel, two texts are aligned, Split opens from the artboard's
-// panel; from the keys, Undo and Escape that take a panel away hand the focus on in the
+// Change template opens its panel, two texts are aligned by their edges, Split opens from the
+// artboard's panel; several layers have one opacity between them in Text, Frame and
+// Properties; from the keys, Undo and Escape that take a panel away hand the focus on in the
 // card, and a field's Enter, from the mouse or the keys, gives it to the page, which keeps
 // it. In Chinese the ratio's cells are one line each. A photo the editor could not decode
 // whole is saved at the size of the picture it has where a long edge is held to that.
@@ -807,7 +808,7 @@ test("the photo's row has a picture of it, made again once it is turned and not 
 
 test("in Properties a template put on stays there, Change template opens its panel, two texts are aligned, Split opens from the artboard's", async () => {
   await open();
-  await step(() => call("setTestLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("b", { x: 0.6, y: 0.6 })]));
+  await step(() => call("setTestLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("wider", { x: 0.6, y: 0.6 })]));
   expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
   await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
   await window().waitForTimeout(300);
@@ -818,15 +819,63 @@ test("in Properties a template put on stays there, Change template opens its pan
   await expect.poll(async () => (await state()).selectedIds).toHaveLength(1);
   await expect.poll(() => panelOf(window())).toBe("instance");
   await expect(window().locator('[data-editor-panel="instance"] [data-frame-template="bar-id"] > button')).toHaveAttribute("aria-current", "true");
-  await call("selectLayers", ["a", "b"]);
+  await call("selectLayers", ["a", "wider"]);
   await expect.poll(() => panelOf(window())).toBe("multi");
-  const before = await rendered();
-  const after = await step(() => window().locator('[data-editor-panel="multi"]').getByTitle("Align left", { exact: true }).click());
-  const xOf = (s) => ["a", "b"].map((id) => s.displayLayers.find((layer) => layer.id === id).x);
-  expect(xOf(after)).not.toEqual(xOf(before));
+  await step(() => window().locator('[data-editor-panel="multi"]').getByTitle("Align left", { exact: true }).click());
+  // One is far wider than the other: it is their left edges that are one above the other.
+  await openTool(window(), "text");
+  const [a, b] = await Promise.all(["a", "wider"].map((id) => onCanvas(id).boundingBox()));
+  expect(b.width).toBeGreaterThan(a.width * 2);
+  expect(Math.abs(a.x - b.x), "their left edges").toBeLessThan(1);
   await openTool(window(), "artboard");
   await window().getByTestId("artboard-split").click();
   await expect.poll(async () => (await state()).tool).toBe("split");
+  await expectSoundDocument(window());
+});
+
+// Two texts and a line of the template's: how opaque they are is one row, whichever tool the
+// card is of.
+test("several layers have one opacity between them, in Text, Frame and Properties: Mixed where it differs, one step for all of them", async () => {
+  await open();
+  await step(() => call("setTestLayers", [textLayer("a", { y: 0.3, opacity: 30 }), textLayer("b", { y: 0.6, opacity: 70 })]));
+  await openTool(window(), "frame");
+  await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
+  const field = () => window().getByTestId("selection-opacity-input");
+  const range = () => window().getByTestId("selection-opacity");
+  const opacityOf = async (...ids) => {
+    const s = await rendered();
+    return ids.map((id) => s.layers.find((layer) => layer.id === id).opacity);
+  };
+  for (const [tool, value] of [["frame", 50], ["text", 40], ["inspect", 20]]) {
+    await openTool(window(), tool);
+    await call("selectLayers", ["a", "b", "frame/model"]);
+    await expect(field(), tool).toHaveValue("");
+    await expect(field()).toHaveAttribute("placeholder", "Mixed");
+    // Nothing of one of them alone is there to be changed by mistake.
+    await expect(window().locator('[data-editor-section="Content"]')).toHaveCount(0);
+    await step(async () => {
+      await field().fill(String(value));
+      await field().press("Enter");
+    });
+    expect(await opacityOf("a", "b", "frame/model"), tool).toEqual([value, value, value]);
+    await expect(field()).toHaveValue(String(value));
+    await call("undo");
+    expect(await opacityOf("a", "b", "frame/model"), `${tool}, undone`).toEqual([30, 70, 100]);
+  }
+  // The slider dragged is one step too, however far.
+  await call("selectLayers", ["a", "b"]);
+  const box = await range().boundingBox();
+  const y = box.y + box.height / 2;
+  await step(async () => {
+    await window().mouse.move(box.x + 4, y);
+    await window().mouse.down();
+    await window().mouse.move(box.x + box.width / 2, y, { steps: 8 });
+    await window().mouse.up();
+  });
+  const [a, b] = await opacityOf("a", "b");
+  expect(a).toBe(b);
+  expect(Math.abs(a - 50)).toBeLessThan(10);
+  expect((await call("getPlanCanvas")).failed, "the plan").toBeFalsy();
   await expectSoundDocument(window());
 });
 

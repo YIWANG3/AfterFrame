@@ -1,39 +1,34 @@
 // Properties' right card (docs/edit-document.md 8.3, U2): the panel of what is selected
 // (panelOf.js). The artboard's, with nothing selected, is the Frame tool's (ArtboardInspector);
 // the photo's has Crop, the LUT and the scene depth; the template's instance its templates and
-// camera; one layer its inspector, a template's element with the template's row over it; two
-// or more the align bar over those that can be aligned. Each is one scroll body of the same
-// height and a footer, so the card keeps its size from one to the next. Reset, of the artboard
-// and the instance, takes the template off (as Clear); the others have Undo and Redo only.
+// camera; one layer its inspector, a template's element with the template's row over it; a
+// group its opacity, two or more theirs and the align bar (SelectionSection). Each is one scroll
+// body of the same height and a footer, so the card keeps its size from one to the next. Reset,
+// of the artboard and the instance, takes the template off (as Clear); the others have Undo and
+// Redo only.
 
 import { useTranslation } from "react-i18next";
 import { Undo2, Redo2, RotateCcw } from "lucide-react";
 import FooterButton from "../components/FooterButton";
-import { isOverlayLayer } from "../layerStack";
-import { AlignBar } from "../text/controls";
 import LayerInspector from "../text/LayerInspector";
 import { useRememberTextStyle } from "../text/textStyleMemory";
 import ArtboardInspector from "./ArtboardInspector";
 import ImageInspector from "./ImageInspector";
 import InstanceInspector from "./InstanceInspector";
+import SelectionSection from "./SelectionSection";
 import TemplateHeader from "./TemplateHeader";
 import { sectionsOf } from "./panelOf";
 
-/** Of the layers selected, those the align bar moves: all but a wash, which covers the
- *  photo and has no place of its own. */
-export const alignable = (layers) => layers.filter((layer) => !isOverlayLayer(layer));
-
 /**
  * @param {object} props
- *   panel: panelOf's, "artboard" | "image" | "instance" | "layer" | "multi"
+ *   panel: panelOf's, "artboard" | "image" | "instance" | "layer" | "group" | "multi"
  *   artboard: ArtboardInspector's props, which InstanceInspector's are of
  *   image: ImageInspector's props
  *   layer: the layer inspected (layer panel), in the numbers the panel shows; inspector:
  *     LayerInspector's other props (onPatchCoalesced, hasSceneDepth, onDepthPosition, elementOf, …)
  *   template: of a template's element, TemplateHeader's props; null of any other layer
  *   isAttached(id), styleBasis: as the Text panel's, for the look of a text kept for the next
- *   selected: the layers selected (multi), in the numbers the panel shows; onAlign(patches):
- *     one step
+ *   align, opacity: SelectionSection's, of a group or of two and more
  */
 export default function InspectPanel({
   panel,
@@ -44,8 +39,8 @@ export default function InspectPanel({
   template = null,
   isAttached = () => true,
   styleBasis = "",
-  selected = [],
-  onAlign,
+  align = null,
+  opacity = null,
   onReset,
   onUndo,
   onRedo,
@@ -53,9 +48,8 @@ export default function InspectPanel({
   canRedo = false,
 }) {
   const { t } = useTranslation("editor");
-  const aligned = panel === "multi" ? alignable(selected) : [];
   const sections = sectionsOf(panel, {
-    camera: !!artboard.canvasMockup, element: !!template, lut: !!image.hasLut, align: aligned.length >= 2,
+    camera: !!artboard.canvasMockup, element: !!template, lut: !!image.hasLut, align: !!align, opacity: !!opacity,
   });
   useRememberTextStyle(panel === "layer" ? layer : null, isAttached, styleBasis);
 
@@ -73,11 +67,7 @@ export default function InspectPanel({
               <LayerInspector layer={layer} {...inspector} />
             </>
           )}
-          {sections.includes("align") && (
-            <div className="border-b border-border/60 px-4 py-3">
-              <AlignBar layers={aligned} onPatch={onAlign} />
-            </div>
-          )}
+          <SelectionSection t={t} align={sections.includes("align") ? align : null} opacity={sections.includes("opacity") ? opacity : null} />
         </div>
       </div>
 

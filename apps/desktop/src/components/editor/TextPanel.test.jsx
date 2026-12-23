@@ -14,7 +14,9 @@ import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import { inspectedOf } from "./inspect/inspected";
 import ArtboardInspector from "./inspect/ArtboardInspector";
-import { AlignBar, Section } from "./text/controls";
+import SelectionSection from "./inspect/SelectionSection";
+import { useSelectionEdits } from "./state/useSelectionEdits";
+import { Section } from "./text/controls";
 import DepthPositionSection from "./text/DepthPositionSection";
 import ToolRow from "./inspect/ToolRow";
 import LayerInspector from "./text/LayerInspector";
@@ -347,17 +349,28 @@ describe("the Text tool's row to the scene depth", () => {
   });
 });
 
-describe("the align bar", () => {
+// What it has for a group and for several, as the editor gives it (state/useSelectionEdits.js).
+describe("the align bar and the opacity of several", () => {
+  const several = (selected) => hookHost(useSelectionEdits, {
+    doc: edits.live.doc, layout: edits.layoutOf(edits.live.doc), ids: new Set(selected), editRef: { get current() { return edits.live; } },
+    contextOf: edits.contextOf, crossings: edits.crossings, command: edits.command, commandCoalesced: edits.commandCoalesced, flushLayerCommit: edits.flushLayerCommit,
+  }).tree;
+  const section = (selected) => panel(selected, { ...panelWrites(), ...several(selected) })(SelectionSection);
+
   it("moves the selected texts and nothing else of them", () => {
-    const { layers, onPatch } = panel(["a", "b"])(AlignBar);
-    const spy = vi.fn(onPatch);
-    const bar = hookHost(AlignBar, { layers, onPatch: spy });
+    const { align, t } = section(["a", "b"]);
+    const spy = vi.fn(align.onAlign);
+    const bar = elementsOf(SelectionSection({ t, align: { ...align, onAlign: spy } }));
     panelWrites().onPatch({ a: { text: "meanwhile" } });
-    elementsOf(bar.tree).find((el) => el.props.title === "text.align.left").props.onClick();
-    expect(spy.mock.calls).toEqual([[{ a: { x: layers[0].x, y: layers[0].y }, b: { x: layers[0].x, y: layers[1].y } }]]);
+    bar.find((el) => el.props.title === "text.align.left").props.onClick();
+    expect(spy.mock.calls).toEqual([[{ b: { dx: expect.closeTo(-0.5, 12), dy: 0 } }]]);
     expect(layer("a")).toEqual(text("a", { text: "meanwhile" }));
     expect(layer("b")).toEqual(text("b", { x: expect.closeTo(0.3, 12) }));
     expect(layer("h")).toBe(edits.headLayers[0]);
+  });
+
+  it("is with the inspector of none of them: what is typed there would be one's alone", () => {
+    for (const selected of [["a", "b"], ["a", "h"]]) expect(panel(selected)(LayerInspector).layer, String(selected)).toBeNull();
   });
 });
 
