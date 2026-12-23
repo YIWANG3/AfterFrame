@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, closeEditor, callToolOk, importAndWait } = require("./helpers/app");
 const { fileRaw, gridDiff, writeGradient } = require("./helpers/parity");
 const { sqlite } = require("./helpers/sqlite");
 
