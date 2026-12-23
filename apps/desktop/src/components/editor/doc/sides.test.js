@@ -305,6 +305,17 @@ describe("a camera's logo off the photo", () => {
     }
   });
 
+  // A mark is drawn as large as the first who asks needs it (palette-45 has Sony's larger
+  // than the logo menu gives it), and is the same mark.
+  it("is this camera's drawn at another size too, where no other brand has one of its shape", () => {
+    for (const [exif, ref, kind] of [[EXIF["Sony α7C II"], SYMBOL, "brand-logo"], [XIAOMI, SYMBOL, "blob"]]) {
+      const { src, naturalWidth, naturalHeight } = markOf(exif, ref);
+      const smaller = { src: `${src},smaller`, naturalWidth: Math.round(naturalWidth * 0.8), naturalHeight: Math.round(naturalHeight * 0.8) };
+      const { doc, env, blobs } = attachedOn(exif, smaller, { logoRef: ref });
+      expect(nodeOf(across(doc, "cam", "board", contextOf(doc, blobs, { env })), "cam").source.kind).toBe(kind);
+    }
+  });
+
   // Of an edit opened again there is the picture that was kept: nothing to hold against the camera's.
   it("of an edit opened again, is it where no other brand has one of its shape", () => {
     const asset = { kind: "asset", sha1: "d".repeat(40), ext: "png", path: "/edit-assets/dd/d.png" };

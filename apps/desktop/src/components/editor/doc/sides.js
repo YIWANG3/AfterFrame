@@ -83,17 +83,21 @@ function cameraLogoAsSeen(node, ctx) {
 }
 
 // Whether what a camera's logo is drawn of is the logo this photo's camera has. Marks of
-// several brands are of one size (Leica's, Xiaomi's and OnePlus's are round), so it is told by
-// the picture too; where that is a file (an edit opened again), by no other brand having a
-// mark of that shape. Not told, it is none: a picture stays what it is.
+// several brands are of one shape (Leica's, Xiaomi's and OnePlus's are round), so it is told
+// by the picture too. Where that is a file (an edit opened again) or was drawn at another size
+// there is nothing to hold it against, and it is where no other brand has a mark of that
+// shape. Not told, it is none: a picture stays what it is.
 function isThisCameras(node, { layout, env, blobs }) {
   const need = logoNeed(logoRefOfPicture(node), env, boundSidOf(node.source.bind, layout.driver, layout.sids));
   const image = logoImage(need, env);
   const own = naturalSize(image);
-  if (!own || own.w !== node.natural?.w || own.h !== node.natural.h) return false;
-  if (node.pixels.kind === "blob") return blobs.get(node.pixels.sha1) === image.src;
+  if (!own || !(node.natural?.h > 0)) return false;
+  const { w, h } = node.natural;
+  const isOfShape = (aspect) => Math.abs(aspect - w / h) < SAME_SHAPE;
+  if (!isOfShape(own.w / own.h)) return false;
+  if (node.pixels.kind === "blob" && own.w === w && own.h === h) return blobs.get(node.pixels.sha1) === image.src;
   const others = [...env.registry.byId].filter(([id]) => id !== need.brandId).flatMap(([, { variants }]) => variants);
-  return !others.some(({ aspect }) => Math.abs(aspect - own.w / own.h) < SAME_SHAPE);
+  return !others.some(({ aspect }) => isOfShape(aspect));
 }
 // A mark's shape is written down (logos.json) to the hundredth.
 const SAME_SHAPE = 0.01;
