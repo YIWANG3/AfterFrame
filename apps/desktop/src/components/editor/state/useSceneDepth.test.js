@@ -563,12 +563,19 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       expect(first(host, REPAINT)).toBe(url("repaint.png"));
     });
 
-    it("is ready as soon as it is prepared, by the model that was heard of only then", async () => {
+    it.each(["made", "failed"])("is ready as soon as that is over (%s), by a model that was heard of only then", async (outcome) => {
       const host = await onOriginal(null);
-      const { prepare, isReady } = host.result; // of a render before the model is known
+      const { prepare, isReady } = host.result; // of the render before
       const prepared = prepare(about(REPAINT));
-      await generated("repaint.png", { modelKey: CUSTOM });
-      expect(await prepared).toBe(true);
+      await answer("lookup", { modelKey: CUSTOM });
+      expect(isReady(about(REPAINT))).toBe(false);
+      if (outcome === "made") {
+        await answer("inference", { modelKey: CUSTOM, outputPath: "/maps/repaint.png" });
+        await decode();
+      } else {
+        nextAsk("inference").reject(new Error("exit 1"));
+      }
+      expect(await prepared).toBe(outcome === "made");
       expect(isReady(about(REPAINT))).toBe(true);
     });
 
