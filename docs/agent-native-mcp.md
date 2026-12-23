@@ -48,13 +48,15 @@ Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片
 - 图片只收 `{ kind: "file", path }`（绝对路径，图库允许显示的文件夹里的）和 `{ kind: "asset", sha1, ext }`（图库里留着的那份，内容核对过哈希）；`blob`、相对路径、不是 40 位十六进制的 `sha1` 都拒绝。`asset` 自带的 `path` 不看。
 - 配方里说的原片路径、方向一律不用，问图库要。指纹只用来说一句：原片已经不是编辑时那个文件了，写在 `note` 里，用成品的 id 或原片的 id 都会说。
 - 画不出来的不会悄悄少画：还没做的调整（`exposure` 等）、第二个 LUT、贴纸上的 LUT、用户没有的 LUT 或 logo、没写大小的图片（照片上的只看 `scale`，边距里的看 `width`、`scale`、`height`），都报错。文字缺字体、字号、颜色时按编辑器新建文字的默认值。
-- 写了却不起作用的也报错，并说该写什么：别的工具的字段名（`content`、`size`、`color`、`font`、`x`、`y`、`path`、`src`、`stickerPath`、`outline`，还有写成对象的 `glow`、`shadow`）、没有 `text` 的文字、0 到 1 之间的不透明度（配方里是 0 到 100）、没有 `gradient` 的渐变底色、照片本身的不透明度和隐藏、照片上的图层还留着 `place`、旁边的还留着 `anchor`、边框模板里没有的 `overrides` 键、给 `brand-logo` 指定相机（它总是拍这张照片的相机）、`bind` 指向照片以外的图层。颜色和机模要页面才知道，由 `src/agent/checkDocument.js` 在读照片之前查：颜色是 `#rrggbb`，机模是 `frame_cameras` 里有的。
+- 写了却不起作用的也报错，并说该写什么：别的工具的字段名（`content`、`size`、`color`、`font`、`x`、`y`、`path`、`src`、`stickerPath`、`outline`，还有写成对象的 `glow`、`shadow`）、没有 `text` 的文字、0 到 1 之间的不透明度（配方里是 0 到 100）、没有 `gradient` 的渐变底色、照片本身的不透明度和隐藏、照片上的图层还留着 `place`、旁边的还留着 `anchor`、照片以外的图片里放了图层、边框模板里没有的 `overrides` 键、给 `brand-logo` 指定相机（它总是拍这张照片的相机）、`bind` 指向照片以外的图层。颜色和机模要页面才知道，由 `src/agent/checkDocument.js` 在读照片之前查：颜色是 `#rrggbb`，机模是 `frame_cameras` 里有的。
 - 报错里的代码都带一句话，说这个位置该写什么（`electron/mcp/recipeWords.js`）。
 - 主体后面的图层要景深：算不出来就报错；成品当初就是没有景深存的，配方会记着，那就照当初画在前面，`note` 会说。
 - 带 LUT 的 RAW 从中性渲染出发，和编辑器一样；渲染不出来就报错。成品当初是带着 LUT 从相机自带的预览存的（那时渲染失败，或还没好），重画时还是从预览出发，不会换一种颜色；LUT 是 Agent 新加的，或这次编辑套到了别的 RAW 上，才用中性渲染。
 - 同一条路径的贴纸被别的软件重写过，画的是现在的文件：每次保存各读一遍，不用 Chromium 记着的那份。
 
 渲染端在 `src/agent/layerDocument.js`（把一份文档配齐要用的东西再存）和 `src/agent/reframe.js`（能不能换边框、怎么换），能不能打开的判断和编辑器共用 `openRecipe`。
+
+> 状态：2026-12-23 U3（#U3，docs/edit-document.md 9.5、第 11 节 U3）：工具没有增减。`edit_asset` 的 `recipe` 和 `get_edit_recipe` 给的配方里可以有组，照片上和旁边都行；以前有组的配方报错。【行为变】图层留着另一侧的位置、照片以外的图片里放了图层，`edit_asset` 报错，以前不报。改了主进程，拉下来后要重启 dev。
 
 > 状态：2026-12-22 RC1 的第二个 PR（docs/edit-document.md 第 9 节、第 11 节 RC1）：41 tools。新增 `get_edit_recipe`；`edit_asset` 加 `recipe`；`get_asset` 多了 `edit_source`。【行为变】`apply_frame` 用在有配方的成品上是换边框，以前是在旧边框外面再加一层；以前存的成品没有配方，还是再加一层。【行为变】`show_in_app` 的 `editor` 多了 `editing` 和 `reason`，有配方的成品打开的是原片。细节见上面「已保存的编辑，读回来再改」。改了主进程，拉下来后要重启 dev。
 
