@@ -12,6 +12,7 @@ import { clamp } from "../../utils/math";
 import SelectionBox from "./components/SelectionBox";
 import SelectionHandles from "./components/SelectionHandles";
 import { naturalSize } from "./doc/bindings";
+import { boxAbout } from "./doc/boxes";
 import { pictureShapeOf } from "./doc/layout";
 import { boundsOf, boxScale, commonLimit, snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { textFill } from "./render/layerRaster";
@@ -60,12 +61,8 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
 // The corners of a layer's box as it is drawn, turned, on the stage (px).
 function drawnQuad(layer, imageRect, stickerPicture) {
   const { hw, hh } = layerHalfFrac(layer, imageRect, stickerPicture);
-  const [w, h] = [hw * imageRect.width, hh * imageRect.height];
-  const radians = ((layer.rotation ?? 0) * Math.PI) / 180;
-  const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
-  const cx = imageRect.x + layer.x * imageRect.width;
-  const cy = imageRect.y + layer.y * imageRect.height;
-  return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => [cx + x * cos - y * sin, cy + x * sin + y * cos]);
+  const { x, y, width, height } = imageRect;
+  return boxAbout({ x: x + layer.x * width, y: y + layer.y * height }, { w: 2 * hw * width, h: 2 * hh * height }, layer.rotation).quad;
 }
 
 const BLOCKS = new Set(["DIV", "P"]);

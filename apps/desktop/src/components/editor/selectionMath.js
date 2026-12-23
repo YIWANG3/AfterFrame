@@ -1,6 +1,7 @@
-// Shared interaction math for on-canvas selection handles (text layers + frame
-// elements). Kept framework-free so both TextCanvas and FrameEditOverlay use
-// ONE implementation of "resize by distance-from-center" and "rotate with snap".
+// The arithmetic of dragging, scaling and turning by the pointer: TextCanvas's, of the photo's
+// and the artboard's layers and a template's elements alike.
+
+import { affine } from "../../../shared/editGeometry.mjs";
 
 const ROT_SNAPS = [0, 90, 180, 270, -90, -180, -270];
 
@@ -21,9 +22,8 @@ export function resizeRatio(center, start, cur) {
 
 /** The upright box about these points: { x, y, width, height }. */
 export function boundsOf(points) {
-  const [xs, ys] = [0, 1].map((axis) => points.map((point) => point[axis]));
-  const [x, y] = [Math.min(...xs), Math.min(...ys)];
-  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  const { x, y, w, h } = affine.bbox(points);
+  return { x, y, width: w, height: h };
 }
 
 /** How many times as large a box is with its corner taken from `from` to `to`, [x, y] each,
