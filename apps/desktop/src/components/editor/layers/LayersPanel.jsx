@@ -3,20 +3,21 @@
 // (Ctrl) adds it or takes it away. Tab comes into the tree on the selected row, and the
 // arrows go through it (treeKeys.js), unless something is open over the editor (its row
 // menu). A row is named in place (a double click, Return or F2), dragged among its
-// siblings, and has a menu. Collapsed, it is a small button in the same corner and has no
-// rows. A control the keyboard is on that goes away hands the focus on (docs/focus-
-// design.md): the button that collapses or opens it to the other, a row deleted to the
-// next one.
+// siblings or into something else, and has a menu. Collapsed, it is a small button in the
+// same corner and has no rows. A control the keyboard is on that goes away hands the focus on
+// (docs/focus-design.md): the button that collapses or opens it to the other, a row deleted
+// to the next one, a row put in a group to the group's.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { keyboardFocused, useOwnsKeys } from "../../../ui/layers";
-import { canRename, deletesOf, hidesOf, locksOf, stepSiblings } from "../doc/layerCommands";
+import { canRename, deletesOf, hidesOf, locksOf, moveSiblings, stepSiblings } from "../doc/layerCommands";
+import { placeIn, toggled, topmost } from "../doc/nodeTree";
 import { LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH } from "../imageMath";
 import { togglesSelection } from "../state/useLayerSelection";
 import LayerMenu from "./LayerMenu";
 import LayerRow from "./LayerRow";
-import { dropOf } from "./layerTree";
+import { dropOf, zoneOf } from "./layerTree";
 import { onTreeKey } from "./treeKeys";
 import { useLayerTree } from "./useLayerTree";
 
@@ -36,19 +37,32 @@ export function dimmedIds(rows) {
   return dim;
 }
 
+// Which one of how many a row is of what is in its parent, for a screen reader: the rows are
+// one flat list. id → { at, of }.
+function positionsOf(rows) {
+  const among = new Map();
+  for (const { id, parentId } of rows) among.set(parentId, [...(among.get(parentId) ?? []), id]);
+  return new Map([...among.values()].flatMap((ids) => ids.map((id, i) => [id, { at: i + 1, of: ids.length }])));
+}
+
+const NONE = Object.freeze(new Set());
+
 const rowOf = (list, id) => [...(list?.querySelectorAll("[data-layer-id]") ?? [])].find((el) => el.getAttribute("data-layer-id") === id);
 
 /**
  * Where the keyboard's focus goes once the rows are drawn again after a key pressed on
  * the row `keys.id` (keys: { id, below, above }, the ids of the rows below and above it
  * then, nearest first), if it was lost (`lost`): back to that row where it still is (a
- * row moved, ⌘] ⌘[), else to the first of those below it still there, else above it (a
- * row deleted), and that one is selected. → { id, select } or null.
+ * row moved, ⌘] ⌘[), else to the first row that is selected (a row grouped, its group; a
+ * group undone, what was in it), else to the first of those below it still there, else above
+ * it (a row deleted), and that one is selected. → { id, select } or null.
  */
-export function refocusOf(rows, keys, lost) {
+export function refocusOf(rows, keys, lost, selectedIds = NONE) {
   if (!keys || !lost) return null;
   const there = new Set(rows.map(({ id }) => id));
   if (there.has(keys.id)) return { id: keys.id, select: false };
+  const chosen = rows.find(({ id }) => selectedIds.has(id));
+  if (chosen) return { id: chosen.id, select: false };
   const next = [...keys.below, ...keys.above].find((id) => there.has(id));
   return next ? { id: next, select: true } : null;
 }
@@ -71,11 +85,16 @@ export function menuStateOf(doc, ids, id, canPaste = false, canCopy = null) {
   };
 }
 
-// Which half of a row the pointer is over: where a row dropped there goes.
-function halfOf(event) {
+// Which part of a row the pointer is over: where rows dropped there go.
+function zoneUnder(row, event) {
   const box = event.currentTarget.getBoundingClientRect();
-  return event.clientY < box.top + box.height / 2 ? "above" : "below";
+  return zoneOf(row, event.clientY - box.top, box.height);
 }
+
+// Where rows can be dropped with nobody to ask (`allows`): among their own siblings.
+const amongSiblings = (doc) => (ids, to) => (
+  ids.every((id) => placeIn(doc, id)?.parent?.id === to.parentId) && moveSiblings(doc, ids, to) !== doc
+);
 
 /**
  * @param {object} props
@@ -92,15 +111,16 @@ function halfOf(event) {
  *     with a menu (the Split tool)
  *   onHover(id, entered): a row the pointer is over, outlined on the canvas
  *   onShow(id), onLock(id): its two buttons; onOpen(), onCollapse(): the panel's
- *   onRename(id, name): a name typed ("" none); onOrder(parentId, ids): a row dropped,
- *     the children of its parent in their new order
+ *   onRename(id, name): a name typed ("" none)
+ *   onMove(ids, to): these dropped, to: { parentId, above } (layerTree.dropOf); allows(ids, to):
+ *     whether they can be. Without it, only among their siblings
  *   onAction(key, ids): an item of the menu but Rename, on these rows (LayerMenu's keys);
  *   canPaste(): whether there is something copied; canCopy(ids): whether Copy copies
  *     something of these
  */
 export default function LayersPanel({
   shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
-  onHover, onShow, onLock, onOpen, onCollapse, onRename, onOrder, onAction, canPaste, canCopy,
+  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows = amongSiblings(doc), onAction, canPaste, canCopy,
 }) {
   const listRef = useRef(null);
   const tree = useLayerTree({ doc, layout, selectedIds, t, depth });
@@ -110,9 +130,10 @@ export default function LayersPanel({
   const [renaming, setRenaming] = useState(null);
   // The menu: { x, y, id, ids, keys }, on the row `id`, for `ids`.
   const [menu, setMenu] = useState(null);
-  // The row a dragged one is over, where it can go: { id, half }.
+  // The part of a row that dragged ones are over, and where they go from there:
+  // { id, zone, to }, `to` null where they can't.
   const [over, setOver] = useState(null);
-  const dragRef = useRef(null);
+  const dragRef = useRef(null); // the ids of the rows dragged
   const refocusRef = useRef(null);
   // The keys are the tree's only while nothing is open over the editor (its menu).
   const ownsKeys = useOwnsKeys();
@@ -142,16 +163,16 @@ export default function LayersPanel({
     rowOf(listRef.current, id)?.focus();
   });
 
-  // A row the keyboard was on, deleted by a key: its element taken away let go of the
-  // focus, which goes on to the next row (or back to the row itself, should drawing it in
-  // another place have let go of it). That row selected is no pick of the user's: the
-  // right card stays where it is.
+  // A row the keyboard was on, deleted or grouped by a key: its element taken away let go of
+  // the focus, which goes on to the row that has what is selected now, or to the next one (or
+  // back to the row itself, should drawing it in another place have let go of it). That next
+  // row selected is no pick of the user's: the right card stays where it is.
   useLayoutEffect(() => {
     const keys = keysRowRef.current;
     if (!keys) return;
     keysRowRef.current = null;
     const active = document.activeElement;
-    const move = refocusOf(rows, keys, !active || active === document.body);
+    const move = refocusOf(rows, keys, !active || active === document.body, selectedIds);
     if (!move) return;
     if (move.select) onSelectionChange(new Set([move.id]));
     rowOf(listRef.current, move.id)?.focus();
@@ -225,11 +246,7 @@ export default function LayersPanel({
       onPick(new Set([id]));
       return;
     }
-    onPick((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    onPick((prev) => toggled(doc, prev, id));
   };
   const beginRename = (row, keys) => {
     if (frozen || !row || !doc || !canRename(doc, row.id)) return;
@@ -254,7 +271,10 @@ export default function LayersPanel({
 
   const openMenu = (row, event) => {
     if (frozen || !onAction) return;
-    const ids = selectedIds.has(row.id) ? rows.filter(({ id }) => selectedIds.has(id)).map(({ id }) => id) : [row.id];
+    // All that is selected, what is in a group that is closed too: it is not among the rows.
+    const ids = selectedIds.has(row.id)
+      ? [...new Set([...rows.map(({ id }) => id).filter((id) => selectedIds.has(id)), ...selectedIds])]
+      : [row.id];
     if (!selectedIds.has(row.id)) onPick(new Set([row.id]));
     // From the keys (the menu key, ⇧F10) there is no pointer: by the row.
     let { clientX: x, clientY: y } = event;
@@ -270,7 +290,8 @@ export default function LayersPanel({
     else onAction?.(key, ids);
   };
 
-  // A row dragged among its siblings (dropOf): the line where it goes, none where it can't.
+  // Rows dragged (dropOf): the line where they go, none where they can't. One that is selected
+  // takes with it all that is.
   const endDrag = () => {
     dragRef.current = null;
     setOver(null);
@@ -280,12 +301,12 @@ export default function LayersPanel({
       event.preventDefault();
       return;
     }
-    dragRef.current = row.id;
+    dragRef.current = selectedIds.has(row.id) ? topmost(doc, selectedIds) : [row.id];
     event.dataTransfer.effectAllowed = "move";
     try {
       event.dataTransfer.setData("text/plain", row.id);
     } catch {
-      // Some drags carry no data: the row is in dragRef.
+      // Some drags carry no data: the rows are in dragRef.
     }
     // A drop or a dragend can be swallowed (outside the window).
     const cleanup = () => {
@@ -296,14 +317,13 @@ export default function LayersPanel({
   };
   const dragOver = (row, event) => {
     if (!dragRef.current) return;
-    const half = halfOf(event);
-    if (!dropOf(rows, dragRef.current, row.id, half)) {
-      setOver((now) => (now === null ? now : null));
-      return;
-    }
+    const zone = zoneUnder(row, event);
+    // Asked once for each part of a row it is moved over, not with every move.
+    const now = over?.id === row.id && over.zone === zone ? over : { id: row.id, zone, to: dropOf(rows, dragRef.current, row.id, zone, { allows }) };
+    setOver(now);
+    if (!now.to) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    setOver((now) => (now?.id === row.id && now.half === half ? now : { id: row.id, half }));
   };
   const dragLeave = (row, event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOver((now) => (now?.id === row.id ? null : now));
@@ -312,14 +332,19 @@ export default function LayersPanel({
     const dragged = dragRef.current;
     if (!dragged) return;
     event.preventDefault();
-    const half = event.clientY ? halfOf(event) : over?.id === row.id ? over.half : null;
+    const zone = event.clientY ? zoneUnder(row, event) : over?.id === row.id ? over.zone : null;
     endDrag();
-    const order = half && dropOf(rows, dragged, row.id, half);
-    if (order) onOrder?.(order.parentId, order.ids);
+    const to = zone && dropOf(rows, dragged, row.id, zone, { allows });
+    if (to) onMove?.(dragged, to);
   };
 
   const tabStop = focusableId(rows, selectedIds);
+  const lineOn = (id) => {
+    if (over?.id !== id || !over.to) return null;
+    return over.to.parentId === id ? "into" : over.zone;
+  };
   const dimmed = dimmedIds(rows);
+  const positions = positionsOf(rows);
 
   return (
     <section
@@ -362,6 +387,7 @@ export default function LayersPanel({
             t={t}
             selected={selectedIds.has(row.id)}
             dimmed={dimmed.has(row.id)}
+            position={positions.get(row.id)}
             size={row.kind === "artboard" ? size : null}
             thumb={row.icon === "photo" ? photoThumb : null}
             focusable={row.id === tabStop}
@@ -380,7 +406,7 @@ export default function LayersPanel({
             }}
             onCancelRename={() => endRename(row.id)}
             onMenu={(event) => openMenu(row, event)}
-            dropLine={over?.id === row.id ? over.half : null}
+            dropLine={lineOn(row.id)}
             onDragStart={(event) => dragStart(row, event)}
             onDragOver={(event) => dragOver(row, event)}
             onDragLeave={(event) => dragLeave(row, event)}

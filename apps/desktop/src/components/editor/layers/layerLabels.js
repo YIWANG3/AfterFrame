@@ -11,6 +11,7 @@ const ENGLISH = {
   "layers.names.overlay": "Overlay",
   "layers.names.layer": "Layer",
   "layers.names.frame": "Frame",
+  "layers.names.group": "Group",
   "layers.artboard": "Artboard",
   "layers.photo": "Photo",
 };
@@ -35,6 +36,7 @@ export function nodeLabel(node, t = englishLabels, text = node.text) {
   if (node.type === "text") return firstLine(text) || t("layers.names.empty");
   if (node.type === "image") return t(isLogo(node) ? "layers.names.logo" : "layers.names.sticker");
   if (node.type === "shape") return t("layers.names.overlay");
+  if (node.type === "group") return t("layers.names.group");
   return t("layers.names.layer");
 }
 

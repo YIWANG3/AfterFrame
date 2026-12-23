@@ -1,19 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { deepFreeze } from "../../../../shared/editDocument.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { deepFreeze, findNode } from "../../../../shared/editDocument.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { patchOverride, setHidden } from "../doc/frameCommands";
-import { renameNode, setLocked, setShown } from "../doc/layerCommands";
+import { moveSiblings, renameNode, setLocked, setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import en from "../../../i18n/locales/en/editor.json";
 import zh from "../../../i18n/locales/zh-CN/editor.json";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { mockupById } from "../mockups";
 import { templateName } from "./layerLabels";
-import { dropOf, layerTreeOf, lockedIds, selectableIds } from "./layerTree";
+import { dropOf, layerTreeOf, lockedIds, selectableIds, zoneOf } from "./layerTree";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const text = (id, more) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5, fontSize: 40, ...more });
@@ -231,72 +231,91 @@ describe("layerTreeOf", () => {
   });
 });
 
-describe("dropOf", () => {
-  // artboard / S, F (closed), P / B, A
+describe("where rows dragged go", () => {
+  // artboard / S, G (a group, closed: g2 on top in it), O (one that is open) / o2, o1 ;
+  // F (a template, closed), P / B, H (closed: h1), A
+  const row = (id, parentId, fields) => ({ id, parentId, kind: "text", icon: "text", draggable: true, hasChildren: false, expanded: false, ...fields });
+  const group = (id, parentId, top, fields) => row(id, parentId, { kind: "group", icon: "group", hasChildren: true, top, ...fields });
+  const F = row("F", "artboard", { kind: "instance", icon: "frame", hasChildren: true });
+  const P = row("P", "artboard", { kind: "image", icon: "photo", draggable: false, hasChildren: true, expanded: true, top: "B" });
   const ROWS = [
-    { id: "artboard", parentId: null, draggable: false, hasChildren: true, expanded: true },
-    { id: "S", parentId: "artboard", draggable: true, hasChildren: false, expanded: false },
-    { id: "F", parentId: "artboard", draggable: true, hasChildren: true, expanded: false },
-    { id: "P", parentId: "artboard", draggable: false, hasChildren: true, expanded: true },
-    { id: "B", parentId: "P", draggable: true, hasChildren: false, expanded: false },
-    { id: "A", parentId: "P", draggable: true, hasChildren: false, expanded: false },
+    row("artboard", null, { kind: "artboard", icon: "artboard", draggable: false, hasChildren: true, expanded: true, top: "S" }),
+    row("S", "artboard"), group("G", "artboard", "g2"), group("O", "artboard", "o2", { expanded: true }), row("o2", "O"), row("o1", "O"),
+    F, P, row("B", "P"), group("H", "P", "h1"), row("A", "P"),
   ];
-  // What each drag onto each half makes, by hand: the parent's children in the data's
-  // order. Anything not here is nowhere.
-  const BOARD_SF = { parentId: "artboard", ids: ["P", "S", "F"] };
-  const PHOTO_AB = { parentId: "P", ids: ["B", "A"] };
-  const EXPECTED = {
-    "S F below": BOARD_SF,
-    "S P above": BOARD_SF,
-    "F S above": BOARD_SF,
-    "B A below": PHOTO_AB,
-    "A B above": PHOTO_AB,
+  const anywhere = { allows: () => true };
+  const placed = (rows, over, zone) => {
+    const to = dropOf(rows, ["dragged"], over, zone, anywhere);
+    return to && [to.parentId, to.above];
   };
 
-  it("puts a row only among its own siblings, above the photo, and only where it would be another order", () => {
-    for (const drag of ROWS) {
-      for (const over of ROWS) {
-        for (const half of ["above", "below"]) {
-          const key = `${drag.id} ${over.id} ${half}`;
-          expect(dropOf(ROWS, drag.id, over.id, half), key).toEqual(EXPECTED[key] ?? null);
-        }
-      }
+  it("is over a row on its upper half and under it on its lower one; into a group on the middle third of its", () => {
+    const zones = (kind) => [0, 9.9, 10, 14.9, 15, 19.9, 20, 29.9].map((y) => zoneOf({ kind }, y, 30));
+    expect(zones("text")).toEqual(["above", "above", "above", "above", "below", "below", "below", "below"]);
+    for (const kind of ["instance", "image", "artboard", "element"]) expect(zones(kind)).toEqual(zones("text"));
+    expect(zones("group")).toEqual(["above", "above", "into", "into", "into", "into", "below", "below"]);
+  });
+
+  // By hand, for each row: what they go in and what they are then right over there.
+  it("is among what the row is in, over it or under it; on top in a group, on the photo or on the artboard", () => {
+    const TABLE = {
+      artboard: { above: null, below: ["artboard", "S"] },
+      S: { above: ["artboard", "S"], below: ["artboard", "G"] },
+      G: { above: ["artboard", "G"], into: ["G", "g2"], below: ["artboard", "O"] },
+      // Under a group that is open is what is in it.
+      O: { above: ["artboard", "O"], into: ["O", "o2"], below: ["O", "o2"] },
+      o2: { above: ["O", "o2"], below: ["O", "o1"] },
+      o1: { above: ["O", "o1"], below: ["O", null] },
+      // Nothing goes under the photo: what is over it alone is over nothing else.
+      F: { above: ["artboard", "F"], below: ["artboard", null] },
+      P: { above: ["artboard", null], below: ["P", "B"] },
+      B: { above: ["P", "B"], below: ["P", "H"] },
+      H: { above: ["P", "H"], into: ["H", "h1"], below: ["P", "A"] },
+      A: { above: ["P", "A"], below: ["P", null] },
+    };
+    expect(Object.keys(TABLE)).toEqual(ids(ROWS));
+    for (const [over, zones] of Object.entries(TABLE)) {
+      for (const [zone, to] of Object.entries(zones)) expect(placed(ROWS, over, zone), `${zone} ${over}`).toEqual(to);
     }
   });
 
-  // An element keeps the template's order: none is dragged, and nothing is dropped on one.
-  it("puts nothing between an open instance and its elements, nor among them", () => {
-    const rows = [
-      ...ROWS.slice(0, 2),
-      { ...ROWS[2], expanded: true },
-      { id: "E", parentId: "F", draggable: false, hasChildren: false, expanded: false },
-      { id: "E2", parentId: "F", draggable: false, hasChildren: false, expanded: false },
-      ...ROWS.slice(3),
-    ];
-    expect(dropOf(rows, "S", "F", "below")).toBe(null);
-    expect(dropOf(rows, "S", "E", "above")).toBe(null);
-    for (const half of ["above", "below"]) {
-      expect(dropOf(rows, "E", "E2", half)).toBe(null);
-      expect(dropOf(rows, "E2", "E", half)).toBe(null);
-    }
-    expect(dropOf(rows, "S", "P", "above")).toEqual(BOARD_SF);
+  it("is the only thing on the photo, on the artboard or in a group with nothing in it", () => {
+    const bare = [{ ...ROWS[0], top: null }, { ...P, hasChildren: false, top: null }];
+    expect([placed(bare, "artboard", "below"), placed(bare, "P", "below")]).toEqual([["artboard", null], ["P", null]]);
+    expect(placed([ROWS[0], group("G", "artboard", null, { hasChildren: false })], "G", "into")).toEqual(["G", null]);
   });
 
-  // With nothing attached to it the photo's row is closed: nothing goes under it either.
-  it("puts nothing under the photo, with nothing attached to it", () => {
-    const rows = [...ROWS.slice(0, 3), { ...ROWS[3], hasChildren: false, expanded: false }];
-    for (const id of ["S", "F"]) expect(dropOf(rows, id, "P", "below"), id).toBe(null);
-    expect(dropOf(rows, "S", "P", "above")).toEqual(BOARD_SF);
+  // An element keeps the template's order: nothing goes among them, nor between them and
+  // their template's row.
+  it("is nowhere among a template's elements, nor under a template that is open", () => {
+    const element = (id) => row(id, "F", { kind: "element", draggable: false });
+    const rows = [ROWS[0], ROWS[1], { ...F, expanded: true }, element("E"), element("E2"), P];
+    expect(placed(rows, "F", "below")).toBe(null);
+    expect(placed(rows, "F", "above")).toEqual(["artboard", "F"]);
+    for (const id of ["E", "E2"]) for (const zone of ["above", "below"]) expect(placed(rows, id, zone), `${zone} ${id}`).toBe(null);
+    for (const over of ["S", "P"]) expect(dropOf(rows, ["E"], over, "above", anywhere), over).toBe(null);
   });
 
-  it("of a document's rows is an order its commands take", () => {
-    const h = opened();
-    const [doc, layout] = laidOut(h);
+  it("is where the command says these can go, all of them; not with the photo or the artboard among them, nor over a row that is gone", () => {
+    const allows = vi.fn(() => true);
+    expect(dropOf(ROWS, ["A", "S"], "G", "into", { allows })).toEqual({ parentId: "G", above: "g2" });
+    expect(allows.mock.calls).toEqual([[["A", "S"], { parentId: "G", above: "g2" }]]);
+    expect(dropOf(ROWS, ["A", "S"], "G", "into", { allows: () => false })).toBe(null);
+    for (const fixed of ["P", "artboard"]) expect(dropOf(ROWS, ["A", fixed], "S", "above", anywhere), fixed).toBe(null);
+    expect(dropOf(ROWS, ["A"], "gone", "above", anywhere)).toBe(null);
+  });
+
+  it("of a document's rows is a place its commands have", () => {
+    const [doc, layout] = laidOut(opened());
     const rows = layerTreeOf(doc, layout);
-    expect(dropOf(rows, "frame", "mine", "above")).toEqual({ parentId: "artboard", ids: ["photo", "own", "mine", "frame"] });
-    expect(dropOf(rows, "a", "b", "above")).toEqual({ parentId: "photo", ids: ["s", "b", "a"] });
-    expect(dropOf(rows, "own", "photo", "below")).toBe(null);
-    expect(dropOf(rows, "a", "own", "above")).toBe(null);
+    const moved = (id, over, zone) => {
+      const to = dropOf(rows, [id], over, zone, anywhere);
+      return ids(findNode(moveSiblings(doc, [id], to), id).parent.children);
+    };
+    expect(moved("frame", "mine", "above")).toEqual(["photo", "own", "mine", "frame"]);
+    expect(moved("mine", "photo", "above")).toEqual(["photo", "mine", "frame", "own"]);
+    expect(moved("a", "b", "above")).toEqual(["s", "b", "a"]);
+    expect(moved("b", "a", "below")).toEqual(["b", "a", "s"]);
   });
 });
 

@@ -17,6 +17,7 @@ const row = (fields) => ({
 const ARTBOARD = row({ id: "artboard", kind: "artboard", type: null, icon: "artboard", parentId: null, depth: 0, label: "Artboard", draggable: false, hasChildren: true, expanded: true });
 const PHOTO = row({ id: "photo", kind: "image", type: "image", icon: "photo", parentId: "artboard", depth: 1, label: "Photo", draggable: false, hasChildren: true, expanded: true });
 const INSTANCE = row({ id: "frame", kind: "instance", type: "instance", icon: "frame", parentId: "artboard", depth: 1, label: "Frame · Bar", hasChildren: true });
+const GROUP = row({ id: "g", kind: "group", type: "group", icon: "group", parentId: "artboard", depth: 1, label: "Group", auto: "Group", hasChildren: true });
 const ELEMENT = row({ id: "frame/model", kind: "element", parentId: "frame", draggable: false, label: "EOS R5" });
 
 const shown = (props) => hookHost(LayerRow, { t, ...props }).tree;
@@ -41,7 +42,7 @@ describe("a row", () => {
   });
 
   it("can be dragged where the tree says: what is attached, the instance; not an element, the photo or the artboard", () => {
-    expect([row(), INSTANCE, ELEMENT, PHOTO, ARTBOARD].map((r) => shown({ row: r }).props.draggable)).toEqual([true, true, false, false, false]);
+    expect([row(), INSTANCE, GROUP, ELEMENT, PHOTO, ARTBOARD].map((r) => shown({ row: r }).props.draggable)).toEqual([true, true, true, false, false, false]);
   });
 
   it("dragged, gives up the focus its press gave it", () => {
@@ -109,17 +110,34 @@ describe("a row", () => {
     expect(["layer-visibility", "layer-lock"].map((id) => button(shown({ row: row() }), id).props.title)).toEqual(["layers.hide Tokyo", "layers.lock Tokyo"]);
   });
 
-  it("of an instance has an arrow that opens and closes it, and selects nothing", () => {
+  it("says which one it is of how many in its parent", () => {
+    expect(shown({ row: row(), position: { at: 2, of: 5 } }).props).toMatchObject({ "aria-posinset": 2, "aria-setsize": 5 });
+  });
+
+  it("of a group is named as one for a screen reader where it has a name of its own, which its icon alone says", () => {
+    const unseen = (r) => elementsOf(shown({ row: r })).filter((el) => el.props.className === "sr-only").map((el) => el.props.children);
+    expect(unseen({ ...GROUP, label: "Title", name: "Title" })).toEqual(["Group"]);
+    for (const r of [GROUP, row({ name: "Title", label: "Title", auto: "Tokyo" })]) expect(unseen(r)).toEqual([]);
+  });
+
+  it("starts further in the deeper it is, as far as its name has room", () => {
+    const start = (depth) => shown({ row: row({ depth }) }).props.style.paddingLeft;
+    expect([0, 1, 2, 6].map(start)).toEqual([6, 20, 34, 90]);
+    expect([7, 18].map(start)).toEqual([90, 90]);
+    expect(shown({ row: row({ depth: 18 }) }).props["aria-level"]).toBe(19);
+  });
+
+  it.each([["an instance", INSTANCE], ["a group", GROUP]])("of %s has an arrow that opens and closes it, and selects nothing", (_what, OPENS) => {
     const onToggleOpen = vi.fn();
     const arrow = (tree) => elementsOf(tree).find((el) => el.type === "button" && el.props["aria-label"]?.startsWith("layers.") && !el.props["data-testid"]);
-    const tree = shown({ row: INSTANCE, onToggleOpen });
+    const tree = shown({ row: OPENS, onToggleOpen });
     expect(tree.props["aria-expanded"]).toBe(false);
     expect(arrow(tree).props["aria-label"]).toBe("layers.expandRow");
     const event = click();
     arrow(tree).props.onClick(event);
     expect([onToggleOpen.mock.calls.length, event.stopPropagation.mock.calls.length]).toEqual([1, 1]);
-    expect(arrow(shown({ row: { ...INSTANCE, expanded: true } })).props["aria-label"]).toBe("layers.collapseRow");
-    for (const r of [ARTBOARD, PHOTO, row(), ELEMENT]) expect(arrow(shown({ row: r }))).toBeUndefined();
+    expect(arrow(shown({ row: { ...OPENS, expanded: true } })).props["aria-label"]).toBe("layers.collapseRow");
+    for (const r of [ARTBOARD, PHOTO, row(), ELEMENT, { ...OPENS, hasChildren: false }]) expect(arrow(shown({ row: r }))).toBeUndefined();
   });
 
   it("selects with the click it was given, and says when the pointer is over it", () => {
@@ -207,11 +225,14 @@ describe("a row", () => {
     expect([event.preventDefault.mock.calls.length, onMenu.mock.calls]).toEqual([1, [[event]]]);
   });
 
-  it("draws the line where a row dragged over it goes, above or below it", () => {
+  it("draws the line where a row dragged over it goes, above or below it, or into it", () => {
     const line = (tree) => elementsOf(tree).find((el) => el.props["data-layer-drop-line"]);
     expect(line(shown({ row: row() }))).toBeUndefined();
     expect(line(shown({ row: row(), dropLine: "above" })).props.className).toContain("-top-px");
     expect(line(shown({ row: row(), dropLine: "below" })).props).toMatchObject({ "data-layer-drop-line": "below" });
+    // It starts where the rows it goes among do; one that goes into this row is all around it.
+    expect([PHOTO, row()].map((r) => line(shown({ row: r, dropLine: "above" })).props.style.left)).toEqual([20, 34]);
+    expect(line(shown({ row: GROUP, dropLine: "into" })).props.className).toContain("inset-0");
     const handlers = { onDragStart: vi.fn(), onDragOver: vi.fn(), onDragLeave: vi.fn(), onDrop: vi.fn(), onDragEnd: vi.fn() };
     const tree = shown({ row: row(), ...handlers });
     for (const name of ["onDragStart", "onDragOver", "onDragLeave", "onDrop"]) expect(tree.props[name]).toBe(handlers[name]);

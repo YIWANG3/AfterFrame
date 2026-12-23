@@ -428,7 +428,8 @@
       "logo": "Logo",
       "overlay": "Overlay",
       "layer": "Layer",
-      "frame": "Frame"
+      "frame": "Frame",
+      "group": "Group"
     },
     "collapse": "Hide Layers",
     "expand": "Show Layers",

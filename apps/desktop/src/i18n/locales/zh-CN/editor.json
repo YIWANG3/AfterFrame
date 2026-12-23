@@ -426,7 +426,8 @@
       "logo": "logo",
       "overlay": "蒙层",
       "layer": "图层",
-      "frame": "边框"
+      "frame": "边框",
+      "group": "编组"
     },
     "collapse": "收起图层",
     "expand": "展开图层",

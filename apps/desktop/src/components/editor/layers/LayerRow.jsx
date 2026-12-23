@@ -4,19 +4,22 @@
 // nor locked: their row keeps the buttons' room empty, so the names line up.
 
 import {
-  Blend, Cannabis, ChevronDown, Eye, EyeOff, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
+  Blend, Cannabis, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
 } from "lucide-react";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
 import PhotoThumb from "./PhotoThumb";
+import { opens } from "./treeKeys";
 
 const ICONS = {
-  artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, sticker: Cannabis, overlay: Blend, frame: PhotoFrame, group: Layers,
+  artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, sticker: Cannabis, overlay: Blend, frame: PhotoFrame, group: Group,
 };
 
 export const ROW_HEIGHT = 30;
-// Each level in from the artboard's row.
+// Each level in from the artboard's row, and how many there is room for: a row further in than
+// that starts where those do, and its name keeps some of the panel's width.
 export const ROW_INDENT = 14;
+const MAX_INDENTS = 6;
 
 // A button of a row: 22 px, drawn faintly until it is on (hidden, locked). A toggle: its
 // name stays and aria-pressed says whether it is on; its title says what a click does.
@@ -49,36 +52,39 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
 
 /**
  * @param {object} props
- *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; size: the
- *     artboard's export size ("3000 × 2000"), on its row
+ *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; position: { at, of },
+ *     which one it is of those in its parent; size: the artboard's export size
+ *     ("3000 × 2000"), on its row
  *   thumb: the photo's picture in place of its icon (PhotoThumb's source and onDrawn),
  *     on its row only
  *   focusable: the tree's one Tab stop
  *   locked: as it is shown (every row is in the Split tool, an element of a locked
- *     template is); frozen: its buttons can't be pressed, nor is it dragged or named, and
- *     they say why (the Split tool). An element of a locked template has no lock of its
- *     own to press.
- *   renaming: its name is being typed; dropLine: "above" or "below", where a row dragged
- *     over it goes
+ *     template is, what is in a locked group); frozen: its buttons can't be pressed, nor is it
+ *     dragged or named, and they say why (the Split tool). What is locked with what it is in
+ *     has no lock of its own to press.
+ *   renaming: its name is being typed; dropLine: where rows dragged over it go, "above" or
+ *     "below" it, or "into" it
  *   onSelect(event), onToggleOpen(), onShow(), onLock(), onHover(entered)
  *   onBeginRename(), onRename(name), onCancelRename(); onMenu(event): a right click
  *   onDragStart(event), onDragOver(event), onDragLeave(event), onDrop(event), onDragEnd()
  */
 export default function LayerRow({
-  row, selected = false, dimmed = false, size = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
+  row, selected = false, dimmed = false, position = null, size = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
   renaming = false, dropLine = null,
   onSelect, onToggleOpen, onShow, onLock, onHover, onBeginRename, onRename, onCancelRename, onMenu,
   onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
 }) {
   const Icon = ICONS[row.icon] ?? Layers;
   const fixed = row.icon === "artboard" || row.icon === "photo";
-  const opens = row.kind === "instance" && row.hasChildren;
+  const indent = 6 + ROW_INDENT * Math.min(row.depth, MAX_INDENTS);
   const z = row.marks.z;
   const glyph = <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />;
   return (
     <div
       role="treeitem"
       aria-level={row.depth + 1}
+      aria-posinset={position?.at}
+      aria-setsize={position?.of}
       aria-selected={selected}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
       tabIndex={focusable ? 0 : -1}
@@ -93,7 +99,7 @@ export default function LayerRow({
         "relative flex flex-none items-center gap-1.5 rounded-md pr-1 outline-offset-[-2px] transition-colors",
         selected ? "bg-[var(--fill-2)]" : "hover:bg-hover",
       ].join(" ")}
-      style={{ height: ROW_HEIGHT, paddingLeft: 6 + ROW_INDENT * row.depth }}
+      style={{ height: ROW_HEIGHT, paddingLeft: indent }}
       onClick={onSelect}
       onDoubleClick={() => {
         if (!renaming && !frozen) onBeginRename?.();
@@ -115,13 +121,17 @@ export default function LayerRow({
       onPointerEnter={() => onHover?.(true)}
       onPointerLeave={() => onHover?.(false)}
     >
-      {dropLine && (
+      {dropLine === "into" ? (
+        <span data-layer-drop-line="into" className="pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset ring-[rgb(var(--accent-color))]" />
+      ) : dropLine && (
+        // From where the rows of its level begin: it is among those that it goes.
         <span
           data-layer-drop-line={dropLine}
-          className={`pointer-events-none absolute left-2 right-2 h-0.5 rounded-full bg-[rgb(var(--accent-color))] ${dropLine === "above" ? "-top-px" : "-bottom-px"}`}
+          className={`pointer-events-none absolute right-2 h-0.5 rounded-full bg-[rgb(var(--accent-color))] ${dropLine === "above" ? "-top-px" : "-bottom-px"}`}
+          style={{ left: indent }}
         />
       )}
-      {opens ? (
+      {opens(row) ? (
         <button
           type="button"
           tabIndex={-1}
@@ -160,6 +170,8 @@ export default function LayerRow({
           {row.label}
         </span>
       )}
+      {/* A group with a name of its own: only its icon says what it is. */}
+      {row.kind === "group" && row.label !== row.auto && <span className="sr-only">{row.auto}</span>}
       {/* Changed of its template: a dot, no words, as Edited is a mark of its own. */}
       {row.marks.changed && (
         <span

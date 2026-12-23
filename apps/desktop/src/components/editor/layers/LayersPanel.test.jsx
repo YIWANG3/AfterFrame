@@ -2,11 +2,13 @@
 // panel collapsed, and where the keyboard's focus goes.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deepFreeze } from "../../../../shared/editDocument.mjs";
+import { createGroup, createTextLayer, deepFreeze } from "../../../../shared/editDocument.mjs";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
+import { boardOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
-import { setLocked, setShown } from "../doc/layerCommands";
+import { moveSiblings, setLocked, setShown } from "../doc/layerCommands";
+import { childrenOf, gathered } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -29,6 +31,7 @@ vi.mock("../../../shortcuts/store", () => ({
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const t = (key) => key;
+const AT = { h: { edge: "left", d: 0.1 }, v: { edge: "top", d: 0.1 }, of: "parent" };
 
 // A photo in a template, a text and a sticker on it: its history.
 function history() {
@@ -165,6 +168,39 @@ describe("the panel", () => {
     expect(dim).toEqual(expect.arrayContaining(["frame", "frame/model", "s"]));
     expect(dim).not.toContain("a");
     expect(dimmedIds([])).toEqual(new Set());
+  });
+
+  it("has a group's row, closed; its arrow opens it, and what is in a group that is hidden or locked is dimmed or locked with it", () => {
+    const inGroups = (change = (doc) => doc) => edited((doc) => change(gathered(doc, ["a", "s"], createGroup({ id: "g" }))));
+    const host = panel(inGroups());
+    expect(rowsOf(host).map(({ row }) => row.id)).toEqual(["artboard", "frame", "photo", "g"]);
+    rowProps(host, "g").onToggleOpen();
+    host.render();
+    expect(rowsOf(host).map(({ row }) => row.id)).toEqual(["artboard", "frame", "photo", "g", "s", "a"]);
+    host.render(inGroups((doc) => setLocked(setShown(doc, ["g"], false), ["g"], true)));
+    const which = (key) => rowsOf(host).filter((props) => props[key]).map(({ row }) => row.id);
+    expect([which("dimmed"), which("locked")]).toEqual([["g", "s", "a"], ["g", "s", "a"]]);
+  });
+
+  it("says to a screen reader which one of how many each row is, of those in its parent", () => {
+    const host = panel({ ...edited((doc) => gathered(doc, ["s"], createGroup({ id: "g" }))), selectedIds: new Set(["s"]) });
+    host.render();
+    expect(rowsOf(host).map(({ row, position }) => [row.id, position.at, position.of])).toEqual([
+      ["artboard", 1, 1], ["frame", 1, 2], ["photo", 2, 2], ["g", 1, 2], ["s", 1, 1], ["a", 2, 2],
+    ]);
+  });
+
+  it("⇧ or ⌘ adds a group in place of what is in it that was selected, and one in it in place of the group", () => {
+    const onSelectionChange = vi.fn();
+    const host = panel({ ...edited((doc) => gathered(doc, ["a", "s"], createGroup({ id: "g" }))), selectedIds: new Set(["s"]), onSelectionChange });
+    host.render();
+    const after = (id, ...was) => {
+      rowProps(host, id).onSelect({ shiftKey: true });
+      return onSelectionChange.mock.lastCall[0](new Set(was));
+    };
+    expect(after("g", "s", "a", "photo")).toEqual(new Set(["photo", "g"]));
+    expect(after("a", "g", "frame")).toEqual(new Set(["frame", "a"]));
+    expect(after("a", "s")).toEqual(new Set(["s", "a"]));
   });
 
   it("in the Split tool shows every row locked, its buttons not to be pressed", () => {
@@ -312,44 +348,129 @@ describe("where the keyboard's focus goes", () => {
     expect(refocusOf(without("frame", "s"), on("frame"), true)).toEqual({ id: "photo", select: true });
     expect(refocusOf([], on("a"), true)).toBeNull();
   });
+
+  // A row grouped, or a group undone: what is selected is what that made.
+  it("from a row that is gone to the first that is selected, selecting nothing; not from one still there", () => {
+    const grouped = [...without("s", "a"), { id: "g" }];
+    expect(refocusOf(grouped, on("s"), true, new Set(["g"]))).toEqual({ id: "g", select: false });
+    expect(refocusOf(rows, { id: "g", below: [], above: ["photo"] }, true, new Set(["a", "s"]))).toEqual({ id: "s", select: false });
+    expect(refocusOf(rows, on("a"), true, new Set(["s"]))).toEqual({ id: "a", select: false });
+    // Nor one that is not listed, nor where the focus was not lost.
+    expect(refocusOf(without("s"), on("s"), true, new Set(["gone"]))).toEqual({ id: "a", select: true });
+    expect(refocusOf(grouped, on("s"), false, new Set(["g"]))).toBeNull();
+  });
 });
 
 describe("a row dragged", () => {
   afterEach(() => vi.unstubAllGlobals());
-  function dragged(id, over, clientY) {
+  const lines = (host) => rowsOf(host).filter(({ dropLine }) => dropLine).map(({ row, dropLine }) => [row.id, dropLine]);
+  function dragged(id, over, clientY, props) {
     vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
-    const onOrder = vi.fn();
-    const host = panel({ onOrder });
+    const onMove = vi.fn();
+    const host = panel({ onMove, ...props });
     rowProps(host, id).onDragStart(dragEvent(0));
     const event = dragEvent(clientY);
     rowProps(host, over).onDragOver(event);
     host.render();
-    return { host, onOrder, event };
+    return { host, onMove, event, drop: () => rowProps(host, over).onDrop(dragEvent(clientY)) };
   }
 
-  it("over the upper half of a sibling, goes above it: the line is there, and the drop is the parent's new order", () => {
-    const { host, onOrder, event } = dragged("a", "s", 105);
+  it("over the upper half of a sibling, goes above it: the line is there, and it is dropped right over that one", () => {
+    const { host, onMove, event, drop } = dragged("a", "s", 105);
     expect(event.preventDefault).toHaveBeenCalled();
-    expect(rowsOf(host).filter(({ dropLine }) => dropLine).map(({ row, dropLine }) => [row.id, dropLine])).toEqual([["s", "above"]]);
-    rowProps(host, "s").onDrop(dragEvent(105));
+    expect(lines(host)).toEqual([["s", "above"]]);
+    drop();
     host.render();
-    expect(onOrder.mock.calls).toEqual([["photo", ["s", "a"]]]);
+    expect(onMove.mock.calls).toEqual([[["a"], { parentId: "photo", above: "s" }]]);
     expect(rowsOf(host).some(({ dropLine }) => dropLine)).toBe(false);
   });
 
   it("where it can't go, or where it would stay, has no line and is not dropped", () => {
     for (const [id, over, y] of [["a", "frame", 105], ["frame", "photo", 125], ["a", "s", 125]]) {
-      const { host, onOrder, event } = dragged(id, over, y);
+      const { host, onMove, event, drop } = dragged(id, over, y);
       expect([event.preventDefault.mock.calls.length, rowsOf(host).some(({ dropLine }) => dropLine)]).toEqual([0, false]);
-      rowProps(host, over).onDrop(dragEvent(y));
-      expect(onOrder).not.toHaveBeenCalled();
+      drop();
+      expect(onMove).not.toHaveBeenCalled();
     }
   });
 
   it("an instance dragged under the photo can't go; above the photo is where it is", () => {
-    const { onOrder, host } = dragged("frame", "photo", 125);
+    const { onMove, host } = dragged("frame", "photo", 125);
     rowProps(host, "photo").onDrop(dragEvent(125));
-    expect(onOrder).not.toHaveBeenCalled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  // Every row over every other, on both halves, with nobody asked whether it can go: what the
+  // siblings are then, by hand. Anything not here is nowhere.
+  it("goes only among its own siblings, above the photo, and only where that is another order", () => {
+    const { doc, layout } = edited((now) => setBoardChildren(now, [...boardOf(now).children, createTextLayer({ id: "own", text: "own", fontSize: 0.1, place: AT })]));
+    const BOARD = "photo own frame";
+    const PHOTO = "s a";
+    const EXPECTED = {
+      "own frame below": BOARD, "own photo above": BOARD, "frame own above": BOARD, "a s above": "s a", "s a below": PHOTO,
+      // On top of the artboard's or the photo's own, dropped on its row.
+      "frame artboard below": BOARD, "a photo below": PHOTO,
+    };
+    const rows = ["artboard", "own", "frame", "photo", "s", "a"];
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const onMove = vi.fn();
+    const host = panel({ doc, layout, onMove });
+    expect(rowsOf(host).map(({ row }) => row.id)).toEqual(rows);
+    for (const id of rows) {
+      for (const over of rows) {
+        for (const [half, y] of [["above", 105], ["below", 125]]) {
+          onMove.mockClear();
+          rowProps(host, id).onDragStart(dragEvent(0));
+          rowProps(host, over).onDrop(dragEvent(y));
+          const [ids, to] = onMove.mock.lastCall ?? [];
+          const order = to ? childrenOf(moveSiblings(doc, ids, to), to.parentId).map((node) => node.id).join(" ") : null;
+          expect(order, `${id} ${over} ${half}`).toBe(EXPECTED[`${id} ${over} ${half}`] ?? null);
+        }
+      }
+    }
+  });
+
+  it("one that is selected takes all that is with it, each thing once; one that is not goes alone", () => {
+    const inGroups = edited((doc) => gathered(doc, ["s"], createGroup({ id: "g" })));
+    const allows = vi.fn(() => true);
+    const selectedIds = new Set(["g", "s", "a"]);
+    const { onMove, drop } = dragged("a", "frame", 105, { ...inGroups, selectedIds, allows });
+    drop();
+    expect(onMove.mock.calls).toEqual([[["a", "g"], { parentId: "artboard", above: "frame" }]]);
+    const alone = dragged("a", "frame", 105, { ...inGroups, selectedIds: new Set(["g", "s"]), allows });
+    alone.drop();
+    expect(alone.onMove.mock.calls).toEqual([[["a"], { parentId: "artboard", above: "frame" }]]);
+    // All of them, or none: they are not all of one parent, with nobody to ask.
+    const mixed = dragged("a", "s", 105, { selectedIds: new Set(["a", "frame"]) });
+    mixed.drop();
+    expect([lines(mixed.host), mixed.onMove.mock.calls]).toEqual([[], []]);
+  });
+
+  it("over the middle of a group, or the photo's lower half, goes into it: the whole row says so", () => {
+    const inGroups = edited((doc) => gathered(doc, ["s"], createGroup({ id: "g" })));
+    const allows = () => true;
+    for (const [over, y, line, to] of [
+      ["g", 105, "above", { parentId: "photo", above: "g" }], ["g", 115, "into", { parentId: "g", above: "s" }], ["g", 125, "below", { parentId: "photo", above: "a" }],
+      ["photo", 105, "above", { parentId: "artboard", above: null }], ["photo", 125, "into", { parentId: "photo", above: "g" }], ["artboard", 125, "into", { parentId: "artboard", above: "frame" }],
+    ]) {
+      const { host, onMove, drop } = dragged("frame", over, y, { ...inGroups, allows });
+      expect(lines(host), `${over} ${y}`).toEqual([[over, line]]);
+      drop();
+      expect(onMove.mock.lastCall, `${over} ${y}`).toEqual([["frame"], to]);
+    }
+    // With nobody to ask, what is in a group stays in it, and nothing else goes there.
+    expect(lines(dragged("a", "g", 115, inGroups).host)).toEqual([]);
+  });
+
+  it("asks whether it can go there once for each part of a row it is over", () => {
+    const allows = vi.fn(() => false);
+    const { host } = dragged("a", "frame", 105, { allows });
+    const over = (y) => {
+      rowProps(host, "frame").onDragOver(dragEvent(y));
+      host.render();
+      return allows.mock.calls.length;
+    };
+    expect([over(106), over(107), over(125), over(126), over(106)]).toEqual([1, 1, 2, 2, 3]);
   });
 
   it("a drag that is not of a row is not the panel's", () => {
@@ -382,6 +503,19 @@ describe("the menu on a row", () => {
     menuOf(host).props.onClose();
     host.render();
     expect(menuOf(host)).toBeUndefined();
+  });
+
+  it("is for what is selected in a group that is closed too", () => {
+    const onAction = vi.fn();
+    const host = panel({ ...edited((doc) => gathered(doc, ["s"], createGroup({ id: "g" }))), onAction, selectedIds: new Set(["s", "a"]) });
+    host.render();
+    rowProps(host, "g").onToggleOpen();
+    host.render();
+    expect(rowProps(host, "s")).toBeUndefined();
+    rowProps(host, "a").onMenu(rightClick());
+    host.render();
+    menuOf(host).props.onAction("delete");
+    expect(onAction).toHaveBeenLastCalledWith("delete", ["a", "s"]);
   });
 
   it("Rename names the row it is on", () => {
