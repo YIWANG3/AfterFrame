@@ -41,7 +41,7 @@ function isReloadOf(currentUrl, targetUrl) {
 function createAppShell({
   BrowserWindow, Menu, makeT, getLocale, devServerUrl, preloadPath, indexHtml,
   screen, nativeTheme, platform = process.platform, getShortcuts = () => ({}),
-  stepUiScale = () => {},
+  stepUiScale = () => {}, getRecentCatalogs = () => [],
 }) {
   const anyWindow = () => BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
   // The menu's rebindable accelerators are off while Settings records a new
@@ -202,12 +202,20 @@ function createAppShell({
           { label: t("menu.newCatalog"), accelerator: keys("catalog:new"), click: () => sendMenuAction("catalog:new") },
           { label: t("menu.openCatalog"), accelerator: keys("catalog:open"), click: () => sendMenuAction("catalog:open") },
           { type: "separator" },
+          { label: t("menu.recentCatalogs"), submenu: [
+            ...getRecentCatalogs().slice(0, 8).map(({ path: target }) => ({
+              label: target.replace(/&/g, "&&"), click: () => sendMenuAction("catalog:recent:" + target),
+            })),
+            { label: t("menu.allCatalogs"), click: () => sendMenuAction("catalog:history") },
+          ] },
+          { type: "separator" },
           ...(splitsImport(platform)
             ? [
               { label: t("menu.importFiles"), click: () => sendMenuAction("import:pick-export-files") },
               { label: t("menu.importFolder"), click: () => sendMenuAction("import:pick-export-folders") },
             ]
             : [{ label: t("menu.import"), click: () => sendMenuAction("import:pick-export") }]),
+          { label: t("menu.catalogSources"), click: () => sendMenuAction("catalog:sources") },
           { label: t("menu.addRawSources"), click: () => sendMenuAction("import:pick-source") },
           { type: "separator" },
           { label: t("menu.runImport"), accelerator: keys("import:start"), click: () => sendMenuAction("import:start") },

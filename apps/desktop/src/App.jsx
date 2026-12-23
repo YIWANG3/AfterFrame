@@ -44,6 +44,8 @@ import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
+import CatalogSources from "./components/CatalogSources";
+import CatalogHistory, { showCatalogHistory } from "./components/CatalogHistory";
 import WelcomeOverlay from "./components/WelcomeOverlay";
 import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import MissingFilesBar from "./components/MissingFilesBar";
@@ -521,6 +523,18 @@ export default function App() {
     setPrimaryId: workspace.setSelectedAssetId,
     setRelatedPrimaryId: workspace.revealAsset,
   });
+  const lastCatalog = useRef(activeCatalogPath);
+  useEffect(() => {
+    if (lastCatalog.current && lastCatalog.current !== activeCatalogPath) {
+      setSelectedIds([]);
+      setSelectionAnchorId(null);
+      setEditorItem(null);
+      setLightboxOpen(false);
+      invalidateAnnotations();
+      invalidateTags();
+    }
+    lastCatalog.current = activeCatalogPath;
+  }, [activeCatalogPath, setSelectedIds, setSelectionAnchorId, setEditorItem]);
   const selectedAssetIds = selectedIds;
   const canPlaySlideshow = viewMode === "assets" && !featureView;
   const { start: startSlideshow, show } = useSlideshow({
@@ -2066,6 +2080,7 @@ export default function App() {
               web={!!api.capabilities.web}
               onCreate={handleCreateCatalog}
               onOpen={handleOpenCatalog}
+              onHistory={showCatalogHistory}
               onSample={handleOpenSampleCatalog}
               sampleBusy={sampleBusy}
             />
@@ -2476,6 +2491,14 @@ export default function App() {
         onToggleInfo={() => setLightboxInfo((current) => !current)}
         editedFrom={editedFrom}
       />
+      {api.has("catalogSource") && <CatalogSources key={`sources:${activeCatalogPath}`} target={activeCatalogPath}
+        onShow={() => setSettingsOpen(false)} onApplied={() => {
+          invalidateTags();
+          invalidateAnnotations();
+          void workspace.refreshAll({ preserveView: true });
+          void diskFolders.refresh();
+        }} />}
+      {api.has("catalogHistory") && <CatalogHistory current={catalogPath} onShow={() => setSettingsOpen(false)} onSwitch={workspace.switchCatalog} />}
       <SettingsOverlay
         tagShortcuts={tagShortcuts}
         open={settingsOpen}
@@ -2519,7 +2542,7 @@ export default function App() {
       )}
       {semanticCatalog && (
         <SemanticSearch
-          key={semanticCatalog}
+          key={`semantic:${semanticCatalog}`}
           catalogPath={semanticCatalog}
           initial={workspace.reference?.description || ""}
           scope={workspace.semanticScope}

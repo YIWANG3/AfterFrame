@@ -244,16 +244,17 @@ function createImportPipeline({
       again = true;
       return sweeping;
     }
+    const owner = queue;
     sweeping = (async () => {
       try {
         do {
           again = false;
           await sweepOnce();
-        } while (again);
+        } while (again && owner === queue);
       } catch (error) {
         log.warn?.("[pipeline] sweep failed:", error?.message || error);
       } finally {
-        sweeping = null;
+        if (owner === queue) sweeping = null;
       }
     })();
     return sweeping;
@@ -395,6 +396,11 @@ function createImportPipeline({
   // What was queued or noted belongs to the catalog it was asked for in.
   function catalogChanged() {
     queue = [];
+    // A long import in the old catalog owns its own promise chain. Queued
+    // operations on it fail their owner check. The new catalog can start now.
+    starting = Promise.resolve();
+    sweeping = null;
+    again = false;
     behind = null;
     filings.clear();
     deferred.clear();
@@ -404,6 +410,15 @@ function createImportPipeline({
 
   return {
     startImport,
+    runCatalogImport: (run) => inOrder(async (check) => {
+      if (queue.length || (await commands.listActiveJobs()).some(isActiveImport)) return { error: "busy" };
+      check();
+      try {
+        const result = await run();
+        check();
+        return result;
+      } finally { sweepSoon(); }
+    }),
     queuedChanges,
     importStarted,
     deferUntilImportsEnd,

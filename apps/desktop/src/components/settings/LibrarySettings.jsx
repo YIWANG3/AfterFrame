@@ -7,6 +7,8 @@ import { baseName, fileName } from "../../utils/format";
 import { Group, FieldRow, Toggle, SecondaryButton, IconActionButton } from "./SettingsPrimitives";
 import { settingsGroups } from "../../../features/index.js";
 import { FORMATS } from "../../../shared/formats.mjs";
+import { showCatalogSources } from "../CatalogSources";
+import { showCatalogHistory } from "../CatalogHistory";
 import CatalogStorage from "./CatalogStorage";
 import { setRawPairsMode } from "../../hooks/rawPairsNotice";
 
@@ -205,8 +207,14 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
             {audioAssets > 0 && t("library.audioCount", { count: audioAssets })}
           </span>
         </FieldRow>
+        {api.has("catalogSource") && (
+          <FieldRow label={t("app:sources.title")} hint={t("app:sources.direction")}>
+            <SecondaryButton onClick={showCatalogSources}>{t("app:sources.manage")}</SecondaryButton>
+          </FieldRow>
+        )}
         {api.has?.("rawPairsStatus") ? <RawPairsRow /> : null}
         <FieldRow label={t("library.switchCatalog")} hint={t("library.switchCatalogHint")}>
+          {api.has("catalogHistory") && <SecondaryButton onClick={showCatalogHistory}>{t("app:history.title")}</SecondaryButton>}
           <SecondaryButton onClick={openCatalog} disabled={switching}>
             <span className="inline-flex items-center gap-1.5">
               <FolderInput className="h-3.5 w-3.5" />

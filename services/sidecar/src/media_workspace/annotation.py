@@ -748,6 +748,10 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
     )
 
     # Replace AI-sourced tag rows for this asset (preserve user-source tags).
+    connection.execute(
+        """UPDATE asset_tags SET source='catalog' WHERE asset_id=? AND source='ai'
+           AND tag IN (SELECT tag FROM catalog_source_tags WHERE asset_id=?)""", (asset_id, asset_id),
+    )
     connection.execute("DELETE FROM asset_tags WHERE asset_id = ? AND source = 'ai'", (asset_id,))
     for tag in merged_tags:
         connection.execute(

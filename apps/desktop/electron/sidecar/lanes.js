@@ -36,6 +36,7 @@ const SOURCES_COMMANDS = new Set([
 ]);
 
 const BACKGROUND_COMMANDS = new Set([
+  "catalog-source",
   // Watched folders: the catch-up scan at catalog open, the files a folder
   // reported changing, and re-reading files that were rewritten in place.
   "scan-new-media",
