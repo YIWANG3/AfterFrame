@@ -180,6 +180,12 @@ describe("a document handed back", () => {
     await ask("edit", { ...PHOTO, pixelPath: "/photos/a_repaint.png", originPath: "/photos/a.dng", metadataPath: "/photos/a_edit.jpg", document: doc });
     expect(calls("saveImage")[0]).toContainEqual(expect.objectContaining({ exifPath: "/photos/a_edit.jpg" }));
     expect(calls("quickRegister")[0][1]).toBe("/photos/a.dng");
+
+    // It is of the shape of the picture it is drawn of, whatever the photo's own is.
+    doc.sources.s1.s1Aspect = 0.75;
+    expect((await ask("edit", { ...PHOTO, document: doc })).error).toBe(undefined);
+    photo.source = { kind: "source", sid: "s3" };
+    expect((await ask("edit", { ...PHOTO, document: doc })).error).toMatch(/^The recipe is of a photo 0\.800 wide/);
   });
 
   it("on a photo of another shape is an error with both, and one a hair apart is held to it", async () => {

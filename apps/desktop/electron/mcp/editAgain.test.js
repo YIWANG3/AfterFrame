@@ -213,8 +213,10 @@ test("get_edit_recipe lists every picture of the photo, the photo itself first, 
   ]);
   assert.deepEqual(recipe.doc, madeOf());
   // Of one of a later version only what the library has is known.
-  const later = await server(t, { answer: { doc: null, readOnly: { reason: "newer-recipe", at: "v", code: "newer-recipe" } } });
-  assert.deepEqual((await later.call("get_edit_recipe", { asset_id: "out" })).sources, [{ sid: "s1", asset_id: "original", via: null, in_use: null, missing: false, changed: false }]);
+  const later = await server(t, { recipe: recipeOf(madeOf()), answer: { doc: null, readOnly: { reason: "newer-recipe", at: "v", code: "newer-recipe" } } });
+  assert.deepEqual((await later.call("get_edit_recipe", { asset_id: "out" })).sources, [["s1", "original"], ["s2", "flattened"], ["s3", "repainted"]].map(([sid, id]) => (
+    { sid, asset_id: id, via: null, in_use: null, missing: false, changed: false }
+  )));
 });
 
 // ── edit_asset by a recipe ───────────────────────────────────────────────────
@@ -228,6 +230,8 @@ test("a recipe with the file it was read of is drawn on that file's original, an
   assert.equal(payload.originPath, assets.original.image_path);
   assert.equal(payload.assetId, "original");
   assert.equal(payload.derivedFrom, "out");
+  const { assetId, path: file } = payload.document.sources.s1; // whose recipe the new file gets
+  assert.deepEqual([assetId, file], ["original", assets.original.image_path]);
   assert.deepEqual(payload.exifItem, { image_metadata: { camera_model: "original" }, raw_metadata: null });
   assert.ok(!("madeOnExif" in payload));
   assert.equal(payload.document.schema, "afterframe.edit");
@@ -246,6 +250,7 @@ test("with the original, or another photo, it is drawn on that one", async (t) =
   const [first, second] = drawn();
   assert.deepEqual([first.pixelPath, first.derivedFrom, nameOf(first.savePath).endsWith(".png")], [assets.original.image_path, undefined, true]);
   assert.deepEqual([second.pixelPath, second.quality, nameOf(second.savePath).endsWith(".jpg")], [assets.other.image_path, 70, true]);
+  assert.deepEqual([first, second].map(({ document: { sources: { s1 } } }) => [s1.assetId, s1.path]), [["original", assets.original.image_path], ["other", assets.other.image_path]]);
   // On another photo a logo on it is that one's camera's: the renderer is told whose it was.
   assert.ok(!("madeOnExif" in first));
   assert.deepEqual([second.exifItem, second.madeOnExif].map((item) => item.image_metadata.camera_model), ["other", "original"]);
@@ -327,7 +332,7 @@ test("it is refused with another photo, and with a source its file was not saved
   const { call, drawn, assets } = await server(t, { recipe: recipeOf(madeOf()), more: { plain: { recipe: recipeOf(docOf("original")), source: "original" } } });
   assets.plain.edit_source = assets.out.edit_source; // saved from the same photo, without them
   const refusal = async (assetId, recipe) => (await call("edit_asset", { asset_id: assetId, recipe })).error;
-  const none = (sid, id) => new RegExp(`^Source ${sid} of the recipe is none that asset ${id} was saved with\\. .*leave s1 alone in sources`);
+  const none = (sid, id) => new RegExp(`^Source ${sid} of the recipe is none that asset ${id} was saved with\\. .*only s1 in sources`);
   for (const id of ["original", "other", "repainted"]) assert.match(await refusal(id, madeOf()), none("s1", id));
   assert.match(await refusal("plain", madeOf()), none("s2", "plain"));
   const added = madeOf("s4");
@@ -339,6 +344,9 @@ test("it is refused with another photo, and with a source its file was not saved
     doc.sources[sid].assetId = assetId;
     assert.match(await refusal("out", doc), none(sid, "out"));
   }
+  // Nor can it be told what one of a later version was saved with.
+  const later = await server(t, { recipe: recipeOf(madeOf()), answer: { doc: null, readOnly: { reason: "newer-recipe", at: "v", code: "newer-recipe" } } });
+  assert.match((await later.call("edit_asset", { asset_id: "out", recipe: madeOf() })).error, none("s1", "out"));
   // Taken for the photo itself it would be drawn on the file, with the edit there twice.
   const alone = docOf("repainted");
   assert.match(await refusal("out", alone), /^The recipe has a picture made of the photo of asset out as its only source\./);
@@ -367,6 +375,18 @@ test("where the picture it is on can't be read that is said by its name, and the
   assert.match((await call("edit_asset", { asset_id: "out", recipe })).note, /^The AI repaint its edit is on has changed since the recipe was stored/);
   // What its camera wrote is read from the file the recipe is of.
   assert.deepEqual([drawn()[0].originPath, drawn()[0].metadataPath, drawn()[0].pixelPath], [assets.original.image_path, assets.out.image_path, assets.repainted.image_path]);
+});
+
+test("that nothing of what the camera wrote is to be had is said: neither the photo's file is there nor its saved one", async (t) => {
+  const recipe = recipeOf(madeOf());
+  const noteOf = async (state, version) => {
+    const { call } = await server(t, { recipe, answer: { source: { assetId: "original", state, changed: null }, output: { path: "/x", version, changed: false } } });
+    return (await call("edit_asset", { asset_id: "out", recipe })).note;
+  };
+  assert.match(await noteOf("missing", null), /camera, date or place is in the new file/);
+  assert.match(await noteOf("offline", null), /camera, date or place is in the new file/);
+  assert.equal(await noteOf("missing", "1"), undefined);
+  assert.equal(await noteOf("present", null), undefined);
 });
 
 test("that the original has changed is said where it is named itself, too", async (t) => {
@@ -447,6 +467,17 @@ test("a RAW that was saved with its LUT on the camera's own picture is drawn on 
   const others = graded(HASH);
   others.sources.s1.assetId = "other";
   assert.equal(await neutralFor(plain, "raw", others), true);
+  // Its file was graded on a repaint: that says nothing of the RAW, which the LUT is new to.
+  const onRepaint = madeOf("s3", graded(HASH));
+  for (const doc of [useOf(onRepaint, "s1"), graded(HASH)]) assert.equal(await neutralFor(onRepaint, "out", doc), true);
+  assert.equal(await neutralFor(useOf(onRepaint, "s1"), "out", useOf(onRepaint, "s1")), false);
+  // One of a later version, which can have any document at all, says nothing of what it was drawn on.
+  const later = await server(t, {
+    recipe: { ...recipeOf(plain), v: 2, doc: { sources: { s1: { assetId: "raw" } } } },
+    answer: { source: { assetId: "raw", state: "present", changed: false }, doc: null, readOnly: { reason: "newer-recipe", at: "v", code: "newer-recipe" } },
+  });
+  assert.equal((await later.call("edit_asset", { asset_id: "out", recipe: graded() })).error, undefined);
+  assert.equal(later.drawn()[0].neutral, true);
 });
 
 test("what is not to be seen on the file is said: layers by name, and pictures that could not be drawn", async (t) => {

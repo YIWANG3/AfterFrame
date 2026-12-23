@@ -340,8 +340,10 @@ module.exports = (ctx) => {
         "itself; both come out the same. With another photo's asset_id the edit is put on that photo, which must be of the " +
         "same shape. A recipe with pictures made of its photo in sources (an AI repaint, a new version: get_edit_recipe " +
         "sources with a via) goes with the file you read it of only: it is drawn on the one the photo's source names, may " +
-        "name another of them there, and can have none added; the result is a version of the photo and has its EXIF. What can't be drawn as the recipe says is an error that says where in it, and nothing is saved; what of " +
-        "it is not to be seen on the file (words outside the picture, a camera without a logo) is in note. " +
+        "name another of them there (the crop and what is on the photo are then fractions of that one, whose shape may be " +
+        "another), and can have none added; the result is a version of the photo and has its EXIF. What can't be drawn as " +
+        "the recipe says is an error that says where in it, and nothing is saved; what of it is not to be seen on the file " +
+        "(words outside the picture, a camera without a logo) is in note. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for a single text block use add_text (size relative to height).",
       inputSchema: {
         type: "object",
@@ -468,9 +470,9 @@ module.exports = (ctx) => {
         "that could not be registered in the catalog is an error, and removed. " +
         "On a file that was saved with its edit (get_asset edit_source), pass that file: the frame goes in place of the " +
         "one it has, drawn again on the original, or on the AI repaint or new version of it that the edit is on, with the " +
-        "edit's own text and stickers, and the result, filed with the original, says rebased: true and original_asset_id. Options not given are the new template's, not the old " +
-        "frame's. Where that can't be, or the margins are no template's, the picture is framed as it is, around " +
-        "whatever frame it has: rebased: false, and reason. One panel of a split photo is an error that names the " +
+        "edit's own text and stickers, and the result, filed with the original, says rebased: true and original_asset_id. " +
+        "Options not given are the new template's, not the old frame's. Where that can't be, or the margins are no " +
+        "template's, the picture is framed as it is, around whatever frame it has: rebased: false, and reason. One panel of a split photo is an error that names the " +
         "original to frame. The edit is stored with each result (get_edit_recipe; recipe_error says why where it could " +
         "not be). Requires the app window to be open.",
       inputSchema: {

@@ -223,8 +223,8 @@ module.exports = (ctx) => {
       effect: "read",
       description:
         "The edit a file was saved with: the crop, text, stickers, frame, LUT and margins, as a recipe to change and " +
-        "hand back to edit_asset. For files saved with Save As, Save All or Split, and by edit_asset, add_text, " +
-        "crop_assets and apply_frame. asset_id is the saved file's, not its original's. Returns sources (the photo it " +
+        "hand back to edit_asset. For files saved with Save As, Save as New Version, Save All or Split, and by edit_asset, " +
+        "add_text, crop_assets and apply_frame. asset_id is the saved file's, not its original's. Returns sources (the photo it " +
         "was made from, then the pictures made of that its edit can be on, an AI repaint or the edit saved as a new version: " +
         "sid, its name in the recipe; asset_id; via: 'repaint', 'flatten' for a new version, null for the photo itself; " +
         "in_use: whether the edit is on it; missing: its file can't be read now; changed: it is another file than was edited), " +
@@ -251,13 +251,11 @@ module.exports = (ctx) => {
         }
         const { recipe, sources, output } = answer;
         const readOnly = answer.readOnly ?? readRecipe(recipe, { capabilities: deps.capabilities() }).readOnly;
-        // The original first, then what was made of it. Which is used, and how each was made, is
-        // not known of a document that can't be read.
-        const { s1, ...made } = sources;
+        // Which is used, and how each was made, is not known of a document that can't be read.
         const { doc } = answer;
         return {
           asset_id: assetId,
-          sources: Object.entries({ s1, ...made }).map(([sid, { assetId: id, state, changed }]) => ({
+          sources: Object.entries(sources).map(([sid, { assetId: id, state, changed }]) => ({
             sid,
             asset_id: id ?? recipe?.doc?.sources?.[sid]?.assetId ?? null,
             via: doc && viaOf(doc, sid),

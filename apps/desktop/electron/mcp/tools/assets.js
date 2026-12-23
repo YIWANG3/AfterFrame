@@ -323,7 +323,8 @@ module.exports = (ctx) => {
       description:
         "Remove assets from the catalog (records, previews, version-stack membership). The original image files " +
         "on disk are NOT touched; files AfterFrame made inside the catalog (edits, collages, frames in <catalog>/derived) " +
-        "go to the Trash with their records. Confirm with the user first unless they explicitly asked to delete.",
+        "go to the Trash with their records. An edit that is on one of them, a photo or an AI repaint or new " +
+        "version of one, can't be changed any more. Confirm with the user first unless they explicitly asked to delete.",
       inputSchema: {
         type: "object",
         properties: {
