@@ -662,7 +662,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
               relinking={relinking}
               onSelect={onSelectAsset}
               onEdit={(options) => onEdit(detail, options)}
-              onRelink={() => void handleRelink(detail.edit_source.asset_id)}
+              onRelink={() => void handleRelink(editedFrom.relinks)}
             />
           ) : null}
 

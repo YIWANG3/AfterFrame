@@ -2,6 +2,8 @@
 // step of the edit still there, or the file as it is. One of the two stands out, the one E, the
 // pencil and the menu take. The word for what is wrong with either comes later than the row
 // (hooks/useEditedFrom.js), so nothing may move for it: the buttons keep their places and sizes.
+// An edit that is on a picture made of that photo has the word of that picture, and Relink is
+// of it.
 
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -35,7 +37,8 @@ function Action({ isPrimary, isBusy, disabled, label, widest, ...props }) {
 export default function EditedFrom({ source, state, relinking, onSelect, onEdit, onRelink }) {
   const { t } = useTranslation("inspector");
   const [slow, press] = useSlowPress();
-  const { word, primary, canEditOriginal } = state;
+  const { word, via, primary, canEditOriginal } = state;
+  const wordText = word && t(`editedFrom.${word}`, { context: via });
   const name = source.name || t("unknown");
   const [before, after] = t("editedFrom.title", { name: NAME }).split(NAME);
   const edit = (from) => () => void press(from, () => onEdit({ from }));
@@ -61,8 +64,8 @@ export default function EditedFrom({ source, state, relinking, onSelect, onEdit,
         ) : <span className="truncate text-text" style={nameFits} title={name}>{name}</span>}
         {after}
         {word ? (
-          <span className="ml-1.5 min-w-0 truncate rounded bg-warn/15 px-1.5 text-[10.5px] text-warn" title={t(`editedFrom.${word}`)} data-testid="inspector-edited-from-word">
-            {t(`editedFrom.${word}`)}
+          <span className="ml-1.5 min-w-0 truncate rounded bg-warn/15 px-1.5 text-[10.5px] text-warn" title={wordText} data-testid="inspector-edited-from-word">
+            {wordText}
           </span>
         ) : null}
       </div>

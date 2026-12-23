@@ -16,9 +16,17 @@
     "file": "Edit This File",
     "changed": "Changed since",
     "sourceChanged": "Original changed",
+    "sourceChanged_repaint": "Repaint changed",
+    "sourceChanged_flatten": "New version changed",
     "notInLibrary": "Original not in library",
+    "notInLibrary_repaint": "Repaint not in library",
+    "notInLibrary_flatten": "New version not in library",
     "missing": "Original missing",
+    "missing_repaint": "Repaint missing",
+    "missing_flatten": "New version missing",
     "offline": "Original offline",
+    "offline_repaint": "Repaint offline",
+    "offline_flatten": "New version offline",
     "unreadable": "Can’t reopen this edit"
   },
   "colors": {
