@@ -35,7 +35,7 @@ const unnamed = ({ sourceLabel: _name, ...layer }) => layer;
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
-  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, lutRevision = null,
+  layers = [], groups = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, lutRevision = null,
   exportScale = null, rendition = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
@@ -53,6 +53,8 @@ export function outputOf({
     // A LUT's file replaced since is another grade.
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength, revision: lutRevision } : null,
     layers: drawn,
+    // One at full opacity draws what is in it as it would be by itself (saveArgs.savedGroups).
+    groups: groups.length ? groups : null,
     depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,
     // The size it is saved at, as it is saved (renderPlan.savedScaleOf): none at the photo's own.
     scale: exportScale && !isNativeScale(exportScale) ? exportScale : null,

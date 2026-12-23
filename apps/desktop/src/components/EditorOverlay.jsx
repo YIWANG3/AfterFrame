@@ -19,7 +19,7 @@ import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { keyOfElement, useInstanceEdits } from "./editor/state/useInstanceEdits";
 import { testHooks } from "../testHooks";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
-import { savedEdit } from "./editor/render/saveArgs";
+import { savedEdit, savedGroups } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthPlacement } from "./editor/render/depthProjection";
@@ -1107,7 +1107,8 @@ export default function EditorOverlay({
   // Of the parts of an edit (useEditDocument's partsNow), the one there is or as it was opened.
   const savedOf = ({ doc, ...parts }) => ({
     ...savedEdit({
-      ...parts, exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), lutRevision: lutTool.versionOf(parts.state.lut?.id),
+      ...parts, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: !!recipe }),
+      exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), lutRevision: lutTool.versionOf(parts.state.lut?.id),
     }),
     depthField, rendition: recipe && editedRendition().rendition,
   });
@@ -1129,7 +1130,10 @@ export default function EditorOverlay({
     source, originPath, sourceVersion,
     original,
     shownEdit: {
-      ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard, exportScale: savedScale, lutRevision: lutTool.versionOf(editorState.lut?.id) }),
+      ...savedEdit({
+        state: editorState, layers, groups: savedGroups(edit.doc, { offBoard, isAgain: !!recipe }), depthFeather, layout: editLayout, offBoard,
+        exportScale: savedScale, lutRevision: lutTool.versionOf(editorState.lut?.id),
+      }),
       depthField, rendition: recipe && editedRendition().rendition,
     },
     exportNative: isNativeScale(savedScale),
