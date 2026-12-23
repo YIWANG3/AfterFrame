@@ -213,7 +213,22 @@ def _gemini_response_parts(payload: dict) -> list[dict]:
     return candidates[0].get("content", {}).get("parts", [])
 
 
+def _require_picture(image_bytes: bytes) -> None:
+    """A provider can answer with what is no picture: an error page where the
+    link to one led, a download that was cut off. Such an answer is an error,
+    not a version of the photo. Decoded to its end, as the start of a file
+    that was cut off is that of a whole one."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as picture:
+            picture.load()
+    except Exception as error:  # Pillow has an exception of its own for each format
+        raise RuntimeError(f"The provider's answer is not a picture that can be read: {error}") from error
+
+
 def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Path:
+    _require_picture(image_bytes)
     resolved = target
     if target.is_dir():
         resolved = target / f"ai-repaint-output{_image_ext_from_mime(mime_type)}"
@@ -385,8 +400,11 @@ def _reference_image(path: Path) -> tuple[bytes, str]:
     Pillow cannot read it."""
     try:
         from PIL import Image, ImageOps
+
+        from .imaging import register_heif
     except ImportError:  # pragma: no cover - Pillow is a sidecar dependency
         return path.read_bytes(), _detect_mime_type(path)
+    register_heif()
     try:
         with Image.open(path) as opened:
             upright = ImageOps.exif_transpose(opened) or opened
@@ -395,8 +413,8 @@ def _reference_image(path: Path) -> tuple[bytes, str]:
             buffer = io.BytesIO()
             picture.save(buffer, format="JPEG", quality=90)
     except (OSError, ValueError):
-        # Not something Pillow reads (a HEIC without the plugin, say): the
-        # file goes as it is and the provider says what it makes of it.
+        # Not something Pillow reads: the file goes as it is and the provider
+        # says what it makes of it.
         return path.read_bytes(), mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     return buffer.getvalue(), "image/jpeg"
 
@@ -424,24 +442,42 @@ def _reference_data_url(path: Path) -> str:
 SOURCE_MAX_EDGE = 4096
 SOURCE_MAX_BYTES = 2_500_000
 SOURCE_FALLBACK_EDGE = 3072
+# The formats every provider reads, by Pillow's name for them (MPO: a JPEG with
+# a second picture behind the first, as phones and cameras write them), with
+# what each is sent as. By the file's bytes and not its name: a repaint is
+# named .png whatever the provider sent, and the next one is made of it.
+SENT_AS_IT_IS = {"JPEG": "image/jpeg", "MPO": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+_ORIENTATION_TAG = 0x0112
 
 
 def _source_image(path: Path) -> tuple[bytes, str]:
-    """(bytes, mime) to send for the photo being edited."""
+    """(bytes, mime) to send for the photo being edited: upright, in a format
+    every provider reads (a HEIC is not in one)."""
     try:
         from PIL import Image, ImageOps
+
+        from .imaging import register_heif
+
+        register_heif()
         with Image.open(path) as opened:
-            if max(opened.size) <= SOURCE_MAX_EDGE and path.stat().st_size <= SOURCE_MAX_BYTES:
-                return path.read_bytes(), _detect_mime_type(path)
+            fits = max(opened.size) <= SOURCE_MAX_EDGE and path.stat().st_size <= SOURCE_MAX_BYTES
+            # A provider that takes no notice of the orientation tag would
+            # answer with a repaint of the photo lying on its side.
+            turned = opened.getexif().get(_ORIENTATION_TAG) in range(2, 9)
+            if fits and not turned and opened.format in SENT_AS_IT_IS:
+                return path.read_bytes(), SENT_AS_IT_IS[opened.format]
+            # A phone's Display P3 without its profile is seen as a paler sRGB.
+            # One of another colour model does not fit the RGB sent here.
+            profile = opened.info.get("icc_profile") if opened.mode in ("RGB", "RGBA") else None
             upright = ImageOps.exif_transpose(opened) or opened
             picture = upright.convert("RGB")
             picture.thumbnail((SOURCE_MAX_EDGE, SOURCE_MAX_EDGE))
             buffer = io.BytesIO()
-            picture.save(buffer, format="JPEG", quality=92)
+            picture.save(buffer, format="JPEG", quality=92, icc_profile=profile)
             if buffer.tell() > SOURCE_MAX_BYTES:
                 picture.thumbnail((SOURCE_FALLBACK_EDGE, SOURCE_FALLBACK_EDGE))
                 buffer = io.BytesIO()
-                picture.save(buffer, format="JPEG", quality=90)
+                picture.save(buffer, format="JPEG", quality=90, icc_profile=profile)
     except (ImportError, OSError, ValueError):
         return path.read_bytes(), _detect_mime_type(path)
     return buffer.getvalue(), "image/jpeg"
