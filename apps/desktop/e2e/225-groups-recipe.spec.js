@@ -108,6 +108,8 @@ test("a frame, a wash and a group that cuts off are refused in a group, with whe
   const text = { id: "words", type: "text", text: "cut", place };
   expect(await refusal((over) => { over.push(inGroup([text], { kind: "clip", width: 0.2, height: 0.2, place })); })).toContain(`${at}[2]: `);
   expect(await refusal((over) => { over.push(inGroup([])); })).toContain(`${at}[2].children: a group has a layer in it`);
+  // Nor one taken onto the photo from beside it, with the place it had there.
+  expect(await refusal((over) => { over[0].children.push(inGroup([{ ...text, anchor: { u: 0.5, v: 0.5 } }])); })).toContain(`${at}[0].children[0].children[0].place: `);
   expect(fs.readdirSync(derived).sort()).toEqual(before);
 });
 

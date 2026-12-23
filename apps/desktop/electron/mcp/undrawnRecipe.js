@@ -89,6 +89,14 @@ function overrideUndrawn({ overrides }, component) {
   return null;
 }
 
+// Left as it was in a layer that was taken to the other side, the save goes by the side and the
+// editor in some places by the field: it can't open such a layer on the photo, nor move one
+// beside it.
+function placeUndrawn(node, isOnPhoto) {
+  const field = isOnPhoto ? "place" : "anchor";
+  return isOf(node, field) ? { field, why: `${WHERE}, and by no other` } : null;
+}
+
 /**
  * The first thing of a recipe's document that would not be drawn as it says.
  * @param {object} doc  as it is read: sound, all it leaves out filled in
@@ -103,10 +111,12 @@ function undrawnIn(doc, raw) {
   const wordless = new Set();
   walkNodes(raw, (node, { path }) => { if (node.type === "text" && !isOf(node, "text") && !isOf(node, "bind")) wordless.add(path); });
   walkNodes(doc, (node, { path }) => {
+    const isOnPhoto = path.startsWith(ON_PHOTO);
     if (node.type === "group") at(path, groupUndrawn(node));
+    else at(path, placeUndrawn(node, isOnPhoto));
     at(path, fieldUndrawn(node, { isWash: node.type === "shape" }));
     if (wordless.has(path)) at(path, { field: "text", why: "a text has its words here" });
-    if (node.type === "image") at(path, pictureUndrawn(node, path.startsWith(ON_PHOTO)));
+    if (node.type === "image") at(path, pictureUndrawn(node, isOnPhoto));
     if (node.type === "instance") at(path, overrideUndrawn(node, doc.components[node.component]));
   });
   return found;

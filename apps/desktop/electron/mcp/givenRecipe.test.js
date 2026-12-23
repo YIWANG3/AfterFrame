@@ -495,6 +495,6 @@ test("no refusal is a bare word of the code's", async (t) => {
   for (const [refusal, code] of [[stack, "unknown-group"], [clip, "clip-size"]]) assert.equal(refusal, `${at}[3]: a group's kind is "group": it is as large as what is in it, and cuts nothing off (${code})`);
   assert.match(behind, /children\[1\]\.occlusion: only a layer on the photo can be behind its subject; of a group each layer in it can, not the group: .*\(occlusion\)$/);
   assert.equal(opaque, `${at}[3].opacity: an opacity is a number from 0 to 100 (bad-number)`);
-  assert.equal(nested, `${at}[0].children[1].children: only the photo and a group have layers in them (attached-children)`);
+  assert.equal(nested, `${at}[0].children[1].children: only the photo and a group have layers in them: leave children out, an empty list too (attached-children)`);
   assert.equal(said("a-code-of-tomorrow"), "it is not as get_edit_recipe gives it (a-code-of-tomorrow)");
 });
