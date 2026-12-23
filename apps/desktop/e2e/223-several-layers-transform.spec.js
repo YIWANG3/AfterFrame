@@ -391,9 +391,9 @@ test("the edges of all that is dragged snap to what stays, and to nothing that g
   expect(Math.abs(snapped.x + snapped.width - c.x)).toBeLessThan(SAME_PX);
   // Near where they were, a px at a time: neither holds the other there.
   for (const d of [1, 2, 3]) {
-    await to([60 + d, 45 + d], 1);
+    await to([d, d], 1);
     await rendered();
-    expectWay([(await boxOf("b")).x - b.x, (await boxOf("b")).y - b.y], [60 + d, 45 + d], `${d} px on`);
+    expectWay([(await boxOf("b")).x - b.x, (await boxOf("b")).y - b.y], [d, d], `${d} px on`);
   }
   await window().mouse.up();
   await expect(window().locator("[data-snap-guide]")).toHaveCount(0);
