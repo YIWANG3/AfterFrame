@@ -61,7 +61,7 @@ export function createTestHooks() {
     layerCanvasArea: () => layerArea,
 
     // The next photo loaded is taken for one the full decode fails on, once, so that a spec
-    // reaches the picture made smaller (state/useEditorImage.js) without a photo Chromium
+    // reaches the picture made smaller (state/loadPicture.js) without a photo Chromium
     // cannot decode (Electron 43 decodes 300 MP).
     failNextDecode() {
       failDecode = true;

@@ -22,7 +22,7 @@ const named = (name) => entries.find((entry) => entry.name === name);
 const D4 = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].map((flipX) => ({ quarterTurns, flipX })));
 const PREVIEW_MAX_EDGE = 2200;
 
-// The preview of a photo as useEditorImage makes it (canvasHelpers.buildPreviewSource), and
+// The preview of a photo as loadPicture makes it (canvasHelpers.buildPreviewSource), and
 // the scale of its pixels to the photo's own.
 function previewOf(s1) {
   const scale = Math.min(1, PREVIEW_MAX_EDGE / Math.max(s1.w, s1.h));

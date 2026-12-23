@@ -45,6 +45,12 @@
       "depth": "这次编辑的景深算不出来，清除景深以后才能保存。",
       "fonts": "这台电脑没有字体 {{names}}。"
     },
+    "version": {
+      "unreadable": "这张图读不出来，照片保持原样。",
+      "repaintReady": "重绘好了",
+      "repaintReadyMsg": "照片已经换成后来存的新版本。",
+      "useRepaint": "用这张重绘"
+    },
     "openedFile": {
       "missing": "原图缺失，已打开这个文件。",
       "missing_repaint": "所用的重绘缺失，已打开这个文件。",

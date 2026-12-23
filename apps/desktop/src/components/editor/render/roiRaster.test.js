@@ -107,7 +107,7 @@ describe("planRoi: is a raster worth it", () => {
     const crop = CROPS.wide;
     expect(plan({ crop }, { source: new Photo() })).not.toBe(null);
     expect(plan({ crop }, { source: Object.assign(new Photo(), { downsampled: true }) })).toBe(null);
-    // The editor's canvases carry their size as a photo does (useEditorImage).
+    // The editor's canvases carry their size as a photo does (loadPicture).
     const canvas = { ...recordingCanvas(), naturalWidth: S1.w, naturalHeight: S1.h };
     expect(plan({ crop }, { source: { ...canvas, downsampled: true } })).toBe(null);
     expect(plan({ crop }, { source: canvas })).toBe(null);

@@ -4,10 +4,11 @@ const api = vi.hoisted(() => ({ has: vi.fn(), can: vi.fn(), computeDepth: vi.fn(
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
 
+import { useEffect, useState } from "react";
 import { effectHost } from "../../../testing/effectHost";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
+import { askRendition } from "./loadPicture";
 import { useDepthModel } from "./useDepthModel";
-import { useRendition } from "./useRendition";
 import { useSceneDepth } from "./useSceneDepth";
 import { adoptDepthField } from "./testing/adoptDepthField";
 
@@ -996,9 +997,19 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
 });
 
 // As the editor has the two, over a main process with a cache.
-describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and useRendition%s", (_, strict) => {
+describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and what is known of the picture%s", (_, strict) => {
   function useBoth({ open, itemKey, sourcePath }) {
-    const rendition = useRendition({ open, sourcePath });
+    const [known, setKnown] = useState(null);
+    useEffect(() => {
+      if (!open) return undefined;
+      let isThere = true;
+      void askRendition(sourcePath).then((rendition) => { if (isThere) setKnown({ sourcePath, rendition }); });
+      return () => {
+        isThere = false;
+        setKnown(null);
+      };
+    }, [open, sourcePath]);
+    const rendition = known?.sourcePath === sourcePath ? known.rendition : null;
     return useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel: CHANGED });
   }
 

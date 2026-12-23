@@ -41,7 +41,7 @@ export function sourceId(source) {
 }
 
 // A photo too large to decode is a canvas of about the preview's size, marked
-// `downsampled` (useEditorImage): it has nothing sharper to give.
+// `downsampled` (loadPicture): it has nothing sharper to give.
 function isFullPhoto(source) {
   return typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement && !source.downsampled;
 }
