@@ -436,7 +436,7 @@ test("the original written over since: the file opens as it is, and from it only
   const now = await rendered();
   expect(textsOf(now)).toEqual(["before"]);
   expect(now.crop).toMatchObject({ w: 1, h: 1 });
-  await expectNoOverwrite("The original changed since. Use Save As.");
+  await expectNoOverwrite("The picture this edit is on changed since. Use Save As.");
   await saveAs("cliff-new.jpg");
   expect(await sharp(inDir("cliff-new.jpg")).metadata()).toMatchObject({ width: HEIGHT, height: WIDTH });
   await expectSound(await rowOf(inDir("cliff-new.jpg")), inDir("cliff-new.jpg"), inDir("cliff.jpg"));

@@ -384,14 +384,25 @@ test("undo and redo show the other picture in the very next frame, under its LUT
   }
 });
 
-test("a repaint that is done while Overwrite asks waits: the photo is written over with the edit that was asked about", async () => {
+test("a repaint that is done while Overwrite asks waits, and one in use never goes over the photo's file", async () => {
+  test.setTimeout(90_000);
+  const overwrite = ctx.window.locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
+  const question = ctx.window.locator("[data-layer='confirm']");
+  const says = (text) => ctx.window.getByTestId("toast-card").filter({ hasText: text });
+  // What the edit makes of a photo like it that is not repainted.
+  const twin = await photoFor("dune-twin");
+  await openEdited(twin);
+  await overwrite.click();
+  await question.getByRole("button", { name: "Overwrite" }).click();
+  await expect(says("dune-twin.jpg")).toHaveCount(1, { timeout: 30_000 });
+  await closeEditor(ctx.window);
+
   const photo = await photoFor("dune");
   await openEdited(photo);
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
   provider.hold();
   await startRepaint(ctx.window, "make it dusk");
-  await ctx.window.locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true }).click();
-  const question = ctx.window.locator("[data-layer='confirm']");
+  await overwrite.click();
   await expect(question).toBeVisible();
   provider.release();
   expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
@@ -400,10 +411,27 @@ test("a repaint that is done while Overwrite asks waits: the photo is written ov
   await question.getByRole("button", { name: "Overwrite" }).click();
   await expect.poll(sidNow, { timeout: 30_000 }).toBe("s2");
   expect(await stepsNow()).toEqual([2, 3]);
-  // The file is the photo with the text on it: of its size, and with its own colours.
+  // The file is the photo's own pixels with the text on them, to the last one.
   const over = await readRaw(photo);
   expect({ width: over.width, height: over.height }).toEqual(PHOTO);
+  expect(over.data.equals((await readRaw(twin)).data)).toBe(true);
   expect(isPhoto([...over.data.subarray(0, 3)])).toBe(true);
+
+  // On the repaint there is no Overwrite. The Save key is Save As, which writes neither over the
+  // photo nor over the repaint, picked by their names.
+  await expect(overwrite).toBeDisabled();
+  await expect(overwrite).toHaveAttribute("title", "The photo is on another version now. Use Save As.");
+  const [{ output_path: made }] = await repaintsOf(photo);
+  const [bytes, ofRepaint] = [photo, made].map((file) => fs.readFileSync(file));
+  for (const [picked, why] of [[photo, "The photo is on another version now."], [made, "This photo uses that file. Choose another name."]]) {
+    await dismissToasts(ctx.window);
+    await ctx.app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, picked);
+    await ctx.window.keyboard.press("ControlOrMeta+s");
+    await expect(says("Save failed")).toContainText(why);
+  }
+  expect([photo, made].map((file) => fs.readFileSync(file)).every((now, i) => now.equals([bytes, ofRepaint][i]))).toBe(true);
 });
 
 test("the photo goes back to its original and on to its repaint again from both lists of its versions", async () => {
@@ -685,9 +713,11 @@ test("an edit on a repaint is opened again on it, also where its original is gon
   const ofFile = `relation_type = 'edit_source' AND parent_asset_id = '${id}'`;
   const recipe = JSON.parse(sqlite(catalog, `SELECT recipe_json FROM asset_links WHERE ${ofFile};`));
   expect(photoNode(recipe.doc).source).toEqual({ kind: "source", sid: "s2" });
-  // Which photo of the library the repaint is, as this test knows it: it is about the opening.
-  const repaintIs = { ...recipe.doc.sources.s2, assetId, path: made, fingerprint: await fingerprintOf(made) };
-  sqlite(catalog, `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.doc.sources.s2', json('${JSON.stringify(repaintIs)}')) WHERE ${ofFile};`);
+  // Which photo of the library the repaint is, and of which version of its file each of them.
+  expect(recipe.doc.sources).toMatchObject({
+    s1: { path: photo, fingerprint: await fingerprintOf(photo) },
+    s2: { assetId, path: made, fingerprint: await fingerprintOf(made) },
+  });
 
   const openAgain = async () => {
     await dismissToasts(ctx.window);

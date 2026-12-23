@@ -501,7 +501,7 @@ test("on a straightened, cropped photo too, and it is there again, in its place,
     .find(({ image_path: file }) => path.basename(file) === path.basename(seen.placed.file));
   const { doc } = await page().evaluate((id) => window.mediaWorkspace.getEditRecipe(id), row.asset_id);
   expect(JSON.stringify(doc)).not.toContain("data:");
-  expect(await call("openEditor", row, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await call("openEditor", row, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(page(), { preview: true });
   const again = (await childrenOf()).at(-1);
   expect({ ...again, source: null }).toEqual({ ...node, source: null });
