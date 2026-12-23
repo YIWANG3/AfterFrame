@@ -86,7 +86,9 @@ function createEditAgain({ commands, deps }) {
    * original, where the asset is a file saved with its edit and the recipe is of the original.
    * On the file itself the edit would be there twice.
    * @param {object} given  readGivenRecipe's (givenRecipe.js)
-   * @returns {Promise<{ detail, isRebased, isNeutral, note }>} isNeutral: needsNeutral's
+   * @returns {Promise<{ detail, isRebased, isNeutral, note, madeOn }>} isNeutral: needsNeutral's;
+   *   madeOn: the details of the photo the recipe is of, where it is drawn on another: {} where
+   *   there is no telling which it is of, or that is not in the library any more
    */
   async function photoOfRecipe(assetId, given) {
     const { photoId } = given;
@@ -94,13 +96,16 @@ function createEditAgain({ commands, deps }) {
     if (photoId === assetId) {
       return { detail, isRebased: false, isNeutral: needsNeutral(given, true), note: await hasChanged(given.photo.fingerprint, detail.image_path) ? CHANGED : null };
     }
-    const itself = { detail, isRebased: false, isNeutral: needsNeutral(given, false), note: null };
-    if (!photoId || !detail.edit_source) return itself;
+    const itself = async () => ({
+      detail, isRebased: false, isNeutral: needsNeutral(given, false), note: null,
+      madeOn: photoId ? await commands.assetDetail({ assetId: photoId }).catch(() => ({})) : {},
+    });
+    if (!photoId || !detail.edit_source) return itself();
     const answer = await deps.getEditRecipe(assetId);
     const source = answer?.source;
     // Its original may have another id by now than when it was saved.
     const was = answer?.recipe?.doc?.sources?.s1?.assetId;
-    if (![idOf(source?.assetId), idOf(was)].includes(photoId)) return itself;
+    if (![idOf(source?.assetId), idOf(was)].includes(photoId)) return itself();
     if (source?.state !== "present") {
       const word = !source ? "notInLibrary" : source.state === "missing" ? "missing" : "offline";
       throw new Error(`The recipe is of the original of asset ${assetId}, and can't be drawn: ${whyOf(word)}. On the file itself the edit would be there twice.`);

@@ -7,7 +7,7 @@ import { isOffBoard } from "../doc/boardLayers";
 import { boardOf } from "../doc/commands";
 import { FRAME_ID } from "../doc/legacy";
 import { cameraOf } from "../doc/layout";
-import { leavesOf, leavesOn, shownLeaves } from "../doc/nodeTree";
+import { shownLeaves } from "../doc/nodeTree";
 import { getNormalizedCrop } from "../imageMath";
 import { isOverlayLayer, isStickerLayer, isTextLayer } from "../layerStack";
 
@@ -19,29 +19,25 @@ const offBoardOf = (layout, layers) => layers
   .filter(({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`))
   .map(({ id }) => id);
 
-const groupsIn = (nodes, isIn) => nodes.filter(isIn).flatMap((node) => [
-  ...(node.type === "group" ? [node] : []), ...groupsIn(node.children ?? [], isIn),
+const shownGroupsIn = (nodes) => nodes.filter(({ visible }) => visible).flatMap((node) => [
+  ...(node.type === "group" ? [node] : []), ...shownGroupsIn(node.children ?? []),
 ]);
+
+// The artboard, or a node of it, as it is stored; but for the ids of its groups, which a group
+// taken apart and made again as it was has another of.
+const asStored = (node) => (node.children
+  ? { ...node, id: node.type === "group" ? null : node.id, children: node.children.map(asStored) } : node);
 
 /** How the layers of an edit are grouped, for savedEdit, each group before those in it. A
  *  group changes the picture only by being seen through: those that are, with what is drawn in
- *  them. An edit made again from its original (`isAgain`) is kept with its file as it is
- *  grouped, and is another edit where it looks the same: every group then, with all that is in
- *  it and all that the layers panel says of it; and first what is on the photo, which goes with
- *  that and what is beside it does not. `offBoard`: savedEdit's. */
+ *  them. An edit made again from its original (`isAgain`) is kept with its file as the document
+ *  it is, and closing it loses what was changed of that, seen or not (what is in a hidden
+ *  group, a name, a template that says nothing on this photo): the artboard as it is stored,
+ *  with its groups in it. `offBoard`: savedEdit's. */
 export function savedGroups(doc, { offBoard, isAgain }) {
-  const { children } = boardOf(doc);
-  const idsOf = (leaves) => leaves.map(({ id }) => id);
-  if (isAgain) {
-    const onPhoto = idsOf(leavesOn(doc, "photo"));
-    return [
-      ...(onPhoto.length ? [{ side: "photo", leaves: onPhoto }] : []),
-      ...groupsIn(children, () => true)
-        .map(({ name, opacity, visible, locked, children: nodes }) => ({ name, opacity, visible, locked, leaves: idsOf(leavesOf(nodes)) })),
-    ];
-  }
-  return groupsIn(children, ({ visible }) => visible)
-    .map(({ opacity, children: nodes }) => ({ opacity, leaves: idsOf(shownLeaves(nodes)).filter((id) => !offBoard.includes(id)) }))
+  if (isAgain) return [asStored(boardOf(doc))];
+  return shownGroupsIn(boardOf(doc).children)
+    .map(({ opacity, children: nodes }) => ({ opacity, leaves: shownLeaves(nodes).map(({ id }) => id).filter((id) => !offBoard.includes(id)) }))
     .filter(({ opacity, leaves }) => opacity < 100 && leaves.length > 0);
 }
 

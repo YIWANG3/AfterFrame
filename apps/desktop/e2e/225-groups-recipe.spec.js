@@ -1,7 +1,7 @@
 // Groups in the recipe an edit is stored with. The editor's own: saved, opened again from its
 // original and written over, where nothing of the picture is another too: layers put in a
-// group, or on the other side of the photo's edge, are a change to keep. And the one an agent
-// gives and gets back: stored, changed, drawn and refused.
+// group, or on the other side of the photo's edge, or changed where they are not seen, are a
+// change to keep. And the one an agent gives and gets back: stored, changed, drawn and refused.
 //
 // And a recipe from before there were any, opened as the edit it was: the one in
 // shared/fixtures/rc1-recipe.json was stored by the first build that stores any (main at
@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
 const { fileRaw, gridDiff, writeGradient } = require("./helpers/parity");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -39,6 +39,11 @@ test.beforeAll(async () => {
     IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
     IFD2: { LensModel: "RF50mm F1.8 STM", FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400", FocalLength: "50/1" },
   }).jpeg({ quality: 95 }).toFile(inDir("photo.jpg"));
+  // The same picture, taken by other cameras, and by none.
+  for (const [name, Make, Model] of [["canon.jpg", "Canon", "Canon EOS R5"], ["sony.jpg", "SONY", "ILCE-7M4"], ["acme.jpg", "Acme Optics", "Acme One"]]) {
+    await sharp(gradient).withExif({ IFD0: { Make, Model } }).jpeg({ quality: 95 }).toFile(inDir(name));
+  }
+  await sharp(gradient).jpeg({ quality: 95 }).toFile(inDir("scan.jpg"));
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
 });
 test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
@@ -78,8 +83,8 @@ const idsIn = (node) => node.children.map(({ id }) => id);
 const contentsOf = ({ artboards: [board] }) => ({ ...board, slices: null });
 
 // These on the photo, and saved as `name` beside it.
-async function savedWith(name, layers, edit = async () => {}) {
-  await openEditorOn(page(), await rowOf(await assetOf(inDir("photo.jpg"))), "text");
+async function savedWith(name, layers, edit = async () => {}, photo = "photo.jpg") {
+  await openEditorOn(page(), await rowOf(await assetOf(inDir(photo))), "text");
   await call("setPad", { bottom: 0.3 });
   await call("setTestLayers", layers);
   await edit();
@@ -188,6 +193,50 @@ test("a layer of an edit opened again taken off the photo by its row's menu, or 
   await closeEditor(page());
 });
 
+test("what is not seen of an edit opened again is written over it as well: a layer in a hidden group, by its words and its eye, and a frame that says nothing, taken apart", async () => {
+  test.setTimeout(120_000);
+  const row = (id) => page().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+  // Made in the edit there is, taken back and made again: Overwrite is there with it alone.
+  const isTold = async (name, change, read) => {
+    const { historyIndex } = await rendered();
+    await change();
+    await expect.poll(async () => (await rendered()).historyIndex, { message: name }).toBe(historyIndex + 1);
+    await expect(overwriteButton(), name).toBeEnabled();
+    const after = read(await call("getDocument"));
+    await call("undo");
+    await expect(overwriteButton(), `${name}, undone`).toBeDisabled();
+    await call("redo");
+    expect(read(await overwrite(`${name}.jpg`)), `${name}, stored`).toEqual(after);
+    await closeEditor(page());
+    expect(read(await openAgain(`${name}.jpg`)), `${name}, opened again`).toEqual(after);
+    await closeEditor(page());
+    return after;
+  };
+
+  for (const [name, change, is] of [
+    ["words", async () => { await row("a").click(); await page().locator('[data-editor-section="Content"] textarea').fill("Night boats"); }, { text: "Night boats" }],
+    ["eye", async () => { await row("a").hover(); await row("a").getByTestId("layer-visibility").click(); }, { visible: false }],
+  ]) {
+    let group;
+    await savedWith(`${name}.jpg`, [text("a", { y: 0.3 }), text("b", { y: 0.5 }), text("seen", { y: 0.7 })], async () => {
+      await call("groupLayers", ["a", "b"]);
+      [group] = (await rendered()).selectedIds;
+      await call("setLayerFields", [group], { visible: false });
+    });
+    await openAgain(`${name}.jpg`);
+    await call("setLayersPanel", true);
+    if (await row(group).getAttribute("aria-expanded") !== "true") await row(group).getByRole("button", { name: "Expand", exact: true }).click();
+    expect(await isTold(name, change, (doc) => nodeIn(doc, "a"))).toMatchObject(is);
+  }
+
+  await savedWith("card.jpg", [], async () => {
+    await call("applyFramePreset", "palette-card");
+    await expect.poll(async () => (await rendered()).historyIndex).toBe(2); // the margins, and it
+  }, "scan.jpg");
+  expect(idsIn((await openAgain("card.jpg")).artboards[0])).toEqual(["photo", "frame"]);
+  expect(await isTold("card", () => call("detachFrame"), (doc) => idsIn(doc.artboards[0]))).toEqual(["photo"]);
+});
+
 // ── An agent's ───────────────────────────────────────────────────────────────
 
 test("a group an agent makes is stored, read back and changed as a layer is, and drawn as the editor draws it", async () => {
@@ -222,6 +271,60 @@ test("a group an agent makes is stored, read back and changed as a layer is, and
   await call("saveAs", inDir("half.jpg"));
   await closeEditor(ctx.window);
   expect(await apart(half.path, inDir("half.jpg"))).toBeLessThan(0.05);
+});
+
+test("a camera's logo on the photo is, where an agent draws the recipe on a photo of another camera, that one's, as beside the photo; on one of the same camera, or of none, it is drawn as it was", async () => {
+  test.setTimeout(120_000);
+  // In the margin, where there is nothing else: the one is laid out there, the other is on the photo.
+  const logoOn = async (name, side) => {
+    const doc = await savedWith(name, [], async () => {
+      await openTool(page(), "frame");
+      await page().locator('[data-editor-panel="frame"] [data-place-camera-logo]').first().click();
+      await expect.poll(async () => (await rendered()).layers.filter(({ logoRef }) => logoRef)).toHaveLength(1);
+      if (side === "photo") await call("attachLayers", (await rendered()).layers.map(({ id }) => id));
+    });
+    const [node] = side === "photo" ? nodeIn(doc, "photo").children : doc.artboards[0].children.slice(1);
+    expect(node.source.kind).toBe("brand-logo");
+    return node;
+  };
+  // What is in the margin of a file: its middle, and the mark itself at one size.
+  const inkOf = async (file) => {
+    const margin = await sharp(file).extract({ left: 0, top: 830, width: 1200, height: 200 }).png().toBuffer();
+    const { data, info } = await sharp(margin).trim({ background: "#ffffff", threshold: 60 }).png().toBuffer({ resolveWithObject: true });
+    return { x: info.width / 2 - info.trimOffsetLeft, y: info.height / 2 - info.trimOffsetTop, mark: await fileRaw(data, 200, 50) };
+  };
+  const drawnOn = async (photo, name) => {
+    const { recipe } = await tool("get_edit_recipe", { asset_id: await assetOf(inDir(name)) });
+    const made = await tool("edit_asset", { asset_id: await assetOf(inDir(photo)), recipe });
+    return { ...made, doc: recipeOf(made.new_asset_id).doc };
+  };
+  await logoOn("beside.jpg", "board");
+  const logo = await logoOn("attached.jpg", "photo");
+
+  // The very file of its own photo, on another of the same camera.
+  const own = await drawnOn("photo.jpg", "attached.jpg");
+  const canon = await drawnOn("canon.jpg", "attached.jpg");
+  const pixelsOf = (file) => sharp(file).raw().toBuffer();
+  expect((await pixelsOf(canon.path)).equals(await pixelsOf(own.path))).toBe(true);
+  expect(await apart(own.path, inDir("attached.jpg"))).toBeLessThan(0.05);
+  const scan = await drawnOn("scan.jpg", "attached.jpg");
+  expect((await pixelsOf(scan.path)).equals(await pixelsOf(own.path))).toBe(true);
+
+  // Sony's: the one beside the photo there, as high as Canon's was and about the same middle.
+  const sony = await drawnOn("sony.jpg", "attached.jpg");
+  expect(sony.note).toBeUndefined();
+  const { natural, scale, anchor, rotation, tint } = nodeIn(sony.doc, logo.id);
+  expect({ anchor, rotation, tint }).toEqual({ anchor: logo.anchor, rotation: logo.rotation, tint: logo.tint });
+  expect(scale * (natural.h / natural.w), "its height").toBeCloseTo(logo.scale * (logo.natural.h / logo.natural.w), 9);
+  const [was, now, beside] = await Promise.all([own.path, sony.path, (await drawnOn("sony.jpg", "beside.jpg")).path].map(inkOf));
+  for (const side of ["x", "y"]) expect(Math.abs(now[side] - was[side]), `its middle, ${side}`).toBeLessThan(3);
+  expect(gridDiff(now.mark, was.mark).mean).toBeGreaterThan(20);
+  expect(gridDiff(now.mark, beside.mark).mean).toBeLessThan(10);
+
+  // Of a camera there is no logo of, there is none, there as beside the photo, and that is said.
+  const acme = await drawnOn("acme.jpg", "attached.jpg");
+  expect(acme.note).toBe(`Nothing is seen of layer "${logo.id}": the photo's camera has no logo.`);
+  expect(await apart(acme.path, (await drawnOn("acme.jpg", "beside.jpg")).path)).toBeLessThan(0.05);
 });
 
 test("a frame, a wash and a group that cuts off are refused in a group, with where that is, and nothing is written", async () => {

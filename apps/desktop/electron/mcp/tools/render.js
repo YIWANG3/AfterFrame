@@ -117,12 +117,13 @@ module.exports = (ctx) => {
     const assetId = String(args.asset_id);
     const given = await readGivenRecipe(args.recipe);
     const { format, quality } = encodeOf(args, given.encode);
-    const { detail, isRebased, isNeutral, note } = await photoOfRecipe(assetId, given);
+    const { detail, isRebased, isNeutral, note, madeOn } = await photoOfRecipe(assetId, given);
     const photoId = isRebased ? String(detail.asset_id) : assetId;
     const made = await renderEdit(photoId, {
       document: given.doc,
       needsDepth: given.needsDepth,
       exifItem: exifItemOf(detail),
+      ...(madeOn ? { madeOnExif: exifItemOf(madeOn) } : null),
       ...(isRebased ? { derivedFrom: assetId } : null),
       quality,
     }, { format, detail, neutral: isNeutral });
@@ -409,7 +410,8 @@ module.exports = (ctx) => {
               "and shadows are in 1/1920 of the photo's width, beside the photo of the cropped photo's short edge; colors are " +
               "#rrggbb. A text with bind says what the photo's data does until its text is changed. A frame's words are changed " +
               "in the frame's overrides, { [key of the element in components]: { text } }, not in its template. A brand-logo is " +
-              "always that of the camera that took the photo",
+              "always that of the camera that took the photo, on the photo and beside it; one on a photo that doesn't say " +
+              "which took it stays as it is",
           },
           format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg; with a recipe, what its file is" },
           quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}, or with a recipe its file's; a PNG has none` },

@@ -6,11 +6,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
 import { storedDoc } from "../../shared/editRecipe.mjs";
+import { registry } from "../components/editor/doc/testing/todaysFrame";
+import { cameraNamer } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 import { createDefaultLayer } from "../components/editor/textState";
 
 const PRINT = vi.hoisted(() => ({ size: 3, mtimeMs: 1, quick: "0".repeat(40) }));
-const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], depth: null, can: {}, lut: null, loads: [] }));
+const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], depth: null, can: {}, lut: null, loads: [], logos: [] }));
 vi.mock("../api", () => ({
   default: {
     onAgentRender: (handler) => { io.handler = handler; return () => {}; },
@@ -36,7 +38,13 @@ vi.mock("../api", () => ({
     },
   },
 }));
-vi.mock("../components/editor/render/brandLogos", async (original) => ({ ...(await original()), loadLogoRegistry: async () => null }));
+vi.mock("../components/editor/render/brandLogos", async (original) => ({
+  ...(await original()), loadLogoRegistry: async () => null,
+  prepareLogoNeed: async ({ key, variant }) => {
+    io.logos.push(key);
+    return { src: `data:${key}`, naturalWidth: Math.round(variant.aspect * 400), naturalHeight: 400 };
+  },
+}));
 vi.mock("../components/editor/render/encodeCanvas", () => ({ encodeCanvas: async () => new Uint8Array([1]) }));
 vi.mock("../../features/lut/renderer/lut/lutPool", () => ({
   fullSizeParallelism: () => 1,
@@ -328,6 +336,61 @@ describe("a document with groups in it", () => {
     io.can = { depth: false };
     await expect(ready(await behind())).rejects.toThrow(/^A layer is behind the photo's subject, and how deep/);
     await ready(await behind(), { needsDepth: false });
+  });
+});
+
+// Beside the photo the layout finds the camera's logo; on it one is the picture it was put there with.
+describe("a camera's logo on the photo, in a recipe of one photo drawn on another", () => {
+  const camera = (make, model) => ({ image_metadata: { camera_make: make, camera_model: model } });
+  const [CANON, SONY, UNKNOWN, NONE] = [camera("Canon", "Canon EOS R5"), camera("SONY", "ILCE-7CM2"), camera("Acme Optics", "Acme One"), camera()];
+  const LOGOS = { base: registry, registry, svgs: {}, brandLogos: {}, cameraNames: {}, namer: cameraNamer(registry), personal: [] };
+  // What is stored of it is Canon's, here three wide to its two.
+  const logo = (id, more) => createImageLayer({
+    id, anchor: { u: 0.2, v: 0.9 }, rotation: 10, scale: 0.3, natural: { w: 1200, h: 800 }, tint: { color: "#b0b0b0" },
+    source: { kind: "brand-logo", logoRef: { variant: "wordmark" }, bind: "driver" }, pixels: { kind: "asset", sha1: "c".repeat(40), ext: "png", path: "/canon.png" }, ...more,
+  });
+  async function drawn(nodes, payload) {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    at(doc, "photo").children = nodes;
+    io.logos = [];
+    return readyToSave(doc, { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }), logos: LOGOS });
+  }
+
+  it("is this one's camera's, as high, with its middle where it was and in its colour, in a group too", async () => {
+    const { doc, unseen } = await drawn([logo("one"), createGroup({ id: "g", children: [logo("two", { scale: 0.15 })] })], { exifItem: SONY, madeOnExif: CANON });
+    expect(io.logos).toEqual(["sony:wordmark:#b0b0b0"]);
+    for (const [id, scale] of [["one", 0.3], ["two", 0.15]]) {
+      const { pixels, natural, scale: width, ...own } = at(doc, id);
+      const { pixels: _pixels, natural: _natural, scale: _scale, ...given } = logo(id);
+      expect(own).toEqual(given);
+      expect(pixels.kind).toBe("blob");
+      expect(natural.w / natural.h).toBeGreaterThan(4);
+      expect(width / (natural.w / natural.h)).toBeCloseTo(scale / 1.5, 12);
+    }
+    expect(unseen).toEqual([]);
+  });
+
+  it("stays as it is where the camera is the same, the photo says none, or it is the photo it was made on", async () => {
+    const nodes = [logo("one"), createGroup({ id: "g", children: [logo("two")] })];
+    for (const payload of [{ exifItem: CANON, madeOnExif: CANON }, { exifItem: NONE, madeOnExif: CANON }, { exifItem: SONY }]) {
+      expect(at((await drawn(nodes, payload)).doc, "photo").children).toEqual(nodes);
+    }
+  });
+
+  it("is told by its shape where nobody knows any more which photo it was made on", async () => {
+    const canon = registry.byId.get("canon").variants.find(({ id }) => id === "wordmark").aspect;
+    PICTURE.width = Math.round(PICTURE.height * canon);
+    try {
+      for (const [exifItem, kind] of [[CANON, "asset"], [SONY, "blob"]]) expect(at((await drawn([logo("one")], { exifItem, madeOnExif: {} })).doc, "one").pixels.kind).toBe(kind);
+    } finally {
+      PICTURE.width = 1200;
+    }
+  });
+
+  it("is not seen where this camera has none, and that is told as of one beside the photo", async () => {
+    const { doc, unseen } = await drawn([logo("one"), logo("hidden", { visible: false })], { exifItem: UNKNOWN, madeOnExif: CANON });
+    expect(at(doc, "one").visible).toBe(false);
+    expect(unseen).toEqual([{ id: "one", why: "noLogo" }]);
   });
 });
 

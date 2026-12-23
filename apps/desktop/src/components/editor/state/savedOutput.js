@@ -1,7 +1,8 @@
 // What a save of the edit puts in the file, so that Overwrite can tell whether
 // the file already holds it. Not the editor's state: a photo turned twice and
 // mirrored both ways is the photo as it was, and the split region, the crop's
-// ratio or a margin's colour without a margin change nothing in the file.
+// ratio or a margin's colour without a margin change nothing in the file. (They do in the
+// recipe, which an edit made again from its original is kept by: saveArgs.savedGroups.)
 // `outputOf` takes what of the edit goes into the file (saveArgs.savedEdit, by the names
 // the save before the document had for it), with the depth field: what is drawn, not the
 // document, so a logo or an author's name that is another is another output. And so is
