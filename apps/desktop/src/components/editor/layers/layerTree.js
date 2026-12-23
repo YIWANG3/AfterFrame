@@ -155,7 +155,7 @@ function placeAt(rows, over, zone) {
   if (over.top !== undefined && isInto) return { parentId: over.id, above: over.top };
   if (over.kind === "artboard") return null;
   if (zone === "above") return { parentId: over.parentId, above: isPhoto(over) ? null : over.id };
-  if (over.kind === "instance" && over.expanded) return null;
+  if (over.kind === "instance" && over.expanded && over.hasChildren) return null;
   const siblings = rows.filter(({ parentId }) => parentId === over.parentId);
   const under = siblings[siblings.indexOf(over) + 1];
   return { parentId: over.parentId, above: under && !isPhoto(under) ? under.id : null };

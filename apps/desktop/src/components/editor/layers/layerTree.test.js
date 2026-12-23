@@ -293,6 +293,9 @@ describe("where rows dragged go", () => {
     expect(placed(rows, "F", "above")).toEqual(["artboard", "F"]);
     for (const id of ["E", "E2"]) for (const zone of ["above", "below"]) expect(placed(rows, id, zone), `${zone} ${id}`).toBe(null);
     for (const over of ["S", "P"]) expect(dropOf(rows, ["E"], over, "above", anywhere), over).toBe(null);
+    // One that was open for the template before, and has no elements, is as one that is closed.
+    const bare = [ROWS[0], ROWS[1], { ...F, hasChildren: false, expanded: true }, P];
+    expect(placed(bare, "F", "below")).toEqual(["artboard", null]);
   });
 
   it("is where the command says these can go, all of them; not with the photo or the artboard among them, nor over a row that is gone", () => {
