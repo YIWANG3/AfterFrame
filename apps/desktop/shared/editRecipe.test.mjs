@@ -499,6 +499,18 @@ test("the photo's depth is asked for by what is shown behind its subject, in a g
   assert.equal(isAnyBehind(EXAMPLES.framed), true);
 });
 
+test("a recipe the first version that stores one left in a library is read, and made again, as it was", () => {
+  // Of a photo with a crop, a wash, words and a picture on it, in a template's frame, with
+  // words of the user's beside it. e2e 225 has the file it is of.
+  const { recipe, pictures } = JSON.parse(fs.readFileSync(new URL("./fixtures/rc1-recipe.json", import.meta.url), "utf8"));
+  const { doc, readOnly } = readRecipe(JSON.stringify(recipe));
+  assert.equal(readOnly, null);
+  assert.deepEqual(doc, recipe.doc);
+  const { file, render, provenance } = recipe;
+  assert.deepEqual(createRecipe({ doc, file, render, provenance }), recipe);
+  assert.deepEqual(recipe.assets, Object.keys(pictures));
+});
+
 test("fields this version does not know are in the envelope still, and in the document", () => {
   const { recipe, doc } = readRecipe(broken((r) => { r.later = 1; r.doc.later = 2; }));
   assert.deepEqual([recipe.later, doc.later], [1, 2]);
