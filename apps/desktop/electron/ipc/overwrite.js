@@ -79,7 +79,7 @@ function register({
     }
     if (bytes) {
       return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), from?.path ?? held.copy, {
-        quality, ...(from ? { keepsSource: true, exifPath: from.metadataPath ?? null } : null),
+        quality, ...(from ? { ofAnotherFile: true, exifPath: from.metadataPath ?? null } : null),
       });
     }
     if (!transform) throw new Error("Nothing to write");
