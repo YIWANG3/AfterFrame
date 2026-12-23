@@ -64,7 +64,7 @@ const { createMediaAllowlist } = require("./media/allowlist");
 const { registerMediaProtocol, createTranscoder } = require("./media/protocol");
 const { createMediaHttpServer } = require("./media/httpServer");
 const { createAppShell } = require("./appShell");
-const { desktopCapabilities } = require("./capabilities");
+const { capabilitiesHere } = require("./capabilities");
 const { registerFeatures } = require("./features");
 const { createHost, createServices } = require("./host");
 const { claimSingleInstance, launchPaths } = require("./singleInstance");
@@ -417,7 +417,7 @@ require("./devStaleness").register(host);
 
 // What this platform can do (api.can in the renderer); read once by preload.
 ipcMain.on("app:capabilities", (event) => {
-  event.returnValue = desktopCapabilities(process.platform, { hasHelper: (name) => fs.existsSync(path.join(nativeBin, name)) });
+  event.returnValue = capabilitiesHere(process.platform, nativeBin);
 });
 
 // The clipboard: text (paths, names) and, like Finder, the selected photos as

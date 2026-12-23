@@ -12,7 +12,7 @@ const path = require("node:path");
 const { requireCatalogPath } = require("../ipc/guard");
 const { createTools, describeTool } = require("./tools");
 const { createRawEditSource } = require("../rawEditSource");
-const { desktopCapabilities } = require("../capabilities");
+const { capabilitiesHere } = require("../capabilities");
 const { personalLogosIn } = require("../ipc/frameTemplates");
 const { createGivenRecipe } = require("./givenRecipe");
 const { mimeForExport } = require("../../shared/formats.mjs");
@@ -98,7 +98,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
   // Through the import pipeline (../pipeline.js): behind an import already
   // running, an agent's waits its turn instead of being turned away.
   const startImportTask = (options) => services.pipeline.startImport(options);
-  const capabilities = () => desktopCapabilities(host.platform, { hasHelper: (helper) => fs.existsSync(path.join(host.nativeBin, helper)) });
+  const capabilities = () => capabilitiesHere(host.platform, host.nativeBin);
   const deps = {
     // The agent ↔ app window bridge.
     revealAssetsInApp: agentBridge.revealAssetsInApp,
