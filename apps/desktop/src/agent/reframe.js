@@ -20,8 +20,8 @@ function hasOwnMargins(doc) {
  * Why a file's frame is not replaced, or null where it can be.
  * @param {object} answer  electron/editRecipes.js getEditRecipe's, of the file
  * @returns {string|null}  one of openRecipe's reasons, "pictures" or "lut" (what the file was
- *   drawn with is not here, or is another one), or "ownMargins". electron/mcp/tools/render.js
- *   has the sentence of each
+ *   drawn with is not here, or is another one), or "ownMargins". electron/mcp/editAgain.js
+ *   (WHY) has the sentence of each
  */
 export function reframeRefusal(answer, { capabilities = null } = {}) {
   const { opens, reason } = openRecipe(answer, { capabilities });
