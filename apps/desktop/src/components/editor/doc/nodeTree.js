@@ -48,6 +48,10 @@ function placesIn(doc) {
  *  a template, and for none. */
 export const placeIn = (doc, id) => placesIn(doc).get(id) ?? null;
 
+/** The ids of all there is on one side, "photo" or "board", hidden ones too, a group before
+ *  what is in it: every node but the artboard itself. */
+export const idsOn = (doc, side) => [...placesIn(doc)].filter(([, place]) => place.side === side && place.parent).map(([id]) => id);
+
 /** What the photo, the artboard or a group has in it; null of anything else. */
 export function childrenOf(doc, parentId) {
   const { node } = placeIn(doc, parentId) ?? {};

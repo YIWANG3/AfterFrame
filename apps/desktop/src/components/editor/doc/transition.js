@@ -17,7 +17,7 @@ import { scaledSizes } from "../layerSizeFields";
 import { photoStyleEquals } from "../photoStyle";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals } from "../state/editorStateModel";
 import { followTurn } from "./artboardCommands";
-import { attachedWordsOf, createBoardLayers, idsOn, near } from "./boardTransition";
+import { attachedWordsOf, createBoardLayers, near } from "./boardTransition";
 import {
   addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, putBack, removeNode, reorderChildren,
   sameItems, setGeometry, setNodeFields,
@@ -29,7 +29,7 @@ import {
   FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, withOwnIds,
 } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached, withLaidOutWords } from "./legacyLayers";
-import { leavesOn, placeIn, shownLeaves, withChildren, withoutEmptyGroups } from "./nodeTree";
+import { idsOn, leavesOn, placeIn, shownLeaves, withChildren, withoutEmptyGroups } from "./nodeTree";
 import { basisKeyOf, storedFramesOf } from "./shownBasis";
 
 const NONE = {};

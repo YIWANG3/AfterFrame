@@ -19,7 +19,7 @@ import { addPlaced, componentOf, frameOf, placedOf, replaceOnBoard, setHidden, s
 import { boundSidOf, boundTextOf, resolveArtboard } from "./layout";
 import { FRAME_ID, withOwnIds } from "./legacy";
 import { boardOf as boardBox, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
-import { isShownIn, leavesOf, leavesOn, placeIn, withoutEmptyGroups } from "./nodeTree";
+import { idsOn, isShownIn, leavesOf, leavesOn, placeIn, withoutEmptyGroups } from "./nodeTree";
 
 // As many as a gesture goes back and forth between: the live document, the head, and the
 // live one with the head's own of something.
@@ -81,14 +81,6 @@ const SAID_BY = {
 export function attachedWordsOf(node, photo, sids, env) {
   if (node.type !== "text" || !node.bind) return undefined;
   return boundTextOf(node, boundSidOf(node.bind.from, photo.id, { ...sids, [photo.id]: photo.source.sid }), env);
-}
-
-/** The ids of all there is on one side, "photo" or "board" (nodeTree.js), hidden or not, the
- *  groups with what is in them. */
-export function idsOn(doc, side) {
-  const ids = [];
-  walkNodes(doc, ({ id }) => { if (placeIn(doc, id)?.side === side) ids.push(id); });
-  return ids;
 }
 
 /**
