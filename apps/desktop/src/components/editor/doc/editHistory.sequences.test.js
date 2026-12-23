@@ -63,7 +63,8 @@ describe("the history over long edits", () => {
 
   it.each(Array.from({ length: EDITS }, (_, i) => [i + 1]))("edit %i", (n) => {
     const before = report.steps;
-    const edit = runEdit(((SEED - 1) * EDITS + n) * 104729, report);
+    // Every other one on pictures made of the photo too.
+    const edit = runEdit(((SEED - 1) * EDITS + n) * 104729, report, { pictures: n % 2 === 0 });
     ({ ops } = edit);
     walk(edit, edit.fail);
     expect(report.steps - before).toBe(STEPS);
@@ -79,8 +80,9 @@ describe("the history over long edits", () => {
     // artboard on the way, a depth looked at once it is back, one half past a margin's far
     // edge that went, and one all past the artboard's edge that stayed whose it was. And
     // something hidden through what came after, once by a tool that read it before.
-    // And a region dragged put back to the default by the 0.5% rule (slices.keepSlices).
-    const counts = ["off", "on", "dragged", "away", "depths", "edges", "beyond", "hidden", "stale", "regionsBack"].map((name) => [name, report[name]]);
+    // And a region dragged put back to the default by the 0.5% rule (slices.keepSlices), and
+    // the photo drawn from another picture and again from the one it was.
+    const counts = ["off", "on", "dragged", "away", "depths", "edges", "beyond", "hidden", "stale", "regionsBack", "home"].map((name) => [name, report[name]]);
     expect(counts.filter(([, count]) => !(count > 0))).toEqual([]);
   });
 });

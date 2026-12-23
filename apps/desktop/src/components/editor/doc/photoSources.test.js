@@ -1,0 +1,278 @@
+// The pictures the photo can be drawn from, and the edit as it goes from one of them to
+// another of another shape.
+
+import { describe, expect, it } from "vitest";
+import { createGroup, deepFreeze, docEquals, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
+import { cropFits, d4Dims, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { createBlobStore } from "./blobStore";
+import { photoOf, setGeometry } from "./commands";
+import { docFromLegacy } from "./legacy";
+import { gathered } from "./nodeTree";
+import {
+  ORIGINAL, addSource, carriedOver, isOnOriginal, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource,
+} from "./photoSources";
+
+const PHOTO = 3 / 2;
+const LAYERS = [
+  createDefaultLayer({ id: "t", text: "t", x: 0.2, y: 0.4, fontSize: 97, glow: true }),
+  createOverlayLayer({ id: "o", sourceLabel: "w", edge: "left", coverage: 0.4 }),
+  createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 900, naturalHeight: 600, sourceLabel: "cat" }, { id: "s", x: 0.7, y: 0.2, scale: 0.2 }),
+];
+const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
+
+// A photo of this shape, with something on it, and this of its geometry.
+function docOf(patch = null, aspect = PHOTO) {
+  const photo = { s1: { w: aspect * 4000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } };
+  const doc = docFromLegacy({ editorState: BASE_STATE, layers: LAYERS }, { ...photo, blobs: createBlobStore(), env: { measure: () => 0 } });
+  return deepFreeze(patch ? setGeometry(doc, { ...photoOf(doc).geometry, ...patch }) : doc);
+}
+const picture = (sid, s1Aspect, more) => ({ sid, source: { assetId: 7, path: `/${sid}.png`, s1Aspect }, via: "repaint", at: "2026-12-23T09:00:00.000Z", job: null, ...more });
+const taken = (doc, sid, s1Aspect, more) => deepFreeze(takeSource(doc, picture(sid, s1Aspect, more)));
+const used = (doc, sid, options) => deepFreeze(switchSource(doc, sid, options));
+const geometryOf = (doc) => photoOf(doc).geometry;
+const nodeOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id);
+const closeTo = (numbers) => Object.fromEntries(Object.entries(numbers).map(([key, value]) => [key, expect.closeTo(value, 9)]));
+// The shape, width over height, of what a document's crop is of.
+function shapeOfCrop(doc) {
+  const { crop, orient } = geometryOf(doc);
+  const s2 = d4Dims(orient, sourceEntry(doc).s1Aspect, 1);
+  return (crop.w * s2.w) / (crop.h * s2.h);
+}
+const isInside = (doc) => {
+  const { w, h } = d4Dims(geometryOf(doc).orient, ...Object.values(previewSize(sourceEntry(doc).s1Aspect)));
+  return cropFits(geometryOf(doc), { w, h }, 1e-6);
+};
+
+describe("which picture the photo is drawn from", () => {
+  it("is itself in a document that has no other", () => {
+    const doc = docOf();
+    expect([sourceIdOf(doc), isOnOriginal(doc), sourceEntry(doc)]).toEqual([ORIGINAL, true, doc.sources.s1]);
+    expect(sourceRowsOf(doc)).toEqual([{ sid: "s1", via: null, number: 1, inUse: true, path: "/a.jpg", assetId: 1, job: null }]);
+    expect(sourceEntry(doc, "s2")).toBeUndefined();
+  });
+
+  it("is one of those it can be, each a row, numbered by how it was made", () => {
+    let doc = taken(docOf(), "s2", 1, { job: "j1" });
+    doc = taken(doc, "s3", 1, { via: "flatten" });
+    doc = used(taken(doc, "s5", PHOTO), "s2");
+    expect(sourceRowsOf(doc).map(({ sid, via, number, inUse, path, job }) => [sid, via, number, inUse, path, job])).toEqual([
+      ["s1", null, 1, false, "/a.jpg", null],
+      ["s2", "repaint", 1, true, "/s2.png", "j1"],
+      ["s3", "flatten", 1, false, "/s3.png", null],
+      ["s5", "repaint", 2, false, "/s5.png", null],
+    ]);
+    expect(isOnOriginal(doc)).toBe(false);
+    expect(sourceEntry(doc)).toEqual({ assetId: 7, path: "/s2.png", rendition: "original", fingerprint: null, orientation: 1, s1Aspect: 1 });
+  });
+});
+
+describe("a picture made of the photo", () => {
+  it("is added without being used: nothing else is another object", () => {
+    const doc = docOf();
+    const next = addSource(doc, picture("s2", 1));
+    expect([sourceIdOf(next), photoOf(next).source, geometryOf(next), photoOf(next).children]).toEqual([ORIGINAL, photoOf(doc).source, geometryOf(doc), photoOf(doc).children]);
+    expect(photoOf(next).source).toBe(photoOf(doc).source);
+    expect(geometryOf(next)).toBe(geometryOf(doc));
+    expect(photoOf(next).children).toBe(photoOf(doc).children);
+    expect(next.sources.s1).toBe(doc.sources.s1);
+    expect(docEquals(next, doc)).toBe(false);
+  });
+
+  // What is stored is read by which object is where (docProblem): out of JSON two that were one
+  // are two.
+  it("is sound, in the session and out of a file, its name an object of its own", () => {
+    const doc = taken(docOf(), "s2", 1);
+    expect(validateDoc(doc)).toEqual([]);
+    expect(photoOf(doc).sourceVersions[0].source).toEqual(photoOf(doc).source);
+    expect(photoOf(doc).sourceVersions[0].source).not.toBe(photoOf(doc).source);
+    const { doc: read, readOnly } = normalizeDoc(JSON.parse(JSON.stringify(doc)));
+    expect([readOnly, validateDoc(read), docEquals(read, doc)]).toEqual([null, [], true]);
+  });
+
+  it("has a name no other has, and only one that is there is used", () => {
+    const doc = taken(docOf(), "s2", 1);
+    expect(() => takeSource(doc, picture("s2", 1))).toThrow(RangeError);
+    expect(() => addSource(doc, picture("s1", 1))).toThrow(RangeError);
+    expect(() => switchSource(doc, "s3")).toThrow(RangeError);
+  });
+
+  it("is the document itself where it is the one in use", () => {
+    const doc = taken(docOf(), "s2", 1);
+    expect(switchSource(doc, "s2")).toBe(doc);
+    expect(switchSource(doc, "s2", { size: { w: 3, h: 1 } })).toBe(doc);
+  });
+
+  it("of the photo's shape, to half a percent, leaves the crop and what is on it the same objects", () => {
+    const doc = docOf({ crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.7 } });
+    const next = taken(doc, "s2", PHOTO * 1.004);
+    expect(geometryOf(next)).toBe(geometryOf(doc));
+    expect(photoOf(next).children).toBe(photoOf(doc).children);
+  });
+});
+
+// On a photo of 3:2. In a square, the photo is all of the width and two thirds of the height.
+describe("a crop on a picture of another shape", () => {
+  const SQUARE = { cx: 0.4, cy: 0.5, w: 2 / 3, h: 1 };
+  it.each([
+    ["the whole photo is the whole picture", {}, 1, WHOLE],
+    ["the photo's own ratio is the picture's own, the same fractions", { aspect: "original", crop: { cx: 0.4, cy: 0.5, w: 0.6, h: 0.6 } }, 1, { cx: 0.4, cy: 0.5, w: 0.6, h: 0.6 }],
+    ["1:1 is a square of the same of it", { aspect: "1:1", crop: SQUARE }, 1, { cx: 0.4, cy: 0.5, w: 2 / 3, h: 2 / 3 }],
+    ["a ratio of the user's own is kept too", { aspect: "custom", customAspect: { w: 3, h: 4 }, crop: { cx: 0.3, cy: 0.5, w: 0.5, h: 1 } }, 4 / 3, { cx: 0.3, cy: 0.5, w: 0.5, h: 8 / 9 }],
+    ["a free one is over the same of it", { crop: { cx: 0.3, cy: 0.2, w: 0.4, h: 0.3 } }, 1, { cx: 0.3, cy: 0.3, w: 0.4, h: 0.2 }],
+    ["into an upright one", { crop: { cx: 0.3, cy: 0.2, w: 0.4, h: 0.9 / 4 } }, 2 / 3, { cx: 0.3, cy: 0.5 - 0.3 * (4 / 9), w: 0.4, h: 0.1 }],
+    ["on its side, by the picture on its side", { orient: { q: 1, flop: false }, crop: { cx: 0.2, cy: 0.3, w: 0.3, h: 0.4 } }, 1, { cx: 0.3, cy: 0.3, w: 0.2, h: 0.4 }],
+    ["mirrored, as it is seen", { orient: { q: 0, flop: true }, crop: { cx: 0.3, cy: 0.2, w: 0.4, h: 0.3 } }, 1, { cx: 0.3, cy: 0.3, w: 0.4, h: 0.2 }],
+  ])("%s", (_, patch, aspect, crop) => {
+    const next = taken(docOf(patch), "s2", aspect);
+    expect(geometryOf(next)).toEqual({ ...geometryOf(docOf(patch)), crop: closeTo(crop) });
+    expect(isInside(next)).toBe(true);
+  });
+
+  // The key says what was asked for, not that the box is all there is.
+  it.each([["1:1", 1], ["4:3", 4 / 3]])("%s of a photo that is that itself keeps its ratio on 3:2", (aspect, shape) => {
+    const next = taken(docOf({ aspect }, shape), "s2", PHOTO);
+    expect(shapeOfCrop(next)).toBeCloseTo(shape, 12);
+    expect(geometryOf(next).crop.w).toBeLessThan(1);
+  });
+
+  it("straightened, is turned by as much about the same middle", () => {
+    const doc = docOf({ angle: 7, crop: { cx: 0.45, cy: 0.55, w: 0.6, h: 0.6 } });
+    const next = taken(doc, "s2", 4 / 3);
+    expect(geometryOf(next)).toMatchObject({ angle: 7, crop: closeTo({ cx: 0.45, cy: 0.5 + 0.05 * (8 / 9), w: 0.6, h: 0.6 * (8 / 9) }) });
+    expect(shapeOfCrop(next)).toBeCloseTo(shapeOfCrop(doc), 9);
+  });
+
+  // An agent's, which may leave the photo.
+  it("that may leave the photo may leave this one, by as much", () => {
+    const crop = { cx: 0.5, cy: 0.5, w: 1.2, h: 1.2 };
+    const doc = docOf({ overflow: true, crop });
+    const next = taken(doc, "s2", 1);
+    expect(geometryOf(next)).toMatchObject({ overflow: true, crop: closeTo({ ...crop, h: 0.8 }) });
+    expect(geometryOf(used(next, "s1")).crop).toBe(geometryOf(doc).crop);
+  });
+});
+
+describe("what is attached to the photo", () => {
+  it("goes over the same of it with a crop, sizes by the width, a wash as it is", () => {
+    const doc = docOf({ aspect: "1:1", crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.75 } }, 4 / 3);
+    const next = taken(doc, "s2", PHOTO);
+    // Three quarters by the height: the 4:3 is 8/9 of the width of the 3:2.
+    expect(nodeOf(next, "t").anchor).toEqual(closeTo({ u: 0.5 - 0.3 * (8 / 9), v: 0.4 }));
+    expect(nodeOf(next, "t").fontSize).toBeCloseTo(97 * (8 / 9), 9);
+    expect(nodeOf(next, "o")).toBe(nodeOf(doc, "o"));
+    expect(nodeOf(used(next, "s1"), "t")).toBe(nodeOf(doc, "t"));
+  });
+
+  it("stays at its fractions with the whole photo", () => {
+    const doc = docOf();
+    expect(photoOf(taken(doc, "s2", 2 / 3)).children).toBe(photoOf(doc).children);
+  });
+
+  it("in a group is in it, and the group says what it said", () => {
+    const doc = deepFreeze(gathered(docOf({ crop: { ...WHOLE, w: 0.5 } }), ["t", "o"], createGroup({ id: "g", name: "Sky", opacity: 40 })));
+    const group = nodeOf(taken(doc, "s2", 1), "g");
+    expect({ ...group, children: null }).toEqual({ ...nodeOf(doc, "g"), children: null });
+    expect(group.children.map(({ id }) => id)).toEqual(["t", "o"]);
+    expect(group.children[0].anchor).toEqual(closeTo({ u: 0.2, v: 0.5 - 0.1 * (2 / 3) }));
+    expect(group.children[1]).toBe(nodeOf(doc, "g").children[1]);
+  });
+});
+
+describe("from picture to picture and home again", () => {
+  const CROPS = [
+    ["whole", {}],
+    ["1:1", { aspect: "1:1", crop: { cx: 0.37, cy: 0.5, w: 2 / 3, h: 1 } }],
+    ["free", { crop: { cx: 0.31, cy: 0.47, w: 0.413, h: 0.37 } }],
+    ["straightened", { angle: 7, crop: { cx: 0.47, cy: 0.52, w: 0.61, h: 0.59 } }],
+    ["straightened, the photo's own ratio", { aspect: "original", angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.849, h: 0.849 } }],
+    ["on its side and mirrored", { orient: { q: 3, flop: true }, crop: { cx: 0.31, cy: 0.47, w: 0.413, h: 0.37 } }],
+  ];
+  const SHAPES = [4 / 3, 1, 2 / 3, 16 / 9, 0.4];
+
+  it.each(CROPS)("is the very edit it was: %s", (_, patch) => {
+    let doc = docOf(patch);
+    const home = [geometryOf(doc), photoOf(doc).children];
+    SHAPES.forEach((shape, i) => { doc = addSource(doc, picture(`s${i + 2}`, shape)); });
+    deepFreeze(doc);
+    // To each and back, then round all of them.
+    for (let i = 0; i < SHAPES.length; i += 1) doc = used(used(doc, `s${i + 2}`), "s1");
+    for (let i = 0; i < SHAPES.length; i += 1) {
+      doc = used(doc, `s${i + 2}`);
+      expect(isInside(doc)).toBe(true);
+    }
+    doc = used(doc, "s1");
+    expect(geometryOf(doc)).toEqual(home[0]);
+    expect(geometryOf(doc).crop).toBe(home[0].crop);
+    for (const [i, node] of photoOf(doc).children.entries()) expect(node).toBe(home[1][i]);
+  });
+
+  it("is the same to the last digits of what a file has kept, where nothing is known of the way", () => {
+    let doc = docOf(CROPS[2][1]);
+    doc = taken(doc, "s2", 1);
+    doc = used(deepFreeze(JSON.parse(JSON.stringify(doc))), "s1");
+    expect(geometryOf(doc)).toEqual({ ...geometryOf(docOf(CROPS[2][1])), crop: closeTo(CROPS[2][1].crop) });
+    expect(nodeOf(doc, "t").fontSize).toBe(97);
+  });
+
+  // Each is within half a percent of the next, and the last not of the first: from one to the
+  // next is nothing, so by the next alone a round would leave the crop smaller every time.
+  it("does not creep, round pictures that are nearly of one shape", () => {
+    let doc = docOf({ crop: { cx: 0.31, cy: 0.47, w: 0.413, h: 0.37 } });
+    const home = geometryOf(doc);
+    doc = deepFreeze(addSource(addSource(doc, picture("s2", 1.506)), picture("s3", 1.512)));
+    for (let i = 0; i < 40; i += 1) for (const sid of ["s2", "s3", "s1"]) doc = used(doc, sid);
+    expect(geometryOf(doc).crop).toBe(home.crop);
+    const once = geometryOf(used(doc, "s3")).crop;
+    expect(geometryOf(used(used(doc, "s2"), "s3")).crop).toEqual(once);
+  });
+
+  // The square has a sixth above the photo and one below it.
+  it.each([
+    ["moved in, where it has the room", { cx: 0.5, cy: 0.3, w: 0.8, h: 0.6 }, { cx: 0.5, cy: 0.45, w: 0.8, h: 0.9 }],
+    ["smaller, where it is too large, in its own ratio", { cx: 0.5, cy: 0.5, w: 0.8, h: 0.9 }, { cx: 0.5, cy: 0.5, w: 0.8 / 1.35, h: 1 }],
+  ])("is inside the photo where it was made of what only the other picture has: %s", (_, crop, held) => {
+    let doc = taken(docOf(), "s2", 1);
+    doc = deepFreeze(setGeometry(doc, { ...geometryOf(doc), crop }));
+    expect(geometryOf(used(doc, "s1")).crop).toEqual(closeTo(held));
+  });
+});
+
+describe("a picture whose file is another by now", () => {
+  const doc = used(taken(docOf({ aspect: "1:1", crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 } }), "s2", 1), "s1");
+
+  it("of another shape is said to be of that, and what is known of the file no more", () => {
+    const known = deepFreeze({ ...doc, sources: { ...doc.sources, s2: { ...doc.sources.s2, fingerprint: { size: 3 } } } });
+    const next = used(known, "s2", { size: { w: 1200, h: 900 } });
+    expect(sourceEntry(next)).toEqual({ ...doc.sources.s2, fingerprint: null, s1Aspect: 4 / 3 });
+    expect(next.sources.s1).toBe(known.sources.s1);
+    expect(geometryOf(next).crop).toEqual(closeTo({ cx: 0.5, cy: 0.5, w: 2 / 3, h: 8 / 9 }));
+    expect(shapeOfCrop(next)).toBeCloseTo(1, 12);
+  });
+
+  it("of the same shape, to half a percent, is the one it was", () => {
+    expect(used(doc, "s2", { size: { w: 1004, h: 1000 } }).sources).toBe(doc.sources);
+  });
+
+  it("is never the photo's own to say: every step has its shape from the history", () => {
+    const onIt = used(doc, "s2");
+    expect(used(onIt, "s1", { size: { w: 1, h: 1 } }).sources).toBe(onIt.sources);
+  });
+});
+
+it("a picture is edited at 2200 px of its longer edge, whichever that is", () => {
+  expect(previewSize(1.1)).toEqual({ w: 2200, h: 2200 / 1.1 });
+  expect(previewSize(0.5)).toEqual({ w: 1100, h: 2200 });
+});
+
+it("an edit carried by hand, as a copy is, is the one a switch makes", () => {
+  const doc = docOf({ crop: { cx: 0.31, cy: 0.47, w: 0.413, h: 0.37 } });
+  const next = taken(doc, "s2", 1);
+  const { geometry, mapNode } = carriedOver(photoOf(doc), { from: previewSize(PHOTO), to: previewSize(1), original: previewSize(PHOTO) });
+  expect(geometry).toEqual(geometryOf(next));
+  expect(photoOf(doc).children.map(mapNode)).toEqual(photoOf(next).children);
+  // What it cuts is of the same shape: the frames are those of the photo.
+  const s3Of = (at) => makeFrames(geometryOf(at), { s1: { w: sourceEntry(at).s1Aspect, h: 1 } }).s3;
+  expect(s3Of(next).w / s3Of(next).h).toBeCloseTo(s3Of(doc).w / s3Of(doc).h, 12);
+});

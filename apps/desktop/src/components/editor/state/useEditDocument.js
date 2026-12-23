@@ -16,6 +16,7 @@
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { featherOf, photoOf } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
+import { onPictureOf } from "../doc/photoSources";
 
 // A run of same-kind layer edits (a slider scrub, a typing burst) is one step once
 // nothing more has come for this long.
@@ -48,12 +49,13 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
       editorStateRef: { get current() { return edits.state; } },
       layersRef: { get current() { return edits.layers; } },
       layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
-      offBoardRef: { get current() { return edits.live.transition.offBoardOf(edits.live.doc); } },
+      offBoardRef: { get current() { return edits.offBoardOf(edits.live.doc); } },
       depthFeatherRef: { get current() { return edits.feather; } },
       historyRef: { get current() { return edits.steps; } },
       historyIndexRef: { get current() { return edits.index; } },
       baseSnapshotRef: { get current() { return edits.baseline && edits.stateOf(edits.baseline); } },
-      untouchedRef: { get current() { return edits.untouched && edits.stateOf(edits.untouched); } },
+      // The crop panel's Reset puts this crop back: it is of the picture there is.
+      untouchedRef: { get current() { return edits.untouched && edits.stateOf({ doc: onPictureOf(edits.untouched.doc, edits.live.doc) }); } },
     },
   });
 }
@@ -195,13 +197,24 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       edits.open(doc, options);
     }),
     setPhoto: rendering(edits.setPhoto),
+    /** What the photo is drawn from (editHistory.js, doc/photoSources.js): another of its
+     *  pictures, or one more, as a step; a name for a new one; what is known of the files, and
+     *  which there are. */
+    changeSource: rendering(edits.changeSource),
+    newSid: edits.newSid,
+    knowSource: (sid, facts) => {
+      edits.knowSource(sid, facts);
+      readAgain(); // what is laid out with it is made in the render
+    },
+    knownSources: edits.knownSources,
+    sourceFiles: edits.sourceFiles,
     /** What the file is made of (saveArgs.savedEdit's), of the edit as it is by now, or with
      *  `asOpened` as it was opened. */
     partsNow: ({ asOpened = false } = {}) => {
-      const at = { transition: edits.live.transition, doc: (asOpened ? edits.baseline : edits.live).doc };
+      const at = asOpened ? edits.baseline : edits.live;
       return {
-        doc: at.doc, state: at.transition.state(at.doc), layers: at.transition.layers(at.doc), depthFeather: featherOf(at.doc),
-        layout: edits.layoutOf(at.doc), offBoard: at.transition.offBoardOf(at.doc),
+        doc: at.doc, state: edits.stateOf(at), layers: edits.layersOf(at), depthFeather: featherOf(at.doc),
+        layout: edits.layoutOf(at.doc), offBoard: edits.offBoardOf(at.doc),
       };
     },
     getProblems: () => edits.problems,

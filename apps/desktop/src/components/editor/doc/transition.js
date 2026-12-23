@@ -281,6 +281,14 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   /** The photo on another geometry, as a command makes it (turnGeometry …). */
   const writeGeometry = (doc, geometry, head = null) => turned(cameraPadOf(setGeometry(doc, geometry), doc, head), doc, head);
 
+  /** The photo drawn from another of its pictures: `make`, a command of photoSources.js, of
+   *  the document. One of another shape changes the content as another crop does, and what
+   *  goes by that follows it as it follows a crop. */
+  const writeSource = (doc, make, head = null) => {
+    const out = make(doc);
+    return turned(cameraPadOf(out, doc, head), doc, head);
+  };
+
   /** The v1 state is `given`. Its camera and old scrim are not written: the template's
    *  commands change those. `carried`: the crop carried over to another rendition of the
    *  photo (useCarriedCrop), which cuts the same of the picture: the camera's margins stay
@@ -418,7 +426,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   }
 
   return {
-    layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf, offBoardOf: board.offBoardOf,
+    layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, writeSource, layoutOf: board.layoutOf, offBoardOf: board.offBoardOf,
     placedLayer: board.placedLayer,
     /** What a document is laid out as, and what where something is on it is told by
      *  (boardTransition.contextOf): { frames, layout, measure, blobs, pictureSize }. */
