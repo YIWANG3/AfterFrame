@@ -26,8 +26,8 @@ const NOTHING_LAID_OUT = Object.freeze({ current: null });
 // What the edit is laid out with: the env; while nothing is laid out (the photo alone on the
 // artboard, with margins or without) nothing is known of the photo, but a text is as wide as
 // on the page, as of the fonts that have loaded (fontsRef). It is by its width that a text
-// is told to be on the photo or in a margin, and pinned there. The same object for the same
-// measure and fonts; null before there is one.
+// is told to be on the photo, in a margin (and where it is pinned there) or off the artboard.
+// The same object for the same measure and fonts; null before there is one.
 function envOf(session) {
   if (session.envRef.current) return session.envRef.current;
   const measure = session.measureRef.current;
@@ -35,12 +35,6 @@ function envOf(session) {
   const version = `page-${session.fontsRef.current}`;
   if (session.pageEnv?.measure !== measure || session.pageEnv.version !== version) session.pageEnv = Object.freeze({ measure, version });
   return session.pageEnv;
-}
-
-// What is attached to the photo and dragged wholly off the artboard, told by the widths of
-// its texts (boardLayers.offBoardIds).
-function offBoardOf(session, { doc, transition }) {
-  return transition.offBoardOf(doc, envOf(session)?.measure, session.fontsRef.current);
 }
 
 function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRef) {
@@ -54,7 +48,7 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
       editorStateRef: { get current() { return edits.state; } },
       layersRef: { get current() { return edits.layers; } },
       layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
-      offBoardRef: { get current() { return offBoardOf(session, edits.live); } },
+      offBoardRef: { get current() { return edits.live.transition.offBoardOf(edits.live.doc); } },
       depthFeatherRef: { get current() { return edits.feather; } },
       historyRef: { get current() { return edits.steps; } },
       historyIndexRef: { get current() { return edits.index; } },
@@ -125,7 +119,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     crossings: edits.crossings,
     /** The ids of what the user moved wholly off the artboard, attached to the photo or not:
      *  no save draws it (boardLayers.offBoardIds). */
-    offBoard: offBoardOf(session, edit),
+    offBoard: edit.transition.offBoardOf(edit.doc),
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
@@ -207,7 +201,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       const at = { transition: edits.live.transition, doc: (asOpened ? edits.baseline : edits.live).doc };
       return {
         doc: at.doc, state: at.transition.state(at.doc), layers: at.transition.layers(at.doc), depthFeather: featherOf(at.doc),
-        layout: edits.layoutOf(at.doc), offBoard: offBoardOf(session, at),
+        layout: edits.layoutOf(at.doc), offBoard: at.transition.offBoardOf(at.doc),
       };
     },
     getProblems: () => edits.problems,

@@ -566,21 +566,17 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     return setBoardChildren(out, [...children.filter((node) => node.id === driver), ...order.map((id) => byId.get(id))]);
   }
 
-  // What of the user's is wholly off the artboard (offBoardIds), by document, its layout and
-  // the env's version (a font or a logo that came is another, and no other layout with the
-  // photo alone): a save leaves it out, and Overwrite has nothing of it to write.
+  // What of the user's is wholly off the artboard (offBoardIds), by document, its layout, and
+  // the env's measure and version (a font or a logo that came is another, and no other layout
+  // with the photo alone): a save leaves it out, and Overwrite has nothing of it to write.
   const offBoardByDoc = new WeakMap();
-  // `measure`: a text's width, by default the env's; another (the page's, while nothing is
-  // laid out and the env's are none) is told anew. `fonts`: how many times fonts have loaded,
-  // after which the same measure answers otherwise; where nothing is laid out, nothing else
-  // says so.
-  function offBoardOf(doc, measure = env().measure, fonts = null) {
+  function offBoardOf(doc) {
     const layout = layoutOf(doc);
-    const { version } = env();
+    const { measure, version } = env();
     const known = offBoardByDoc.get(doc);
-    if (known?.measure === measure && known.fonts === fonts && known.version === version && known.layout === layout) return known.ids;
-    const ids = offBoardIds(doc, { ...contextOf(doc, layout), measure });
-    offBoardByDoc.set(doc, { measure, fonts, version, layout, ids });
+    if (known?.measure === measure && known.version === version && known.layout === layout) return known.ids;
+    const ids = offBoardIds(doc, contextOf(doc, layout));
+    offBoardByDoc.set(doc, { measure, version, layout, ids });
     return ids;
   }
 
