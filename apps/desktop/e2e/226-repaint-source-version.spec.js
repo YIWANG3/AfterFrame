@@ -9,9 +9,11 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, lacks,
+  launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait, lacks,
 } = require("./helpers/app");
+const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { fingerprintOf } = require("../electron/editRecipes");
+const { turnHeifClockwise, writeSyntheticDng } = require("./helpers/images");
 const { DISCS, writeBlocks, discShift } = require("./helpers/parity");
 const { readRaw, pixelAt } = require("./helpers/pixels");
 const { repaintPicture, fakeRepaintProvider, addRepaintProvider, startRepaint, repaintEnd, repaint } = require("./helpers/repaint");
@@ -214,6 +216,24 @@ async function openVersions() {
 const versionRow = (sid) => ctx.window.locator(`[data-editor-panel='image'] [data-version='${sid}']`);
 const useVersion = (sid) => versionRow(sid).getByTestId("version-use").click();
 
+// A LUT that swaps red and blue, so that a picture without it is told from one with it, and how
+// it is put on the photo; null where there are none.
+let swap = null;
+async function swapLut() {
+  if (lacks("lut") || swap) return swap;
+  const pack = path.join(ctx.userDataDir, "Swap pack");
+  fs.mkdirSync(pack);
+  const at = [0, 0.25, 0.5, 0.75, 1];
+  const rows = at.flatMap((b) => at.flatMap((g) => at.map((r) => `${b} ${g} ${r}`)));
+  fs.writeFileSync(path.join(pack, "Swap.cube"), `LUT_3D_SIZE ${at.length}\n${rows.join("\n")}\n`);
+  const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  expect(imported).toHaveLength(1);
+  const { id, name } = (await ctx.window.evaluate(() => window.mediaWorkspace.listLuts())).luts.find((lut) => lut.name === "Swap");
+  swap = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: { id, name, hash: null, input: "display" } }];
+  return swap;
+}
+const swapped = ([r, g, b]) => [b, g, r];
+
 // What is seen of an edit in a frame, read in the page once `readyToLook` was there: the middle
 // of the photo, the artboard's ground over it, and whether it is the loading look.
 const readyToLook = () => ctx.window.evaluate(() => {
@@ -245,7 +265,7 @@ const framesOf = (redo = false) => ctx.window.evaluate(async ([shiftKey, isMac])
     await frame();
     seen.push(window.__look());
   }
-  return seen;
+  return Promise.all(seen);
 }, [redo, process.platform === "darwin"]);
 
 // The same of every frame until `stopWatching()`.
@@ -260,7 +280,7 @@ const watch = () => ctx.window.evaluate(() => {
   requestAnimationFrame(tick);
   window.__stopWatching = () => {
     isOn = false;
-    return seen;
+    return Promise.all(seen);
   };
 });
 const stopWatching = () => ctx.window.evaluate(() => window.__stopWatching());
@@ -314,24 +334,13 @@ test("a repaint is what the photo is drawn from, in one step, with the edit as i
 test("undo and redo show the other picture in the very next frame, under its LUT and on its colours", async () => {
   const photo = await photoFor("lamps");
   await openEdited(photo);
-  // A LUT that swaps red and blue, so that a picture without it is told from one with it.
-  let lut = null;
-  if (!lacks("lut")) {
-    const pack = path.join(ctx.userDataDir, "Swap pack");
-    fs.mkdirSync(pack);
-    const at = [0, 0.25, 0.5, 0.75, 1];
-    const rows = at.flatMap((b) => at.flatMap((g) => at.map((r) => `${b} ${g} ${r}`)));
-    fs.writeFileSync(path.join(pack, "Swap.cube"), `LUT_3D_SIZE ${at.length}\n${rows.join("\n")}\n`);
-    const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
-    expect(imported).toHaveLength(1);
-    lut = (await ctx.window.evaluate(() => window.mediaWorkspace.listLuts())).luts.find(({ name }) => name === "Swap");
-  }
-  const graded = ([r, g, b]) => (lut ? [b, g, r] : [r, g, b]);
+  const lut = await swapLut();
+  const graded = (rgb) => (lut ? swapped(rgb) : rgb);
   await openTool(ctx.window, "frame");
   await call("setPad", { top: 0.15, right: 0.15, bottom: 0.15, left: 0.15 });
   const doc = await call("getDocument");
   doc.artboards[0].fill = { kind: "derived", from: "photo", mode: "palette" };
-  if (lut) photoNode(doc).adjustments = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: { id: lut.id, name: lut.name, hash: null, input: "display" } }];
+  if (lut) photoNode(doc).adjustments = lut;
   await call("loadDocument", doc);
   await readyToLook();
   const isSeen = (colour) => expect.poll(async () => near((await restNow()).photo, colour, 6), { timeout: 15_000 }).toBe(true);
@@ -383,6 +392,52 @@ test("undo and redo show the other picture in the very next frame, under its LUT
     await call("waitForRender");
   }
 });
+
+// The photo's own picture, upright as it is seen, whatever its file has and however large it is.
+for (const [kind, name, size, write] of [
+  ["whose file is stored on its side", "sideways.jpg", { width: 900, height: 1200 }, async (file) => {
+    const upright = path.join(dir, "upright.png");
+    await writeBlocks(upright, { width: 900, height: 1200, format: "png" });
+    await sharp(upright).rotate(270).withMetadata({ orientation: 6 }).jpeg({ quality: 95 }).toFile(file);
+  }],
+  ["larger than a preview", "large.jpg", { width: 5200, height: 3900 }, (file) => writeBlocks(file, { width: 5200, height: 3900 })],
+  ["from an iPhone", "phone.heic", { width: 533, height: 800 }, async (file) => {
+    fs.copyFileSync(path.join(__dirname, "fixtures", "heic", "iphone-style.heic"), file);
+    turnHeifClockwise(file);
+  }],
+]) {
+  test(`a photo ${kind} is drawn from its repaint and from its file again`, async () => {
+    test.skip(name.endsWith(".heic") && process.platform !== "darwin", "Chromium has no HEIC decoder");
+    test.setTimeout(90_000);
+    const photo = path.join(dir, name);
+    await write(photo);
+    await registerPhoto(ctx.window, photo);
+    await openEditorOn(ctx.window, photo, "frame");
+    await call("setPad", { top: 0.15, right: 0.15, bottom: 0.15, left: 0.15 });
+    await readyToLook();
+    const looks = { photo: await restNow() };
+    const { title } = await editNow();
+    await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+    await openTool(ctx.window, "frame");
+    looks.repaint = await restNow();
+    expect(near(looks.repaint.photo, BLUE)).toBe(true);
+    for (const [redo, look] of [[false, "photo"], [true, "repaint"], [false, "photo"]]) {
+      expect(looksIn(await framesOf(redo), looks)).toEqual([look]);
+      await call("waitForRender");
+    }
+    expect((await editNow()).title).toBe(title);
+    await call("redo");
+    await openVersions();
+    await watch();
+    await useVersion("s1");
+    await expect.poll(sidNow).toBe("s1");
+    expect((await restNow()).photo).toEqual(looks.photo.photo);
+    expect(looksIn(await stopWatching(), looks)).toEqual(["repaint", "photo"]);
+    await expect(versionRow("s1")).toContainText(`${size.width} × ${size.height}`);
+    await call("setPad", { top: 0, right: 0, bottom: 0, left: 0 });
+    expect(await sizeOf(await saved())).toEqual(size);
+  });
+}
 
 test("a repaint that is done while Overwrite asks waits: the photo is written over with the edit that was asked about", async () => {
   const photo = await photoFor("dune");
@@ -635,6 +690,111 @@ test("a subject found in the repaint in use is placed on the photo, over itself 
   expect((await call("getState")).layers.map(({ id }) => id)).toEqual(["wash"]);
 });
 
+test("a layer behind the subject is behind the repaint's from the frame that shows it", async () => {
+  test.skip(lacks("depth"), "this build has no scene depth");
+  test.setTimeout(240_000);
+  // One with something near and something far in it, and its mirror image as the repaint.
+  const scene = sharp(REAL_IMAGE_PATHS.find((file) => path.basename(file) === "0Y1A6707-9.jpg"));
+  const photo = path.join(dir, "skyline.jpg");
+  await scene.clone().resize(1200, 900, { fit: "cover" }).jpeg({ quality: 95 }).toFile(photo);
+  await registerPhoto(ctx.window, photo);
+  const picture = await scene.clone().resize(1536, 1024, { fit: "cover" }).flop().removeAlpha().png().toBuffer();
+  const red = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
+
+  await openEditorOn(ctx.window, photo);
+  await call("setTestLayers", [{
+    id: "behind", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,
+    scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  }]);
+  await openTool(ctx.window, "image");
+  await ctx.window.getByRole("button", { name: /Generate scene depth/i }).click();
+  await expect(ctx.window.getByRole("button", { name: /Depth ready/i })).toBeVisible({ timeout: 90_000 });
+  // The repaint is asked for, and is back while the photo's panel is open: the AI panel's stage
+  // has no layers. Then what is hidden of the layer, instead of the photo's and the ground's pixels.
+  provider.answer(picture);
+  provider.hold();
+  await openTool(ctx.window, "ai");
+  await startRepaint(ctx.window, "the other way round");
+  await openTool(ctx.window, "image");
+  await ctx.window.evaluate(() => { window.__look = () => window.__afterframeTest.getLayerMask("behind").then((mask) => mask?.url ?? null); });
+  await expect.poll(restNow).not.toBe(null);
+  const ofPhoto = await restNow();
+
+  await watch();
+  provider.release();
+  await expect.poll(sidNow, { timeout: 60_000 }).toBe("s2");
+  const ofRepaint = await restNow();
+  expect([ofRepaint, ofPhoto]).not.toContain(null);
+  expect(ofRepaint).not.toBe(ofPhoto);
+  const named = async (seen) => (await seen)
+    .map((mask) => ({ [ofPhoto]: "photo", [ofRepaint]: "repaint" })[mask] ?? (mask ? "another" : "none"))
+    .filter((name, i, all) => name !== all[i - 1]);
+  expect(await named(stopWatching())).toEqual(["photo", "repaint"]);
+  for (const [redo, name] of [[false, "photo"], [true, "repaint"]]) {
+    expect(await named(framesOf(redo))).toEqual([name]);
+    await call("waitForRender");
+  }
+});
+
+test("a RAW and its repaint: back on the picture of it there was, and under a LUT on its own render", async () => {
+  test.setTimeout(180_000);
+  const folder = path.join(dir, "raw");
+  fs.mkdirSync(folder);
+  const photo = path.join(folder, "fells.dng");
+  await writeSyntheticDng(photo, { width: 2048, height: 1152, previewWidth: 2048, previewHeight: 1152 });
+  expect((await importAndWait(ctx.mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+  const pictureNow = async () => (await call("getLutState")).sourcePath;
+  const pixelNow = async () => [...(await call("sampleSourcePixel"))].slice(0, 3);
+  const isSeen = (rgb) => expect.poll(async () => near((await restNow()).photo, rgb, 6), { timeout: 15_000 }).toBe(true);
+
+  // On an artboard, so that the same canvas is the stage in every tool.
+  await openEditorOn(ctx.window, await detailOf(photo), "frame");
+  await call("setPad", { top: 0.15, right: 0.15, bottom: 0.15, left: 0.15 });
+  const embedded = await pictureNow();
+  expect(embedded).toMatch(/previews-hd/);
+  const camera = await pixelNow();
+  await readyToLook();
+  await isSeen(camera);
+  const looks = { camera: await restNow() };
+  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  expect(provider.requests.at(-1).picture.equals(fs.readFileSync(embedded))).toBe(true); // what was seen was sent
+  await openTool(ctx.window, "frame");
+  await isSeen(BLUE);
+  looks.repaint = await restNow();
+  for (const [redo, name] of [[false, "camera"], [true, "repaint"]]) {
+    expect(looksIn(await framesOf(redo), looks)).toEqual([name]);
+    await call("waitForRender");
+  }
+
+  // A LUT on the repaint is of its pixels: the RAW's render is not asked for.
+  const lut = await swapLut();
+  if (!lut) return;
+  const doc = await call("getDocument");
+  photoNode(doc).adjustments = lut;
+  await call("loadDocument", doc);
+  await isSeen(swapped(BLUE));
+  looks.gradedRepaint = await restNow();
+  expect(await pictureNow()).toMatch(/fells_ai-repaint/);
+
+  // Gone back to under the LUT, it is there in one step, on its render and graded, and nothing
+  // is seen of the camera's picture on the way.
+  await openVersions();
+  await watch();
+  await useVersion("s1");
+  await expect.poll(sidNow, { timeout: 60_000 }).toBe("s1");
+  expect(await pictureNow()).toMatch(/raw-edit-cache/);
+  expect(await stepsNow()).toEqual([4, 5]);
+  const render = await pixelNow();
+  expect(near(render, camera, 6)).toBe(false);
+  await isSeen(swapped(render));
+  looks.gradedRender = await restNow();
+  expect(looksIn(await stopWatching(), looks)).toEqual(["gradedRepaint", "gradedRender"]);
+  for (const [redo, name] of [[false, "gradedRepaint"], [true, "gradedRender"]]) {
+    expect(looksIn(await framesOf(redo), looks)).toEqual([name]);
+    await call("waitForRender");
+  }
+});
+
 for (const [how, closes] of [["over one on its repaint", false], ["after one on its repaint was closed", true]]) {
   test(`a photo opened ${how} begins with its own picture`, async () => {
     const [photo, other] = [await photoFor(closes ? "heron" : "stork"), await photoFor(closes ? "crane" : "ibis")];
@@ -685,9 +845,12 @@ test("an edit on a repaint is opened again on it, also where its original is gon
   const ofFile = `relation_type = 'edit_source' AND parent_asset_id = '${id}'`;
   const recipe = JSON.parse(sqlite(catalog, `SELECT recipe_json FROM asset_links WHERE ${ofFile};`));
   expect(photoNode(recipe.doc).source).toEqual({ kind: "source", sid: "s2" });
-  // Which photo of the library the repaint is, as this test knows it: it is about the opening.
-  const repaintIs = { ...recipe.doc.sources.s2, assetId, path: made, fingerprint: await fingerprintOf(made) };
-  sqlite(catalog, `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.doc.sources.s2', json('${JSON.stringify(repaintIs)}')) WHERE ${ofFile};`);
+  // Which photos of the library the two are, as this test knows it: it is about the opening.
+  const sources = {
+    s1: { ...recipe.doc.sources.s1, assetId: (await detailOf(photo)).asset_id, fingerprint: await fingerprintOf(photo) },
+    s2: { ...recipe.doc.sources.s2, assetId, path: made, fingerprint: await fingerprintOf(made) },
+  };
+  sqlite(catalog, `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.doc.sources', json('${JSON.stringify(sources)}')) WHERE ${ofFile};`);
 
   const openAgain = async () => {
     await dismissToasts(ctx.window);
@@ -698,6 +861,8 @@ test("an edit on a repaint is opened again on it, also where its original is gon
     expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
     expect((await call("getState")).layers).toMatchObject([{ text: "kept" }]);
     expect(await stepsNow()).toEqual([0, 1]);
+    // The photo itself was not read for this: all that was saved of it goes on being said of it.
+    expect((await call("getDocument")).sources.s1).toEqual(sources.s1);
   };
   await openAgain();
   await openVersions();
