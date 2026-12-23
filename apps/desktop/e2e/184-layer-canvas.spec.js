@@ -902,7 +902,9 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   await backdoor("selectLayers", ["outlined"]);
   await settle();
   before = (await layerCanvas()).rasters;
-  const resized = await traced(await cornerOf("outlined").boundingBox(), 40, 40, 8);
+  // As far as keeps it off the corner of the text beside it in a small window: what lies
+  // over a layer is over its handles too.
+  const resized = await traced(await cornerOf("outlined").boundingBox(), 16, 16, 8);
   const scales = [...new Set(resized.map((c) => c.sizes.outlined))];
   await settle();
   const afterResize = (await layerCanvas()).rasters;
