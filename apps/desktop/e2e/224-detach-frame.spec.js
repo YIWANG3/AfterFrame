@@ -1,11 +1,14 @@
 // What a template gives a photo, made layers of the user's own, looks as it did
-// (docs/edit-document.md 8.6). One element first, as its inspector's Detach does it (161 is
-// that button's own): the colours of a frame are the app's to give, for what is behind each
+// (docs/edit-document.md 8.6). The whole of it at once, from its row's menu and from its
+// panel's Detach Frame: one step, the margin's in a group called what the template is, what
+// was on the photo attached to it, no template left, and each still says the photo's own
+// data. Then one element, as its inspector's Detach does it (161 is that button's own): the colours of a frame are the app's to give, for what is behind each
 // thing, and by other rules to a template's than to what is the user's own. A line of a
 // margin moved onto the photo went back to the template's colour once detached, a camera's
 // logo in a colour chosen for it was coloured for the background, and so was a shadow whose
-// colour was chosen. One of a hidden template was seen once detached. Held to the stage and to the saved file, on the catalog's Canon photo
-// (54's) with its EXIF. The layers panel is open: CI collapses it.
+// colour was chosen. One of a hidden template was seen once detached. Held to the stage and to
+// the saved file, on the catalog's Canon photo (54's) with its EXIF. The layers panel is open:
+// CI collapses it.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -16,6 +19,7 @@ const { captureElement } = require("./helpers/screenshot");
 const { crop, difference, readRaw } = require("./helpers/pixels");
 
 const LANDSCAPE = "0Y1A6707-9"; // Canon EOS R6m2 (frame text: "Canon EOS R6 Mark II"), 2400 × 1600
+const PORTRAIT = "B0016108"; // CFV 100C/907X
 const RED = "#f55b5b"; // one of the picker's
 
 let ctx;
@@ -28,6 +32,10 @@ const framePanel = () => window().locator('[data-editor-panel="frame"]');
 const inspectorOf = (id) => framePanel().locator(`[data-layer-inspector="${id}"]`);
 const picker = () => window().getByTestId("color-picker-popover");
 const viewport = () => window().locator("[data-editor-viewport='true']");
+const rowOf = (id) => window().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+const menuItem = (key) => window().getByTestId("layer-menu").locator(`[data-menu-item="${key}"]`);
+const detachAll = () => window().getByTestId("instance-detach-all");
+const press = (keys) => window().keyboard.press(keys);
 const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
 const boxOf = (s, element) => s.artboardLayers.find((layer) => layer.element === element).box;
 
@@ -44,20 +52,30 @@ async function step(edit, count = 1) {
   return rendered();
 }
 
-// The photo in the Frame tool with `template` on, on a background of `color`.
-async function withTemplate(template, color) {
+// A photo of the catalog in the Frame tool, as it is opened.
+async function open(photo = LANDSCAPE) {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
   const row = await window().evaluate(
     (stem) => window.mediaWorkspace.browseImages({ status: "all", limit: 100, sort: "name-asc" }).then((rows) => rows.find((r) => r.stem === stem)),
-    LANDSCAPE,
+    photo,
   );
   await openEditorOn(window(), row);
   await openTool(window(), "frame");
+}
+
+// A template put on, once what it shows is there.
+async function putOn(template, element = "model") {
   await step(() => window().locator(`[data-frame-template="${template}"] > button`).click());
-  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
+  await expect.poll(async () => (await state()).artboardLayers.some((layer) => layer.element === element)).toBe(true);
+}
+
+// The photo in the Frame tool with `template` on, on a background of `color`.
+async function withTemplate(template, color) {
+  await open();
+  await putOn(template);
   return onBackground(color);
 }
 
@@ -105,6 +123,15 @@ async function pictures() {
 const colorOf = (s, id) => { const { type, fillColor, logoRef } = layerOf(s, id); return type === "text" ? fillColor : logoRef.color; };
 const nodeOf = async (id) => (await call("getDocument")).artboards[0].children.find((node) => node.id === id);
 
+// The stage and the saved file as they were.
+async function expectSame(before) {
+  const now = await pictures();
+  for (const kind of ["stage", "saved"]) {
+    expect([now[kind].width, now[kind].height], kind).toEqual([before[kind].width, before[kind].height]);
+    expect(difference(before[kind], now[kind]).max, `the ${kind === "stage" ? "stage" : "saved file"}`).toBeLessThanOrEqual(2);
+  }
+}
+
 // The element made a layer of the user's own from its inspector: one step, and the picture
 // is as it was.
 async function detachAndCompare(key) {
@@ -112,11 +139,19 @@ async function detachAndCompare(key) {
   await select(`frame/${key}`);
   await step(() => inspectorOf(`frame/${key}`).getByTestId("instance-detach").click());
   await expect.poll(async () => (await state()).selectedIds).toEqual([`detached-${key}`]);
-  const now = await pictures();
-  for (const kind of ["stage", "saved"]) {
-    expect([now[kind].width, now[kind].height], kind).toEqual([before[kind].width, before[kind].height]);
-    expect(difference(before[kind], now[kind]).max, `the ${kind === "stage" ? "stage" : "saved file"}`).toBeLessThanOrEqual(2);
-  }
+  await expectSame(before);
+}
+
+// What the artboard and the photo have in them, the lowest first.
+const boardNow = async () => (await call("getDocument")).artboards[0];
+const idsIn = (node) => node.children.map(({ id }) => id);
+const photoIn = (board) => board.children.find(({ id }) => id === board.driver);
+const instanceIn = (board) => board.children.find(({ type }) => type === "instance") ?? null;
+
+// Detach Frame from the menu of the template's row.
+async function detachFromMenu() {
+  await rowOf("frame").click({ button: "right" });
+  await menuItem("detachFrame").click();
 }
 
 // Likewise, and in the colour it was. → that colour
@@ -139,6 +174,109 @@ test.afterEach(async () => {
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("Detach Frame from the row's menu: one step, the margin's in a group called what the template is, the picture as it was; an undo has the template back", async () => {
+  await withTemplate("bar-id", "#ffffff");
+  await expect(rowOf("frame")).toContainText("Bar · Model");
+  const elements = (await call("getLayerTree")).filter(({ parentId }) => parentId === "frame").map(({ id }) => id);
+  expect(elements.length).toBeGreaterThan(1);
+  const [before, looked] = [await boardNow(), await pictures()];
+  await step(detachFromMenu);
+  const board = await boardNow();
+  expect(instanceIn(board)).toBeNull();
+  const [group] = (await state()).selectedIds;
+  expect(idsIn(board), "in the template's place").toEqual(["photo", group]);
+  expect(board.children[1]).toMatchObject({ type: "group", name: "Bar · Model" });
+  expect(idsIn(board.children[1])).toEqual(elements.map((id) => id.replace("frame/", "detached-")));
+  await expect(rowOf(group).locator("span.truncate")).toHaveText("Bar · Model");
+  await expect(rowOf("frame")).toHaveCount(0);
+  await expectSame(looked);
+  await step(() => press("ControlOrMeta+z"), -1);
+  expect(await boardNow()).toEqual(before);
+  await expect(rowOf("frame")).toHaveCount(1);
+  await step(() => press("ControlOrMeta+Shift+z"));
+  await expectSame(looked);
+});
+
+test("what was detached says the data of the photo it is on: pasted onto another camera's, that camera's name", async () => {
+  await withTemplate("bar-id", "#ffffff");
+  await step(detachFromMenu);
+  const words = (s) => s.layers.filter(({ type }) => type === "text").map(({ text }) => text);
+  expect(words(await rendered())).toContain("Canon EOS R6 Mark II");
+  await press("ControlOrMeta+c");
+  await open(PORTRAIT);
+  await step(() => press("ControlOrMeta+v"));
+  const now = words(await rendered());
+  expect(now.length).toBeGreaterThan(0);
+  expect(now.join(), "none of the Canon's").not.toContain("Canon");
+  expect(now.join()).toMatch(/907X|CFV/);
+});
+
+test("what a template has on the photo is attached to it in no group, its wash under its words and its logo and all of it under the user's own; the picture is as it was", async () => {
+  await open();
+  await putOn("overlay-exif", "exif");
+  const s = await rendered();
+  await step(() => call("setTestLayers", [...s.layers, { ...layerOf(s, "frame/exif"), id: "mine", text: "Mine", fromPreset: false, presetId: null, presetKey: null, y: 0.3 }]));
+  const looked = await pictures();
+  await step(detachFromMenu);
+  const board = await boardNow();
+  expect(instanceIn(board)).toBeNull();
+  expect(idsIn(board), "nothing in the margin, no group").toEqual(["photo"]);
+  expect(idsIn(photoIn(board))).toEqual(["detached-scrim", "detached-logo", "detached-exif", "mine"]);
+  expect([...(await state()).selectedIds].sort()).toEqual(["detached-exif", "detached-logo", "detached-scrim"]);
+  await expectSame(looked);
+});
+
+test("Detach Frame in the template's panel, from the keys: the focus goes on in the card; another template then leaves what was detached", async () => {
+  await withTemplate("bar-id", "#ffffff");
+  await openTool(window(), "inspect");
+  await select("frame");
+  await expect(detachAll()).toBeEnabled();
+  const looked = await pictures();
+  await select("frame");
+  await detachAll().focus();
+  await step(() => press("Enter"));
+  const [group] = (await state()).selectedIds;
+  await expect.poll(async () => (await state()).panel).toBe("group");
+  await expect.poll(() => window().evaluate(() => !!document.activeElement?.closest("[data-editor-panel]")), { message: "the keys are in the card" }).toBe(true);
+  await expectSame(looked);
+
+  await openTool(window(), "frame");
+  await select(null);
+  await putOn("bar-full");
+  const board = await boardNow();
+  expect(instanceIn(board)).not.toBeNull();
+  expect(idsIn(board)).toContain(group);
+  expect(idsIn(board.children.find(({ id }) => id === group)).length).toBeGreaterThan(1);
+});
+
+test("one element detached before and the whole after it: each once, and the picture as it was", async () => {
+  await withTemplate("bar-id", "#ffffff");
+  await detachAndCompare("model");
+  const looked = await pictures();
+  await step(detachFromMenu);
+  const board = await boardNow();
+  const all = [...idsIn(board), ...board.children.flatMap((node) => (node.children ? idsIn(node) : []))];
+  expect(all.filter((id) => id.startsWith("detached-model"))).toEqual(["detached-model"]);
+  expect(new Set(all).size).toBe(all.length);
+  expect((await rendered()).layers.filter(({ text }) => text === "Canon EOS R6 Mark II")).toHaveLength(1);
+  await expectSame(looked);
+});
+
+test("a camera around the photo can't be detached: the menu and the panel are greyed and say why", async () => {
+  await open();
+  await expect(window().locator('[data-frame-template="camera-screen"] img')).toBeVisible({ timeout: 15_000 });
+  await step(() => window().locator('[data-frame-template="camera-screen"] > button').click());
+  const why = "A camera frame can’t be grouped or detached";
+  await rowOf("frame").click({ button: "right" });
+  await expect(menuItem("detachFrame")).toBeDisabled();
+  await expect(menuItem("detachFrame")).toHaveAttribute("title", why);
+  await press("Escape");
+  await openTool(window(), "inspect");
+  await select("frame");
+  await expect(detachAll()).toBeDisabled();
+  await expect(detachAll()).toHaveAttribute("title", why);
 });
 
 test("a line of the margin moved onto the photo keeps the colour it has there once detached", async () => {

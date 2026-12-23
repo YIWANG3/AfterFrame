@@ -149,6 +149,8 @@
   "22-lightbox-zoom.spec.js": [6, 5],
   "220-edit-recipe-raw.spec.js": [4, 2],
   "221-edited-from.spec.js": [30, 27],
+  "222-groups-and-reparent.spec.js": [80, 64],
+  "224-detach-frame.spec.js": [46, 37],
   "23-map.spec.js": [1, 1],
   "24-handwriting.spec.js": [15, 12],
   "25-collage-batch.spec.js": [19, 16],
