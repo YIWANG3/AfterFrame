@@ -45,8 +45,6 @@ function positionsOf(rows) {
   return new Map([...among.values()].flatMap((ids) => ids.map((id, i) => [id, { at: i + 1, of: ids.length }])));
 }
 
-const NONE = Object.freeze(new Set());
-
 const rowOf = (list, id) => [...(list?.querySelectorAll("[data-layer-id]") ?? [])].find((el) => el.getAttribute("data-layer-id") === id);
 
 /**
@@ -57,7 +55,7 @@ const rowOf = (list, id) => [...(list?.querySelectorAll("[data-layer-id]") ?? []
  * group undone, what was in it), else to the first of those below it still there, else above
  * it (a row deleted), and that one is selected. → { id, select } or null.
  */
-export function refocusOf(rows, keys, lost, selectedIds = NONE) {
+export function refocusOf(rows, keys, lost, selectedIds) {
   if (!keys || !lost) return null;
   const there = new Set(rows.map(({ id }) => id));
   if (there.has(keys.id)) return { id: keys.id, select: false };
