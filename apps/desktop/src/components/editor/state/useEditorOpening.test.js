@@ -8,6 +8,7 @@ import fixture from "../../../../shared/fixtures/edit-document.json";
 import { findNode } from "../../../../shared/editDocument.mjs";
 import { createRecipe } from "../../../../shared/editRecipe.mjs";
 import { effectHost } from "../../../testing/effectHost";
+import { overwriting } from "../../../utils/replacedFiles";
 import { useEditorOpening } from "./useEditorOpening";
 
 const FINGERPRINT = { size: 8123456, mtimeMs: 1766361600000, quick: "b".repeat(40) };
@@ -97,6 +98,17 @@ describe("a file with a recipe", () => {
     expect(await opening).toEqual({ opened: true, editing: "original", reason: null });
     expect(host.result.editing).toEqual({ item: POST, source: S, recipe: ANSWER });
     expect([api.getEditRecipe.mock.calls, api.getAssetDetailById.mock.calls, told]).toEqual([[["post"]], [["s"]], ["open"]]);
+  });
+
+  it("is looked up once it is not being overwritten any more", async () => {
+    let written;
+    overwriting(POST.image_path, new Promise((resolve) => { written = resolve; }));
+    const opening = open(POST);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    expect(asked()).toEqual([0, 0]);
+    written();
+    expect(await opening).toEqual({ opened: true, editing: "original", reason: null });
+    expect(asked()).toEqual([1, 1]);
   });
 
   it("opens as the file it is where that is asked for, with nothing asked", async () => {

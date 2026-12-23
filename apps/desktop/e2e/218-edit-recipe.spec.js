@@ -788,6 +788,47 @@ test("a photo that is still being looked up does not open once the user has gone
   await ctx.window.locator("[data-toolbar-search]").fill("");
 });
 
+// Closing the editor does not end a save that is under way.
+test("a file closed while it is still written over opens again with the edit it has then", async () => {
+  test.setTimeout(120_000);
+  const saved = await saveEditOf("quay.jpg", "quay-slow.jpg", TEXT("before"));
+  await press("quay-slow.jpg");
+  await call("addTextLayer", "after");
+  await rendered();
+  // It is not written until it is told to be.
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:overwrite-original";
+    const write = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (...args) => new Promise((resolve) => {
+      globalThis.writeNow = () => {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, write);
+        resolve(write(...args));
+      };
+    }));
+  });
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expect.poll(() => ctx.app.evaluate(() => typeof globalThis.writeNow)).toBe("function");
+  await editorButton("Close editor (Esc)").click();
+  await expect(editorButton("Close editor (Esc)")).toHaveCount(0);
+  await PRESS.E("quay-slow.jpg");
+  await ctx.window.waitForTimeout(700); // it would be open by now, with the edit before
+  expect(await call("getEditorOpen")).toBe(false);
+  await ctx.app.evaluate(() => globalThis.writeNow());
+
+  expect(textsOf(await opened())).toEqual(["before", "after"]);
+  await expect(overwriteButton()).toBeDisabled();
+  expect((await rowOf(inDir("quay-slow.jpg"))).recipe.doc).not.toEqual(saved.recipe.doc);
+  // Of the file as it is, so it can be written over again.
+  await call("addTextLayer", "more");
+  await rendered();
+  await overwrite();
+  await expectSound(await rowOf(inDir("quay-slow.jpg")), inDir("quay-slow.jpg"), inDir("quay.jpg"));
+  await closeEditor(ctx.window);
+});
+
 // ── With a depth, and with a LUT ─────────────────────────────────────────────
 
 const depthButton = (name) => ctx.window.getByRole("button", { name });

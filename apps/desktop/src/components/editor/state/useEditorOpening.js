@@ -5,6 +5,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import api from "../../../api";
+import { whenOverwritten } from "../../../utils/replacedFiles";
 import { UNREAD, openRecipe } from "../openRecipe";
 import { openingOf } from "./useOpening";
 
@@ -23,9 +24,12 @@ function hasRecipe(item, shownDetail) {
 // How a file that has a recipe, or may have one (`isKnown`), opens: openRecipe's answer, with
 // the `recipe` and the `source` the editor is given where it is the original that opens. With
 // no answer, nothing is said of an edit the photo is not known to have.
-async function lookUp(assetId, { from, isKnown }) {
+async function lookUp(item, { from, isKnown }) {
   const options = { capabilities: api.capabilities, from };
-  const recipe = await api.getEditRecipe(assetId).catch(() => (isKnown ? UNREAD : null));
+  // The editor can be closed while it still writes over the file, and until that is done the
+  // library has the edit before.
+  await whenOverwritten(item.image_path);
+  const recipe = await api.getEditRecipe(item.asset_id).catch(() => (isKnown ? UNREAD : null));
   const how = openRecipe(recipe, options);
   if (how.opens !== "original") return how;
   try {
@@ -86,7 +90,7 @@ export function useEditorOpening() {
       // would have only the downscaled preview to work from. Send them to relink.
       const isMissing = item.exists_on_disk === false;
       const recipe = isMissing || from === "file" ? false : hasRecipe(item, shownDetail);
-      const how = recipe === false ? null : await lookUp(item.asset_id, { from, isKnown: recipe === true });
+      const how = recipe === false ? null : await lookUp(item, { from, isKnown: recipe === true });
       if (!isStill()) return NOT_OPENED("superseded");
       if (isMissing || how?.opens === null) {
         onMissing?.();
