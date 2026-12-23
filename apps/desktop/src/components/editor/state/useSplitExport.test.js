@@ -176,6 +176,26 @@ describe("a split export", () => {
     expect(edits).toEqual([pressed]);
   });
 
+  it("keeps the picture it is drawn from, from the press until the panels are written", async () => {
+    let [go, finish] = [];
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    writeSlices = vi.fn((save, slices) => new Promise((resolve) => { finish = () => resolve(madeOf(slices)); }));
+    const kept = [];
+    const usingPicture = vi.fn((save, work) => {
+      kept.push(save);
+      void work.then(() => kept.pop());
+      return work;
+    });
+    const exporting = mount({ usingPicture }).result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(kept).toEqual([edit]);
+    go(true);
+    await settled();
+    expect(kept).toEqual([edit]);
+    finish();
+    expect(await exporting).toHaveLength(2);
+    expect(kept).toEqual([]);
+  });
+
   it("is not where what the edit is drawn with took too long (ready says so)", async () => {
     ready = vi.fn(async () => false);
     const host = mount();
