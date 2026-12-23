@@ -548,6 +548,23 @@ def _migrate_to_16(connection: sqlite3.Connection) -> None:
         if _table_exists(connection, table_name):
             ensure_column(connection, table_name, "subject", "TEXT NOT NULL DEFAULT 'person'")
 
+def _migrate_to_17(connection: sqlite3.Connection) -> None:
+    """Keep existing local overrides, including explicit clears."""
+    if _table_exists(connection, "assets"):
+        ensure_column(connection, "assets", "rating_origin", "TEXT")
+        ensure_column(connection, "assets", "flag_origin", "TEXT")
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(assets)")}
+        if {"app_rating", "metadata_json"} <= columns:
+            connection.execute(
+                """UPDATE assets SET rating_origin = 'user' WHERE rating_origin IS NULL
+                   AND app_rating IS NOT json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json END, '$.rating')"""
+            )
+        if "app_flag" in columns:
+            connection.execute("UPDATE assets SET flag_origin = 'user' WHERE flag_origin IS NULL AND app_flag IS NOT NULL")
+    if _table_exists(connection, "collection_items"):
+        ensure_column(connection, "collection_items", "catalog_source", "TEXT")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     3: _migrate_to_3,
     4: _migrate_to_4,
@@ -563,6 +580,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     14: _migrate_to_14,
     15: _migrate_to_15,
     16: _migrate_to_16,
+    17: _migrate_to_17,
 }
 
 

@@ -405,8 +405,13 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv);
     },
 
-    catalogRoots() {
-      return callJson(["catalog-roots"]).then((rows) => rows || []);
+    catalogSource(request) {
+      const args = ["catalog-source", "--request", JSON.stringify(request)];
+      if (request.action === "list") return callJson(args);
+      return callJsonOneShot(args, 3_600_000, { background: true });
+    },
+    catalogRoots(references = false) {
+      return callJson(references ? ["catalog-roots", "--references"] : ["catalog-roots"]).then((rows) => rows || []);
     },
 
     summary() {

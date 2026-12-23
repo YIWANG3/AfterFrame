@@ -1,4 +1,8 @@
 {
+  "catalogSources": "Import and Sync Catalogs…",
+  "copyOriginals": "Choose a folder for copied originals",
+  "recentCatalogs": "Open Recent",
+  "allCatalogs": "All Catalogs…",
   "about": "About AfterFrame",
   "checkUpdates": "Check for Updates…",
   "settings": "Settings…",

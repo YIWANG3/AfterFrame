@@ -133,6 +133,7 @@ function register({
       if (await acceptCatalogLocation(event, result.filePath, "create")) return createCatalogAt(result.filePath);
     }
   });
+  return acceptCatalogLocation;
 }
 
 module.exports = { createDialogs, register };

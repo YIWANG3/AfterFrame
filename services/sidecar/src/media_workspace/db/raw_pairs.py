@@ -222,8 +222,8 @@ def _paired_rows(connection: sqlite3.Connection) -> list[tuple[str, str]]:
 def _copy_folders(connection: sqlite3.Connection, source_id: str, target_id: str) -> None:
     connection.execute(
         """
-        INSERT OR IGNORE INTO collection_items (collection_id, asset_id, added_at)
-        SELECT collection_id, ?, added_at FROM collection_items WHERE asset_id = ?
+        INSERT OR IGNORE INTO collection_items (collection_id, asset_id, added_at, catalog_source)
+        SELECT collection_id, ?, added_at, catalog_source FROM collection_items WHERE asset_id = ?
         """,
         (target_id, source_id),
     )
@@ -237,7 +237,7 @@ def reconcile(connection: sqlite3.Connection, image_id: str, raw_id: str) -> Non
     rows = {
         str(row["asset_id"]): row
         for row in connection.execute(
-            "SELECT asset_id, app_rating, app_flag, user_description FROM assets WHERE asset_id IN (?, ?)",
+            "SELECT asset_id, app_rating, app_flag, user_description, rating_origin, flag_origin FROM assets WHERE asset_id IN (?, ?)",
             (image_id, raw_id),
         )
     }
@@ -246,14 +246,21 @@ def reconcile(connection: sqlite3.Connection, image_id: str, raw_id: str) -> Non
         return
     values = {}
     for column in ("app_rating", "app_flag", "user_description"):
-        chosen = cover[column] if cover[column] not in (None, 0, "") else raw[column]
-        if chosen in (None, 0, "") and cover[column] is not None:
-            chosen = cover[column]
-        values[column] = chosen
+        chosen = cover if cover[column] not in (None, 0, "") else raw
+        if chosen[column] in (None, 0, "") and cover[column] is not None:
+            chosen = cover
+        if column in ("app_rating", "app_flag"):
+            origin = column[4:] + "_origin"
+            # An explicit local clear also beats an embedded value on the
+            # other half. Keep the chosen value and its owner together.
+            chosen = next((side for side in (cover, raw) if side[origin] == "user"),
+                          next((side for side in (cover, raw) if side[origin]), chosen))
+            values[origin] = chosen[origin]
+        values[column] = chosen[column]
     connection.execute(
-        "UPDATE assets SET app_rating = ?, app_flag = ?, user_description = ?, updated_at = CURRENT_TIMESTAMP"
+        "UPDATE assets SET app_rating = ?, app_flag = ?, user_description = ?, rating_origin = ?, flag_origin = ?, updated_at = CURRENT_TIMESTAMP"
         " WHERE asset_id IN (?, ?)",
-        (values["app_rating"], values["app_flag"], values["user_description"], image_id, raw_id),
+        (values["app_rating"], values["app_flag"], values["user_description"], values["rating_origin"], values["flag_origin"], image_id, raw_id),
     )
     for source_id, target_id in ((raw_id, image_id), (image_id, raw_id)):
         connection.execute(
