@@ -12,7 +12,10 @@ import { useLutTool } from "./useLutTool";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 const library = vi.hoisted(() => ({ luts: null }));
 vi.mock("../../../src/api", () => ({
-  default: { has: (name) => name === "listLuts" && !!library.luts, listLuts: async () => ({ luts: library.luts }) },
+  default: {
+    has: (name) => name === "listLuts" && !!library.luts, listLuts: async () => ({ luts: library.luts }),
+    trashLut: async (id) => { library.luts = library.luts.filter((lut) => lut.id !== id); return {}; },
+  },
 }));
 vi.mock("../../../src/components/confirm", () => ({ confirm: async () => true }));
 
@@ -1029,10 +1032,47 @@ describe("pictures of the photo that come and go", () => {
     expect(tool.isReady(p2, lut("a"))).toBe(true);
   });
 
-  it("the editor closed drops them all", async () => {
+  it("one graded before the library was read is not bare when it comes back: its grade stands in for the file's own", async () => {
+    for (const picture of [p1, p2]) {
+      await first(picture, "unread");
+      await done();
+    }
+    await listed(["unread", "v1"]);
+    await done();
+    expect(tool.isReady(p1, lut("unread"))).toBe(false);
+    expect(await first(p1, "unread")).toEqual({ ...under("unread", p1), grading: true, turned: expect.anything() });
+    expect(gradings[0]).toMatchObject({ of: 1, revision: "v1" });
+    await done();
+    expect(await first(p1, "unread")).toMatchObject(under("unread", p1));
+  });
+
+  it("one whose LUT was moved to the Trash is not shown under it any more, and says why, as a save would", async () => {
+    await listed(["gone", "v1"], ["there", "v1"]);
+    for (const id of ["there", "gone"]) {
+      await first(p1, id);
+      await done();
+    }
+    await act(async () => { await tool.trash({ id: "gone", name: "Gone" }); });
+    await first(p1, null); // as the tool takes it off the photo
+    expect(tool.isReady(p1, lut("gone"))).toBe(false);
+    expect(await first(p1, "gone")).toMatchObject({ id: null, shown: false, grading: true }); // undone
+    await act(async () => gradings.splice(0)[0].fail());
+    expect(tool.errors).toEqual({ gone: "failed" });
+    expect(await first(p1, "there")).toMatchObject(under("there", p1));
+  });
+
+  it("the editor closed drops them all, and grades nothing more", async () => {
     await first(p1);
     await done();
+    const prepared = tool.prepare(p2, lut("a"));
+    const [{ canvas }] = gradings;
     await first(p1, "a", { open: false });
+    await done();
+    expect([await prepared, canvas.width]).toEqual([false, 0]);
+    // Whoever was about to show one has nothing to wait for.
+    expect(tool.isReady(p3, lut("a"))).toBe(true);
+    void tool.prepare(p3, lut("a"));
+    expect(graded()).toEqual(["a of 1", "a of 2"]);
     expect(await first(p1)).toMatchObject({ id: null, shown: false, grading: true });
   });
 

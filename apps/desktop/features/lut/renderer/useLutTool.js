@@ -250,9 +250,11 @@ export function useLutTool({
   // Switching from one LUT to another keeps showing the previous grade until
   // the new one is ready (~0.1 s), rather than flashing the ungraded photo in
   // between. Only clearing the LUT, a new picture or a LUT that fails drops it.
+  // A picture that is back may have been graded by an earlier version of the LUT's
+  // file only, or before the library was read and that was known: by that, then.
   const lastShownRef = useRef(null);
-  const lastShown = grading && lastShownRef.current?.source === previewSource ? lastShownRef.current : null;
-  const current = made ?? lastShown;
+  const lastShown = lastShownRef.current?.source === previewSource ? lastShownRef.current : null;
+  const current = made ?? (grading ? lastShown ?? grades.standIn(previewSource, gradeKey) : null);
   useLayoutEffect(() => { lastShownRef.current = current; }, [current]);
   const gradedPreview = current?.canvas || null;
   const gradedId = current?.key || null;
@@ -291,19 +293,24 @@ export function useLutTool({
   // Of a preview that is not on screen yet, or not any more. `chosen`: the document's LUT,
   // { id, strength }, or null for none.
   //   prepare(preview, chosen) → Promise<boolean>: until it is graded, or false where it
-  //     can't be: it is shown as it is then, as one on screen is. Never rejects
-  //   isReady(preview, chosen): whether there is nothing to prepare, or it was tried in vain
+  //     can't be: it is shown as it is then, as one on screen is. False too once the editor
+  //     is closed. Never rejects
+  //   isReady(preview, chosen): whether there is nothing to prepare, or it was tried in vain,
+  //     or the editor is closed
   //   gradeOf(preview, chosen, { discreteRotationDeg, flipX, flipY }): that grade turned
   //     and mirrored, { canvas, id, revision }, null where there is none
   //   forget(preview): the picture is let go of, and its grades with it
+  const openRef = useRef(open);
+  openRef.current = open;
   const prepare = useCallback(async (preview, chosen) => {
+    if (!openRef.current) return false;
     if (!chosen || chosen.strength === 0) return true;
     const asked = { id: chosen.id, revision: revisionOf(chosen.id) };
     await grades.make(preview, asked).catch(() => {});
     return !!grades.get(preview, asked);
   }, [grades]);
   const isReady = useCallback((preview, chosen) => (
-    !chosen || chosen.strength === 0 || grades.isSettled(preview, { id: chosen.id, revision: revisionOf(chosen.id) })
+    !openRef.current || !chosen || chosen.strength === 0 || grades.isSettled(preview, { id: chosen.id, revision: revisionOf(chosen.id) })
   ), [grades]);
   const gradeOf = useCallback((preview, chosen, turn) => {
     const grade = chosen && grades.get(preview, { id: chosen.id, revision: revisionOf(chosen.id) });
@@ -600,9 +607,10 @@ export function useLutTool({
       return;
     }
     forgetLut(entry.id);
+    grades.forgetLut(entry.id);
     if (editorStateRef.current.lut?.id === entry.id) select(null);
     await refresh();
-  }, [editorStateRef, refresh, select, pushToast, t]);
+  }, [editorStateRef, grades, refresh, select, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);

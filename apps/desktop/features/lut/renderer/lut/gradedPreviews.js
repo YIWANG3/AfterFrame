@@ -10,8 +10,6 @@ import { buildTransformedCanvas, releaseCanvasImage } from "../../../../src/comp
 
 const KEPT = 2;
 
-const keyOf = ({ id, revision }) => `${id}@${revision ?? ""}`;
-
 // What `map` has under `key`, now the last one asked for.
 function recent(map, key) {
   const value = map.get(key);
@@ -30,18 +28,25 @@ function recent(map, key) {
  *   make(preview, lut): Promise, over once it is there. Once for all who ask meanwhile, and
  *     whether anybody still waits or not. Rejects where it can't be made; asked again, it is
  *     tried again
+ *   standIn(preview, id): the grade by another version of that LUT's file last asked for,
+ *     as get gives one, to show until the one by this version is made; null without one
  *   isSettled(preview, lut): it is there, or the last try failed
  *   turned(grade, { discreteRotationDeg, flipX, flipY }): its canvas turned and mirrored as the
  *     photo is, the same one each time
  *   forget(preview): its grades go with it, and what is still being made for it
+ *   forgetLut(id): nothing graded by that LUT is there any more (it was deleted)
  *   clear(): all of them, let go of
  */
 export function createGradedPreviews(grade) {
   let pictures = new WeakMap(); // preview → Map, key → { grade, making, failed }, the last asked for at the end
+  const deleted = new Map(); // id → how many times a LUT of it was: part of the keys, as the previews can't be gone through
+  const keysOf = (id) => `${id}@${deleted.get(id) ?? 0}@`;
+  const keyOf = ({ id, revision }) => `${keysOf(id)}${revision ?? ""}`;
 
+  // One that failed holds nothing: only that it was tried.
   function trim(slots) {
-    const settled = [...slots].filter(([, slot]) => !slot.making);
-    for (const [key] of settled.slice(0, -KEPT)) slots.delete(key);
+    const graded = [...slots].filter(([, slot]) => slot.grade);
+    for (const [key] of graded.slice(0, -KEPT)) slots.delete(key);
   }
 
   async function made(preview, lut, slots, slot) {
@@ -71,6 +76,10 @@ export function createGradedPreviews(grade) {
       slot.making ??= made(preview, lut, slots, slot);
       return slot.making;
     },
+    standIn(preview, id) {
+      const slots = [...(pictures.get(preview) ?? [])];
+      return slots.findLast(([key, slot]) => slot.grade && key.startsWith(keysOf(id)))?.[1].grade ?? null;
+    },
     isSettled(preview, lut) {
       const slot = pictures.get(preview)?.get(keyOf(lut));
       return !!slot && (!!slot.grade || slot.failed);
@@ -91,6 +100,7 @@ export function createGradedPreviews(grade) {
       }
       pictures.delete(preview);
     },
+    forgetLut(id) { deleted.set(id, (deleted.get(id) ?? 0) + 1); },
     clear() { pictures = new WeakMap(); },
   };
 }
