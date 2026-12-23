@@ -1743,11 +1743,16 @@ def run_ai_repaint_job(
     # on. They go to the provider after the photo itself (ai_repaint.py adds
     # the sentence that tells the model which image is which).
     references = [Path(p) for p in (reference_paths or [])]
+    # The photo it was asked for: the app tells by it whose repaint this is. Its
+    # path stays as it was given, as the app compares it with the ones it has;
+    # its id comes with the queued job, there is no argument for it.
+    queued = _as_dict((get_job(connection, job_id) or {}).get("payload"))
     payload = {
         "provider": provider,
         "input_path": str(input_path.resolve()),
         "output_path": str(output_path.resolve()),
-        "origin_path": str(origin_path.resolve()) if origin_path else None,
+        "origin_path": str(origin_path) if origin_path else None,
+        "origin_asset_id": queued.get("origin_asset_id"),
         "prompt": prompt,
         "reference_paths": [str(p.resolve()) for p in references],
         "api_key_supplied": bool(api_key),

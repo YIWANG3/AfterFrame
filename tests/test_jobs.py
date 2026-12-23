@@ -29,6 +29,8 @@ from media_workspace.derived import register_image_file
 from media_workspace.job_runner import run_ai_repaint_job, run_enrichment_job, run_import_job
 from media_workspace.scanner import scan_raw_directory
 
+RAW_FIXTURE = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures" / "raw" / "luna-morning.dng"
+
 
 class JobsTest(unittest.TestCase):
     def test_create_update_and_list_jobs(self) -> None:
@@ -409,6 +411,79 @@ class AiRepaintReferencesTest(unittest.TestCase):
             self.assertEqual(failed["status"], "failed")
             self.assertIn("gone.jpg", json.dumps(failed))
             connection.close()
+
+
+class AiRepaintOriginTest(unittest.TestCase):
+    """Whose repaint a job is, and the list of a photo's repaints."""
+
+    def setUp(self) -> None:
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.catalog = ensure_catalog(self.root / "demo.afcatalog")
+        self.connection = connect(self.catalog.db_path)
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+        set_catalog_path(self.connection, self.catalog.root)
+        self.source = self.root / "shot.jpg"
+        Image.new("RGB", (64, 48), (120, 90, 200)).save(self.source, quality=90)
+
+    def _repaint(self, name: str, *, origin: Path, origin_asset_id: str | None, prompt: str = "p") -> tuple[str, str]:
+        """The job's id and the version's."""
+        queued = {"origin_path": str(origin), "origin_asset_id": origin_asset_id}
+        job = create_job(self.connection, "ai_repaint", queued)
+        result = run_ai_repaint_job(
+            self.connection, self.catalog.root, job["job_id"], provider="mock",
+            input_path=self.source, output_path=self.root / name, prompt=prompt, origin_path=origin,
+        )
+        return job["job_id"], result["asset_id"]
+
+    def test_the_job_keeps_the_photo_it_was_asked_for(self) -> None:
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        # Not what it resolves to: the app compares it with the paths it has.
+        asked = self.root / "trip" / ".." / "shot.jpg"
+        (self.root / "trip").mkdir()
+        done, _version = self._repaint("a.jpg", origin=asked, origin_asset_id=photo)
+        failed = create_job(self.connection, "ai_repaint", {"origin_path": str(asked), "origin_asset_id": photo})["job_id"]
+        with self.assertRaises(FileNotFoundError):
+            run_ai_repaint_job(
+                self.connection, self.catalog.root, failed, provider="mock", input_path=self.source,
+                output_path=self.root / "b.jpg", prompt="p", origin_path=asked, reference_paths=[self.root / "gone.jpg"],
+            )
+        for job_id in (done, failed):
+            payload = get_job(self.connection, job_id)["payload"]
+            self.assertEqual((payload["origin_path"], payload["origin_asset_id"]), (str(asked), photo))
+
+    def test_the_newest_repaint_is_first_and_a_renamed_file_keeps_what_made_it(self) -> None:
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        first_job, first = self._repaint("a.jpg", origin=self.source, origin_asset_id=photo, prompt="warm")
+        second_job, second = self._repaint("b.jpg", origin=self.source, origin_asset_id=photo, prompt="cold")
+        self.connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (str(self.root / "renamed.jpg"), first))
+        history = list_repaint_history(self.connection, str(self.source.resolve()))
+        self.assertEqual(
+            [(entry["asset_id"], entry["job_id"], entry["prompt"]) for entry in history],
+            [(second, second_job, "cold"), (first, first_job, "warm")],
+        )
+
+    def test_a_raw_lists_the_repaints_made_from_it(self) -> None:
+        from media_workspace.reverse_lookup import index_raw_file
+
+        raw = self.root / "luna-morning.dng"
+        shutil.copyfile(RAW_FIXTURE, raw)
+        raw_id = index_raw_file(self.connection, raw).image_asset_id
+        _job, version = self._repaint("a.jpg", origin=raw, origin_asset_id=raw_id)
+        # Asked for by a version that did not keep the photo's id.
+        _job, older = self._repaint("b.jpg", origin=raw.resolve(), origin_asset_id=None)
+        # Another photo's, and an edit of the RAW, which is no repaint.
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        self._repaint("c.jpg", origin=self.source, origin_asset_id=photo)
+        edit = self.root / "luna-morning_edited.jpg"
+        shutil.copyfile(self.source, edit)
+        register_image_file(self.connection, self.catalog, edit, origin_path=raw)
+
+        history = list_repaint_history(self.connection, str(raw.resolve()), catalog_root=self.catalog.root)
+        self.assertEqual([entry["asset_id"] for entry in history], [older, version])
+        self.assertTrue(all(entry["preview_path"] for entry in history))
 
 
 class AiRepaintFolderTest(unittest.TestCase):
