@@ -6,13 +6,14 @@ import { drawablesOf } from "../render/drawables";
 import { planDocument } from "../render/renderPlan";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { logoImage, logoNeed } from "./bindings";
+import { boxAbout } from "./boxes";
 import { addAttached, boardOf, patchBoard, photoOf, removeNode, setBoardChildren, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { createCrossings } from "./crossings";
 import { addPlaced, applyTemplate } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { placedAt } from "./legacyLayers";
 import { childrenOf, gathered, placeIn, withoutEmptyGroups } from "./nodeTree";
-import { canConvert, convertNode, firstRefusal, placeOnBoard, placeOnPhoto, putConverted, toPhotoAt, waitsForEnv } from "./sides";
+import { canConvert, convertNode, firstRefusal, placeOnBoard, placeOnPhoto, putConverted, waitsForEnv } from "./sides";
 import { CANON, builtin, openBoard } from "./testing/boardEdit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
 import { createTransition, layOutColoured } from "./transition";
@@ -189,15 +190,15 @@ describe("on the photo", () => {
     expect(photoOf(across(doc, "b", "photo", ctx)).masks).toEqual([]);
   });
 
-  it("is where it is put, and as wide, where the layout has it elsewhere", () => {
+  it("is where the layout has it, and as wide", () => {
     const { doc, blobs } = opened({ nodes: (at) => [at(cat(), 0.4, 0.4), at(text("t"), 0.3, 0.3)] });
     const ctx = contextOf(doc, blobs);
     const photo = ctx.layout.photo.box;
-    const center = { x: photo.x + photo.w / 4, y: photo.y + photo.h / 2 };
-    const node = toPhotoAt(nodeOf(doc, "cat"), { center, width: photo.w / 2 }, ctx);
+    const box = boxAbout({ x: photo.x + photo.w / 4, y: photo.y + photo.h / 2 }, { w: photo.w / 2, h: photo.w / 6 }, 30);
+    const laidOut = { ...ctx, layout: { ...ctx.layout, boxes: { cat: box, t: box } } };
+    const [node, words] = ["cat", "t"].map((id) => convertNode(nodeOf(doc, id), "photo", laidOut).node);
     expect(node.anchor).toEqual({ u: expect.closeTo(0.25, 12), v: expect.closeTo(0.5, 12) });
     expect(node.scale).toBeCloseTo(0.5, 12);
-    const { center: _at, ...words } = { center, ...toPhotoAt(nodeOf(doc, "t"), { center }, ctx) };
     expect(words).toMatchObject({ anchor: node.anchor, fontSize: expect.closeTo(nodeOf(doc, "t").fontSize / ctx.layout.photo.unit, 9), occlusion: null });
   });
 });

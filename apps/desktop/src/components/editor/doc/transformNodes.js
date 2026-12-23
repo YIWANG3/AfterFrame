@@ -22,12 +22,12 @@ import { near } from "./boardTransition";
 import { boxAbout, nodeSize, pinsAt, placedCentre } from "./boxes";
 import { removeNode, setNodeFields } from "./commands";
 import { componentOf, frameOf, patchOverride } from "./frameCommands";
-import { pictureShapeOf, resolveInstance, seenAspect } from "./layout";
+import { resolveInstance } from "./layout";
 import { withLaidOutWords } from "./legacyLayers";
 import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
 import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
-import { canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
+import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 
 const isGroup = ({ type }) => type === "group";
 const otherSide = (side) => (side === "photo" ? "board" : "photo");
@@ -133,8 +133,7 @@ function laidOut(node, { layout, measure, env }) {
   }
   // The history lays out nothing that is attached to the photo. And a logo this photo's camera
   // has none of is nowhere: in a group it goes with the rest, as it is stored.
-  const aspect = node.type === "image" ? seenAspect(node, logoRefOfPicture(node) ? node.natural : pictureShapeOf(node, env)) : undefined;
-  const size = nodeSize(withLaidOutWords(node, layout.texts), { measure, aspect });
+  const size = nodeSize(withLaidOutWords(node, layout.texts), { measure, aspect: aspectOf(node, env) });
   const artboard = { x: 0, y: 0, ...layout.size };
   const center = node.anchor ? pointOf(affine.apply(affine.invert(layout.photo.toS1n), [node.anchor.u, node.anchor.v])) : placedCentre(node, size, artboard);
   return { matrix: boxAbout(center, size, node.rotation).matrix, size };

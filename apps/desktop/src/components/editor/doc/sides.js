@@ -46,14 +46,7 @@ export function convertNode(node, to, ctx) {
   }
   if (to === "board") return { node: toBoard(node, ctx), depths: [] };
   const z = ctx.crossings.depthOf(node.id);
-  return { node: toPhotoAt(node, whereIn(ctx.layout, node.id), ctx), depths: z == null ? [] : [[node.id, z]] };
-}
-
-// Where the layout has something on the artboard: its middle, and its width before it is turned.
-function whereIn({ boxes }, id) {
-  const { matrix } = boxes[id];
-  const [x, y] = affine.apply(matrix, [0.5, 0.5]);
-  return { center: { x, y }, width: Math.hypot(matrix[0], matrix[3]) };
+  return { node: toPhoto(node, ctx), depths: z == null ? [] : [[node.id, z]] };
 }
 
 function toBoard(node, ctx) {
@@ -70,8 +63,10 @@ function toBoard(node, ctx) {
   return node.type === "text" ? createTextLayer({ ...made, place }) : createImageLayer({ ...made, place, height: size.h });
 }
 
-// A logo's is the logo's, which `natural` is: attached, it is no other than it was drawn with.
-const aspectOf = (node, env) => (node.type === "image" ? seenAspect(node, isLogo(node) ? node.natural : pictureShapeOf(node, env)) : undefined);
+/** How wide to its height a picture is seen that the layout has no box of, as it has none of what
+ *  is attached to the photo; undefined of a text. A logo's is the logo's, which `natural` is:
+ *  attached, it is no other than it was drawn with. */
+export const aspectOf = (node, env) => (node.type === "image" ? seenAspect(node, isLogo(node) ? node.natural : pictureShapeOf(node, env)) : undefined);
 
 // On the artboard a camera's logo is the one this photo's camera has. One that was brought
 // here from another camera's photo is a picture of its own from here on, or it would be
@@ -102,17 +97,14 @@ function isThisCameras(node, { layout, env, blobs }) {
 // A mark's shape is written down (logos.json) to the hundredth.
 const SAME_SHAPE = 0.01;
 
-/**
- * One on the artboard, no group, attached to the photo with its middle at `center` { x, y } of
- * the artboard and, of a picture, `width` across before it is turned, in R: convertNode's,
- * for one that is not where the layout has it any more. It has the words, the picture and the
- * colours it has in `ctx.layout`, and is in front of the subject.
- */
-export function toPhotoAt(node, { center, width }, { layout, blobs }) {
+// It is where the layout has it, with the words, the picture and the colours it has there, and
+// in front of the subject.
+function toPhoto(node, { layout, blobs }) {
   const { unit, toS1n } = layout.photo;
+  const { matrix } = layout.boxes[node.id];
   const { place: _place, width: _width, height: _height, children: _children, autoColor: _auto, ...own } = node;
   const { src: colored, ...colors } = layout.colors?.[node.id] ?? {};
-  const [u, v] = affine.apply(toS1n, [center.x, center.y]);
+  const [u, v] = affine.apply(toS1n, affine.apply(matrix, [0.5, 0.5]));
   const made = { ...own, ...scaledNodeSizes(own, 1 / unit), ...colors, anchor: { u, v }, occlusion: null };
   if (node.type === "text") return createTextLayer({ ...made, ...wordsOf(node, layout), autoColor: false });
   const logo = layout.logos[node.id];
@@ -121,7 +113,7 @@ export function toPhotoAt(node, { center, width }, { layout, blobs }) {
     ...made,
     ...(logo ? { natural: logo.natural } : null),
     ...(isCameraLogo(node) && src ? { pixels: pictureFromLegacy({ stickerPath: src }, blobs).source } : null),
-    scale: width / unit,
+    scale: Math.hypot(matrix[0], matrix[3]) / unit,
   });
 }
 
