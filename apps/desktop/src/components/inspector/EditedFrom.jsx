@@ -37,7 +37,7 @@ function Action({ isPrimary, isBusy, disabled, label, widest, ...props }) {
 export default function EditedFrom({ source, state, relinking, onSelect, onEdit, onRelink }) {
   const { t } = useTranslation("inspector");
   const [slow, press] = useSlowPress();
-  const { word, via, primary, canEditOriginal } = state;
+  const { word, via, primary, canEditOriginal, relinks } = state;
   const wordText = word && t(`editedFrom.${word}`, { context: via });
   const name = source.name || t("unknown");
   const [before, after] = t("editedFrom.title", { name: NAME }).split(NAME);
@@ -84,7 +84,7 @@ export default function EditedFrom({ source, state, relinking, onSelect, onEdit,
               disabled={relinking}
               label={t(relinking ? "missing.relinking" : "missing.relink")}
               widest={t("editedFrom.original")}
-              onClick={onRelink}
+              onClick={() => onRelink(relinks)}
               data-testid="inspector-relink-original"
             />
           ) : (

@@ -53,8 +53,8 @@ function whyNotOriginal(answer, capabilities) {
   return answer.output.changed ? { reason: "outputChanged", via: null } : null;
 }
 
-// A string of which there is one for each picture an edit may be on: i18next has the one of
-// its `context`.
+// A string there is one of for the original and one for each way a picture is made of it, which
+// i18next tells by `context`.
 const named = (key, via) => ({ key, ...(via && { values: { context: via } }) });
 
 /**
