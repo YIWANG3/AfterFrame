@@ -26,6 +26,7 @@ import { resolveInstance } from "./layout";
 import { withLaidOutWords } from "./legacyLayers";
 import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
+import { sourceIdOf } from "./photoSources";
 import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
 import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 
@@ -333,8 +334,11 @@ function backAt(doc, gesture, { id }) {
  *     off it into a margin. "panel": off it likewise, and onto it only what a drag took off it.
  *     false: not at all, for what scales or turns
  * What is not there any more, and an element of a template that is another by now, is left out.
+ * Where the photo is drawn from another of its pictures by now (an undo in the middle of a drag),
+ * all of it is: what is attached has other numbers there, which this gesture knows nothing of.
  */
 export function transformed(latest, gesture, moves, { judges }) {
+  if (sourceIdOf(latest) !== sourceIdOf(gesture.doc)) return latest;
   const { units, ctx } = gesture;
   const itemsOf = units.map(() => []);
   for (const item of gesture.items) if (item.kind === "element" || placeIn(latest, item.id)) itemsOf[item.unit].push(item);

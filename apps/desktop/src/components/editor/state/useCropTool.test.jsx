@@ -107,7 +107,7 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
     baseSnapshotRef, setPhoto,
   } = edits;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
-  const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+  const carried = useCarriedCrop({ previewSource: source, editRef, apply, mapHistory });
   useLayoutEffect(() => {
     if (baseSnapshotRef.current && source) setPhoto(photoOf(source));
   }, [source]); // eslint-disable-line react-hooks/exhaustive-deps

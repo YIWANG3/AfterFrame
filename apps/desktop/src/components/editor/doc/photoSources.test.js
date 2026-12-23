@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, deepFreeze, docEquals, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { settle } from "../state/cropGestures";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
@@ -228,6 +229,38 @@ describe("from picture to picture and home again", () => {
     expect(geometryOf(used(used(doc, "s2"), "s3")).crop).toEqual(once);
   });
 
+  // The photo is the middle two thirds of the square: a crop of just that is all of the photo.
+  it("is the crop that was made on the other picture, though it is all the photo has", () => {
+    let doc = taken(docOf(), "s2", 1);
+    doc = deepFreeze(setGeometry(doc, { ...geometryOf(doc), crop: { ...WHOLE, h: 2 / 3 } }));
+    const { crop } = geometryOf(doc);
+    const { children } = photoOf(doc);
+    doc = used(doc, "s1");
+    expect(geometryOf(doc).crop).toEqual(WHOLE);
+    expect(geometryOf(taken(doc, "s3", 4 / 3)).crop).toEqual({ ...WHOLE, h: expect.closeTo(8 / 9, 12) });
+    doc = used(doc, "s2");
+    expect(geometryOf(doc).crop).toBe(crop);
+    photoOf(doc).children.forEach((node, i) => expect(node).toBe(children[i]));
+  });
+
+  // Straightened, a crop that touches the photo's edges is a little too large for a picture
+  // that is a little less high or wide.
+  it("is as large as it was on the photo, and where there is the room, though it had to be held inside another", () => {
+    // 3:2 at 7°, and a square at 40°, as large as they go.
+    for (const [patch, near] of [
+      [{ angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.8508102761970481, h: 0.8508102761970481 } }, 1.503],
+      [{ aspect: "1:1", angle: 40, crop: settle({ crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 }, zoom: 1, angle: 40 }, { width: 2200, height: 2200 / PHOTO }).crop }, 1.507],
+    ]) {
+      let doc = docOf(patch);
+      const home = geometryOf(doc);
+      doc = taken(doc, "s2", near);
+      expect(geometryOf(doc).crop.w).toBeLessThan(home.crop.w);
+      expect(isInside(doc)).toBe(true);
+      expect(geometryOf(used(doc, "s1"))).toBe(home);
+      expect(geometryOf(taken(doc, "s3", 1)).crop).toEqual(geometryOf(taken(docOf(patch), "s2", 1)).crop);
+    }
+  });
+
   // The square has a sixth above the photo and one below it.
   it.each([
     ["moved in, where it has the room", { cx: 0.5, cy: 0.3, w: 0.8, h: 0.6 }, { cx: 0.5, cy: 0.45, w: 0.8, h: 0.9 }],
@@ -269,9 +302,10 @@ it("a picture is edited at 2200 px of its longer edge, whichever that is", () =>
 it("an edit carried by hand, as a copy is, is the one a switch makes", () => {
   const doc = docOf({ crop: { cx: 0.31, cy: 0.47, w: 0.413, h: 0.37 } });
   const next = taken(doc, "s2", 1);
-  const { geometry, mapNode } = carriedOver(photoOf(doc), { from: previewSize(PHOTO), to: previewSize(1), original: previewSize(PHOTO) });
+  const { geometry, mapNode, mapBack } = carriedOver(doc, "s2", sourceEntry(next));
   expect(geometry).toEqual(geometryOf(next));
   expect(photoOf(doc).children.map(mapNode)).toEqual(photoOf(next).children);
+  photoOf(next).children.forEach((node, i) => expect(mapBack(node)).toBe(photoOf(doc).children[i]));
   // What it cuts is of the same shape: the frames are those of the photo.
   const s3Of = (at) => makeFrames(geometryOf(at), { s1: { w: sourceEntry(at).s1Aspect, h: 1 } }).s3;
   expect(s3Of(next).w / s3Of(next).h).toBeCloseTo(s3Of(doc).w / s3Of(doc).h, 12);
