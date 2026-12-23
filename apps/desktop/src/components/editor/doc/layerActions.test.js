@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, createShapeLayer } from "../../../../shared/editDocument.mjs";
-import { addAttached } from "./commands";
+import { addAttached, setNodeFields } from "./commands";
+import { detachFrame, frameOf } from "./frameCommands";
 import { groupNodes, ungroupNodes } from "./groupCommands";
 import { layerActionsOf } from "./layerActions";
 import { gathered } from "./nodeTree";
 import { attachToImage, detachFromImage } from "./reparent";
-import { camera, contextOf, opened, sound, text } from "./testing/groupedEdit";
+import { layOutColoured } from "./transition";
+import { FULL, camera, contextOf, opened, sound, text } from "./testing/groupedEdit";
 
 const wash = createShapeLayer({ id: "wash", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1 });
 
@@ -23,25 +25,40 @@ const COMMANDS = {
   attach: attachToImage,
   detach: detachFromImage,
 };
+const detachWhole = (doc, blobs) => detachFrame(doc, { env: FULL, seen: layOutColoured(doc, FULL), idOf: (key) => `own-${key}`, blobs, groupId: "made" });
 
 describe("layerActionsOf", () => {
   const YES = null;
   it.each([
-    [[], { group: "none", ungroup: "noGroup", attach: "none", detach: "none" }],
-    [["a"], { group: YES, ungroup: "noGroup", attach: "there", detach: YES }],
-    [["b"], { group: YES, ungroup: "noGroup", attach: YES, detach: "there" }],
-    [["a", "b"], { group: YES, ungroup: "noGroup", attach: YES, detach: YES }],
-    [["g"], { group: YES, ungroup: YES, attach: YES, detach: "there" }],
-    [["g", "a"], { group: YES, ungroup: YES, attach: YES, detach: YES }],
-    [["cam"], { group: YES, ungroup: "noGroup", attach: YES, detach: "there" }],
-    [["wash"], { group: "wash", ungroup: "noGroup", attach: "wash", detach: "wash" }],
-    [["frame"], { group: "instance", ungroup: "noGroup", attach: "instance", detach: "instance" }],
-    [["photo"], { group: "main", ungroup: "noGroup", attach: "none", detach: "none" }],
-    [["frame/model"], { group: "element", ungroup: "noGroup", attach: "element", detach: "element" }],
-    [["frame", "g"], { group: "instance", ungroup: YES, attach: "instance", detach: "instance" }],
+    [[], { group: "none", ungroup: "noGroup", attach: "none", detach: "none", detachFrame: "none" }],
+    [["a"], { group: YES, ungroup: "noGroup", attach: "there", detach: YES, detachFrame: "none" }],
+    [["b"], { group: YES, ungroup: "noGroup", attach: YES, detach: "there", detachFrame: "none" }],
+    [["a", "b"], { group: YES, ungroup: "noGroup", attach: YES, detach: YES, detachFrame: "none" }],
+    [["g"], { group: YES, ungroup: YES, attach: YES, detach: "there", detachFrame: "none" }],
+    [["g", "a"], { group: YES, ungroup: YES, attach: YES, detach: YES, detachFrame: "none" }],
+    [["cam"], { group: YES, ungroup: "noGroup", attach: YES, detach: "there", detachFrame: "none" }],
+    [["wash"], { group: "wash", ungroup: "noGroup", attach: "wash", detach: "wash", detachFrame: "none" }],
+    [["frame"], { group: "instance", ungroup: "noGroup", attach: "instance", detach: "instance", detachFrame: YES }],
+    [["photo"], { group: "main", ungroup: "noGroup", attach: "none", detach: "none", detachFrame: "none" }],
+    [["frame/model"], { group: "element", ungroup: "noGroup", attach: "element", detach: "element", detachFrame: "none" }],
+    [["frame", "g"], { group: "instance", ungroup: YES, attach: "instance", detach: "instance", detachFrame: YES }],
   ])("%j", (ids, actions) => {
     const { doc, blobs } = everything();
     expect(layerActionsOf(doc, ids, contextOf(doc, blobs))).toEqual(actions);
+  });
+
+  it("the template is detached whole only where it has one that is no camera's, and is laid out", () => {
+    const whyNot = (doc, ctx) => layerActionsOf(doc, ["frame"], ctx).detachFrame;
+    const bare = opened();
+    expect(whyNot(bare.doc, contextOf(bare.doc, bare.blobs))).toBe("none");
+    const inCamera = opened({ template: "camera-screen" });
+    expect(whyNot(inCamera.doc, contextOf(inCamera.doc, inCamera.blobs))).toBe("camera");
+    // Hidden, no camera is drawn; it is one still.
+    const hidden = sound(setNodeFields(inCamera.doc, frameOf(inCamera.doc).id, { visible: false }));
+    expect(whyNot(hidden, contextOf(hidden, inCamera.blobs))).toBe("camera");
+    const { doc, blobs } = everything();
+    const ctx = contextOf(doc, blobs);
+    expect(whyNot(doc, { ...ctx, layout: { ...ctx.layout, photo: null } })).toBe("notLaidOut");
   });
 
   it("says can of what the command then does, and only of that", () => {
@@ -50,11 +67,16 @@ describe("layerActionsOf", () => {
     const ids = ["photo", "frame", "a", "b", "c", "g", "cam", "wash", "frame/model", "nothing"];
     const sets = ids.flatMap((one, i) => [[one], ...ids.slice(i + 1).map((other) => [one, other])]);
     for (const chosen of sets) {
-      const actions = layerActionsOf(doc, chosen, ctx);
+      const { detachFrame: whole, ...actions } = layerActionsOf(doc, chosen, ctx);
+      expect(whole).toBe(chosen.includes("frame") ? null : "none");
       for (const [name, reason] of Object.entries(actions)) {
         const out = sound(COMMANDS[name](doc, chosen, ctx));
         expect(out === doc, `${name} ${chosen}`).toBe(reason !== null);
       }
     }
+    const out = sound(detachWhole(doc, blobs));
+    expect([out === doc, frameOf(out)]).toEqual([false, null]);
+    expect(detachWhole(out, blobs)).toBe(out);
+    expect(layerActionsOf(out, ["frame"], contextOf(out, blobs)).detachFrame).toBe("none");
   });
 });

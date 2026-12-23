@@ -4,7 +4,7 @@
 // asking for what cannot be done throws a RangeError.
 
 import {
-  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createInstance, createTextLayer, isSoundId, valueEquals, walkNodes,
+  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, isSoundId, valueEquals, walkNodes,
 } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { hasPad } from "../imageMath";
@@ -18,6 +18,7 @@ import { componentId, templateOfComponent } from "./components";
 import { keepColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
+import { topmost, withChildren } from "./nodeTree";
 import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
@@ -375,24 +376,33 @@ export function detachableOf(doc, layout, key) {
 const RESOLVED_ONLY = ["id", "element", "src"];
 
 // A logo of the user's is drawn from the pixels it has (pictures.js), as one they put on the
-// artboard themselves is; a camera's the layout finds again (layout.js withLogo). A data:
-// URL goes in `blobs` where they are given, as a pasted one's does; else it stays a URL, as
-// a template's does.
-function picturePixels(part, blobs) {
-  if (part.type !== "image" || part.source?.kind !== "personal-logo" || !part.src) return null;
-  const saved = { stickerPath: part.src, logoRef: logoRefOfPicture(part) };
+// artboard themselves is, and so is any logo on the photo; a camera's on the artboard the
+// layout finds again (layout.js withLogo). `src`: the picture it is seen with. A data: URL
+// goes in `blobs` where they are given, as a pasted one's does; else it stays a URL, as a
+// template's does.
+function picturePixels(part, src, blobs) {
+  const isDrawnOfThem = part.source?.kind === "personal-logo" || (part.source?.kind === "brand-logo" && !part.place);
+  if (!isDrawnOfThem || !src) return null;
+  const saved = { stickerPath: src, logoRef: logoRefOfPicture(part) };
   return { pixels: (blobs ? pictureFromLegacy(saved, blobs) : pictureFromTemplate(saved)).pixels };
 }
+
+const MAKE = { text: createTextLayer, image: createImageLayer, shape: createShapeLayer };
 
 // An element of `frame` as a node of the user's own: with its words, look, binding and
 // picture, and its `place` where it has one. A text's `autoColor` is the part's: false where
 // the template's colour is for the photo's pixels, or the user chose one (resolveInstance
-// withOverride). So it is of a camera's logo they chose a colour for.
-function nodeOfPart(part, frame, { id, blobs }) {
+// withOverride). So it is of a camera's logo they chose a colour for. `seen`: the layout it
+// is seen in, with the app's colours.
+function nodeOfPart(part, frame, { seen, id, blobs }) {
   const fields = Object.fromEntries(Object.entries(part).filter(([field]) => !RESOLVED_ONLY.includes(field)));
   const isTinted = part.source?.kind === "brand-logo" && !!frame.overrides[part.element]?.tint;
-  const make = part.type === "text" ? createTextLayer : createImageLayer;
-  return make({ ...fields, ...picturePixels(part, blobs), ...(isTinted ? { autoColor: false } : null), id });
+  const { src } = seen.resolved[frame.id].find(({ element }) => element === part.element);
+  return MAKE[part.type]({ ...fields, ...picturePixels(part, src, blobs), ...(isTinted ? { autoColor: false } : null), id });
+}
+
+function checkIsFree(doc, id) {
+  if (!isSoundId(id) || isFramesId(id) || isTaken(doc, id)) throw new RangeError(`Not an id of its own: ${id}`);
 }
 
 /**
@@ -414,10 +424,10 @@ export function detachElement(doc, key, { env, seen, id, blobs = null }) {
   const layout = resolveArtboard(doc, env);
   const { ok, reason } = detachableOf(doc, layout, key);
   if (!ok) throw new RangeError(`Not an element to detach (${reason}): ${key}`);
-  if (!isSoundId(id) || isFramesId(id) || isTaken(doc, id)) throw new RangeError(`Not an id of its own: ${id}`);
+  checkIsFree(doc, id);
   const frame = frameOf(doc);
   const part = layout.resolved[frame.id].find(({ element }) => element === key);
-  const node = nodeOfPart(part, frame, { id, blobs });
+  const node = nodeOfPart(part, frame, { seen, id, blobs });
   let out;
   if (part.place) {
     const box = layout.boxes[part.id];
@@ -435,6 +445,71 @@ export function detachElement(doc, key, { env, seen, id, blobs = null }) {
   return keepColors(alone, new Map([[part.id, id]]), seen, env);
 }
 
+/** Why the template's instance cannot be made nodes of the user's own (detachFrame), null
+ *  where it can: "none": there is none, or not its template; "camera": it has the photo on a
+ *  camera's display, which is nothing without it; "notLaidOut". `layout`: resolveArtboard's,
+ *  with colours or without. */
+export function whyFrameStays(doc, layout) {
+  const frame = frameOf(doc);
+  if (!componentOf(doc, frame)) return "none";
+  if (frame.params.mockup) return "camera";
+  return layout.photo ? null : "notLaidOut";
+}
+
+/**
+ * Everything of the template made nodes of the user's own, where it is and as it is drawn,
+ * and the instance gone: what is on the artboard in its place there, in a group of the
+ * template's name where there is more than one, each pinned as the template pins it; what is
+ * on the photo attached to it, a wash too, under what the user attached. The margins, the
+ * background and the photo's style, which are the document's own, stay. What was changed of
+ * an element is its look; one that is deleted, detached before, or emptied of its words is
+ * none. Hidden or locked with the instance, each of them is by itself.
+ *
+ * The document itself where it cannot be done (whyFrameStays).
+ * @param {object} options
+ *   env, seen, blobs: as detachElement's
+ *   idOf(key, taken): the id of what the element becomes, none of the document's nor of
+ *     `taken`, a Set
+ *   name, groupId: the group's, where there is one
+ */
+export function detachFrame(doc, { env, seen, idOf, blobs = null, name = null, groupId }) {
+  const layout = resolveArtboard(doc, env);
+  if (whyFrameStays(doc, layout)) return doc;
+  const frame = frameOf(doc);
+  const own = { ...(frame.visible === false ? { visible: false } : null), ...(frame.locked ? { locked: true } : null) };
+  const made = new Map();
+  const taken = new Set([groupId]);
+  const nodes = layout.resolved[frame.id].filter(({ type, text }) => type !== "text" || text !== "").map((part) => {
+    const id = idOf(part.element, taken);
+    checkIsFree(doc, id);
+    if (taken.has(id)) throw new RangeError(`Not an id of its own: ${id}`);
+    taken.add(id);
+    made.set(part.id, id);
+    return { ...nodeOfPart(part, frame, { seen, id, blobs }), ...own };
+  });
+  const onBoard = nodes.filter(({ place }) => place);
+  const inItsPlace = onBoard.length > 1 ? [createGroup({ id: groupId, name, children: onBoard })] : onBoard;
+  if (onBoard.length > 1) checkIsFree(doc, groupId);
+
+  const { size, driver, children } = boardOf(doc);
+  const board = patchBoard(doc, { size: size.target === frame.id ? { ...size, target: driver } : size });
+  const without = setBoardChildren(board, children.flatMap((node) => (node === frame ? inItsPlace : [node])));
+  const out = withChildren(without, driver, [...nodes.filter(({ place }) => !place), ...photoOf(doc).children]);
+  return keepColors(withUsedComponents(out), made, seen, env);
+}
+
+/** What was made of it, of the document before and after, for it to be selected: the group,
+ *  if there is one, and what is on the photo, in the order they are drawn. */
+export function detachedIn(before, after) {
+  const idsIn = (doc) => {
+    const ids = [];
+    walkNodes(doc, ({ id }) => ids.push(id));
+    return ids;
+  };
+  const there = new Set(idsIn(before));
+  return topmost(after, idsIn(after).filter((id) => !there.has(id)));
+}
+
 // ── What is the user's own on the artboard ───────────────────────────────────
 
 const PLACEABLE = ["image", "text"];
@@ -442,7 +517,7 @@ const PLACEABLE = ["image", "text"];
 /** Puts a node on the artboard, over the others. */
 export function addPlaced(doc, node) {
   if (!PLACEABLE.includes(node.type) || !node.place) throw new RangeError(`Not a node to put on the artboard: ${node.type}`);
-  if (!isSoundId(node.id) || isFramesId(node.id) || isTaken(doc, node.id)) throw new RangeError(`Not an id of its own: ${node.id}`);
+  checkIsFree(doc, node.id);
   return setBoardChildren(doc, [...boardOf(doc).children, node]);
 }
 

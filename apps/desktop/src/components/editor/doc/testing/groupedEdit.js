@@ -77,9 +77,9 @@ const patchBoardChildren = (doc, children) => ({ ...doc, artboards: [{ ...boardO
 
 /** How each layer is drawn in the file, in the order they are: [{ id, op, layer }]. What is in
  *  a group that is seen through, as much as it is with it. */
-export function drawn(doc, blobs, env = FULL) {
+export function drawn(doc, blobs, env = FULL, s1 = S1) {
   const { doc: flat, through } = flattened(doc);
-  const plan = planDocument(flat, layOutColoured(flat, env), { kind: "export" }, { sources: { s1: { ...S1, downsampled: false } }, measure, blobs });
+  const plan = planDocument(flat, layOutColoured(flat, env), { kind: "export" }, { sources: { s1: { ...s1, downsampled: false } }, measure, blobs });
   return drawablesOf(plan, { blobs }).map(({ id, layer }) => {
     const seen = through.get(id) ?? 1;
     return { id, layer: { ...layer, opacity: layer.opacity * seen, ...(layer.bgMode && layer.bgMode !== "none" ? { bgOpacity: layer.bgOpacity * seen } : null) } };

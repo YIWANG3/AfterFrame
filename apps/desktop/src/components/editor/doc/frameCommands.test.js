@@ -749,8 +749,8 @@ describe("detachElement", () => {
 
   it.each(FRAME_TEMPLATES.filter(({ canvas }) => !canvas.mockup).map(({ id }) => [id]))("%s: every element in the colours it was seen in, whatever was changed of it and behind it", (id) => {
     const changes = [
-      null, { place: { v: { edge: "center", d: 0 } } }, { tint: { color: "#141414" } }, { tint: { color: "#ffffff" } }, { fillColor: "#1a1a1a" },
-      { shadow: true, shadowColor: "#c8102e" }, { shadow: true, shadowColor: "#c8102e", place: { v: { edge: "center", d: 0 } } },
+      null, { place: { v: { edge: "center", d: 0 }, of: "parent" } }, { tint: { color: "#141414" } }, { tint: { color: "#ffffff" } }, { fillColor: "#1a1a1a" },
+      { shadow: true, shadowColor: "#c8102e" }, { shadow: true, shadowColor: "#c8102e", place: { v: { edge: "center", d: 0 }, of: "parent" } },
     ];
     for (const [color, env] of [[null, LIGHT], [null, DARK], ["#101010"], ["#ffffff"]]) {
       const plain = color ? onFill(of(id), color) : of(id);
@@ -766,7 +766,7 @@ describe("detachElement", () => {
   });
 
   it.each([["palette-45", "#ffffff", "#1a1a1a"], ["bar-id", "#101010", "#f4f4f4"]])("a line of %s's margin moved onto the photo, on %s, keeps the colour the template has it in there", (id, color, given) => {
-    const doc = deepFreeze(setOverride(onFill(of(id), color), "model", { place: { v: { edge: "center", d: 0 } } }));
+    const doc = deepFreeze(setOverride(onFill(of(id), color), "model", { place: { v: { edge: "center", d: 0 }, of: "parent" } }));
     const { was, is, out } = detachedInColor(doc, "model");
     expect([was.fillColor, partOf(doc, "model").fillColor === given]).toEqual([given, false]);
     expect(is).toEqual(was);
