@@ -198,12 +198,15 @@ export function useSceneDepth({ open, itemKey, sid = SOURCE_ID, sourcePath, rend
   }
 
   // Is there nothing to prepare for that one ({ sid, rendition })? Its field is there, or
-  // is not to be had, or the user cleared the photo's.
+  // is not to be had, or the user cleared the photo's. One by a model that is not in use any
+  // more is only what is shown until there is another.
   function isReady({ sid: version, rendition: shown }) {
     const { visit: here, itemKey: photo, dismissed: off } = latest.current;
     if (here == null || !shown || !depthAvailable() || off?.itemKey === photo) return true;
     const by = { renditionKey: shown.renditionKey, modelKey: questions.current.modelKey ?? UNNAMED_MODEL };
-    return !!pickDepthField({ get: store.get, visit: here, sid: version, ...by, s1: shown.s1 }) || depthStatus(store.get(depthStoreKey(by))).error != null;
+    const has = pickDepthField({ get: store.get, visit: here, sid: version, ...by, s1: shown.s1 });
+    if (has && (!has.modelKey || has.modelKey === by.modelKey)) return true;
+    return depthStatus(store.get(depthStoreKey(by))).error != null;
   }
 
   function setError(text) {

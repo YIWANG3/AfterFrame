@@ -580,6 +580,23 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       expect(isReady(about(REPAINT))).toBe(true);
     });
 
+    it("is not ready with the field of a model that is not in use any more, nor waited for where the new one fails", async () => {
+      const host = await onOriginal();
+      host.render(REPAINT);
+      await answer("lookup", { outputPath: "/maps/repaint.png" });
+      await decode();
+      expect(readyFor(host, ORIGINAL, REPAINT)).toEqual([true, true]);
+      void host.result.compute({ force: true }); // another model was picked
+      await generated("by the other.png", { modelKey: CUSTOM });
+      expect(readyFor(host, ORIGINAL, REPAINT)).toEqual([false, true]);
+      const prepared = host.result.prepare(about(ORIGINAL));
+      await answer("lookup", { modelKey: CUSTOM });
+      nextAsk("inference").reject(new Error("exit 1"));
+      expect(await prepared).toBe(false);
+      expect(readyFor(host, ORIGINAL)).toEqual([true]);
+      expect(first(host, ORIGINAL)).toBe(url("original.png")); // better than none
+    });
+
     it("one whose depth can't be worked out is not waited for, and says so once it is on screen", async () => {
       const host = await onOriginal();
       const prepared = host.result.prepare(about(REPAINT));
