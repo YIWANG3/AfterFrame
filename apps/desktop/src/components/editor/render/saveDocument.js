@@ -17,6 +17,7 @@ import { exportFormatForTarget } from "../../../../shared/formats.mjs";
 import { boardOf, photoOf } from "../doc/commands";
 import { isNativeScale } from "../doc/layout";
 import { lutToLegacy } from "../doc/legacy";
+import { isOnOriginal } from "../doc/photoSources";
 import { loadMockupImage } from "../mockups";
 import { OverwriteRefused } from "../overwriteRefused";
 import { resolveSlices, sliceWindows } from "../doc/slices";
@@ -117,11 +118,16 @@ function leftOut(pictures) {
  *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
  *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written.
  *     An export of another size than the photo's own (the artboard's export scale, as it
- *     is saved) is not written over it: OverwriteRefused("size")
- *     from: { version }, where the file is one that was saved, edited again from its photo:
- *     what a new file would have is written over it, of any size, and the recipe with it.
- *     The pixelPath is the photo's, and `version` of it (a RAW's: the RAW) from before it
- *     was loaded; tooLargeLabel is not read
+ *     is saved) is not written over it: OverwriteRefused("size"). Nor is one whose photo is
+ *     drawn from another version of it than the original, whatever is asked with it:
+ *     OverwriteRefused("version")
+ *     from: { version, metadataVersion }, where the file is one that was saved, edited again
+ *     from its photo: what a new file would have is written over it, of any size, and the
+ *     recipe with it. `version` is of the pixelPath from before it was loaded, null for the
+ *     app's own picture of a RAW, whose date says nothing; metadataVersion of the
+ *     metadataPath, where that is another file. tooLargeLabel is not read
+ *   tooLargeLabel: why a new file smaller than the photo's own pixels make it is not written,
+ *     where it is not to be; by default it is, and says so (`smaller`)
  *   slices: null, or { savePaths, onProgress }: the artboard's slices instead of the one
  *     file (savePath is not read), one path a panel, left to right, the format the first
  *     one's; onProgress(n) after the nth is written and registered. Not with overwrite
@@ -142,7 +148,7 @@ export async function saveDocument(doc, env, target) {
     mockupImage = loadMockupImage, api: bridge = api, capabilities: declared = bridge.capabilities ?? null, measure = null,
     pictureSize,
   } = env;
-  const { savePath, overwrite = null, register = "best-effort", recipe = null, slices = null } = target;
+  const { savePath, overwrite = null, register = "best-effort", recipe = null, slices = null, tooLargeLabel = null } = target;
   // How a new file meets one of its name (the main process's writeMode): `unique` never
   // writes over it, `replace` writes over the files the user chose to in the folder
   // `replaceIn` (exports/exportSet.js), `create` makes its folder first.
@@ -151,6 +157,11 @@ export async function saveDocument(doc, env, target) {
     ...(target.create ? { create: true } : null),
   };
   if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");
+  // Overwrite is the photo again, of its own pixels. Not so over a file that was saved
+  // (`from`): that is no photo's only copy.
+  const from = overwrite?.from ?? null;
+  const overPhoto = !!overwrite && !from;
+  if (overPhoto && !isOnOriginal(doc)) throw new OverwriteRefused("version");
 
   const capabilities = testHooks()?.capabilitiesFor(declared) ?? declared;
   // The test api's saveAs asks for the steps of its save. Twice on CI a save hung with not
@@ -177,10 +188,7 @@ export async function saveDocument(doc, env, target) {
     shrink, measure, blobs, pictureSize,
   });
   const plan = planOf(1);
-  // Overwrite is the photo again, at its own size: one made smaller is a Save As (U2). Not so
-  // over a file that was saved: that is no photo's only copy, and may be of any size.
-  const from = overwrite?.from ?? null;
-  const overPhoto = !!overwrite && !from;
+  // Over the photo it is at its own size: one made smaller is a Save As (U2).
   if (overPhoto && !isNativeScale(plan.exportScale)) throw new OverwriteRefused("size");
   const image = imageOf(plan);
   const encode = { format: target.format ?? exportFormatForTarget(slices ? slices.savePaths[0] : savePath), quality: target.quality ?? plan.encode.quality };
@@ -208,7 +216,10 @@ export async function saveDocument(doc, env, target) {
     const { doc: stored = null, reason = null } = await prepared ?? {};
     const saved = await overwritten({
       ...edit,
-      from: { path: pixelPath, metadataPath: metadataPath === pixelPath ? null : metadataPath, version: from.version },
+      from: {
+        path: pixelPath, version: from.version,
+        metadataPath: metadataPath === pixelPath ? null : metadataPath, metadataVersion: from.metadataVersion ?? null,
+      },
       recipe: recipeOf(stored, { file: encode, route: made.route, maskKeys, provenance: recipe?.provenance }),
     }, made);
     if (!saved.catalog) return saved;
@@ -256,10 +267,11 @@ export async function saveDocument(doc, env, target) {
 
   // On a canvas: the picture the editor has of the photo, which may be smaller than the
   // file, and no larger than a canvas draws (canvasLimit.js). A photo is not written over
-  // with less of it; a new file is, and says so.
+  // with less of it; a new file is, and says so, but where the caller will have none.
   if (!picture) throw new Error("Image not loaded");
   const fits = !plan.size || fitsCanvas(plan.size, limit);
-  if (overPhoto && (picture.downsampled || !fits)) throw new Error(overwrite.tooLargeLabel ?? TOO_LARGE);
+  const whyWhole = overPhoto ? overwrite.tooLargeLabel ?? TOO_LARGE : tooLargeLabel;
+  if (whyWhole && (picture.downsampled || !fits)) throw new Error(whyWhole);
   const drawn = fits ? plan : fitted(planOf, plan.size, limit);
   const { executor, reason } = selectExecutor(drawn.need, { capabilities });
   if (!executor) throw new Error(`This edit cannot be drawn by this app (${reason})`);

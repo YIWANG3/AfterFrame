@@ -429,7 +429,7 @@ async function editedAgain(t, options, format = "jpeg", author = AUTHOR) {
   fs.writeFileSync(photo, await withExifBlock(taken, withExifText((await sharp(taken).metadata()).exif, { artist: author })));
   await app.processAndSave({ sourcePath: photo, savePath: output, crop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } });
   const held = await app.hold(output);
-  return { ...app, photo, output, held, from: { path: photo, metadataPath: null, version: await app.call("file-version", photo) } };
+  return { ...app, photo, output, held, from: { path: photo, version: await app.call("file-version", photo), metadataPath: null, metadataVersion: null } };
 }
 
 const hasAuthor = async (file) => (await sharp(fs.readFileSync(file)).metadata()).exif.includes(Buffer.from(`${AUTHOR}\0`));
@@ -463,7 +463,7 @@ test("a RAW's edit has the RAW's EXIF when it is edited again, as its Save As ha
   const metadataPath = path.join(photos, "photo.dng");
   fs.writeFileSync(metadataPath, "a RAW");
   const saveAs = path.join(photos, "save as.jpeg");
-  const ofTheRaw = { ...from, metadataPath, version: await call("file-version", metadataPath) };
+  const ofTheRaw = { ...from, version: null, metadataPath, metadataVersion: await call("file-version", metadataPath) };
   const sameAsSaveAs = async (edit) => {
     assert.equal((await overwrite(held.id, { ...edit, quality: 81, from: ofTheRaw })).path, output);
     assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)));
@@ -475,11 +475,51 @@ test("a RAW's edit has the RAW's EXIF when it is edited again, as its Save As ha
   const bytes = await solid("#c0c0c0", 30, 20).jpeg().toBuffer();
   await call("save-image", saveAs, bytes, from.path, { quality: 81, exifPath: metadataPath });
   await sameAsSaveAs({ bytes });
-  // The version is the RAW's: a render that is asked for has another date.
+  // A render that is asked for has another date, and nothing is said of its version.
   fs.utimesSync(from.path, 1, 1);
   assert.equal((await overwrite(held.id, { bytes, from: ofTheRaw })).refused, undefined);
   fs.writeFileSync(metadataPath, "another RAW");
   assert.deepEqual(await overwrite(held.id, { bytes, from: ofTheRaw }), { refused: "changed" });
+});
+
+// Edited again on a repaint of its photo, or on another picture that was made of it: that
+// one's pixels, upright as they are, and the photo's own EXIF, whose turn is not theirs.
+test("an edit on a picture that was made of the photo has its pixels and the photo's EXIF, as its Save As has", async (t) => {
+  const { photos, photo, output, held, from, overwrite, processAndSave, call } = await editedAgain(t);
+  const repaint = path.join(photos, "photo_repaint.png");
+  const drawn = await sharp({ create: { width: 30, height: 40, channels: 3, background: "#208040" } }).png().toBuffer();
+  fs.writeFileSync(repaint, drawn);
+  const onRepaint = { path: repaint, version: await call("file-version", repaint), metadataPath: photo, metadataVersion: from.version };
+  const saveAs = path.join(photos, "save as.jpeg");
+  const looksRight = async (width, height) => {
+    assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)));
+    const meta = await sharp(fs.readFileSync(output)).metadata();
+    assert.deepEqual([meta.width, meta.height, meta.orientation ?? 1], [width, height, 1]);
+    assert.ok(await hasAuthor(output));
+    const [r, g, b] = await sharp(fs.readFileSync(output)).raw().toBuffer();
+    for (const [is, was] of [[r, 0x20], [g, 0x80], [b, 0x40]]) assert.ok(Math.abs(is - was) <= 2, `${[r, g, b]}`);
+  };
+  const crop = { x: 0, y: 0, width: 1, height: 0.5 };
+  await processAndSave({ sourcePath: repaint, savePath: saveAs, metadataPath: photo, crop, quality: 81 });
+  await overwrite(held.id, { transform: { crop }, quality: 81, from: onRepaint });
+  await looksRight(30, 20);
+  await call("save-image", saveAs, drawn, repaint, { quality: 81, exifPath: photo });
+  await overwrite(held.id, { bytes: drawn, quality: 81, from: onRepaint });
+  await looksRight(30, 40);
+
+  // The photo's file gone, the file as it was opened has the same, by its copy.
+  const copy = { ...onRepaint, metadataPath: held.path, metadataVersion: await call("file-version", held.path) };
+  fs.renameSync(photo, `${photo}.moved`);
+  assert.deepEqual(await overwrite(held.id, { bytes: drawn, quality: 81, from: onRepaint }), { refused: "changed" });
+  await overwrite(held.id, { bytes: drawn, quality: 81, from: copy });
+  assert.ok(await hasAuthor(output));
+  fs.renameSync(`${photo}.moved`, photo);
+
+  // Each is held to its own version.
+  const before = fs.readFileSync(output);
+  fs.writeFileSync(repaint, await solid("#ff0000", 30, 40).png().toBuffer());
+  for (const known of [onRepaint, copy]) assert.deepEqual(await overwrite(held.id, { transform: { crop }, from: known }), { refused: "changed" });
+  assert.ok(fs.readFileSync(output).equals(before));
 });
 
 test("a photo whose metadata can't be read is no reason not to save, where another file is replaced", async (t) => {
@@ -489,7 +529,7 @@ test("a photo whose metadata can't be read is no reason not to save, where anoth
 
 test("nothing is written where the photo is another by now, whenever that was", async (t) => {
   const theirs = await solid("#00ff00", 20, 10).jpeg().toBuffer();
-  const { photo, output, held, from, overwrite, refreshed, heldOriginals } = await editedAgain(t);
+  const { photo, output, held, from, overwrite, call, refreshed, heldOriginals } = await editedAgain(t);
   const before = fs.readFileSync(output);
   const edit = { bytes: await solid("#c0c0c0").jpeg().toBuffer(), from };
   // Between its reading and the file's writing. Not while it is read: libvips has it mapped
@@ -501,8 +541,12 @@ test("nothing is written where the photo is another by now, whenever that was", 
   }, { times: 1 });
   assert.deepEqual(await overwrite(held.id, edit), { refused: "changed" });
   assert.deepEqual(await overwrite(held.id, edit), { refused: "changed" });
-  // Without its version nothing says that it is the one.
-  assert.deepEqual(await overwrite(held.id, { ...edit, from: { path: photo } }), { refused: "changed" });
+  // Without its version nothing says that it is the one, of itself or by another's.
+  for (const version of [undefined, null]) assert.deepEqual(await overwrite(held.id, { ...edit, from: { path: photo, version } }), { refused: "changed" });
+  const other = path.join(path.dirname(photo), "other.jpg");
+  fs.writeFileSync(other, theirs);
+  const metadata = { metadataPath: other, metadataVersion: await call("file-version", other) };
+  assert.deepEqual(await overwrite(held.id, { ...edit, from: { path: photo, ...metadata } }), { refused: "changed" });
   assert.ok(fs.readFileSync(photo).equals(theirs));
   fs.rmSync(photo);
   for (const gone of [edit, { transform: { flipX: true }, from }]) assert.deepEqual(await overwrite(held.id, gone), { refused: "changed" });
@@ -519,7 +563,7 @@ test("a photo is read only where the library may show it", async (t) => {
   assert.equal(await call("file-version", secret), null);
   const before = fs.readFileSync(output);
   assert.deepEqual(await overwrite(held.id, { transform: { flipX: true }, from: { path: secret, version } }), { refused: "changed" });
-  await assert.rejects(overwrite(held.id, { transform: { flipX: true }, from: { path: secret, metadataPath: from.path, version: from.version } }), /Not a picture of this library/);
+  await assert.rejects(overwrite(held.id, { transform: { flipX: true }, from: { path: secret, version: null, metadataPath: from.path, metadataVersion: from.version } }), /Not a picture of this library/);
   assert.ok(fs.readFileSync(output).equals(before));
 });
 

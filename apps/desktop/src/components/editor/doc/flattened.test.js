@@ -1,7 +1,7 @@
 // The photo saved with what is on it as a new version of itself (flattened.js): the edit the
 // file is saved of, and the edit as it goes on over it. Over every document of the corpus the
 // two are planned to be what the one was; then what is taken into the file and what is not, and
-// the step it is in the history. Pixels: render/flattened.pixels.test.js.
+// the step it is in the history. Pixels: render/saveSources.test.js.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";

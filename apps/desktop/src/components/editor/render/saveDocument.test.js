@@ -33,6 +33,7 @@ const { createEditHistory } = await import("../doc/editHistory");
 const { resolveArtboard } = await import("../doc/layout");
 const { setExportScale } = await import("../doc/artboardCommands");
 const { photoDoc } = await import("../doc/photoDoc");
+const { takeSource } = await import("../doc/photoSources");
 const { EXIF, envOf: frameEnvOf } = await import("../doc/testing/todaysFrame");
 const { turnEdit } = await import("../state/cropGestures");
 const { BASE_STATE } = await import("../state/editorStateModel");
@@ -456,6 +457,46 @@ describe("a document saved at a size in px", () => {
     // A file that was saved, written over from its photo, is of the size asked for.
     const post = { savePath: "/out/post.jpg", overwrite: { id: "1", from: { version: "of its own" } } };
     expect(await at({ mode: "long-edge", px: 2200 }, post)).toMatchObject({ route: "canvas", width: 2200, height: 1467 });
+  });
+});
+
+// The photo's own file is written over with its own pixels alone. A file that was saved is not
+// it (saveRecipe.test.js).
+describe("an edit on a picture that was made of the photo", () => {
+  const onRepaint = (entry) => ({
+    ...entry,
+    doc: takeSource(entry.doc, { sid: "s2", source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: entry.s1.w / entry.s1.h }, via: "repaint", at: "2026-12-23T09:00:00.000Z" }),
+  });
+
+  it.each([["the main process could cut", bare], ["is drawn on a canvas", text]])("that %s is not written over the photo", async (_, entry) => {
+    const made = onRepaint(entry);
+    for (const restore of [false, true]) {
+      const over = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore, tooLargeLabel: "too large" } };
+      await expect(saveDocument(made.doc, envOf(made), over)).rejects.toMatchObject({ reason: "version" });
+      expect(await saveDocument(entry.doc, envOf(entry), over)).toMatchObject({ assetId: "photo" }); // the photo's own is
+    }
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(2);
+  });
+
+  it("is a new file, of its pixels", async () => {
+    const made = onRepaint(bare);
+    expect(await saveDocument(made.doc, envOf(made), { ...AS, metadataPath: "/photos/original.jpg" })).toMatchObject({ route: "sharp" });
+    expect(api.processAndSave.mock.calls[0][0]).toMatchObject({ sourcePath: "/photos/photo.jpg", metadataPath: "/photos/original.jpg" });
+  });
+});
+
+// A new version of the photo, which the edit would go on from.
+describe("a new file that is to be as large as the photo", () => {
+  const WHOLE = { ...AS, tooLargeLabel: "not smaller" };
+
+  it("is not written where it would be smaller, and is where the main process cuts it whole", async () => {
+    const picture = Object.assign(r.picture("photo", text.s1.w, text.s1.h), { downsampled: true });
+    await expect(saveDocument(text.doc, envOf(text, { picture }), WHOLE)).rejects.toThrow("not smaller");
+    hooks().setCanvasAreaLimit(1000);
+    await expect(saveDocument(text.doc, envOf(text), WHOLE)).rejects.toThrow("not smaller");
+    expect(api.saveImage).not.toHaveBeenCalled();
+    expect(await saveDocument(text.doc, envOf(text), WHOLE)).toMatchObject({ route: "canvas", smaller: null });
+    expect(await saveDocument(bare.doc, envOf(bare, { picture }), WHOLE)).toMatchObject({ route: "sharp" });
   });
 });
 

@@ -1,16 +1,18 @@
-// A photo saved with what is on it as a new version of itself, and the edit that goes on over
-// that file (doc/flattened.js), by what a save writes of each (saveDocument), on canvases that
-// have pixels: the file of the edit as it was, and of the edit after, whose photo is the new
-// version's own pixels.
+// What a save writes (saveDocument) of a photo that is drawn from another picture than itself
+// (doc/photoSources.js), on canvases that have pixels. A repaint: each pixel of the file is that
+// of the picture in use at its place. A new version of the photo with what is on it
+// (doc/flattened.js): the file of the edit as it was, and of the edit as it goes on over the
+// version's own pixels, are the same.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { patchPhoto, photoOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { flattenedPart, onFlattened } from "../doc/flattened";
-import { ORIGINAL, sourceIdOf, switchSource } from "../doc/photoSources";
+import { ORIGINAL, sourceIdOf, switchSource, takeSource } from "../doc/photoSources";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createStickerLayer } from "../textState";
@@ -33,16 +35,15 @@ const S1 = { w: 120, h: 80 };
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const PAD = { top: 0.1, right: 0.05, bottom: 0.3, left: 0.15 };
 
-// A ramp each way and a mark: a pixel moved, mirrored or turned shows.
-function photo() {
-  const canvas = new SoftCanvas(S1.w, S1.h);
-  for (let i = 0; i < S1.w * S1.h; i += 1) {
-    const [x, y] = [i % S1.w, Math.floor(i / S1.w)];
-    const isMark = Math.hypot(x - 40, y - 30) < 5;
-    canvas.pixels.set([Math.round((x / (S1.w - 1)) * 255), Math.round((y / (S1.h - 1)) * 255), isMark ? 255 : 60, 255], i * 4);
+// A ramp each way: a pixel moved, mirrored or turned shows. Its blue says which picture it is.
+function ramps({ w, h }, blue) {
+  const canvas = new SoftCanvas(w, h);
+  for (let i = 0; i < w * h; i += 1) {
+    canvas.pixels.set([Math.round(((i % w) / (w - 1)) * 255), Math.round((Math.floor(i / w) / (h - 1)) * 255), blue, 255], i * 4);
   }
   return canvas;
 }
+const photo = () => ramps(S1, 60);
 
 // Each layer a box of its own colour, at its place.
 const COLOURS = { a: "#ff0000", b: "#00ff00", over: "#ffff00", top: "#ff00ff" };
@@ -106,6 +107,66 @@ const LAYERS = [box("a", 0.3, 0.4), box("b", 0.35, 0.45)];
 const OVER = [...LAYERS, box("over", 0.7, 0.98), box("top", 0.72, 0.93)];
 const CROP = { crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.6 } };
 const LUT = { lut: { id: "L", name: "Look", strength: 1 } };
+
+// ── A repaint ────────────────────────────────────────────────────────────────
+
+describe("a photo with a repaint, saved", () => {
+  const S2 = { w: 150, h: 100 };
+  const save = async (h) => {
+    const { doc } = h.live;
+    const sources = {
+      s1: { picture: photo(), pixelPath: "/photos/photo.png", version: null }, s2: { picture: ramps(S2, 200), pixelPath: "/photos/repaint.png", version: null },
+    };
+    await saveDocument(doc, { layout: h.layoutOf(doc), sources, pictures: { drawLayersToCtx() {} }, grade, api }, { savePath: "/out/one_edited.png" });
+    return file;
+  };
+
+  // The file, whose photo is at `box` of it, against `size`'s ramps: how many px were looked at.
+  function check(h, size, blue) {
+    const { geometry } = photoOf(h.live.doc);
+    const { quarterTurns, flipX, flipY, freeAngle } = h.state;
+    const { photo: { box }, size: board } = h.layoutOf(h.live.doc);
+    const k = file.width / board.w;
+    const { cx, cy, w, h: high } = geometry.crop;
+    const shown = { s1: size, quarterTurns, flipX, flipY, freeAngle, normalizedCrop: { x: cx - w / 2, y: cy - high / 2, width: w, height: high } };
+    let seen = 0;
+    for (let y = Math.ceil(box.y * k) + 1; y < (box.y + box.h) * k - 1; y += 1) {
+      for (let x = Math.ceil(box.x * k) + 1; x < (box.x + box.w) * k - 1; x += 1) {
+        const [u, v] = photoPoint(x + 0.5 - box.x * k, y + 0.5 - box.y * k, shown);
+        const wanted = [(u * size.w - 0.5) / (size.w - 1), (v * size.h - 0.5) / (size.h - 1)].map((part) => part * 255);
+        const [red, green, is] = file.at(x, y);
+        if (Math.abs(red - wanted[0]) > 2.5 || Math.abs(green - wanted[1]) > 2.5) throw new Error(`${[red, green]} at ${x},${y}, not ${wanted}`);
+        if (is !== blue) throw new Error(`the other picture at ${x},${y}`);
+        seen += 1;
+      }
+    }
+    return seen;
+  }
+
+  it.each([
+    ["whole", {}, {}],
+    ["cut", { crop: { cx: 0.45, cy: 0.55, w: 0.5, h: 0.6 } }, {}],
+    ["turned and mirrored, in margins", { quarterTurns: 1, flipX: true, crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.5 } }, { canvas: { pad: PAD } }],
+    ["straightened", { freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, {}],
+  ])("is of the pixels of the picture in use, at its own size, there and back: %s", async (_, geometry, state) => {
+    const h = opened({ geometry, state });
+    await save(h);
+    const size = [file.width, file.height];
+    expect(check(h, S1, 60)).toBeGreaterThan(1000);
+    h.changeSource((doc) => takeSource(doc, {
+      sid: "s2", source: { assetId: 2, path: "/photos/repaint.png", s1Aspect: S2.w / S2.h }, via: "repaint", at: "2026-12-23T09:00:00.000Z",
+    }));
+    await save(h);
+    expect(check(h, S2, 200)).toBeGreaterThan(1500);
+    expect(file.width / size[0]).toBeCloseTo(S2.w / S1.w, 1);
+    h.changeSource((doc) => switchSource(doc, ORIGINAL));
+    await save(h);
+    expect([file.width, file.height]).toEqual(size);
+    expect(check(h, S1, 60)).toBeGreaterThan(1000);
+  });
+});
+
+// ── A new version ────────────────────────────────────────────────────────────
 
 describe("the edit after a new version of its photo, saved", () => {
   it.each([
