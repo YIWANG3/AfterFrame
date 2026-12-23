@@ -138,8 +138,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** The state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
      *  document it began on (editRef's): its camera's margins are worked out from there. */
     apply: rendering(edits.apply),
-    /** What a command of the document's makes of it, live: no step (a drag of the split
-     *  tool's region on its way). Its release is one, by commitCurrent. */
+    /** What a command of the document's makes of it, live: no step (a drag of layers, or
+     *  of the split tool's region, on its way). Its release is one, by commitCurrent. */
     applyDoc: rendering(edits.applyDoc),
     applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
@@ -173,12 +173,12 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       clearTimeout(session.layerCommitTimer);
       edits.setFeather(feather);
     }),
-    /** What the arrow keys move (editHistory.nudgeLayers), as the layers are written:
-     *  `ids`, those moved. A key held down is one step however long, so no timer ends
-     *  it: the key's release does (endNudge), or the next thing that is done. */
-    nudgeLayers: changing((layers, ids) => {
+    /** What the arrow keys move (editHistory.nudge): `ids`, those moved. A key held down is
+     *  one step however long, so no timer ends it: the key's release does (endNudge), or the
+     *  next thing that is done. */
+    nudge: rendering((ids, make) => {
       clearTimeout(session.layerCommitTimer);
-      edits.nudgeLayers(layers, ids);
+      edits.nudge(ids, make);
     }),
     endNudge: rendering(edits.endNudge),
     flushLayerCommit: rendering(edits.flushLayerCommit),

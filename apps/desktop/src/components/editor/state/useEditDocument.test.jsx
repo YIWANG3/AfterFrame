@@ -1038,7 +1038,10 @@ for (const strict of [false, true]) {
   });
 
   describe(`what the arrow keys move${strict ? " (StrictMode)" : ""}`, () => {
-    const nudged = (h) => h.nudgeLayers((now) => now.map((layer) => ({ ...layer, x: layer.x + 0.125 })), [TEXT[0].id]);
+    const nudged = (h) => h.nudge([TEXT[0].id], (doc) => {
+      const [{ id, anchor }] = photoOf(doc).children;
+      return setNodeFields(doc, id, { anchor: { ...anchor, u: anchor.u + 0.125 } });
+    });
     const letGo = (h) => h.endNudge();
     beforeEach(() => {
       mount(strict);

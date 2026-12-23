@@ -40,7 +40,7 @@ import {
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { shownBasisOf } from "./editor/doc/shownBasis";
-import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
+import { addLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { plainCutOf } from "./editor/render/plainLayer";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
@@ -69,6 +69,7 @@ import { Panel as StickerPanel, useTool as useStickerTool } from "../../features
 import { editorToolFeatures } from "../../features/index.js";
 import { BASE_STATE, withGeometryOf } from "./editor/state/editorStateModel";
 import { useEditDocument } from "./editor/state/useEditDocument";
+import { useLayerGestures } from "./editor/state/useLayerGestures";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
@@ -245,10 +246,11 @@ export default function EditorOverlay({
     end: endEdit, seed: seedEdit, reopen: reopenEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyDoc: applyDocEdit, applyLayers, record: recordState, recordGeometry, commitCurrent,
-    commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
+    commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudge: nudgeDocument, endNudge, contextOf, crossings,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
+  const layerGestures = useLayerGestures({ editRef, contextOf, crossings, applyDoc: applyDocEdit, commitCurrent, flushLayerCommit, nudge: nudgeDocument, endNudge });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   // The edit that is opened again, and how: once for each opening. Its tool shows it as it
@@ -758,8 +760,9 @@ export default function EditorOverlay({
   // What the sizes the panels show depend on, to tell one that was changed from the same
   // one in other numbers: what the stored ones go by (transition.sizeBasis), and the scale.
   const styleBasis = [edit.transition.sizeBasis(edit.doc), shownBasis.k].join();
-  // What the panels and the canvas change, by id, in the numbers they show: those of
-  // the latest render by the time it is written, whichever one they were made in.
+  // What the panels change, and the words typed on the canvas, by id, in the numbers they
+  // show: those of the latest render by the time it is written, whichever one they were made
+  // in. (What the canvas and the arrow keys move is the document's: useLayerGestures.)
   const patching = (write) => (patches, ...rest) => (
     write((now, head) => patchLayers(now, patches, displayBasisRef.current, head), ...rest)
   );
@@ -1651,7 +1654,7 @@ export default function EditorOverlay({
       event.preventDefault();
       const by = event.shiftKey ? 10 : 1;
       const move = { dx: (nudge[0] * by) / rect.width, dy: (nudge[1] * by) / rect.height };
-      nudgeLayers((now, head) => moveLayers(now, ids, move, displayBasisRef.current, head), ids);
+      layerGestures.nudge(ids, move);
       return;
     }
     if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
@@ -1667,13 +1670,13 @@ export default function EditorOverlay({
   });
   const onEditorKeyUp = useEffectEvent((event) => {
     // An arrow let go of: what it nudged is a step, wherever the focus went meanwhile.
-    if (NUDGES[event.key]) endNudge();
+    if (NUDGES[event.key]) layerGestures.endNudge();
     if (shouldIgnoreKey(event)) return;
     if (event.key === " ") {
       setSpacePressed(false);
     }
   });
-  const onReleaseArrows = useEffectEvent(() => endNudge());
+  const onReleaseArrows = useEffectEvent(() => layerGestures.endNudge());
   useEffect(() => {
     if (!open) return undefined;
     const handleKeyDown = (event) => onEditorKeyDown(event);
@@ -2060,6 +2063,9 @@ export default function EditorOverlay({
                   onSelectionChange={setSelectedIds}
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
+                  onGestureStart={layerGestures.start}
+                  onGesture={layerGestures.move}
+                  onGestureEnd={layerGestures.end}
                   onEditingChange={setTypedLayerId}
                   onDraft={draftTyped}
                   editBoxRef={typedBoxRef}

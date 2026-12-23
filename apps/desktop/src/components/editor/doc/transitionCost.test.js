@@ -13,6 +13,7 @@ import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
 import { setSliceRegion } from "./slices";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
+import { startGesture, transformed } from "./transformNodes";
 
 const { calls, counted } = vi.hoisted(() => {
   const all = {};
@@ -157,6 +158,26 @@ describe("a pointer move", () => {
   });
 });
 
+// As they are dragged (transformNodes.js), which writes nodes: nothing of them is converted
+// to be written, and each that moved is read once.
+describe("a drag of thirty layers", () => {
+  const THIRTY = [...times(20, (i) => `t${i}`), ...times(10, (i) => `s${i}`)];
+  const by = (dx) => Object.fromEntries(THIRTY.map((id) => [id, { dx, dy: 0 }]));
+
+  it("converts and lays out nothing, and reads those that moved", () => {
+    const { doc } = h.live;
+    let gesture;
+    expect(costOf(() => { gesture = startGesture(doc, THIRTY, h.contextOf(doc)); })).toEqual({});
+    laid.layouts = 0;
+    for (let i = 1; i < 4; i += 1) {
+      expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(i / 100), { judges: "panel" })))).toEqual({ read: 30 });
+    }
+    expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(0), { judges: "panel" })))).toEqual({ read: 30 });
+    expect(laid.layouts).toBe(0);
+    expect(costOf(() => h.commitCurrent())).toEqual({ docEquals: 1 });
+  });
+});
+
 describe("a step", () => {
   it("compares and checks the document once, goes over the pixels of all, and converts nothing more", () => {
     h.applyLayers(moved(h.layers, "t3"));
@@ -236,6 +257,7 @@ describe("a gesture on a frame", () => {
       ...times(OWN, (i) => createDefaultLayer({ id: `own${i}`, text: `own ${i}`, x: 0.2 + i / 40, y: 0.9 })),
     ], { onBoard: times(OWN, (i) => `own${i}`) });
     readFrame();
+    begun = startGesture(f.live.doc, f.layers.map(({ id }) => id), f.contextOf(f.live.doc));
   });
   function costOn(write) {
     Object.assign(laid, { layouts: 0, measures: 0 });
@@ -243,6 +265,9 @@ describe("a gesture on a frame", () => {
     readFrame();
     return { ...laid };
   }
+  // From how they were at the press, which is no part of the cost.
+  let begun;
+  const dragged = (ids) => f.applyDoc((now) => transformed(now, begun, Object.fromEntries(ids.map((id) => [id, { dx: 0.01, dy: 0 }])), { judges: "panel" }));
   const movedTo = (...ids) => f.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer));
 
   it("has what it is said to have", () => {
@@ -259,6 +284,8 @@ describe("a gesture on a frame", () => {
     ["a drag of the user's own", () => f.applyLayers(movedTo("own3")), [0, 1], 12],
     ["a drag of the crop", () => f.apply({ ...f.state, crop: { ...f.state.crop, w: 0.6 } }), [1, 1], 10],
     ["a LUT's slider", () => f.apply({ ...f.state, lut: { id: "a", name: "A", strength: 0.4 } }), [0, 0], -OWN],
+    ["a drag of twenty of the user's own, as nodes", () => dragged(times(OWN, (i) => `own${i}`)), [1, 1], 10],
+    ["a drag of the photo's text, as a node", () => dragged(["t3"]), [0, 0], 1 - OWN],
     ["a turn", () => f.recordGeometry(turnGeometry(photoOf(f.live.doc).geometry, 1)), [1, 1], 10],
     ["another template", () => f.applyTemplate(componentFromBuiltin({ id: "bar-id" })), [1, 1], 10],
     ["a read again", () => {}, [0, 0], -OWN],
