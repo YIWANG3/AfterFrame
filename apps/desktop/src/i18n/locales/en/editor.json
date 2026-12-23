@@ -479,6 +479,7 @@
       "attach": "Attach to Photo",
       "detach": "Detach from Photo",
       "detachFrame": "Detach Frame",
+      "newVersion": "Save as New Version",
       "copy": "Copy",
       "paste": "Paste",
       "delete": "Delete",

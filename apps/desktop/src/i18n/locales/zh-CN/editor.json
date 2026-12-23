@@ -477,6 +477,7 @@
       "attach": "附着到照片",
       "detach": "从照片分离",
       "detachFrame": "分离边框",
+      "newVersion": "存为新版本",
       "copy": "拷贝",
       "paste": "粘贴",
       "delete": "删除",

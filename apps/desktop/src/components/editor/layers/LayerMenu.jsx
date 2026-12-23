@@ -5,7 +5,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  BringToFront, ClipboardPaste, Copy, Eye, EyeOff, Group, ImageMinus, ImagePlus, Lock, LockOpen, Pencil, SendToBack, Trash2, Ungroup, Unlink,
+  BringToFront, ClipboardPaste, Copy, Eye, EyeOff, FilePlus2, Group, ImageMinus, ImagePlus, Lock, LockOpen, Pencil, SendToBack, Trash2, Ungroup, Unlink,
 } from "lucide-react";
 import { Z } from "../../../ui/zIndex";
 import useDismiss from "../../../ui/useDismiss";
@@ -23,9 +23,11 @@ const deleteKeys = () => formatKeys(shortcutPlatform() === "darwin" ? "Backspace
  *   can: { rename, forward, backward, copy, paste, delete }
  *   actions: group, ungroup, attach or detach, and detachFrame of a template's instance: those
  *     there are items for, each null where it can be done, else why not
+ *   newVersion: { disabled, reason, busy } of the photo saved as a new version (its reason in
+ *     words), or null: no item for it
  * → [[{ key, icon, label, keys, enabled, title }]], title: why it can't be chosen
  */
-export function menuItems({ hides = null, locks = null, can = {}, actions }, t) {
+export function menuItems({ hides = null, locks = null, can = {}, actions, newVersion = null }, t) {
   const item = (key, icon, label, keys, enabled) => ({ key, icon, label: t(`layers.menu.${label}`), keys, enabled: !!enabled });
   const action = (key, icon, keys = "") => (key in actions
     ? [{ ...item(key, icon, key, keys, actions[key] === null), title: reasonLabel(actions[key], t) }]
@@ -42,6 +44,9 @@ export function menuItems({ hides = null, locks = null, can = {}, actions }, t) 
     ],
     [...action("group", Group, shortcutLabel("editor.group")), ...action("ungroup", Ungroup, shortcutLabel("editor.ungroup"))],
     [...action("attach", ImagePlus), ...action("detach", ImageMinus), ...action("detachFrame", Unlink)],
+    ...(newVersion ? [[
+      { ...item("newVersion", FilePlus2, "newVersion", "", !newVersion.disabled && !newVersion.busy), title: newVersion.reason ?? undefined },
+    ]] : []),
     [
       item("copy", Copy, "copy", formatKeys("Mod+KeyC"), can.copy),
       item("paste", ClipboardPaste, "paste", formatKeys("Mod+KeyV"), can.paste),
