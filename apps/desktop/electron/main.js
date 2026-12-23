@@ -332,6 +332,7 @@ async function performSwitch(nextCatalogPath, recent) {
     agentBridge.clearSelection();
     services.mcp?.clearPreviewCache();
     clearPhotoPreview();
+    cancelSmallImage();
     services.pipeline?.catalogChanged();
     services.watcher?.rebuild?.();
     console.log("[ipc:switch-catalog] cleared catalog (packaged mode, no path)");
@@ -340,6 +341,7 @@ async function performSwitch(nextCatalogPath, recent) {
   }
   catalog.set(catalog.normalize(nextCatalogPath || scratchCatalogPath) || scratchCatalogPath);
   clearPhotoPreview();
+  cancelSmallImage();
   services.pipeline?.catalogChanged();
   services.watcher?.rebuild?.();
   console.log("[ipc:switch-catalog] catalog set to:", catalog.path());
@@ -421,7 +423,7 @@ services.set("pipeline", createImportPipeline({
 }));
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 const browse = browseIpc.register(host);
-const { clearPhotoPreview } = assetsIpc.register(host);
+const { clearPhotoPreview, photos } = assetsIpc.register(host);
 services.set("renditionInfo", renditionInfoIpc.register(host));
 
 ipcMain.on("app:get-media-port", (event) => {
@@ -447,9 +449,8 @@ ipcMain.on("app:capabilities", (event) => {
   event.returnValue = capabilitiesHere(process.platform, nativeBin);
 });
 
-// The clipboard: text (paths, names) and, like Finder, the selected photos as
-// files — see ./ipc/clipboard.js.
-clipboardIpc.register(host);
+// The clipboard: text, selected files or one resized image.
+const { cancelSmallImage } = clipboardIpc.register(host, photos);
 
 // In-app updates (Settings ▸ About) — see ./updater.js. Its first check
 // waits until the window is up (whenReady below).

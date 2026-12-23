@@ -52,6 +52,7 @@ export default function Gallery({
   onDeleteFromCatalog,
   onDeleteFromDisk,
   onCopy,
+  onCopySmallImage,
   onCopyPath,
   onCopyName,
   // (assetIds, "copy" | "move"): Copy Files To… / Move Files To… (hooks/useCollectionTransfer.js).
@@ -651,6 +652,7 @@ export default function Gallery({
           onDeleteFromCatalog={() => onDeleteFromCatalog?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onDeleteFromDisk={() => onDeleteFromDisk?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopy={() => onCopy?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
+          onCopySmallImage={onCopySmallImage}
           onCopyPath={() => onCopyPath?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopyName={() => onCopyName?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onTransferFiles={onTransferFiles ? (mode) => void onTransferFiles(contextMenu.assetIds || [contextMenu.item.asset_id], mode) : undefined}
