@@ -919,6 +919,7 @@ def build_parser() -> argparse.ArgumentParser:
     transcode_p.add_argument("--source", type=Path, required=True)
     transcode_p.add_argument("--output", type=Path, required=True)
     transcode_p.add_argument("--quality", type=int, default=None, help="JPEG quality; near-lossless by default")
+    transcode_p.add_argument("--export-png", action="store_true", help="Decode a still at full size for photo export")
 
     return parser
 
@@ -1006,8 +1007,14 @@ def _cmd_annotation_list_models(args) -> int:
 
 
 def _cmd_transcode_image(args) -> int:
-    from .preview_service import transcode_to_jpeg
-    transcode_to_jpeg(args.source, args.output, **({"quality": args.quality} if args.quality else {}))
+    if args.export_png:
+        from .imaging import decode_export_png
+        if not decode_export_png(args.source, args.output):
+            print(json.dumps({"problem": "multiple"}))
+            return 0
+    else:
+        from .preview_service import transcode_to_jpeg
+        transcode_to_jpeg(args.source, args.output, **({"quality": args.quality} if args.quality else {}))
     print(json.dumps({"output": str(args.output)}))
     return 0
 
