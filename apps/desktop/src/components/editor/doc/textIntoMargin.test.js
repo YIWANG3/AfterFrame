@@ -7,6 +7,7 @@ import { docEquals } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { savedEdit } from "../render/saveArgs";
 import { BASE_STATE } from "../state/editorStateModel";
+import { boxesOf } from "../state/useSelectionEdits";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
@@ -14,8 +15,9 @@ import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
 import { renameNode, setLocked } from "./layerCommands";
 import { boardOf as boardBox, centreOnBoard } from "./legacyLayers";
-import { alignBottom } from "../textAlign";
+import { aligned } from "../textAlign";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
+import { perLeaf, startGesture, transformed } from "./transformNodes";
 import { userTemplateFromArtboard } from "./userTemplate";
 
 const S1 = { w: 6000, h: 4000 }; // 3:2: the photo is 1.5 R wide and 1 R high
@@ -729,8 +731,9 @@ describe("a locked layer a write takes to the other side", () => {
     h.commitLayers([...h.layers, text("own", { y: 1 + 3 * HALF })], { onBoard: ["own"] });
     added(h, text("t"));
     h.command((doc) => setLocked(doc, ["t"], true));
-    const aligned = new Map(alignBottom(h.layers.filter(({ id }) => id === "t" || id === "own")).map((layer) => [layer.id, layer]));
-    h.commitLayers(h.layers.map((layer) => (aligned.has(layer.id) ? { ...layer, y: aligned.get(layer.id).y } : layer)));
+    const ids = ["t", "own"];
+    const moves = aligned(boxesOf(h.live.doc, ids, h.contextOf(h.live.doc)), "bottom");
+    h.command((doc) => transformed(doc, startGesture(doc, ids, h.contextOf(doc)), perLeaf(doc, moves), { judges: "panel" }));
     expect([whose(h, "t"), locked(h, "t")]).toEqual(["board", true]);
   });
 

@@ -1,6 +1,6 @@
 // The Text tool's panel: presets, a row to the photo's scene depth, what can be added to the
-// photo, the align bar for two texts or more, and the inspector of the layer selected (with
-// none, of the top text on the photo).
+// photo, and the inspector of the layer selected (with none, of the top text on the photo), or
+// what a group and several have (inspect/SelectionSection.jsx).
 
 import api from "../../api";
 import { useState, useEffect } from "react";
@@ -18,11 +18,12 @@ import { loadSystemFontFamilies } from "./fontFamilies";
 import { readPref } from "../../utils/prefs";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
 
-import { Section, IconBtn, PresetPreview, AlignBar } from "./text/controls";
+import { Section, IconBtn, PresetPreview } from "./text/controls";
 import LayerInspector, { useLayerUpdate } from "./text/LayerInspector";
 import StickerPickerModal from "./text/StickerPickerModal";
 import { TEXT_STYLE_PREF, rememberedTextStyle, useRememberTextStyle } from "./text/textStyleMemory";
 import { canMakeDepth } from "./inspect/DepthSection";
+import SelectionSection from "./inspect/SelectionSection";
 import ToolRow from "./inspect/ToolRow";
 import { layerSources } from "../../../features/index.js";
 
@@ -42,9 +43,8 @@ export default function TextPanel({
   // A layer by its id as the inspector shows it, read of the document, hidden too
   // (inspect/inspected.js); null for what is no layer. By default one of `layers`.
   layerOf = (id) => layers.find((l) => l.id === id) ?? null,
-  // What is changed of the layers, by id, in the numbers they are given in: onPatch
-  // makes a step of it, onPatchCoalesced one with what follows of the same signature.
-  onPatch,
+  // What is changed of the layers, by id, in the numbers they are given in: a step with what
+  // follows of the same signature.
   onPatchCoalesced,
   // A new text, which the editor finds the place of and selects; the rest go where they say.
   onAddText,
@@ -74,29 +74,27 @@ export default function TextPanel({
   elementOf,
   onRestoreElement,
   onDetachElement,
+  // Of a group or of two and more selected: SelectionSection's.
+  align = null,
+  opacity = null,
 }) {
   const { t } = useTranslation("editor");
   // What the Text tool adds to is what is on the photo. Its top text is what the
   // inspector shows when nothing is selected.
   const ownLayers = layers.filter((l) => isAttached(l.id));
-  const selectedText = layers.filter((l) => selectedIds.has(l.id) && isTextLayer(l));
   // The one layer selected, if one is: a hidden one too, which the inspector edits hidden.
   const selected = [...selectedIds].map(layerOf).filter(Boolean);
   const current = selected.length === 1 ? selected[0] : null;
   const currentIsText = isTextLayer(current);
   const currentIsSticker = isStickerLayer(current);
   const currentIsOverlay = isOverlayLayer(current);
-  // Something selected that is no layer of this list (the photo, the artboard, the
-  // frame's instance, a hidden layer with another, all rows of the layers panel): no other
-  // text stands in for it, which typing here would change instead. One hidden layer alone
-  // is `current`, inspected itself.
-  const foreign = [...selectedIds].some((id) => !layers.some((l) => l.id === id));
-  // Inspector always shows text controls when applicable. If no text is selected
-  // and no sticker is selected, fall back to the topmost text layer so the panel
-  // layout never collapses (avoids jumpy UX).
-  const editTarget = currentIsText
-    ? current
-    : ((currentIsSticker || currentIsOverlay || foreign) ? null : (ownLayers.filter(isTextLayer).slice(-1)[0] || null));
+  // Inspector always shows text controls when applicable. With nothing selected it falls
+  // back to the topmost text layer so the panel layout never collapses (avoids jumpy UX).
+  // For what is selected and is no one layer (the photo, the artboard, the frame's
+  // instance, a group, several) no other text stands in, which typing here would change
+  // instead.
+  const topText = selectedIds.size > 0 ? null : ownLayers.filter(isTextLayer).at(-1) ?? null;
+  const editTarget = currentIsText ? current : topText;
   // The layer the inspector is of: a sticker or a wash selected, else the text.
   const inspected = currentIsSticker || currentIsOverlay ? current : editTarget;
 
@@ -237,13 +235,7 @@ export default function TextPanel({
           </div>
         } />
 
-        {/* Two texts or more selected: the align bar, at the top of the inspector. */}
-        {selectedText.length >= 2 && (
-          <div className="border-b border-border/60 px-4 py-3">
-            <AlignBar layers={selectedText} onPatch={onPatch} />
-          </div>
-        )}
-
+        <SelectionSection t={t} align={align} opacity={opacity} />
         <LayerInspector
           layer={inspected}
           onPatchCoalesced={onPatchCoalesced}

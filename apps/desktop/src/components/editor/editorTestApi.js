@@ -17,10 +17,10 @@ import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
-import { applyTemplate, componentOf, frameOf, placedOf } from "./doc/frameCommands";
+import { applyTemplate, componentOf, frameOf } from "./doc/frameCommands";
 import { resolveArtboard } from "./doc/layout";
 import { FRAME_ID, fillFromLegacy, fillToLegacy, legacyFromDoc } from "./doc/legacy";
-import { childrenOf, isShownIn, leavesOf, placeIn } from "./doc/nodeTree";
+import { childrenOf, isShownIn, leavesOf, leavesOn, placeIn } from "./doc/nodeTree";
 import { photoDoc } from "./doc/photoDoc";
 import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
@@ -500,6 +500,11 @@ export function nodesOf(doc, env) {
   return entry(boardOf(doc), null);
 }
 
+// What in a node has rows of its own that can be closed: the groups and a template's instance.
+const openedIn = ({ children = [] }) => children.flatMap((node) => (
+  [...(["group", "instance"].includes(node.type) ? [node.id] : []), ...openedIn(node)]
+));
+
 // ── Whose a layer is, as specs read it ───────────────────────────────────────
 
 const isElement = ({ id }) => typeof id === "string" && id.startsWith(`${FRAME_ID}/`);
@@ -513,7 +518,7 @@ const isElement = ({ id }) => typeof id === "string" && id.startsWith(`${FRAME_I
 export function rolesIn(doc) {
   const frame = frameOf(doc);
   const presetId = frame ? componentOf(doc, frame).id : null;
-  const placed = new Set(placedOf(doc).map(({ id }) => id));
+  const placed = new Set(leavesOn(doc, "board").map(({ id }) => id));
   return (layer) => (frame && isElement(layer)
     ? { fromPreset: true, presetId, presetKey: layer.id.slice(FRAME_ID.length + 1) }
     : { fromPreset: placed.has(layer.id), presetId: null, presetKey: null });
@@ -803,7 +808,7 @@ export function createEditorTestApi(latest, hooks) {
         layersLocked: !!h.layersLocked,
         // What the right card shows (its data-editor-panel): the tool's own panel; in
         // Properties the one of what is selected ("artboard", "image", "instance", "layer",
-        // "multi").
+        // "group", "multi").
         panel: h.panel,
         aspectKey: s.aspectKey,
         quarterTurns: s.quarterTurns,
@@ -832,7 +837,7 @@ export function createEditorTestApi(latest, hooks) {
           text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillEnabled: l.fillEnabled, fillColor: l.fillColor, rotation: l.rotation,
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
           shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
-          bgRadius: l.bgRadius, ...roleOf(l),
+          bgRadius: l.bgRadius, opacity: l.opacity, ...roleOf(l),
           // Data URLs are megabytes — expose only the kind, not the payload.
           stickerPathKind: typeof l.stickerPath === "string"
             ? (l.stickerPath.startsWith("data:") ? "data" : "path")
@@ -843,7 +848,7 @@ export function createEditorTestApi(latest, hooks) {
             : null,
           // Overlay (蒙层) model: paint + where it covers.
           ...(l.type === "overlay" ? {
-            mode: l.mode, opacity: l.opacity,
+            mode: l.mode,
             edge: l.edge, coverage: l.coverage,
             gradientStops: l.gradient?.stops?.map((st) => ({ ...st })) || null,
             gradientAngle: l.gradient?.angle,
@@ -980,11 +985,29 @@ export function createEditorTestApi(latest, hooks) {
     // Each one place up (1) or down (-1) among its siblings.
     stepLayers: (h, ids, by) => h.stepLayers(ids, by),
     deleteLayers: (h, ids) => h.deleteLayers(ids),
-    // The layers panel's rows, top to bottom (layers/layerTree.js), every template's
-    // instance open.
+    // Its menu's Group, Ungroup, Attach to Photo, Detach from Photo and Detach Frame, and
+    // rows dropped under `parentId` over `above` (null: under all of it), as the user does
+    // them (state/useTreeEdits.js): each a step, and what it makes selected. → whether it is
+    // one; it can come later, once what it waits for has.
+    groupLayers: (h, ids) => h.treeEdits.group(ids),
+    ungroupLayers: (h, ids) => h.treeEdits.ungroup(ids),
+    attachLayers: (h, ids) => h.treeEdits.attach(ids),
+    detachLayers: (h, ids) => h.treeEdits.detach(ids),
+    detachFrame: (h) => h.treeEdits.detachFrame(),
+    reparentLayers: (h, ids, parentId, above = null) => h.treeEdits.move(ids, { parentId, above }),
+    // Why each of those can't be done of these, null where it can (doc/layerActions.js).
+    getLayerActions: (h, ids) => h.treeEdits.actionsOf(ids),
+    // The box around several layers, or a group, on the stage (SelectionBox.jsx): where it is
+    // in the window, { x, y, width, height }; null where there is none.
+    getSelectionBox: () => {
+      const box = document.querySelector("[data-selection-box]")?.getBoundingClientRect();
+      return box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
+    },
+    // The layers panel's rows, top to bottom (layers/layerTree.js), every group and every
+    // template's instance open.
     getLayerTree: (h) => {
       const { doc } = h.editRef.current;
-      const expanded = new Set(boardOf(doc).children.filter(({ type }) => type === "instance").map(({ id }) => id));
+      const expanded = new Set(openedIn(boardOf(doc)));
       return structuredClone(layerTreeOf(doc, h.layoutRef.current, { expanded, t: h.t }));
     },
     // The layers panel opened (true) or collapsed, remembered as its buttons do, and shown
@@ -1055,9 +1078,10 @@ export function createEditorTestApi(latest, hooks) {
     // height } (planCanvasOf).
     getPlanCanvas: (h) => planCanvasOf(h, hooks.planDraws()),
     // The stage's canvas of the layers (R5's C4, PlanCanvas's LayerCanvas): { draws,
-    // rasters, occlusionBuilds, settled, width, height, dpr, density, bytes, overBudget,
-    // drafts, nodes }: the compositor's counts so far (draws: nodes drawn, rasters: pictures
-    // made, occlusionBuilds: pictures behind the subject made), whether what is seen is
+    // rasters, occlusionBuilds, groupComposes, settled, stillIn, width, height, dpr, density,
+    // bytes, overBudget, drafts, nodes }: the compositor's counts so far (draws: nodes drawn,
+    // rasters: pictures made, occlusionBuilds: pictures behind the subject made, groupComposes:
+    // groups that are seen through put together), whether what is seen is
     // drawn from pictures of its density and content and nothing is held, the canvas's
     // size, the bytes of the pictures kept, how many of them were made before their font
     // had loaded (provisional); and of the last compose, each node in the order
@@ -1065,8 +1089,7 @@ export function createEditorTestApi(latest, hooks) {
     // in css px of the page, a wash's what it covers);
     // `target`, the output's box as last composed in the canvas's px (renderStageLayers's);
     // past the cap (R5's C6), pieces, pieceBytes, standIns, standInBytes (those kept),
-    // margin (the smallest about a piece drawn), stillIn (ms until a piece waiting for what
-    // it needs to stand still is made), pieceRasters, standInRasters (made so far), and each
+    // margin (the smallest about a piece drawn), pieceRasters, standInRasters (made so far), and each
     // node's piece (where the piece drawn is, css px of the page), cut (drawn from one),
     // covered (one covers what is seen at its density), standIn ("made", "drawn" or null)
     // and fits (no cap at its density); and

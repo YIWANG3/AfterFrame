@@ -3,7 +3,7 @@
 // photo back on one. Its props are the artboard's panel's of the same names
 // (ArtboardInspector), so one set of them serves both; and `detachFrame`, to have what the
 // template shows as layers of the user's own: { onDetach(), reason }, reason null where it can
-// be, else why not (layerLabels.reasonLabel). None: no button.
+// be, else why not (layerLabels.reasonLabel).
 
 import { useTranslation } from "react-i18next";
 import { Unlink } from "lucide-react";
@@ -17,12 +17,12 @@ export default function InstanceInspector({
   onApplyPreset, onClearPreset, onSaveTemplate, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate,
   changedElements = 0, removedElements = [], onRestoreAll, onRestoreRemoved,
   canvasMockup = null, mockupRotation = 0, mockupMissing = null, onCanvasMockup,
-  detachFrame = null,
+  detachFrame,
 }) {
   const { t } = useTranslation("editor");
-  const canDetach = detachFrame?.reason === null;
+  const canDetach = detachFrame.reason === null;
   // Greyed it still shows its title, which says why.
-  const detach = detachFrame && (
+  const detach = (
     <button
       type="button"
       data-testid="instance-detach-all"

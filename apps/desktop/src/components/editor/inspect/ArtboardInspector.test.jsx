@@ -10,6 +10,7 @@ import TemplateSection from "../components/frame/TemplateSection";
 import { Section } from "../text/controls";
 import LayerInspector from "../text/LayerInspector";
 import ArtboardInspector from "./ArtboardInspector";
+import SelectionSection from "./SelectionSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -55,6 +56,13 @@ describe("the artboard's panel", () => {
     expect(inspected(["a"]).layer).toBe(TEXTS[0]);
     expect(inspected(["a", "photo"]).layer).toBe(TEXTS[0]);
     for (const selected of [[], ["a", "b"], ["photo"], ["artboard"], ["frame"]]) expect(inspected(selected).layer, String(selected)).toBeNull();
+  });
+
+  it("has what several and a group have in the place of the inspector", () => {
+    const several = { align: { items: [], onAlign() {} }, opacity: { value: null, onChange() {}, onCommit() {} } };
+    const section = (props) => opened(props).find((el) => el.type === SelectionSection).props;
+    expect(section({ selectedIds: new Set(["a", "b"]), ...several })).toMatchObject(several);
+    expect(section()).toMatchObject({ align: null, opacity: null });
   });
 
   it("lets a sticker on the photo be set in the depth, and not one on the artboard around it", () => {

@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { keyboardFocused, useOwnsKeys } from "../../../ui/layers";
-import { canRename, deletesOf, hidesOf, kindOf, locksOf, moveSiblings, stepSiblings } from "../doc/layerCommands";
+import { canRename, deletesOf, hidesOf, kindOf, locksOf, stepSiblings } from "../doc/layerCommands";
 import { placeIn, toggled, topmost } from "../doc/nodeTree";
 import { LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH } from "../imageMath";
 import { togglesSelection } from "../state/useLayerSelection";
@@ -79,9 +79,9 @@ function actionsIn(doc, ids, id, { group, ungroup, attach, detach, detachFrame }
  *  the one named; `canPaste`: whether there is something copied; `canCopy(ids)`: whether
  *  Copy copies something of these (the edit's history says: editHistory.copiesOf);
  *  `actionsOf(ids)`: LayersPanel's. */
-export function menuStateOf(doc, ids, id, canPaste = false, canCopy = null, actionsOf = null) {
+export function menuStateOf(doc, ids, id, canPaste, canCopy, actionsOf) {
   return {
-    ...(actionsOf ? { actions: actionsIn(doc, ids, id, actionsOf(ids)) } : null),
+    actions: actionsIn(doc, ids, id, actionsOf(ids)),
     hides: hidesOf(doc, ids),
     locks: locksOf(doc, ids),
     can: {
@@ -101,11 +101,6 @@ function zoneUnder(row, event) {
   return zoneOf(row, event.clientY - box.top, box.height);
 }
 
-// Where rows can be dropped with nobody to ask (`allows`): among their own siblings.
-const amongSiblings = (doc) => (ids, to) => (
-  ids.every((id) => placeIn(doc, id)?.parent?.id === to.parentId) && moveSiblings(doc, ids, to) !== doc
-);
-
 /**
  * @param {object} props
  *   shown: open, or collapsed to its button
@@ -123,18 +118,17 @@ const amongSiblings = (doc) => (ids, to) => (
  *   onShow(id), onLock(id): its two buttons; onOpen(), onCollapse(): the panel's
  *   onRename(id, name): a name typed ("" none)
  *   onMove(ids, to): these dropped, to: { parentId, above } (layerTree.dropOf); allows(ids, to):
- *     whether they can be. Without it, only among their siblings
+ *     whether they can be
  *   onAction(key, ids): an item of the menu but Rename, on these rows (LayerMenu's keys);
  *   canPaste(): whether there is something copied; canCopy(ids): whether Copy copies
  *     something of these
  *   actionsOf(ids): of these, what can be grouped, ungrouped, attached to the photo and
  *     detached from it, and the template detached: { group, ungroup, attach, detach,
- *     detachFrame }, each null where it can be, else why not (layerLabels.reasonLabel). Without
- *     it the menu has none of them
+ *     detachFrame }, each null where it can be, else why not (layerLabels.reasonLabel)
  */
 export default function LayersPanel({
   shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
-  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows = amongSiblings(doc), onAction, canPaste, canCopy, actionsOf,
+  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf,
 }) {
   const listRef = useRef(null);
   const tree = useLayerTree({ doc, layout, selectedIds, t, depth });

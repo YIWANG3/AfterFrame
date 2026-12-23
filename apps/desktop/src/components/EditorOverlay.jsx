@@ -33,9 +33,9 @@ import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
 import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
 import {
-  deletable, deleteNodes, kindOf, moveSiblings, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+  deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
@@ -49,7 +49,7 @@ import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
 import { placeOnTarget } from "./editor/render/planOnTarget";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
-import { entered, press } from "./editor/layers/picking";
+import { entered, escaped, press } from "./editor/layers/picking";
 import { hoveredOf, movedOf, stageSelectionOf } from "./editor/layers/stageSelection";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
@@ -100,6 +100,8 @@ import { panelSizeLabel } from "./editor/splitMath";
 import { canExportSplit, useSplitExport, resolveSplitOutputDir } from "./editor/state/useSplitExport";
 import { useTextTool } from "./editor/state/useTextTool";
 import { useLayerSelection } from "./editor/state/useLayerSelection";
+import { useSelectionEdits } from "./editor/state/useSelectionEdits";
+import { useTreeEdits } from "./editor/state/useTreeEdits";
 import { useLastTool } from "./editor/state/useLastTool";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
@@ -146,7 +148,11 @@ const LAYER_SHORTCUTS = {
   "editor.sendBackward": "sendBackward",
   "editor.toggleVisible": "toggleVisible",
   "editor.toggleLock": "toggleLock",
+  "editor.group": "group",
+  "editor.ungroup": "ungroup",
 };
+// Those a key held down does once: a group in a group for each repeat is not what it is held for.
+const ONCE_A_PRESS = new Set(["group", "ungroup"]);
 // Which way each arrow nudges what is selected (fixed.nudge), in screen pixels.
 const NUDGES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 // A slider has the arrows of its own.
@@ -287,6 +293,10 @@ export default function EditorOverlay({
   const displayBasisRef = useRef(null);
   // What is selected, of the whole document, whichever tool or panel picks it.
   const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
+  // What a group and several of them have in the right card, whichever tool it is of.
+  const selectionEdits = useSelectionEdits({
+    doc: edit.doc, layout: editLayout, ids: selectedIds, editRef, contextOf, crossings, command: documentCommand, commandCoalesced, flushLayerCommit,
+  });
   // The panel the right card shows (its data-editor-panel, the backdoor's getState().panel):
   // in Properties the one of what is selected (inspect/panelOf.js), else each tool's own.
   const panel = tool === "inspect" ? panelOf(edit.doc, selectedIds) : tool;
@@ -764,14 +774,10 @@ export default function EditorOverlay({
   // What the sizes the panels show depend on, to tell one that was changed from the same
   // one in other numbers: what the stored ones go by (transition.sizeBasis), and the scale.
   const styleBasis = [edit.transition.sizeBasis(edit.doc), shownBasis.k].join();
-  // What the panels change, and the words typed on the canvas, by id, in the numbers they
-  // show: those of the latest render by the time it is written, whichever one they were made
-  // in. (What the canvas and the arrow keys move is the document's: useLayerGestures.)
-  const patching = (write) => (patches, ...rest) => (
-    write((now, head) => patchLayers(now, patches, displayBasisRef.current, head), ...rest)
-  );
-  const patchLayersLive = patching(applyLayers);
-  const commitPatch = patching(commitLayers);
+  // The words typed on the canvas, by id, in the numbers the panels show: those of the latest
+  // render by the time they are written, as what the inspector changes. (What the canvas, the
+  // arrow keys and the align bar move is the document's: useLayerGestures, useSelectionEdits.)
+  const patchLayersLive = (patches) => applyLayers((now, head) => patchLayers(now, patches, displayBasisRef.current, head));
   // The inspector's writes, a step with what follows of the same signature. Of a layer the
   // user hid, which today's tools do not read, as it would be written shown, and hidden
   // still (doc/hiddenLayers.js; 8.11): what is no node by then is left alone.
@@ -1373,12 +1379,22 @@ export default function EditorOverlay({
   // focus (LayersPanel).
   const stepRows = (ids, by) => layersCommand((doc) => stepSiblings(doc, ids, by));
 
+  // Groups, what is on the photo and what is not, and a template's elements as layers.
+  const treeEdits = useTreeEdits({
+    editRef, contextOf, crossings, layersCommand, frameCommand, detachAll: instanceEdits.detachAll, setSelectedIds,
+  });
+
   // An item of the layers panel's menu, on these rows (LayerMenu).
   function layerMenuAction(key, ids) {
     if (key === "toggleVisible") toggleRows(toggleShown, ids);
     else if (key === "toggleLock") toggleRows(toggleLocked, ids);
     else if (key === "bringForward") stepRows(ids, 1);
     else if (key === "sendBackward") stepRows(ids, -1);
+    else if (key === "group") treeEdits.group(ids);
+    else if (key === "ungroup") treeEdits.ungroup(ids);
+    else if (key === "attach") treeEdits.attach(ids);
+    else if (key === "detach") treeEdits.detach(ids);
+    else if (key === "detachFrame") treeEdits.detachFrame();
     else if (key === "copy") copyNodes(ids);
     else if (key === "paste") pasteClipboard();
     else if (key === "delete") deleteRows(ids);
@@ -1386,15 +1402,16 @@ export default function EditorOverlay({
 
   // A command of the frame's once what it makes of the edit there is then can be drawn
   // whole (useLayoutEnv.prepare), with the photo's EXIF as a frame has it. The logos'
-  // pictures go first where a save draws them from. In turn with the frame's other
-  // changes, and nothing once it is dropped.
-  // `made(doc, exif)`: the document; `command(exif)`: the step that makes it.
+  // pictures go where a save draws them from, those it asks for as it is made too. In turn
+  // with the frame's other changes, and nothing once it is dropped.
+  // `made(doc, exif)`: the document; `command(exif, env)`: the step that makes it, `env` what
+  // that is laid out with.
   function frameCommand(made, command, options) {
     return frameTurns.take(async (dropped) => {
       const ready = await layoutEnv.prepare((exif) => made(editRef.current.doc, exif), { isWanted: () => !dropped() });
       if (!ready || dropped()) return;
+      changeFrame(() => command(ready.exif, ready.env), options);
       for (const [src, picture] of ready.pictures) stickerImageCache.set(src, picture);
-      changeFrame(() => command(ready.exif), options);
     });
   }
 
@@ -1453,6 +1470,7 @@ export default function EditorOverlay({
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
+    treeEdits,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does; with `layers`, the stickers'
     // pictures and the depth field a save draws them with.
@@ -1604,13 +1622,15 @@ export default function EditorOverlay({
   // A surface layer (ui/layers.js): Escape closes the editor unless a field
   // has the focus or something is open over the editor (a dialog, a picker,
   // Settings), and then the editor's shortcuts stand aside too.
-  // With something selected it is let go of first (docs/edit-document.md 8.11).
+  // With something selected it is let go of first, one level at a time where that is in a
+  // group (docs/edit-document.md 8.11).
   const editorLayer = useLayer(open, {
     kind: "surface",
     z: Z.editor,
     escapeFromFields: false,
     onEscape: () => {
-      if (selectedIds.size) setSelectedIds(new Set());
+      const next = escaped(edit.doc, selectedIds);
+      if (next) setSelectedIds(next);
       else onClose?.();
     },
   });
@@ -1654,7 +1674,9 @@ export default function EditorOverlay({
     if (LAYER_SHORTCUTS[shortcut]) {
       // Not the page's either (⌘[ is Back in a browser).
       event.preventDefault();
-      if (onLayers && selectedIds.size > 0) layerMenuAction(LAYER_SHORTCUTS[shortcut], [...selectedIds]);
+      const key = LAYER_SHORTCUTS[shortcut];
+      if (event.repeat && ONCE_A_PRESS.has(key)) return;
+      if (onLayers && selectedIds.size > 0) layerMenuAction(key, [...selectedIds]);
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && onLayers && selectedIds.size > 0) {
@@ -1797,6 +1819,7 @@ export default function EditorOverlay({
     isAttached: (id) => attachedIds.has(id),
     hasSceneDepth: !!depthField,
     styleBasis,
+    ...selectionEdits,
     onReset: clearFramePreset,
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -1816,6 +1839,7 @@ export default function EditorOverlay({
     removedElements: instanceEdits.removed,
     onRestoreAll: instanceEdits.restoreAll,
     onRestoreRemoved: instanceEdits.restore,
+    detachFrame: { onDetach: treeEdits.detachFrame, reason: whyFrameStays(edit.doc, editLayout) },
     ...elementEdits,
     ...depthPosition,
     onAddFrameInfo: (key, tokenSource) => addFrameText({
@@ -2197,7 +2221,9 @@ export default function EditorOverlay({
           onShow={(id) => toggleRows(toggleShown, [id])}
           onLock={(id) => toggleRows(toggleLocked, [id])}
           onRename={(id, name) => layersCommand((doc) => renameNode(doc, id, name))}
-          onMove={(ids, to) => layersCommand((doc) => moveSiblings(doc, ids, to))}
+          onMove={treeEdits.move}
+          allows={treeEdits.allows}
+          actionsOf={treeEdits.actionsOf}
           onAction={layerMenuAction}
           canPaste={() => getCopiedLayers().length > 0}
           canCopy={canCopy}
@@ -2287,8 +2313,7 @@ export default function EditorOverlay({
                   } : null}
                   isAttached={(id) => attachedIds.has(id)}
                   styleBasis={artboardProps.styleBasis}
-                  selected={displayLayers.filter((layer) => selectedIds.has(layer.id))}
-                  onAlign={commitPatch}
+                  {...selectionEdits}
                   onReset={clearFramePreset}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
@@ -2302,7 +2327,6 @@ export default function EditorOverlay({
                   layers={displayLayers}
                   selectedIds={selectedIds}
                   layerOf={shownLayerOf}
-                  onPatch={commitPatch}
                   onPatchCoalesced={coalescePatch}
                   onAddText={addText}
                   onAdd={addShownLayers}
@@ -2320,6 +2344,7 @@ export default function EditorOverlay({
                   {...depthPosition}
                   styleBasis={styleBasis}
                   {...elementEdits}
+                  {...selectionEdits}
                 />
               </div>
             ) : tool === "split" ? (
