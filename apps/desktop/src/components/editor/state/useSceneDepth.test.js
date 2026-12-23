@@ -560,6 +560,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       expect(await prepared).toBe(true);
       expect(readyFor(host, REPAINT, FLAT)).toEqual([true, false]);
       expect(new Set(seen)).toEqual(new Set([url("original.png")]));
+      expect(first(host, { ...REPAINT, rendition: null })).toBe(url("repaint.png")); // which picture it is comes a render later
       expect(first(host, REPAINT)).toBe(url("repaint.png"));
     });
 
