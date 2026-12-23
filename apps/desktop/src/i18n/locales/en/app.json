@@ -156,6 +156,18 @@
     "more": "Show more"
   },
   "exportPhotos": {
+    "unverified": "Couldn’t verify metadata removal. This photo was withheld.",
+    "metadata": {
+      "label": "Metadata",
+      "keep": "Keep existing metadata",
+      "location": "Remove location",
+      "credit": "Author and copyright only",
+      "strip": "Remove descriptive metadata",
+      "locationNote": "Keep verified camera settings, author and copyright.",
+      "creditNote": "Keep the available credits without shooting details.",
+      "stripNote": "Keep only information needed to display the photo.",
+      "warning": "Filenames, the picture and any retained text can still reveal a place."
+    },
     "preview": {
       "title": "Photo preview",
       "open": "Preview one",
@@ -175,6 +187,7 @@
       "loading": "Preparing preview…",
       "failed": "Couldn’t preview this photo. Try another.",
       "error": {
+        "unverified": "Couldn’t verify metadata removal. This photo was withheld.",
         "changed": "The original changed. Reopen Export to refresh it.",
         "missing": "Original missing or offline.",
         "previewLarge": "This photo is too large to compare in memory. You can still export it."

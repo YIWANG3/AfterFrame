@@ -326,3 +326,83 @@ test("a superseded preview never wins and a failed size limit stays preview-only
   assert.equal(refused.data, undefined);
   assert.deepEqual(await fs.readdir(options.folder), ["a.png"]);
 });
+
+const { verify, sharingPolicy } = require("./photoMetadata");
+const { withPngText } = require("./ipc/pngText");
+const credits = { artist: "林晓", copyright: "© 2026 林晓" };
+const sharing = async () => ({
+  ...credits, camera_model: "Photo Camera", capture_time: "2020-08-01T08:35:19",
+  gps_latitude: 32.16, gps_longitude: -110.93, software: "private software",
+});
+
+test("private exports rebuild allowed fields and the actual bytes include no original blocks", async (t) => {
+  const { file, request, write, preview } = await fixture(t, { readSharingFields: sharing });
+  const source = file("source.jpg");
+  await solid("#442288").withIccProfile("p3").withMetadata({ orientation: 6 }).withExifMerge({
+    IFD0: { ImageDescription: "private", Artist: "private" },
+    IFD3: { GPSLatitudeRef: "N", GPSLatitude: "32/1 9/1 36/1" },
+  }).withXmp('<x:xmpmeta xmlns:x="adobe:ns:meta/">private</x:xmpmeta>').jpeg().toFile(source);
+  const initial = await fs.readFile(source);
+  const { exifTags } = require("./exifBlock");
+  const full = await request("source.jpg", { id: "before", compression: limit(500000) });
+  const earlier = await preview(full);
+  assert.ok(earlier.after.data.includes(Buffer.from("private")));
+  for (const format of ["jpeg", "png", "webp"]) {
+    for (const metadata of ["location", "credit", "strip"]) {
+      const compression = format === "png" ? { mode: "png", optimize: true } : limit(500000);
+      const options = { ...full, format, metadata, compression, id: "after", previewId: "before" };
+      const saved = await write(options);
+      assert.ok(saved.path, JSON.stringify(saved));
+      const data = await fs.readFile(saved.path);
+      assert.equal(data.includes(Buffer.from("private")), false);
+      const meta = await sharp(data).metadata();
+      assert.deepEqual([meta.width, meta.height, !!meta.iptc, !!meta.xmp], [24, 40, false, false]);
+      assert.equal(meta.icc.equals((await sharingPolicy(source, "strip")).icc), true);
+      if (metadata === "strip") assert.equal(meta.exif, undefined);
+      else {
+        const tags = exifTags(meta.exif);
+        assert.equal(tags.IFD3.size, 0);
+        assert.ok(meta.exif.includes(Buffer.from(credits.artist)) && meta.exif.includes(Buffer.from(credits.copyright)));
+        assert.equal(meta.exif.includes(Buffer.from("Photo Camera")), metadata === "location");
+        assert.equal(tags.IFD2.has(0x9003), metadata === "location");
+      }
+    }
+  }
+  assert.deepEqual(await fs.readFile(source), initial);
+});
+
+test("no raw copy bypass for a fitting JPEG or a PNG carrying a text location", async (t) => {
+  const { file, request, preview, write } = await fixture(t, { readSharingFields: sharing });
+  await solid("#9966dd").withMetadata().withExifMerge({ IFD0: { ImageDescription: "private" } }).jpeg().toFile(file("a.jpg"));
+  const opts = await request("a.jpg", { compression: limit(500000), id: "original" });
+  const normal = await preview(opts);
+  assert.equal(normal.after.copied, true);
+  const filtered = await write({ ...opts, metadata: "strip", id: "filtered", previewId: "original" });
+  assert.equal((await sharp(filtered.path).metadata()).exif, undefined);
+  const png = withPngText(await solid("#33ccaa88").png().toBuffer(), "Location", "private");
+  await fs.writeFile(file("b.png"), png);
+  const clean = await write(await request("b.png", { format: "png", metadata: "strip", compression: { mode: "png", optimize: true } }));
+  assert.ok(clean.path);
+  const buffer = await fs.readFile(clean.path);
+  assert.equal(buffer.includes(Buffer.from("private")), false);
+  assert.deepEqual(await sharp(buffer).raw().toBuffer(), await sharp(png).raw().toBuffer());
+  const policy = await sharingPolicy("b.png", "strip");
+  await assert.rejects(verify(withPngText(buffer, "City", "private"), "png", policy, null), /Unverified/);
+});
+
+test("failed or unreadable credits never become empty or unfiltered copies or raw error messages", async (t) => {
+  const { file, request, preview, write } = await fixture(t, {
+    readSharingFields: async (source) => {
+      if (source.endsWith("bad.jpg")) throw new Error("sensitive value");
+      return null;
+    },
+  });
+  for (const name of ["bad.jpg", "unknown.jpg"]) {
+    await solid("#cc3311").jpeg().toFile(file(name));
+    const ask = await request(name, { metadata: "credit", id: "private" });
+    assert.deepEqual(await write(ask), { problem: "unverified" });
+    assert.deepEqual(await preview(ask), { problem: "unverified" });
+    await assert.rejects(write({ ...ask, metadata: "unknown" }), /metadata/);
+  }
+  assert.deepEqual((await fs.readdir(path.dirname(file("bad.jpg")))).sort(), ["bad.jpg", "unknown.jpg"]);
+});

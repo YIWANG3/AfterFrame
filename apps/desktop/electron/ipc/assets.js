@@ -17,6 +17,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
   const { rawEditSource } = require("../rawEditSource").createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir });
   const photos = createPhotoExporter({
     getCatalogState, getUserDataPath, rawEditSource, isAllowed: isAllowedMediaPathLoaded,
+    readSharingFields: commands.readSharingFields,
     transcodeImage: commands.transcodeImage, encodeCopy: (...args) => services.saveFile.encodeCopy(...args),
   });
   ipcMain.handle("workspace:inspect-photo-export", (_event, sources) => photos.inspectBatch(sources));

@@ -68,6 +68,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const [resize, setResize] = useState(initialSize);
   const [sample, setSample] = useState(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [metadata, setMetadata] = useState("keep");
   const size = sizeRule(resize);
   const [compressionFields, setCompressionFields] = useState(initialCompression);
   const [completed, setCompleted] = useState([]);
@@ -98,7 +99,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const ready = candidates.length > 0;
   const expanded = previewOpen && ready;
   function forPhoto(row) {
-    return { source: row.item.image_path, version: row.version, format, background, size, compression };
+    return { source: row.item.image_path, version: row.version, format, background, size, compression, metadata };
   }
   const preview = usePhotoPreview(expanded && valid ? forPhoto(example) : null);
   const waiting = expanded && valid && !preview;
@@ -225,6 +226,18 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
               rows={candidates} example={example} onExample={setSample} />
             <PhotoCompressionFields format={format} value={compressionFields} rule={compression}
               onChange={setCompressionFields} disabled={busy} />
+            <span className="self-start pt-1.5 text-muted">{t("exportPhotos.metadata.label")}</span>
+            <div className="min-w-0">
+              <Select size="md" className="max-w-full" aria-label={t("exportPhotos.metadata.label")}
+                disabled={busy} value={metadata} onChange={setMetadata}>
+                {["keep", "location", "credit", "strip"].map((key) => (
+                  <option key={key} value={key}>{t("exportPhotos.metadata." + key)}</option>
+                ))}
+              </Select>
+              {metadata !== "keep" && (
+                <p className="mt-1 text-[11px] text-muted">{t("exportPhotos.metadata." + metadata + "Note")} {t("exportPhotos.metadata.warning")}</p>
+              )}
+            </div>
             <span className="text-muted">{settings("exports.destination")}</span>
             <span className="break-all">{ask ? settings("exports.ask") : folder}</span>
           </div>

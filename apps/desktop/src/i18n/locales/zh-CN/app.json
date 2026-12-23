@@ -154,6 +154,18 @@
     "more": "显示更多"
   },
   "exportPhotos": {
+    "unverified": "无法确认元数据已按要求清理，未导出此照片。",
+    "metadata": {
+      "label": "元数据",
+      "keep": "沿用原设置",
+      "location": "移除位置",
+      "credit": "仅保留作者和版权",
+      "strip": "移除描述性元数据",
+      "locationNote": "保留可核实的拍摄参数、作者和版权。",
+      "creditNote": "仅保留已有署名，不保留拍摄信息。",
+      "stripNote": "仅保留正确显示所需的信息。",
+      "warning": "文件名、画面和保留的文字仍可能透露地点。"
+    },
     "preview": {
       "title": "照片预览",
       "open": "试一张",
@@ -173,6 +185,7 @@
       "loading": "正在生成预览…",
       "failed": "无法预览此照片，请尝试其他照片。",
       "error": {
+        "unverified": "无法确认元数据已按要求清理，未导出此照片。",
         "changed": "原件已更改，请重新打开导出窗口。",
         "missing": "原件缺失或离线。",
         "previewLarge": "此照片过大，无法在内存中对比。仍可正常导出。"
