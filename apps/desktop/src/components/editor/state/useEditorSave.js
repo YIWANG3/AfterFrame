@@ -89,11 +89,11 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   using(path, work): keeps the one of that file in memory until `work`, a promise, is over
  *   knownSources(): { [sid]: { version, rendition } }, what is known of each one's file
  *   sourceFiles(): the paths of all of them, those of a step back too
- *   contextOf: the history's, by which a new version is told
+ *   contextOf(doc): the history's (editHistory.js), which a new version is worked out with
  *   take({ path, assetId, make }): puts a file under the photo once nothing else is going on:
- *     make(doc, { sid, source, at }), which can be asked more than once, is the edit with it, or
- *     `doc` as it is. "taken"; "left" where the photo is not open any more; anything else where
- *     it is not drawn from that file
+ *     make(doc, { sid, source, at }), which can be asked more than once, gives the edit with it,
+ *     or `doc` itself where it is not to be. Resolves to "taken"; "left" where the photo is not
+ *     open any more; anything else where it is not drawn from that file
  *   onSaveComplete(path, notice): notice is saveNotice's, for whoever says that it is saved
  */
 export function useEditorSave({
