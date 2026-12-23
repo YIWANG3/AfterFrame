@@ -98,7 +98,7 @@ async function savedWith(name, layers, edit = async () => {}, photo = "photo.jpg
 // That file opened as the edit it is, on its original, with nothing to write over it.
 async function openAgain(name) {
   await dismissToasts(page());
-  expect(await call("openEditor", await rowOf(await assetOf(inDir(name))), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await call("openEditor", await rowOf(await assetOf(inDir(name))), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(page(), { preview: true });
   await rendered();
   await expect(overwriteButton()).toBeDisabled();
@@ -263,7 +263,7 @@ test("a group an agent makes is stored, read back and changed as a layer is, and
   const each = await draw(grouped, (on) => { for (const layer of on.children[0].children) layer.opacity = 50; });
   expect(await apart(half.path, each.path)).toBeGreaterThan(0.5);
 
-  expect(await call("openEditor", await rowOf(grouped.new_asset_id), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await call("openEditor", await rowOf(grouped.new_asset_id), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(ctx.window, { preview: true });
   const doc = await call("getDocument");
   doc.artboards[0].children[0].children[0].opacity = 50;
@@ -372,7 +372,7 @@ test("a recipe the first version that stores one left opens as that edit, and is
   }
 
   const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 }));
-  expect(await call("openEditor", rows.find(({ asset_id: asset }) => asset === id), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await call("openEditor", rows.find(({ asset_id: asset }) => asset === id), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(ctx.window, { preview: true });
   await call("saveAs", inDir("again.jpg"));
   await closeEditor(ctx.window);

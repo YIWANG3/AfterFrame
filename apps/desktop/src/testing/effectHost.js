@@ -3,7 +3,7 @@
 // after a render in which its deps changed, and what it returned before that.
 //
 //   vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/effectHost")).hooks }));
-//   const host = effectHost(useRendition, { open: true, sourcePath });
+//   const host = effectHost(useLutSource, { open: true, item });
 //   host.result; host.render({ open: false }); host.unmount();
 
 let current = null;

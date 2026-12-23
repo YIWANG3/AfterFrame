@@ -53,7 +53,7 @@ export async function decodeField(fieldPath) {
  *   a RAW its preview, or the neutral render the LUT tool puts in its place)
  * @param o.sid        which version of the photo that is a picture of, one of the document's
  *   sources: the original, a repaint of it
- * @param o.rendition  what useRendition says of that picture, null until it does
+ * @param o.rendition  what is known of that picture's file (loadPicture.renditionOf), null until it is
  * @param o.photoChangedLabel  the error about a picture that is another file now
  */
 export function useSceneDepth({ open, itemKey, sid = SOURCE_ID, sourcePath, rendition, photoChangedLabel }) {

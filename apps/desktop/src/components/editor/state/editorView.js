@@ -113,6 +113,20 @@ export function viewAfterStep(view, before, after, fitted) {
   return outputShapeEquals(before, after) ? view : fitted;
 }
 
+// The same once another picture of the photo is in the place of one: `before` and `after`,
+// the rects the view moves (baseViewFor's). They can be of one shape and not as large, as a
+// square of a 3:2 photo and of a square one are: what is seen stays where it is on the stage.
+export function viewOnPicture(view, before, after, fitted) {
+  const by = [before.width / after.width, before.height / after.height];
+  if (Math.abs(by[0] / by[1] - 1) > 0.005) return fitted;
+  const scale = view.scale * by[0];
+  return {
+    scale,
+    x: view.x + view.scale * before.x - scale * after.x,
+    y: view.y + view.scale * before.y - scale * after.y,
+  };
+}
+
 // How much of the picture must remain in sight when the view is moved: keeps a
 // drag or a flick from flinging it off-screen (review F5), or under the panel.
 const PAN_MIN_VISIBLE = 80;

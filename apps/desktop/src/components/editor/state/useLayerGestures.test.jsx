@@ -230,3 +230,24 @@ describe("the arrow keys", () => {
     expect([sideOf("a"), h.crossings.wasDragged("a"), photoOf(doc()).children.length]).toEqual(["board", true, 1]);
   });
 });
+
+// What is put into the edit by itself waits for the hand that is on it.
+describe("whether a gesture is on its way", () => {
+  it("is so from the first move of a drag until it is let go of, and while an arrow key is held", () => {
+    const { isActive } = h.gestures;
+    expect(isActive()).toBe(false);
+    run(() => h.gestures.start(["a"]));
+    expect(isActive()).toBe(true);
+    run(() => h.gestures.end());
+    expect(isActive()).toBe(false);
+    run(() => h.gestures.nudge(["a"], { dx: 0.01, dy: 0 }));
+    expect(isActive()).toBe(true);
+    run(() => h.gestures.endNudge());
+    expect(isActive()).toBe(false);
+  });
+
+  it("is over with a press that moved nothing", () => {
+    run(() => h.gestures.end());
+    expect(h.gestures.isActive()).toBe(false);
+  });
+});

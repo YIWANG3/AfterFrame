@@ -78,7 +78,7 @@ describe("the export's size", () => {
   });
 
   // R2's plan, section 8, the first of two exceptions: a photo the editor can only decode
-  // smaller (state/useEditorImage.js) is labelled by the picture it decoded, though a save of
+  // smaller (state/loadPicture.js) is labelled by the picture it decoded, though a save of
   // its geometry alone is the main process's, of the whole file. Electron 43 decodes every
   // size the app opens, so it is not met; the row says what it would give.
   it("is of the picture decoded, where that is smaller than the file", () => {

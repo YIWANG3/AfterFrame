@@ -136,7 +136,7 @@ test("an edit saved of a RAW's neutral render is that picture again when it is o
   expect(answer.doc.sources.s1).toMatchObject({ assetId: raw.asset_id, rendition: "raw-neutral" });
 
   // Without the LUT tool, which is what asks for that picture of any other RAW.
-  expect(await call("openEditor", await rawRow("neutral-post.jpg"), {})).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await call("openEditor", await rawRow("neutral-post.jpg"), {})).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
   expect(await picture()).toMatch(/raw-edit-cache/);
   expect((await rendered()).tool).toBe("inspect");

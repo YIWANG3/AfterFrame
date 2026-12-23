@@ -62,7 +62,7 @@ function Editor({ size, base, state }) {
   useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   useArtboardFit({
-    kind: "artboard", hasPicture: true, viewportSize, turned: false,
+    kind: "artboard", picture: { sid: "s1", preview: base }, rect: null, viewportSize, turned: false,
     fit: () => setView(fitTransformFor("artboard", { ...state, pad: PAD }, { transformedPreview: base, viewportSize, placement })),
   });
   const s1 = { w: 6000, h: 4000 };

@@ -42,7 +42,7 @@ export function renderPhotoRegion(source, plan) {
 // The same as the bytes of a PNG, and the plan it was drawn by, which says where in the
 // photo each of its pixels is: { pngBytes, width, height, plan }, or { tooSmall: true }.
 // `source` is the decoded photo: an <img>, or the canvas that stands in for one too large
-// to decode (useEditorImage).
+// to decode (loadPicture).
 export async function photoRegionPng(source, { geometry, region = null }) {
   const { width, height } = getSourceDimensions(source);
   const plan = regionPlanOf({ geometry, region, s1: { w: width, h: height } });

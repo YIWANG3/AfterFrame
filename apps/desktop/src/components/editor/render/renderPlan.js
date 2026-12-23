@@ -304,7 +304,7 @@ function boardNodesOf(doc, photo, layout) {
  *   is as wide or wider. A layer alone: layerPlan, below
  * @param {object} env
  *   sources: { [sid]: { w, h, downsampled } } the size of the picture each photo is drawn
- *     from, and whether it is smaller than the file (useEditorImage); a photo without one
+ *     from, and whether it is smaller than the file (loadPicture); a photo without one
  *     has no size in the plan, and cannot be drawn on a canvas
  *   shrink: by how much it is drawn smaller than its export scale says, 1 where it is not
  *     (latticeOf's; saveDocument's, where a canvas cannot be that large); a thumbnail's

@@ -24,7 +24,9 @@ export function useEditorView() {
   }
 
   // `step`, an undo or redo of the state in `stateRef`, and the artboard's view after it;
-  // `fit()` is the one that fits what there is then, laid out as the step has it.
+  // `fit()` is the one that fits what there is then, laid out as the step has it; null where
+  // the step has another picture of the photo, by which it is found once that is shown
+  // (useArtboardFit).
   // A step of nothing does not set the view, to itself: React can keep such an update for
   // a later render, where a fit made while rendering (useArtboardFit) would be lost to it.
   function stepWithView(step, stateRef, fit) {
@@ -33,6 +35,7 @@ export function useEditorView() {
     const after = stateRef.current;
     if (after === before) return;
     const fitted = fit();
+    if (!fitted) return;
     setArtboardView((current) => viewAfterStep(current, before, after, fitted));
   }
 

@@ -48,6 +48,12 @@
       "depth": "This edit’s depth can’t be computed. Clear it to save.",
       "fonts": "Missing fonts: {{names}}."
     },
+    "version": {
+      "unreadable": "That picture can’t be read. The photo stays as it is.",
+      "repaintReady": "The repaint is ready",
+      "repaintReadyMsg": "The photo goes on as the version saved since.",
+      "useRepaint": "Use This Repaint"
+    },
     "openedFile": {
       "missing": "Opened this file: the original is missing.",
       "missing_repaint": "Opened this file: the repaint it uses is missing.",
