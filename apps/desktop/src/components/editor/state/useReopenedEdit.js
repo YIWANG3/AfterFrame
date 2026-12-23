@@ -16,12 +16,13 @@ import { loadSystemFontFamilies } from "../fontFamilies";
 import { OPENING_TOASTS, isLacking } from "../openRecipe";
 import { missingFonts } from "../render/drawLayers";
 import { needsResources } from "../doc/layout";
+import { isBehindSubject } from "../doc/legacyLayers";
 import { outputOf } from "./savedOutput";
 
 const POLL_MS = 50; // how soon a save that waits sees that what it waits for has come
 const AS_LONG_AS_IT_TAKES = { limit: 3_600_000 };
 
-const hasBehind = ({ layers, offBoard }) => layers.some(({ id, zPosition }) => zPosition != null && zPosition < 1 && !offBoard.includes(id));
+const hasBehind = ({ layers, offBoard }) => layers.some((layer) => isBehindSubject(layer) && !offBoard.includes(layer.id));
 
 /**
  * @param {object} options
