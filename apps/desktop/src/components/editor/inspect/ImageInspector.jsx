@@ -15,7 +15,7 @@ import VersionsSection from "./VersionsSection";
  *     the LUT tool (without it, no row)
  *   onCrop(button), onLut(button): open that tool; given the button pressed
  *   cutout: { onOpen(button), locked, hint }: locked where this version can't cut a subject
- *     out, hint what it takes (DesktopOnly's LOCKED_HINT_KEY)
+ *     out, hint what it takes, in words (DesktopOnly's LOCKED_HINT_KEY)
  *   repaint: { onOpen(button), busy }: busy while a repaint of this photo is being made
  *   versions: VersionsSection's props, or null: no section
  *   depth: DepthSection's props

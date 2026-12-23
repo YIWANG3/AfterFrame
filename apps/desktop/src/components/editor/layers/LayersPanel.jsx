@@ -124,8 +124,9 @@ function zoneUnder(row, event) {
  *   actionsOf(ids): of these, what can be grouped, ungrouped, attached to the photo and
  *     detached from it, and the template detached: { group, ungroup, attach, detach,
  *     detachFrame }, each null where it can be, else why not (layerLabels.reasonLabel)
- *   newVersion: { disabled, reason, busy } as Properties' panel of the photo has it
- *     (inspect/VersionsSection.jsx): the photo's row's menu saves it so too. Null: it does not
+ *   newVersion: { disabled, reason, busy } of the photo saved as a new version, as
+ *     Properties' panel of it has it (inspect/VersionsSection.jsx): the menu on the photo's
+ *     row has an item for that too. Null: it has none
  */
 export default function LayersPanel({
   shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,

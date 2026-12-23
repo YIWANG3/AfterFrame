@@ -1,5 +1,5 @@
 // What a version of the photo is called, wherever one is named: in the photo's panel, in the
-// AI Repaint panel's list, over a comparison, and where a reopened edit says which one it is of.
+// AI Repaint panel's list and over a comparison.
 
 const MADE = { repaint: "image.versions.repaint", flatten: "image.versions.saved" };
 
