@@ -744,6 +744,63 @@ test("a group is as opaque as it is set to with what is selected beside it, lock
   }
 });
 
+// Of single layers, and of the same one dragged at once, it is 162's; of words typed on the canvas, 41's.
+test("an opacity typed for two, a group's name in its row, and words typed in one of it are theirs when another is pressed on the canvas; a group's own opacity too as the group is scaled at once", async () => {
+  await open();
+  await call("setLayersPanel", true);
+  try {
+    await put(words("a", { x: 0.35, y: 0.3 }), words("b", { x: 0.35, y: 0.5 }), square("c", "blue", { x: 0.65, y: 0.3 }), square("d", "blue", { x: 0.65, y: 0.6 }));
+    await grouped("g", ["a", "b"]);
+    const field = () => window().getByTestId("selection-opacity-input");
+    const onPage = () => window().evaluate(() => document.activeElement === document.body);
+    const opacities = async () => { const { g, c, d } = await nodesNow(); return [g, c, d].map(({ opacity }) => opacity); };
+    await call("selectLayers", ["c", "d"]);
+    await step(async () => {
+      await field().click();
+      await window().keyboard.type("40");
+      await click("a");
+    });
+    expect([await selected(), await onPage()]).toEqual([["g"], true]);
+    await expect(field(), "the group's own").toHaveValue("100");
+    expect(await opacities()).toEqual([100, 40, 40]);
+
+    const { g: { children: [{ fontSize }] } } = await nodesNow();
+    await step(async () => {
+      await field().click();
+      await window().keyboard.type("60");
+      await pull("se", [70, 50]);
+    }, 2);
+    expect((await nodesNow()).a.fontSize).toBeGreaterThan(fontSize * 1.1);
+    expect(await opacities()).toEqual([60, 40, 40]);
+    await step(() => press("ControlOrMeta+z"), -1);
+    expect([(await nodesNow()).a.fontSize, await opacities()]).toEqual([fontSize, [60, 40, 40]]);
+
+    // Its row, named; the layer pressed is the one the keys are for.
+    await rowOf("g").dblclick();
+    await rowOf("g").locator("input").fill("Title");
+    await step(() => click("c"));
+    expect([(await nodesNow()).g.name, await selected(), await onPage()]).toEqual(["Title", ["c"], true]);
+    await step(() => press("Delete"));
+    expect(Object.keys(await nodesNow())).not.toContain("c");
+
+    // Of two in a group, one typed in and then the other.
+    const editor = () => window().locator("[contenteditable]");
+    await click("a");
+    for (const id of ["a", "a"]) await boxed(id).dblclick();
+    await expect(editor()).toBeFocused();
+    await window().keyboard.type("Typed");
+    await step(() => boxed("b").dblclick());
+    await expect(editor()).toHaveCount(1);
+    await expect(editor()).toBeFocused();
+    const { a, b } = await nodesNow();
+    expect([a.text, b.text]).toEqual(["Typed", "Words"]);
+    await press("Escape");
+    await expect(editor()).toHaveCount(0);
+  } finally {
+    await call("setLayersPanel", false);
+  }
+});
+
 test("with the photo or the artboard among what is selected there are no handles, and only the rest is dragged", async () => {
   await open();
   await put(square("a", "red", { x: 0.3, y: 0.3 }), square("b", "blue", { x: 0.5, y: 0.5 }));

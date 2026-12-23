@@ -181,6 +181,57 @@ test("a size scrubbed while the text is being edited inline stays when the edit 
   expect((await layerById(id)).fontSize).toBe(scrubbed);
 });
 
+test("words typed in one text are kept, a step of their own, as another is double-clicked, dragged or clicked, what an IME composes too", async () => {
+  const { window } = ctx;
+  const rendered = () => window.evaluate(() => window.__afterframeTest.waitForRender());
+  const editor = (id) => wrapper(id).locator("[contenteditable]");
+  const said = async () => { await rendered(); const { layers } = await state(); return layers.map(({ text }) => text); };
+  // All of its words are selected as it is double-clicked: what is typed takes their place.
+  const typeIn = async (id) => {
+    await rendered();
+    await wrapper(id).locator("div").first().dblclick();
+    await expect(editor(id)).toBeFocused();
+  };
+  const steps = async () => (await state()).historyIndex;
+  await setLayers([textLayer("one", { x: 0.3 }), textLayer("two", { x: 0.7 })]);
+  const at = await steps();
+
+  await typeIn("one");
+  await window.keyboard.type("Typed");
+  await typeIn("two");
+  await expect(window.locator("[contenteditable]")).toHaveCount(1);
+  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+  // Escape leaves the second one's words, and has nothing of the first's to take back.
+  await window.keyboard.type("Not this");
+  await window.keyboard.press("Escape");
+  await expect(window.locator("[contenteditable]")).toHaveCount(0);
+  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+
+  await typeIn("one");
+  const cdp = await window.context().newCDPSession(window);
+  try {
+    await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+  } finally {
+    await cdp.detach();
+  }
+  await expect(editor("one")).toHaveText("nihao");
+  const from = await pageCentre("two");
+  await drag(from, { x: from.x - 40, y: from.y + 50 });
+  expect([await said(), await steps()]).toEqual([["nihao", "two"], at + 3]);
+  expect((await pageCentre("two")).y).toBeGreaterThan(from.y + 40);
+  await window.keyboard.press("ControlOrMeta+z");
+  await window.keyboard.press("ControlOrMeta+z");
+  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+
+  // All of them taken out, as by a click beside it; the keys are the one's clicked from then on.
+  await typeIn("one");
+  await window.keyboard.press("Backspace");
+  await wrapper("two").locator("div").first().click();
+  expect([await said(), (await state()).selectedIds]).toEqual([["", "two"], ["two"]]);
+  await window.keyboard.press("Backspace");
+  await expect.poll(said).toEqual([""]);
+});
+
 test("a text's rows in the layers panel select, reorder by drag and delete", async () => {
   const first = await ensureLayer();
   const second = await addLayer("Bravo");

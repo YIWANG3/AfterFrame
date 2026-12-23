@@ -995,6 +995,104 @@ test("Enter in a field from the keys gives the focus to the page: the arrows mov
   expect(boardOf(await call("getDocument")).children.filter(({ type }) => type === "instance"), "no template").toEqual([]);
 });
 
+// ── Typed, and the canvas pressed ────────────────────────────────────────────
+
+const fontSize = () => window().locator('[data-editor-panel="text"] [data-editor-section="Font"] input[type="number"]').first();
+const sizesNow = async () => Object.fromEntries((await rendered()).layers.map((layer) => [layer.id, layer.fontSize]));
+const undo = () => step(() => window().keyboard.press("ControlOrMeta+z"), -1);
+// A size typed for the text "a", and not entered.
+async function typeSize(size) {
+  await onCanvas("a").click();
+  await fontSize().click();
+  await window().keyboard.type(String(size));
+}
+
+// A press on the canvas drags, so it takes the focus from nothing by itself: what is typed ends
+// all the same, before the press selects anything.
+test("a size or words typed for one text are that one's when another, or the photo, is pressed on the canvas, and the keys are the canvas's from then on", async () => {
+  await open();
+  expect((await openTool(window(), "text")).panel).toBe("text");
+  await step(() => call("setTestLayers", [textLayer("a", { y: 0.3, fontSize: 70 }), textLayer("b", { y: 0.7, fontSize: 100 })]));
+  // By the photo nothing is selected, and the panel has the text on top, which is b too.
+  const photoBeside = () => window().locator("[data-editor-photo-pan-hotspot]").click({ position: { x: 20, y: 20 } });
+  for (const [next, selectedIds] of [[() => onCanvas("b").click(), ["b"]], [photoBeside, []]]) {
+    await step(async () => {
+      await typeSize(40);
+      await next();
+    });
+    expect([(await state()).selectedIds, await onPage()]).toEqual([selectedIds, true]);
+    await expect(fontSize(), "b's own").toHaveValue("100");
+    expect(await sizesNow()).toEqual({ a: 40, b: 100 });
+    await undo();
+    expect(await sizesNow()).toEqual({ a: 70, b: 100 });
+  }
+
+  await onCanvas("a").click();
+  await window().locator('[data-editor-panel="text"] textarea').first().click();
+  await window().keyboard.press("End");
+  await step(async () => {
+    await window().keyboard.type("lpha");
+    await onCanvas("b").click();
+  });
+  const at = async () => (await rendered()).displayLayers.find(({ id }) => id === "b").x;
+  const from = await at();
+  await step(() => window().keyboard.press("ArrowRight"));
+  expect(await at()).toBeGreaterThan(from);
+  await step(() => window().keyboard.press("Backspace"));
+  expect((await state()).layers.map(({ id, text }) => [id, text])).toEqual([["a", "alpha"]]);
+
+  // A row the keys went through gives them up as a field does.
+  await undo();
+  await rowOf("a").focus();
+  await window().keyboard.press("ArrowUp");
+  expect(await focusedRow()).toBe("b");
+  await onCanvas("a").click();
+  await step(() => window().keyboard.press("ArrowLeft"));
+  expect((await state()).selectedIds).toEqual(["a"]);
+});
+
+test("a size typed for a text and the text at once dragged, scaled or turned on the canvas: both, each a step, from the size typed", async () => {
+  await open();
+  await openTool(window(), "text");
+  await step(() => call("setTestLayers", [textLayer("a", { x: 0.42, y: 0.42, fontSize: 70 })]));
+  const a = async () => (await rendered()).layers[0];
+  const middle = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
+  const grip = (name) => window().locator(`[data-selection-handle="${name}"]`).last();
+  // From the middle of `on` to `to(it, the text's own middle)`.
+  async function pull(on, to) {
+    const [from, about] = [middle(await on.boundingBox()), middle(await onCanvas("a").boundingBox())];
+    const end = to(from, about);
+    await window().mouse.move(from.x, from.y);
+    await window().mouse.down();
+    await window().mouse.move(end.x, end.y, { steps: 6 });
+    await window().mouse.up();
+  }
+  const from = await a();
+  const times = (k) => ({ x, y }, about) => ({ x: about.x + k * (x - about.x), y: about.y + k * (y - about.y) });
+  const GESTURES = {
+    dragged: [() => onCanvas("a"), ({ x, y }) => ({ x: x + 47, y: y + 61 }), (now) => expect([now.fontSize, now.x > from.x + 0.02, now.y > from.y + 0.02]).toEqual([40, true, true])],
+    scaled: [() => grip("resize"), times(2), (now) => expect(now.fontSize).toBe(80)],
+    turned: [() => grip("rotate"), ({ x, y }) => ({ x: x + 60, y: y + 20 }), (now) => expect([now.fontSize, now.rotation > 20]).toEqual([40, true])],
+  };
+  for (const [name, [on, to, check]] of Object.entries(GESTURES)) {
+    await step(async () => {
+      await typeSize(40);
+      await pull(on(), to);
+    }, 2);
+    check(await a());
+    await undo();
+    expect(await a(), `${name}, undone`).toEqual({ ...from, fontSize: 40 });
+    await undo();
+    expect(await a()).toEqual(from);
+  }
+  // One that is only the text's once the field is left: 8, the least, and no smaller by its handle.
+  await step(async () => {
+    await typeSize(5);
+    await pull(grip("resize"), times(0.5));
+  });
+  expect((await a()).fontSize).toBe(8);
+});
+
 test("in Chinese the ratio's cells are one line each, the turn button beside them", async () => {
   await open();
   expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });

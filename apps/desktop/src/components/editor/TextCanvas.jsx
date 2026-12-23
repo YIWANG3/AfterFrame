@@ -333,6 +333,16 @@ const middleOf = ({ x, y, width, height }, rect) => ({
 
 const NONE = Object.freeze([]);
 
+// A press here takes the focus from what has it and is not pressed itself, as any press on a page
+// does; the ones below, which drag, prevent that. So what is being typed ends, a number in the
+// right card, a layer's name in its row or the words of a text here: as it loses the focus it
+// is written to what it was typed for, and drawn, before the press gets to what it is on and
+// selects that or begins to move it. The keys are the canvas's from then on.
+function takeFocus(e) {
+  const focused = document.activeElement;
+  if (focused && !focused.contains(e.target)) focused.blur();
+}
+
 export default function TextCanvas({
   layers,
   // How the stage shows what is selected (layers/stageSelection.js): { moved: { ids, leaves,
@@ -425,10 +435,6 @@ export default function TextCanvas({
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
-      // Blur active contentEditable first so onBlur fires and saves the text
-      if (document.activeElement?.isContentEditable) {
-        document.activeElement.blur();
-      }
       onSelect(new Set());
       setEditingId(null);
     }
@@ -436,10 +442,6 @@ export default function TextCanvas({
 
   const handleBackgroundPanPointerDown = useCallback((e) => {
     if (!onBackgroundPointerDown) return;
-    // Blur active contentEditable first so onBlur fires and saves the text
-    if (document.activeElement?.isContentEditable) {
-      document.activeElement.blur();
-    }
     onSelect(new Set());
     setEditingId(null);
     onBackgroundPointerDown(e);
@@ -626,6 +628,7 @@ export default function TextCanvas({
       ref={containerRef}
       className="absolute inset-0"
       style={{ zIndex: 15 }}
+      onPointerDownCapture={takeFocus}
       onPointerDown={handleBgPointerDown}
     >
       {backgroundPanRect && onBackgroundPointerDown ? (

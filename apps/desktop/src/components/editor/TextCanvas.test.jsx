@@ -310,10 +310,23 @@ describe("a layer locked, pressed, hovered, or selected", () => {
   });
 
   it("an empty place pressed lets go of all of it", () => {
-    vi.stubGlobal("document", { activeElement: null });
     const canvas = canvasOf();
     canvas.tree.props.onPointerDown({ target: canvas, currentTarget: canvas });
     expect(canvas.props.onSelect.mock.calls).toEqual([[new Set()]]);
+  });
+
+  // Of any press here, before it gets to what it is on: a field's number is written as it loses
+  // the focus, to what is selected still.
+  it("pressed anywhere, takes the focus from what has it, but not from the text pressed that is typed in", () => {
+    const canvas = canvasOf();
+    const [words, elsewhere] = [{}, {}];
+    const focused = { contains: (target) => target === words, blur: vi.fn() };
+    vi.stubGlobal("document", { activeElement: focused });
+    canvas.tree.props.onPointerDownCapture({ target: words });
+    expect(focused.blur).not.toHaveBeenCalled();
+    canvas.tree.props.onPointerDownCapture({ target: elsewhere });
+    expect(focused.blur).toHaveBeenCalledTimes(1);
+    expect([canvas.props.onPick, canvas.props.onSelect].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
   });
 });
 
