@@ -85,6 +85,21 @@ describe("a gesture", () => {
     expect([u("a"), u("b"), at()]).toEqual([expect.closeTo(0.7, 12), expect.closeTo(0.5, 12), [3, 4]]);
   });
 
+  it("scales and turns all of it about one point, as one step, and takes none of it to the other side", () => {
+    run(() => h.gestures.start(["a", "own"]));
+    // The photo is the upper three quarters of the artboard: its middle, and what is under it.
+    const about = { x: 0.5, y: 1 };
+    run(() => h.gestures.move({ k: 1.2, about }));
+    run(() => h.gestures.move({ k: 0.4, about }));
+    expect([u("a"), nodeOf("a").anchor.v, nodeOf("a").fontSize]).toEqual([0.5, expect.closeTo(1.1, 9), 16]);
+    run(() => h.gestures.end());
+    expect([sideOf("a"), sideOf("own"), at()]).toEqual(["photo", "board", [3, 4]]);
+    run(() => h.gestures.start(["a", "own"]));
+    run(() => h.gestures.move({ turn: 90, about }));
+    run(() => h.gestures.end());
+    expect([nodeOf("a").rotation, nodeOf("own").rotation, at()]).toEqual([90, 90, [4, 5]]);
+  });
+
   it("is no step where it went nowhere, or came back", () => {
     run(() => h.gestures.end());
     run(() => h.gestures.start(["a"]));

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
+import SelectionBox from "./components/SelectionBox";
 import SelectionHandles from "./components/SelectionHandles";
 import TextCanvas, { editBoxPlace, typedText } from "./TextCanvas";
 
@@ -358,6 +359,108 @@ describe("several dragged together", () => {
     canvas.render();
     expect(line(canvas, "x")).toBeCloseTo(950, 9);
     expect(canvas.props.onGesture.mock.lastCall[0].dx).toBeCloseTo(382 / 1920, 12);
+  });
+});
+
+describe("the one box about several, or a group", () => {
+  // From 250 to 570 across, and from 252 to 388 down.
+  const box = (id, x, y, more) => ({ ...sticker, id, x: x / 1920, y: y / 1080, scale: 100 / 1920, naturalWidth: 100, naturalHeight: 96, ...more });
+  const [a, b, c] = [box("a", 300, 300), box("b", 520, 340), box("c", 1000, 700)];
+  const ROUND = { x: 250, y: 252, width: 320, height: 136 };
+  const both = { moved: { ids: ["g"], leaves: ["a", "b"], isOne: false }, hasHandles: true, outlined: [] };
+  const boxIn = (canvas) => elementsOf(canvas.tree).find(({ type }) => type === SelectionBox)?.props;
+  const close = (want) => Object.fromEntries(Object.entries(want).map(([key, value]) => [key, typeof value === "number" ? expect.closeTo(value, 9) : close(value)]));
+  // The container is where the stage is on the page: under a header 50 px high.
+  function boxed(layers = [a, b, c], more) {
+    const canvas = canvasWith(layers, { selection: both, onResizingChange: vi.fn(), ...more });
+    canvas.tree.props.ref.current = { getBoundingClientRect: () => ({ left: 0, top: 50 }) };
+    return canvas;
+  }
+  // A handle taken from where it is through each point; what the gesture and the box are at the last.
+  function pulled(canvas, name, from, ...points) {
+    boxIn(canvas).onHandle(at(from), name);
+    for (const [x, y, more] of points) listeners.pointermove(at([x, y], more));
+    canvas.render();
+    return [canvas.props.onGesture.mock.lastCall, { ...boxIn(canvas).box, turn: boxIn(canvas).turn }];
+  }
+
+  it("is about where they are drawn, over a group too, and there is none where one has its own handles, or none has", () => {
+    const canvas = boxed();
+    expect(boxIn(canvas).box).toEqual(close(ROUND));
+    // One turned, by its corners; one the plan draws elsewhere, there.
+    canvas.render({ layers: [a, { ...b, rotation: 90 }], placed: new Map([["a", { x: 400 / 1920, y: a.y, scale: 200 / 1920 }]]) });
+    expect(boxIn(canvas).box).toEqual(close({ x: 300, y: 204, width: 268, height: 192 }));
+    canvas.render({ selection: selectionOf("a") });
+    expect(boxIn(canvas)).toBeUndefined();
+    canvas.render({ selection: { ...both, hasHandles: false } });
+    expect(boxIn(canvas)).toBeUndefined();
+  });
+
+  it("is scaled by a corner, the one across staying, in the shape it has", () => {
+    // Twice the way from across, and off to a side of the diagonal.
+    const [w, h] = [320, 136];
+    for (const [name, corner, across] of [["se", [570, 388], [250, 252]], ["nw", [250, 252], [570, 388]], ["ne", [570, 252], [250, 388]], ["sw", [250, 388], [570, 252]]]) {
+      const canvas = boxed();
+      const [dx, dy] = [corner[0] - across[0], corner[1] - across[1]];
+      // The handle is a little off the corner: how far it goes is what counts.
+      const [gesture, drawn] = pulled(canvas, name, [corner[0] + 9, corner[1] + 7], [corner[0] + 9 + dx * 0.5 - dy, corner[1] + 7 + dy * 0.5 + dx]);
+      expect(gesture, name).toEqual([close({ k: 1.5, about: { x: across[0] / 1920, y: across[1] / 1080 } })]);
+      expect(drawn, name).toEqual(close({ x: Math.min(across[0], across[0] + 1.5 * dx), y: Math.min(across[1], across[1] + 1.5 * dy), width: 1.5 * w, height: 1.5 * h }));
+      listeners.pointerup(at([0, 0]));
+      canvas.render();
+      expect(boxIn(canvas).box, `${name}, let go of`).toEqual(close(ROUND));
+    }
+  });
+
+  it("is scaled about its middle while ⌥ is down, and from the corner again once it is not", () => {
+    const canvas = boxed();
+    const [gesture, drawn] = pulled(canvas, "se", [570, 388], [570 + 80, 388 + 34, { altKey: true }]);
+    expect(gesture).toEqual([close({ k: 1.5, about: { x: 410 / 1920, y: 320 / 1080 } })]);
+    expect(drawn).toEqual(close({ x: 170, y: 218, width: 480, height: 204 }));
+    listeners.pointermove(at([570 + 80, 388 + 34]));
+    expect(canvas.props.onGesture.mock.lastCall).toEqual([close({ k: 1.25, about: { x: 250 / 1920, y: 252 / 1080 } })]);
+  });
+
+  it("stops where the first of them is as small or as large as it can be", () => {
+    const canvas = boxed([a, { ...text, id: "b", fontSize: 1000, x: b.x, y: b.y }]);
+    const { x, y, width, height } = boxIn(canvas).box;
+    const corner = [x + width, y + height];
+    expect(pulled(canvas, "se", corner, [corner[0] + 5 * width, corner[1] + 5 * height])[0][0].k).toBeCloseTo(2, 12);
+    // Past the corner across: a sticker of 100 px is a fiftieth of the photo at the least.
+    expect(pulled(canvas, "se", corner, [x - 500, y - 500])[0][0].k).toBeCloseTo((0.02 * 1920) / 100, 12);
+  });
+
+  it("is turned about its middle, as far as the pointer goes round that on the stage, and stops at a right angle", () => {
+    const canvas = boxed();
+    // The stage is 50 px down the page: its middle (410, 320) is at 370 there.
+    const from = [410, 370 - 104];
+    const [gesture, drawn] = pulled(canvas, "rotate", from, [410 + 104 * Math.sin(Math.PI / 6), 370 - 104 * Math.cos(Math.PI / 6)]);
+    expect(gesture).toEqual([close({ turn: 30, about: { x: 410 / 1920, y: 320 / 1080 } })]);
+    expect(drawn).toEqual(close({ ...ROUND, turn: 30 }));
+    listeners.pointermove(at([410 + 104, 370 + 2]));
+    expect(canvas.props.onGesture.mock.lastCall[0].turn).toBe(90);
+    // On past half way round: the shorter way.
+    listeners.pointermove(at([410 - 104, 370 + 60]));
+    expect(canvas.props.onGesture.mock.lastCall[0].turn).toBeCloseTo(-90 - (Math.atan2(60, 104) * 180) / Math.PI, 9);
+    expect(canvas.props.onResizingChange).not.toHaveBeenCalled();
+    listeners.pointerup(at([0, 0]));
+    canvas.render();
+    expect(boxIn(canvas).turn).toBeUndefined();
+  });
+
+  it("begins once it goes anywhere, with what goes, and says which are resized as long as it is held", () => {
+    const canvas = boxed();
+    const { onGestureStart, onGesture, onGestureEnd, onResizingChange, onSelect } = canvas.props;
+    boxIn(canvas).onHandle(at([570, 388]), "se");
+    listeners.pointermove(at([570, 388]));
+    expect([onGestureStart, onGesture].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
+    expect(onResizingChange.mock.calls).toEqual([[new Set(["a", "b"])]]);
+    listeners.pointermove(at([580, 388]));
+    listeners.pointermove(at([590, 388]));
+    listeners.pointerup(at([590, 388]));
+    expect(onGestureStart.mock.calls).toEqual([[["g"]]]);
+    for (const [, options] of onGesture.mock.calls) expect(!!options?.moving, "it goes to no other side").toBe(false);
+    expect([onGestureEnd.mock.calls.length, onResizingChange.mock.lastCall, onSelect.mock.calls.length]).toEqual([1, [null], 0]);
   });
 });
 

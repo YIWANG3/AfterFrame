@@ -3,7 +3,9 @@
 // the photo's own data says and logos keep their side, what is locked and selected by itself
 // stays, what is locked or hidden in a group that goes, goes along; the edges and the middle of
 // all of it snap to what stays, never to one another. What the user put on the artboard and
-// drags wholly onto the photo is the photo's from then on.
+// drags wholly onto the photo is the photo's from then on. One box about all of it, with a
+// handle at each corner and one to turn it, scales it from the corner across and turns it round
+// its middle, strokes and shadows and all, and the file has it as the stage does.
 //
 // A group is put in by loadDocument, as the user's ⌘G would make it.
 
@@ -12,7 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, atCiWindow, closeApp, openEditorOn, closeEditor, dismissToasts, expectSoundDocument } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -277,6 +279,9 @@ test("selected with a template, a text is dragged and the template stays; select
   const frame = async () => (await call("getDocument")).artboards[0].children.find((node) => node.type === "instance");
   const before = await frame();
   await call("selectLayers", [before.id, "t", "locked"]);
+  // Only the text can go, so it has its own handles.
+  await expect(box()).toHaveCount(0);
+  await expect(ownHandles()).toHaveCount(9);
   const from = await placesOf(["t", "locked"]);
   await step(() => drag("t", [70, 45]));
   const way = wayOf(from, await placesOf(["t", "locked"]));
@@ -356,6 +361,7 @@ test("what is locked or hidden in a group goes with it, and is where the group i
     await expect(boxed("c")).toHaveCount(0);
     await click("a");
     expect(await selected()).toEqual(["g"]);
+    expectBox(await box().boundingBox(), await boxRound(["a", "b"]), "about what is seen of it");
     await step(() => drag("a", [83, 61]));
     await rowOf("g").getByRole("button", { name: "Expand", exact: true }).click();
     await step(() => rowOf("c").getByTestId("layer-visibility").click());
@@ -458,4 +464,219 @@ test("the user's own on the artboard is the photo's once it is dragged wholly on
   await step(() => drag("bound", [22, onPhoto]));
   expect((await placesOf(["bound"])).bound.y).toBeLessThan(p.y + p.height);
   expect((await nodesNow()).bound.side).toBe("board");
+});
+
+// ── The box about them ───────────────────────────────────────────────────────
+
+const box = () => window().locator('[data-selection-box="true"]');
+const handle = (name) => box().locator(`[data-selection-box-handle="${name}"]`);
+const ownHandles = () => window().locator("[data-selection-handle]");
+// A handle taken through each way from where it is, in px, and let go of.
+async function pull(name, ...ways) {
+  const from = middleOf(await handle(name).boundingBox());
+  await window().mouse.move(from.x, from.y);
+  await window().mouse.down();
+  for (const [dx, dy] of ways) await window().mouse.move(from.x + dx, from.y + dy, { steps: 10 });
+  await window().mouse.up();
+}
+// The box round these as they are drawn on the stage.
+async function boxRound(ids) {
+  const all = await Promise.all(ids.map(boxOf));
+  const [x, y] = [Math.min(...all.map((b) => b.x)), Math.min(...all.map((b) => b.y))];
+  return { x, y, width: Math.max(...all.map((b) => b.x + b.width)) - x, height: Math.max(...all.map((b) => b.y + b.height)) - y };
+}
+function expectBox(got, want, what, by = 1) {
+  for (const side of ["x", "y", "width", "height"]) expect(Math.abs(got[side] - want[side]), `${what}: ${JSON.stringify([got, want])}`).toBeLessThan(by);
+}
+
+// The edit saved, and the box round each of these colours on it, in px of the page: where the
+// stage has it if it draws what the file has.
+const IS = { red: (r, g, b) => r > 200 && g < 60 && b < 60, green: (r, g, b) => g > 200 && r < 60 && b < 60, blue: (r, g, b) => b > 200 && r < 60 && g < 60 };
+let saves = 0;
+async function saved(...colours) {
+  const file = path.join(tmp, `${saves += 1}.png`);
+  await call("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  await dismissToasts(window());
+  const { data, info: { width, height, channels } } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { board } = await onScreen();
+  return Object.fromEntries(colours.map((colour) => {
+    let [left, top, right, bottom] = [width, height, 0, 0];
+    for (let i = 0; i < width * height; i += 1) {
+      if (!IS[colour](data[i * channels], data[i * channels + 1], data[i * channels + 2])) continue;
+      const [x, y] = [i % width, Math.floor(i / width)];
+      [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x + 1), Math.max(bottom, y + 1)];
+    }
+    const [kx, ky] = [board.width / width, board.height / height];
+    return [colour, { x: board.x + left * kx, y: board.y + top * ky, width: (right - left) * kx, height: (bottom - top) * ky }];
+  }));
+}
+
+test("several selected have one box about them, with a handle at each corner and one to turn it, and none of their own; so has a group", async () => {
+  await open();
+  await put(square("a", "red", { x: 0.2, y: 0.3 }), square("b", "blue", { x: 0.42, y: 0.55, rotation: 30 }), words("t", { x: 0.7, y: 0.4 }));
+  await click("a");
+  await expect(ownHandles()).toHaveCount(9);
+  await expect(box()).toHaveCount(0);
+  await click("b", "Shift");
+  await click("t", "Shift");
+  await expect(ownHandles()).toHaveCount(0);
+  await expect(box().locator("[data-selection-box-handle]")).toHaveCount(5);
+  expectBox(await box().boundingBox(), await boxRound(["a", "b", "t"]), "about all three");
+  // It is not in the way of what is in it.
+  const { x, y, width, height } = await box().boundingBox();
+  await window().mouse.click(x + width * 0.75, y + height * 0.9);
+  expect(await selected()).toEqual([]);
+  await expect(box()).toHaveCount(0);
+
+  await grouped("g", ["a", "b"]);
+  await click("b");
+  expect(await selected()).toEqual(["g"]);
+  expectBox(await box().boundingBox(), await boxRound(["a", "b"]), "about the group");
+  await expect(ownHandles()).toHaveCount(0);
+  await boxed("b").dblclick();
+  await expect(box()).toHaveCount(0);
+  await expect(ownHandles()).toHaveCount(9);
+});
+
+test("pulled by a corner all of it is scaled from the one across: places, sizes, strokes and shadows alike, as one step, each on the side it was on, and the file has it so", async () => {
+  await open();
+  await withMargin();
+  const ids = ["a", "b", "own", "t"];
+  await put(
+    square("a", "red", { x: 0.2, y: 0.3 }), square("b", "blue", { x: 0.5, y: 0.8, shadow: true, shadowX: 0, shadowY: 6, shadowBlur: 9 }),
+    words("t", { x: 0.45, y: 0.45, strokeEnabled: true, strokeWidth: 3, strokeColor: "#202020", glow: true, glowBlur: 8 }), own(square("own", "green", { x: 0.35, y: 0.6 })),
+  );
+  await call("selectLayers", ids);
+  const [before, from, was] = [await box().boundingBox(), await placesOf(ids), await nodesNow()];
+  const file = await saved("red");
+  expectBox(file.red, await boxOf("a"), "a, in the file as on the stage");
+  await call("traceLayerCanvas", true);
+  await step(() => pull("se", [before.width * 0.3, before.height * 0.3], [before.width * 0.6, before.height * 0.6]));
+  const composes = await call("traceLayerCanvas", false);
+  expect(composes.filter(({ held }) => ["b", "t"].every((id) => held?.includes(id))).length, "drawn from the pictures there are").toBeGreaterThan(2);
+  await settled();
+  const now = await nodesNow();
+  const k = now.a.scale / was.a.scale;
+  expect(k).toBeCloseTo(1.6, 2);
+  const ratios = {
+    b: now.b.scale / was.b.scale, own: now.own.height / was.own.height, "b's shadow": now.b.shadowBlur / was.b.shadowBlur,
+    t: now.t.fontSize / was.t.fontSize, "t's stroke": now.t.strokeWidth / was.t.strokeWidth, "t's glow": now.t.glowBlur / was.t.glowBlur,
+  };
+  for (const [what, ratio] of Object.entries(ratios)) expect(ratio, what).toBeCloseTo(k, 9);
+  // From the corner across, which has not moved.
+  const to = await placesOf(ids);
+  for (const id of ids) {
+    expectWay([to[id].x - before.x, to[id].y - before.y], [k * (from[id].x - before.x), k * (from[id].y - before.y)], id);
+  }
+  expectBox(await box().boundingBox(), { ...before, width: k * before.width, height: k * before.height }, "the box");
+  // Though b is all in the margin by now, and the artboard's own all on the photo.
+  expect((await boxOf("b")).y).toBeGreaterThan((await onScreen()).photo.y + (await onScreen()).photo.height);
+  expect(ids.map((id) => now[id].side)).toEqual(["photo", "photo", "board", "photo"]);
+  const { red, blue, green } = await saved("red", "blue", "green");
+  for (const [id, got] of [["a", red], ["b", blue], ["own", green]]) expectBox(got, await boxOf(id), `${id}, in the file as on the stage`);
+  // What the canvas draws is where the boxes are.
+  const { nodes } = await settled();
+  for (const id of ids) {
+    const [drawn, hit] = [nodes.find((node) => node.id === id).box, await boxOf(id)];
+    expectWay([middleOf(drawn).x, middleOf(drawn).y], [middleOf(hit).x, middleOf(hit).y], `${id}, drawn`);
+  }
+
+  // With ⌥, about its middle; and back again is what it was.
+  const large = await box().boundingBox();
+  await step(async () => {
+    await window().keyboard.down("Alt");
+    await pull("nw", [large.width * 0.25, large.height * 0.25]);
+    await window().keyboard.up("Alt");
+  });
+  const small = await box().boundingBox();
+  expect(small.width / large.width).toBeCloseTo(0.5, 2);
+  expectWay([middleOf(small).x, middleOf(small).y], [middleOf(large).x, middleOf(large).y], "its middle");
+  await step(() => press("ControlOrMeta+z"), -1);
+  await step(() => press("ControlOrMeta+z"), -1);
+  expect(await nodesNow()).toEqual(was);
+});
+
+test("turned by its handle all of it goes round the middle of the box, as far as the pointer, as one step, and the file has it so; the box is upright again", async () => {
+  await open();
+  const ids = ["a", "b", "t"];
+  await put(square("a", "red", { x: 0.35, y: 0.35 }), square("b", "blue", { x: 0.6, y: 0.6, rotation: 20 }), words("t", { x: 0.55, y: 0.4 }));
+  await grouped("g", ["a", "b"]);
+  await call("selectLayers", ["g", "t"]);
+  const [before, from, was] = [await box().boundingBox(), await placesOf(ids), await nodesNow()];
+  const middle = middleOf(before);
+  const grip = middleOf(await handle("rotate").boundingBox());
+  const { historyIndex } = await rendered();
+  const radius = middle.y - grip.y;
+  const to = (degrees) => [middle.x + radius * Math.sin((degrees * Math.PI) / 180), middle.y - radius * Math.cos((degrees * Math.PI) / 180)];
+  await window().mouse.move(grip.x, grip.y);
+  await window().mouse.down();
+  await window().mouse.move(...to(20), { steps: 5 });
+  await window().mouse.move(...to(35), { steps: 5 });
+  // The box goes round with them while it is held.
+  await expect.poll(async () => (await box().evaluate((el) => el.style.transform))).toMatch(/^rotate\(3[45]/);
+  await window().mouse.up();
+  await expect.poll(async () => (await rendered()).historyIndex).toBe(historyIndex + 1);
+  const now = await nodesNow();
+  const turn = now.a.rotation;
+  expect(Math.abs(turn - 35)).toBeLessThan(0.5);
+  for (const id of ids) expect(now[id].rotation - was[id].rotation, id).toBeCloseTo(turn, 9);
+  const [cos, sin] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
+  const round = await placesOf(ids);
+  for (const id of ids) {
+    const [x, y] = [from[id].x - middle.x, from[id].y - middle.y];
+    expectWay([round[id].x - middle.x, round[id].y - middle.y], [x * cos - y * sin, x * sin + y * cos], id);
+  }
+  expect(await box().evaluate((el) => el.style.transform)).toBe("");
+  expectBox(await box().boundingBox(), await boxRound(ids), "about them as they are now");
+  const { red, blue } = await saved("red", "blue");
+  for (const [id, got] of [["a", red], ["b", blue]]) expectBox(got, await boxOf(id), `${id}, in the file as on the stage`, 1.5);
+  await step(() => press("ControlOrMeta+z"), -1);
+  expect(await nodesNow()).toEqual(was);
+});
+
+test("with the photo or the artboard among what is selected there are no handles, and only the rest is dragged", async () => {
+  await open();
+  await put(square("a", "red", { x: 0.3, y: 0.3 }), square("b", "blue", { x: 0.5, y: 0.5 }));
+  const doc = await call("getDocument");
+  const { id: board, driver } = doc.artboards[0];
+  const isAt = async () => { const { board: b, photo: p } = await onScreen(); return [b, p, photoIn(await call("getDocument")).geometry]; };
+  const stays = await isAt();
+  for (const other of [driver, board]) {
+    await call("selectLayers", [other, "a", "b"]);
+    await expect.poll(selected).toEqual([other, "a", "b"].sort());
+    await expect(box()).toHaveCount(0);
+    await expect(ownHandles()).toHaveCount(0);
+    const from = await placesOf(["a", "b"]);
+    await step(() => drag("a", [30, 60]));
+    const way = wayOf(from, await placesOf(["a", "b"]));
+    expect(Math.hypot(...way.a)).toBeGreaterThan(50);
+    expectWay(way.b, way.a, "the other");
+    expect(await isAt()).toEqual(stays);
+  }
+  await call("selectLayers", ["a", "b"]);
+  await expect(box()).toHaveCount(1);
+});
+
+test("in CI's window, the layers panel open, each corner of the box can be pulled", async () => {
+  await atCiWindow(ctx, async () => {
+    await open();
+    await call("setLayersPanel", true);
+    try {
+      await put(square("a", "red", { x: 0.3, y: 0.35 }), words("t", { x: 0.6, y: 0.6 }));
+      await call("selectLayers", ["a", "t"]);
+      const { a } = await nodesNow();
+      const inwards = { nw: [30, 20], ne: [-30, 20], se: [-30, -20], sw: [30, -20] };
+      for (const [name, way] of Object.entries(inwards)) {
+        const at = middleOf(await handle(name).boundingBox());
+        const under = await window().evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset.selectionBoxHandle ?? null, at);
+        expect(under, "it is what is under the pointer there").toBe(name);
+        await step(() => pull(name, way));
+        expect((await nodesNow()).a.scale, name).toBeLessThan(a.scale * 0.97);
+        await step(() => press("ControlOrMeta+z"), -1);
+      }
+    } finally {
+      await call("setLayersPanel", false);
+    }
+  });
 });

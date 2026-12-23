@@ -440,9 +440,9 @@ export default function EditorOverlay({
   // it draws them; once the text is no longer typed in, from the document again.
   const [typedLayerId, setTypedLayerId] = useState(null);
   const typedBoxRef = useRef(null);
-  // The layer resized by its handle on the stage (TextCanvas): a text with effects is held
-  // while it is (R5's risk 18).
-  const [resizedLayerId, setResizedLayerId] = useState(null);
+  // The layers resized by a handle on the stage (TextCanvas), their ids: a text with effects is
+  // held while it is (R5's risk 18), and each of several.
+  const [resizedLayers, setResizedLayers] = useState(null);
   const layerCanvasRef = useRef(null);
   // The words typed drawn where the layout will put the text with them: one pinned to its
   // left or right across the artboard (a frame's) keeps that edge, moved as the layout moves
@@ -2079,7 +2079,7 @@ export default function EditorOverlay({
                   settled={latticeOn ? stageSettled : undefined}
                   typed={typedLayerId}
                   typedBox={typedBoxRef}
-                  resizing={resizedLayerId}
+                  resizing={resizedLayers}
                   pictures={stickerImageCache}
                 />
                 {/* Of one opening: the same id is another text in the next one's document. */}
@@ -2100,7 +2100,7 @@ export default function EditorOverlay({
                   onEditingChange={setTypedLayerId}
                   onDraft={draftTyped}
                   editBoxRef={typedBoxRef}
-                  onResizingChange={setResizedLayerId}
+                  onResizingChange={setResizedLayers}
                   pinnedSide={pinnedSide}
                   tool={tool}
                   backgroundPanRect={planPhotoRect || screenImageRect}

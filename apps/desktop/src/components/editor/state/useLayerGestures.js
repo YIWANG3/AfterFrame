@@ -2,7 +2,7 @@
 // (doc/transformNodes.js): written live on the way, and one step once it is let go of.
 
 import { useRef } from "react";
-import { startGesture, transformed } from "../doc/transformNodes";
+import { asOne, startGesture, transformed } from "../doc/transformNodes";
 
 /**
  * @param {object} edit  useEditDocument's: { editRef, contextOf, crossings, applyDoc,
@@ -11,8 +11,8 @@ import { startGesture, transformed } from "../doc/transformNodes";
  *   start(ids): something was pressed, and has moved. A run of edits that is waiting is a step
  *     of its own first: its timer would make one of half the drag
  *   move(whole, { moving }): how far all of it is by now, all of the way since `start`: a move
- *     of transformNodes', for each layer the same. moving: whether it is dragged, and can go to
- *     the other side, off the photo or onto it; nothing does that is scaled or turned
+ *     of all of it (asOne). moving: whether it is dragged, and can go to the other side, off the
+ *     photo or onto it; nothing does that is scaled or turned
  *   end(): let go of: a step, where anything came of it
  *   nudge(ids, { dx, dy }): an arrow key's press, or one of its repeats, as far again. All a key
  *     held down does is one step (editHistory.nudge)
@@ -23,8 +23,7 @@ export function useLayerGestures({ editRef, contextOf, crossings, applyDoc, comm
   const runRef = useRef(null); // { ids, gesture, dx, dy, doc }: `doc`, as its last press left it
 
   function written(doc, gesture, whole, { moving }) {
-    const moves = Object.fromEntries(gesture.items.map(({ id }) => [id, whole]));
-    const next = transformed(doc, gesture, moves, { judges: moving ? "drag" : false });
+    const next = transformed(doc, gesture, asOne(gesture, whole), { judges: moving ? "drag" : false });
     crossings.note(doc, next, { dragged: true });
     return next;
   }

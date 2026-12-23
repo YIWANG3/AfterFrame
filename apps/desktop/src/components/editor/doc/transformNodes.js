@@ -390,6 +390,24 @@ function putAcross(doc, gesture, crossing) {
   return out;
 }
 
+/**
+ * One move of all that a gesture has, as transformed takes it.
+ * @param {object} whole  a move, each leaf's the same; or with `about`, a point of the artboard
+ *   ({ x, y }, fractions of it), all of it scaled (`k`) or turned (`turn`) about that as one
+ *   thing: what is in it goes as far from it, and its outlines, shadows and glows grow with it
+ */
+export function asOne({ items, ctx: { layout } }, { about, ...move }) {
+  const { w, h } = layout.size;
+  const { k = 1, turn = 0 } = move;
+  const radians = (turn * Math.PI) / 180;
+  const [cos, sin] = [k * Math.cos(radians), k * Math.sin(radians)];
+  return Object.fromEntries(items.map(({ id, center }) => {
+    if (!about) return [id, move];
+    const [x, y] = [center.x - about.x * w, center.y - about.y * h];
+    return [id, { ...move, dx: (x * cos - y * sin - x) / w, dy: (x * sin + y * cos - y) / h, ...(says(move, "k") && { effects: true }) }];
+  }));
+}
+
 /** Moves given by what is moved as one, a group by its own id, as transformed takes them: a
  *  group's is each of its leaves', what is hidden or locked too. */
 export function perLeaf(doc, moves) {

@@ -949,6 +949,21 @@ describe("layerCompositor", () => {
         node(sticker({ id: "s", outlineWidth: 16, outlineColor: "#ff0000", scale: 0.35 }))], { width: 1.6 * W, height: 1.6 * H, hold: true }).rasters).toBe(5);
     });
 
+    it("holds one scaled with its stroke, shadows and glow, and not one scaled with but some of them", () => {
+      const { ctx, comp, view } = setup();
+      const words = (k, more) => text({
+        id: "t", fontSize: 60 * k, strokeEnabled: true, strokeWidth: 3 * k, shadow: true, shadowX: 2 * k, shadowY: 4 * k, shadowBlur: 7 * k, glow: true, glowBlur: 11 * k, ...more,
+      });
+      const picture = (k, more) => sticker({ id: "s", outlineWidth: 16, scale: 0.2 * k, shadow: true, shadowX: 0, shadowY: 5 * k, shadowBlur: 9 * k, glowBlur: 24 * k, ...more });
+      const at = (k, more) => [node(words(k, more)), node(picture(k, more))];
+      comp.compose(ctx, at(1), view);
+      const hold = new Set(["t", "s"]);
+      for (const k of [1.1, 1.37, 0.73]) expect(comp.compose(ctx, at(k), { ...view, hold }).rasters).toBe(2);
+      expect(comp.stats().nodes.map(({ stale }) => stale)).toEqual([true, true]);
+      expect(comp.compose(ctx, at(0.73, { shadowBlur: 9 }), { ...view, hold }).rasters).toBe(4);
+      expect(comp.compose(ctx, at(1.5, { shadowBlur: (9 * 1.5) / 0.73, shadowColor: "#ff0000" }), { ...view, hold }).rasters).toBe(6);
+    });
+
     it("makes one held that it never drew: there is nothing to stretch", () => {
       const { ctx, comp, view } = setup();
       expect(comp.compose(ctx, [node(text())], { ...view, hold: true })).toEqual({ draws: 1, rasters: 1, settled: true });

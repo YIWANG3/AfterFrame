@@ -61,7 +61,7 @@ describe("TextCanvas tells the layer canvas", () => {
     expect(onEditingChange).toHaveBeenLastCalledWith(null);
   });
 
-  it("the layer its handle resizes, as that begins, and null as it ends; not a move or a turn", () => {
+  it("the layers a handle resizes, as that begins, and null as it ends; not a move or a turn", () => {
     const onResizingChange = vi.fn();
     const canvas = host({ onResizingChange });
     const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
@@ -72,10 +72,10 @@ describe("TextCanvas tells the layer canvas", () => {
     }
     expect(onResizingChange).not.toHaveBeenCalled();
     layerProps(canvas).onHandle(pointer([700, 324]), "resize");
-    expect(onResizingChange.mock.calls).toEqual([["t"]]);
+    expect(onResizingChange.mock.calls).toEqual([[new Set(["t"])]]);
     listeners.pointermove(pointer([760, 324]));
     listeners.pointerup(pointer([760, 324]));
-    expect(onResizingChange.mock.calls).toEqual([["t"], [null]]);
+    expect(onResizingChange.mock.calls).toEqual([[new Set(["t"])], [null]]);
   });
 
   it("nothing more of a drag held as it is taken down: another document can have that id", () => {
