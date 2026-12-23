@@ -979,24 +979,12 @@ export function createEditorTestApi(latest, hooks) {
     // changes. `fields`: { visible, locked, name }, each left as it is where undefined; the
     // photo and the artboard are neither hidden nor locked.
     setLayerFields: (h, ids, fields) => h.setLayerFields(ids, fields),
-    // The children of `parentId` (the photo's or the artboard's id) in this order, the
-    // first at the bottom.
-    orderLayers: (h, parentId, ids) => h.orderLayers(parentId, ids),
     // Each one place up (1) or down (-1) among its siblings.
     stepLayers: (h, ids, by) => h.stepLayers(ids, by),
     deleteLayers: (h, ids) => h.deleteLayers(ids),
-    // Its menu's Group, Ungroup, Attach to Photo, Detach from Photo and Detach Frame, and
-    // rows dropped under `parentId` over `above` (null: under all of it), as the user does
-    // them (state/useTreeEdits.js): each a step, and what it makes selected. → whether it is
-    // one; it can come later, once what it waits for has.
-    groupLayers: (h, ids) => h.treeEdits.group(ids),
-    ungroupLayers: (h, ids) => h.treeEdits.ungroup(ids),
-    attachLayers: (h, ids) => h.treeEdits.attach(ids),
-    detachLayers: (h, ids) => h.treeEdits.detach(ids),
-    detachFrame: (h) => h.treeEdits.detachFrame(),
-    reparentLayers: (h, ids, parentId, above = null) => h.treeEdits.move(ids, { parentId, above }),
-    // Why each of those can't be done of these, null where it can (doc/layerActions.js).
-    getLayerActions: (h, ids) => h.treeEdits.actionsOf(ids),
+    // Its menu's Group, as the user does it (state/useTreeEdits.js): the group is selected.
+    // → whether it was a step.
+    groupLayers: (h, ids) => h.groupLayers(ids),
     // The box around several layers, or a group, on the stage (SelectionBox.jsx): where it is
     // in the window, { x, y, width, height }; null where there is none.
     getSelectionBox: () => {

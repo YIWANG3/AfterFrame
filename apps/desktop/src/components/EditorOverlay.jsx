@@ -35,7 +35,7 @@ import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
 import {
-  deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+  deletable, deleteNodes, kindOf, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
@@ -1468,9 +1468,7 @@ export default function EditorOverlay({
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
-    orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
-    stepLayers: stepRows,
-    treeEdits,
+    stepLayers: stepRows, groupLayers: treeEdits.group,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does; with `layers`, the stickers'
     // pictures and the depth field a save draws them with.
