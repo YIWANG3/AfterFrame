@@ -20,19 +20,23 @@ import NumberInput, { formatNumber } from "./NumberInput";
 // whole number up to a cap; the slider covers the useful part). `holdRange` is
 // for a range whose ends reach as far as the value (the sticker's size): they
 // stay where they were while the range is pressed, or they would come in under
-// the pointer and the value would not follow it.
+// the pointer and the value would not follow it. `mixed` is for one row over
+// several things whose values differ: the word the empty number field says in
+// their place, `value` null and the range at its lower end; what is moved or
+// typed is all of theirs.
 export function SliderRow({
   label, min, max, step = 1, value, onChange, onCommit,
   suffix, prefix, decimals, format,
   layout = "inline", valueMode = "input", compact, className, resetValue,
-  inputMin, inputMax, holdRange, inputClassName, labelClassName,
+  inputMin, inputMax, holdRange, mixed, inputClassName, labelClassName,
   testId, inputTestId, ariaLabel,
 }) {
   const [held, setHeld] = useState(null); // the range's ends when the press began
   const lo = Math.min(min, held?.min ?? min);
   const hi = Math.max(max, held?.max ?? max);
   const rangeValue = Math.min(hi, Math.max(lo, Number.isFinite(value) ? value : lo));
-  const commitRange = onCommit ? (e) => onCommit(Number(e.currentTarget.value)) : undefined;
+  // Pressed and let go of without moving it, a range of mixed values has none to give.
+  const commitRange = onCommit && !mixed ? (e) => onCommit(Number(e.currentTarget.value)) : undefined;
   const range = (
     <input
       type="range" min={lo} max={hi} step={step} value={rangeValue}
@@ -46,6 +50,7 @@ export function SliderRow({
       className={layout === "stacked" ? "mt-1 w-full" : "min-w-0 flex-1"}
       data-testid={testId}
       aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)}
+      aria-valuetext={mixed}
     />
   );
 
@@ -57,7 +62,7 @@ export function SliderRow({
         drag
         value={value}
         min={inputMin ?? min} max={inputMax ?? max} step={step}
-        decimals={decimals} prefix={prefix}
+        decimals={decimals} prefix={prefix} placeholder={mixed}
         onChange={onChange} onCommit={onCommit}
         className={inputClassName ?? "w-11"}
         testId={inputTestId}

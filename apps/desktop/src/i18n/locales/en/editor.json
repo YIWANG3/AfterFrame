@@ -155,6 +155,7 @@
     "background": "Background",
     "padding": "Padding",
     "opacity": "Opacity",
+    "mixed": "Mixed",
     "blur": "Blur",
     "soft": "Soft",
     "stroke": "Stroke",
