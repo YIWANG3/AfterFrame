@@ -820,6 +820,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     readImageMetadata(imagePath) {
       return callJson(["read-image-metadata", "--path", String(imagePath)]);
     },
+    readSharingFields(imagePath) {
+      return callJson(["read-image-metadata", "--path", String(imagePath), "--sharing"]);
+    },
     // A full-size JPEG of an original the renderer can't decode (HEIF, PSD,
     // TIFF, where there is no sips); media:// serves it in the original's place.
     transcodeImage(sourcePath, outputPath, { quality, exportPng } = {}) {

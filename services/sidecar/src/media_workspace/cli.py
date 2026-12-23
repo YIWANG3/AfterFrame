@@ -912,6 +912,7 @@ def build_parser() -> argparse.ArgumentParser:
     # with sharp's withExif — sharp cannot copy EXIF between pixel buffers).
     read_meta_p = subparsers.add_parser("read-image-metadata", parents=[common])
     read_meta_p.add_argument("--path", type=Path, required=True)
+    read_meta_p.add_argument("--sharing", action="store_true", help="Read allowed fields for a filtered export")
 
     # A full-size JPEG of an original the renderer can't decode (HEIF, PSD, TIFF,
     # where there is no sips): Electron's media:// serves it in the original's place.
@@ -1020,6 +1021,10 @@ def _cmd_transcode_image(args) -> int:
 
 
 def _cmd_read_image_metadata(args) -> int:
+    if args.sharing:
+        from .metadata import sharing_fields
+        print(json.dumps(sharing_fields(args.path), ensure_ascii=False))
+        return 0
     meta = extract_image_candidate(args.path)
     print(json.dumps({
         "capture_time": meta.capture_time,

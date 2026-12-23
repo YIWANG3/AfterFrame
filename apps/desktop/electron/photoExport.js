@@ -5,6 +5,7 @@ const path = require("node:path");
 const sharp = require("./sharp");
 const { fitPhoto } = require("./photoCompression");
 const { sampleSource, previewKey } = require("./photoPreview");
+const { sharingPolicy, attach, verify } = require("./photoMetadata");
 const { validCompression } = require("../shared/photoCompression.mjs");
 const { isAnimatedPng, optimizePng } = require("./ipc/pngText");
 const { fileIdentity } = require("./ipc/renditionInfo");
@@ -22,7 +23,7 @@ async function photoVersion(source) {
   return stat ? [identity, stat.ino, stat.ctimeNs, stat.mtimeNs].join("|") : null;
 }
 
-function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encodeCopy, transcodeImage, getUserDataPath }) {
+function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encodeCopy, transcodeImage, getUserDataPath, readSharingFields }) {
   // Check again at write time: a source can be replaced while the dialog is open.
   async function inspect(source) {
     if (!path.isAbsolute(source) || !["image", "raw"].includes(kindOf(source)) || !await isAllowed(source)) {
@@ -90,9 +91,9 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
   }
 
   async function encode(options, pixels, info, cancelled, original, keepMiss) {
-    const { source, format, size, background, compression } = options;
+    const { source, format, size, background, compression, metadata } = options;
     const target = photoSize(original, size);
-    const unchanged = info.upright && info.format === format && source === pixels.sourcePath &&
+    const unchanged = metadata === "keep" && info.upright && info.format === format && source === pixels.sourcePath &&
       original.width === target.width && original.height === target.height && !(format === "jpeg" && info.alpha);
     const limit = compression.mode === "limit";
     if (unchanged && (compression.optimize || (limit && (await fs.stat(source)).size <= compression.bytes))) {
@@ -109,7 +110,12 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
 
     // Build the oriented source with its metadata once, then clone the
     // unencoded pipeline for each trial, never a previous JPEG.
-    const base = await encodeCopy({ ...pixels, quality: compression.quality ?? DEFAULT_QUALITY }, format);
+    const policy = metadata === "keep" ? null : await sharingPolicy(source, metadata, readSharingFields);
+    // A fresh pipeline strips all metadata. Match the viewer's orientation
+    // for WebP. Read allowed fields from the original even for RAW and HEIC.
+    const base = policy
+      ? sharp(pixels.sourcePath, { limitInputPixels: false, autoOrient: info.format !== "webp" }).withIccProfile("srgb")
+      : await encodeCopy({ ...pixels, quality: compression.quality ?? DEFAULT_QUALITY }, format);
     async function render(dim, quality) {
       const pipeline = base.clone();
       if (dim.width !== original.width || dim.height !== original.height) {
@@ -118,19 +124,23 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
       if (format === "jpeg" && info.alpha) pipeline.flatten({ background });
       if (format === "jpeg") pipeline.jpeg({ quality });
       if (format === "webp") pipeline.webp({ quality });
+      if (format === "png") pipeline.png();
       const { data, info: output } = await pipeline.toBuffer({ resolveWithObject: true });
       if (output.width !== dim.width || output.height !== dim.height) throw new Error("Invalid photo dimensions");
-      return data;
+      const fresh = policy ? attach(data, format, policy, dim) : { data };
+      const final = compression.optimize && !cancelled() ? await optimizePng(fresh.data) : fresh.data;
+      if (policy) await verify(final, format, policy, fresh.block);
+      return final;
     }
     if (limit) return fitPhoto({ original, target, compression, render, cancelled, keepMiss });
     if (cancelled()) return { problem: "cancelled" };
-    const encoded = await render(target, compression.quality);
-    const data = compression.optimize && !cancelled() ? await optimizePng(encoded) : encoded;
+    const data = await render(target, compression.quality);
     return { data, bytes: data.length, ...target, quality: compression.quality };
   }
 
   function checked(options) {
-    const { format, background, quality, size = { mode: "original" } } = options;
+    const { format, background, quality, size = { mode: "original" }, metadata = "keep" } = options;
+    if (!["keep", "location", "credit", "strip"].includes(metadata)) throw new Error("Invalid metadata choice");
     if (!validSize(size)) throw new Error("Invalid photo size");
     if (!Object.hasOwn(EXPORT_FORMATS, format)) throw new Error("Invalid photo export");
     if (format === "jpeg" && !/^#[0-9a-f]{6}$/i.test(background)) throw new Error("Invalid JPEG background");
@@ -138,7 +148,7 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
       ? format === "png" ? { mode: "png", optimize: false } : { mode: "quality", quality: qualityOf(quality) }
       : options.compression;
     if (!validCompression(format, compression)) throw new Error("Invalid compression settings");
-    return { ...options, compression, size };
+    return { ...options, compression, size, metadata };
   }
 
   const active = new Map();
@@ -205,6 +215,7 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     } catch (error) {
       if (isSpaceError(error)) throw error;
       if (cancelled()) return { problem: "cancelled" };
+      if (!writing && options.metadata !== "keep") return { problem: "unverified" };
       return { problem: writing ? "write" : "decode" };
     } finally {
       if (active.get(id) === token) active.delete(id);

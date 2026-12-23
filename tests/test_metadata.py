@@ -22,6 +22,7 @@ from media_workspace.metadata import (
     extract_image_candidate,
     extract_raw_metadata,
     quick_fingerprint,
+    sharing_fields,
     stem_key,
 )
 
@@ -476,6 +477,35 @@ class ExifToolTest(unittest.TestCase):
         metadata = extract_raw_metadata(path)
         self.assertIsNone(metadata.camera_model)
         self.assertIsNone(metadata.capture_time)
+
+    def test_sharing_fields_are_fresh_and_only_include_credits_and_shooting_information(self) -> None:
+        raw = self.root / "camera.dng"
+        raw.write_bytes(_build_tiff(ifd0=[
+            (0x010F, 2, "Canon"), (0x013B, 2, "林晓"), (0x8298, 2, "© 林晓"),
+            (0x010E, 2, "private caption"), (0x0131, 2, "private software"),
+        ]))
+        fields = sharing_fields(raw)
+        assert fields
+        self.assertEqual((fields["artist"], fields["copyright"], fields["camera_make"]), ("林晓", "© 林晓", "Canon"))
+        self.assertFalse({"software", "gps_longitude", "gps_latitude", "capture_ids"} & fields.keys())
+        self.assertNotIn("private", str(fields))
+        heic = sharing_fields(FIXTURES / "heic" / "iphone-style.heic")
+        assert heic
+        self.assertEqual(heic["camera_model"], "Canon EOS R6m2")
+        with patch.object(exiftool, "shared") as shared:
+            tags = {"File:FileType": "JPEG", "XMP-dc:Creator": ["林晓", "Ann"], "IPTC:CopyrightNotice": "© 林晓",
+                    "XMP-exif:GPSLatitude": "11.2", "IPTC:City": "private"}
+            shared.return_value.read.return_value = tags
+            fields = sharing_fields(raw)
+            assert fields
+            self.assertEqual((fields["artist"], fields["copyright"]), ("林晓, Ann", "© 林晓"))
+            self.assertNotIn("private", str(fields))
+            shared.return_value.read.return_value = {**tags, "ExifTool:Warning": "unreadable"}
+            self.assertIsNone(sharing_fields(raw))
+            shared.return_value.read.side_effect = exiftool.ExifToolError("private")
+            self.assertIsNone(sharing_fields(raw))
+            shared.return_value = None
+            self.assertIsNone(sharing_fields(raw))
 
     def test_threads_share_the_processes(self) -> None:
         heic = FIXTURES / "heic" / "iphone-style.heic"

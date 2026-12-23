@@ -6,7 +6,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, galleryCards, importAndWait } = require("./helpers/app");
-const { turnHeifClockwise, writeSyntheticDng, readExif } = require("./helpers/images");
+const { turnHeifClockwise, writeSyntheticDng, readExif, writeExif } = require("./helpers/images");
 
 sharp.cache(false);
 
@@ -679,6 +679,146 @@ test("a narrow preview switches with the keyboard and drops a replaced source wi
     await expect(dialog).toHaveCount(0);
     expect(fs.readdirSync(out)).toEqual([]);
     await expect(galleryCards(w)).toHaveCount(1);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+// #706. ExifTool reads every group of the actual deliveries, independently
+// of the application's block verifier. Use synthetic private values only.
+test("filter location from the real export and preview and retain only the chosen credits", async () => {
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "export-privacy", catalogFixture: "empty", lightboxGpu: false });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const photo = path.join(dir, "portrait.jpg");
+    const phone = path.join(dir, "phone.heic");
+    const raw = path.join(dir, "sensor.dng");
+    const thumb = path.join(userDataDir, "thumbnail.jpg");
+    await sharp({ create: { width: 40, height: 30, channels: 3, background: "#126633" } }).jpeg().toFile(thumb);
+    await sharp({ create: { width: 800, height: 640, channels: 3, background: "#49527c" } }).jpeg().toFile(photo);
+    const credits = { "IFD0:Artist": "林晓", "IFD0:Copyright": "© 2026 林晓" };
+    writeExif(photo, {
+      ...credits, "IFD0:Orientation": 6, "IFD0:Model": "Camera 1", "ExifIFD:SerialNumber": "private-serial",
+      "GPS:GPSLatitude": 12.25, "GPS:GPSLatitudeRef": "N", "GPS:GPSLongitude": 33.75, "GPS:GPSLongitudeRef": "E",
+      "XMP-photoshop:City": "private-city", "IPTC:City": "private-place", "XMP-exif:GPSLatitude": "12.25",
+      "ThumbnailImage<": thumb,
+    });
+    fs.copyFileSync(path.join(__dirname, "fixtures/heic/iphone-style.heic"), phone);
+    turnHeifClockwise(phone);
+    await writeSyntheticDng(raw, { previewWidth: 256, previewHeight: 144 });
+    writeExif(raw, credits);
+    const xmpOnly = path.join(dir, "xmp.jpg");
+    await sharp({ create: { width: 420, height: 220, channels: 3, background: "#a06573" } }).jpeg().toFile(xmpOnly);
+    writeExif(xmpOnly, { "XMP-dc:Creator": "林晓", "XMP-dc:Rights": "© 2026 林晓", "XMP-photoshop:City": "private-city" });
+    const all = (file) => readExif(file, { allGroups: true });
+    const original = all(photo);
+    expect(Object.keys(original).some((key) => key.includes("GPSLatitude"))).toBe(true);
+    expect(Object.keys(original).some((key) => key.includes("ThumbnailImage"))).toBe(true);
+    expect(Object.values(original)).toContain("private-city");
+    expect(Object.values(original)).toContain("private-place");
+    const originals = [photo, phone, raw, xmpOnly].map((file) => [file, fs.readFileSync(file)]);
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(4);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(3).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 4 photos" });
+    const metadata = dialog.getByLabel("Metadata");
+    await expect(metadata).toHaveValue("keep");
+    await dialog.getByRole("button", { name: "Preview one" }).click();
+    const output = dialog.locator('img[alt="Export"]');
+    await expect(output).toHaveAttribute("src", /^blob:/, { timeout: 20_000 });
+    const originalUrl = await output.getAttribute("src");
+    await metadata.selectOption("location");
+    await expect(dialog.getByText(/can still reveal a place/)).toBeVisible();
+    await expect(output).toHaveAttribute("src", /^blob:/, { timeout: 20_000 });
+    expect(await output.getAttribute("src")).not.toBe(originalUrl);
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+
+    function filtered(file) {
+      const tags = all(file);
+      expect(Object.keys(tags).filter((key) => /GPS|XMP|IPTC|City|Thumbnail|SerialNumber|MakerNote|PreviewImage/.test(key))).toEqual([]);
+      expect(JSON.stringify(tags).includes("private-")).toBe(false);
+      return tags;
+    }
+    const portrait = path.join(out, "portrait.png");
+    expect(filtered(portrait)).toMatchObject({ ...credits, "IFD0:Model": "Camera 1" });
+    expect(await sharp(portrait).metadata()).toMatchObject({ width: 640, height: 800, orientation: 1 });
+    expect(filtered(path.join(out, "phone.png"))["IFD0:Model"]).toBeTruthy();
+    expect(filtered(path.join(out, "sensor.png"))).toMatchObject(credits);
+    expect(filtered(path.join(out, "xmp.png"))).toMatchObject(credits);
+    await dismissResults(w);
+    await w.locator('[data-image-path$="portrait.jpg"]').first().click();
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    for (const [format, mode, suffix] of [["webp", "credit", ".webp"], ["jpeg", "strip", ".jpg"]]) {
+      await w.keyboard.press(exportKey);
+      const one = w.getByRole("dialog", { name: "导出 1 张照片" });
+      const choice = one.getByLabel("元数据");
+      await expect(choice).toHaveValue("keep");
+      await one.getByRole("combobox").first().selectOption("");
+      await one.getByLabel("文件格式").selectOption(format);
+      await choice.selectOption(mode);
+      if (mode === "credit") await exportShots(one, "metadata");
+      await one.getByRole("button", { name: "选择文件夹…" }).click();
+      await expect(one).toHaveCount(0);
+      const tags = filtered(path.join(out, "portrait" + suffix));
+      expect(tags["IFD0:Model"]).toBeUndefined();
+      if (mode === "credit") expect(tags).toMatchObject(credits);
+      else expect(tags["IFD0:Artist"]).toBeUndefined();
+    }
+    for (const [file, data] of originals) expect(fs.readFileSync(file).equals(data)).toBe(true);
+    await expect(cards).toHaveCount(4);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+// An undecodable credit must never silently disappear, leak into the error,
+// or make another item fail. The existing XMP sidecar stays untouched.
+test("withhold a damaged credit and retry without relaxing the privacy choice", async () => {
+  const ctx = await launchApp({ testName: "export-credit-retry", catalogFixture: "empty" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const good = path.join(dir, "ok.jpg");
+    const broken = path.join(dir, "repair.jpg");
+    await sharp({ create: { width: 160, height: 80, channels: 3, background: "#3388bb" } }).jpeg().toFile(good);
+    await sharp({ create: { width: 180, height: 80, channels: 3, background: "#22bb88" } }).jpeg().toFile(broken);
+    writeExif(good, { "IPTC:By-line": "Example" });
+    writeExif(broken, { "XMP-dc:Creator": "sensitive-\ufffd" });
+    const sidecar = path.join(dir, "ok.xmp");
+    const text = '<x:xmpmeta xmlns:x="adobe:ns:meta/">private-sidecar</x:xmpmeta>';
+    fs.writeFileSync(sidecar, text);
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(2);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(1).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 2 photos" });
+    const metadata = dialog.getByLabel("Metadata");
+    await metadata.selectOption("credit");
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog.getByText(/Couldn’t verify metadata removal/)).toBeVisible({ timeout: 15_000 });
+    await expect(dialog).not.toContainText("sensitive");
+    expect(fs.readdirSync(out)).toEqual(["ok.png"]);
+    expect(readExif(path.join(out, "ok.png"))["IFD0:Artist"]).toBe("Example");
+    writeExif(broken, { "XMP-dc:Creator": "Corrected" });
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(metadata).toHaveValue("credit");
+    await dialog.getByRole("button", { name: "Retry remaining" }).click();
+    await expect(dialog.getByText("Exported 2 photos")).toBeVisible();
+    expect(fs.readdirSync(out).sort()).toEqual(["ok.png", "repair.png"]);
+    expect(readExif(path.join(out, "repair.png"))["IFD0:Artist"]).toBe("Corrected");
+    expect(fs.readFileSync(sidecar, "utf8")).toBe(text);
   } finally {
     await closeApp(app, userDataDir);
   }

@@ -275,6 +275,34 @@ def _first(tags: dict[str, Any], keys: tuple[str, ...], convert=_text):
     return None
 
 
+def sharing_fields(path: Path) -> dict[str, Any] | None:
+    """Fresh, file-only credits and camera information for a filtered copy.
+
+    Never return tag dumps, private data or diagnostics to the window.
+    """
+    try:
+        pool = exiftool.shared()
+        tags = pool.read(path, sharing=True) if pool else {}
+        if not tags.get("File:FileType") or tags.get("ExifTool:Error") or tags.get("ExifTool:Warning"):
+            return None
+
+        def credit(value: object) -> str | None:
+            if isinstance(value, list):
+                return ", ".join(text for v in value if (text := _text(v))) or None
+            return _text(value)
+
+        fields = _from_exiftool(tags)
+        result = {key: fields.get(key) for key in (
+            "capture_time", "camera_make", "camera_model", "lens_make", "lens_model", "iso",
+            "aperture", "shutter_speed", "focal_length", "flash", "white_balance",
+        )}
+        result["artist"] = _first(tags, ("IFD0:Artist", "XMP-dc:Creator", "IPTC:By-line"), credit)
+        result["copyright"] = _first(tags, ("IFD0:Copyright", "XMP-dc:Rights", "IPTC:CopyrightNotice"), credit)
+        return result
+    except (exiftool.ExifToolError, OSError, ValueError, TypeError, OverflowError):
+        return None
+
+
 def _color_space(tags: dict[str, Any]) -> int | None:
     """EXIF ColorSpace: 1 for sRGB, 65535 for Adobe RGB. Some cameras say
     Adobe RGB only in their maker note (Canon and Nikon: 2; a NEF has no EXIF
