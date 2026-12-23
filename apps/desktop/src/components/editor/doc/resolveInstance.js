@@ -355,7 +355,11 @@ function userText(saved, name, ctx, override) {
   return { ...textNode(createDefaultLayer(withStoredFill(look)), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
 }
 
-function userSticker({ logoRef, stickerPath, naturalWidth, naturalHeight, handwriting, ...look }, { name, height }, ctx, override) {
+// Its picture is the one it names. What else a node would be drawn from is no look of a layer's.
+function userSticker({
+  logoRef, stickerPath, naturalWidth, naturalHeight, handwriting,
+  src: _src, source: _source, pixels: _pixels, tint: _tint, matte: _matte, generation: _generation, ...look
+}, { name, height }, ctx, override) {
   const layer = createStickerLayer({}, look);
   if (logoRef) {
     const logo = logoOf(logoPicture(logoRef), override, ctx);

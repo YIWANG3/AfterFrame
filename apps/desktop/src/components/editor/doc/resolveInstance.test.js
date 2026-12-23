@@ -177,6 +177,29 @@ describe("a template's sticker that is a data: URL", () => {
   });
 });
 
+// A recipe can bring one from anywhere, and what was looked at is the picture it names.
+describe("a template's sticker with what only a node has", () => {
+  const OTHER = "https://example.invalid/x.png";
+  const FILE = { kind: "file", path: OTHER };
+  const NODES = { src: OTHER, source: FILE, pixels: FILE, tint: { color: "#ff0000" }, matte: { kind: "luminance" }, generation: { kind: "handwriting" } };
+  const withMembers = (members) => {
+    const tpl = savedTemplate();
+    return componentFromUserTemplate({ ...tpl, layers: tpl.layers.map((layer) => (layer.type === "sticker" ? { ...layer, ...members } : layer)) });
+  };
+
+  it("is drawn from the picture the template names, and from no other", () => {
+    const [plain, odd] = [framed(withMembers({})), framed(withMembers(NODES))];
+    expect([...odd.nodes.values()]).toEqual([...plain.nodes.values()]);
+    const drawn = ({ doc, nodes, layout }) => {
+      const frames = makeFrames(doc.artboards[0].children[0].geometry, { s1: S1 });
+      return [...nodes.values()].filter(({ type }) => type === "image").map((node) => legacyFromNode(node, frames, layout).stickerPath);
+    };
+    expect(drawn(odd)).toEqual(drawn(plain));
+    expect(drawn(odd)).toContain(savedTemplate().layers.find(({ stickerPath }) => stickerPath).stickerPath);
+    expect(needsResources(odd.doc, odd.env)).toEqual(needsResources(plain.doc, plain.env));
+  });
+});
+
 // Such text is black or white by what is behind it, with a soft shadow of the other,
 // as no fixed colour reads on every photo.
 describe("a built-in's text over the photo's pixels", () => {
