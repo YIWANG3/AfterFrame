@@ -1,7 +1,8 @@
 // Properties' panel of the photo: Crop, a row of the LUT that is on (none without the LUT
-// tool), each opening its tool with the button pressed, and the photo's scene depth: what
-// makes it and shows it, or, without a depth engine, where it is to be had. Its model is the
-// one the app comes with or a file of the user's, a choice of the two.
+// tool), Cut Out Subject and AI Repaint, each opening its tool with the button pressed; the
+// photo's versions; and its scene depth: what makes it and shows it, or, without a depth
+// engine, where it is to be had. Its model is the one the app comes with or a file of the
+// user's, a choice of the two.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
@@ -12,6 +13,7 @@ import { Section } from "../text/controls";
 import DepthSection from "./DepthSection";
 import ImageInspector from "./ImageInspector";
 import ToolRow from "./ToolRow";
+import VersionsSection from "./VersionsSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -21,26 +23,56 @@ const opened = (props) => elementsOf(hookHost(ImageInspector, props).tree);
 const rows = (props) => opened(props).filter((el) => el.type === ToolRow).map((el) => el.props);
 
 describe("the photo's panel", () => {
-  it("has Crop, and the LUT's row with its name and strength, or None", () => {
-    const onCrop = () => {};
-    const onLut = () => {};
-    expect(rows({ hasLut: true, lut: { name: "Film", strength: 0.45 }, onCrop, onLut })).toEqual([
+  it("has Crop, the LUT's row with its name and strength, or None, Cut Out Subject and AI Repaint", () => {
+    const [onCrop, onLut, onCutOut, onRepaint] = [() => {}, () => {}, () => {}, () => {}];
+    const tools = { onCrop, onLut, cutout: { onOpen: onCutOut, locked: false, hint: "macOS 14" }, repaint: { onOpen: onRepaint, busy: false } };
+    expect(rows({ hasLut: true, lut: { name: "Film", strength: 0.45 }, ...tools })).toEqual([
       { testId: "image-crop", label: "overlay.tools.crop", onOpen: onCrop },
       { testId: "image-lut", label: "image.lut", value: "Film · 45%", onOpen: onLut },
+      { testId: "image-cutout", label: "image.cutOut", value: null, locked: false, hint: "macOS 14", onOpen: onCutOut },
+      // The tool's own name, as on the rail.
+      { testId: "image-repaint", label: "repaint:tool", value: null, onOpen: onRepaint },
     ]);
-    expect(rows({ hasLut: true, lut: null }).at(-1).value).toBe("image.lutNone");
+    expect(rows({ hasLut: true, lut: null })[1].value).toBe("image.lutNone");
   });
 
   it("has no LUT row where this version has no LUT tool", () => {
-    expect(rows({ hasLut: false, lut: { name: "Film", strength: 1 } }).map((row) => row.testId)).toEqual(["image-crop"]);
+    expect(rows({ hasLut: false, lut: { name: "Film", strength: 1 } }).map((row) => row.testId)).toEqual(["image-crop", "image-cutout", "image-repaint"]);
   });
 
-  it("has the scene depth under them", () => {
+  it("says that a repaint of the photo is being made, and opens the tool all the same", () => {
+    const onOpen = vi.fn();
+    const row = rows({ repaint: { onOpen, busy: true } }).at(-1);
+    expect(row).toMatchObject({ value: "image.repainting" });
+    hookHost(ToolRow, row).tree.props.onClick({ currentTarget: "row" });
+    expect(onOpen.mock.calls).toEqual([["row"]]);
+  });
+
+  it("keeps Cut Out Subject in its place where this version can't do it: greyed, what it takes its title, and nothing opened", () => {
+    const onOpen = vi.fn();
+    const button = (cutout) => hookHost(ToolRow, rows({ cutout: { onOpen, hint: "macOS 14", ...cutout } }).at(-2)).tree.props;
+    const texts = ({ children }) => elementsOf(children).map((el) => el.props.children).filter((child) => typeof child === "string");
+    const locked = button({ locked: true });
+    expect([texts(locked), locked.title, locked["data-testid"]]).toEqual([["image.cutOut", "image.unavailable"], "macOS 14", undefined]);
+    expect([locked["aria-disabled"], locked.disabled]).toEqual([true, undefined]);
+    // The skin (index.css, 11b) writes a panel's full-width bg-app button in the text's colour.
+    expect(locked.className).not.toContain("bg-app");
+    locked.onClick({ currentTarget: "row" });
+    expect(onOpen).not.toHaveBeenCalled();
+    const open = button({ locked: false });
+    expect([texts(open), open.title, open["data-testid"], open["aria-disabled"]]).toEqual([["image.cutOut"], undefined, "image-cutout", undefined]);
+    open.onClick({ currentTarget: "row" });
+    expect(onOpen.mock.calls).toEqual([["row"]]);
+  });
+
+  it("has the photo's versions under them, where it is given any, and the scene depth last", () => {
     const depth = { hasSceneDepth: true, depthFeather: 0.1 };
-    const elements = opened({ hasLut: true, depth });
-    const at = (type) => elements.findIndex((el) => el.type === type);
-    expect(elements[at(DepthSection)].props).toEqual(depth);
-    expect(at(DepthSection)).toBeGreaterThan(elements.findLastIndex((el) => el.type === ToolRow));
+    const versions = { rows: [], onUse() {}, onCompare() {}, newVersion: null };
+    const sections = (props) => opened({ hasLut: true, depth, ...props }).filter((el) => [ToolRow, VersionsSection, DepthSection].includes(el.type));
+    const all = sections({ versions });
+    expect(all.map((el) => el.type)).toEqual([ToolRow, ToolRow, ToolRow, ToolRow, VersionsSection, DepthSection]);
+    expect(all.slice(-2).map((el) => el.props)).toEqual([versions, depth]);
+    expect(sections({ versions: null }).map((el) => el.type)).toEqual([ToolRow, ToolRow, ToolRow, ToolRow, DepthSection]);
   });
 });
 
