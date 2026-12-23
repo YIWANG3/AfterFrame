@@ -14,6 +14,7 @@ import { addPlaced, applyTemplate, frameOf, patchOverride, setHidden } from "./f
 import { resolveArtboard } from "./layout";
 import { attachedFromLegacy, placedAt } from "./legacyLayers";
 import { childrenOf, gathered, placeIn } from "./nodeTree";
+import { takeSource } from "./photoSources";
 import { shownBasisOf } from "./shownBasis";
 import { convertNode, placeOnBoard, putConverted } from "./sides";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
@@ -596,6 +597,26 @@ describe("what is done to something in the middle of a drag", () => {
     drag({ dx: 0.02, dy: 0 });
     expect(placeIn(h.live.doc, "p")).toBeNull();
     expect(middle(h, "a")).toEqual([0.52, 0.9]);
+  });
+
+  // On another picture of the photo what is attached has other numbers: what the gesture began
+  // at is nowhere there.
+  it("is an undo that takes the picture back the photo is drawn from: nothing is written any more", () => {
+    const h = made({ photo: [[text("p"), 0.5, 0.5]], board: [[text("a"), 0.5, 0.9]] });
+    h.commitCurrent();
+    const picture = { sid: h.newSid(), source: { path: "/s2.png", s1Aspect: 1 }, via: "repaint", at: "2026-12-23T09:00:00.000Z" };
+    h.recordGeometry({ ...photoOf(h.live.doc).geometry, aspect: "1:1", crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 } });
+    h.changeSource((doc) => takeSource(doc, picture));
+    for (const [back, move] of [[h.undo, { dx: 0.1, dy: 0 }], [h.redo, { k: 2 }]]) {
+      const drag = gesture(h, ["p", "a"], move.k ? false : "drag");
+      drag(move);
+      back();
+      const { index, live: { doc }, steps } = h;
+      drag(move);
+      expect(h.live.doc).toBe(doc);
+      h.commitCurrent();
+      expect([h.index, h.steps]).toEqual([index, steps]);
+    }
   });
 
   it("is only what the gesture says nothing of: an undo of a move stays while it is scaled", () => {

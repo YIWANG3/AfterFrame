@@ -64,9 +64,9 @@ const photoOf = (preview) => ({ s1: { w: preview.width * 3, h: preview.height * 
 
 function Editor({ previewSource }) {
   const edits = useEditDocument(useEditorView());
-  const { editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
+  const { editRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
   const carried = useCarriedCrop({
-    previewSource, editorStateRef,
+    previewSource, editRef,
     apply: (...args) => {
       applied.push(args);
       apply(...args);
@@ -372,6 +372,31 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       expect([mapped, applied]).toEqual([0, []]);
       expect(photoNodeOf(result.history[1].doc)).toBe(photoNodeOf(before));
       expect(result.editorState.crop).toBe(cropOf(result.history[1]));
+    });
+
+    // The photo is another file by now, or is shown by another rendition than it was saved by.
+    describe.each([["the photo's own picture is not known yet", null], ["it is the one of the edit", EMBEDDED]])("in an edit that begins on it, where %s", (_name, first) => {
+      it.each([["in the commit that shows it", false], ["before there is a step on the photo", true]])("the crop is over the same of another, heard of %s", (_when, before) => {
+        open(EMBEDDED, [SQUARE]);
+        take();
+        const saved = JSON.parse(JSON.stringify(result.edit.doc));
+        act(() => {
+          result.carried.end();
+          result.end();
+        });
+        show(null);
+        act(() => {
+          result.reopen(saved, photoOf(EMBEDDED));
+          result.carried.begin(first);
+        });
+        if (before) act(() => result.setPhoto(photoOf(RENDER)));
+        use("s1");
+        show(RENDER);
+        const { crop } = result.editorState;
+        expect(crop).toEqual({ cx: 0.4, cy: 0.5, w: expect.closeTo(cropped.w, 6), h: expect.closeTo(cropped.h, 3) });
+        expect((crop.w * RENDER.width) / (crop.h * RENDER.height)).toBeCloseTo(1, 3);
+        expect(applied.length).toBe(before ? 0 : 1);
+      });
     });
 
     it("an edit that begins on it has the photo's first own picture as the one its steps are on", () => {
