@@ -1022,8 +1022,8 @@ export default function App() {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
         if (items[0].asset_type === "video") throw new Error("cannot edit a video");
-        const { opened, editing, reason } = await openEditor(items[0]);
-        return { opened: opened ? "editor" : null, asset_id: items[0].asset_id, editing, reason };
+        const { opened, editing, reason, via } = await openEditor(items[0]);
+        return { opened: opened ? "editor" : null, asset_id: items[0].asset_id, editing, reason, via };
       }
       case "collage": {
         if (items.length < 2) throw new Error("collage view needs at least 2 asset_ids");

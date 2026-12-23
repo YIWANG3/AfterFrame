@@ -11,7 +11,7 @@
 // Plain ESM with no Node and no DOM, like editDocument.mjs: the main process require()s
 // it and Vite bundles it. Files, their hashes and their dates are the main process's.
 
-import { USER_FRAME_FORMAT, migrateDoc, stableHash, validateDoc, walkNodes } from "./editDocument.mjs";
+import { SOURCE_ID, USER_FRAME_FORMAT, migrateDoc, stableHash, validateDoc, walkNodes } from "./editDocument.mjs";
 import { EXPORT_FORMAT_NAMES, needsBrowserTranscode } from "./formats.mjs";
 
 export const RECIPE_KIND = "afterframe.edit-recipe";
@@ -35,8 +35,8 @@ export const NOT_STORED = /* @__PURE__ */ Object.freeze([
 // ("frame/model"). The source of that name is the original: a picture that was made of it, a
 // repaint or the edit flattened, is a source by another name, which the photo has among its
 // `sourceVersions`.
+export { SOURCE_ID };
 export const PHOTO_ID = "photo";
-export const SOURCE_ID = "s1";
 export const FRAME_ID = "frame";
 
 const photoIn = (doc) => doc.artboards[0].children.find(({ id }) => id === PHOTO_ID);
