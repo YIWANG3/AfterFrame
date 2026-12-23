@@ -454,6 +454,21 @@ class AiRepaintOriginTest(unittest.TestCase):
             payload = get_job(self.connection, job_id)["payload"]
             self.assertEqual((payload["origin_path"], payload["origin_asset_id"]), (str(asked), photo))
 
+    def test_a_photo_whose_folder_is_gone_is_not_sent_to_the_provider(self) -> None:
+        # Edited on a repaint that is kept elsewhere: the answer would have no
+        # place to go, and it is paid for.
+        gone = self.root / "ejected" / "trip"
+        job = create_job(self.connection, "ai_repaint")["job_id"]
+        with patch("media_workspace.job_runner.run_openai_repaint") as provider:
+            with self.assertRaisesRegex(FileNotFoundError, "ejected"):
+                run_ai_repaint_job(
+                    self.connection, self.catalog.root, job, provider="openai", input_path=self.source, api_key="k",
+                    output_path=gone / "shot_ai-repaint.png", prompt="p", origin_path=gone / "shot.jpg",
+                )
+        provider.assert_not_called()
+        self.assertFalse(gone.parent.exists())
+        self.assertEqual(get_job(self.connection, job)["status"], "failed")
+
     def test_the_newest_repaint_is_first_and_a_renamed_file_keeps_what_made_it(self) -> None:
         photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
         first_job, first = self._repaint("a.jpg", origin=self.source, origin_asset_id=photo, prompt="warm")

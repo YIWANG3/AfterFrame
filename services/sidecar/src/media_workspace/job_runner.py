@@ -1769,6 +1769,10 @@ def run_ai_repaint_job(
         missing = [str(p) for p in references if not p.is_file()]
         if missing:
             raise FileNotFoundError("Reference image not found: " + ", ".join(missing))
+        # Beside the photo, which need not be there: it can be edited on a
+        # version of it that is. Before the provider is asked, and paid.
+        if not output_path.parent.is_dir():
+            raise FileNotFoundError(f"The photo's folder is not there: {output_path.parent}")
         if provider == "mock":
             result = run_mock_repaint(
                 input_path=input_path,

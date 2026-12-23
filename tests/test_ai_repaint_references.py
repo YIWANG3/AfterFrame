@@ -122,6 +122,19 @@ class SourceImageTest(unittest.TestCase):
             with Image.open(io.BytesIO(data)) as sent:
                 self.assertEqual((sent.format, sent.size), ("JPEG", (8, 6)))
 
+    def test_a_picture_with_exif_nobody_can_read_is_taken_for_upright(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for name, exif in (("words.png", b"Exif\0\0not a TIFF header"), ("cut-off.png", b"Exif\0\0MM\0*")):
+                photo = root / name
+                Image.new("RGB", (8, 6), (1, 2, 3)).save(photo, exif=exif)
+                self.assertEqual(ai_repaint._source_image(photo), (photo.read_bytes(), "image/png"))
+                self.assertEqual(ai_repaint._reference_image(photo)[1], "image/jpeg")
+                with mock.patch.object(ai_repaint, "SOURCE_MAX_EDGE", 4):
+                    data, _mime = ai_repaint._source_image(photo)
+                with Image.open(io.BytesIO(data)) as sent:
+                    self.assertEqual(sent.size, (4, 3))
+
     def test_a_turned_photo_is_sent_upright_with_its_colour_profile(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             photo = Path(temp_dir) / "portrait.jpg"
@@ -214,9 +227,15 @@ class ProviderRequestsTest(unittest.TestCase):
             ai_repaint.run_openai_repaint(self.photo, self.out, "p", api_key="k", reference_paths=self.refs)
         body = sent["data"]
         self.assertEqual(body.count(b'name="image[]"'), 3)
-        self.assertLess(body.find(b'filename="photo.png"'), body.find(b'filename="ref-a.png"'))
-        self.assertLess(body.find(b'filename="ref-a.png"'), body.find(b'filename="ref-b.png"'))
+        # Each by the name of what is sent, for a server that goes by it: the
+        # references are JPEGs by now.
+        self.assertLess(body.find(b'filename="photo.png"'), body.find(b'filename="ref-a.jpg"'))
+        self.assertLess(body.find(b'filename="ref-a.jpg"'), body.find(b'filename="ref-b.jpg"'))
         self.assertIn(reference_note(2).encode(), body)
+
+        with mock.patch.object(ai_repaint, "_post_image_api", fake_post):
+            ai_repaint.run_openai_repaint(HEIC_FIXTURE, self.out, "p", api_key="k")
+        self.assertIn(b'filename="iphone-style.jpg"\r\nContent-Type: image/jpeg', sent["data"])
 
     def test_jimeng_generation_takes_references_but_the_upscaler_does_not(self) -> None:
         submitted: list[dict] = []
@@ -240,6 +259,31 @@ class ProviderRequestsTest(unittest.TestCase):
         self.assertEqual(submitted[1]["binary_data_base64"], [self.photo_b64])
         self.assertNotIn("prompt", submitted[1])
 
+    def test_the_upscaler_gets_every_pixel_upright_and_in_a_format_it_reads(self) -> None:
+        submitted: list[bytes] = []
+
+        def fake_submit(_vs, body, _req_key):
+            submitted.append(base64.b64decode(body["binary_data_base64"][0]))
+            return base64.b64decode(self.answer_png), "image/png"
+
+        turned = self.photo.with_name("portrait.jpg")
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.new("RGB", (80, 60), (1, 2, 3)).save(turned, exif=exif)
+        large = self.photo.with_name("large.jpg")
+        Image.new("RGB", (90, 60), (1, 2, 3)).save(large)
+        with mock.patch.object(ai_repaint, "_jimeng_client", lambda ak, sk: object()), \
+                mock.patch.object(ai_repaint, "_jimeng_submit_poll_extract", fake_submit), \
+                mock.patch.object(ai_repaint, "SOURCE_MAX_EDGE", 40), mock.patch.object(ai_repaint, "SOURCE_MAX_BYTES", 100):
+            for photo in (HEIC_FIXTURE, turned, large):
+                ai_repaint.run_jimeng_repaint(
+                    photo, self.out, "", access_key_id="a", secret_access_key="s", model="jimeng_i2i_seed3_tilesr_cvtob",
+                )
+        self.assertEqual(submitted[2], large.read_bytes())
+        for data, size in zip(submitted, ((800, 533), (60, 80))):
+            with Image.open(io.BytesIO(data)) as sent:
+                self.assertEqual((sent.format, sent.size), ("JPEG", size))
+
 
 class AnswerTest(unittest.TestCase):
     """An answer that is no picture fails the repaint and leaves no file: it
@@ -259,7 +303,7 @@ class AnswerTest(unittest.TestCase):
                     ai_repaint.run_openai_repaint(photo, out, "p", api_key="k")
 
             for answer in (b"<html>Bad gateway</html>", whole.getvalue()[:-4000]):
-                with self.assertRaisesRegex(RuntimeError, "not a picture"):
+                with self.assertRaisesRegex(RuntimeError, r"^The provider's answer is not a picture that can be read\.$"):
                     repaint(answer)
                 self.assertEqual(sorted(path.name for path in root.iterdir()), ["photo.png"])
 
