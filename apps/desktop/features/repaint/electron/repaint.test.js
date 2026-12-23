@@ -113,8 +113,8 @@ test("the picker opens in the folder it was last used in, and remembers the new 
   assert.equal(gone.calls[0][0].defaultPath, undefined);
 });
 
-test("repaint_asset: made from the picture the editor edits the photo from, of the photo that was named", async () => {
-  const started = [];
+// The tool on a host whose starter gives `answer`: what it starts is put in `started`.
+function repaintAsset({ answer = { jobId: "r1", status: "queued", origin: { assetId: "a.jpg", path: "/photos/a.jpg" } }, started = [], said = [] } = {}) {
   const [tool] = mcpTools({
     requireCatalog: () => {},
     commands: { assetDetail: async ({ assetId }) => ({ asset_id: assetId, image_path: `/photos/${assetId}` }) },
@@ -122,14 +122,40 @@ test("repaint_asset: made from the picture the editor edits the photo from, of t
     editSourceFor: async ({ image_path: file }) => ({ path: file.endsWith(".dng") ? `/renders/${path.basename(file)}.jpg` : file }),
     deps: {
       activeRepaintProvider: () => ({ provider: { id: "p", type: "openai", name: "Mine" }, model: "m" }),
-      startAiRepaintTask: async (options) => { started.push(options); return { jobId: "r1", status: "queued", origin: { assetId: "a.jpg" } }; },
+      startAiRepaintTask: async (options) => { started.push(options); return answer; },
+      broadcastCatalogChanged: (...args) => said.push(args),
     },
   });
+  return tool;
+}
+
+test("repaint_asset: made from the picture the editor edits the photo from, of the photo that was named", async () => {
+  const started = [];
+  const said = [];
+  const tool = repaintAsset({ started, said });
   const answer = await tool.handler({ asset_id: "a.jpg", prompt: "warmer" });
-  assert.deepEqual(Object.keys(answer), ["job_id", "status", "provider", "note"]);
+  assert.deepEqual({ ...answer, note: null }, { job_id: "r1", already_running: false, status: "queued", provider: "Mine", note: null });
+  assert.deepEqual(said, [["jobs", { jobId: "r1", jobType: "ai_repaint" }]]);
   await tool.handler({ asset_id: "b.dng", prompt: "warmer", reference_asset_ids: ["a.jpg", "c.dng"], reference_paths: ["/refs/d.jpg"] });
   assert.deepEqual(started.map(({ sourcePath, outputBasePath, originAssetId, referencePaths }) => [sourcePath, outputBasePath, originAssetId, referencePaths]), [
     ["/photos/a.jpg", "/photos/a.jpg", "a.jpg", []],
     ["/renders/b.dng.jpg", "/photos/b.dng", "b.dng", ["/photos/a.jpg", "/renders/c.dng.jpg", "/refs/d.jpg"]],
   ]);
+});
+
+// One repaint at a time: the answer is the job that is running, whatever was asked for.
+test("repaint_asset: with a repaint running it says that none was started, and of which photo the one is", async () => {
+  const running = (origin) => ({ jobId: "r0", status: "running", running: true, alreadyRunning: true, origin });
+  const ask = (origin) => repaintAsset({ answer: running(origin) }).handler({ asset_id: "a.jpg", prompt: "warmer" });
+
+  const other = await ask({ assetId: "b.jpg", path: "/photos/trip/b.jpg" });
+  assert.match(other.note, /^Nothing was started.*\/photos\/trip\/b\.jpg \(asset_id b\.jpg\) is running already/);
+  // Whose provider it goes to is not known: the one in use can be another by now.
+  assert.deepEqual({ ...other, note: null }, { job_id: "r0", already_running: true, status: "running", note: null });
+  assert.match((await ask({ assetId: "a.jpg", path: "/photos/a.jpg" })).note, /^Nothing was started.*, and one of this photo is running already/);
+  // One of a photo that is not in the library, and one that does not say, as an older version's.
+  const unlisted = await ask({ assetId: null, path: "/desk/c.jpg" });
+  assert.match(unlisted.note, /\/desk\/c\.jpg/);
+  assert.doesNotMatch(unlisted.note, /asset_id/);
+  assert.match((await ask(null)).note, /^Nothing was started.*, and one is running already\./);
 });

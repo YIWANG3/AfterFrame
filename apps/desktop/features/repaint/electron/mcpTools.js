@@ -15,6 +15,19 @@ module.exports = (ctx) => {
     return { file: detail.image_path, pixels: (await editSourceFor(detail)).path };
   }
 
+  // The answer where a repaint is running already: that one's job, and whose it is, or an agent
+  // would take its result for what it asked for.
+  function inTheWay({ jobId, status, origin }, assetId) {
+    const ofWhich = !origin ? "" : origin.assetId === assetId ? " of this photo"
+      : ` of ${origin.path}${origin.assetId ? ` (asset_id ${origin.assetId})` : ""}`;
+    return {
+      job_id: jobId,
+      already_running: true,
+      status,
+      note: `Nothing was started: one repaint runs at a time, and one${ofWhich} is running already. job_id is that one's: poll get_job_status until it is over, then ask again.`,
+    };
+  }
+
   return [
     {
       name: "repaint_asset",
@@ -26,7 +39,9 @@ module.exports = (ctx) => {
         "reference_asset_ids and/or image files as reference_paths — the result takes on their colours and mood " +
         "while keeping the photo's content. A RAW is repainted from the picture the editor edits it from (the first " +
         "time may take seconds while it is rendered), and the result is paired with it, the first of a version stack " +
-        "of its own. Long-running: returns a job_id — poll get_job_status, then show_in_app the result.",
+        "of its own. Long-running: returns a job_id — poll get_job_status, then show_in_app the result. One repaint " +
+        "runs at a time: while one does, nothing is started, already_running is true and job_id is that one's, which " +
+        "can be of another photo (note says which); ask again once it is over.",
       inputSchema: {
         type: "object",
         properties: {
@@ -75,9 +90,11 @@ module.exports = (ctx) => {
           aspectRatio: args.aspect_ratio || null,
           referencePaths,
         });
+        if (status.alreadyRunning) return inTheWay(status, String(args.asset_id));
         deps.broadcastCatalogChanged?.("jobs", { jobId: status.jobId, jobType: "ai_repaint" });
         return {
           job_id: status.jobId,
+          already_running: false,
           status: status.status,
           provider: active.name || active.type,
           note: "Generation runs in the background — poll get_job_status. The result lands in the original's version stack.",
