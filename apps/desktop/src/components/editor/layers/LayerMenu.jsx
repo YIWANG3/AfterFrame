@@ -21,11 +21,11 @@ const deleteKeys = () => formatKeys(shortcutPlatform() === "darwin" ? "Backspace
  *   hides, locks: what Show or Hide, Lock or Unlock does (layerCommands.hidesOf, locksOf):
  *     true hides or locks, false shows or unlocks, null: nothing to do it to
  *   can: { rename, forward, backward, copy, paste, delete }
- *   actions: of group, ungroup, attach, detach and detachFrame, those there are items for,
- *     each null where it can be done, else why not
+ *   actions: group, ungroup, attach or detach, and detachFrame of a template's instance: those
+ *     there are items for, each null where it can be done, else why not
  * → [[{ key, icon, label, keys, enabled, title }]], title: why it can't be chosen
  */
-export function menuItems({ hides = null, locks = null, can = {}, actions = {} }, t) {
+export function menuItems({ hides = null, locks = null, can = {}, actions }, t) {
   const item = (key, icon, label, keys, enabled) => ({ key, icon, label: t(`layers.menu.${label}`), keys, enabled: !!enabled });
   const action = (key, icon, keys = "") => (key in actions
     ? [{ ...item(key, icon, key, keys, actions[key] === null), title: reasonLabel(actions[key], t) }]
@@ -47,7 +47,7 @@ export function menuItems({ hides = null, locks = null, can = {}, actions = {} }
       item("paste", ClipboardPaste, "paste", formatKeys("Mod+KeyV"), can.paste),
     ],
     [item("delete", Trash2, "delete", deleteKeys(), can.delete)],
-  ].filter(({ length }) => length);
+  ];
 }
 
 /**

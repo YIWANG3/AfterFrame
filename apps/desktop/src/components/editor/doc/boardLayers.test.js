@@ -178,25 +178,28 @@ describe("offBoardIds", () => {
   it("is told again of the same document when it is laid out again", () => {
     let wider = 1;
     const widths = (text, font) => measure(text, font) * wider;
-    const edit = openBoard({ env: { measure: widths } }).attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    const edit = openBoard({ env: { measure: widths } }).margins({ bottom: 0.3 }).add(ownText({ id: "beside" }))
+      .attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    const layout = edit.board.layoutOf(edit.doc);
     expect(edit.board.offBoardOf(edit.doc)).toEqual(["mine"]);
     wider = 400;
     expect(edit.board.offBoardOf(edit.surroundings({}).doc)).toEqual([]);
+    expect(edit.board.layoutOf(edit.doc)).not.toBe(layout);
   });
 
-  // While nothing is laid out there is no env: the page's measure is given, the same function
-  // all the while, and the same layout. Fonts that loaded are told by how many times they have.
+  // With the photo alone on the artboard nothing is laid out by a text's width, and the layout
+  // stays the same once fonts have loaded: the env's version alone says that they have.
   it("is told again of the same document, the same measure and layout, once fonts have loaded", () => {
     let wider = 1;
     const widths = (text, font) => measure(text, font) * wider;
-    const edit = openBoard().attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
+    const edit = openBoard({ env: { measure: widths } }).attach(ownText({ text: "Mine", x: 1.9, y: 0.5 }));
     const layout = edit.board.layoutOf(edit.doc);
-    expect(edit.board.offBoardOf(edit.doc, widths, 0)).toEqual(["mine"]);
+    expect(edit.board.offBoardOf(edit.doc)).toEqual(["mine"]);
     wider = 400;
-    expect(edit.board.offBoardOf(edit.doc, widths, 1)).toEqual([]);
+    expect(edit.board.offBoardOf(edit.surroundings({}).doc)).toEqual([]);
     expect(edit.board.layoutOf(edit.doc)).toBe(layout);
     wider = 1;
-    expect(edit.board.offBoardOf(edit.doc, widths, 2)).toEqual(["mine"]);
+    expect(edit.board.offBoardOf(edit.surroundings({}).doc)).toEqual(["mine"]);
   });
 
   // Review N43: a text attached to the photo and bound to its data is drawn with the words

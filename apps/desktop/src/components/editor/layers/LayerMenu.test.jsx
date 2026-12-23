@@ -20,19 +20,21 @@ const { default: LayerMenu, menuItems } = await import("./LayerMenu");
 
 const t = (key) => key;
 const ALL = { rename: true, forward: true, backward: true, copy: true, paste: true, delete: true };
-const items = (state) => menuItems(state, t).flat();
+// Of a layer that is on the artboard.
+const ACTIONS = { group: null, ungroup: null, attach: null };
+const items = (state) => menuItems({ actions: ACTIONS, ...state }, t).flat();
 const byKey = (state) => Object.fromEntries(items(state).map((item) => [item.key, item]));
 
 describe("the layers menu", () => {
-  it("has Rename, Show or Hide, Lock or Unlock, Bring Forward, Send Backward, Copy, Paste and Delete, in groups", () => {
-    const groups = menuItems({ hides: true, locks: true, can: ALL }, t);
+  it("has Rename, Show or Hide, Lock or Unlock, Bring Forward, Send Backward, Group, Ungroup, Attach, Copy, Paste and Delete, in groups", () => {
+    const groups = menuItems({ hides: true, locks: true, can: ALL, actions: ACTIONS }, t);
     expect(groups.map((group) => group.map(({ key }) => key))).toEqual([
-      ["rename"], ["toggleVisible", "toggleLock"], ["bringForward", "sendBackward"], ["copy", "paste"], ["delete"],
+      ["rename"], ["toggleVisible", "toggleLock"], ["bringForward", "sendBackward"], ["group", "ungroup"], ["attach"], ["copy", "paste"], ["delete"],
     ]);
     expect(groups.flat().every(({ enabled }) => enabled)).toBe(true);
   });
 
-  it("says the key of each beside it: the four of the editor's as they are set, Copy, Paste and Delete as they are", () => {
+  it("says the key of each beside it: the six of the editor's as they are set, Copy, Paste and Delete as they are", () => {
     const keys = Object.fromEntries(items({ hides: true, locks: true, can: ALL }).map(({ key, keys: label }) => [key, label]));
     expect(keys).toEqual({
       rename: "",
@@ -40,16 +42,18 @@ describe("the layers menu", () => {
       toggleLock: "<editor.toggleLock>",
       bringForward: "<editor.bringForward>",
       sendBackward: "<editor.sendBackward>",
+      group: "<editor.group>",
+      ungroup: "<editor.ungroup>",
+      attach: "",
       copy: "[Mod+KeyC]",
       paste: "[Mod+KeyV]",
       delete: "[Backspace]",
     });
   });
 
-  const actions = { group: null, ungroup: null, attach: null, detachFrame: null };
-
   it("has what is there of Group and Ungroup, Attach or Detach and Detach Frame, after the order", () => {
     const groups = (state) => menuItems(state, t).map((group) => group.map(({ key }) => key));
+    const actions = { ...ACTIONS, detachFrame: null };
     expect(groups({ can: ALL, actions }).slice(2, 6)).toEqual([["bringForward", "sendBackward"], ["group", "ungroup"], ["attach", "detachFrame"], ["copy", "paste"]]);
     expect(groups({ can: ALL, actions: { group: null, ungroup: null, detach: null } }).slice(3, 5)).toEqual([["group", "ungroup"], ["detach"]]);
     const of = byKey({ actions });
@@ -89,7 +93,7 @@ describe("the layers menu", () => {
   it("an item chosen closes it first; one that can't be chosen does nothing", () => {
     const [onAction, onClose] = [vi.fn(), vi.fn()];
     vi.stubGlobal("document", { body: {} });
-    const host = hookHost(LayerMenu, { x: 10, y: 20, state: { hides: null, locks: true, can: ALL, actions: { group: "wash" } }, t, onAction, onClose });
+    const host = hookHost(LayerMenu, { x: 10, y: 20, state: { hides: null, locks: true, can: ALL, actions: { ...ACTIONS, group: "wash" } }, t, onAction, onClose });
     expect(host.tree.props).toMatchObject({ role: "menu", "data-testid": "layer-menu" });
     expect(host.tree.props.style).toMatchObject({ left: 10, top: 20 });
     const button = (key) => elementsOf(host.tree).find((el) => el.props["data-menu-item"] === key);

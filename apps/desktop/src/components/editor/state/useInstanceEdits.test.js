@@ -110,7 +110,7 @@ describe("detachAll", () => {
     // What would be made, to be asked what it needs: nothing is changed by that.
     const would = made(before);
     expect([h.index, h.live.doc, asked.selected]).toEqual([at, before, []]);
-    command(EXIF["Canon R5"], ENV);
+    command(ENV);
     expect(h.live.doc).toEqual(would);
     expect(h.index).toBe(at + 1);
     expect(frameOf(h.live.doc)).toBe(null);
@@ -128,7 +128,7 @@ describe("detachAll", () => {
     const { h, api, asked } = edits("overlay-exif");
     api.detach("exif");
     const again = edits("overlay-exif", () => h.live.doc);
-    again.api.detachAll().command({}, ENV);
+    again.api.detachAll().command(ENV);
     expect(idsOf(photoOf(again.h.live.doc).children)).toEqual(["detached-scrim", "detached-logo", "detached-exif"]);
     expect(again.asked.selected).toEqual([["detached-scrim", "detached-logo"]]);
     expect(asked.selected).toEqual([["detached-exif"]]);
@@ -140,7 +140,7 @@ describe("detachAll", () => {
 
   it("goes by the layout it is given: a logo that has come only now is one of them", () => {
     const { h, api } = edits("bar-id", undefined, { env: { ...ENV, logoImage: () => null } });
-    api.detachAll().command({}, ENV);
+    api.detachAll().command(ENV);
     expect(idsOf(childrenOf(h.live.doc, boardOf(h.live.doc).children[1].id))).toContain("detached-logo");
   });
 
@@ -154,7 +154,7 @@ describe("detachAll", () => {
     const { command } = api.detachAll();
     h.command((doc) => setBoardChildren(doc, boardOf(doc).children.filter(({ type }) => type !== "instance")));
     const at = h.index;
-    command({}, ENV);
+    command(ENV);
     expect([h.index, asked.selected]).toEqual([at, []]);
   });
 });

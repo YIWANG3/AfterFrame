@@ -339,19 +339,20 @@ describe("where the keyboard's focus goes", () => {
     return { id, below: rows.slice(at + 1).map((row) => row.id), above: rows.slice(0, at).reverse().map((row) => row.id) };
   };
   const without = (...ids) => rows.filter(({ id }) => !ids.includes(id));
+  const NONE = new Set();
 
   it("back to a row a key moved, where it was lost", () => {
-    expect(refocusOf(rows, on("s"), true)).toEqual({ id: "s", select: false });
-    expect(refocusOf(rows, on("s"), false)).toBeNull();
-    expect(refocusOf(rows, null, true)).toBeNull();
+    expect(refocusOf(rows, on("s"), true, NONE)).toEqual({ id: "s", select: false });
+    expect(refocusOf(rows, on("s"), false, NONE)).toBeNull();
+    expect(refocusOf(rows, null, true, NONE)).toBeNull();
   });
 
   it("from a row deleted to the next one still there, else the one above it, and selects it", () => {
-    expect(refocusOf(without("s"), on("s"), true)).toEqual({ id: "a", select: true });
-    expect(refocusOf(without("s", "a"), on("s"), true)).toEqual({ id: "photo", select: true });
-    expect(refocusOf(without("a"), on("a"), true)).toEqual({ id: "s", select: true });
-    expect(refocusOf(without("frame", "s"), on("frame"), true)).toEqual({ id: "photo", select: true });
-    expect(refocusOf([], on("a"), true)).toBeNull();
+    expect(refocusOf(without("s"), on("s"), true, NONE)).toEqual({ id: "a", select: true });
+    expect(refocusOf(without("s", "a"), on("s"), true, NONE)).toEqual({ id: "photo", select: true });
+    expect(refocusOf(without("a"), on("a"), true, NONE)).toEqual({ id: "s", select: true });
+    expect(refocusOf(without("frame", "s"), on("frame"), true, NONE)).toEqual({ id: "photo", select: true });
+    expect(refocusOf([], on("a"), true, NONE)).toBeNull();
   });
 
   // A row grouped, or a group undone: what is selected is what that made.

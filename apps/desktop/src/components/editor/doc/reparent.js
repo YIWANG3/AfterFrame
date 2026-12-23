@@ -17,12 +17,6 @@ import { canConvert, convertNode, firstRefusal, placeOnBoard, placeOnPhoto, putC
 
 const isGroup = (node) => node.type === "group";
 
-// How many groups what is put in this one is in; none in the photo or the artboard.
-function groupsAt(doc, parentId) {
-  const { node, groups } = placeIn(doc, parentId);
-  return groups.length + (isGroup(node) ? 1 : 0);
-}
-
 /**
  * These, none of them on the side `to`, taken there: each over the one before, where what
  * comes to that side goes (placeOnPhoto, placeOnBoard). `isBehindAgain`: onto the photo, as
@@ -79,14 +73,15 @@ function canBeIn(doc, id, parentId, ctx) {
   const { node, groups } = placeIn(doc, parentId);
   if (parentId === id || groups.includes(id)) return false;
   const depth = groupDepthOf(place.node);
-  if (depth > 0 && depth + groupsAt(doc, parentId) > MAX_GROUP_DEPTH) return false;
+  if (depth > 0 && depth + groups.length + (isGroup(node) ? 1 : 0) > MAX_GROUP_DEPTH) return false;
   const side = sideIn(doc, parentId);
   const reason = canConvert(doc, id, side, ctx);
   return reason === null || reason === "there" || (reason === "wash" && place.side === side && !isGroup(node));
 }
 
-// The side of what is in it. The photo itself is on the artboard's.
-const sideIn = (doc, parentId) => (parentId === boardOf(doc).driver ? "photo" : placeIn(doc, parentId).side);
+/** The side of what is in it. The photo itself is on the artboard's. Undefined of what is not
+ *  there. */
+export const sideIn = (doc, parentId) => (parentId === boardOf(doc).driver ? "photo" : placeIn(doc, parentId)?.side);
 
 // These, all of the side `parentId` is of, together in it: right over what stays of it at or
 // under `under`, null for the bottom. In the order they are given. None is gone in between:

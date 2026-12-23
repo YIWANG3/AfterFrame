@@ -17,7 +17,7 @@ import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
 import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { patchLayers, removeLayers } from "../layerEdits";
+import { patchLayers } from "../layerEdits";
 import { MOCKUPS } from "../mockups";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { BASE_STATE, withGeometryOf } from "./editorStateModel";
@@ -829,7 +829,7 @@ for (const strict of [false, true]) {
         run(pick([
           (h) => h.undo(),
           (h) => h.record(crop()),
-          (h) => h.commitLayers((now) => removeLayers(now, ["b"])),
+          (h) => h.commitLayers((now) => now.filter(({ id }) => id !== "b")),
           (h) => h.commitLayersCoalesced(patched({ c: { text: "meanwhile" } }), "c"),
         ]));
         const before = editor.layers;

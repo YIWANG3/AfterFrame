@@ -51,7 +51,7 @@ export function detachedIdOf(doc, key, taken = null) {
  *     (useLayoutEnv.prepare, which waits for a logo in the colour it is given then): null
  *     where it cannot be detached (whyFrameStays), else
  *     made(doc): the document that would be, to be asked what it needs
- *     command(exif, env): the step, laid out with prepare's `env`, and what it made selected
+ *     command(env): the step, laid out with prepare's `env`, and what it made selected
  */
 export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command, changeFrame, setSelectedIds, t }) {
   const frame = frameOf(doc);
@@ -100,7 +100,7 @@ export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command,
     });
     return {
       made: (live) => detached(live, envRef.current ?? env),
-      command(_exif, laidWith) {
+      command(laidWith) {
         const before = editRef.current.doc;
         command((live) => detached(live, laidWith));
         const after = editRef.current.doc;
