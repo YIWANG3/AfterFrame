@@ -47,8 +47,8 @@ const idsOf = (items) => items.map(({ id }) => id);
  *   crop tool's zoom is (useEditorView)
  * @param {object} options
  *   env: () => what the artboard is laid out with now (doc/layout.js), as in
- *     createBoardLayers. Null while nothing is laid out (useLayoutEnv's): then it is
- *     as where nobody says. A change of it is no edit and no step
+ *     createBoardLayers. While nothing is laid out it is only a text's width
+ *     (useEditDocument's); null where nobody says. A change of it is no edit and no step
  */
 export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) {
   const env = () => given() ?? NO_ENV;

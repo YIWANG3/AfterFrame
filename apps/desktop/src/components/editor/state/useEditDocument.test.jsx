@@ -1205,6 +1205,32 @@ for (const strict of [false, true]) {
       expect([editor.edit, editor.history, at()]).toEqual([edit, history, [1, 2]]);
     });
 
+    // Nothing is laid out while the photo is alone on the artboard, with margins or without,
+    // and a text dragged is told where it belongs, and pinned there, by its width all the same.
+    describe("is, while it is nothing, the page's widths for a text that is dragged:", () => {
+      const moveTo = (x, y) => run((h) => h.commitLayers((now) => now.map((layer) => ({ ...layer, x, y }))));
+      beforeEach(() => {
+        pageMeasure = measure;
+        mount(strict);
+        run((h) => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0.5, bottom: 0.5, left: 0 } } }));
+        run((h) => h.commitLayers(() => [createDefaultLayer({ id: "title", text: "A title here", x: 0.4, y: 0.4, fontSize: 80 })]));
+      });
+
+      it("into the margin, it is where it was let go of once the artboard is laid out", () => {
+        moveTo(0.3, 1.15);
+        expect(placedOf(editor.edit.doc)).toHaveLength(1);
+        giveEnv(CANON);
+        expect(editor.layers).toHaveLength(1);
+        expect(editor.layers[0].x).toBeCloseTo(0.3, 9);
+        expect(editor.layers[0].y).toBeCloseTo(1.15, 9);
+      });
+
+      it("half of it off the photo, it is the photo's", () => {
+        moveTo(1.02, 0.4);
+        expect(placedOf(editor.edit.doc)).toHaveLength(0);
+      });
+    });
+
     it("is the layout of the photo alone where there is no frame", () => {
       expect(editor.layout.size.w / editor.layout.size.h).toBeCloseTo(S1.w / S1.h, 12);
       expect(editor.layout.pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });

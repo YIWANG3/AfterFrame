@@ -23,16 +23,29 @@ const LAYER_COMMIT_MS = 350;
 
 const NOTHING_LAID_OUT = Object.freeze({ current: null });
 
+// What the edit is laid out with: the env; while nothing is laid out (the photo alone on the
+// artboard, with margins or without) nothing is known of the photo, but a text is as wide as
+// on the page, as of the fonts that have loaded (fontsRef). It is by its width that a text
+// is told to be on the photo or in a margin, and pinned there. The same object for the same
+// measure and fonts; null before there is one.
+function envOf(session) {
+  if (session.envRef.current) return session.envRef.current;
+  const measure = session.measureRef.current;
+  if (!measure) return null;
+  const version = `page-${session.fontsRef.current}`;
+  if (session.pageEnv?.measure !== measure || session.pageEnv.version !== version) session.pageEnv = Object.freeze({ measure, version });
+  return session.pageEnv;
+}
+
 // What is attached to the photo and dragged wholly off the artboard, told by the widths of
-// its texts (boardLayers.offBoardIds): the env's, or while nothing is laid out (none), the
-// page's all the same, as of the fonts that have loaded (fontsRef).
+// its texts (boardLayers.offBoardIds).
 function offBoardOf(session, { doc, transition }) {
-  return transition.offBoardOf(doc, session.envRef.current?.measure ?? session.measureRef.current ?? undefined, session.fontsRef.current);
+  return transition.offBoardOf(doc, envOf(session)?.measure, session.fontsRef.current);
 }
 
 function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRef) {
-  const session = { envRef, measureRef, fontsRef, layerCommitTimer: null };
-  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => session.envRef.current });
+  const session = { envRef, measureRef, fontsRef, pageEnv: null, layerCommitTimer: null };
+  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => envOf(session) });
   return Object.assign(session, {
     edits,
     refs: {
@@ -58,8 +71,8 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
  *     while nothing is. Set in the same render, after this hook; the same object for as
  *     long as it is the same env
  *   measureRef: { current }, a text's width (useLayoutEnv's `measure`, there while
- *     nothing is laid out too), set likewise: what is off the artboard is told by it
- *     without an env
+ *     nothing is laid out too), set likewise: without an env, what is off the artboard is
+ *     told by it, and where a text dragged into a margin is pinned
  *   fontsRef: { current }, how many times fonts have loaded (useLayoutEnv's `fonts`), set
  *     likewise: after each, `measure` answers otherwise
  */
