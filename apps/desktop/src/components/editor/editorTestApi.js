@@ -18,7 +18,9 @@ import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { applyTemplate, componentOf, frameOf, placedOf } from "./doc/frameCommands";
+import { resolveArtboard } from "./doc/layout";
 import { FRAME_ID, fillFromLegacy, fillToLegacy, legacyFromDoc } from "./doc/legacy";
+import { childrenOf, isShownIn, leavesOf, placeIn } from "./doc/nodeTree";
 import { photoDoc } from "./doc/photoDoc";
 import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
@@ -458,24 +460,44 @@ async function renderPreviewAt(latest, scale, options) {
 /**
  * What is on the artboard of `doc` as `layout` (the history's) has it, in the order it is
  * drawn: a template's elements (`kind` "element", `element` its key), then what the user
- * put there ("own"). Hidden ones too (`shown` false: the node, its template's instance or
- * the element's override is), as the layers panel lists them. `box`: where it is, in
+ * put there ("own"), what is in a group with the group's id (`parent`, else null). Hidden
+ * ones too (`shown` false: the node, a group it is in, its template's instance or the
+ * element's override is), as the layers panel lists them. `box`: where it is, in
  * fractions of the artboard, of its box as it is turned; null for what is not drawn. A
  * logo the camera has none of is not drawn, and not here: that is the layout's doing.
  */
 export function artboardLayersOf(doc, layout) {
-  const entry = (kind, id, element, shown) => {
+  const entry = (kind, id, element, shown, parent = null) => {
     const { x, y, w, h } = affine.bbox(layout.boxes[id].quad);
     const { w: W, h: H } = layout.size;
-    return { id, kind, element, shown, box: shown ? { x: x / W, y: y / H, w: w / W, h: h / H } : null };
+    return { id, kind, element, parent, shown, box: shown ? { x: x / W, y: y / H, w: w / W, h: h / H } : null };
   };
-  return boardOf(doc).children.flatMap((node) => {
+  return leavesOf(boardOf(doc).children).flatMap((node) => {
     if (node.type === "instance") {
       return (layout.resolved[node.id] ?? []).filter(({ id }) => layout.boxes[id])
         .map(({ id, element, visible }) => entry("element", id, element, !!node.visible && visible !== false));
     }
-    return isLayer(node) && layout.logos[node.id] !== null && layout.boxes[node.id] ? [entry("own", node.id, null, !!node.visible)] : [];
+    if (!isLayer(node) || layout.logos[node.id] === null || !layout.boxes[node.id]) return [];
+    return [entry("own", node.id, null, isShownIn(doc, node.id), placeIn(doc, node.id).groups.at(-1) ?? null)];
   });
+}
+
+/**
+ * Every node of `doc`, in the order they are drawn, the artboard first and each before what
+ * is in it: [{ id, type, parentId, opacity, visible, locked, quad }], of its own what it says
+ * of itself, null for what it has none of. `quad`: the corners of its box, [[x, y], …], a
+ * group's around all that is in it and a template's instance's the whole artboard's, in
+ * fractions of the artboard as `env` lays it out (resolveArtboard's); null for one that is
+ * nowhere (a group with nothing in it), and the artboard's own.
+ */
+export function nodesOf(doc, env) {
+  const { boxes, size } = resolveArtboard(doc, env);
+  const entry = (node, parentId) => {
+    const { id, type = "artboard", opacity = null, visible = null, locked = null } = node;
+    const quad = boxes[id]?.quad.map(([x, y]) => [x / size.w, y / size.h]) ?? null;
+    return [{ id, type, parentId, opacity, visible, locked, quad }, ...(childrenOf(doc, id) ?? []).flatMap((child) => entry(child, id))];
+  };
+  return entry(boardOf(doc), null);
 }
 
 // ── Whose a layer is, as specs read it ───────────────────────────────────────
@@ -829,8 +851,8 @@ export function createEditorTestApi(latest, hooks) {
         })),
         displayLayers: h.displayLayers.map((l) => ({ id: l.id, x: l.x, y: l.y })),
         // The ids of what is attached to the photo, and what is on the artboard
-        // (artboardLayersOf).
-        attachedLayers: doc ? photoOf(doc).children.map(({ id }) => id) : [],
+        // (artboardLayersOf), of what is in groups and not the groups.
+        attachedLayers: doc ? leavesOf(photoOf(doc).children).map(({ id }) => id) : [],
         artboardLayers: doc && layout ? artboardLayersOf(doc, layout) : [],
         selectedIds: [...h.selectedIds],
         historyIndex: h.historyIndexRef.current,
@@ -1144,6 +1166,12 @@ export function createEditorTestApi(latest, hooks) {
         photo: layout.photo ? { ...layout.photo.box } : null,
         boxes: Object.fromEntries(Object.entries(layout.boxes).map(([id, { quad }]) => [id, affine.bbox(quad)])),
       };
+    },
+    // Every node of the document and where it is on the artboard, what is attached to the
+    // photo and the groups too (nodesOf).
+    getNodes: (h) => {
+      const { env, measure, pictureSize } = h.layoutEnv;
+      return nodesOf(h.editRef.current.doc, env ?? { measure, pictureSize });
     },
     // The artboard, as it is drawn (PlanCanvas): { key, tier, lutId, width, height,
     // content, settled }. Null without a frame, and before it is drawn.

@@ -11,6 +11,7 @@ import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
+import { createCrossings } from "./crossings";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
@@ -65,9 +66,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let problems = []; // [{ code, path }]
   let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
   let kept = 0; // how many blobs the last pruning left
-  // What a drag took off the photo onto the artboard while it is open, which goes back
-  // onto it if it is dragged back: no document's, and another photo's is nothing of it.
-  const fromPhoto = new Map();
+  // What went from the photo to the artboard or back while it is open, and how: what a drag
+  // took off it goes back onto it if it is dragged back. No document's, and another photo's
+  // is nothing of it.
+  const { fromPhoto, clear: clearCrossings, ...crossings } = createCrossings();
 
   const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, env: env() });
 
@@ -174,7 +176,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // `options`: as transition.writeLayers's, which new layers go on the artboard.
   function applyLayers(layers, options) {
     stashView();
-    setLive(transition.writeLayers(live.doc, dropEditedSources(layers, layersOf(live)), head()?.doc, options));
+    const { doc } = live;
+    setLive(transition.writeLayers(doc, dropEditedSources(layers, layersOf(live)), head()?.doc, options));
+    // Only what was moved is taken to the other side by a write of the layers (parentsOf).
+    crossings.note(doc, live.doc, { dragged: true });
   }
 
   // A run of edits that is waiting becomes a step of its own.
@@ -280,7 +285,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       untouched = null;
       problems = [];
       copied = copied.map(({ layer, onBoard }) => ({ layer, node: null, onBoard })); // another photo gets the numbers
-      fromPhoto.clear();
+      clearCrossings();
       begin(NO_PHOTO);
       live = { doc: blank, transition };
       setSteps([], -1);
@@ -298,6 +303,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      */
     setPhoto(photo) {
       const opening = Object.hasOwn(photo, "slices");
+      if (opening) clearCrossings();
       const given = opening ? photo : { ...photo, slices: boardOf(blank).slices };
       // What the layers read as depends on its shape.
       const reshaped = photo.s1.w / photo.s1.h !== aspect;
@@ -399,6 +405,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
     /** Where everything on a document's artboard is (boardTransition.layoutOf). */
     layoutOf: (doc) => transition.layoutOf(doc),
+    /** What a command that takes something to the other side goes by (doc/sides.js): the
+     *  layout with what it is told by (transition.contextOf), the env it is laid out with,
+     *  never null, and what went there before. */
+    contextOf: (doc) => ({ ...transition.contextOf(doc), env: env(), crossings }),
+    /** What went from the photo to the artboard or back, and how (doc/crossings.js). A
+     *  command writes nothing in it: who made the step does (`note`), once there is one. */
+    crossings,
     /** The text panel's Reset: nothing is on the photo, as one step. The frame's layers
      *  stay, and with `keepFeather` the softness; else it is the one a photo begins with. */
     resetPhotoLayers({ keepFeather }) {

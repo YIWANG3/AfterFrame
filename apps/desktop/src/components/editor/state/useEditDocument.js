@@ -118,6 +118,11 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** Where everything on the artboard is, with the colours the app gives it, but what
      *  is attached to the photo (doc/layout.js): what the layers are read of. */
     layout: edit.transition.layoutOf(edit.doc),
+    /** What a command that takes something from the photo to the artboard or back goes by, of
+     *  a document (editHistory.contextOf); and what went there and back before
+     *  (doc/crossings.js). */
+    contextOf: edits.contextOf,
+    crossings: edits.crossings,
     /** The ids of what the user moved wholly off the artboard, attached to the photo or not:
      *  no save draws it (boardLayers.offBoardIds). */
     offBoard: offBoardOf(session, edit),

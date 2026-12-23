@@ -316,9 +316,9 @@ export function restoreAll(doc) {
   return setNodeFields(doc, frame.id, { overrides, hidden: [] });
 }
 
-// The kinds of a template's elements, for one that has no words or picture to be called
-// by: a built-in's by its element, a user's by its saved layer.
-function kindOfElement(component, key) {
+/** What kind of node a template's element is, { type, … }, for one that has no words or
+ *  picture to be told by: a built-in's by its element, a user's by its saved layer. */
+export function kindOfElement(component, key) {
   if (key === "scrim") return { type: "shape" };
   if (component?.format === BUILTIN_FRAME_FORMAT) {
     const el = (component.def.elements ?? []).find((item) => item?.key === key);

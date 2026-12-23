@@ -408,6 +408,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   return {
     layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf, offBoardOf: board.offBoardOf,
     placedLayer: board.placedLayer,
+    /** What a document is laid out as, and what where something is on it is told by
+     *  (boardTransition.contextOf): { frames, layout, measure, blobs, pictureSize }. */
+    contextOf: board.contextOf,
     /** The photo's pixels the layers are read with: what the editor shows them on too
      *  (shownBasis.js). */
     s1,

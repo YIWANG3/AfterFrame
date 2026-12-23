@@ -7,11 +7,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
+import { boardOf, featherOf, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
+import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
 import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -1228,6 +1229,22 @@ for (const strict of [false, true]) {
       it("half of it off the photo, it is the photo's", () => {
         moveTo(1.02, 0.4);
         expect(placedOf(editor.edit.doc)).toHaveLength(0);
+      });
+
+      it("taken off the photo by a command, it is where it was, pinned by its width", () => {
+        run((h) => {
+          const [node] = photoOf(editor.edit.doc).children;
+          const { node: made } = convertNode(node, "board", editor.contextOf(editor.edit.doc));
+          h.command((doc) => {
+            const without = removeNode(doc, node.id);
+            return putConverted(without, made, placeOnBoard(without));
+          });
+        });
+        const [node] = placedOf(editor.edit.doc);
+        const width = measure("A title here", { fontPx: node.fontSize / 1920, tracking: node.tracking }); // in R
+        expect(node.place.h).toEqual({ edge: "left", d: expect.closeTo(0.4 * S1.w / S1.h - width / 2, 9) });
+        giveEnv(CANON);
+        expect([editor.layers[0].x, editor.layers[0].y]).toEqual([expect.closeTo(0.4, 9), expect.closeTo(0.4, 9)]);
       });
     });
 

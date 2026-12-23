@@ -560,7 +560,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     return ids;
   }
 
-  return { layoutOf, attachedWords, offBoardOf, read, placedLayer, owns, parentsOf, write };
+  return { layoutOf, attachedWords, contextOf: (doc) => contextOf(doc, layoutOf(doc)), offBoardOf, read, placedLayer, owns, parentsOf, write };
 }
 
 const nodeIn = (doc, id) => placedOf(doc).find((node) => node.id === id);
