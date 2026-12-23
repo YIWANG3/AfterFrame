@@ -56,7 +56,7 @@ node scripts/bench-editor/layers.js
 ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
 ```
 
-舞台上的图层（R5 把文字和贴纸画到图层画布上，`docs/edit-document.md`）：文字工具里，`STEM`（缺省 `p45`）放在 `FRAME`（缺省 `blur-card`）上，加深度图（右半边近），图层按 R5 计划第 5 节摆：五个里三个字、两个贴纸，一半的字带阴影、三分之一描边、五分之一发光，贴纸描边 16、一半带阴影，有两个在主体后面（`zPosition` 0.5）。每段 `REPS` 次（缺省 5）加中位，报每事件的主线程毫秒、帧、`draws`、`readbacks`，以及图层画布的 `rasters`、`layerDraws`、`occlusionBuilds`、`bytes`（`getLayerCanvas()` 的计数；R5 的 C4 之前没有图层画布，这几个数是 null）。`ONLY` 按段名挑，写段名的前一截（`text-resize`）就是它的几种（`text-resize fit`、`text-resize 100%`）。
+舞台上的图层（R5 把文字和贴纸画到图层画布上，`docs/edit-document.md`）：文字工具里，`STEM`（缺省 `p45`）放在 `FRAME`（缺省 `blur-card`）上，加深度图（右半边近），图层按 R5 计划第 5 节摆：五个里三个字、两个贴纸，一半的字带阴影、三分之一描边、五分之一发光，贴纸描边 16、一半带阴影，有两个在主体后面（`zPosition` 0.5）。每段 `REPS` 次（缺省 5）加中位，报每事件的主线程毫秒、帧、`draws`、`readbacks`，以及图层画布的 `rasters`、`layerDraws`、`occlusionBuilds`、`groupComposes`（半透明的组合成了几次）、`bytes`（`getLayerCanvas()` 的计数；构建里还没有的那个是 null）。`ONLY` 按段名挑，写段名的前一截（`text-resize`）就是它的几种（`text-resize fit`、`text-resize 100%`）。
 
 - `type-stage`：照片上一个 160 px 的字（没边框、没深度），在舞台上双击、光标放到末尾，打 60 个键（有空格和退格），每个键从 keydown 到它上屏后的第一帧；再按 Esc（不记一步，不计时）。`type-panel`：选中它，在右栏「内容」的文字框里打。键和键之间停 30 ms 加 0 到 16 ms 的抖动（固定种子，每次一样）：等间隔打时 p50 主要是键落在帧里的哪个位置，换一次启动能差两三毫秒，比门槛的 1 ms 大。
   - 「上屏后的第一帧」：R5 的 C4 之前是编辑框 `input`（`type-panel` 是舞台上那个字的 DOM 变了）以后的第一个 rAF；有图层画布以后是它的 `draws` 变了以后的第一个 rAF。两边是同一个量法：在这一键自己的任务里画的（计划 4.3 打字的草稿、面板改字的提交），由挂在 `window` 上的 `input` 监听看到（冒泡到 `window` 时 App 自己的处理和它们的微任务都已跑完），照 C0 记下一个 rAF；在下一个 rAF 里画的记那个 rAF；更晚画的记看到 `draws` 变了的那个 rAF 自己的时间（不是再下一个）。改这段时拿一个假的 `draws`（在 `input` 里同步加一）核一遍两边读数一样。
@@ -76,6 +76,25 @@ ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
   - `layers-drag-20x`：20 倍下拖那个带效果的字，`layers-drag-10` 的来回（140、70 css px），抓在舞台露出来的那一段字的中间；`grabbed` 是拖完那个字选中了（按下去抓到了它）。
   - 每次另报手势刚结束时的计数：`duringRasters`、`duringLayerDraws`、`duringOcclusionBuilds`、`duringPieceRasters`、`duringStandInRasters`、`duringWindowDraws`，`duringAtMs` 是这时离最后一个滚轮或指针事件多少 ms（一块要视图停 150 ms 才做，小于 150 就说明停下以后做的不在里面；底图的 `draws` 本来就只数手势里的）；开头和结尾看得见的是不是同一批节点（`sameSeen`、`seen`）；视口那张画布在不在（`window`）、这一次最后画它的主线程毫秒数（`windowMs`，这一次画过才有）。平移的两段照别的滚轮段报停下后的三样（`afterStop`），拖动的报 `settledMs`（从最后一个指针事件到画好）。
   - 这三段在别的段之后跑：从这里起每个滚轮和指针事件多一个记时间的监听（`noteInput`）。
+- 几个图层一起动、图层组：每段在同一次启动里把两三种做法轮着跑，量的是它们之间的差。`one` 只动一个图层，`all` 把同样那些全选了一起动，`group` 是它们在一个组里、动这个组，`child` 是动半透明的组里的一个。门槛按安静的机器、`REPS=10`、A B B A 判，计数的上限每一次都得守住：
+
+  | 段 | 做什么 | 时间的上限 | 计数的上限 |
+  | --- | --- | --- | --- |
+  | `layers-multi-drag-10`、`-30` | 拖 10 个、30 个 | 每事件、帧 p95 ≤ `one` + 1 ms | `duringRasters`、`draws` 0 |
+  | `layers-multi-drag-margin` | 照片下沿的一排 10 个，拖进留白再拖回照片；`inside` 是往反方向拖同样远，一直在照片上 | 每事件 ≤ `inside` + 0.5 ms | `duringRasters`、`draws` 0 |
+  | `layers-multi-rotate-10` | 拖外接框的转动手柄；`one` 用那个图层自己的 | 每事件 ≤ `one` + 1 ms | `duringRasters`、`draws` 0 |
+  | `layers-multi-scale-10` | 拖外接框的右下角，每次停在没到过的大小；停下后看 1 秒 | `settledMs` ≤ 1000，`afterLongestTask` ≤ 50 | `duringRasters`、`draws` 0（都先拉伸，停下后再做） |
+  | `group-drag-10` | 拖 100% 的组 | 只报数 | `duringRasters`、`groupComposes` 0 |
+  | `group-opacity-drag` | 拖 50% 的组 | 只报数 | `duringRasters`、`duringGroupComposes` 0；连停下后 `groupComposes` ≤ 1 |
+  | `group-opacity-slider` | 从 50% 起拖右栏的不透明度滑块；`one` 拖一张贴纸的 | 只报数 | 同上 |
+  | `group-opacity-child` | 拖 50% 的组里的一个 | 每事件 ≤ `one` + 2 ms | `duringRasters` 0，`groupComposesACompose` ≤ 1 |
+  | `layers-multi-drag-behind-3`、`group-opacity-drag-behind-3` | 三个大的，都在主体后面、横过深度的边：一起拖，和在 50% 的组里拖 | 每事件 ≤ 3 × `one` + 2 ms | `duringRasters` 0，`occlusionBuildsACompose` ≤ 3，`groupComposesACompose` ≤ 1 |
+  | `layers-open-groups` | 打开 30 个图层：不分组（`none`），和分成三个 50% 的组（`groups`） | `openMs` ≤ `none` + 16 ms | `canvasGcMB` ≤ `none` + 每个组一张画布（宽 × 高 × 4，多出来的画布的尺寸每次打一行） |
+
+  - 每次从重新 `loadDocument` 的同一份文档开始，按住，60 步出去、60 步往回，停在半路：回到原处的话停下后没有要重做的，量不出那一下。
+  - 先不计时地做一遍，查它做的就是它说的，打一行 `does`：走到最远时那些图层在照片上还是在留白里，松手后变了的节点正好是该变的那几个。计时的每次也查后一条，不对就报错停下。
+  - 每种打中位（`median`）和各个计数最多的一次（`most`），再打比前面每种多多少（`over one`，每项依次是差、那一种的、这一种的）。`…ACompose` 是平均每合成一次做几张。`perEventMs` 除以 120 步，`perComposeMs`（中位和差里才有）除以真画了的次数（`composes`）：吸附住没动的那几步什么都不画，吸得多的一种 `perEventMs` 会显得便宜。
+  - 一次只能动一个图层的构建只跑 `one`（`layers-open-groups` 只跑 `none`），其余的打一行 `skipped`。
 
 ```bash
 STEM=p24 REPS=6 SECTIONS=save,open,library node scripts/bench-editor/recipes.js
