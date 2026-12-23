@@ -9,7 +9,7 @@
 | [转换格式](01-format.md) | [#702](https://github.com/YIWANG3/AfterFrame/issues/702) |
 | [调整尺寸](02-resize.md) | [#703](https://github.com/YIWANG3/AfterFrame/issues/703) |
 | [压缩和体积上限](03-compression.md) | [#704](https://github.com/YIWANG3/AfterFrame/issues/704) |
-| 预览 | [#705](https://github.com/YIWANG3/AfterFrame/issues/705) |
+| [预览](04-preview.md) | [#705](https://github.com/YIWANG3/AfterFrame/issues/705) |
 | 元数据和位置隐私 | [#706](https://github.com/YIWANG3/AfterFrame/issues/706) |
 | 复制小图 | [#707](https://github.com/YIWANG3/AfterFrame/issues/707) |
 

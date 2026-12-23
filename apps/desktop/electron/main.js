@@ -331,6 +331,7 @@ async function performSwitch(nextCatalogPath, recent) {
     resetMediaAllowlist();
     agentBridge.clearSelection();
     services.mcp?.clearPreviewCache();
+    clearPhotoPreview();
     services.pipeline?.catalogChanged();
     services.watcher?.rebuild?.();
     console.log("[ipc:switch-catalog] cleared catalog (packaged mode, no path)");
@@ -338,6 +339,7 @@ async function performSwitch(nextCatalogPath, recent) {
     return { importJobId: null };
   }
   catalog.set(catalog.normalize(nextCatalogPath || scratchCatalogPath) || scratchCatalogPath);
+  clearPhotoPreview();
   services.pipeline?.catalogChanged();
   services.watcher?.rebuild?.();
   console.log("[ipc:switch-catalog] catalog set to:", catalog.path());
@@ -419,7 +421,7 @@ services.set("pipeline", createImportPipeline({
 }));
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 const browse = browseIpc.register(host);
-assetsIpc.register(host);
+const { clearPhotoPreview } = assetsIpc.register(host);
 services.set("renditionInfo", renditionInfoIpc.register(host));
 
 ipcMain.on("app:get-media-port", (event) => {

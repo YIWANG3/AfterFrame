@@ -572,3 +572,114 @@ test("no partial copy when stopped before publication or when the destination is
     await closeApp(app, userDataDir);
   }
 });
+
+// #705. Decode the candidate shown by the renderer and compare its actual
+// bytes with the delivered copy. Changing the view leaves the sample alone.
+test("preview one photo at a time, pan at 100% and save exactly the bytes shown", async () => {
+  const ctx = await launchApp({ testName: "export-preview", catalogFixture: "empty" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1220, 840));
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    for (const [source, name] of [["0Y1A6707-9.jpg", "Scene.jpg"], ["B0016108.jpg", "View.jpg"]]) {
+      fs.copyFileSync(path.join(__dirname, "fixtures/real-images", source), path.join(dir, name));
+    }
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(2);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(1).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 2 photos" });
+    const preview = dialog.getByRole("region", { name: "Photo preview" });
+    const open = dialog.getByRole("button", { name: "Preview one" });
+    await open.press("Enter");
+    await expect(preview.getByText(/1 \/ 2/)).toBeVisible();
+    await expect(preview.getByText(/\+\d/)).toBeVisible({ timeout: 15_000 });
+    const output = preview.getByRole("img", { name: "Export", exact: true });
+    await expect.poll(() => output.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    const url = await output.getAttribute("src");
+    await preview.getByRole("button", { name: "100%" }).press("Enter");
+    await preview.getByRole("group", { name: "Export" }).press("ArrowRight");
+    const transforms = await preview.locator("img").evaluateAll((images) => images.map((img) => img.style.transform));
+    expect(transforms).toEqual(["translate(-32px, 0px)", "translate(-32px, 0px)"]);
+    await preview.getByRole("button", { name: "Fit", exact: true }).click();
+    expect(await output.getAttribute("src")).toBe(url);
+    await preview.getByRole("button", { name: "Next photo" }).click();
+    await expect(preview.getByText(/2 \/ 2/)).toBeVisible();
+    await expect(output).toBeVisible();
+    expect(await output.getAttribute("src")).not.toBe(url);
+    await picker(w).selectOption("");
+    await dialog.getByLabel("Compression").selectOption("limit");
+    const limit = dialog.getByLabel("File size limit");
+    await limit.fill("1");
+    await expect(preview.getByText(/exceeds the limit/)).toBeVisible({ timeout: 15_000 });
+    await limit.fill("300");
+    await limit.fill("180");
+    await dialog.getByLabel("Allow further resizing").check();
+    await expect(preview.getByText("This photo meets the limit.")).toBeVisible({ timeout: 25_000 });
+    await expect.poll(() => output.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    expect(fs.readdirSync(out)).toEqual([]);
+    await expect(cards).toHaveCount(2);
+    const selected = (await preview.getByText(/2 \/ 2/).innerText()).split(" · ").at(-1);
+    const shown = await output.evaluate(async (img) => {
+      const response = await fetch(img.src);
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        response.blob().then((blob) => reader.readAsDataURL(blob));
+      });
+    });
+    await exportShots(dialog, "preview");
+    await dialog.getByRole("button", { name: "Choose folder…" }).click();
+    await expect(dialog.getByText("Exported 2 photos")).toBeVisible({ timeout: 25_000 });
+    expect(fs.readFileSync(path.join(out, selected)).equals(Buffer.from(shown, "base64"))).toBe(true);
+    expect(fs.readdirSync(out)).toHaveLength(2);
+    await expect(cards).toHaveCount(2);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("a narrow preview switches with the keyboard and drops a replaced source without saving", async () => {
+  const ctx = await launchApp({ testName: "export-preview-stale", catalogFixture: "empty" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const source = path.join(dir, "photo.png");
+    await sharp({ create: { width: 600, height: 300, channels: 4, background: "#5ea4ba88" } }).png().toFile(source);
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    await galleryCards(w).first().waitFor();
+    const out = await fixedFolder(ctx);
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setMinimumSize(800, 480);
+      win.setSize(860, 720);
+    });
+    await galleryCards(w).first().click();
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "导出 1 张照片" });
+    await dialog.getByLabel("文件格式").selectOption("webp");
+    await dialog.getByRole("button", { name: "试一张" }).click();
+    const after = dialog.getByRole("img", { name: "成品" });
+    await expect(after).toBeVisible();
+    const url = await after.getAttribute("src");
+    await dialog.getByRole("button", { name: "查看原图" }).press("Enter");
+    await expect(dialog.getByRole("img", { name: "原图" })).toBeVisible();
+    await dialog.getByRole("button", { name: "查看成品" }).press("Space");
+    await expect(after).toHaveAttribute("src", url);
+    await sharp({ create: { width: 840, height: 400, channels: 4, background: "#ee887788" } }).png().toFile(source);
+    await expect(dialog.getByText(/原件已更改/)).toBeVisible({ timeout: 12_000 });
+    await expect(after).toHaveCount(0);
+    await w.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    expect(fs.readdirSync(out)).toEqual([]);
+    await expect(galleryCards(w)).toHaveCount(1);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});

@@ -3,10 +3,10 @@ const { photoSize } = require("../shared/photoSize.mjs");
 
 const cancelledResult = { problem: "cancelled" };
 
-// Only the best fitting buffer survives a trial. The smallest miss needs just
-// the measurements. Never infer compliance from a search bound: encoded size
+// Retain the smallest miss only for an explicit preview. Never infer
+// compliance from a search bound: encoded size
 // is not strictly monotonic, and metadata is already in the buffer here.
-async function fitPhoto({ original, target, compression, render, cancelled }) {
+async function fitPhoto({ original, target, compression, render, cancelled, keepMiss = false }) {
   let smallest;
   let current = target;
   const { bytes, shrink, floor } = compression;
@@ -24,10 +24,11 @@ async function fitPhoto({ original, target, compression, render, cancelled }) {
       const result = { ...current, quality, bytes: data.length };
       if (data.length <= bytes) {
         if (!best || quality > best.quality) best = { ...result, data };
+        if (smallest?.data) delete smallest.data;
         if (quality === 100) break;
         low = quality;
       } else {
-        if (!smallest || data.length < smallest.bytes) smallest = result;
+        if (!smallest || data.length < smallest.bytes) smallest = keepMiss && !best ? { ...result, data } : result;
         high = quality;
         if (quality === floor) break;
       }

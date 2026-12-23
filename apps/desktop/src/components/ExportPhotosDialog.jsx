@@ -10,6 +10,8 @@ import { initialCompression, compressionRule } from "../exports/photoCompression
 import { validCompression } from "../../shared/photoCompression.mjs";
 import PhotoCompressionFields from "./PhotoCompressionFields";
 import PhotoExportResults from "./PhotoExportResults";
+import PhotoExportPreview from "./PhotoExportPreview";
+import { usePhotoPreview } from "../exports/usePhotoPreview";
 import ExportPresetPicker from "./ExportPresetPicker";
 import PhotoSizeFields from "./PhotoSizeFields";
 import { initialSize, sizeRule } from "../exports/photoSize";
@@ -65,6 +67,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const [background, setBackground] = useState("#ffffff");
   const [resize, setResize] = useState(initialSize);
   const [sample, setSample] = useState(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const size = sizeRule(resize);
   const [compressionFields, setCompressionFields] = useState(initialCompression);
   const [completed, setCompleted] = useState([]);
@@ -93,6 +96,12 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const candidates = rows?.filter((row) => !row.problem) ?? [];
   const example = candidates.find((row) => row.version === sample) ?? candidates[0];
   const ready = candidates.length > 0;
+  const expanded = previewOpen && ready;
+  function forPhoto(row) {
+    return { source: row.item.image_path, version: row.version, format, background, size, compression };
+  }
+  const preview = usePhotoPreview(expanded && valid ? forPhoto(example) : null);
+  const waiting = expanded && valid && !preview;
 
   useEffect(() => {
     let closed = false;
@@ -119,7 +128,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   }
 
   async function run() {
-    if (busy || !ready || !valid) return;
+    if (busy || !ready || !valid || waiting) return;
     setCancelled(false);
     setProgress(0);
     setError("");
@@ -140,8 +149,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
         } else {
           try {
             const result = await api.exportPhotoCopy({
-              source: row.item.image_path, version: row.version, folder: dir, format, background, size,
-              id: active.current, compression,
+              ...forPhoto(row), folder: dir, id: active.current, previewId: row === example ? preview?.id : undefined,
             });
             if (result.problem === "cancelled") {
               remaining.push(...rows.slice(index));
@@ -186,48 +194,56 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
 
   return (
     <Modal onClose={cancel} cardProps={{ role: "dialog", "aria-modal": true, "aria-label": title }}
-      size="w-full max-w-[430px] max-h-[90vh]" className="flex flex-col p-5 text-text">
+      size={expanded ? "w-full max-w-[1180px] max-h-[90vh]" : "w-full max-w-[430px] max-h-[90vh]"}
+      className="flex flex-col p-5 text-text">
       <h2 className="flex items-center gap-2 text-[14px] font-semibold">
         <Download className="h-4 w-4 text-accent" />{title}
       </h2>
-      <div className="my-4 min-h-0 overflow-y-auto text-[12px]">
-        <div className={finished ? "hidden" : "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3"}>
-          <span className="text-muted">{settings("exports.preset")}</span>
-          <ExportPresetPicker wide disabled={busy} onSelect={() => { setOverride(null); setCompressionFields(initialCompression); }} />
-          <span className="text-muted">{settings("exports.format")}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select size="md" aria-label={settings("exports.format")} value={format} disabled={busy}
-              onChange={(next) => {
-                setOverride({ preset, format: next });
-                setCompressionFields((old) => ({ ...old, quality: null }));
-              }}>
-              {Object.entries(EXPORT_FORMATS).map(([key, spec]) => (
-                <option key={key} value={key}>{spec.label}</option>
-              ))}
-            </Select>
-            {preset && format !== preset.format && <span className="text-[11px] text-muted">{t("exportPhotos.override")}</span>}
+      <div className={"my-4 min-h-0 overflow-y-auto text-[12px] " +
+        (expanded ? "grid gap-5 min-[780px]:grid-cols-[345px_minmax(0,1fr)]" : "")}>
+        <div>
+          <div className={finished ? "hidden" : "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3"}>
+            <span className="text-muted">{settings("exports.preset")}</span>
+            <ExportPresetPicker wide disabled={busy} onSelect={() => { setOverride(null); setCompressionFields(initialCompression); }} />
+            <span className="text-muted">{settings("exports.format")}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select size="md" aria-label={settings("exports.format")} value={format} disabled={busy}
+                onChange={(next) => {
+                  setOverride({ preset, format: next });
+                  setCompressionFields((old) => ({ ...old, quality: null }));
+                }}>
+                {Object.entries(EXPORT_FORMATS).map(([key, spec]) => (
+                  <option key={key} value={key}>{spec.label}</option>
+                ))}
+              </Select>
+              {preset && format !== preset.format && <span className="text-[11px] text-muted">{t("exportPhotos.override")}</span>}
+            </div>
+            {format === "jpeg" && alpha > 0 && (
+              <Background count={alpha} value={background} onChange={setBackground} disabled={busy} />
+            )}
+            <PhotoSizeFields value={resize} rule={size} onChange={setResize} disabled={busy}
+              rows={candidates} example={example} onExample={setSample} />
+            <PhotoCompressionFields format={format} value={compressionFields} rule={compression}
+              onChange={setCompressionFields} disabled={busy} />
+            <span className="text-muted">{settings("exports.destination")}</span>
+            <span className="break-all">{ask ? settings("exports.ask") : folder}</span>
           </div>
-          {format === "jpeg" && alpha > 0 && (
-            <Background count={alpha} value={background} onChange={setBackground} disabled={busy} />
-          )}
-          <PhotoSizeFields value={resize} rule={size} onChange={setResize} disabled={busy}
-            rows={candidates} example={example} onExample={setSample} />
-          <PhotoCompressionFields format={format} value={compressionFields} rule={compression}
-            onChange={setCompressionFields} disabled={busy} />
-          <span className="text-muted">{settings("exports.destination")}</span>
-          <span className="break-all">{ask ? settings("exports.ask") : folder}</span>
+          <PhotoExportResults completed={completed} rows={rows} retry={retry} cancelled={cancelled} />
+          {error && <p role="alert" className="mt-3 break-words text-error">{error}</p>}
         </div>
-        <PhotoExportResults completed={completed} rows={rows} retry={retry} cancelled={cancelled} />
-        {error && <p role="alert" className="mt-3 break-words text-error">{error}</p>}
+        {expanded && <PhotoExportPreview rows={candidates} example={example} sample={preview}
+          disabled={busy} valid={valid} limited={compression.mode === "limit"} onChange={setSample} />}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 pt-4">
+        {ready && <Button className="mr-auto" disabled={busy} aria-expanded={expanded}
+          onClick={() => setPreviewOpen(!expanded)}>{t(expanded ? "exportPhotos.preview.hide" : "exportPhotos.preview.open")}</Button>}
         <Button onClick={cancel}>{!busy && retry ? t("exportPhotos.close") : t("actions.cancel", { ns: "common" })}</Button>
         {rows && !ready && !busy ? (
           (error || rows.some((row) => row.problem !== "multiple")) &&
             <Button variant="primary" onClick={recheck}>{t("exportPhotos.checkAgain")}</Button>
         ) : (
-          <Button variant="primary" autoFocus onClick={run} disabled={busy || !valid}
-            aria-disabled={!ready || busy || !valid}>
+          <Button variant="primary" autoFocus onClick={run} disabled={busy || !valid || waiting}
+            aria-disabled={!ready || busy || !valid || waiting}>
             {busy ? t("exportingProgress", { ns: "collage", done: progress, total: count })
               : !rows ? t("exportPhotos.checking") : ask ? t("exportPhotos.choose")
                 : retry ? t("exportPhotos.retry") : settings("shortcuts.actions.app.export")}
