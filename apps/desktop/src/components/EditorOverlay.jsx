@@ -39,7 +39,7 @@ import {
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
-import { ORIGINAL, addSource, isOnOriginal, previewSize as previewSizeOf, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
+import { ORIGINAL, addSource, isOnOriginal, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
@@ -735,10 +735,11 @@ export default function EditorOverlay({
 
   // What the document is of: the photo itself, whatever file its pixels are read from or
   // the edit is written to, and the full size of the rendition that is edited. An edit opened
-  // again on a picture made of the photo has the shape the photo was saved with, until it is
-  // gone back to.
-  function editedPhoto(s1 = onOriginal ? sizeOfSource(sourceImage) : previewSizeOf(recipe.doc.sources[ORIGINAL].s1Aspect)) {
-    return { s1, source: { assetId: source?.asset_id ?? null, path: originPath } };
+  // again on a picture made of the photo has all that was saved of the photo, its shape too,
+  // until it is gone back to: a save says it again.
+  function editedPhoto(size = onOriginal ? sizeOfSource(sourceImage) : null) {
+    const saved = size ? null : recipe.doc.sources[ORIGINAL];
+    return { s1: size ?? { w: saved.s1Aspect, h: 1 }, source: { ...saved, assetId: source?.asset_id ?? null, path: originPath } };
   }
 
   // Once there is a photo and a stage to put it on, what it opens with is recorded,
@@ -1277,13 +1278,13 @@ export default function EditorOverlay({
     // nothing open over the editor (the question before an overwrite, a menu, Settings).
     isIdle: () => !onItsWay && !zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
       && !typedLayerId && !saving && !choosing && !splitExport.exporting && !splitExport.choosing && ownsKeys(editorLayer),
-    async settle() {
-      await frameTurns.take(() => {}); // a template asked for just before
+    settle() {
       flushWheelCommit();
       flushZoomSlider();
       bgLiveRef.current = false;
       commitCurrent();
     },
+    whenFramed: () => frameTurns.take(() => {}),
     onUnreadable: () => pushToast?.({ title: t("overlay.version.unreadable"), ttl: 20_000 }),
     onChanged: (via) => pushToast?.({ title: t("overlay.reedit.sourceChanged", { context: via }), ttl: 20_000 }),
   });

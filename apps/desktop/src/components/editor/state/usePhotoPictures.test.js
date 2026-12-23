@@ -47,8 +47,11 @@ function mount(props, { strict = false } = {}) {
     const pictures = usePhotoPictures({ stay, describes: true });
     const shown = useShownPicture({ pictures, open, path, ...rest });
     seen.push([path, shown.sourceImage, shown.loadState, shown.rendition?.renditionKey ?? null]);
-    return { pictures, ...shown };
-  }, { open: true, stay: {}, path: A, ...props }, { strict });
+    return { pictures, version: pictures.heldOf(path)?.version, ...shown };
+  }, {
+    open: true, stay: {}, path: A, waiting: false, needed: [], known: () => [],
+    decodeErrorLabel: "Not a picture", missingSourceLabel: "Nothing there", ...props,
+  }, { strict });
   return Object.assign(host, { seen });
 }
 
@@ -143,7 +146,7 @@ describe.each([["", false], [" in StrictMode", true]])("the picture on the stage
   it("is loading while its file is made, and missing where none is", () => {
     const host = mount({ path: null, waiting: true }, { strict });
     expect(host.result.loadState).toBe("loading");
-    host.render({ waiting: false, missingSourceLabel: "Nothing there" });
+    host.render({ waiting: false });
     expect(host.result).toMatchObject({ loadState: "error", loadError: "Nothing there" });
     expect(api.fileVersion).not.toHaveBeenCalled();
   });

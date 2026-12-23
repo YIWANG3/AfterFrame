@@ -35,11 +35,13 @@ import { until } from "./until";
  *   path: its file, null while there is none; waiting: it is being made
  *   rendition, version: which picture of the photo that is and which version of its own file (a
  *     RAW's: the RAW) it is of: what a saved edit knows its photo by (the recipe's source)
- *   files: those of it that stay held, whatever is on the stage: that one, and a newer one
+ *   files: those of it that stay held, whatever is on the stage: that one, and a newer one, there
+ *     already or about to be
  *   comparePath: a file of it to compare with, also where it was never shown
  *   isRaw; lutSource: useLutSource's
- *   prepare({ graded, isWanted }) → Promise of the file it is about to be shown from, null where
- *     there is none. `graded`: under a LUT, or it was edited on the LUT's render
+ *   prepare({ graded, isWanted }) → Promise of the picture of it that is about to be shown, { path,
+ *     rendition, version }, null where there is none; without a `version` that of a photo that is
+ *     its own file. `graded`: under a LUT, or it was edited on the LUT's render
  */
 export function useOriginalPicture({ open, stay, opening, source, catalogKey, onOriginal, neutral, lut, pictures, dress, onPreviewOnly }) {
   const isRaw = source?.asset_type === "raw";
@@ -47,7 +49,7 @@ export function useOriginalPicture({ open, stay, opening, source, catalogKey, on
   // picture is shown: a newer one takes its place once it is ready.
   const [askedIn, setAskedIn] = useState(null);
   const [left, setLeft] = useState(null); // { stay, at }: `at` null where it was never shown
-  const [ready, setReady] = useState(null); // { stay, path } of a newer one, as the edit has it
+  const [ready, setReady] = useState(null); // { stay, path } of a newer one: it is dressed, or is by who prepares it
   const wasShown = left?.stay === stay && left.at !== null;
   const wanted = open && (onOriginal || wasShown || askedIn === stay);
 
@@ -107,10 +109,11 @@ export function useOriginalPicture({ open, stay, opening, source, catalogKey, on
     const render = graded ? await lutSource.prepare() : null;
     if (render) {
       setReady({ stay, path: render.path });
-      return render.path;
+      return { path: render.path, rendition: renditionOf({ neutral: true }), version: render.version };
     }
     await until(() => !isWanted() || latest.current.kept || latest.current.now);
-    return (latest.current.kept ?? latest.current.now)?.path ?? null;
+    const there = latest.current.kept ?? latest.current.now;
+    return there?.path ? there : null;
   }
 
   return {
@@ -118,7 +121,9 @@ export function useOriginalPicture({ open, stay, opening, source, catalogKey, on
     waiting: !at,
     rendition: at?.rendition ?? null,
     version: at && (isRaw ? at.version : pictures.heldOf(at.path)?.version ?? null),
-    files: [at?.path, now?.path].filter(Boolean),
+    // The one that was prepared too: it is on the stage only from the render after the step,
+    // and what is not needed as of the last one can be let go of in between.
+    files: [at?.path, now?.path, ready?.stay === stay ? ready.path : null].filter(Boolean),
     comparePath: at?.path ?? file,
     isRaw,
     lutSource,

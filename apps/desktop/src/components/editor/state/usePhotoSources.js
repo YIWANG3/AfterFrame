@@ -63,7 +63,8 @@ export function rowStateOf({ isAsked, isGone, isHeld, stored }) {
  *   wantsRender(): whether a RAW that is gone back to is to be the LUT's render of it
  *   isLaidOut(sid): whether what the artboard is laid out with knows that picture
  *   isIdle(): nothing is in hand: no drag, no slider, no typing, no save
- *   settle() → Promise: what the user did last is a step of its own
+ *   settle(): what the user did last is a step of its own; whenFramed() → Promise: the frame's
+ *     changes that were asked for so far, and may wait for a logo, are made
  *   onUnreadable(): a picture can't be read; onChanged(via): the file of the one there is now is
  *     another than the edit was made on, said once of each in an opening
  * @returns {object}
@@ -86,7 +87,7 @@ export function usePhotoSources(o) {
   const { stay, begun, doc, path, loadState, recipe, original, pictures } = o;
   const latest = useRef(o);
   latest.current = o;
-  const pickRef = useRef(null); // the pick on its way: { about, head, isDropped, answer }
+  const pickRef = useRef(null); // the pick on its way: { about, head, isDropped, isWanted, answer }
   const [asked, setAsked] = useState(null); // { stay, sid } of it, for its row
   const [gone, setGone] = useState({ stay: null, sids: [] }); // those whose file was not there
   const takesRef = useRef(Promise.resolve()); // the end of the take asked for last
@@ -99,9 +100,10 @@ export function usePhotoSources(o) {
 
   // ── What is known of them ──────────────────────────────────────────────────
 
-  function know(sid, picture) {
-    const { edits, original: photo, stay: here } = latest.current;
-    const { version, rendition } = sid === ORIGINAL ? photo : { version: picture.version, rendition: renditionOf({ path: picture.path }) };
+  // `version` and `rendition` are given of the photo itself: which picture of it that is, and of
+  // a RAW which version of the RAW, not of the file it is read from.
+  function know(sid, picture, { version = picture.version, rendition = renditionOf({ path: picture.path }) } = {}) {
+    const { edits, stay: here } = latest.current;
     const facts = { ...picture.size, version, rendition };
     const had = edits.knownSources()[sid];
     if (!had || Object.keys(facts).some((key) => facts[key] !== had[key])) edits.knowSource(sid, facts);
@@ -112,7 +114,7 @@ export function usePhotoSources(o) {
   // begins.
   const shown = pictures.heldOf(path);
   useLayoutEffect(() => {
-    if (begun && shown) know(inUse, shown);
+    if (begun && shown) know(inUse, shown, inUse === ORIGINAL ? original : {});
   }, [begun, inUse, shown, original.version, original.rendition]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = !begun ? [] : sourceRowsOf(doc).map((row) => {
@@ -159,18 +161,19 @@ export function usePhotoSources(o) {
   }
 
   // Puts a picture in place: `make(doc)`, of the document there is in the turn it is done.
-  // `first()`: what goes before the step, in that turn. False where it is not wanted any more.
+  // `first()`: what goes before that, once nothing is in hand; it can be asked again. False where
+  // it is not wanted any more.
   async function put({ picture, make, isWanted, isFree = () => true, first = () => {} }) {
     const isTime = () => isFree() && latest.current.isIdle() && latest.current.isLaidOut(sourceIdOf(make(docNow())));
     for (;;) {
       await until(() => !isWanted() || isTime());
       if (!isWanted()) return false;
       const { edits, tools, lookFor } = latest.current;
+      first();
       const made = make(docNow());
       // Put on the list only, nothing else is seen.
       const look = sourceIdOf(made) === sourceIdOf(docNow()) ? null : lookFor(made, picture);
       if (!look || isLookReady(look, tools)) {
-        first();
         edits.changeSource(make);
         return true;
       }
@@ -184,10 +187,9 @@ export function usePhotoSources(o) {
     const { original: photo, edits, wantsRender, recipe: stored } = latest.current;
     const isPhoto = sid === ORIGINAL;
     const isNew = isPhoto && !edits.knownSources()[ORIGINAL];
-    const file = isPhoto
-      ? await photo.prepare({ graded: wantsRender(), isWanted })
-      : pathOf(sid);
+    const about = isPhoto ? await photo.prepare({ graded: wantsRender(), isWanted }) : { path: pathOf(sid) };
     if (!isWanted()) return false;
+    const file = about?.path;
     if (!file) {
       latest.current.onUnreadable();
       return false;
@@ -197,11 +199,18 @@ export function usePhotoSources(o) {
       const picture = await read(held.hold(file), sid, isWanted);
       if (!picture) return false;
       const { size } = picture;
-      if (!isPhoto || isNew) know(sid, picture);
+      if (!isPhoto || isNew) know(sid, picture, about);
+      let isSized = !isNew;
       const isDone = await put({
         picture, isWanted,
         make: (now) => switchSource(now, sid, { size }),
-        first: () => { if (isNew) latest.current.setOriginalSize(size); },
+        // What the edit is on the photo itself goes by its shape, which can be another by now.
+        first() {
+          if (isSized) return;
+          isSized = true;
+          latest.current.setOriginalSize(size);
+          pickRef.current.head = headNow(); // the steps are written anew, and there is none more
+        },
       });
       const { told } = keptOf(latest.current.stay);
       if (isDone && stored?.sources?.[sid]?.changed && !told.has(sid)) {
@@ -211,6 +220,9 @@ export function usePhotoSources(o) {
       return isDone;
     })());
   }
+
+  // The one it has of a photo of the library, undefined where it has none.
+  const sidOf = (now, assetId) => (assetId == null ? undefined : sourceRowsOf(now).find((row) => row.assetId === assetId)?.sid);
 
   // One it has not, by a name of its own and `make`. Where it has one of the same photo of the
   // library, that one is switched to: there is one row of each. `before`: what it comes after.
@@ -226,18 +238,17 @@ export function usePhotoSources(o) {
       const sid = latest.current.edits.newSid();
       know(sid, picture);
       const made = { sid, source: { assetId, path: file, s1Aspect: size.w / size.h }, at: new Date().toISOString() };
-      const sameIn = (now) => (assetId == null ? null : sourceRowsOf(now).find((row) => row.assetId === assetId)?.sid);
       const isDone = await put({
         picture, isWanted, isFree,
         make(now) {
           const isUsed = !ifStill || ifStill();
-          const same = sameIn(now);
+          const same = sidOf(now, assetId);
           if (!same) return make(now, { ...made, isUsed });
           return isUsed ? switchSource(now, same, { size }) : now;
         },
       });
       if (!isDone) return "left";
-      return sourceIdOf(docNow()) === (sameIn(docNow()) ?? sid) ? "taken" : "listed";
+      return sourceIdOf(docNow()) === (sidOf(docNow(), assetId) ?? sid) ? "taken" : "listed";
     })());
   }
 
@@ -248,22 +259,24 @@ export function usePhotoSources(o) {
   }
 
   function use(which) {
-    const { isOpen, stay: here, settle } = latest.current;
-    const sid = typeof which === "string" ? which : sourceRowsOf(docNow()).find((row) => row.assetId === which.assetId)?.sid;
-    const about = sid ?? which.assetId;
+    const { isOpen, stay: here, settle, whenFramed } = latest.current;
+    const sid = typeof which === "string" ? which : sidOf(docNow(), which.assetId);
+    const about = sid ?? which.path;
     if (sid === sourceIdOf(docNow())) {
       drop();
       return Promise.resolve(true);
     }
     if (pickRef.current?.about === about) return pickRef.current.answer;
     drop();
-    const pick = { about, head: null, isDropped: false, answer: null };
+    settle();
+    const isWanted = () => !pick.isDropped && isOpen(here) && (!pick.head || pick.head === headNow());
+    const pick = { about, head: null, isDropped: false, isWanted, answer: null };
     pickRef.current = pick;
     setAsked({ stay: here, sid });
-    const isWanted = () => !pick.isDropped && isOpen(here) && (!pick.head || pick.head === headNow());
     pick.answer = (async () => {
       try {
-        await settle();
+        await whenFramed();
+        if (!isWanted()) return false;
         pick.head = headNow();
         return sid ? await switchTo(sid, isWanted) : await add(which, { isWanted }) === "taken";
       } catch (error) {
@@ -276,13 +289,17 @@ export function usePhotoSources(o) {
     return pick.answer;
   }
 
-  // Another rendition of a RAW writes the steps anew, and is none: a pick goes on.
+  // A pick is over with the next thing that is done. Another rendition of a RAW is none, though
+  // it writes the steps anew.
   const wasRef = useRef(null);
   useLayoutEffect(() => {
     const was = wasRef.current;
     wasRef.current = { inUse, shown };
-    if (pickRef.current?.head && was?.inUse === inUse && was.shown !== shown) pickRef.current.head = headNow();
-  }, [inUse, shown]);
+    const pick = pickRef.current;
+    if (!pick) return;
+    if (pick.head && was?.inUse === inUse && was.shown !== shown) pick.head = headNow();
+    if (!pick.isWanted()) drop();
+  });
 
   function take(given) {
     const { stay: here, isOpen } = latest.current;

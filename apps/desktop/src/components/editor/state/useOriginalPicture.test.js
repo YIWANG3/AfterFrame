@@ -108,7 +108,7 @@ describe("while a picture made of it is on the stage", () => {
     const host = mount({ source: { ...RAW, preview_hd_path: null }, onOriginal: false, neutral: true });
     expect([[...makes.asked], host.result.path, host.result.comparePath]).toEqual([[], null, "/small.jpg"]);
     let path = null;
-    void host.result.prepare({ graded: false, isWanted: () => true }).then((is) => { path = is; });
+    void host.result.prepare({ graded: false, isWanted: () => true }).then((is) => { ({ path } = is); });
     expect([...makes.asked]).toEqual(["hd"]);
     makes.hd = "/hd.jpg";
     makes.full = EMBEDDED;
@@ -122,13 +122,13 @@ describe("while a picture made of it is on the stage", () => {
   it("is prepared as the LUT's render under a LUT, and is that one in the frame it is back in", async () => {
     makes.full = undefined; // still being decided: nothing to wait for
     const host = mount({ source: RAW, onOriginal: false });
-    let path = null;
-    void host.result.prepare({ graded: true, isWanted: () => true }).then((is) => { path = is; });
+    let picture = null;
+    void host.result.prepare({ graded: true, isWanted: () => true }).then((is) => { picture = is; });
     makes.neutral = NEUTRAL;
     host.render();
     await settled();
-    expect(path).toBe("/neutral.jpg");
-    await pictures.hold(path);
+    expect(picture).toEqual({ path: "/neutral.jpg", rendition: "raw-neutral", version: "raw 1" });
+    await pictures.hold(picture.path);
     expect(host.render({ onOriginal: true })).toMatchObject({ path: "/neutral.jpg", rendition: "raw-neutral", waiting: false });
   });
 
@@ -136,7 +136,7 @@ describe("while a picture made of it is on the stage", () => {
     makes.full = EMBEDDED;
     makes.neutral = null;
     const host = mount({ source: RAW, onOriginal: false });
-    expect(await host.result.prepare({ graded: true, isWanted: () => true })).toBe("/hd.jpg");
+    expect(await host.result.prepare({ graded: true, isWanted: () => true })).toEqual({ path: "/hd.jpg", rendition: "raw-hd", version: "raw 1" });
   });
 
   it("is given up where nobody wants it any more", async () => {
@@ -156,7 +156,7 @@ describe("while a picture made of it is on the stage", () => {
 
     it("stays on it: that is what its steps are on, and what is held", async () => {
       expect(host.result).toMatchObject({ path: "/hd.jpg", rendition: "raw-hd", files: ["/hd.jpg", "/hd.jpg"] });
-      expect(await host.result.prepare({ graded: false, isWanted: () => true })).toBe("/hd.jpg");
+      expect(await host.result.prepare({ graded: false, isWanted: () => true })).toMatchObject({ path: "/hd.jpg" });
       expect(back()).toMatchObject({ path: "/hd.jpg", rendition: "raw-hd" });
     });
 
@@ -175,6 +175,19 @@ describe("while a picture made of it is on the stage", () => {
       expect(host.result).toMatchObject({ path: "/neutral.jpg", rendition: "raw-neutral" });
       host.render({ onOriginal: false }); // and that is the one it is on from now on
       expect(host.result).toMatchObject({ path: "/neutral.jpg", rendition: "raw-neutral" });
+    });
+
+    // What is not needed as of the last render is let go of after the step, before the next.
+    it("is on the LUT's render in the frame it is back in where that was prepared, and held until then", async () => {
+      void host.result.prepare({ graded: true, isWanted: () => true });
+      makes.neutral = NEUTRAL;
+      host.render();
+      await settled();
+      const picture = await pictures.hold("/neutral.jpg");
+      pictures.trim({ needed: host.result.files, known: [] });
+      expect(host.render({ onOriginal: true })).toMatchObject({ path: "/neutral.jpg", rendition: "raw-neutral" });
+      expect(pictures.heldOf("/neutral.jpg")).toBe(picture);
+      expect(dress).not.toHaveBeenCalled(); // whoever prepared it did that
     });
 
     it("stays on it where the render can't be read", async () => {

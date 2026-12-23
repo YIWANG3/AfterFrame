@@ -29,7 +29,7 @@ export function usePhotoPictures({ stay, describes, onLetGo }) {
   return pictures;
 }
 
-const NOTHING = { sourceImage: null, previewSource: null, loadError: null, rendition: null, version: null };
+const NOTHING = { sourceImage: null, previewSource: null, loadError: null, rendition: null };
 
 /**
  * The picture on the stage: the one of `path`, in the very render that is asked for where it is
@@ -48,10 +48,7 @@ const NOTHING = { sourceImage: null, previewSource: null, loadError: null, rendi
  *   "error"; loadError; rendition, known before the picture is or after it;
  *   sourceImageRef: the picture as of the latest render, for pointer and save code
  */
-export function useShownPicture({
-  pictures, open, path, waiting = false, needed = [], known = () => [],
-  decodeErrorLabel = "Failed to load image", missingSourceLabel = "No preview is available to edit.",
-}) {
+export function useShownPicture({ pictures, open, path, waiting, needed, known, decodeErrorLabel, missingSourceLabel }) {
   useEffect(() => {
     if (open && path) pictures.hold(path).catch(() => {}); // what became of it is read below
   }, [pictures, open, path]);
@@ -70,6 +67,6 @@ export function useShownPicture({
     if (!path) return { ...NOTHING, loadState: "error", loadError: missingSourceLabel };
     const { status = "loading", picture = null, error = null, rendition = null } = pictures.stateOf(path) ?? {};
     if (status === "failed") return { ...NOTHING, rendition, loadState: "error", loadError: error instanceof Error ? error.message : decodeErrorLabel };
-    return { ...NOTHING, rendition, loadState: status, ...(picture && { sourceImage: picture.image, previewSource: picture.preview, version: picture.version }) };
+    return { ...NOTHING, rendition, loadState: status, ...(picture && { sourceImage: picture.image, previewSource: picture.preview }) };
   }
 }

@@ -96,9 +96,9 @@ beforeEach(async () => {
   const stay = {};
   props = {
     stay, isOpen: (about) => about === host.props.stay, begun: true, loadState: "ready", recipe: null,
-    original: { path: PHOTO, comparePath: PHOTO, isRaw: false, version: "v", rendition: "original", prepare: vi.fn(async () => PHOTO) },
+    original: { path: PHOTO, comparePath: PHOTO, isRaw: false, version: "v", rendition: "original", prepare: vi.fn(async () => ({ path: PHOTO, rendition: "original" })) },
     tools, lookFor: (doc, picture) => lookOf(doc, { picture, pixelPath: picture.path, wantsColors: false }),
-    wantsRender: () => false, isLaidOut: () => true, isIdle: () => true, settle: async () => {}, setOriginalSize: vi.fn(),
+    wantsRender: () => false, isLaidOut: () => true, isIdle: () => true, settle: () => {}, whenFramed: async () => {}, setOriginalSize: vi.fn(),
     onUnreadable: () => said.push("unreadable"), onChanged: (via) => said.push(`changed ${via}`),
   };
   host = null;
@@ -193,8 +193,8 @@ describe("one the user picks", () => {
     delete reads["/a.png"];
     expect([inUse(), at()]).toEqual(["/b.png", [2, 3]]);
   });
-  const read = async (path = "/a.png") => {
-    reads[path].read();
+  const read = async (path = "/a.png", size = S1) => {
+    reads[path].read(size);
     await tick();
   };
 
@@ -257,13 +257,47 @@ describe("one the user picks", () => {
     expect([used.is, inUse(), at(), said]).toEqual([false, path, steps, []]);
   });
 
-  // What was going on as it was pressed is a step of its own before it.
-  it("is not dropped by what is settled before it", async () => {
-    host.render({ settle: async () => record({ flipX: true }) });
-    const used = outcome(host.result.use(a));
+  it("that a step came before can be picked again at once", async () => {
+    const first = outcome(host.result.use(a));
+    await tick();
+    record({ flipX: true });
+    expect(rowOf(a).state).toBe("ready");
+    const second = outcome(host.result.use(a));
+    expect(rowOf(a).state).toBe("preparing");
     await tick();
     await read();
-    expect([used.is, inUse(), at(), edits.state.flipX]).toEqual([true, "/a.png", [4, 5], true]);
+    expect([first.is, second.is, inUse(), at(), edits.state.flipX]).toEqual([false, true, "/a.png", [4, 5], true]);
+  });
+
+  // What was going on as it was pressed, and a template asked for just before that waits for its
+  // logo: steps of their own before it.
+  it("is not dropped by what is settled before it", async () => {
+    let logoIsThere;
+    host.render({
+      settle: () => record({ flipX: true }),
+      whenFramed: () => new Promise((resolve) => { logoIsThere = resolve; }),
+    });
+    const used = outcome(host.result.use(a));
+    await tick();
+    expect(at()).toEqual([3, 4]);
+    record({ canvas: { ...BASE_STATE.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
+    logoIsThere();
+    await tick();
+    await read();
+    expect([used.is, inUse(), at(), edits.state.flipX]).toEqual([true, "/a.png", [5, 6], true]);
+  });
+
+  it("does nothing to another photo that is open by the time that is there", async () => {
+    let logoIsThere;
+    const { prepare } = props.original;
+    const settle = vi.fn();
+    host.render({ settle, whenFramed: () => new Promise((resolve) => { logoIsThere = resolve; }) });
+    const used = outcome(host.result.use("s1"));
+    host.render({ stay: {} });
+    settle.mockClear();
+    logoIsThere();
+    await tick();
+    expect([used.is, settle.mock.calls.length, prepare.mock.calls.length]).toEqual([false, 0, 0]);
   });
 
   // A RAW's own render in the place of the camera's JPEG writes every step anew.
@@ -347,7 +381,7 @@ describe("one the user picks", () => {
     const isKnown = () => edits.knownSources().s1;
 
     it("is asked for as the edit needs it: a RAW under a LUT by its own render", async () => {
-      const prepare = vi.fn(async () => "/neutral.jpg");
+      const prepare = vi.fn(async () => ({ path: "/neutral.jpg", rendition: "raw-neutral", version: "raw 1" }));
       host.render({ wantsRender: () => true, original: { ...props.original, isRaw: true, prepare } });
       const used = outcome(host.result.use("s1"));
       await tick();
@@ -357,19 +391,54 @@ describe("one the user picks", () => {
       expect(props.setOriginalSize).not.toHaveBeenCalled(); // its steps are on the size it was
     });
 
-    it("never shown yet gives the history its size, in the turn it is put in place", async () => {
-      edits.setPhoto({ s1: S1, source: { assetId: "photo", path: PHOTO }, slices: { rect: null } }); // forgets what it knew
-      host.render({
-        original: { ...props.original, path: null },
-        setOriginalSize: (size) => said.push(["size", size, sourceIdOf(doc())]),
+    describe("never shown yet", () => {
+      const setPhoto = (s1, more) => edits.setPhoto({ s1, source: { assetId: "photo", path: PHOTO }, ...more });
+      beforeEach(() => {
+        setPhoto(S1, { slices: { rect: null } }); // forgets what it knew
+        host.render({ original: { ...props.original, path: null, version: null, rendition: null } });
+        expect(isKnown()).toBe(undefined);
       });
-      expect(isKnown()).toBe(undefined);
-      host.result.use("s1");
-      await tick();
-      await read(PHOTO);
-      expect(said).toEqual([["size", S1, b]]);
-      expect(sourceIdOf(doc())).toBe("s1");
-      expect(isKnown()).toMatchObject(S1);
+
+      it("gives the history its size once nothing is in hand, before the step", async () => {
+        let isIdle = false;
+        host.render({ isIdle: () => isIdle, setOriginalSize: (size) => said.push(["size", size, sourceIdOf(doc())]) });
+        host.result.use("s1");
+        await tick();
+        await read(PHOTO);
+        expect(said).toEqual([]);
+        isIdle = true;
+        await tick();
+        expect(said).toEqual([["size", S1, b]]);
+        expect(sourceIdOf(doc())).toBe("s1");
+      });
+
+      // Its file was replaced since the edit was saved.
+      it("of another shape than it was has all of its look made for the crop it comes to", async () => {
+        record({ aspectKey: "1:1", crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 }, canvas: { ...BASE_STATE.canvas, bg: { mode: "palette", color: "#fff" } } });
+        const crops = [];
+        vi.spyOn(tools.plain, "prepare").mockImplementation(async (_, { crop }) => { crops.push(crop); });
+        vi.spyOn(tools.plain, "isReady").mockImplementation((_, { crop }) => crops.some(({ h }) => h === crop.h));
+        host.render({ setOriginalSize: (size) => setPhoto(size) });
+        const used = outcome(host.result.use("s1"));
+        await tick();
+        await read(PHOTO, { w: 2000, h: 3000 });
+        expect([used.is, inUse(), at(), crops]).toEqual([true, PHOTO, [4, 5], [edits.state.crop]]);
+        expect(edits.state.crop).toMatchObject({ w: 2 / 3, h: 4 / 9 });
+      });
+
+      // Before anything is rendered with it, and whether it comes to be shown or not.
+      it.each([
+        ["its own file", { rendition: "original" }, { rendition: "original", version: `v of ${PHOTO}` }],
+        ["the render of a RAW", { rendition: "raw-neutral", version: "raw 1" }, { rendition: "raw-neutral", version: "raw 1" }],
+        ["a picture of a RAW nobody has the version of", { rendition: "raw-hd", version: null }, { rendition: "raw-hd", version: null }],
+      ])("is known as the picture that was read: %s", async (_, picture, known) => {
+        host.render({ isIdle: () => false, original: { ...host.props.original, prepare: async () => ({ path: PHOTO, ...picture }) } });
+        host.result.use("s1");
+        await tick();
+        await read(PHOTO);
+        host.result.drop();
+        expect(isKnown()).toEqual({ ...S1, ...known });
+      });
     });
 
     it("of which there is no picture is said", async () => {
@@ -388,6 +457,15 @@ describe("one the user picks", () => {
       await read("/older.png");
       expect([first.is, second.is, inUse(), at()]).toEqual([false, true, "/older.png", [3, 4]]);
       expect(host.result.rows.map(({ assetId }) => assetId)).toEqual(["photo", "a", "b", "older"]);
+    });
+
+    // The photo itself may have none either: one that is not in the library.
+    it("is no other's where the library has no name for it", async () => {
+      does(() => edits.setPhoto({ s1: S1, source: { assetId: null, path: PHOTO } }));
+      const used = outcome(host.result.use(repaint("x", { assetId: null })));
+      await tick();
+      await read("/x.png");
+      expect([used.is, inUse()]).toEqual([true, "/x.png"]);
     });
 
     it("is the edit's own where it has it already", async () => {
