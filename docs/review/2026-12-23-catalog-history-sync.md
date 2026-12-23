@@ -23,13 +23,18 @@
 
 Antigravity 在同一桌面对话中确认第 1、2、4、5 项已解决，认可拒绝只有 `catalog.db` 的目录。第 3 项追加了写入中断、摘要错误、他人替换目标文件和过期预览四个场景。重新读取最新的 `managed.py` 与测试后，评审确认该项没有剩余阻断。另采纳文件编号为零时不自动清理的建议。进程被强制终止时，未完成的文件可能保留。若文件内容不符，重试仍拒绝覆盖。
 
+## CI 回归复查
+
+- [x] **CONFIRMED** [首次 CI](https://github.com/YIWANG3/AfterFrame/actions/runs/51282769162) 中，macOS 的音频播放控件异常，Windows 切到新图库后仍显示旧播放器。[App.jsx](../../apps/desktop/src/App.jsx) 中同级的 `CatalogSources` 和 `AudioPlayer` 使用相同的图库路径作为 React key。给同步面板的 key 加上 `sources:` 前缀，让两个组件在切库时分别卸载。重新构建后运行 `npx playwright test e2e/178-audio.spec.js --workers=1`，原有 4 项测试全部通过，未修改用例。
+- [x] **CONFIRMED** Antigravity 在同一桌面对话中复核通过，并指出同时打开语义搜索时也存在相同的 key。`semanticCatalog` 取自当前图库路径，语义搜索现在使用 `semantic:` 前缀，避免在菜单直接切库时和播放器冲突。
+
 ## 验证范围
 
 浏览器桥之外的桌面功能使用独立测试目录和合成图片。[历史图库](../../apps/desktop/e2e/222-catalog-history.spec.js)和[外部来源](../../apps/desktop/e2e/223-catalog-sources.spec.js)覆盖原生菜单、预览、确认、同步、解除关联和切库。未读取个人 Lightroom 或 Capture One 图库，也未对外部应用发出写入指令。
 
 ### 本地运行结果
 
-- `npm run build:native --prefix apps/desktop` 重建过期的 Swift 辅助程序。`npm run check` 通过。Python 运行 966 项，跳过 1 项。Electron 通过 1,554 项，跳过 1 项。渲染端 292 个测试文件共 6,717 项通过。生产构建成功。
+- `npm run build:native --prefix apps/desktop` 重建过期的 Swift 辅助程序。`npm run check` 通过。Python 运行 967 项，跳过 1 项。Electron 通过 1,557 项，跳过 1 项。渲染端 292 个测试文件共 6,717 项通过。生产构建成功。
 - 补充中断复制测试后，`PYTHONPATH=services/sidecar/src:tests python3 -m unittest test_catalog_sources test_raw_pairs test_schema_migrations` 运行 54 项，全部通过。补上文件编号为零的保护后，另对复制清理用例、Ruff 和 mypy 做了复查，均通过。
 - 最初并行构建与运行桌面测试时碰到两次超时。完成构建后，单独运行下列 9 个测试文件，35 项全部通过，用时 1.8 分钟。
 

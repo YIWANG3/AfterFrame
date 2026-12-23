@@ -2491,7 +2491,7 @@ export default function App() {
         onToggleInfo={() => setLightboxInfo((current) => !current)}
         editedFrom={editedFrom}
       />
-      {api.has("catalogSource") && <CatalogSources key={activeCatalogPath} target={activeCatalogPath}
+      {api.has("catalogSource") && <CatalogSources key={`sources:${activeCatalogPath}`} target={activeCatalogPath}
         onShow={() => setSettingsOpen(false)} onApplied={() => {
           invalidateTags();
           invalidateAnnotations();
@@ -2542,7 +2542,7 @@ export default function App() {
       )}
       {semanticCatalog && (
         <SemanticSearch
-          key={semanticCatalog}
+          key={`semantic:${semanticCatalog}`}
           catalogPath={semanticCatalog}
           initial={workspace.reference?.description || ""}
           scope={workspace.semanticScope}
