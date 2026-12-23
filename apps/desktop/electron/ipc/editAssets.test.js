@@ -331,6 +331,10 @@ test("each source has its own fingerprint and orientation, and one nothing is sa
   assert.deepEqual(Object.keys(stored.sources), ["s1", "s2", "s3"]);
   // Of the one the photo is drawn from it has to be said.
   assert.deepEqual(await prepare({ s1: { version } }), { doc: null, reason: "invalid", at: "sources" });
+  // Its file is where whoever asks says it is, before where the document has it.
+  doc.sources.s2.path = "/moved.png";
+  const { s2: moved } = (await prepare({ s2: { version: await fileIdentity(made), path: made } })).doc.sources;
+  assert.deepEqual([moved.path, moved.fingerprint], [made, await fingerprintOf(made)]);
 });
 
 test("a LUT is stored with the hash it has in the library today, and as it is where it is not there", async (t) => {

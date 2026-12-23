@@ -479,7 +479,7 @@ def build_parser() -> argparse.ArgumentParser:
     get_recipe = subparsers.add_parser("get-edit-recipe", parents=[common])
     get_recipe.add_argument("--asset-id", required=True)
     edit_outputs = subparsers.add_parser("list-edit-outputs", parents=[common])
-    edit_outputs.add_argument("--asset-id", action="append", required=True, help="An original; may be repeated")
+    edit_outputs.add_argument("--asset-id", action="append", required=True, help="An original, or a picture made of one that an edit is on; may be repeated")
     subparsers.add_parser("gc-edit-assets", parents=[common])
 
     subparsers.add_parser("serve", parents=[common], help="Resident mode: line-delimited JSON requests on stdin")

@@ -390,7 +390,7 @@ function docProblem(doc, { given = false } = {}) {
   const [unsound] = validateDoc(doc, { forWrite: true });
   if (unsound) return invalid(unsound.path, unsound.code);
   // One photo, on an artboard that hugs it, is all the editor opens: the original, and the
-  // pictures made of it that the photo names. A collage has others, and no photo of its own (U5).
+  // pictures made of it that the photo names. A collage has others, and no photo of its own.
   const made = versionsOf(doc).map(({ source }) => source);
   const named = new Set([SOURCE_ID, ...made.map(({ sid }) => sid)]);
   const sids = Object.keys(doc.sources ?? {});

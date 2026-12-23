@@ -161,7 +161,7 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
   // What became of each source, by its name: `records` are the library's of them, `named` what
   // the document says of them. The sidecar is asked once for all.
   async function sourcesNow(records, named) {
-    const assetIds = [...new Set(Object.values(records).flatMap((record) => record?.asset_id ?? []))];
+    const assetIds = Object.values(records).flatMap((record) => record?.asset_id ?? []);
     const states = assetIds.length ? await commands.checkSources({ assetIds }).catch(() => ({})) : {};
     const now = await Promise.all(Object.entries(records).map(async ([sid, record]) => [sid, await sourceNow(record, named?.[sid], states)]));
     return Object.fromEntries(now);
@@ -198,7 +198,7 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
    *     compared, null where it is not there, and what an overwrite of it is held to
    *     (hold-original)
    *   sources: { [sid]: { assetId, assetType, path, state, version, changed } }, each of the
-   *     document's: the original, always, and the pictures made of it. state "present",
+   *     document's: the original first, always, then the pictures made of it. state "present",
    *     "missing", "offline", "unknown" or "notInLibrary", version and changed null in all but
    *     the first; version as the output's (overwrite's `from`). Of one the library has not,
    *     assetId is null and path what the document says

@@ -610,8 +610,10 @@ class MadeSourcesTest(EditRecipeCase):
         delete_image_asset_from_catalog(self.connection, self.catalog.root, source_id)
         self.assertEqual(self.outputs(repaint_id), [("on-repaint.jpg", "version")])
         self.connection.execute("UPDATE asset_links SET recipe_json = '{\"doc\"'")
-        self.connection.commit()
-        self.assertEqual(self.outputs(repaint_id), [])
+        for child in ("parent_asset_id", f"'{other_id}'"):
+            self.connection.execute(f"UPDATE asset_links SET child_asset_id = {child}")
+            self.connection.commit()
+            self.assertEqual(self.outputs(repaint_id), [])
 
 
 class MovedAndCopiedTest(EditRecipeCase):
