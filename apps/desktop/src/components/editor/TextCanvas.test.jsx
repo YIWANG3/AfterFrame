@@ -495,6 +495,25 @@ describe("the one box about several, or a group", () => {
     expect(measureTextWidthDOM).toHaveBeenCalledTimes(2);
   });
 
+  it("stays about them where the view is zoomed or panned by the wheel meanwhile", () => {
+    const picked = { onPick: () => ({ drags: true, released: null, moved: both.moved }) };
+    const near = (box) => close({ x: 2 * box.x - 100, y: 2 * box.y - 50, width: 2 * box.width, height: 2 * box.height });
+    for (const [how, press, to, went] of [
+      ["dragged", (canvas) => layerEl(canvas, "a").props.onPress(at([300, 300])), [340, 330], { ...ROUND, x: 290, y: 282 }],
+      ["scaled", (canvas) => boxIn(canvas).onHandle(at([570, 388]), "se"), [730, 456], { ...ROUND, width: 480, height: 204 }],
+      ["turned", (canvas) => boxIn(canvas).onHandle(at([410, 266]), "rotate"), [450, 270], ROUND],
+    ]) {
+      const canvas = boxed([a, b, c], picked);
+      press(canvas);
+      listeners.pointermove(at(to));
+      canvas.render();
+      expect(boxIn(canvas).box, how).toEqual(close(went));
+      canvas.render({ imageRect: { x: -100, y: -50, width: 3840, height: 2160 } });
+      expect(boxIn(canvas).box, how).toEqual(near(went));
+      listeners.pointerup(at(to));
+    }
+  });
+
   it("begins once it goes anywhere, with what goes, and says which are resized as long as it is held", () => {
     const canvas = boxed();
     const { onGestureStart, onGesture, onGestureEnd, onResizingChange, onSelect } = canvas.props;

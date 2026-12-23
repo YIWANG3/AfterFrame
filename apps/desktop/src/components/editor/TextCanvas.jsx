@@ -328,6 +328,12 @@ const middleOf = ({ x, y, width, height }, rect) => ({
   hw: width / 2 / rect.width, hh: height / 2 / rect.height,
 });
 
+// A box of the stage, the picture then at `from`, with it at `to`.
+function movedWith(box, from, to) {
+  const k = to.width / from.width;
+  return { x: to.x + k * (box.x - from.x), y: to.y + k * (box.y - from.y), width: k * box.width, height: k * box.height };
+}
+
 const NONE = Object.freeze([]);
 
 // A press here takes the focus from what has it and is not pressed itself, as any press on a page
@@ -410,9 +416,10 @@ export default function TextCanvas({
   // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
-  // The box about several, while they are dragged or a handle of it is held: { box, turn }, as
-  // it was when they were pressed but for what has been done to it. (To work it out measures
-  // each of them, which every move of the pointer would.) Null: about what they are.
+  // The box about several, while they are dragged or a handle of it is held: { rect, box, turn },
+  // as it was when they were pressed but for what has been done to it. (To work it out measures
+  // each of them, which every move of the pointer would.) `rect`: the imageRect it is of, for
+  // the view can be zoomed and panned meanwhile. Null: about what they are.
   const [heldBox, setHeldBox] = useState(null);
   // A layer where it is drawn: its place, angle and size the plan's (`placed`).
   const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
@@ -522,7 +529,7 @@ export default function TextCanvas({
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
         const [dx, dy] = [nx - shown.x, ny - shown.y];
-        if (box) setHeldBox({ box: { ...box, x: box.x + dx * imageRect.width, y: box.y + dy * imageRect.height } });
+        if (box) setHeldBox({ rect: imageRect, box: { ...box, x: box.x + dx * imageRect.width, y: box.y + dy * imageRect.height } });
         onGesture?.({ dx, dy }, { moving: true });
       } else if (type === "rotate") {
         const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
@@ -564,7 +571,7 @@ export default function TextCanvas({
       const from = angleOf(e);
       follow(e, moved.ids, (me) => {
         const turn = snapAngle(((angleOf(me) - from + 540) % 360) - 180);
-        setHeldBox({ box, turn });
+        setHeldBox({ rect: imageRect, box, turn });
         onGesture?.({ turn, about: about(middle) });
       }, () => setHeldBox(null));
       return;
@@ -581,7 +588,7 @@ export default function TextCanvas({
       const fixed = me.altKey ? middle : across;
       const to = [corner[0] + me.clientX - e.clientX, corner[1] + me.clientY - e.clientY];
       const k = commonLimit(sizes, boxScale(to, corner, fixed));
-      setHeldBox({ box: { x: fixed[0] + k * (box.x - fixed[0]), y: fixed[1] + k * (box.y - fixed[1]), width: k * box.width, height: k * box.height } });
+      setHeldBox({ rect: imageRect, box: { x: fixed[0] + k * (box.x - fixed[0]), y: fixed[1] + k * (box.y - fixed[1]), width: k * box.width, height: k * box.height } });
       onGesture?.({ k, about: about(fixed) });
     }, () => {
       onResizingChange?.(null);
@@ -728,7 +735,7 @@ export default function TextCanvas({
         );
       })}
       {hasHandles && !moved.isOne && (
-        <SelectionBox {...(heldBox ?? { box: boxOf(layers.filter(({ id }) => moved.leaves.includes(id))) })} onHandle={(e, name) => startBox(e, name, moved)} />
+        <SelectionBox turn={heldBox?.turn} box={heldBox ? movedWith(heldBox.box, heldBox.rect, imageRect) : boxOf(layers.filter(({ id }) => moved.leaves.includes(id)))} onHandle={(e, name) => startBox(e, name, moved)} />
       )}
       {/* Alignment guide lines — at the snapped fraction (element edge/center or canvas). */}
       {guides.x != null && (
