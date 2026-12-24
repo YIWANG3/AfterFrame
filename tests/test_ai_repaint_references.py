@@ -321,6 +321,9 @@ class AnswerTest(unittest.TestCase):
             # Servers that are compatible with OpenAI's.
             json.dumps({"error": said}): said,
             json.dumps({"message": said}): said,
+            # Whose error is only its name.
+            json.dumps({"statusCode": 429, "error": "Too Many Requests", "message": said}): said,
+            json.dumps({"error": said, "message": ""}): said,
             # None in it: all there is.
             '{"error": {"code": 429}}': '{"error": {"code": 429}}',
             '{"error": {"message": ""}}': '{"error": {"message": ""}}',

@@ -19,7 +19,8 @@ const NAMES = {
   "image.versions.repaintAt": ({ at }) => `Repaint of ${at.toISOString()}`,
 };
 const said = (key, values) => NAMES[key]?.(values) ?? (values?.name ? `${key} ${values.name}` : key);
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: said }) }));
+const language = vi.hoisted(() => ({ language: "en" })); // the app's, whatever the system's is
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: said, i18n: language }) }));
 vi.mock("../../../src/api", () => ({ default: api }));
 vi.mock("../../../src/ui", () => ({
   Button: () => null, Checkbox: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
@@ -109,6 +110,7 @@ beforeEach(() => {
     return jobs[jobId] ?? none;
   });
   api.listRepaintHistory = vi.fn(async () => []);
+  language.language = "en";
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -245,6 +247,129 @@ describe("a repaint started elsewhere", () => {
     expect(editor.onResult).not.toHaveBeenCalled();
   });
 
+  // An agent's: the app hears of it, and says of which photo it is.
+  const hears = async (props) => {
+    await show();
+    jobs.latest = jobs.r1;
+    await show({ repaintingAssetId: "shot", ...props });
+  };
+  const listed = () => api.listRepaintHistory.mockResolvedValue([{ asset_id: "asset r1", output_path: "/photos/r1.png" }]);
+
+  it("is shown when it is asked for while the panel is there, and its result only listed", async () => {
+    await hears();
+    expect(shown()).toContain("photoRepainting");
+    expect(textOf(generateButton())).toBe("generating");
+    expect(editor.followed.current).toBe("r1");
+    jobs.r1 = jobs.latest = done("r1");
+    listed();
+    await poll();
+    // The app hears of the end a little later.
+    expect(shown()).not.toContain("photoRepainting");
+    expect(shown()).toContain("r1.png");
+    api.listRepaintHistory.mockClear();
+    await poll();
+    await show();
+    await poll();
+    expect(textOf(generateButton())).toBe("generate");
+    expect(api.listRepaintHistory).not.toHaveBeenCalled();
+    expect(editor.onResult).not.toHaveBeenCalled();
+    expect(editor.onStarted).not.toHaveBeenCalled();
+  });
+
+  it("is followed behind another tool too, and shown there when that is left while it runs", async () => {
+    await hears({ followed: null });
+    expect(editor.followed.current).toBeNull();
+    await show({ repaintingAssetId: "shot" });
+    expect(shown()).toContain("photoRepainting");
+    expect(editor.followed.current).toBe("r1");
+  });
+
+  it("is listed when it was over before it could be asked about", async () => {
+    await show();
+    jobs.latest = done("r1");
+    listed();
+    await show({ repaintingAssetId: "shot" });
+    expect(shown()).toContain("r1.png");
+    expect(shown()).not.toContain("photoRepainting");
+    expect(editor.onResult).not.toHaveBeenCalled();
+  });
+
+  it("is asked about until it is known, and so is the one after it", async () => {
+    await show();
+    jobs.latest = new Error("sidecar restarted");
+    await show({ repaintingAssetId: "shot" });
+    expect(shown()).not.toContain("photoRepainting");
+    jobs.latest = jobs.r1;
+    await poll();
+    expect(shown()).toContain("photoRepainting");
+    // Between two of the app's own looks: to it, one repaint goes on.
+    jobs.r1 = done("r1");
+    jobs.latest = jobs.r2 = running("r2");
+    await poll();
+    expect(shown()).toContain("photoRepainting");
+    expect(editor.followed.current).toBe("r2");
+  });
+
+  it("is no matter of this panel when the app hears of another photo's", async () => {
+    await show();
+    jobs.latest = running("r9", of("other"));
+    await show({ repaintingAssetId: "other" });
+    await poll();
+    expect(shown()).not.toContain("epainting");
+    expect(textOf(generateButton())).toBe("generate");
+    expect(editor.followed.current).toBeNull();
+  });
+
+  it("does not hide one that is being started here", async () => {
+    let answer;
+    api.startAiRepaint.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await show();
+    await generate();
+    jobs.latest = jobs.r1;
+    await show({ repaintingAssetId: "shot" });
+    expect(shown()).not.toContain("photoRepainting");
+    await act(async () => answer(running("r1")));
+    jobs.r1 = done("r1");
+    await poll();
+    expect(editor.onResult).toHaveBeenCalledTimes(1);
+  });
+
+  describe("that fails", () => {
+    const fails = async () => {
+      jobs.r1 = jobs.latest = failed("r1", "HTTP 503: overloaded");
+      await poll();
+    };
+
+    it("is said here where the panel is in front, in place of what was said before it", async () => {
+      api.startAiRepaint.mockRejectedValueOnce(new Error("No API token configured for provider."));
+      await show();
+      await generate();
+      jobs.latest = jobs.r1;
+      await show({ repaintingAssetId: "shot" });
+      expect(shown()).not.toContain("No API token");
+      expect(shown()).toContain("photoRepainting");
+      await fails();
+      expect(shown()).toContain("HTTP 503: overloaded");
+      expect(editor.followed.current).toBe("r1");
+    });
+
+    it("is the app's to say where another tool is, though the panel is opened before it does", async () => {
+      await hears({ followed: null });
+      await fails();
+      await show({ repaintingAssetId: "shot" });
+      expect(shown()).not.toContain("HTTP 503");
+      expect(editor.followed.current).toBeNull();
+    });
+
+    it("is said here where the panel was in front as it was last known to run: the app may have left it to it", async () => {
+      await hears();
+      await show({ repaintingAssetId: "shot", followed: null });
+      await fails();
+      await show({ repaintingAssetId: "shot" });
+      expect(shown()).toContain("HTTP 503: overloaded");
+    });
+  });
+
   it("is passed over when it is another photo's, and said when it is in the way", async () => {
     jobs.latest = running("r9", of("other"));
     jobs.r9 = jobs.latest;
@@ -319,16 +444,21 @@ describe("the versions", () => {
     expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ jobId: "j0", assetId: "r0", path: "/photos/older.png", at: "2026-12-22T08:00:00.000Z" }]]);
   });
 
-  it("calls one only the library has by when it was made, its file by the row's title; one of the edit by its number", async () => {
+  it("calls one only the library has by when it was made, in full and with its file by the row's title; one of the edit by its number", async () => {
     api.listRepaintHistory.mockResolvedValue([
       { asset_id: "r1", output_path: "/photos/r1.png", finished_at: "2026-12-23 08:00:00" },
       { asset_id: "r0", output_path: "/photos/older.png", finished_at: "2026-12-22 08:00:00" },
       { asset_id: "r", output_path: "/photos/oldest.png" },
     ]);
     await show({ versions: [{ ...original, inUse: true }, { ...repainted, inUse: false }] });
-    expect(versionButtons().slice(1).map((node) => [textOf(node), node.attributes.title])).toEqual([
-      ["Repaint 1", "useVersion"], ["Repaint of 2026-12-22T08:00:00.000Z", "older.png"], ["oldest.png", "oldest.png"],
+    const titles = () => versionButtons().slice(1).map((node) => [textOf(node), node.attributes.title]);
+    const at = new Date("2026-12-22T08:00:00.000Z");
+    expect(titles()).toEqual([
+      ["Repaint 1", "useVersion"], ["Repaint of 2026-12-22T08:00:00.000Z", `${at.toLocaleString("en")}\nolder.png`], ["oldest.png", "oldest.png"],
     ]);
+    language.language = "zh-CN";
+    await show({ versions: [{ ...original, inUse: true }] });
+    expect(titles()[1][1]).toBe(`${at.toLocaleString("zh-CN")}\nolder.png`);
   });
 
   it("has one of the library's that could not be read as missing", async () => {
@@ -357,6 +487,16 @@ describe("the versions", () => {
     await press(details[0]);
     for (const said of ["promptColon make it dusk", "fileColon older.png", "providerColon openai / m1", "temperatureColon 0"]) expect(shown()).toContain(said);
     expect(shown()).not.toContain("resolutionColon");
+  });
+
+  it("says when, in the app's language", async () => {
+    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", output_path: "/photos/older.png", finished_at: "2026-12-22 08:00:00" }]);
+    await show({ versions: [original] });
+    await press(buttons().find((node) => node.attributes.title === "versionDetails"));
+    for (language.language of ["zh-CN", "en"]) {
+      await show({ versions: [original] });
+      expect(shown()).toContain(`createdColon ${new Date("2026-12-22T08:00:00.000Z").toLocaleString(language.language)}`);
+    }
   });
 
   it("says one is on its way until it is in use", async () => {
@@ -389,19 +529,15 @@ describe("the versions", () => {
     expect(editor.onUse.mock.calls).toEqual([[{ sid: "s3" }]]);
   });
 
-  it("compares each but the original with it, by buttons that are always there", async () => {
+  it("compares each whose file is there with the original, by buttons that are always there", async () => {
     const onCompareChange = vi.fn();
     const gone = { ...repainted, sid: "s3", number: 2, assetId: "r2", path: "/photos/r2.png", inUse: false, state: "missing", canUse: false };
     await show({ versions: [original, gone, repainted], onCompareChange });
     const compares = () => buttons().filter((node) => ["compareSide", "compareTopBottom", "exitCompare"].includes(node.attributes.title));
-    expect(compares()).toHaveLength(4);
     for (const button of compares()) expect(propsOf(button).className).not.toContain("opacity-0");
-    // Newest first: the missing one's, whose file can't be shown, then the other's.
-    const [missingSide, , side, stack] = compares();
     // Each says which version it is of to who can't see the row it is in; the pointer's words are short.
-    expect(compares().map((node) => node.attributes["aria-label"])).toEqual(["Repaint 2", "Repaint 1"].flatMap((name) => [`compareSideOf ${name}`, `compareTopBottomOf ${name}`]));
-    await press(missingSide);
-    expect(onCompareChange).not.toHaveBeenCalled();
+    expect(compares().map((node) => node.attributes["aria-label"])).toEqual(["compareSideOf Repaint 1", "compareTopBottomOf Repaint 1"]);
+    const [side, stack] = compares();
     await press(side);
     await press(stack);
     expect(onCompareChange.mock.calls).toEqual(["side", "stack"].map((layout) => [{ afterPath: "/photos/r1.png", layout, name: "Repaint 1" }]));
@@ -412,10 +548,18 @@ describe("the versions", () => {
     await press(lit);
     expect(onCompareChange).toHaveBeenLastCalledWith(null);
 
-    // The original's file is needed for it too: an edit on a repaint is opened without.
+    // What may be there again can't be pressed until then. The original's file is needed for it
+    // too: an edit on a repaint is opened without.
     onCompareChange.mockClear();
-    await show({ versions: [{ ...original, state: "offline", canUse: false }, repainted], onCompareChange });
-    for (const button of compares()) await press(button);
+    const away = { state: "offline", canUse: false };
+    for (const versions of [[original, { ...repainted, ...away }], [{ ...original, ...away }, repainted]]) {
+      await show({ versions, onCompareChange });
+      expect(compares()).toHaveLength(2);
+      for (const button of compares()) {
+        expect(button.attributes).toHaveProperty("aria-disabled");
+        await press(button);
+      }
+    }
     expect(onCompareChange).not.toHaveBeenCalled();
   });
 });

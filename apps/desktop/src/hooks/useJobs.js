@@ -14,9 +14,9 @@ import api from "../api";
 
 /**
  * The running jobs the dock has a card for: no repaint while the editor is open, as
- * the card would lie over its panel. The photo's own is said in the AI Repaint panel and
- * in Properties with the photo selected, another photo's where Generate finds it in the
- * way, and neither in the other tools.
+ * the card would lie over its panel. The photo's own, whoever asked for it, is said in the
+ * AI Repaint panel and in Properties with the photo selected, another photo's where Generate
+ * finds it in the way, and neither in the other tools.
  */
 export const dockedJobs = (jobs, isEditing) => (isEditing ? jobs.filter((job) => job.jobType !== "ai_repaint") : jobs);
 

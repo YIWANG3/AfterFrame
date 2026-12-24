@@ -532,7 +532,7 @@ test("a repaint that is done once the edit went on from a new version changes no
   const [{ output_path: made }] = await ctx.window.evaluate((p) => window.mediaWorkspace.listRepaintHistory(p), photo);
   const versions = ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version");
   await expect(versions).toHaveText(["Original", /^Repaint \w+ \d+, .*\d+:\d\d/, /^New version 1/]);
-  await expect(versions.nth(1)).toHaveAttribute("title", path.basename(made));
+  expect((await versions.nth(1).getAttribute("title")).split("\n").at(-1)).toBe(path.basename(made));
 });
 
 test("an edit on a new version is opened again on it, and a file says whose camera it is of for as long as one that knows is there", async () => {
