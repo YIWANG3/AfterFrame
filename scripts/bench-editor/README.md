@@ -104,13 +104,16 @@ STEM=p24 REPS=6 SECTIONS=save,open,library node scripts/bench-editor/recipes.js
 
 `pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js` 和 `layers.js` 共用。
 
-帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。
+帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js`、`layers.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。
+
+同一段操作里还报执行了多少指令（`lib.js` 的 `cost`，单位百万条）：`instrM` 是渲染进程的（所有线程，不只主线程），`perEventMInstr` 是它除以事件数，`gpuInstrM` 是 GPU 进程的，`ghz` 是渲染进程这段里的平均时钟。读的是 macOS 给每个进程记的数（`cpu-counters.c`，第一次用时拿 `xcrun clang` 编到 `$TMPDIR`）；别的系统、没有 clang 或虚拟机里读不到，这四个是 null，中位那行没有它们。
 
 主线程读回（`lib.js` 的 `readbacks(page)`）照 `e2e/125-frame-thumbs-main-thread.spec.js` 的包装数：不是 `willReadFrequently` 的画布（在 GPU 上的）上的 `getImageData`、`toDataURL`，和把 GPU 上的画布 `drawImage` 到内存画布上。第一次调用时装上，之后各段报前后的差。
 
 噪声：同一段连跑两轮（各 `REPS=5`），两轮中位之差就是这一段的噪声；读数浮动比要比的差还大时多跑（`REPS=10`），照实记。
 
 - 帧间隔按屏幕的刷新量化：120 Hz 的屏上 p95 落在 8.4 到 9.2 或 10.0 到 10.4 ms，两轮之间能差 1.7 ms，比 +1 ms 的门槛还大。比帧 p95 时跑 `REPS=10` 两轮，比两轮的平均；每事件的主线程毫秒（`deep.js`）稳得多（1 倍 ±0.14 ms，4 倍 ±0.35 ms）。
+- 毫秒数随 CPU 的时钟变，不只随工作量变：系统给负载轻的 App 更低的时钟，所以 GPU 画得更少的构建，同样的主线程工作反而花更多毫秒（`perEventMs`、`scriptMs`、`layoutMs` 都是）。#728 去掉图库工具栏的背景模糊以后，`type-stage` 的每键从 4.9 变成 6.3 ms，每键指令数却从 16.5 M 变成 16.1 M，时钟从 2.2 GHz 掉到 1.6 GHz，`keyP50`、`keyP95` 没有变慢（M3 Pro）。比两个构建时先看 `ghz`：差不多才能直接比毫秒；差得多就比 `perEventMInstr`，或者两边都占住一个核再量（另开一个终端跑 `node -e "for(;;);"`，量完停掉）。`perEventMInstr` 第一次总偏高（代码还没编热），偶尔有一次偏低，看中位。
 - 内存峰值两轮之间能差 200 多 MB（R4 的「之前」量到 227 MB）：「峰值不超过之前」要多轮的中位，单次的数只作参考。
 - 冷和热：打开照片、裁过的拆图第一次进是冷的，一次启动只量一次（`REPS=1`，多启动几次）；`window-roi` 每次重新打开照片，第一次的冷数另报。
 - 机器每天不一样（别的 App、内存、温度），隔几天的「之前」和「之后」不能直接比。读数超了门槛时，在同一天把「之前」的渲染层和新的交替跑（A B B A）：`git archive <之前的提交> apps/desktop | tar -x -C <目录>`，在那里链好 `node_modules` 再 `npx vite build`，把 `dist/` 拷出来；每段之前把工作树的 `apps/desktop/dist` 换成要量的那一份（量完换回来、`diff -rq` 确认），差在门槛的余量里就算过。#602 起 `launchApp` 先查 `dist/index.html` 比 `src/` 等输入都新（`apps/desktop/scripts/lib/renderer-build.cjs`），不新就不启动：换进去的那一份用 `cp -R` 拷（拷出来的是新的时间），别用 `mv`、`ditto`、`cp -p`，它们留着构建时的时间，比工作树里后改的源旧就会被拒。R4 的 C4、C6、C8 都这么判过（`docs/review/2026-12-01-编辑管线梳理.md` 的「R4 的记录」）。
