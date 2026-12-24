@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from hashlib import sha1
+from hashlib import sha1, sha256
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -716,6 +716,12 @@ def list_assets_for_annotation(
         sql += "\n        LIMIT ?"
         params.append(limit)
     return connection.execute(sql, params).fetchall()
+
+
+def annotation_scope(rows: list[sqlite3.Row]) -> str:
+    """Bind approval to the exact eligible photos, even if a folder changes."""
+    ids = sorted(row["asset_id"] for row in rows)
+    return sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
 
 
 def count_assets_for_annotation(

@@ -73,6 +73,7 @@ test("only an AI capture tag that disagrees with this photo's EXIF is dropped", 
     await tags.getByTestId("tag-add-input").press("Enter");
     await expect(tags.locator("[data-tag='A7R4']")).toBeVisible();
     await w.getByRole("button", { name: "Analyze again", exact: true }).first().click();
+    await w.getByTestId("annotation-consent").getByRole("button", { name: "Send 1 preview" }).click();
     await expect(w.getByText("AI annotation saved.")).toBeVisible({ timeout: 15_000 });
     expect(requests).toHaveLength(3);
     expect((await annotation(fuji)).ai_tags).toEqual(kept);

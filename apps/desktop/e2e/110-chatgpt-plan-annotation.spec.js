@@ -147,7 +147,7 @@ test.describe("annotating on the ChatGPT plan", () => {
 
   // The toolbar's + menu → AI Annotation → Re-annotate All, as a user starts a batch
   // (the renderer follows the jobs it starts: their end is what raises the toast).
-  async function reannotateAll() {
+  async function reviewAll() {
     await ctx.window.locator(".app-toolbar button").first().click();
     await ctx.window.getByRole("button", { name: "Re-annotate All" }).click();
   }
@@ -259,7 +259,8 @@ test.describe("annotating on the ChatGPT plan", () => {
     if (previous.createdAt) {
       await expect.poll(() => Date.now() - Date.parse(`${previous.createdAt.replace(" ", "T")}Z`), { intervals: [100] }).toBeGreaterThan(1100);
     }
-    await reannotateAll();
+    await reviewAll();
+    await ctx.window.getByTestId("annotation-consent").getByRole("button", { name: /^Send [0-9]+ items$/ }).click();
     const job = await waitForAnnotationJob(previous.jobId);
     expect(job.status).toBe("failed");
     expect(job.error).toContain("chatgpt_usage_limit");
@@ -276,6 +277,7 @@ test.describe("annotating on the ChatGPT plan", () => {
     await galleryCards(ctx.window).first().click();
     // Analyze Again after the batches; Annotate with AI in a fresh app after a retry.
     await ctx.window.getByRole("button", { name: /^(Analyze again|Annotate with AI)$/ }).first().click();
+    await ctx.window.getByTestId("annotation-consent").getByRole("button", { name: "Send 1 preview" }).click();
     await expect(ctx.window.getByText("AI annotation saved.")).toBeVisible({ timeout: 15_000 });
     expect(openai.state.responses).toHaveLength(before + 1);
     expect(openai.state.responses.at(-1).body.model).toBe("gpt-eye");
@@ -293,7 +295,8 @@ test.describe("annotating on the ChatGPT plan", () => {
     await ctx.window.keyboard.press("Escape");
 
     const before = openai.state.responses.length;
-    await reannotateAll();
+    await reviewAll();
+    await expect(ctx.window.getByTestId("annotation-consent").getByRole("button", { name: /^Send/ })).toHaveCount(0);
     await expect(ctx.window.getByText("Signed out of ChatGPT. Sign in again in Settings → AI.")).toBeVisible({ timeout: 10_000 });
     expect(openai.state.responses).toHaveLength(before);
     // Signing out took the running batches' token files with it.

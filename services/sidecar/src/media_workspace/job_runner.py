@@ -1663,9 +1663,10 @@ def run_annotation_job(
     api_key_file: Path | None = None,
 ) -> dict[str, Any]:
     from . import annotation as _annotation
-    from .db import list_assets_for_annotation
+    from .db.assets import annotation_scope, list_assets_for_annotation
 
     catalog = ensure_catalog(catalog_path)
+    approved = _as_dict((get_job(connection, job_id) or {}).get("payload")).get("approved_scope")
 
     def work(progress: ProgressCallback) -> dict[str, Any]:
         assets = list_assets_for_annotation(
@@ -1678,6 +1679,8 @@ def run_annotation_job(
             import_job_ids=import_job_ids,
             limit=limit,
         )
+        if approved and annotation_scope(assets) != approved:
+            raise ValueError("Annotation selection changed before sending")
         return _annotation.annotate_batch(
             connection,
             catalog.root,
@@ -1698,7 +1701,8 @@ def run_annotation_job(
 
     return _run_single_phase_job(
         connection, job_id, phase_key="annotate", phase_label="Annotate with AI", work=work,
-        payload_extra={"kind": "annotation", "provider": provider, "model": model, "only_missing": only_missing},
+        payload_extra={"kind": "annotation", "provider": provider, "model": model, "only_missing": only_missing,
+                       **({"approved_scope": approved} if approved else {})},
     )
 
 

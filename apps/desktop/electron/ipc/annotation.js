@@ -5,6 +5,7 @@
 // through the account in ../chatgptAccount.js, one per app.
 
 const jobArgv = require("../sidecar/jobArgv");
+const { annotationRecipient } = require("../../shared/annotationRecipient.mjs");
 const { createChatgptAccount } = require("../chatgptAccount");
 const { withCatalog, catalogRequired, jobStatusHandler } = require("./guard");
 const { PRIORITY } = require("../tasks");
@@ -157,9 +158,32 @@ function register({
     return { configured: false };
   });
 
+  // Only the desktop photo actions supply this review. Other callers
+  // (including the import pipeline) use their own permission rules.
+  function checkReview(opts, resolved) {
+    const approval = opts.approval;
+    if (!approval) return;
+    const settings = readAppSettings();
+    const provider = annotationRecipient(settings?.aiAnnotation);
+    if (provider?.type === "chatgpt") provider.account = settings.chatgptAccount?.email || null;
+    if (!provider || !approval.catalogPath || getCatalogState().currentCatalogPath !== approval.catalogPath ||
+        JSON.stringify(provider) !== JSON.stringify(approval.provider)) throw new Error("Annotation recipient changed");
+    if (opts.assetId) {
+      const adapter = ["anthropic", "chatgpt"].includes(provider.type) ? provider.type : "openai_compatible";
+      if (opts.providerId !== provider.id || opts.model !== provider.model || opts.provider !== adapter ||
+          (opts.baseUrl || null) !== provider.baseUrl) throw new Error("Annotation recipient changed");
+    } else if (!approval.scope) throw new Error("Missing annotation approval");
+    if (resolved && (resolved.active.id !== provider.id || resolved.active.type !== provider.type ||
+        resolved.active.model !== provider.model ||
+        (resolved.sidecarProvider === "openai_compatible" && (resolved.baseUrl || null) !== provider.baseUrl))) {
+      throw new Error("Annotation recipient changed");
+    }
+  }
+
   // ── Annotation actions ───────────────────────────────────────────────────
   ipcMain.handle("workspace:annotate-asset", guarded(catalogRequired("Open a catalog before annotating assets."), async (_event, options) => {
     const opts = options || {};
+    checkReview(opts);
     if (!opts.assetId) throw new Error("assetId is required");
     if (!opts.imagePath) throw new Error("imagePath is required");
     if (!opts.provider) throw new Error("provider is required");
@@ -178,6 +202,7 @@ function register({
       apiKey = opts.apiKey || await storedToken(opts) || null;
     }
 
+    checkReview(opts);
     return await commands.annotateAsset({
       assetId: opts.assetId,
       imagePath: opts.imagePath,
@@ -206,10 +231,14 @@ function register({
   // auto: the app started it, not the user (the job list's order).
   const startAnnotationTask = guarded(catalogRequired("Open a catalog before annotating assets."), async (options) => {
     const current = await latestJobStatus("annotation");
+    if (options?.approval && (current.active || current.running)) throw new Error("Annotation in progress");
     if (current.running) return current;
 
     const opts = options || {};
-    const { settings, sidecarProvider, active, apiKey, baseUrl } = await resolveActiveProvider();
+    checkReview(opts);
+    const receiver = await resolveActiveProvider();
+    const { settings, sidecarProvider, active, apiKey, baseUrl } = receiver;
+    checkReview(opts, receiver);
 
     const onlyMissing = opts.onlyMissing !== false;
     const assetIds = Array.isArray(opts.assetIds) ? opts.assetIds.filter(Boolean) : [];
@@ -227,7 +256,9 @@ function register({
       }
     }
 
+    checkReview(opts, receiver);
     const job = await createJob("annotation", {
+      ...(opts.approval ? { approved_scope: opts.approval.scope } : {}),
       provider: sidecarProvider,
       model: active.model,
       scope: opts.scope || "all",
@@ -239,8 +270,18 @@ function register({
 
     // Its token lasts an hour; the batch may not. The file is kept fresh
     // for as long as the job is alive and read before every photo.
-    const apiKeyFile = sidecarProvider === "chatgpt" ? await chatgpt.startJobToken(job.job_id, annotationJobActive) : null;
-
+    let apiKeyFile;
+    try {
+      checkReview(opts, receiver);
+      apiKeyFile = sidecarProvider === "chatgpt" ? await chatgpt.startJobToken(job.job_id, annotationJobActive) : null;
+      checkReview(opts, receiver);
+    } catch (error) {
+      // Never send cancellation to another library.
+      if (opts.approval && getCatalogState().currentCatalogPath === opts.approval.catalogPath) {
+        await commands.cancelJob(job.job_id).catch(() => {});
+      }
+      throw error;
+    }
     launchSidecarJob(jobArgv.annotationJob({
       jobId: job.job_id,
       provider: sidecarProvider,
@@ -274,7 +315,11 @@ function register({
 
   ipcMain.handle("workspace:annotation-count", guarded({ count: 0 }, (_event, options) => {
     const opts = options || {};
+    if (opts.review && (!opts.catalogPath || opts.catalogPath !== getCatalogState().currentCatalogPath)) {
+      throw new Error("Catalog changed");
+    }
     return commands.annotationCount({
+      review: opts.review === true,
       onlyMissing: opts.onlyMissing,
       assetIds: opts.assetIds,
       collectionId: opts.collectionId,
