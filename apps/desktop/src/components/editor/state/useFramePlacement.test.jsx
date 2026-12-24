@@ -809,6 +809,19 @@ describe("a logo dropped in from Finder", () => {
       expect(own()).toEqual([]);
     });
 
+    // The next photo has its turns too: nothing of the last one's is waited for in them.
+    it("stays in the library where another photo is open by then, or the same one again", async () => {
+      const first = { id: "first" };
+      for (const next of [[{ id: "second" }], [null, first]]) {
+        await show({ owner: first });
+        const { dropping } = dropped();
+        for (const owner of next) await show({ owner });
+        arrive();
+        await act(() => dropping);
+      }
+      expect([asked, own(), toasts]).toEqual([[], [], ["border.logoImported", "border.logoImported"]]);
+    });
+
     it("opens the Frame tool where nothing else is to be done", async () => {
       await show({ onLogoDropped: null });
       const { dropping } = dropped();

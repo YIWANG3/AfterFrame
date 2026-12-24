@@ -74,10 +74,12 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
 // file. `command`: a step of the document's (useEditDocument). `onLogoDropped()`: a logo
 // that was dropped in is one of mine now and about to be placed; false where the edit can't
 // take it yet (a drag of the crop), and it is asked again. Without it, the Frame tool opens.
+// `owner`: what tells this opening of a photo from the next (useImageInsert's): a logo is
+// placed in the one it was dropped in alone.
 export function useFramePlacement({
   transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
   blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, onLogoDropped = null, pushToast, t,
-  inTurn, locked = false,
+  inTurn, locked = false, owner = null,
 }) {
   const geometryRef = useRef(null);
   geometryRef.current = { transformedPreview, normalizedCrop, palette };
@@ -260,11 +262,15 @@ export function useFramePlacement({
   const [logoDropActive, setLogoDropActive] = useState(false);
   const canImportLogo = api.has("importPersonalLogo") && !locked;
   // By the time it is one of mine the edit may be elsewhere than when it was dropped: in
-  // Split by then, it stays in the library.
+  // Split, or another photo's, it stays in the library. (Its turn is taken only then: that is
+  // not dropped with the photo that was left.)
   const nowRef = useRef(null);
   nowRef.current = { locked, takesLogo: onLogoDropped ?? (() => { setTool("frame"); return true; }) };
-  const placeDroppedLogo = (logo) => inTurn(async (dropped) => {
-    const isLeft = () => dropped() || nowRef.current.locked;
+  // The same photo opened again is another opening.
+  const openingRef = useRef({ owner });
+  if (openingRef.current.owner !== owner) openingRef.current = { owner };
+  const placeDroppedLogo = (logo, opening) => inTurn(async (dropped) => {
+    const isLeft = () => dropped() || nowRef.current.locked || openingRef.current !== opening;
     await until(() => isLeft() || nowRef.current.takesLogo());
     if (!isLeft()) await addPersonalLogo(logo, dropped);
   });
@@ -273,6 +279,7 @@ export function useFramePlacement({
     const files = [...(event.dataTransfer?.files || [])].filter((file) => /\.(svg|png)$/i.test(file.name));
     if (!canImportLogo || !files.length) return;
     event.preventDefault();
+    const opening = openingRef.current;
     for (const file of files) {
       const filePath = api.getPathForFile(file) || file.path;
       if (!filePath) continue;
@@ -286,7 +293,7 @@ export function useFramePlacement({
       }
       if (!res?.logo) continue;
       invalidatePersonalLogos();
-      await placeDroppedLogo(res.logo);
+      await placeDroppedLogo(res.logo, opening);
       pushToast?.({ title: t("border.logoImported"), message: res.logo.name, ttl: 3000 });
     }
   }
