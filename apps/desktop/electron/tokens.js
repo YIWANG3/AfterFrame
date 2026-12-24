@@ -16,24 +16,18 @@ function createTokenStore({ safeStorage, readAppSettings, updateAppSettings }) {
 
   function decryptToken(stored) {
     if (!stored) return null;
-    // If it doesn't look like base64-encoded encrypted data, treat as legacy plaintext
-    if (!safeStorage.isEncryptionAvailable()) return stored;
-    try {
-      return safeStorage.decryptString(Buffer.from(stored, "base64"));
-    } catch {
-      // Chromium ciphertext carries a v10/v11 magic prefix. If this IS
-      // ciphertext and decryption failed (keychain access denied — e.g. the
-      // re-authorization prompt after an Electron upgrade was dismissed),
-      // returning it would send raw ciphertext to the provider as a "token"
-      // and surface as a baffling 401. Report "no key" instead — actionable.
-      const head = Buffer.from(stored, "base64").subarray(0, 3).toString("latin1");
-      if (head === "v10" || head === "v11") {
-        console.warn("[tokens] stored token is encrypted but keychain decryption failed; treating as unconfigured");
-        return null;
-      }
-      // Legacy plaintext token — return as-is
-      return stored;
+    const bytes = Buffer.from(stored, "base64");
+    if (safeStorage.isEncryptionAvailable()) {
+      try { return safeStorage.decryptString(bytes); } catch { /* check for legacy plaintext below */ }
     }
+    // Never pass Chromium ciphertext on to a provider as a key, whether
+    // access was denied or the keychain is now unavailable altogether.
+    const head = bytes.subarray(0, 3).toString("latin1");
+    if (head === "v10" || head === "v11") {
+      console.warn("[tokens] stored token is encrypted but keychain decryption failed; treating as unconfigured");
+      return null;
+    }
+    return stored;
   }
 
   function getStoredProviderConfig(provider) {
@@ -43,11 +37,17 @@ function createTokenStore({ safeStorage, readAppSettings, updateAppSettings }) {
     return { ...entry, token: decryptToken(entry.token) };
   }
 
-  async function setStoredProviderConfig(provider, config) {
-    const encrypted = {
+  // A caller saving metadata in the same settings write can prepare the
+  // encrypted entry without queueing a separate write.
+  function encryptProviderConfig(config) {
+    return {
       ...config,
       token: config.token ? encryptToken(config.token) : null,
     };
+  }
+
+  async function setStoredProviderConfig(provider, config) {
+    const encrypted = encryptProviderConfig(config);
     await updateAppSettings((settings) => ({
       ...settings,
       aiProviders: {
@@ -107,6 +107,7 @@ function createTokenStore({ safeStorage, readAppSettings, updateAppSettings }) {
 
   return {
     decryptToken,
+    encryptProviderConfig,
     getStoredProviderConfig,
     setStoredProviderConfig,
     deleteStoredProviderConfig,

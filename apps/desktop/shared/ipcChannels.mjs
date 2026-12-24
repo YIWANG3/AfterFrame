@@ -189,6 +189,8 @@ export const CORE_IPC_METHODS = [
   // ── annotation ──
   ["getAnnotationSettings", "workspace:get-annotation-settings", 0],
   ["saveAnnotationSettings", "workspace:save-annotation-settings", 1],
+  ["updateAnnotationProvider", "workspace:update-annotation-provider", 1],
+  ["hasAnnotationKey", "workspace:has-annotation-key", 1],
   ["getAnnotationKey", "workspace:get-annotation-key", 1],
   ["setAnnotationKey", "workspace:set-annotation-key", 2],
   ["deleteAnnotationKey", "workspace:delete-annotation-key", 1],

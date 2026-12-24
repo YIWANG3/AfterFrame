@@ -191,7 +191,10 @@ test.describe("annotating on the ChatGPT plan", () => {
     await openProviders();
     await ctx.window.getByRole("button", { name: "Add new provider" }).click();
     const editor = ctx.window.locator('[data-layer="overlayTop"]').filter({ hasText: "New Provider" }).last();
+    await editor.getByLabel("API key").fill("discarded-draft");
     await editor.getByRole("combobox").first().selectOption("chatgpt");
+    await expect(editor.getByLabel("API key")).toHaveCount(0);
+    await expect(editor.getByRole("button", { name: "Save and use" })).toBeDisabled();
     await editor.getByRole("button", { name: "Continue with ChatGPT" }).click();
     await expect(editor.getByTestId("chatgpt-account")).toHaveText("Signed in as plan@example.com", { timeout: 15_000 });
     // The account's own list, the one that describes itself as visual chosen.
@@ -204,12 +207,13 @@ test.describe("annotating on the ChatGPT plan", () => {
     expect(auth.redirect_uri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
     expect(auth.code_challenge_method).toBe("S256");
 
-    await editor.getByRole("button", { name: "Add Provider" }).click();
+    await editor.getByRole("button", { name: "Save and use" }).click();
     await expect(ctx.window.getByText("ChatGPT · gpt-eye")).toBeVisible();
     // The editor closes once the main process has the provider written down
     // (the next test starts a batch straight away), and settings.json has it.
     await expect(editor).toHaveCount(0);
     await expect.poll(() => settingsOnDisk().aiAnnotation?.providers?.map((p) => `${p.type}:${p.model}`)).toEqual(["chatgpt:gpt-eye"]);
+    expect(Object.keys(settingsOnDisk().aiProviders).filter((k) => k.startsWith("annotation:"))).toHaveLength(0);
     // No key and no token in settings.json in the clear; the registration is there.
     const settings = JSON.stringify(settingsOnDisk());
     expect(settings).not.toContain(`at-${openai.state.issued}`);

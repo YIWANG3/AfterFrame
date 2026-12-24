@@ -6,6 +6,7 @@
 //      no IPC roundtrip, no Loading placeholder flicker
 
 import api from "../../api";
+import { activeAnnotationProvider } from "../../../shared/annotationProviders.mjs";
 
 const subscribers = new Set();
 let cachedHasProvider = null; // null = unknown, boolean = known
@@ -51,7 +52,7 @@ export async function refreshProviders() {
   providerInflight = (async () => {
     try {
       const s = (await api.getAnnotationSettings()) || {};
-      const next = Array.isArray(s.providers) && s.providers.length > 0;
+      const next = !!activeAnnotationProvider(s);
       if (next !== cachedHasProvider) {
         cachedHasProvider = next;
         notify();
