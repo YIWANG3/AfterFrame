@@ -690,10 +690,10 @@ function isAt({ card: { mode, page }, panel, editRef, selectedIds }, key) {
   return mode === "properties" && !page && (!ids || String([...selectedIds]) === String(ids));
 }
 
-// The right card opened at `key` once the edit has begun, and its panel there:
-// { mode, page, panel }.
+// The right card opened at `key` once the edit has begun, in the caller's own turn where it
+// has, as a click does, and its panel there: { mode, page, panel }.
 async function openTool(latest, key, timeoutMs = 5000) {
-  await until(latest, (h) => h.editBegun, "openTool, waiting for the edit to begin", timeoutMs);
+  if (!latest().editBegun) await until(latest, (h) => h.editBegun, "openTool, waiting for the edit to begin", timeoutMs);
   switchTo(latest(), key, "openTool");
   const deadline = performance.now() + timeoutMs;
   while (!isAt(latest(), key)) {

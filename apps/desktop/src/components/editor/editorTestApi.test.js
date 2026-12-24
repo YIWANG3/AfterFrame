@@ -359,6 +359,13 @@ describe("the right card opened by a key", () => {
     expect(calls).toEqual([["openMode", "split"], ...["lut", "cutout", "repaint", "frames", "stickers"].map((page) => ["openPage", page])]);
   });
 
+  it("switches in the turn it is called in, where the edit has begun", async () => {
+    const { api, calls } = editor();
+    const opening = api.openTool("split");
+    expect(calls).toEqual([["openMode", "split"]]);
+    await opening;
+  });
+
   it("opens Properties with what is selected as it is, with the photo, and with nothing", async () => {
     const { api, calls, photoId } = editor();
     await expect(api.openTool("image")).resolves.toEqual({ mode: "properties", page: null, panel: "image" });
