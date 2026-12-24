@@ -1,39 +1,45 @@
 // Where the jobs and the toasts stand: in the window's corner, and while the editor is open
-// left of its card, or on it, over its footer, where the stage has a box with handles.
+// left of its card, or on it, over its footer, where the stage has a box with handles. There
+// the card's list ends over them.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/effectHost")).hooks }));
 
 import { effectHost } from "../testing/effectHost";
-import CornerCards, { useEditorCorner } from "./CornerCards";
+import CornerCards, { CornerRoom, useEditorCorner } from "./CornerCards";
 import { LAYERS_PANEL_EDGE, PANEL_WIDTH } from "./editor/imageMath";
 
-let root;
+let cards;
+let resized; // what the stack's observer calls
 beforeEach(() => {
-  root = new Map();
-  vi.stubGlobal("document", { documentElement: { style: {
-    setProperty: (name, value) => root.set(name, value),
-    removeProperty: (name) => root.delete(name),
-  } } });
-});
-afterEach(() => vi.unstubAllGlobals());
-
-// The stack's distance from the window's right and bottom edge and the most it is wide, as the
-// page works them out.
-function place() {
-  const [, style] = /style="([^"]*)"/.exec(renderToStaticMarkup(<CornerCards />));
-  return ["right", "bottom", "max-width"].map((side) => {
-    const [, name, otherwise] = new RegExp(`(?:^|;)${side}:var\\((--[\\w-]+), (\\w+)\\)`).exec(style);
-    return root.get(name) ?? otherwise;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(report) { resized = report; }
+    observe() {}
+    disconnect() {}
   });
+  cards = effectHost(CornerCards, {});
+});
+afterEach(() => {
+  highAs(0);
+  cards.unmount();
+  vi.unstubAllGlobals();
+});
+function highAs(offsetHeight) {
+  cards.result.props.ref.current = { offsetHeight };
+  resized();
 }
-const IN_CORNER = ["16px", "16px", "none"];
+
+// The stack's distance from the window's right and bottom edge, and the most it is wide.
+function place() {
+  const { right, bottom, maxWidth } = cards.result.props.style;
+  return [right, bottom, maxWidth];
+}
+const IN_CORNER = [16, 16, undefined];
 // The editor's card is 8 from the window's edges: the same again to the stack beside it, and
 // around the stack on it.
-const BESIDE = [`${PANEL_WIDTH + 2 * LAYERS_PANEL_EDGE}px`, "16px", "none"];
-const ON_CARD = ["16px", "65px", `${PANEL_WIDTH - 16}px`];
+const BESIDE = [PANEL_WIDTH + 2 * LAYERS_PANEL_EDGE, 16, undefined];
+const ON_CARD = [16, 65, PANEL_WIDTH - 16];
 
 describe("the stack of jobs and toasts", () => {
   it("stands in the corner without the editor", () => {
@@ -50,11 +56,21 @@ describe("the stack of jobs and toasts", () => {
     host.render({ mode: "split" });
     expect(place()).toEqual(ON_CARD);
     host.render({ isOpen: false });
-    expect([place(), root.size]).toEqual([IN_CORNER, 0]);
+    expect(place()).toEqual(IN_CORNER);
   });
 
   it("is back in the corner when the editor goes without closing", () => {
     effectHost(useEditorCorner, { isOpen: true, mode: "crop" }).unmount();
-    expect([place(), root.size]).toEqual([IN_CORNER, 0]);
+    expect(place()).toEqual(IN_CORNER);
+  });
+
+  it("takes its room from the list of the card it stands on, as high as it is at the time", () => {
+    const room = effectHost(CornerRoom);
+    expect(room.result).toBe(false);
+    highAs(109);
+    expect(room.result.props.style).toEqual({ height: 109 + 16 });
+    highAs(0);
+    expect(room.result).toBe(false);
+    room.unmount();
   });
 });

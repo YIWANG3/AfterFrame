@@ -50,7 +50,7 @@ export default function ToastStack({ toasts, onDismiss, inline = false }) {
   if (!toasts?.length) return null;
   return (
     <div
-      className={["pointer-events-none flex flex-col-reverse gap-2", inline ? "" : "fixed bottom-4 right-4"].join(" ")}
+      className={["pointer-events-none flex flex-col-reverse gap-2", inline ? "max-w-full" : "fixed bottom-4 right-4"].join(" ")}
       style={inline ? undefined : { zIndex: Z.toast }}
     >
       {toasts.map((t) => (

@@ -313,7 +313,7 @@ export default function EditorOverlay({
   const { mode, page } = card;
   const layersLocked = locksLayers(mode);
   const panel = panelShown(card, panelOf(edit.doc, selectedIds));
-  useEditorCorner({ isOpen: open, mode });
+  useEditorCorner({ isOpen: open && !compareState, mode }); // a comparison covers the card
   // What a frame is made with (the logos, the user's templates) is read once one of these
   // panels is there, and is at hand from then until Crop or Split, not read again each time
   // something else is selected.

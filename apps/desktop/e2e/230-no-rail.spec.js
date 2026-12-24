@@ -532,10 +532,9 @@ test.describe("each panel", () => {
           const control = document.activeElement;
           if (!panel.contains(control)) return null;
           const list = control.closest(".overflow-y-auto");
-          // At its left end: a strip of cells may show the one at its right in part. Not by a
-          // card that says something and goes again.
+          // At its left end: a strip of cells may show the one at its right in part.
           const { left, bottom } = control.getBoundingClientRect();
-          const over = document.elementsFromPoint(left + 4, bottom - 1).find((el) => !el.closest("[data-testid='corner-cards']"));
+          const over = document.elementFromPoint(left + 4, bottom - 1);
           return { name: control.getAttribute("aria-label") ?? control.title ?? control.textContent, isCovered: !!list && !!over && !list.contains(over) };
         });
         if (!at) break;
@@ -744,7 +743,7 @@ test("a drag of the crop goes on whatever is pressed meanwhile, on a bar that lo
   expect(await asked()).toEqual([]);
 });
 
-test("in a small window with the layers panel open, a job's card and the Saved one leave the ruler and the crop's corner to the hand", async () => {
+test("in a small window with the layers panel open, a job's card and the Saved one leave the ruler, the crop's corner and the end of the panel's list to the hand", async () => {
   const jobs = IPC_METHODS.find(([method]) => method === "getActiveJobs")[1];
   // One that runs for as long as the test does.
   const running = (rows) => ctx.app.evaluate(({ ipcMain }, [channel, list]) => {
@@ -771,6 +770,12 @@ test("in a small window with the layers panel open, a job's card and the Saved o
       const corner = await ctx.window.locator('[data-crop-handle="se"]').boundingBox();
       await drag([corner.x + corner.width / 2, corner.y + corner.height / 2], [-60, -40]);
       expect((await state()).crop.w).toBeLessThan(crop.w);
+      const scale = card("crop").getByRole("slider", { name: "Image scale" });
+      await scale.scrollIntoViewIfNeeded();
+      expect(await scale.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2) === el;
+      }), "the last of the list, over the cards").toBe(true);
       for (const it of cards) await expect(it).toBeVisible();
       const [edge, ...from] = await Promise.all([card("crop"), ...cards].map(async (it) => (await it.boundingBox()).x));
       await button("crop-done").click({ timeout: 5000 });

@@ -12,6 +12,7 @@ import { ASPECT_PRESETS, getAspectRatio } from "../cropMath";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
 import FooterButton from "./FooterButton";
 import { SliderRow } from "../../../ui";
+import { CornerRoom } from "../../CornerCards";
 
 // The turns and the mirrors: each press does it once more, so none of them is "on".
 const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
@@ -143,6 +144,7 @@ export default function CropPanel({
           </div>
         </fieldset>
       </div>
+      <CornerRoom />
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         <FooterButton icon={RotateCcw} label={t("overlay.reset")} onClick={onReset} disabled={!ready} />

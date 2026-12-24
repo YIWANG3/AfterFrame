@@ -16,6 +16,7 @@ import { AspectButton } from "./CropPanel";
 import api from "../../../api";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
+import { CornerRoom } from "../../CornerCards";
 
 // The characters at the end of a path that are always shown (the folder name is what
 // matters): in a line too narrow for the whole of it, what is before them is cut. A
@@ -282,6 +283,7 @@ export default function SplitPanel({
           )}
         </div>
       </div>
+      <CornerRoom />
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         <FooterButton icon={RotateCcw} onClick={onResetRegion} title={t("split.resetRegion")} testId="split-reset" />

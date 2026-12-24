@@ -593,14 +593,19 @@ test("the photo goes back to its original and on to its repaint again from both 
   await call("waitForRender");
   expect(await stepsNow()).toEqual([4, 5]);
 
-  // Compared with the photo itself, whichever is in use.
+  // Compared with the photo itself, whichever is in use, over the whole window: the toasts
+  // are in its corner again, and not beside a card that is covered, over the comparison's keys.
+  const toasts = ctx.window.getByTestId("corner-cards");
+  await expect(toasts).toHaveCSS("right", "316px");
   await versionRow("s2").getByTestId("version-compare").click();
+  await expect(toasts).toHaveCSS("right", "16px");
   const [before, after] = [0, 1].map((i) => ctx.window.getByTestId("compare-image").nth(i));
   const [{ output_path: made }] = await repaintsOf(photo);
   const named = async (img) => path.basename(decodeURIComponent(await img.getAttribute("src")));
   expect([await named(before), await named(after)].map((name) => name.replace(/\?.*$/, ""))).toEqual(["ferry.jpg", path.basename(made)]);
   await expect(ctx.window.getByText("Repaint 1", { exact: true }).last()).toBeVisible();
   await ctx.window.getByTestId("compare-close").click();
+  await expect(toasts).toHaveCSS("right", "316px");
 });
 
 test("repaints of the photo that only the library has are put in use from its list, which has the newest first and stays as it is", async () => {

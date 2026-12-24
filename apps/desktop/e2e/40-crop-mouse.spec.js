@@ -204,6 +204,8 @@ test("the export honours a mouse-made crop", async () => {
 // edits made before it.
 test("a zoom slider drag is one undo step, and Undo goes back to before it", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  // In a low window the panel's list ends over the "Saved" of the test before.
+  await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   const y = box.y + box.height / 2;
   const before = await state();
@@ -620,7 +622,9 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   await drag(zero, { x: zero.x + ruler.width / 2 + 10, y: zero.y });
   await expect.poll(async () => (await state()).freeAngle).toBe(45);
-  const slider = await ctx.window.getByRole("slider", { name: /image scale/i }).boundingBox();
+  const zoom = ctx.window.getByRole("slider", { name: /image scale/i });
+  await zoom.scrollIntoViewIfNeeded(); // as above, in a low window
+  const slider = await zoom.boundingBox();
   const track = { x: slider.x + 4, y: slider.y + slider.height / 2 };
   await drag(track, { x: track.x - 40, y: track.y });
   await expect.poll(async () => {

@@ -42,6 +42,11 @@ export const hooks = {
   },
   useMemo: keep,
   useCallback: (fn, deps) => keep(() => fn, deps),
+  useSyncExternalStore(subscribe, read) {
+    const { update } = current;
+    runAfter(() => subscribe(update), [subscribe]);
+    return read();
+  },
   useEffect: runAfter,
   useLayoutEffect: runAfter,
 };
