@@ -1,9 +1,10 @@
 // A text's looks to choose from (textState.js PRESETS): a strip to scroll sideways, as the
 // frame's templates are, and a grid of all of them once it is opened.
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
+import { showCell } from "../components/showCell";
 import { PRESETS } from "../textState";
 import { PresetPreview, Section } from "./controls";
 
@@ -11,6 +12,9 @@ import { PresetPreview, Section } from "./controls";
 export default function PresetStrip({ value = null, onPick }) {
   const { t } = useTranslation("editor");
   const [expanded, setExpanded] = useState(false);
+  // The strip opens at the one that is on.
+  const at = PRESETS.findIndex(({ name }) => name === value);
+  const showCurrent = useCallback((strip) => showCell(strip, at), [at]);
   const chip = (preset) => {
     const isOn = value === preset.name;
     return (
@@ -18,6 +22,7 @@ export default function PresetStrip({ value = null, onPick }) {
         key={preset.name}
         type="button"
         data-text-preset={preset.name}
+        aria-pressed={isOn}
         className={[
           "flex w-full flex-col items-center gap-1 rounded-md border px-1 py-2 transition-colors",
           isOn
@@ -47,7 +52,7 @@ export default function PresetStrip({ value = null, onPick }) {
           <div className="grid grid-cols-4 gap-1.5">{PRESETS.map(chip)}</div>
         ) : (
           // Compact strip: scroll horizontally; scrollbar hidden (drag/wheel to scroll).
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div ref={showCurrent} className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {PRESETS.map((preset) => (
               <div key={preset.name} className="w-[23%] shrink-0">{chip(preset)}</div>
             ))}

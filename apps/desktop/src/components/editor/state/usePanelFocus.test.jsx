@@ -7,6 +7,7 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POINTER_FOCUS_ATTR } from "../../../ui/buttonLike";
+import { useLayer } from "../../../ui/layers";
 import { usePanelFocus } from "./usePanelFocus";
 
 const listening = (target) => Object.assign(target, {
@@ -76,6 +77,7 @@ let root;
 let props;
 let hand;
 function Host(given) {
+  useLayer(given.open, { kind: "surface" }); // as the editor: with it, what was pressed last is known
   ({ hand } = usePanelFocus({ ...given, cardRef: { current: page.card }, rootRef: { current: page.root } }));
   return null;
 }
@@ -117,6 +119,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot({ ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument });
   props = { open: true, owner: "photo 1" };
+  render();
+  pressKey(page.root, { key: "Tab" }); // the test before may have ended with the pointer
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -283,6 +287,18 @@ describe("the card's own rule", () => {
     expect(focused()).toBe(null);
   });
 
+  // A field of the stage's, the search of a dialog: what has the focus by then keeps it.
+  it("takes none from what has it by then, though the keys' control went", () => {
+    show(image());
+    const words = new Node("textarea", { "data-testid": "stage-words" });
+    page.bar.set([...page.bar.children, words]);
+    inCard("image-lut").focus();
+    page.card.set([lutPage()]);
+    document.activeElement = words; // by a script, whose focusin the card has no part in
+    render();
+    expect(focused()).toBe("stage-words");
+  });
+
   it("does nothing for the pointer's focus, for one taken out of the card, and in the editor opened again", () => {
     show(image());
     byPointer(inCard("image-lut"));
@@ -295,8 +311,8 @@ describe("the card's own rule", () => {
     inCard("image-lut").focus();
     render({ open: false });
     page.card.set([]);
+    page.card.set([lutPage()]); // there with the commit that opens it
     render({ open: true });
-    show(image());
     expect(focused()).toBe(null);
   });
 });
@@ -309,6 +325,13 @@ describe("Return held down", () => {
     expect(pressKey(inCard("panel-back"), { repeat: true })).toBe(true);
     expect(pressKey(new Node("textarea"), { repeat: true })).toBe(true); // a new text's words
     expect(pressKey(inCard("panel-back"))).toBe(false); // let go of, and pressed again
+  });
+
+  it("in no field is nothing's to go on in, though it has the focus still", () => {
+    show(image());
+    const stage = new Node("div");
+    pressKey(stage);
+    expect(pressKey(stage, { repeat: true })).toBe(true);
   });
 
   it("on the stage, or in a field that is left by it, does not press the button that comes", () => {

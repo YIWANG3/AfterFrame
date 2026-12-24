@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fonts = vi.hoisted(() => ({ load: null }));
 vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: () => fonts.load(), fontFamilyAvailable: () => true }));
 
+import { useLayer } from "../../../ui/layers";
 import { TEXT_STYLE_PREF } from "../text/textStyleMemory";
 import { createDefaultLayer } from "../textState";
 import { useInsert } from "./useInsert";
@@ -26,7 +27,8 @@ const WRITTEN = { stickerPath: "data:image/png;base64,AA", naturalWidth: 90, nat
 
 function stubDocument() {
   const on = { addEventListener: () => {}, removeEventListener: () => {} };
-  const document = { ...on, nodeType: 9 };
+  presses = [];
+  const document = { ...on, nodeType: 9, addEventListener: (type, listener) => presses.push([type, listener]) };
   vi.stubGlobal("document", document);
   vi.stubGlobal("Element", Button);
   vi.stubGlobal("window", {
@@ -47,7 +49,11 @@ let log; // in order: what was landed, added, asked for, and where the focus was
 let isDragging;
 let idle;
 let prefs;
+let presses; // what the document listens to
+// The last thing pressed: "pointerdown", or "keydown".
+const pressed = (type) => presses.filter(([what]) => what === type).forEach(([, listener]) => listener({ key: "Tab" }));
 function Host({ owner, opensIn, canInsert }) {
+  useLayer(owner !== null, { kind: "surface" }); // as the editor: with it, what was pressed last is known
   const [ids, setIds] = useState(new Set());
   selectedIds = ids;
   const hand = (target, press) => log.push(["hand", target.testId, press]);
@@ -84,6 +90,7 @@ beforeEach(() => {
   isDragging = false;
 });
 afterEach(() => {
+  pressed("keydown");
   act(() => root.unmount());
   vi.unstubAllGlobals();
 });
@@ -139,6 +146,17 @@ describe("a new text", () => {
     does(({ onText }) => onText(TEXT));
     show({ owner: "photo 2" });
     expect(insert.typeIn).toBe(null);
+  });
+
+  // The keys' focus stays on a button of theirs that the mouse clicks.
+  it("asked for by the pointer on the button the keys were on does not either", () => {
+    show();
+    document.activeElement = TEXT;
+    pressed("pointerdown");
+    does(({ onText }) => onText(TEXT));
+    log = [];
+    does(({ onTypingEnded }) => onTypingEnded({ byKey: true }));
+    expect(log).toEqual([]);
   });
 
   it.each([

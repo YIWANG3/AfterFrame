@@ -6,6 +6,8 @@
   "star": "Star",
   "unstar": "Unstar",
   "delete": "Delete",
+  "starNamed": "Star {{label}}",
+  "deleteNamed": "Delete {{label}}",
   "deleteConfirm": "Delete this sticker?\n{{label}}",
   "limitedToSelection": "Only inside the selection",
   "clearSelection": "Clear selection",

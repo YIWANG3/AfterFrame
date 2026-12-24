@@ -14,6 +14,8 @@ const words = vi.hoisted(() => ({ t: null }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, given) => words.t(key, given) }) }));
 const api = vi.hoisted(() => ({ stickerList: null, stickerToggleStar: null, stickerDelete: null }));
 vi.mock("../../../src/api", () => ({ default: api }));
+const keys = vi.hoisted(() => ({ areEditors: true })); // false: a dialog is open over it
+vi.mock("../../../src/ui/layers", async (original) => ({ ...(await original()), useOwnsKeys: () => () => keys.areEditors }));
 const dialog = vi.hoisted(() => ({ confirm: null }));
 vi.mock("../../../src/components/confirm", () => ({ confirm: (options) => dialog.confirm(options) }));
 
@@ -23,6 +25,7 @@ const CAT = { id: "b", name: null, sourceLabel: "cat.heic", path: "/s/b.png", st
 let kept;
 beforeEach(() => {
   kept = [DISC, CAT];
+  keys.areEditors = true;
   words.t = (key, given) => (given ? `${key} ${Object.values(given)[0]}` : key);
   api.stickerList = vi.fn(async () => kept);
   api.stickerToggleStar = vi.fn(async (id) => { kept = kept.map((s) => (s.id === id ? { ...s, starred: !s.starred } : s)); });
@@ -100,6 +103,9 @@ describe("the sticker library", () => {
     const host = await shown();
     expect(all(host, "sticker-star").map((el) => el.props.title)).toEqual(["star", "unstar"]);
     expect(all(host, "sticker-delete").map((el) => el.props.title)).toEqual(["delete", "delete"]);
+    // Read out, each says which sticker's it is, and the star whether it is on.
+    expect(all(host, "sticker-star").map((el) => [el.props["aria-label"], el.props["aria-pressed"]])).toEqual([["starNamed Red disc", false], ["starNamed cat.heic", true]]);
+    expect(all(host, "sticker-delete").map((el) => el.props["aria-label"])).toEqual(["deleteNamed Red disc", "deleteNamed cat.heic"]);
     expect(drawn(host).filter((el) => /opacity-0|group-hover/.test(el.props.className ?? ""))).toEqual([]);
     for (const cell of all(host, "sticker-item")) expect(elementsOf(cell).filter((el) => el.type === "button")).toEqual([cell]);
     // Nothing takes a sticker that is dragged.
@@ -137,8 +143,8 @@ describe("the sticker library", () => {
 });
 
 describe("Escape in the search", () => {
-  const press = (host, key, isComposing = false) => {
-    const event = { key, nativeEvent: { isComposing }, preventDefault: vi.fn() };
+  const press = (host, key, { isComposing = false, repeat = false } = {}) => {
+    const event = { key, repeat, nativeEvent: { isComposing }, preventDefault: vi.fn() };
     field(host).onKeyDown(event);
     return event.preventDefault.mock.calls.length;
   };
@@ -146,9 +152,18 @@ describe("Escape in the search", () => {
   it("is given on, once, and is then nobody else's; not the one that ends an input method's word", async () => {
     const onEscape = vi.fn();
     const host = await shown({ onEscape });
-    expect([press(host, "a"), press(host, "Escape", true)]).toEqual([0, 0]);
+    expect([press(host, "a"), press(host, "Escape", { isComposing: true })]).toEqual([0, 0]);
     expect(onEscape).not.toHaveBeenCalled();
     expect(press(host, "Escape")).toBe(1);
     expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it("is none that is held down from before, nor one of a dialog over the editor", async () => {
+    const onEscape = vi.fn();
+    const host = await shown({ onEscape });
+    expect(press(host, "Escape", { repeat: true })).toBe(0);
+    keys.areEditors = false;
+    expect(press(host, "Escape")).toBe(0);
+    expect(onEscape).not.toHaveBeenCalled();
   });
 });

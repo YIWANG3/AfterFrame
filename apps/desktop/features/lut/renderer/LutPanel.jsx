@@ -294,9 +294,10 @@ export default function LutPanel({
                 size="md"
                 value={query}
                 onChange={setQuery}
-                // The editor leaves Escape to its fields (ui/layers.js).
+                // The editor leaves Escape to its fields (ui/layers.js). Not one held down
+                // from before, nor one of a dialog over the editor.
                 onKeyDown={(event) => {
-                  if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                  if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !ownsKeys()) return;
                   event.preventDefault();
                   onBack();
                 }}

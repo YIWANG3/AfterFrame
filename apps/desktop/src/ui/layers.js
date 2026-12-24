@@ -14,7 +14,8 @@ import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./buttonLike";
 //  - Escape goes to the top layer only. One listener, on document, in the
 //    bubble phase: a field that handled Escape itself (an inline rename
 //    cancelling, the shortcut recorder) marks it with preventDefault, and the
-//    layers leave it alone; once a layer has it, nothing below hears it.
+//    layers leave it alone; once a layer has it, nothing below hears it. Held
+//    down it is one press: it closes one layer, not each one under it in turn.
 //  - The views below the top layer stand aside: a key listener asks
 //    ownsKeys(layer), or the function useOwnsKeys() returns, before acting.
 //  - A modal keeps the keys aimed behind it (at focus it left on the page)
@@ -98,13 +99,19 @@ export function keyboardFocused(target) {
   return target instanceof Element && target === document.activeElement && !target.hasAttribute(POINTER_FOCUS_ATTR);
 }
 
+// Whether `control`, in its click, was pressed by the keys. One they had focused keeps their
+// focus where the mouse clicks it (ui/pointerFocus.js), so what was pressed last says so too.
+export function pressedByKeys(control) {
+  return !isPointers && keyboardFocused(control);
+}
+
 function onEscape(event) {
   if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
   const layer = escapeTarget(list, shouldIgnoreKey(event));
   if (!layer) return;
   event.preventDefault();
   event.stopPropagation();
-  layer.options.onEscape(event);
+  if (!event.repeat) layer.options.onEscape(event);
 }
 
 function guardModal(event) {
@@ -124,10 +131,15 @@ export function setAppShortcuts(test) {
   isAppShortcut = test;
 }
 
-let installed = false;
+// The pointer was pressed last, and no key since.
+let isPointers = false;
+
+let installedOn = null;
 function install() {
-  if (installed || typeof document === "undefined") return;
-  installed = true;
+  if (typeof document === "undefined" || installedOn === document) return;
+  installedOn = document;
+  document.addEventListener("pointerdown", () => { isPointers = true; }, true);
+  document.addEventListener("keydown", () => { isPointers = false; }, true);
   document.addEventListener("keydown", guardModal, true);
   document.addEventListener("keydown", onEscape);
 }

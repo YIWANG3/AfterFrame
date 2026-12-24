@@ -291,14 +291,15 @@ describe("as a page of the photo's panel", () => {
     tool = toolOf([packOf([lutOf("a"), lutOf("b")])]);
   });
 
-  it("Escape in the search goes back, but not one an IME has, nor another key", async () => {
+  it("Escape in the search goes back, but not one an IME has, one held down from before, nor another key", async () => {
     await show();
-    const typed = (key, isComposing = false) => {
-      const event = { key, nativeEvent: { isComposing }, preventDefault: vi.fn() };
+    const typed = (key, { isComposing = false, repeat = false } = {}) => {
+      const event = { key, repeat, nativeEvent: { isComposing }, preventDefault: vi.fn() };
       search.props.onKeyDown(event);
       return [onBack.mock.calls.length, event.preventDefault.mock.calls.length];
     };
-    expect([typed("a"), typed("Escape", true), typed("Escape")]).toEqual([[0, 0], [0, 0], [1, 1]]);
+    expect([typed("a"), typed("Escape", { isComposing: true }), typed("Escape", { repeat: true }), typed("Escape")])
+      .toEqual([[0, 0], [0, 0], [0, 0], [1, 1]]);
   });
 
   it("has Undo, Redo and the library's folder at its foot, and leaves its title and Add LUTs to the row over it", async () => {

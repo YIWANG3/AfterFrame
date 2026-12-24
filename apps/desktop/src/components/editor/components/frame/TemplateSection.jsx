@@ -9,8 +9,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookmarkPlus, ChevronDown } from "lucide-react";
-import { keyboardFocused } from "../../../../ui/layers";
+import { pressedByKeys } from "../../../../ui/layers";
 import InlineEdit from "../../../InlineEdit";
+import { showCell } from "../showCell";
 import MoreMenu from "./MoreMenu";
 import TemplateCell from "./TemplateCell";
 
@@ -39,7 +40,7 @@ export default function TemplateSection({
   // first template, not to the page (docs/focus-design.md, rule 1).
   const rootRef = useRef(null);
   const handOnRef = useRef(false);
-  const handOn = (target) => { handOnRef.current = keyboardFocused(target); };
+  const handOn = (target) => { handOnRef.current = pressedByKeys(target); };
   useLayoutEffect(() => {
     if (!handOnRef.current) return;
     handOnRef.current = false;
@@ -49,16 +50,9 @@ export default function TemplateSection({
   });
 
   // The strip opens at the template that is on, and goes to it when another is, or the
-  // user's own have come in before it. By its own scrollLeft: scrollIntoView would scroll
-  // the panel as well.
+  // user's own have come in before it.
   const at = templates.findIndex(({ id }) => id === current);
-  const showCurrent = useCallback((strip) => {
-    const cell = strip?.children[at]?.getBoundingClientRect();
-    if (!cell) return;
-    const { left, right } = strip.getBoundingClientRect();
-    if (cell.left < left) strip.scrollLeft += cell.left - left;
-    else if (cell.right > right) strip.scrollLeft += cell.right - right;
-  }, [at]);
+  const showCurrent = useCallback((strip) => showCell(strip, at), [at]);
 
   const cellOf = (template) => (
     <TemplateCell

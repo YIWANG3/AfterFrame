@@ -3,7 +3,7 @@
 // it had waiting a step of its own before the layer's. A new text's words are typed at once.
 
 import { useEffect, useRef, useState } from "react";
-import { keyboardFocused } from "../../../ui/layers";
+import { pressedByKeys } from "../../../ui/layers";
 import { readPref } from "../../../utils/prefs";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { TEXT_STYLE_PREF, rememberedTextStyle } from "../text/textStyleMemory";
@@ -69,7 +69,7 @@ export function useInsert({ owner, card, canInsert, addLayer, addShownLayers, se
     if (!comesOut()) return;
     const layer = createDefaultLayer({ text: t("frame.newText"), ...rememberedTextStyle() });
     addLayer(layer);
-    isTextOfKeysRef.current = keyboardFocused(button);
+    isTextOfKeysRef.current = pressedByKeys(button);
     patch({ typeIn: layer.id });
   }
   function onShape() {

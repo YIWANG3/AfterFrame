@@ -10,7 +10,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { keyboardFocused, useOwnsKeys } from "../../../ui/layers";
+import { keyboardFocused, pressedByKeys, useOwnsKeys } from "../../../ui/layers";
 import { canRename, deletesOf, hidesOf, kindOf, locksOf, stepSiblings } from "../doc/layerCommands";
 import { placeIn, toggled, topmost } from "../doc/nodeTree";
 import { LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH } from "../imageMath";
@@ -128,7 +128,7 @@ function zoneUnder(row, event) {
  *     row has an item for that too. Null: it has none
  */
 export default function LayersPanel({
-  shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
+  shown, doc, layout, selectedIds, onSelectionChange, onPick, t, depth = false, size = null, photoThumb = null, frozen = false,
   onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf, newVersion = null,
 }) {
   const listRef = useRef(null);
@@ -205,7 +205,7 @@ export default function LayersPanel({
     (shown ? collapseRef : openRef).current?.focus();
   }, [shown]);
   const pressButton = (then) => (event) => {
-    keysButtonRef.current = keyboardFocused(event.currentTarget);
+    keysButtonRef.current = pressedByKeys(event.currentTarget);
     then?.();
   };
 

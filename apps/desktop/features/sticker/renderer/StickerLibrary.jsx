@@ -8,6 +8,7 @@ import { Search, Star, Trash2 } from "lucide-react";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
 import { TextInput } from "../../../src/ui";
+import { useOwnsKeys } from "../../../src/ui/layers";
 import { localFileUrl, stickerLabel } from "../../../src/utils/format";
 
 /**
@@ -19,6 +20,7 @@ export default function StickerLibrary({ onPick, onEscape }) {
   const { t } = useTranslation("sticker");
   const [stickers, setStickers] = useState(null); // null: not read yet
   const [query, setQuery] = useState("");
+  const ownsKeys = useOwnsKeys();
 
   const refresh = useCallback(async () => {
     try {
@@ -57,8 +59,10 @@ export default function StickerLibrary({ onPick, onEscape }) {
           leading={<Search className="h-3.5 w-3.5" />}
           value={query}
           onChange={setQuery}
+          // Not one held down from before, nor one of a dialog over the editor: the handwriting's
+          // leaves the focus here.
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !ownsKeys()) return;
             event.preventDefault();
             onEscape();
           }}
@@ -104,10 +108,18 @@ function StickerCell({ sticker, onPick, onStar, onDelete }) {
       </button>
       <div className="mt-0.5 flex items-center pl-0.5">
         <div className="min-w-0 flex-1 truncate text-[9px] text-muted2">{label}</div>
-        <button type="button" data-testid="sticker-star" title={sticker.starred ? t("unstar") : t("star")} onClick={() => onStar(sticker)} className={SMALL_BUTTON}>
+        <button
+          type="button"
+          data-testid="sticker-star"
+          title={sticker.starred ? t("unstar") : t("star")}
+          aria-label={t("starNamed", { label })}
+          aria-pressed={!!sticker.starred}
+          onClick={() => onStar(sticker)}
+          className={SMALL_BUTTON}
+        >
           <Star className={`h-3 w-3 ${sticker.starred ? "fill-[rgb(var(--accent-color))] text-[rgb(var(--accent-color))]" : ""}`} />
         </button>
-        <button type="button" data-testid="sticker-delete" title={t("delete")} onClick={() => onDelete(sticker)} className={SMALL_BUTTON}>
+        <button type="button" data-testid="sticker-delete" title={t("delete")} aria-label={t("deleteNamed", { label })} onClick={() => onDelete(sticker)} className={SMALL_BUTTON}>
           <Trash2 className="h-3 w-3" />
         </button>
       </div>

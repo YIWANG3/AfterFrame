@@ -6,6 +6,8 @@
   "star": "收藏",
   "unstar": "取消收藏",
   "delete": "删除",
+  "starNamed": "收藏「{{label}}」",
+  "deleteNamed": "删除「{{label}}」",
   "deleteConfirm": "删除这个贴纸?\n{{label}}",
   "limitedToSelection": "仅检测框选区域",
   "clearSelection": "清除选区",

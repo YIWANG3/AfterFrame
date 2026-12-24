@@ -19,9 +19,24 @@ describe("the looks of a text", () => {
     const all = chips(opened({ value: PRESETS[2].name, onPick }));
     expect(all.map((el) => el.props["data-text-preset"])).toEqual(PRESETS.map(({ name }) => name));
     expect(all.filter(isOn).map((el) => el.props["data-text-preset"])).toEqual([PRESETS[2].name]);
+    expect(all.map((el) => el.props["aria-pressed"])).toEqual(PRESETS.map((_preset, i) => i === 2));
     all[1].props.onClick();
     expect(onPick.mock.calls).toEqual([[PRESETS[1]]]);
     expect(chips(opened()).filter(isOn)).toEqual([]);
+  });
+
+  it("are a strip that opens at the one that is on", () => {
+    const strip = (value) => {
+      const element = {
+        scrollLeft: 0,
+        getBoundingClientRect: () => ({ left: 0, right: 300 }),
+        children: PRESETS.map((_preset, i) => ({ getBoundingClientRect: () => ({ left: 70 * i - element.scrollLeft, right: 70 * i + 64 - element.scrollLeft }) })),
+      };
+      elementsOf(opened({ value }).tree).find((el) => /\boverflow-x-auto\b/.test(el.props.className ?? "")).ref(element);
+      return element.scrollLeft;
+    };
+    const last = PRESETS.length - 1;
+    expect([strip(PRESETS[last].name), strip(PRESETS[0].name), strip(null)]).toEqual([70 * last + 64 - 300, 0, 0]);
   });
 
   it("are a strip to scroll, and a grid once opened", () => {

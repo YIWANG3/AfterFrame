@@ -4,7 +4,7 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { keyboardFocused } from "../../../ui/layers";
+import { pressedByKeys } from "../../../ui/layers";
 
 const ROW_BUTTON = "inline-flex h-6 flex-none items-center rounded-md px-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
 
@@ -37,7 +37,7 @@ export default function TemplateHeader({ name = null, changed = false, onSwitch,
           type="button"
           data-testid="instance-restore-all"
           onClick={(event) => {
-            handOnRef.current = keyboardFocused(event.currentTarget);
+            handOnRef.current = pressedByKeys(event.currentTarget);
             onRestoreAll?.();
           }}
           className={ROW_BUTTON}
