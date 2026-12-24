@@ -102,6 +102,43 @@ test("the system language follows OS changes until a choice is made in setup or 
   }
 });
 
+test("welcome changes language in place and reopens setup only from its own button", async () => {
+  test.slow();
+  const env = { AFTERFRAME_E2E_SYSTEM_LANGUAGE: "en-US" };
+  let { app, window: w, userDataDir } = await launchApp({ testName: "welcome-language", noCatalog: true, env });
+  try {
+    await sizeWindow(app, w, [1024, 684]);
+    await button(w, "Skip for now").click();
+    const trigger = button(w, "Language / 语言");
+    await trigger.click();
+    await expect(w.getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
+    await expect(w.locator(".first-run")).toHaveCount(0);
+    await w.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(w.getByRole("menuitemradio")).toHaveCount(0);
+    await trigger.click();
+    await w.keyboard.press("ArrowDown");
+    await w.keyboard.press("Enter");
+    await expect(button(w, "首次设置")).toBeInViewport();
+    await expect(button(w, "语言 / Language")).toBeFocused();
+    await expect(w.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(w.locator(".first-run")).toHaveCount(0);
+    expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(i => i.label))).toContain("文件");
+    expect(fs.existsSync(path.join(userDataDir, "afterframe", "sample.afcatalog"))).toBe(false);
+
+    await closeApp(app);
+    ({ app, window: w } = await launchApp({ noCatalog: true, reuseUserDataDir: userDataDir, env }));
+    await button(w, "语言 / Language").click();
+    await expect(w.getByRole("menuitemradio", { name: "简体中文" })).toHaveAttribute("aria-checked", "true");
+    await w.getByRole("menuitemradio", { name: "English" }).click();
+    await button(w, "First-time setup").click();
+    await expect(radio(w, "English")).toBeChecked();
+    await expect(w.getByRole("switch")).toBeVisible();
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("language, appearance and previews survive an interrupted setup and a skip", async () => {
   test.slow();
   let { app, window: w, userDataDir } = await launchApp({ testName: "setup", noCatalog: true });
@@ -159,7 +196,7 @@ test("language, appearance and previews survive an interrupted setup and a skip"
     await expect(hd).toBeChecked();
     await hd.click();
     await w.keyboard.press("Escape");
-    await button(w, "语言 / Language").click();
+    await button(w, "首次设置").click();
     await expect(w.getByRole("switch")).toBeEnabled();
     await expect(w.getByRole("switch")).not.toBeChecked();
   } finally {

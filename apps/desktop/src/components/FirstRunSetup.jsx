@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Loader2, Monitor, Moon, Sun } from "lucide-react";
 import api from "../api";
-import { SUPPORTED_LOCALES } from "../i18n";
+import { chooseLanguage, SUPPORTED_LOCALES } from "../i18n";
 import { Button, Toggle } from "../ui";
 import { useLayer } from "../ui/layers";
 import SampleCarousel from "./SampleCarousel";
@@ -75,10 +75,7 @@ export default function FirstRunSetup({ samplePhotosDir, theme, setTheme, settin
     }
   }
 
-  const changeLanguage = (locale) => run("save", async () => {
-    const applied = await api.setLocale(locale);
-    await i18n.changeLanguage(applied);
-  });
+  const changeLanguage = (locale) => run("save", () => chooseLanguage(locale));
   const changeHd = (next) => run("save", async () => {
     const saved = await api.savePreviewSettings({ generateHd: next });
     setGenerateHd(saved.generateHd === true);

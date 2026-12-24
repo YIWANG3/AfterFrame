@@ -107,6 +107,7 @@
     "catalogFailed": "无法打开图库，请检查文件夹后重试。"
   },
   "welcome": {
+    "setup": "首次设置",
     "title": "欢迎使用 AfterFrame",
     "subtitle": "新建一个图库开始整理照片，或打开已有的图库。",
     "explainer": "图库是一个 .afcatalog 文件夹，用来索引你的照片；原始文件留在原处，不会被移动或上传。",
