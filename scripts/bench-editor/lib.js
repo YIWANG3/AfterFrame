@@ -69,9 +69,10 @@ async function installSampler(window) {
     // The editor that `open` opens, until the photo can be edited and is drawn: { mounted,
     // preview, edit, basePainted }, ms after it. `place` (places.js): gone to as it mounts,
     // and again while the card is not there: the opening puts its own first place once there
-    // is a picture, and a build can refuse another before.
+    // is a picture, and until then a build can refuse another.
     perf.untilOpen = (open, place = null) => new Promise((resolve, reject) => {
       const marks = {};
+      let refused = "";
       const t0 = performance.now();
       // The stage's draws until the photo can be edited: the count is the editor's and
       // carries over, and the stage draws as the editor mounts, before the photo's own
@@ -82,8 +83,15 @@ async function installSampler(window) {
         const api = window.__afterframeTest;
         const now = performance.now();
         if (!marks.mounted && typeof api.getPreviewReady === "function") marks.mounted = now - t0;
-        const isThere = !place || (!!marks.mounted && window.__place.there(place));
-        if (marks.mounted && !isThere) window.__place.go(place);
+        let isThere = !place;
+        if (place && marks.mounted) {
+          try {
+            isThere = window.__place.there(place);
+            if (!isThere) window.__place.go(place);
+          } catch (error) {
+            refused = `: ${error.message}`;
+          }
+        }
         if (!marks.preview && api.getPreviewReady?.()) marks.preview = now - t0;
         if (!marks.edit && api.getEditReady?.()) marks.edit = now - t0;
         // The stage's picture of the photo first drawn: getPlanCanvas().draws up from
@@ -93,7 +101,7 @@ async function installSampler(window) {
         if (!marks.edit) drawsBefore = draws;
         else if (!marks.basePainted && draws > drawsBefore) marks.basePainted = now - t0;
         if (marks.edit && marks.basePainted && isThere) resolve(marks);
-        else if (now - t0 > 60000) reject(new Error("open timeout"));
+        else if (now - t0 > 60000) reject(new Error(`open timeout${refused}`));
         else requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);

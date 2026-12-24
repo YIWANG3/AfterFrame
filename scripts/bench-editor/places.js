@@ -38,7 +38,11 @@ async function installPlaces(window) {
     let kind = null;
     const placeOf = (name) => {
       if (!places[name]) throw new Error(`There is no place ${name}: ${Object.keys(places).join(", ")}`);
-      kind ??= typeof window.__afterframeTest.getState().mode === "string" ? "pages" : "tools";
+      if (!kind) {
+        const { mode, tool } = window.__afterframeTest.getState?.() ?? {};
+        if (!mode && !tool) throw new Error("The editor is not open: it has no right card");
+        kind = mode ? "pages" : "tools";
+      }
       return places[name][kind];
     };
     // A page can stay in the document hidden.
@@ -56,9 +60,13 @@ async function installPlaces(window) {
         return new Promise((resolve, reject) => {
           let seen = null;
           const tick = () => {
-            if (!there(name)) seen = null;
-            else if (seen) return resolve(seen);
-            else if (also()) seen = performance.now();
+            try {
+              if (!there(name)) seen = null;
+              else if (seen) return resolve(seen);
+              else if (also()) seen = performance.now();
+            } catch (error) {
+              return reject(error);
+            }
             if (performance.now() - t0 > ms) return reject(new Error(`The card is not at ${name} after ${ms} ms, or what was waited for there has not come: setTool(${JSON.stringify(placeOf(name).key)}), the panel shown is ${shown()}`));
             requestAnimationFrame(tick);
           };
