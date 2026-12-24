@@ -8,21 +8,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link2, Link2Off, PanelTop, PanelBottom, PanelLeft, PanelRight, RectangleHorizontal, RectangleVertical } from "lucide-react";
+import { Link2, Link2Off, RectangleHorizontal, RectangleVertical } from "lucide-react";
 import { Chip, NumberInput, SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS } from "../../imageMath";
-import { patchPhotoStyle } from "../../photoStyle";
 import { SegGroup } from "../../text/controls";
+import PhotoStyleSection from "../../inspect/PhotoStyleSection";
 import ToolRow from "../../inspect/ToolRow";
-import InnerBorderRows from "./InnerBorderRows";
+import { EDGES } from "./edges";
 
-const EDGE_KEYS = ["top", "bottom", "left", "right"];
-const EDGE_ICON = { top: PanelTop, bottom: PanelBottom, left: PanelLeft, right: PanelRight };
-const EDGES = EDGE_KEYS.map((edge) => [edge, EDGE_ICON[edge]]);
 const toPct = (v) => Math.round((v || 0) * 100);
 const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity: 1, angle: 180 };
 // Backgrounds made from the photo itself, in the order the row shows them.
@@ -51,8 +48,9 @@ export default function ArtboardSection({
   // × 2000") and that size's long edge, and the long edge it is never larger than
   // (exportLimitOf); null where not known.
   exportScale = null, exportSize = null, exportEdge = null, exportLimit = null, onExportScale,
-  // Split opened from here (丙 15), given the button pressed; none: no row.
-  onSplit,
+  // Split opened from here (丙 15), given the button pressed; none: no row. `canOpen`: whether
+  // the edit has begun, before which the row is greyed.
+  onSplit, canOpen = true,
 }) {
   const { t } = useTranslation("editor");
   const [linked, setLinked] = useState(true);
@@ -73,8 +71,6 @@ export default function ArtboardSection({
   const grad = bg?.gradient || DEFAULT_GRAD;
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
-  const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
-  const setPhoto = (patch) => onPhoto?.(patchPhotoStyle(photo, patch));
   // A ratio the other way round lights the cell it is the other way of.
   const lit = (key) => (orientation ? orientation.cell === (key || "photo") : (aspect ?? null) === key);
   const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
@@ -93,7 +89,9 @@ export default function ArtboardSection({
         <div className="flex items-center gap-2" data-frame-aspect="true">
           <span className="min-w-[48px] text-[10px] text-muted2">{t("border.aspect")}</span>
           <SegGroup
-            className="min-w-0 flex-1"
+            // The cells are as wide as their words need, and share what is left: of one
+            // width, "Photo" had no room beside it.
+            className="min-w-0 flex-1 [&>button]:flex-auto [&>button]:px-1"
             options={[null, ...CANVAS_ASPECTS].map((key) => ({
               key: key || "photo",
               label: key || t("border.aspectPhoto"),
@@ -136,25 +134,22 @@ export default function ArtboardSection({
           </button>
         </div>
         <div className="flex items-center justify-between gap-1">
-          {EDGE_KEYS.map((edge) => {
-            const Icon = EDGE_ICON[edge];
-            return (
-              <div key={edge} className="flex items-center gap-1" title={t(`border.${edge}`)}>
-                <Icon className="h-3 w-3 shrink-0 text-muted2" />
-                <NumberInput
-                  drag
-                  className="w-9"
-                  min={0} max={100}
-                  value={toPct(p[edge])}
-                  onChange={(v) => {
-                    const f = v / 100;
-                    onPad(linked ? { top: f, right: f, bottom: f, left: f } : { [edge]: f });
-                  }}
-                  onCommit={onPadCommit}
-                />
-              </div>
-            );
-          })}
+          {EDGES.map(([edge, Icon]) => (
+            <div key={edge} className="flex items-center gap-1" title={t(`border.${edge}`)}>
+              <Icon className="h-3 w-3 shrink-0 text-muted2" />
+              <NumberInput
+                drag
+                className="w-9"
+                min={0} max={100}
+                value={toPct(p[edge])}
+                onChange={(v) => {
+                  const f = v / 100;
+                  onPad(linked ? { top: f, right: f, bottom: f, left: f } : { [edge]: f });
+                }}
+                onCommit={onPadCommit}
+              />
+            </div>
+          ))}
         </div>
       </div>
 
@@ -245,29 +240,7 @@ export default function ArtboardSection({
               testId="frame-bg-blur"
             />
           )}
-          {onPhoto && (
-            <div className="flex flex-col gap-1.5" data-frame-photo-style="true">
-              <SliderRow
-                compact
-                label={t("border.radius")}
-                min={0} max={100}
-                value={photoStyle.radius}
-                onChange={(v) => setPhoto({ radius: v })}
-                onCommit={() => onPhotoCommit?.()}
-                testId="frame-photo-radius"
-              />
-              <SliderRow
-                compact
-                label={t("border.shadow")}
-                min={0} max={100}
-                value={photoStyle.shadow}
-                onChange={(v) => setPhoto({ shadow: v })}
-                onCommit={() => onPhotoCommit?.()}
-                testId="frame-photo-shadow"
-              />
-              <InnerBorderRows photo={photo} onPhoto={onPhoto} onPhotoCommit={onPhotoCommit} edges={EDGES} />
-            </div>
-          )}
+          {onPhoto && <PhotoStyleSection photo={photo} onPhoto={onPhoto} onPhotoCommit={onPhotoCommit} />}
         </div>
       )}
 
@@ -320,7 +293,7 @@ export default function ArtboardSection({
         </div>
       )}
 
-      {onSplit && <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} />}
+      {onSplit && <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} locked={!canOpen} />}
     </div>
   );
 }

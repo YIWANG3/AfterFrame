@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import MoreMenu from "./MoreMenu";
+import TemplateCell, { TemplateNameField } from "./TemplateCell";
 import TemplateSection from "./TemplateSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
@@ -28,7 +29,8 @@ function section(props = {}) {
     onRestoreAll: record("restoreAll"), onRestoreRemoved: record("restoreRemoved"),
     ...props,
   });
-  const elements = () => elementsOf(host.tree);
+  // The section's own, and in the place of each cell what it draws.
+  const elements = () => elementsOf(host.tree).flatMap((el) => (el.type === TemplateCell ? elementsOf(hookHost(TemplateCell, el.props).tree) : [el]));
   return { host, calls, elements };
 }
 // Each cell's button, by the template's id.
@@ -61,11 +63,21 @@ describe("the templates", () => {
 
     items[0].onSelect();
     host.render();
-    expect(elementsOf(host.tree).find((el) => el.props?.["data-frame-template-name"])).toBeTruthy();
+    const naming = elements().find((el) => el.type === TemplateNameField);
+    expect(naming.props.initial).toBe("Mine");
+    await naming.props.onConfirm("Ours");
+    host.render();
+    expect(elements().some((el) => el.type === TemplateNameField)).toBe(false);
     items[1].onSelect();
     await items[2].onSelect();
-    expect(calls).toEqual([["duplicate", MINE.id, "border.copyName Mine"], ["delete", MINE.id]]);
+    expect(calls).toEqual([["rename", MINE.id, "Ours"], ["duplicate", MINE.id, "border.copyName Mine"], ["delete", MINE.id]]);
     expect(confirmed.asked).toEqual(["border.deleteTitle Mine"]);
+  });
+
+  it("have a name under one of mine alone: a built-in one's is its title", () => {
+    const names = section().elements().filter((el) => el.props.className?.includes("truncate")).map((el) => el.props.children);
+    expect(names).toEqual(["Mine"]);
+    expect(cellButtons(section().elements())[BAR].props.title).toBe(`border.templateNames.${BAR}`);
   });
 
   it("offer Clear only while a template is on", () => {

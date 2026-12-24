@@ -1,4 +1,4 @@
-// The inner border's rows in the artboard's panel: how wide the line around the photo is and,
+// The inner border's rows in the photo's style: how wide the line around the photo is and,
 // once there is one, which sides have it and its colour. A drag of the slider, or in the
 // colour picker, is live and one step when it is let go of; a side is a step of its own.
 
@@ -9,12 +9,12 @@ import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { DEFAULT_INNER_BORDER_COLOR, innerBorderOf, patchPhotoStyle } from "../../photoStyle";
 import { SegGroup } from "../../text/controls";
 import { COLOR_SWATCHES } from "../../textState";
+import { EDGES } from "./edges";
 
 // The editor's swatches, their near-black the line's own black.
 const PRESETS = COLOR_SWATCHES.map((color) => (color === "#111111" ? DEFAULT_INNER_BORDER_COLOR : color));
 
-/** @param {Array} edges  the sides in the order the panel has them, [[side, icon], …] */
-export default function InnerBorderRows({ photo, onPhoto, onPhotoCommit, edges }) {
+export default function InnerBorderRows({ photo, onPhoto, onPhotoCommit }) {
   const { t } = useTranslation("editor");
   const [pickerOpen, setPickerOpen] = useState(false);
   const swatchRef = useRef(null);
@@ -37,7 +37,7 @@ export default function InnerBorderRows({ photo, onPhoto, onPhotoCommit, edges }
         <div className="flex items-center gap-2 pl-[56px]" data-frame-inner-border="true">
           <SegGroup
             className="min-w-0 flex-1"
-            options={edges.map(([side, Icon]) => {
+            options={EDGES.map(([side, Icon]) => {
               const active = sides.includes(side);
               return {
                 key: side,
