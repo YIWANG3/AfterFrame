@@ -102,6 +102,8 @@
     "aspectFree": "Free",
     "aspectOriginal": "Original",
     "reset": "Reset",
+    "undo": "Undo",
+    "redo": "Redo",
     "done": "Done",
     "flipH": "Flip H",
     "flipV": "Flip V",
@@ -230,6 +232,7 @@
       "noAuthor": "Set your name in Settings › Watermark first"
     },
     "weight": "Weight",
+    "width": "Width",
     "decoration": "Style and alignment"
   },
   "compare": {
@@ -248,7 +251,10 @@
     "background": "Background",
     "bg": {
       "palette": "Photo colors",
-      "blur": "Blur"
+      "blur": "Blur",
+      "white": "White",
+      "black": "Black",
+      "lightGray": "Light gray"
     },
     "blur": "Blur",
     "radius": "Corners",

@@ -43,7 +43,7 @@ export const dottedRow = (row, dot, top = "mt-2") => (dot ? (
 export function FieldCell({ label, dot, value, min, max, onChange }) {
   return (
     <div>
-      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" />
+      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" ariaLabel={label} />
       <div className={`mt-0.5 text-[9px] text-muted2 ${dot ? "flex justify-center" : "truncate text-center"}`}>
         {dot ? withDot(<span className="truncate">{label}</span>, dot) : label}
       </div>
@@ -81,7 +81,7 @@ export function SegGroup({ options, className }) {
 export function StackedField({ label, value, onChange, min, max }) {
   return (
     <div className="flex flex-1 min-w-0 flex-col items-center gap-1">
-      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" />
+      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" ariaLabel={label} />
       <span className="text-[10px] text-muted2">{label}</span>
     </div>
   );
@@ -122,17 +122,19 @@ export function StackedColorField({ label, color, onChange, opacity, onOpacityCh
   );
 }
 
+// Two scrub fields that can be linked, a letter under each; `leftName`, `rightName`: what each
+// is, said to a screen reader.
 export function PairedFields({
-  leftLabel, leftValue, onLeftChange,
-  rightLabel, rightValue, onRightChange,
+  leftLabel, leftName, leftValue, onLeftChange,
+  rightLabel, rightName, rightValue, onRightChange,
   min, max,
   linked, onToggleLink, linkTitle,
 }) {
   return (
     <div className="flex flex-1 min-w-0 flex-col gap-1">
       <div className="flex items-stretch gap-2">
-        <NumberInput drag value={leftValue} min={min} max={max} onChange={onLeftChange} className="min-w-0 flex-1" />
-        <NumberInput drag value={rightValue} min={min} max={max} onChange={onRightChange} className="min-w-0 flex-1" />
+        <NumberInput drag value={leftValue} min={min} max={max} onChange={onLeftChange} className="min-w-0 flex-1" ariaLabel={leftName} />
+        <NumberInput drag value={rightValue} min={min} max={max} onChange={onRightChange} className="min-w-0 flex-1" ariaLabel={rightName} />
       </div>
       <div className="relative flex items-center">
         <span className="flex-1 text-center text-[10px] text-muted2">{leftLabel}</span>

@@ -11,11 +11,12 @@ export default function GlowSection({ layer, update, dot }) {
   const { t } = useTranslation("editor");
   return (
     <Section label={t("text.glow")} dot={dot} right={
-      <Toggle on={layer.glow} onChange={() => update(layer.id, { glow: !layer.glow })} />
+      <Toggle on={layer.glow} label={t("text.glow")} onChange={() => update(layer.id, { glow: !layer.glow })} />
     }>
       {layer.glow && (
         <>
           <StrokeFieldRow
+            label={t("text.glow")}
             paint={{
               mode: "solid",
               color: layer.glowColor || "#ffd76a",

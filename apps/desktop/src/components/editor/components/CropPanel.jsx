@@ -37,6 +37,7 @@ export function AspectButton({ preset, active, onClick }) {
   return (
     <button
       type="button"
+      aria-pressed={active}
       className={[
         "flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-[11px] transition-colors",
         active ? "bg-selected text-accent" : "text-muted hover:bg-hover hover:text-text",
@@ -145,8 +146,8 @@ export default function CropPanel({
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         <FooterButton icon={RotateCcw} label={t("overlay.reset")} onClick={onReset} disabled={!ready} />
-        <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
-        <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
         <div className="flex-1" />
         <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
       </div>

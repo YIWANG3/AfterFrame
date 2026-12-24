@@ -21,6 +21,7 @@ import { EDGES } from "./edges";
 
 const toPct = (v) => Math.round((v || 0) * 100);
 const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity: 1, angle: 180 };
+const SWATCHES = [["white", "#ffffff"], ["black", "#000000"], ["lightGray", "#f2f2f2"]];
 // Backgrounds made from the photo itself, in the order the row shows them.
 const PHOTO_BGS = ["palette", "blur"];
 
@@ -47,9 +48,9 @@ export default function ArtboardSection({
   // × 2000") and that size's long edge, and the long edge it is never larger than
   // (exportLimitOf); null where not known.
   exportScale = null, exportSize = null, exportEdge = null, exportLimit = null, onExportScale,
-  // Split opened from here (丙 15), given the button pressed; none: no row. `canOpen`: whether
-  // the edit has begun, before which the row is greyed.
-  onSplit, canOpen = true,
+  // Split opened from here (丙 15), given the button pressed. `canOpen`: whether the edit has
+  // begun, before which the row is greyed.
+  onSplit, canOpen,
 }) {
   const { t } = useTranslation("editor");
   const [linked, setLinked] = useState(true);
@@ -132,13 +133,14 @@ export default function ArtboardSection({
             {linked ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
           </button>
         </div>
-        <div className="flex items-center justify-between gap-1">
+        <div role="group" aria-label={t("border.margin")} className="flex items-center justify-between gap-1">
           {EDGES.map(([edge, Icon]) => (
             <div key={edge} className="flex items-center gap-1" title={t(`border.${edge}`)}>
               <Icon className="h-3 w-3 shrink-0 text-muted2" />
               <NumberInput
                 drag
                 className="w-9"
+                ariaLabel={t(`border.${edge}`)}
                 min={0} max={100}
                 value={toPct(p[edge])}
                 onChange={(v) => {
@@ -156,16 +158,21 @@ export default function ArtboardSection({
         <div className="flex items-center gap-2">
           <span className="min-w-[48px] text-[10px] text-muted2">{t("border.background")}</span>
           <div className="flex items-center gap-1.5">
-            {["#ffffff", "#000000", "#f2f2f2"].map((c) => (
-              <button
-                key={c} type="button" data-bg-color={c}
-                onClick={() => onBg({ mode: "solid", color: c })}
-                className={`h-[18px] w-[18px] rounded-full border transition ${
-                  !photoBg && bgMode === "solid" && bgColor.toLowerCase() === c ? "border-[rgb(var(--accent-color))] ring-1 ring-[rgb(var(--accent-color))]" : "border-border/70 hover:border-muted"
-                }`}
-                style={{ background: c }}
-              />
-            ))}
+            {SWATCHES.map(([name, c]) => {
+              const isOn = !photoBg && bgMode === "solid" && bgColor.toLowerCase() === c;
+              return (
+                <button
+                  key={c} type="button" data-bg-color={c}
+                  aria-label={t(`border.bg.${name}`)}
+                  aria-pressed={isOn}
+                  onClick={() => onBg({ mode: "solid", color: c })}
+                  className={`h-[18px] w-[18px] rounded-full border transition ${
+                    isOn ? "border-[rgb(var(--accent-color))] ring-1 ring-[rgb(var(--accent-color))]" : "border-border/70 hover:border-muted"
+                  }`}
+                  style={{ background: c }}
+                />
+              );
+            })}
             <button
               ref={swatchRef} type="button" title={t("text.editColor")}
               onClick={() => setPickerOpen((v) => !v)}
@@ -286,7 +293,7 @@ export default function ArtboardSection({
         </div>
       )}
 
-      {onSplit && <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} locked={!canOpen} />}
+      <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} locked={!canOpen} />
     </div>
   );
 }

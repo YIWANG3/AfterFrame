@@ -284,9 +284,9 @@ export default function SplitPanel({
       </div>
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-        <FooterButton icon={RotateCcw} label="" onClick={onResetRegion} title={t("split.resetRegion")} testId="split-reset" />
-        <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
-        <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
+        <FooterButton icon={RotateCcw} onClick={onResetRegion} title={t("split.resetRegion")} testId="split-reset" />
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
         <div className="flex-1" />
         <FooterButton
           label={choosing ? t("exports.waiting", { ns: "settings" }) : exporting && progress

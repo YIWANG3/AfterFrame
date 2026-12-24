@@ -8,7 +8,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { useTranslation } from "react-i18next";
 import { RotateCcw, Unlink } from "lucide-react";
 import { TextArea, Toggle, SliderRow } from "../../../ui";
-import { keyboardFocused } from "../../../ui/layers";
+import { pressedByKeys } from "../../../ui/layers";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "../layerStack";
 import { fontWeightOf, getBgPadding, hasFill, toggledFill, toggledStroke } from "../textState";
 import { dottedRow, Section, FieldCell, SegGroup, PairedFields } from "./controls";
@@ -95,7 +95,7 @@ export default function LayerInspector({
   if (!isStickerLayer(layer) && !isOverlayLayer(layer) && !isTextLayer(layer)) return null;
   const element = elementOf(layer.id);
   const restoreField = (group, button) => {
-    if (keyboardFocused(button)) {
+    if (pressedByKeys(button)) {
       const controls = [...rootRef.current.querySelectorAll(FOCUSABLE)];
       handOnRef.current = controls.slice(controls.indexOf(button) + 1);
     }
@@ -168,6 +168,7 @@ export default function LayerInspector({
       <Section label={t("text.fill")} dot={dotOf("fill", t("text.fill"))} right={<Toggle on={hasFill(current)} label={t("text.fill")} onChange={() => update(current.id, toggledFill(current))} />}>
         {hasFill(current) ? (
           <PaintRow
+            label={t("text.fill")}
             paint={paintFromFields(current, "fill")}
             availableModes={["solid", "gradient"]}
             onUpdate={(patch) => update(current.id, paintToFields(patch, "fill"))}
@@ -182,9 +183,10 @@ export default function LayerInspector({
       </Section>
 
       {/* Stroke */}
-      <Section label={t("text.stroke")} dot={dotOf("stroke", t("text.stroke"))} right={<Toggle on={current.strokeEnabled} onChange={() => update(current.id, toggledStroke(current))} />}>
+      <Section label={t("text.stroke")} dot={dotOf("stroke", t("text.stroke"))} right={<Toggle on={current.strokeEnabled} label={t("text.stroke")} onChange={() => update(current.id, toggledStroke(current))} />}>
         {current.strokeEnabled && (
           <StrokeFieldRow
+            label={t("text.stroke")}
             paint={paintFromFields(current, "stroke")}
             availableModes={["solid", "gradient"]}
             onPaintUpdate={(patch) => update(current.id, paintToFields(patch, "stroke"))}
@@ -196,10 +198,11 @@ export default function LayerInspector({
       </Section>
 
       {/* Background */}
-      <Section label={t("text.background")} dot={dotOf("background", t("text.background"))} right={<Toggle on={current.bgMode !== "none"} onChange={() => update(current.id, { bgMode: current.bgMode !== "none" ? "none" : "solid" })} />}>
+      <Section label={t("text.background")} dot={dotOf("background", t("text.background"))} right={<Toggle on={current.bgMode !== "none"} label={t("text.background")} onChange={() => update(current.id, { bgMode: current.bgMode !== "none" ? "none" : "solid" })} />}>
         {current.bgMode !== "none" && (
           <>
             <PaintRow
+              label={t("text.background")}
               paint={paintFromFields(current, "bg")}
               availableModes={["solid", "gradient"]}
               onUpdate={(patch) => update(current.id, paintToFields(patch, "bg"))}
@@ -232,17 +235,17 @@ export default function LayerInspector({
               return (
                 <div className="mt-2">
                   <div className="mb-1 text-[10px] text-muted2">{t("text.padding")}</div>
-                  <div className="flex items-stretch gap-3">
+                  <div role="group" aria-label={t("text.padding")} className="flex items-stretch gap-3">
                     <PairedFields
-                      leftLabel="T" leftValue={pad.top} onLeftChange={setTop}
-                      rightLabel="B" rightValue={pad.bottom} onRightChange={setBottom}
+                      leftLabel="T" leftName={t("border.top")} leftValue={pad.top} onLeftChange={setTop}
+                      rightLabel="B" rightName={t("border.bottom")} rightValue={pad.bottom} onRightChange={setBottom}
                       min={-50} max={80}
                       linked={vPadLinked} onToggleLink={toggleV}
                       linkTitle={vPadLinked ? t("text.unlinkTopBottom") : t("text.linkTopBottom")}
                     />
                     <PairedFields
-                      leftLabel="L" leftValue={pad.left} onLeftChange={setLeft}
-                      rightLabel="R" rightValue={pad.right} onRightChange={setRight}
+                      leftLabel="L" leftName={t("border.left")} leftValue={pad.left} onLeftChange={setLeft}
+                      rightLabel="R" rightName={t("border.right")} rightValue={pad.right} onRightChange={setRight}
                       min={-50} max={80}
                       linked={hPadLinked} onToggleLink={toggleH}
                       linkTitle={hPadLinked ? t("text.unlinkLeftRight") : t("text.linkLeftRight")}
@@ -256,7 +259,7 @@ export default function LayerInspector({
       </Section>
 
       {/* Shadow */}
-      <Section label={t("text.shadow")} dot={dotOf("shadow", t("text.shadow"))} right={<Toggle on={current.shadow} onChange={() => update(current.id, { shadow: !current.shadow })} />}>
+      <Section label={t("text.shadow")} dot={dotOf("shadow", t("text.shadow"))} right={<Toggle on={current.shadow} label={t("text.shadow")} onChange={() => update(current.id, { shadow: !current.shadow })} />}>
         {current.shadow && (
           <ShadowFieldRow layer={current} onChange={(patch) => update(current.id, patch)} />
         )}
@@ -277,7 +280,7 @@ export default function LayerInspector({
             disabled={!element.restorable}
             title={element.restorable ? undefined : t("instance.restoreNone")}
             onClick={(event) => {
-              handOnRef.current = keyboardFocused(event.currentTarget) ? [] : null;
+              handOnRef.current = pressedByKeys(event.currentTarget) ? [] : null;
               onRestoreElement?.(layer.id);
             }}
             className={rowButton(!element.restorable)}
@@ -291,7 +294,7 @@ export default function LayerInspector({
             disabled={!element.detach.ok}
             title={element.detach.ok ? undefined : t(CANT_DETACH[element.detach.reason])}
             onClick={(event) => {
-              const keys = keyboardFocused(event.currentTarget);
+              const keys = pressedByKeys(event.currentTarget);
               handOnRef.current = onDetachElement?.(layer.id) && keys ? [] : null;
             }}
             className={rowButton(!element.detach.ok)}

@@ -801,7 +801,7 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 [data-editor-wheel-scope="panel"]:has(> .border-t.px-3.py-2, > :not(.hidden) .border-t.px-3.py-2)
-  .overflow-y-auto:not([class*="max-h-72"]):not([class*="max-h-[200px]"]):not([class*="max-h-44"]) { padding-bottom: 52px; }
+  .overflow-y-auto:not([class*="max-h-72"]):not([class*="max-h-[200px]"]):not([class*="max-h-44"]) { padding-bottom: 52px; scroll-padding-bottom: 52px; }
 /* 圆角不再在这里按高度 class 补:tailwind.config.js 的圆角表就是这套(rounded 6 / rounded-md 8 / rounded-app 10),
    字段的圆角与底色由 src/ui/fields.jsx 自带,Button 原语的胶囊变体自己写 rounded-full */
 [data-editor-wheel-scope="panel"] .h-6.overflow-hidden > .rounded-md { border-radius: 0; }   /* 分段组内的项不各自圆角 */

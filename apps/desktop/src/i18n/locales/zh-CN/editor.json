@@ -100,6 +100,8 @@
     "aspectFree": "自由",
     "aspectOriginal": "原始比例",
     "reset": "重置",
+    "undo": "撤销",
+    "redo": "重做",
     "done": "完成",
     "flipH": "水平翻转",
     "flipV": "垂直翻转",
@@ -228,6 +230,7 @@
       "noAuthor": "先在「设置 › 水印」里填写作者名"
     },
     "weight": "字重",
+    "width": "宽度",
     "decoration": "字形和对齐"
   },
   "compare": {
@@ -246,7 +249,10 @@
     "background": "底色",
     "bg": {
       "palette": "照片取色",
-      "blur": "虚化"
+      "blur": "虚化",
+      "white": "白色",
+      "black": "黑色",
+      "lightGray": "浅灰"
     },
     "blur": "虚化",
     "radius": "圆角",

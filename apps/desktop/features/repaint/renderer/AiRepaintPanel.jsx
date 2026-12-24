@@ -465,6 +465,7 @@ export default function AiRepaintPanel({
               value={activeProviderId || ""}
               onChange={activateProvider}
               className="min-w-0 flex-1"
+              aria-label={t("provider")}
             >
               {providerInstances.length === 0 && (
                 <option value="" disabled>{t("noProviders")}</option>
@@ -502,6 +503,7 @@ export default function AiRepaintPanel({
                 value={activeModelId || ""}
                 onChange={(id) => selectModel(activeProviderId, id)}
                 className="mt-1 w-full"
+                aria-label={t("model")}
               >
                 {availableModels.map((m) => (
                   <option key={m.id} value={m.id}>{m.name}</option>
@@ -512,7 +514,7 @@ export default function AiRepaintPanel({
         </CollapsibleSection>
 
         <CollapsibleSection label={t("parameters")} collapsed={collapsedSections.has("parameters")} onToggle={() => toggleSection("parameters")}>
-          {/* Same slider-with-scrub-value control as the text panel. */}
+          {/* Same slider-with-scrub-value control as the other panels'. */}
           <div className={cx(isUpscaleModel && "opacity-40 pointer-events-none")}>
             <SliderRow
               label={t("temperature")}
@@ -533,6 +535,7 @@ export default function AiRepaintPanel({
               disabled={isUpscaleModel}
               onChange={setAspectRatio}
               className="mt-2 w-full"
+              aria-label={t("aspectRatio")}
             >
               {ASPECT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -549,6 +552,7 @@ export default function AiRepaintPanel({
               value={resolution}
               onChange={setResolution}
               className="mt-2 w-full"
+              aria-label={t("resolution")}
             >
               {RESOLUTION_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>

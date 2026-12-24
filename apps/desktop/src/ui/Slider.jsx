@@ -43,6 +43,7 @@ export function SliderRow({
     isMoved.current = false;
     onCommit?.(Number(e.currentTarget.value));
   };
+  const name = ariaLabel ?? (typeof label === "string" ? label : undefined);
   const range = (
     <input
       type="range" min={lo} max={hi} step={step} value={rangeValue}
@@ -55,7 +56,7 @@ export function SliderRow({
       onDoubleClick={resetValue != null ? () => { onChange(resetValue); onCommit?.(resetValue); } : undefined}
       className={layout === "stacked" ? "mt-1 w-full" : "min-w-0 flex-1"}
       data-testid={testId}
-      aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)}
+      aria-label={name}
       aria-valuetext={mixed}
     />
   );
@@ -71,7 +72,7 @@ export function SliderRow({
         decimals={decimals} prefix={prefix} placeholder={mixed}
         onChange={onChange} onCommit={onCommit}
         className={inputClassName ?? "w-11"}
-        testId={inputTestId}
+        testId={inputTestId} ariaLabel={name}
       />
       {suffix && <span className={cx(stacked ? "text-[11px]" : "text-[10px]", "text-muted2")}>{suffix}</span>}
     </>

@@ -91,6 +91,14 @@ describe("a slider over several things whose values differ", () => {
   });
 });
 
+it("a slider's range and its number are called by its label, or by what it is given in its place", () => {
+  const names = (props) => elementsOf(hookHost(SliderRow, { min: 0, max: 100, value: 40, onChange() {}, ...props }).tree)
+    .filter((el) => el.props.type === "range" || el.type === NumberInput).map((el) => el.props["aria-label"] ?? el.props.ariaLabel);
+  expect(names({ label: "Corners" })).toEqual(["Corners", "Corners"]);
+  expect(names({ label: "Corners", ariaLabel: "The photo's corners" })).toEqual(["The photo's corners", "The photo's corners"]);
+  expect(names({})).toEqual([undefined, undefined]);
+});
+
 describe("what a slider gives to be kept", () => {
   // A LUT at 45.5 %, over a range of whole ones: the browser has the range at 46.
   const range = () => {

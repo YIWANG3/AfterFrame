@@ -208,14 +208,13 @@ describe("the export size", () => {
 });
 
 describe("Split from the artboard", () => {
-  it("is the section's last row, which opens the tool, and none without it", () => {
+  it("is the section's last row, which opens it", () => {
     const onSplit = () => {};
     const last = (props) => elementsOf(section(props).host.tree).filter((el) => el.type === ToolRow).map((el) => el.props);
     const row = { testId: "artboard-split", label: "overlay.tools.split", onOpen: onSplit, locked: false };
-    expect(last({ onSplit })).toEqual([row]);
+    expect(last({ onSplit, canOpen: true })).toEqual([row]);
     // Till the edit has begun there is nothing to split.
     expect(last({ onSplit, canOpen: false })).toEqual([{ ...row, locked: true }]);
-    expect(last()).toEqual([]);
     const children = section({ onSplit }).host.tree.props.children.filter(Boolean);
     expect(children.at(-1).type).toBe(ToolRow);
   });

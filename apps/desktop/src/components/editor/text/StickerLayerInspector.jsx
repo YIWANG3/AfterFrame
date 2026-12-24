@@ -87,6 +87,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
       {layer.handwriting?.rawPath && (
         <Section label={t("text.fill")}>
           <PaintRow
+            label={t("text.fill")}
             paint={{
               mode: hwFill?.mode === "gradient" ? "gradient" : "solid",
               color: hwFill?.color ?? "#ffffff",
@@ -111,10 +112,11 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
 
       {/* Outline — same shape as text Stroke (StrokeFieldRow handles both) */}
       <Section label={t("text.outline")} dot={dotOf("outline", t("text.outline"))} right={
-        <Toggle on={hasOutline} onChange={() => update(layer.id, { outlineWidth: hasOutline ? 0 : 8 })} />
+        <Toggle on={hasOutline} label={t("text.outline")} onChange={() => update(layer.id, { outlineWidth: hasOutline ? 0 : 8 })} />
       }>
         {hasOutline && (
           <StrokeFieldRow
+            label={t("text.outline")}
             paint={{
               mode: "solid",
               color: layer.outlineColor || "#ffffff",
@@ -136,7 +138,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
       </Section>
 
       <Section label={t("text.shadow")} dot={dotOf("shadow", t("text.shadow"))} right={
-        <Toggle on={layer.shadow} onChange={() => update(layer.id, { shadow: !layer.shadow })} />
+        <Toggle on={layer.shadow} label={t("text.shadow")} onChange={() => update(layer.id, { shadow: !layer.shadow })} />
       }>
         {layer.shadow && (
           <ShadowFieldRow layer={layer} onChange={(patch) => update(layer.id, patch)} />

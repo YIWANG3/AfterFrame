@@ -40,6 +40,12 @@ describe("the crop panel", () => {
     expect(lit({ aspectKey: "custom" })).toEqual([]);
   });
 
+  it("says of each ratio whether it is the one, and has a name for Undo and Redo", () => {
+    const markup = renderToStaticMarkup(panel({ aspectKey: "2.35:1" }));
+    expect([...markup.matchAll(/aria-pressed="(true|false)"/g)].map(([, on]) => on === "true")).toEqual(ASPECT_PRESETS.map(({ key }) => key === "2.35:1"));
+    for (const name of ["overlay.undo", "overlay.redo"]) expect(markup).toContain(`title="${name}"`);
+  });
+
   // Undo and redo can be pressed on to another picture, and Done leaves: neither is the picture's.
   it("is greyed but for undo, redo and Done while there is no picture, and Done until the edit has begun", () => {
     const greyed = (patch) => [...renderToStaticMarkup(panel({ canUndo: true, canRedo: true, ...patch })).matchAll(/<(fieldset|button|input)([^>]*)>|<\/fieldset>/g)]

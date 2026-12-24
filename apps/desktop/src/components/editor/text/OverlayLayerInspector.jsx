@@ -33,6 +33,7 @@ export default function OverlayLayerInspector({ layer, update }) {
     <>
       <Section label={t("text.overlaySettings")}>
         <PaintRow
+          label={t("text.overlaySettings")}
           paint={{ mode: s.mode, color: s.color, opacity: s.opacity / 100, gradient: s.gradient }}
           availableModes={["solid", "gradient"]}
           multiStop
