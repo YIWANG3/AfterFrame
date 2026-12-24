@@ -67,6 +67,9 @@ test.beforeAll(async () => {
       autoOnImport: true,
     });
     // What Settings ▸ AI Annotation sends after a save: the Inspector re-reads the providers.
+    const { catalogPath } = await window.mediaWorkspace.getInfo();
+    const { recipient } = await window.mediaWorkspace.annotationImportPolicy({ catalogPath });
+    await window.mediaWorkspace.annotationImportPolicy({ catalogPath, recipient, enable: true });
     window.dispatchEvent(new CustomEvent("annotation-settings:changed"));
   }, provider.baseUrl);
 });

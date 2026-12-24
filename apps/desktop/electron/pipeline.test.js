@@ -4,8 +4,8 @@ const { createImportPipeline } = require("./pipeline");
 
 // A catalog's jobs as the sidecar answers for them, and what the pipeline
 // asked of it and of the starters.
-function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, canIndex = true, hasProvider = true, importBusy = false, sweepEveryMs, sweepSoonMs } = {}) {
-  const state = { jobs: [...jobs], pending: pending.map((item) => ({ followups: {}, ...item })), importBusy };
+function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, canIndex = true, hasProvider = true, importBusy = false, sweepEveryMs, sweepSoonMs, semantic } = {}) {
+  const state = { jobs: [...jobs], pending: pending.map((item) => ({ followups: {}, annotation_grant: "consented", ...item })), importBusy };
   const calls = { listActive: 0, paused: [], resumed: [], marked: [], people: [], annotation: [], imports: [], started: [], announced: [], filed: [] };
   const commands = {
     getJob: async (id) => ({ job_id: id, status: state.ended || "succeeded" }),
@@ -53,20 +53,22 @@ function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, ca
     resumePeopleIndexJob: async (jobId) => { calls.resumed.push(jobId); return { jobId, running: true }; },
   };
   const annotation = {
+    importGrant: () => settings.aiAnnotation?.autoOnImport ? "consented" : null,
     hasProvider: async () => hasProvider,
     startAnnotationTask: async (options) => { calls.annotation.push(options); return { jobId: "annotation-new", running: true }; },
   };
+  const warnings = [];
   const pipeline = createImportPipeline({
-    commands, tasks, people, annotation,
+    commands, tasks, people, annotation, semantic,
     readAppSettings: () => settings,
     getCatalogPath: () => "/demo.afcatalog",
     announce: (jobId, jobType) => calls.announced.push([jobId, jobType]),
     importFailed: () => { calls.failure = true; },
-    log: { warn() {} },
+    log: { warn: (...args) => warnings.push(args) },
     ...(sweepEveryMs != null ? { sweepEveryMs } : {}),
     ...(sweepSoonMs != null ? { sweepSoonMs } : {}),
   });
-  return { pipeline, state, calls, tasks };
+  return { pipeline, state, calls, tasks, commands, annotation, people, warnings };
 }
 
 const ON = { peopleRecognition: { autoIndexOnImport: true }, aiAnnotation: { autoOnImport: true } };
@@ -81,7 +83,8 @@ test("an import that ended with new photos gets its people scan and annotation o
   });
   await pipeline.sweep();
   assert.deepEqual(calls.people, [{ auto: true }]);
-  assert.deepEqual(calls.annotation, [{ scope: "import", importJobIds: ["import-a", "import-b"], onlyMissing: true, auto: true }]);
+  assert.deepEqual(calls.annotation, [{ scope: "import", importJobIds: ["import-a", "import-b"], onlyMissing: true, auto: true,
+    catalogPath: "/demo.afcatalog", annotationGrant: "consented" }]);
   assert.deepEqual(calls.marked, [
     ["import-a", { people: "started", annotation: "started", done: true }],
     ["import-b", { people: "started", annotation: "started", done: true }],
@@ -390,4 +393,60 @@ test("a new catalog can start importing while the previous one is still syncing"
     await assert.rejects(old, /Catalog changed/);
     pipeline.stop();
   }
+});
+
+test("only imports requested under this grant qualify, even with legacy auto-on-import set", async () => {
+  const { pipeline, calls } = setup({ settings: ON, pending: [
+    { job_id: "legacy", new_assets: 4, annotation_grant: null },
+    { job_id: "before-revocation", new_assets: 5, annotation_grant: "old" },
+    { job_id: "new", new_assets: 2 },
+  ] });
+  await pipeline.sweep();
+  assert.deepEqual(calls.counted, ["new"]);
+  assert.deepEqual(calls.annotation.map((item) => item.importJobIds), [["new"]]);
+  assert.deepEqual(calls.marked.map(([, item]) => item.annotation), ["off", "off", "started"]);
+});
+
+test("changing libraries while counting prevents both dispatch and marking the other library", async () => {
+  const { pipeline, calls, commands } = setup({ settings: ON, pending: [{ job_id: "old", new_assets: 4 }] });
+  commands.annotationCount = async () => { pipeline.catalogChanged(); return { count: 4 }; };
+  await pipeline.sweep();
+  pipeline.stop();
+  assert.deepEqual(calls.annotation, []);
+  assert.deepEqual(calls.marked, []);
+});
+
+test("switching libraries mid-follow-up aborts the old sweep even if the worker rejects", async () => {
+  for (const phase of ["semantic", "people", "annotation"]) {
+    const semantic = {};
+    const { pipeline, calls, people, annotation, warnings } = setup({
+      settings: ON, semantic,
+      pending: phase === "semantic" ? [] : [{ job_id: "old", new_assets: 4, followups: { people: phase === "annotation" } }],
+    });
+    const switchLibrary = async () => {
+      pipeline.catalogChanged();
+      throw new Error("stale worker");
+    };
+    semantic.catchUp = people.startPeopleIndex = annotation.startAnnotationTask = switchLibrary;
+    await pipeline.sweep();
+    pipeline.stop();
+    assert.deepEqual(calls.marked, []);
+    assert.deepEqual(calls.announced, []);
+    assert.deepEqual(warnings, [["[pipeline] sweep failed:", "Catalog changed during follow-up"]], phase);
+  }
+});
+
+test("queued requests retain their original decision when the user opts in", async () => {
+  const { pipeline, tasks, state, annotation } = setup({ importBusy: true });
+  const grants = [];
+  const start = tasks.startImportTask;
+  tasks.startImportTask = (options, check, grant) => {
+    grants.push(grant);
+    return start(options, check);
+  };
+  await pipeline.startImport({ imageDirs: ["/before"] });
+  annotation.importGrant = () => "later";
+  state.importBusy = false;
+  await pipeline.sweep();
+  assert.deepEqual(grants, [null, null]);
 });

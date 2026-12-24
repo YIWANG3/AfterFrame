@@ -13,6 +13,7 @@ const http = require("node:http");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, waitForMcp, galleryCards, importAndWait } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { makeImportDir } = require("./helpers/images");
 
 // The import is still running while the test acts on it: each file is
@@ -72,6 +73,9 @@ test.describe("annotation and the queue", () => {
         activeProviderId: "a_e2e_local",
         autoOnImport: true,
       });
+      const { catalogPath } = await window.mediaWorkspace.getInfo();
+      const { recipient } = await window.mediaWorkspace.annotationImportPolicy({ catalogPath });
+      await window.mediaWorkspace.annotationImportPolicy({ catalogPath, recipient, enable: true });
     }, provider.baseUrl);
   });
 
@@ -131,7 +135,10 @@ test.describe("annotation and the queue", () => {
 
   test("an agent's import behind a running one is queued and imported when that one ends", async () => {
     test.setTimeout(2 * FOLLOW_MS + 30_000);
-    await mw(ctx)(() => window.mediaWorkspace.saveAnnotationSettings({ autoOnImport: false }));
+    await mw(ctx)(async () => {
+      const { catalogPath } = await window.mediaWorkspace.getInfo();
+      await window.mediaWorkspace.annotationImportPolicy({ catalogPath, enable: false });
+    });
     const before = await annotatable(false);
     const first = makeImportDir("first", IMPORT_SIZE);
     const second = makeImportDir("second", 3);
@@ -221,4 +228,126 @@ test.describe("a people scan and an import", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("a missing provider key leaves automatic annotation off and shows a useful error", async () => {
+  const ctx = await launchApp({ testName: "import-approval-missing-key" });
+  try {
+    const { window: w } = ctx;
+    await expect(galleryCards(w).first()).toBeVisible();
+    await w.evaluate(() => window.mediaWorkspace.saveAnnotationSettings({
+      providers: [{ id: "missing", type: "anthropic", model: "fixture" }], activeProviderId: "missing",
+    }));
+    await w.keyboard.press("ControlOrMeta+,");
+    await w.locator("[data-settings-overlay]").getByRole("navigation").getByRole("button", { name: "AI Annotation" }).click();
+    const row = w.getByTestId("library-annotation");
+    const toggle = row.getByRole("switch", { name: "Auto-annotate on import" });
+    await toggle.click();
+    await w.getByTestId("allow-import-annotation").getByRole("button", { name: "Allow for this library" }).click();
+    await expect(row.getByRole("alert")).toContainText("Couldn’t save or verify this permission");
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeEnabled();
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("legacy and copied settings can't grant sending for a second client, even on a stopped import", async () => {
+  test.setTimeout(90_000);
+  const provider = await fakeAnnotationProvider();
+  const dir = makeImportDir("second-client", IMPORT_SIZE);
+  let ctx;
+  try {
+    ctx = await launchApp({ testName: "import-approval", env: FILE_DELAY_ENV });
+    const { window: w, catalogDir, app, userDataDir } = ctx;
+    await waitForMcp(ctx.mcpPort);
+    await expect(galleryCards(w).first()).toBeVisible();
+    await w.evaluate((baseUrl) => window.mediaWorkspace.saveAnnotationSettings({
+      providers: [{ id: "studio", type: "openai_compatible", name: "Studio", baseUrl, model: "fixture" }],
+      activeProviderId: "studio", autoOnImport: true,
+    }), provider.baseUrl);
+    const open = async () => {
+      await w.keyboard.press("ControlOrMeta+,");
+      await w.locator("[data-settings-overlay]").getByRole("navigation").getByRole("button", { name: "AI Annotation" }).click();
+    };
+    const row = w.getByTestId("library-annotation");
+    const toggle = row.getByRole("switch", { name: "Auto-annotate on import" });
+    const prompt = w.getByTestId("allow-import-annotation");
+    const file = path.join(catalogDir, "settings.json");
+    const prior = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+    fs.writeFileSync(file, JSON.stringify({ ...prior, existingPreference: "preserve" }));
+    await open();
+    await expect(row).toContainText("Your old setting");
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(prompt).toContainText("127.0.0.1");
+    await expect(prompt).toContainText("GPS");
+    await expect(prompt).toContainText("charge");
+    await expect(prompt).toContainText("stop an import");
+    if (process.env.AF_AUTO_SHOTS) {
+      await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+      await expect(prompt).toContainText("仅允许此图库");
+      for (const theme of ["light", "dark"]) {
+        await w.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+        await w.screenshot({ path: path.join(process.env.AF_AUTO_SHOTS, "library-" + theme + ".png"), animations: "disabled" });
+      }
+      await w.evaluate(() => window.__afterframeTest.setLocale("en"));
+    }
+    await prompt.getByRole("button", { name: "Cancel" }).click();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await prompt.getByRole("button", { name: "Allow for this library" }).click();
+    await expect(toggle).toBeChecked();
+    await w.keyboard.press("Escape");
+    await open();
+    await expect(toggle).toBeChecked();
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).existingPreference).toBe("preserve");
+    const changeService = (name) => w.evaluate(async (id) => {
+      const { providers } = await window.mediaWorkspace.getAnnotationSettings();
+      await window.mediaWorkspace.saveAnnotationSettings({ providers: [{ ...providers[0], id }], activeProviderId: id });
+      window.dispatchEvent(new CustomEvent("annotation-settings:changed"));
+    }, name);
+    await changeService("another");
+    await expect(toggle).not.toBeChecked();
+    await row.getByRole("button", { name: "Revoke" }).click();
+    await expect(row.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+    await changeService("studio");
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await prompt.getByRole("button", { name: "Allow for this library" }).click();
+    await expect(toggle).toBeChecked();
+    await w.keyboard.press("Escape");
+
+    const other = path.join(userDataDir, "Second.afcatalog");
+    fs.mkdirSync(other);
+    const db = path.join(other, "catalog.sqlite3");
+    sqlite(path.join(catalogDir, "catalog.sqlite3"), `VACUUM INTO '${db.replaceAll("'", "''")}'`);
+    fs.copyFileSync(path.join(catalogDir, "settings.json"), path.join(other, "settings.json"));
+    await app.evaluate(({ ipcMain, BrowserWindow }, next) => {
+      ipcMain.removeHandler("workspace:pick-catalog");
+      ipcMain.handle("workspace:pick-catalog", () => next);
+      BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:open");
+    }, other);
+    await expect.poll(() => w.evaluate(async () => (await window.mediaWorkspace.getInfo()).catalogPath)).toBe(other);
+    await open();
+    await expect(row).toContainText("Second");
+    await expect(toggle).not.toBeChecked();
+    await w.keyboard.press("Escape");
+    const count = () => w.evaluate(async () => (await window.mediaWorkspace.countAnnotationTargets({ onlyMissing: false })).count);
+    const before = await count();
+    const pending = mcpTool(ctx.mcpPort, "import_directory", { image_dirs: [dir] });
+    await importRunning(ctx);
+    await expect.poll(count, { timeout: 15_000 }).toBeGreaterThan(before + 3);
+    const { jobId } = await w.evaluate(() => window.mediaWorkspace.getImportStatus());
+    await mcpTool(ctx.mcpPort, "cancel_job", { job_id: jobId });
+    await pending;
+    await expect.poll(() => sqlite(db, `SELECT json_extract(result_json, '$.followups.annotation') FROM jobs WHERE job_id='${jobId}' AND status='cancelled'`),
+      { timeout: FOLLOW_MS }).toBe("off");
+    expect((await w.evaluate(() => window.mediaWorkspace.getAnnotationJobStatus())).jobId).toBeNull();
+    expect(provider.requests).toHaveLength(0);
+  } finally {
+    if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+    provider.server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

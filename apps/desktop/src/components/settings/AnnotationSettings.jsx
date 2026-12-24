@@ -11,6 +11,7 @@
 //   }
 
 import api from "../../api";
+import LibraryAnnotation from "./LibraryAnnotation";
 import {
   ANNOTATION_KEY_REQUIRED, DEFAULT_HOST_URL, DEFAULT_MODEL, PROVIDER_TYPE_LABEL,
   activeAnnotationProvider, annotationSettings, requiresAnnotationKey,
@@ -75,7 +76,7 @@ function notifySettingsChanged(settings) {
   window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }));
 }
 
-export default function AnnotationSettings({ initialConnection, onReturn }) {
+export default function AnnotationSettings({ catalogPath, initialConnection, onReturn }) {
   const { t } = useTranslation("settings");
   const [settings, setSettings] = useState(null);
   const [editing, setEditing] = useState(() => initialConnection
@@ -228,12 +229,13 @@ export default function AnnotationSettings({ initialConnection, onReturn }) {
         title={t("annotation.behaviorTitle")}
         subtitle={t("annotation.behaviorSubtitle")}
       >
-        <FieldRow
-          label={t("annotation.autoOnImport")}
-          hint={t("annotation.autoOnImportHint")}
-        >
-          <Toggle on={settings.autoOnImport} onChange={(v) => persist({ autoOnImport: v })} />
-        </FieldRow>
+        {api.has("annotationImportPolicy") ? (
+          <LibraryAnnotation key={catalogPath} catalogPath={catalogPath} editorOpen={!!editing} />
+        ) : (
+          <FieldRow label={t("annotation.autoOnImport")} hint={t("annotation.autoOnImportHint")}>
+            <Toggle on={settings.autoOnImport} onChange={(v) => persist({ autoOnImport: v })} />
+          </FieldRow>
+        )}
 
         <FieldRow
           label={t("annotation.tagLanguages")}

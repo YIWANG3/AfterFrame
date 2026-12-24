@@ -41,6 +41,9 @@ test("only an AI capture tag that disagrees with this photo's EXIF is dropped", 
         providers: [{ id: "gear", type: "openai_compatible", name: "Local", baseUrl, model: "local" }],
         activeProviderId: "gear", autoOnImport: true,
       });
+      const { catalogPath } = await window.mediaWorkspace.getInfo();
+      const { recipient } = await window.mediaWorkspace.annotationImportPolicy({ catalogPath });
+      await window.mediaWorkspace.annotationImportPolicy({ catalogPath, recipient, enable: true });
       window.dispatchEvent(new CustomEvent("annotation-settings:changed"));
     }, "http://127.0.0.1:" + server.address().port + "/v1");
     expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");

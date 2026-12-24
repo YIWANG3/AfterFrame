@@ -22,7 +22,8 @@ app settings are the default and do not need a repeated label:
 | First launch | Setup in progress or complete | Global | renderer `localStorage` (`afterframe.pref.setup.complete`) |
 | Keyboard Shortcuts | Rebound keys (overrides of `shared/shortcuts.mjs`'s defaults; the native menu's accelerators follow) | Global | `shortcuts` in app `settings.json` (web: `afterframe.shortcuts` in `localStorage`); in `.afsettings` under General |
 | Keyboard Shortcuts | Tag shortcuts for selected photos and the lightbox (desktop) | Current Catalog | `tag_shortcuts` in `app_settings` in `.afcatalog/catalog.sqlite3` |
-| AI Annotation | Provider list, active provider, behavior | Global | app `settings.json` |
+| AI Annotation | Provider list, active provider, languages, limits and prompts | Global | app `settings.json` |
+| AI Annotation | Automatic sending after import | Current Catalog on this device | Matching approvals in app and Catalog `settings.json` |
 | AI Annotation | Provider credentials | Global | encrypted app `settings.json` |
 | AI Repaint | Providers, models, credentials | Global | app `settings.json` |
 | People | Installed models, active model, update preference | Global | app support + app `settings.json` |
@@ -168,11 +169,25 @@ next photo unasked), the frame template and the LUT itself (both would change
 every photo as it opens), filters and search (a view that silently shows
 fewer photos reads as lost photos).
 
+## Automatic annotation after import
+
+On desktop, selecting a service or sending a photo once does not turn on
+automatic sending. The old global `autoOnImport` preference remains in place
+as a reminder to review each library. Moving or copying a catalog, restoring
+settings on another device, and changing the destination require matching
+approval before new imports can be sent. Returning to an approved service
+restores its approval unless it was revoked or replaced.
+
+The import remembers the approval in effect when it was requested. Only
+photos and videos inserted by that import qualify, including those already
+added when an import is stopped. Switching the setting off prevents future
+jobs. Stop a running job in Activity. Already sent previews cannot be recalled.
+
 ## Follow-up decisions
 
 The following are global today, but are good candidates for Catalog scope:
 
-1. **Annotation behavior** — `autoOnImport`, languages, limits, video sampling,
+1. **Annotation behavior** — languages, limits, video sampling,
    and custom instructions can reasonably differ between a portraits catalog
    and a product catalog. Provider endpoints and credentials should remain
    global.

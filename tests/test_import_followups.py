@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, get_job, init_db, list_assets_for_annotation, request_job_pause, request_job_resume
@@ -17,6 +18,7 @@ from media_workspace.db.import_followups import (
     new_asset_count,
     pending_import_followups,
 )
+from media_workspace.job_runner import JobCancelled, run_import_job
 
 
 class ImportFollowupsTest(unittest.TestCase):
@@ -66,6 +68,56 @@ class ImportFollowupsTest(unittest.TestCase):
         self.asset("elsewhere", other / "c.jpg", "2026-11-26 10:02:00")  # someone else's
         self.asset("sibling", self.root / "Shoot 2" / "d.jpg", "2026-11-26 10:02:00")  # a folder named alike
         self.assertEqual(new_asset_count(self.connection, "import-1"), 2)
+
+    def test_authorized_imports_use_exact_inserts_even_for_two_writers_in_the_same_second(self):
+        shoot = self.root / "Shoot"
+        now = "2026-11-26 10:01:00"
+        self.job("approved", "cancelled", now, now, dirs=[str(shoot)])
+        self.asset("added", shoot / "photo.jpg", now)
+        self.asset("other", shoot / "export.jpg", now)
+        for ids, expected in [(None, []), ([], []), (["added"], ["added"])]:
+            payload = {"annotation_grant": "test", "image_dirs": [str(shoot)], "annotation_ids": ids}
+            self.connection.execute("UPDATE jobs SET payload_json = ?", (json.dumps(payload),))
+            rows = list_assets_for_annotation(self.connection, import_job_ids=["approved"])
+            self.assertEqual([row["asset_id"] for row in rows], expected)
+            pending = pending_import_followups(self.connection)[0]
+            self.assertEqual(pending["annotation_grant"], "test")
+            self.assertEqual(pending["new_assets"], 2)  # independent local scan
+
+    def test_cancelled_and_failed_imports_record_only_their_inserts_and_drop_temporary_objects(self):
+        now = "2026-11-26 10:01:00"
+        shoot = self.root / "Shoot"
+        self.asset("existing", shoot / "existing.jpg", now)
+
+        def check_interruption(name, error):
+            self.job(name, "queued", now, now, dirs=[str(shoot)])
+            self.connection.execute("UPDATE jobs SET payload_json = ? WHERE job_id = ?",
+                                    (json.dumps({"annotation_grant": "test"}), name))
+
+            def interrupt(*args, **kwargs):
+                self.asset(name, shoot / (name + ".jpg"), now)
+                raise error
+
+            def run():
+                run_import_job(self.connection, self.root / "demo.afcatalog", name, [], [shoot],
+                               mode="processed_only", generate_hd=False)
+
+            with patch("media_workspace.job_runner.resolve_image_batch", side_effect=interrupt):
+                if name == "failed":
+                    with self.assertRaisesRegex(RuntimeError, "fixture"):
+                        run()
+                else:
+                    run()
+            job = get_job(self.connection, name)
+            self.assertEqual(job["status"], name)
+            self.assertEqual(job["payload"]["annotation_ids"], [name])
+            self.assertFalse(self.connection.execute(
+                "SELECT name FROM sqlite_temp_master WHERE name LIKE 'annotation_import%'").fetchall())
+
+        with self.subTest("cancel"):
+            check_interruption("cancelled", JobCancelled())
+        with self.subTest("fail"):
+            check_interruption("failed", RuntimeError("fixture"))
 
     def test_a_dropped_file_and_a_folder_with_a_percent_sign_are_their_own_scope(self):
         odd = self.root / "100% film_scans"
