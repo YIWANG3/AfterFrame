@@ -1,6 +1,8 @@
 // Background jobs: starting annotation, and watching / steering any job.
 // Shape and ctx: see tools/index.js.
 
+const { UNSTOPPABLE_JOBS } = require("../../../shared/jobs.mjs");
+
 module.exports = (ctx) => {
   const { deps, commands, getCatalogState, formatJobStatus, requireCatalog } = ctx;
   return [
@@ -69,7 +71,9 @@ module.exports = (ctx) => {
     {
       name: "cancel_job",
       effect: "modify",
-      description: "Request cooperative cancellation of a running job. The runner stops at its next checkpoint.",
+      description:
+        "Request cooperative cancellation of a running job. The runner stops at its next checkpoint. " +
+        "An error for a repaint (ai_repaint, text_image) that isn't over: the provider has been asked, and it goes on to its end.",
       inputSchema: {
         type: "object",
         properties: { job_id: { type: "string" } },
@@ -77,7 +81,12 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        const result = await commands.cancelJob(String(args.job_id));
+        const id = String(args.job_id);
+        const job = await commands.getJob(id);
+        if (UNSTOPPABLE_JOBS.has(job?.job_type) && ["queued", "running"].includes(job.status)) {
+          throw new Error(`Job ${id} (${job.job_type}) can't be cancelled: its provider has been asked for the picture, and it goes on to its end. Poll get_job_status for that.`);
+        }
+        const result = await commands.cancelJob(id);
         deps.broadcastCatalogChanged?.("jobs");
         return result;
       },

@@ -13,13 +13,12 @@ import { useEffect, useRef, useState } from "react";
 import api from "../api";
 
 /**
- * The running jobs the dock has a card for: not the repaint of the photo that is
- * being edited (`editedAssetId`, undefined while none is). The editor says that
- * one itself, in the corner where the card would lie over it.
+ * The running jobs the dock has a card for: no repaint while the editor is open, as
+ * the card would lie over its panel. The photo's own is said in the AI Repaint panel and
+ * in Properties with the photo selected, another photo's where Generate finds it in the
+ * way, and neither in the other tools.
  */
-export const dockedJobs = (jobs, editedAssetId) => jobs.filter((job) => (
-  job.jobType !== "ai_repaint" || !editedAssetId || job.origin?.assetId !== editedAssetId
-));
+export const dockedJobs = (jobs, isEditing) => (isEditing ? jobs.filter((job) => job.jobType !== "ai_repaint") : jobs);
 
 export default function useJobs(bridgeRef) {
   const [activeJobs, setActiveJobs] = useState([]);

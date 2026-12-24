@@ -72,14 +72,10 @@ it("reports how the repaint that ended did, not the one that started since, and 
   expect(refreshAll).toHaveBeenCalledExactlyOnceWith({ preserveView: true });
 });
 
-it("has no card in the dock for the repaint of the photo being edited, which the editor tells of", () => {
-  const repaint = (jobId, origin) => ({ jobId, jobType: "ai_repaint", origin });
-  const running = [
-    { jobId: "i", jobType: "import", origin: null }, repaint("this", { assetId: "a1" }), repaint("other", { assetId: "a2" }), repaint("unnamed", null),
-  ];
-  const ids = (editedAssetId) => dockedJobs(running, editedAssetId).map((job) => job.jobId);
-  expect(ids("a1")).toEqual(["i", "other", "unnamed"]);
-  expect(ids(undefined)).toEqual(["i", "this", "other", "unnamed"]);
+it("has no card in the dock for a repaint while the editor is open, whichever photo it is of", () => {
+  const running = ["import", "ai_repaint", "annotation"].map((jobType) => ({ jobId: jobType, jobType }));
+  expect(dockedJobs(running, true).map((job) => job.jobId)).toEqual(["import", "annotation"]);
+  expect(dockedJobs(running, false)).toEqual(running);
 });
 
 it("discards completions on a catalog switch, including any still in flight", async () => {

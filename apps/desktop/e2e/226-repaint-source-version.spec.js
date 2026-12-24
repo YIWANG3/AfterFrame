@@ -9,7 +9,8 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait, lacks,
+  launchApp, closeApp, callTool, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait,
+  lacks,
 } = require("./helpers/app");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { fingerprintOf } = require("../electron/editRecipes");
@@ -163,6 +164,48 @@ test("an answer that comes after another photo was opened leaves that photo as i
   const versions = await repaintsOf(photo);
   expect(versions).toMatchObject([{ asset_id: result.asset_id }]);
   expect(fs.readFileSync(versions[0].output_path).equals(picture)).toBe(true);
+});
+
+test("a repaint that runs is in the dock without a Cancel, never over the editor, and says what the provider said if it fails", async () => {
+  const [photo, other] = [await photoFor("cove"), await photoFor("spit")];
+  const said = "Rate limit reached for gpt-image-1. Please try again in 12s.";
+  const card = ctx.window.getByTestId("job-dock-card").filter({ hasText: "AI Repaint" });
+  provider.answer({ status: 429, message: said });
+  provider.hold();
+  await openEditorOn(ctx.window, photo, "ai");
+  await startRepaint(ctx.window, "make it dusk");
+  await expect.poll(() => provider.requests.length, { timeout: 30_000 }).toBe(1);
+  await closeEditor(ctx.window);
+
+  // Nothing stops it: neither the card nor the row in Activity offers that, and an agent is told.
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  await expect(card.getByRole("button")).toHaveCount(0);
+  const activity = ctx.window.getByTitle("Background activity", { exact: true });
+  await activity.click();
+  const row = ctx.window.getByTestId("activity-job").filter({ hasText: "AI Repaint" });
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("button")).toHaveCount(0);
+  await activity.click();
+  const { jobId } = await ctx.window.evaluate(() => window.mediaWorkspace.getAiRepaintStatus());
+  await expect(callTool(ctx.mcpPort, "cancel_job", { job_id: jobId })).rejects.toThrow(/can't be cancelled/);
+  const { jobs } = await callTool(ctx.mcpPort, "list_active_jobs");
+  expect(jobs).toMatchObject([{ jobId, status: "running", cancel_requested: false }]);
+
+  // With another photo open the card is not over the panel's button, and pressed that says why not.
+  await openEditorOn(ctx.window, other, "ai");
+  await expect(card).toHaveCount(0);
+  await ctx.window.getByPlaceholder("Enter a one-time prompt...").fill("make it noon");
+  await ctx.window.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect(aiPanel().getByText("Another photo is being repainted")).toBeVisible();
+  expect(provider.requests).toHaveLength(1);
+  await closeEditor(ctx.window);
+  await expect(card).toBeVisible();
+
+  provider.release();
+  const failed = ctx.window.getByTestId("toast-card").filter({ hasText: "AI Repaint failed" });
+  await expect(failed).toContainText(`HTTP 429: ${said}`, { timeout: 15_000 });
+  await expect(failed).not.toContainText("{");
+  await dismissToasts(ctx.window);
 });
 
 // ── The photo drawn from its repaint ─────────────────────────────────────────
