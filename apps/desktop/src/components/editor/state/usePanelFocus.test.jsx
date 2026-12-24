@@ -215,6 +215,23 @@ describe("a press of the pointer", () => {
     show(image());
     expect(focused()).toBe(null);
   });
+
+  it("hands nothing on from a button the keys' focus was on, until a key is pressed", () => {
+    show(image());
+    inCard("image-crop").focus(); // back on the row, by Return in Crop
+    pressPointer();
+    hand({ panel: "crop" }, { button: inCard("image-crop") });
+    show(panelOf("crop", [control("crop-free")]));
+    expect(focused()).toBe(null);
+
+    show(image());
+    inBar("insert-frame").focus();
+    pressPointer();
+    pressKey(inBar("insert-frame"));
+    hand({ panel: "frames", testId: "panel-back" }, { button: inBar("insert-frame") });
+    show(panelOf("frames", [control("panel-back")]));
+    expect(focused()).toBe("panel-back");
+  });
 });
 
 describe("the card's own rule", () => {

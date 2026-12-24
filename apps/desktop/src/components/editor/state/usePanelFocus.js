@@ -36,6 +36,9 @@ const firstControlOf = (panel) => (
 export function usePanelFocus({ open, owner, cardRef, rootRef }) {
   const handedRef = useRef(null);
   const areKeysInRef = useRef(false);
+  // The pointer pressed last, and no key since: a button that has the keys' focus, clicked,
+  // keeps it (ui/pointerFocus.js), but that is no press of the keys.
+  const isPointersRef = useRef(false);
   const lastRef = useRef(null); // the control of the card that had the focus last
   // One the panel shown has: what is hidden (the repaint page keeps its state so) is gone too.
   const shownPanel = () => cardRef.current?.querySelector("[data-editor-panel]") ?? null;
@@ -61,6 +64,7 @@ export function usePanelFocus({ open, owner, cardRef, rootRef }) {
       });
     };
     const pressed = () => {
+      isPointersRef.current = true;
       areKeysInRef.current = false;
       handedRef.current = null;
     };
@@ -68,7 +72,8 @@ export function usePanelFocus({ open, owner, cardRef, rootRef }) {
     // a line for each: a page opened by it would be closed by the way back it is handed to, and
     // the words of a new text written over. Only in the field it was pressed in does it go on.
     let field = null;
-    const onReturn = (event) => {
+    const onKey = (event) => {
+      isPointersRef.current = false;
       if (event.key !== "Enter") return;
       if (!event.repeat) field = shouldIgnoreKey(event) ? event.target : null;
       else if (event.target !== field) event.preventDefault();
@@ -76,7 +81,7 @@ export function usePanelFocus({ open, owner, cardRef, rootRef }) {
     card.addEventListener("focusin", into);
     card.addEventListener("focusout", out);
     document.addEventListener("pointerdown", pressed, true);
-    document.addEventListener("keydown", onReturn, true);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       // Nor is it where the user is once the editor is closed, or opened again.
       areKeysInRef.current = false;
@@ -84,7 +89,7 @@ export function usePanelFocus({ open, owner, cardRef, rootRef }) {
       card.removeEventListener("focusin", into);
       card.removeEventListener("focusout", out);
       document.removeEventListener("pointerdown", pressed, true);
-      document.removeEventListener("keydown", onReturn, true);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -113,7 +118,10 @@ export function usePanelFocus({ open, owner, cardRef, rootRef }) {
     firstControlOf(panel)?.focus();
   });
 
-  function hand({ panel = null, testId = null }, { button = null, byKeys = button ? keyboardFocused(button) : areKeysInRef.current } = {}) {
+  function hand({ panel = null, testId = null }, {
+    button = null,
+    byKeys = button ? keyboardFocused(button) && !isPointersRef.current : areKeysInRef.current,
+  } = {}) {
     handedRef.current = byKeys ? { panel, testId } : null;
   }
   return { hand };
