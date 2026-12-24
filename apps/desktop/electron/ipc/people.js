@@ -234,8 +234,8 @@ function register({
   }
 
   // The pet model a new job should run, or null (pets off, or no model).
-  function activePetRecord() {
-    if (!petsEnabled()) return null;
+  function activePetRecord(once = false) {
+    if (!once && !petsEnabled()) return null;
     const key = petActiveKey();
     return key ? { key, record: petRecords()[key] } : null;
   }
@@ -506,18 +506,23 @@ function register({
     return state();
   });
 
-  ipcMain.handle("workspace:pet-model-action", async (_event, action) => {
+  ipcMain.handle("workspace:pet-model-action", async (_event, options) => {
+    // Settings manages device files. A one-off request from the People
+    // view may cancel its own transfer even after that view has gone away.
+    const { action, transferId, catalogPath } = typeof options === "string" ? { action: options } : options;
     if (action === "cancel") {
-      transfer?.controller.abort();
+      if (!transferId || (transfer?.id === transferId && transfer.catalogPath === catalogPath)) transfer?.controller.abort();
       return;
     }
+    if (catalogPath && getCatalogState().currentCatalogPath !== catalogPath) throw new Error("Catalog changed");
     const { download } = petState();
     if (!download) throw new Error("Unavailable");
     if (action === "source") return shell.openExternal(BUNDLED_DINOV2_SMALL.archive_url);
     if (changing) throw new Error("Unavailable");
     changing = true;
     try {
-      if (action === "remove" && download.present) {
+      if (action === "remove-incomplete" && download.installed) return;
+      if ((action === "remove" || action === "remove-incomplete") && download.present) {
         const { currentCatalogPath, catalogHasDb } = getCatalogState();
         if (currentCatalogPath && catalogHasDb() && (await latestJobStatus("people_index")).active) throw new Error("Model in use");
         if (launching || petWorkers.size || getCatalogState().currentCatalogPath !== currentCatalogPath
@@ -530,19 +535,21 @@ function register({
         return;
       }
       if (download.present || !["download", "import"].includes(action)) throw new Error("Unavailable");
+      const controller = new AbortController();
+      transfer = { id: transferId, catalogPath, controller, progress: 0 };
       let archive;
       if (action === "import") {
         const picked = await dialog.showOpenDialog({ properties: ["openFile"], filters: [{ name: "tar.gz", extensions: ["gz"] }] });
-        if (picked.canceled || !picked.filePaths[0]) return;
+        if (picked.canceled || !picked.filePaths[0] || controller.signal.aborted) return;
+        if (catalogPath && getCatalogState().currentCatalogPath !== catalogPath) throw new Error("Catalog changed");
         archive = picked.filePaths[0];
       }
-      const controller = new AbortController();
-      transfer = { controller, progress: 0 };
       try {
         await petDownload.install({
           target: downloadPath, archive, fetchFile, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]),
           progress: (value) => { transfer.progress = value; },
         });
+        return { installed: true };
       } catch (error) {
         if (!controller.signal.aborted) throw error;
       }
@@ -623,6 +630,7 @@ function register({
   });
 
   const startPeopleIndex = withCatalog(getCatalogState, catalogRequired("Open a catalog before recognizing people."), async (options) => {
+    if (launching) throw new Error("A scan is starting");
     launching++;
     try {
       return await startIndex(options);
@@ -632,17 +640,28 @@ function register({
   });
 
   async function startIndex(options) {
+    const opts = options || {};
+    const path = opts.catalogPath || getCatalogState().currentCatalogPath;
+    const once = opts.includePetsOnce === true && !!opts.catalogPath && !opts.auto;
+    function checkCatalog() {
+      if (path !== getCatalogState().currentCatalogPath) throw new Error("Catalog changed");
+    }
+    checkCatalog();
     const active = activeInternalRecord();
     if (!active) throw new Error("Install and select a compatible local face model first.");
     const current = await latestJobStatus("people_index");
+    checkCatalog();
+    if (current.active && once) return { busy: true };
     if (current.active) return current;
-    const opts = options || {};
     const assetIds = Array.isArray(opts.assetIds)
       ? [...new Set(opts.assetIds.map(String).filter((value) => value.length > 0))].slice(0, 50000)
       : [];
     const { record } = active;
     // opts.pets false leaves the pets out of this run (MCP's index_people can).
-    const pet = opts.pets === false ? null : activePetRecord();
+    const pet = opts.pets === false ? null : activePetRecord(once);
+    if (once && !pet) throw new Error("Pet recognition unavailable");
+    const importing = await latestJobStatus("import");
+    checkCatalog();
     const job = await createJob("people_index", {
       scope: assetIds.length ? "selection" : "catalog",
       asset_count: assetIds.length || null,
@@ -662,7 +681,10 @@ function register({
     // While an import runs the scan waits for it, paused the way the import
     // pipeline pauses a running one (../pipeline.js), and starts when imports
     // are over. The user can resume it sooner from the job list.
-    if ((await latestJobStatus("import")).running) {
+    // If a switch races the database write, leave the queued job in its
+    // original library for recoverQueuedPeopleJobs. Never launch it in B.
+    checkCatalog();
+    if (importing.running) {
       return formatJobStatus(await commands.pauseJob(job.job_id, { forImport: true }));
     }
     launchPeopleJob(job);

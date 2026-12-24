@@ -5,6 +5,7 @@ import { Button, cx } from "../ui";
 import { localFileUrl } from "../utils/format";
 import FaceCrop from "./FaceCrop";
 import FaceMenu from "./FaceMenu";
+import PetRecognition from "./PetRecognition";
 import LibraryToolbar from "./LibraryToolbar";
 import NamePersonPopover from "./NamePersonPopover";
 import { confirm } from "./confirm";
@@ -128,7 +129,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
   const { t } = useTranslation("nav");
   const {
     groups: allGroups, loading, failed, load, selectedId, select, rename, merge, mergeMany, deleteGroups, scan,
-    requestScan, modelMissing, modelNeedsMacOS, petsReady, petModelMissing,
+    requestScan, modelMissing, modelNeedsMacOS, petsReady, modelState,
   } = people;
   const [show, setShow] = useState("all");
   const hasPets = useMemo(() => allGroups.some(isPet), [allGroups]);
@@ -520,14 +521,8 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
           if (!event.currentTarget.contains(event.relatedTarget)) dragScrollSpeed.current = 0;
         }}
       >
-        {petModelMissing && (
-          <div data-testid="pet-model-needed" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-xs text-muted">
-            <PawPrint className="h-3.5 w-3.5 shrink-0 text-muted2" />
-            <span className="flex-1">{t("settings:models.restorePets")}</span>
-            <button type="button" className="text-accent hover:underline" onClick={() => onOpenSettings?.("models")}>
-              {t("settings:models.manage")}
-            </button>
-          </div>
+        {catalogKey && modelState?.activeModel?.available && modelState.pets && (
+          <PetRecognition key={catalogKey} people={people} catalogPath={catalogKey} onOpenSettings={onOpenSettings} />
         )}
         {showPetsPrompt && (
           <div data-testid="pets-prompt" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-[12px] text-muted">
