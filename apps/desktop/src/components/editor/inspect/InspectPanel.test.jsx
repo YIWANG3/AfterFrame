@@ -3,9 +3,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
-import { createDefaultLayer } from "../textState";
+import { createDefaultLayer, createStickerLayer, PRESETS } from "../textState";
 import FooterButton from "../components/FooterButton";
 import LayerInspector from "../text/LayerInspector";
+import PresetStrip from "../text/PresetStrip";
 import ArtboardInspector from "./ArtboardInspector";
 import ImageInspector from "./ImageInspector";
 import InspectPanel from "./InspectPanel";
@@ -13,7 +14,11 @@ import InstanceInspector from "./InstanceInspector";
 import SelectionSection from "./SelectionSection";
 import TemplateHeader from "./TemplateHeader";
 
-vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
+// Effects run on every render while `effects.run` is so, as if what they depend on changed.
+const effects = vi.hoisted(() => ({ run: false }));
+vi.mock("react", async (original) => ({
+  ...(await original()), ...(await import("../../../testing/hookHost")).hooks, useEffect: (effect) => { if (effects.run) effect(); },
+}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
@@ -68,10 +73,40 @@ describe("Properties' panels", () => {
     expect(one(props, LayerInspector)[0].props).toEqual({ layer: TEXT, ...inspector });
     expect(one(props, TemplateHeader)).toEqual([]);
     const template = { name: "Bar", changed: true, onSwitch() {}, onRestoreAll() {} };
-    const types = all({ ...props, template }).map((el) => el.type).filter((type) => type === TemplateHeader || type === LayerInspector);
-    expect(types).toEqual([TemplateHeader, LayerInspector]);
+    const types = all({ ...props, template }).map((el) => el.type).filter((type) => [TemplateHeader, PresetStrip, LayerInspector].includes(type));
+    expect(types).toEqual([TemplateHeader, PresetStrip, LayerInspector]);
     expect(one({ ...props, template }, TemplateHeader)[0].props).toEqual(template);
     expect(footer(props)).toEqual(["icon", "icon"]);
+  });
+
+  it("of a text, a template's too, has the looks to choose from: one put on it is one step; of a sticker none", () => {
+    const onPatchCoalesced = vi.fn();
+    const strip = (layer) => one({ panel: "layer", layer, inspector: { onPatchCoalesced } }, PresetStrip)[0]?.props;
+    const [{ name, style }] = PRESETS;
+    expect(strip(TEXT).value ?? null).toBeNull();
+    expect(strip({ ...TEXT, preset: name }).value).toBe(name);
+    strip({ ...TEXT, id: "frame/model" }).onPick(PRESETS[0]);
+    expect(onPatchCoalesced.mock.calls).toEqual([[{ "frame/model": { ...style, preset: name } }, expect.stringMatching(/^frame\/model\|/)]]);
+    expect(strip(createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }))).toBeUndefined();
+    expect(one({ panel: "multi" }, PresetStrip)).toEqual([]);
+  });
+
+  // "Text" starts from the look of the text the user last styled (text/textStyleMemory.js).
+  it("of a text on the photo keeps the look it is given for the next one, of one on the artboard not", () => {
+    const remembered = (isAttached) => {
+      const stored = new Map();
+      vi.stubGlobal("localStorage", { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem() {} });
+      effects.run = true;
+      try {
+        const host = hookHost(InspectPanel, { panel: "layer", layer: TEXT, isAttached });
+        host.render({ layer: { ...TEXT, fontFamily: "Space Mono" } });
+        return [...stored].filter(([key]) => key.endsWith("text.style")).map(([, value]) => JSON.parse(value).fontFamily);
+      } finally {
+        effects.run = false;
+        vi.unstubAllGlobals();
+      }
+    };
+    expect([remembered(() => true), remembered(() => false)]).toEqual([["Space Mono"], []]);
   });
 
   it("of two or more has the align bar and the opacity they share, of a group its opacity; each where there is one", () => {

@@ -121,6 +121,16 @@ describe("writeHiddenNode", () => {
     expect(frameOf(out).overrides.lens.fontSize).toBeDefined();
   });
 
+  it("a text given another size keeps its pins where it is told to, and is about its middle where not", () => {
+    const { T, doc } = open();
+    const sized = (id, keepsPins) => deepFreeze(writeHiddenNode(doc, id, { fontSize: 160 }, { view: VIEW, transition: T, keepsPins }));
+    expect(nodeOf(sized("p", true), "p").fontSize).not.toBe(40);
+    expect(nodeOf(sized("p", true), "p").place).toEqual(place);
+    expect(nodeOf(sized("p"), "p").place).not.toEqual(place);
+    expect(Object.keys(frameOf(sized("frame/model", true)).overrides.model).sort()).toEqual(["fontSize", "visible"]);
+    expect(frameOf(sized("frame/model")).overrides.model).toHaveProperty("place");
+  });
+
   it("writes one that is shown as the tools do", () => {
     const { T, doc } = open();
     const shown = deepFreeze(setNodeFields(doc, "t", { visible: true }));

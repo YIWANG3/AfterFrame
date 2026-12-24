@@ -311,6 +311,16 @@ export function restoreElement(doc, key) {
   return setHidden(setOverride(doc, key, flagsOf(overrideOf(frame, key))), key, false);
 }
 
+/** Some of an element's fields as its template has them again: one step. The rest of what is
+ *  changed of it stays, where it is and its eye and lock too, but not the name of the style
+ *  preset it was given: it no longer has that look. Nothing to restore is the document itself. */
+export function restoreFields(doc, key, fields) {
+  const override = overrideOf(frameIn(doc), key) ?? {};
+  const changed = fields.filter((field) => Object.hasOwn(override, field));
+  if (!changed.length) return doc;
+  return patchOverride(doc, key, Object.fromEntries([...changed, "preset"].map((field) => [field, undefined])));
+}
+
 /** Every element as its template has it, and every deleted one back. Those detached stay
  *  the user's own: they are not the template's any more. */
 export function restoreAll(doc) {

@@ -10,19 +10,34 @@ import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
 import { GRADIENT_ANGLE, fontWeightOf, withDrawnFill } from "../textState";
 
-// A section with nothing under its heading (the text tool's Add) is the heading alone.
-export function Section({ label, action, right, children }) {
+// A section with nothing under its heading (the text tool's Add) is the heading alone. `dot`:
+// a RestoreDot, after the label.
+export function Section({ label, dot, action, right, children }) {
   const empty = Children.toArray(children).length === 0;
   return (
     <div className="border-b border-border/60 px-4 py-3" data-editor-section={label}>
       <div className={`${empty ? "" : "mb-2 "}flex items-center justify-between`}>
-        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{label}</span>
+        {withDot(<span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{label}</span>, dot)}
         {action || right || null}
       </div>
       {children}
     </div>
   );
 }
+
+// What is said of a control, and the dot after it, if it can have one. Whether there is a
+// `dot` is the layer's, not the control's: it is given shown or not, so a control pulled on
+// is the same one once its dot comes.
+const withDot = (label, dot) => (dot ? <span className="flex min-w-0 items-center">{label}{dot}</span> : label);
+
+/** A row with no label a button could follow, a slider's say, and its dot at the end. `top`:
+ *  the margin the row has over it. */
+export const dottedRow = (row, dot, top = "mt-2") => (dot ? (
+  <div className="flex items-center">
+    <div className="min-w-0 flex-1">{row}</div>
+    <span className={`${top} flex flex-none`}>{dot}</span>
+  </div>
+) : row);
 
 export function IconBtn({ icon: Icon, onClick, title, disabled }) {
   return (
@@ -39,12 +54,14 @@ export function IconBtn({ icon: Icon, onClick, title, disabled }) {
 }
 
 // Scrub-to-adjust numeric field with its label underneath (Sketch-style
-// Size / Spacing / Line cells).
-export function FieldCell({ label, value, min, max, onChange }) {
+// Size / Spacing / Line cells). `dot`: a RestoreDot, after the label.
+export function FieldCell({ label, dot, value, min, max, onChange }) {
   return (
     <div>
       <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" />
-      <div className="mt-0.5 truncate text-center text-[9px] text-muted2">{label}</div>
+      <div className={`mt-0.5 text-[9px] text-muted2 ${dot ? "flex justify-center" : "truncate text-center"}`}>
+        {dot ? withDot(<span className="truncate">{label}</span>, dot) : label}
+      </div>
     </div>
   );
 }

@@ -6,20 +6,21 @@ import api from "../../api";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Type, ChevronDown, Undo2, Redo2, RotateCcw, Brush, Blend } from "lucide-react";
+import { Type, Undo2, Redo2, RotateCcw, Brush, Blend } from "lucide-react";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import FooterButton from "./components/FooterButton";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "./layerStack";
 import {
-  FONT_OPTIONS, PRESETS,
+  FONT_OPTIONS,
   createDefaultLayer, createStickerLayer, createOverlayLayer, applyPreset, pickTextStyle,
 } from "./textState";
 import { loadSystemFontFamilies } from "./fontFamilies";
 import { readPref } from "../../utils/prefs";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
 
-import { Section, IconBtn, PresetPreview } from "./text/controls";
+import { Section, IconBtn } from "./text/controls";
 import LayerInspector, { useLayerUpdate } from "./text/LayerInspector";
+import PresetStrip from "./text/PresetStrip";
 import StickerPickerModal from "./text/StickerPickerModal";
 import { TEXT_STYLE_PREF, rememberedTextStyle, useRememberTextStyle } from "./text/textStyleMemory";
 import { canMakeDepth } from "./inspect/DepthSection";
@@ -114,7 +115,6 @@ export default function TextPanel({
   // The layer source whose picker is open (features/index.js `layerSources`), or null.
   const [pickerSource, setPickerSource] = useState(null);
   const [handwritingOpen, setHandwritingOpen] = useState(false);
-  const [presetsExpanded, setPresetsExpanded] = useState(false);
   const addOverlayLayer = () => {
     const nl = createOverlayLayer({ sourceLabel: t("text.overlayLayer") });
     onAdd([nl]);
@@ -145,58 +145,14 @@ export default function TextPanel({
     <>
       <div className="relative h-[calc(100vh-10rem)]">
       <div className="h-full overflow-y-auto">
-        {/* Presets — compact horizontal strip like the frame presets; the
-            chevron expands to the full grid. */}
-        <Section label={t("text.presets")} action={
-          <button
-            type="button"
-            title={presetsExpanded ? t("border.collapse") : t("border.expand")}
-            onClick={() => setPresetsExpanded((v) => !v)}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text"
-          >
-            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${presetsExpanded ? "rotate-180" : ""}`} />
-          </button>
-        }>
-          {(() => {
-            const chip = (p) => (
-              <button
-                key={p.name}
-                type="button"
-                className={[
-                  "flex w-full flex-col items-center gap-1 rounded-md border px-1 py-2 transition-colors",
-                  current?.preset === p.name
-                    ? "border-[rgb(var(--accent-color))] bg-[rgb(var(--accent-color)/0.08)]"
-                    : "border-border/60 bg-app hover:border-border hover:bg-hover",
-                ].join(" ")}
-                onClick={() => {
-                  if (current) {
-                    // Apply preset to selected layer
-                    update(current.id, { ...p.style, preset: p.name });
-                  } else {
-                    // No selection — create new layer
-                    onAddText(applyPreset(createDefaultLayer({ text: "New Title" }), p));
-                  }
-                }}
-              >
-                <PresetPreview preset={p} />
-                <span className={[
-                  "text-[9px] whitespace-nowrap",
-                  current?.preset === p.name ? "text-[rgb(var(--accent-color))]" : "text-muted2",
-                ].join(" ")}>{p.name}</span>
-              </button>
-            );
-            return presetsExpanded ? (
-              <div className="grid grid-cols-4 gap-1.5">{PRESETS.map(chip)}</div>
-            ) : (
-              // Compact strip: scroll horizontally; scrollbar hidden (drag/wheel to scroll).
-              <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {PRESETS.map((p) => (
-                  <div key={p.name} className="w-[23%] shrink-0">{chip(p)}</div>
-                ))}
-              </div>
-            );
-          })()}
-        </Section>
+        {/* On what is selected, or as a new text of that look. */}
+        <PresetStrip
+          value={current?.preset}
+          onPick={(preset) => {
+            if (current) update(current.id, { ...preset.style, preset: preset.name });
+            else onAddText(applyPreset(createDefaultLayer({ text: "New Title" }), preset));
+          }}
+        />
 
         {/* Scene depth is the photo's, in Properties' panel of it: a row that says how it
             is and takes the user there, the photo selected. */}

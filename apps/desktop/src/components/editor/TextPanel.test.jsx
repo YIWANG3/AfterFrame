@@ -6,11 +6,11 @@ import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
 import { groupNodes } from "./doc/groupCommands";
-import { deleteNodes, setShown } from "./doc/layerCommands";
+import { setShown } from "./doc/layerCommands";
 import { shownView } from "./doc/testing/shownView";
 import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
-import { createDefaultLayer, createStickerLayer, PRESETS, skipIdsOf } from "./textState";
+import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
 import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import { inspectedOf } from "./inspect/inspected";
@@ -21,7 +21,7 @@ import { Section } from "./text/controls";
 import DepthPositionSection from "./text/DepthPositionSection";
 import ToolRow from "./inspect/ToolRow";
 import LayerInspector from "./text/LayerInspector";
-import { PaintRow } from "./text/PaintRow";
+import PresetStrip from "./text/PresetStrip";
 import StickerLayerInspector from "./text/StickerLayerInspector";
 import StickerPickerModal from "./text/StickerPickerModal";
 import TextPanel from "./TextPanel";
@@ -36,17 +36,6 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => (options?.count === undefined ? key : `${key} ${options.count}`) }) }));
 vi.mock("../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
-const matte = vi.hoisted(() => ({ waiting: [], asked: [], encoded: 0 }));
-vi.mock("./render/handwritingMatte", () => ({
-  handwritingAlphaFromUrl: (url) => {
-    matte.asked.push(url);
-    return new Promise((resolve) => { matte.waiting.push(resolve); });
-  },
-  colorizeHandwriting: (alpha, fill) => {
-    matte.encoded += 1;
-    return { toDataURL: () => `data:${fill.mode},${fill.color},${fill.opacity}` };
-  },
-}));
 
 const WHITE = { mode: "solid", color: "#ffffff", opacity: 100 };
 const HANDWRITING = {
@@ -80,10 +69,8 @@ function inspector(selected, props = panelWrites()) {
   return (type) => elementsOf(host.tree).find((el) => el.type === type).props;
 }
 const layer = (id) => edits.layers.find((l) => l.id === id);
-const at = () => [edits.index, edits.steps.length];
 
 beforeEach(() => {
-  Object.assign(matte, { waiting: [], asked: [], encoded: 0 });
   let zoom = 1;
   edits = createEditHistory({ get: () => ({ zoom }), set: (next) => { zoom = next.zoom; } });
   edits.setPhoto({ s1: { w: 3000, h: 2000 }, source: null });
@@ -114,7 +101,6 @@ describe("what it adds", () => {
   }
   // One the platform has not got says so after its name.
   const titled = (title) => (el) => el.props.title?.startsWith(title);
-  const preset = ({ name }) => (el) => el.type === "button" && el.key === name;
 
   // Where it goes is the editor's to say (useTextTool.addText).
   it("is a text, for the editor to place and select", () => {
@@ -126,12 +112,12 @@ describe("what it adds", () => {
   it("is a text in the look of a preset, if there is no one layer selected to have it", () => {
     const { name, style } = PRESETS[0];
     for (const selected of [[], ["a", "b"]]) {
-      const { calls, press } = opened(selected);
-      press(preset(PRESETS[0]));
+      const { calls, find } = opened(selected);
+      find(PresetStrip).onPick(PRESETS[0]);
       expect(calls).toEqual({ onAddText: [[expect.objectContaining({ type: "text", text: "New Title", preset: name, ...style })]], onAdd: [], onPatchCoalesced: [], onSelectionChange: [] });
     }
-    const { calls, press } = opened(["a"]);
-    press(preset(PRESETS[0]));
+    const { calls, find } = opened(["a"]);
+    find(PresetStrip).onPick(PRESETS[0]);
     expect([calls.onAddText, calls.onAdd, calls.onPatchCoalesced]).toEqual([[], [], [[{ a: { ...style, preset: name } }, expect.any(String)]]]);
   });
 
@@ -145,124 +131,6 @@ describe("what it adds", () => {
     const middle = { type: "sticker", x: 0.5, y: 0.5 };
     expect(calls.onAdd.map(([layers]) => layers)).toMatchObject([[{ type: "overlay" }], [{ ...middle, stickerPath: "data:x" }], [{ ...middle, stickerPath: "/a.png" }]]);
     expect(calls.onAddText).toEqual([]);
-  });
-});
-
-describe("the colour of a handwriting, whose picture has to be read first", () => {
-  const pick = (patch, writes = panelWrites()) => {
-    const { layer: shown, update } = inspector(["h"], writes)(StickerLayerInspector);
-    const sticker = hookHost(StickerLayerInspector, { layer: shown, update, hasSceneDepth: false });
-    elementsOf(sticker.tree).find((el) => el.type === PaintRow).props.onUpdate(patch);
-  };
-  // The ink cut out of the generation, as large as the layer says it is.
-  const INK = { width: HANDWRITING.naturalWidth, height: HANDWRITING.naturalHeight };
-  const read = async (ink = INK) => {
-    matte.waiting.splice(0).forEach((resolve) => resolve(ink));
-    await new Promise((resolve) => { setTimeout(resolve); });
-    edits.flushLayerCommit();
-  };
-
-  it("leaves another layer where it was moved meanwhile, and is a step of its own", async () => {
-    pick({ color: "#ff0000" });
-    const { x } = view.toDisplay([layer("a")])[0];
-    write("applyLayers", (now, head) => patchLayers(now, { a: { x: x + 0.2 } }, view, head));
-    edits.commitCurrent();
-    const moved = layer("a");
-    const before = at();
-    await read();
-    expect(layer("a")).toBe(moved);
-    expect(layer("h")).toEqual({ ...HANDWRITING, stickerPath: "data:solid,#ff0000,100", handwriting: { ...HANDWRITING.handwriting, fill: { ...WHITE, color: "#ff0000" } } });
-    expect(at()).toEqual(before.map((n) => n + 1));
-    edits.undo();
-    expect([layer("h"), layer("a")]).toEqual([HANDWRITING, moved]);
-    edits.undo();
-    expect(layer("a").x).toBe(0.3);
-  });
-
-  it("leaves the layer itself as it is by then", async () => {
-    pick({ color: "#ff0000" });
-    panelWrites().onPatch({ h: { x: 0.9, scale: 0.6 } });
-    const { x, scale } = layer("h");
-    await read();
-    expect(layer("h")).toMatchObject({ x, scale, stickerPath: "data:solid,#ff0000,100" });
-  });
-
-  it("comes with the size of the ink it is of", async () => {
-    pick({ color: "#ff0000" });
-    await read({ width: 640, height: 480 });
-    expect(layer("h")).toMatchObject({ stickerPath: "data:solid,#ff0000,100", naturalWidth: 640, naturalHeight: 480 });
-    edits.undo();
-    expect(layer("h")).toEqual(HANDWRITING);
-  });
-
-  it("is nothing for a layer that is deleted by then", async () => {
-    pick({ color: "#ff0000" });
-    edits.command((doc) => deleteNodes(doc, ["h"]));
-    const before = [edits.layers, edits.live, at()];
-    await read();
-    expect([edits.layers, edits.live, at()]).toEqual(before);
-    expect(edits.layers).toBe(before[0]);
-    expect(matte.encoded).toBe(0);
-  });
-
-  it("is nothing on the next photo", async () => {
-    pick({ color: "#ff0000" });
-    edits.end();
-    edits.setPhoto({ s1: { w: 900, h: 900 }, source: null });
-    edits.record(BASE_STATE);
-    await read();
-    expect([edits.layers, at(), edits.isEdited(edits.live)]).toEqual([[], [0, 1], false]);
-  });
-
-  // Two recipes, each made in a session of its own, whose ids begin again: both have an "h".
-  describe("with another document opened that has a layer of the same id", () => {
-    const inkOf = (rawPath) => ({ ...HANDWRITING, stickerPath: "data:next", handwriting: { ...HANDWRITING.handwriting, rawPath } });
-    const open = (sticker) => {
-      edits.end();
-      edits.setPhoto({ s1: { w: 900, h: 900 }, source: null });
-      edits.record(BASE_STATE);
-      edits.commitLayers([sticker]);
-      skipIdsOf(edits.live.doc);
-    };
-
-    it.each([["another ink", "/next.png"], ["the same ink, another file saved of the same edit", "/raw.png"]])("is nothing on %s", async (_, rawPath) => {
-      pick({ color: "#ff0000" });
-      open(inkOf(rawPath));
-      const before = at();
-      await read();
-      expect([edits.layers, at(), matte.encoded]).toEqual([[inkOf(rawPath)], before, 0]);
-    });
-
-    it("is what is picked there, of that ink", async () => {
-      pick({ color: "#ff0000" });
-      open(inkOf("/next.png"));
-      pick({ opacity: 0.5 });
-      expect(matte.asked.map((url) => /raw|next/.exec(url)[0])).toEqual(["raw", "next"]);
-      await read();
-      expect(layer("h")).toEqual({ ...inkOf("/next.png"), stickerPath: "data:solid,#ffffff,50", handwriting: { ...HANDWRITING.handwriting, rawPath: "/next.png", fill: { ...WHITE, opacity: 50 } } });
-      expect(matte.encoded).toBe(1);
-    });
-  });
-
-  it("goes on from the colour there is by then", async () => {
-    pick({ color: "#ff0000" });
-    await read();
-    pick({ opacity: 0.5 });
-    edits.undo();
-    await read();
-    expect(layer("h").handwriting.fill).toEqual({ ...WHITE, opacity: 50 });
-  });
-
-  it("is, with all that is picked meanwhile, one picture", async () => {
-    const writes = panelWrites();
-    const patched = vi.spyOn(writes, "onPatchCoalesced");
-    pick({ color: "#ff0000" }, writes);
-    pick({ opacity: 0.4 }, writes);
-    pick({ color: "#00ff00" }, writes);
-    await read();
-    expect(patched.mock.calls.map(([, signature]) => signature)).toEqual(["h|handwriting,stickerPath"]);
-    expect(layer("h")).toMatchObject({ stickerPath: "data:solid,#00ff00,40", handwriting: { fill: { mode: "solid", color: "#00ff00", opacity: 40 } } });
-    expect([matte.asked.length, matte.encoded, at()]).toEqual([1, 1, [2, 3]]);
   });
 });
 

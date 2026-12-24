@@ -341,8 +341,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  changed nor taken away, and a layer by its id, of an array read before it was hidden,
    *  is none. Neither is a group, which no layer is of: what is in it is written where it is,
    *  whatever its place in `given`, and the group stays where it is among the others. It goes
-   *  only with the last thing in it that is taken away. */
-  function writeLayers(doc, given, head = null, { onBoard = [] } = {}) {
+   *  only with the last thing in it that is taken away. `keepsPins`: a text on the artboard
+   *  given another size grows from the edges it is pinned to (boardLayers.js), as one typed
+   *  in the inspector does, and not about its middle, as one a corner is dragged of. */
+  function writeLayers(doc, given, head = null, { onBoard = [], keepsPins = false } = {}) {
     const photo = photoOf(doc);
     const basis = basisOf(photo.geometry);
     const toBoard = new Set(onBoard);
@@ -420,7 +422,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const offPhoto = new Set([...moves.keys()].filter((id) => goes(id, "board")));
     // And what goes onto it keeps the lock it had on the photo.
     const locked = new Set([...offPhoto].filter((id) => live.get(id)?.locked === true));
-    out = board.write(out, onTheBoard, head, { offPhoto, locked });
+    out = board.write(out, onTheBoard, head, { offPhoto, locked, keepsPins });
     // The depth mask comes and goes with the layers behind the subject.
     return out === doc ? doc : patchFeather(out, featherOf(out));
   }

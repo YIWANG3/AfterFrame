@@ -387,12 +387,12 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
 
   // An element of the template is as it is given. A field of it that is again as the head
   // has it is what the head has of it, which may be nothing: the template's own.
-  function writeElement(doc, was, now, { layout, head }) {
+  function writeElement(doc, was, now, { layout, head, keepsPins }) {
     const key = keyOf(now.id);
     const frame = frameOf(doc);
     const part = layout.resolved[frame.id].find(({ element }) => element === key);
     const before = overrideOf(frame, key);
-    const { place, ...fields } = elementFields(part, was, now, contextOf(doc, layout));
+    const { place, ...fields } = elementFields(part, was, now, { ...contextOf(doc, layout), keepsPins });
     const override = { ...before, ...fields, ...(place ? { place: { ...before?.place, ...place } } : null) };
     const headFrame = head && frameOf(head);
     const asHeads = headFrame?.component === frame.component && asHeadsOf(doc, now.id, head);
@@ -485,8 +485,9 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
    *
    * `offPhoto`: the ids of those a drag takes off the photo onto the artboard (parentsOf),
    * no longer on `doc`'s photo; `locked`: those of them that were locked there.
+   * `keepsPins`: as in boardLayers.js.
    */
-  function write(doc, given, head = null, { offPhoto = NO_IDS, locked = NO_IDS } = {}) {
+  function write(doc, given, head = null, { offPhoto = NO_IDS, locked = NO_IDS, keepsPins = false } = {}) {
     const was = new Map(layersOf(doc).map((layer) => [layer.id, layer]));
     const named = given.filter(({ id }) => isElementId(id));
     // Templates have elements by the same keys (model, lens, logo): those of another, which
@@ -515,7 +516,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
       const layout = layoutOf(was.has(layer.id) ? doc : out);
       const before = was.get(layer.id) ?? layerIn(out, layer.id);
       if (!before || valueEquals(before, layer)) continue;
-      out = writeElement(out, before, layer, { layout, head });
+      out = writeElement(out, before, layer, { layout, head, keepsPins });
       written.push(layer);
     }
     for (const layer of own) {
@@ -523,7 +524,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
       if (!before) {
         if (!placeIn(out, layer.id)) out = add(out, layer, head, { offPhoto: offPhoto.has(layer.id), locked: locked.has(layer.id) });
       } else if (!valueEquals(before, layer)) {
-        out = setNodeFields(out, layer.id, placedFields(nodeIn(out, layer.id), before, layer, contextOf(doc, layoutOf(doc))));
+        out = setNodeFields(out, layer.id, placedFields(nodeIn(out, layer.id), before, layer, { ...contextOf(doc, layoutOf(doc)), keepsPins }));
         written.push(layer);
       }
     }
@@ -532,7 +533,8 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
 
   // What was written that is seen where the head has it again is the head's own again.
   // Where it is seen is read off the document with all of it written: one layout, and what
-  // grows from the edge it is pinned to (words, a font, tracking) is not where it was given.
+  // grows from the edge it is pinned to (words, a font, tracking, a size that keeps its pins)
+  // is not where it was given.
   function backToHeads(out, written, { doc, head }) {
     const shown = written.length ? new Map(layersOf(out).map((layer) => [layer.id, layer])) : new Map();
     const seen = (now) => ({ ...now, x: shown.get(now.id)?.x ?? now.x, y: shown.get(now.id)?.y ?? now.y });
