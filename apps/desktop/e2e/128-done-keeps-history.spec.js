@@ -1351,8 +1351,12 @@ test("with a margin below it a new text lands in the middle of the photo, howeve
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
   const s = await rendered();
   expect(s.layers).toHaveLength(layers.length);
-  expect(s.layers.find((l) => l.id === id)).toMatchObject({ preset: "Noir", x: 0.5, y: 0.5 });
+  // Noir's own look (textState.js).
+  expect(s.layers.find((l) => l.id === id)).toMatchObject({ x: 0.5, y: 0.5, fontFamily: "Playfair Display", italic: true, fillColor: "#efe8da" });
   await expectInThePhoto(id);
+  // Taken back: the next new text starts from the look chosen last (text/textStyleMemory.js).
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect(fontSizeField()).toHaveValue("120");
 });
 
 test("with margins around a crop that is off centre a new text lands in the crop's middle, as large against the output as ever", async () => {
