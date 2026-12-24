@@ -1,5 +1,5 @@
-// How the Frame panel draws a template's thumbnail (frameThumbnails.js, R2's C9): the
-// template put on the edit as the panel puts it on, planned on the small picture of the
+// How a template's thumbnail is drawn (frameThumbnails.js, R2's C9): the
+// template put on the edit as a press on it puts it on, planned on the small picture of the
 // photo as it is seen, and nothing of the photo's own pixels; one task each.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";

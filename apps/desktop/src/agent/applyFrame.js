@@ -1,5 +1,5 @@
 // apply_frame saved as a document (R2's C8): the photo's document, the template put on as
-// the editor's Frame panel puts it on and the options given as the panel's commands
+// the editor puts it on and the options given as the commands of the artboard's panel
 // (doc/frameDocument.js), laid out with an env made as the editor's is
 // (state/frameEnv.js) once everything it is drawn with has come, and saved by
 // saveDocument, the editor's own save. What it draws is the editor's of the same frame
@@ -38,7 +38,7 @@ export function frameTemplateOf({ templateId, options }, mine = []) {
 
 /** What apply_frame refuses of a template and its options before any photo is read: the
  *  template (frameTemplateOf), and its options put on a photo of no size in particular as
- *  the Frame panel's commands. Throws as saveFrame would; else the template. */
+ *  the commands of the artboard's panel. Throws as saveFrame would; else the template. */
 export function checkFrame(payload, mine = []) {
   const template = frameTemplateOf(payload, mine);
   const base = docFromAgentRecipe({}, { s1: { w: 1200, h: 800 }, source: { assetId: null, path: null }, blobs: createBlobStore() });

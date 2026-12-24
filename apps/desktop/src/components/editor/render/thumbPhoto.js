@@ -1,5 +1,5 @@
 // The photo of a thumbnail: the plain preview, a few times smaller than it is. The
-// Frame tool's template thumbnails (state/useFrameTool.js) and the photo's row in the
+// templates' thumbnails (state/useFrameTool.js) and the photo's row in the
 // layers panel (layers/PhotoThumb.jsx) start from it. It is drawn from a canvas on the
 // GPU onto one of its own, and read back in a worker (inMemoryCopy): a smaller canvas
 // is drawn from that copy in memory, never from the GPU on the main thread.

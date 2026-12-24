@@ -56,8 +56,8 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
   );
 
   // Where the crop box and the photo are on the stage, and the composed output view
-  // (cropped content + margins): the basis for LAYER positioning and what Text, Frame
-  // and LUT show. The crop itself without margins.
+  // (cropped content + margins): the basis for LAYER positioning and what the
+  // artboard view shows. The crop itself without margins.
   const zoom = zoomFor(kind, cropZoom);
   const { cropRect, imageRect, outputView } = useMemo(
     () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, pad }, zoom, transformedPreview, placement) : NOWHERE),

@@ -1,5 +1,4 @@
-// The inspector of one layer, which the Text and the Frame panels show: which controls for
-// which layer, and what a field writes.
+// The inspector of one layer: which controls for which layer, and what a field writes.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";

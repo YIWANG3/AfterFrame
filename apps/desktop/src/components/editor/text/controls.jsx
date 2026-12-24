@@ -10,7 +10,7 @@ import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
 import { GRADIENT_ANGLE, fontWeightOf, withDrawnFill } from "../textState";
 
-// A section with nothing under its heading (the text tool's Add) is the heading alone. `dot`:
+// A section with nothing under its heading (a glow that is off) is the heading alone. `dot`:
 // a RestoreDot, after the label.
 export function Section({ label, dot, action, right, children }) {
   const empty = Children.toArray(children).length === 0;

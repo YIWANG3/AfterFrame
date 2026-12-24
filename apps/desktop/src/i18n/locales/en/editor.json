@@ -110,10 +110,7 @@
     "tools": {
       "crop": "Crop",
       "transform": "Transform",
-      "text": "Text",
-      "split": "Split",
-      "frame": "Frame",
-      "properties": "Properties"
+      "split": "Split"
     },
     "rawPreviewOnlyTitle": "Editing the RAW's preview",
     "rawPreviewOnly": "This RAW can't be decoded at full size here, so edits and saves use its {{width}}×{{height}} preview instead of {{rawWidth}}×{{rawHeight}}.",
@@ -148,8 +145,6 @@
   },
   "text": {
     "presets": "Presets",
-    "add": "Add",
-    "addOverlayLayer": "Add overlay layer",
     "overlayLayer": "Overlay",
     "overlaySettings": "Overlay fill",
     "coverage": "Coverage",
@@ -160,7 +155,6 @@
       "left": "From left",
       "right": "From right"
     },
-    "addTextLayer": "Add text layer",
     "content": "Content",
     "enterText": "Enter text…",
     "font": "Font",
@@ -188,12 +182,7 @@
     "depthPosition": "Depth Position",
     "reset": "Reset",
     "clear": "Clear",
-    "done": "Done",
-    "loading": "Loading…",
-    "search": "Search…",
-    "pickSticker": "Pick a sticker",
     "noStickers": "No stickers yet. Select the photo and choose Cut Out Subject.",
-    "noMatches": "No matches",
     "linkTopBottom": "Link top/bottom",
     "unlinkTopBottom": "Unlink top/bottom",
     "linkLeftRight": "Link left/right",
@@ -219,12 +208,7 @@
       "customModel": "Custom",
       "selectModel": "Select a CoreML depth model",
       "modelBundled": "Built-in",
-      "modelCustom": "Custom file…",
-      "stateNone": "Not made",
-      "stateGenerating": "Generating",
-      "stateError": "Error",
-      "stateReady": "Ready",
-      "stateLocked": "Unavailable"
+      "modelCustom": "Custom file…"
     },
     "underline": "Underline",
     "strikethrough": "Strikethrough",
@@ -478,7 +462,6 @@
     "photo": "Photo",
     "names": {
       "empty": "Empty",
-      "sticker": "Sticker",
       "logo": "Logo",
       "overlay": "Overlay",
       "layer": "Layer",

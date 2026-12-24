@@ -1,7 +1,6 @@
 // Over a template's element in Properties (U2, 乙 3): one row, the template it is of, Change
 // template, which selects the instance (its panel has the templates), and Restore all while
-// anything of the template is changed or deleted. Not in the Frame tool, whose panel has the
-// templates above.
+// anything of the template is changed or deleted.
 
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";

@@ -26,7 +26,7 @@ export function innerBorderOf(style) {
   };
 }
 
-/** `style` with the fields of `patch`, as the Frame panel's controls change it. Corners or
+/** `style` with the fields of `patch`, as the photo's panel changes it. Corners or
  *  a shadow make it a style with both, as they always have; the inner border adds only what
  *  is not its default, and takes away what is again. */
 export function patchPhotoStyle(style, patch) {

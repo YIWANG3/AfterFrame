@@ -1,5 +1,5 @@
 // The photo's row's picture in the layers panel (docs/edit-document.md 8.2): the photo as
-// it is seen, cut, turned and graded, 20 px. Made as the Frame tool's template thumbnails
+// it is seen, cut, turned and graded, 20 px. Made as the templates' thumbnails
 // are (state/useFrameTool.js): the plain preview made smaller on the GPU, read back in a
 // worker (inMemoryCopy), and only that copy in memory drawn here, so the main thread never
 // waits for the GPU for it. Made again only when the photo as it is seen changes, once

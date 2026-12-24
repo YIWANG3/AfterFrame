@@ -1,4 +1,4 @@
-// What a frame is made with, read while the Frame tool is open, as always, and while a
+// What a frame is made with, read while the frame's panels are at hand, and while a
 // frame is laid out without it; and the pictures of a document's frame, each had once.
 
 import { act, StrictMode } from "react";
@@ -111,7 +111,7 @@ describe("what is read", () => {
     expect(["profile", "registry"].map(readsOf)).toEqual([2, 1]);
   });
 
-  // R2's N23: what the Frame tool's thumbnails are made again for is what these are.
+  // R2's N23: what the templates' thumbnails are made again for is what these are.
   it("is the same profile, templates and EXIF where they are read again unchanged", async () => {
     // The row has what the detail has.
     await show({ active: true, item: { asset_id: "a", image_metadata: { camera_model: "the camera of a" } } });

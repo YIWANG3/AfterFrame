@@ -1,6 +1,6 @@
 // The photo's layer at the plan's `plain` stage, of the preview (R4's 丙 13): the photo as
 // it is seen, cut, straightened and graded, with no margins and no nodes. What the photo's
-// row in the layers panel, the layout's samples, the Frame tool's thumbnails and the
+// row in the layers panel, the layout's samples, the templates' thumbnails and the
 // colours of a palette background are made of. Planned for a document of the photo alone,
 // of the edit as it is now, and drawn by the canvas executor's paint(), cut of the turned
 // preview.

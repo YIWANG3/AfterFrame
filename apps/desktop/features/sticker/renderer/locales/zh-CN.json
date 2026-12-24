@@ -1,13 +1,8 @@
 {
-  "tool": "贴纸",
   "sidebar": "贴纸",
-  "addLayer": "添加贴纸图层",
-  "hideLayerPicker": "隐藏贴纸选择器",
   "inLibrary": "{{count}} 个",
   "library": "贴纸库",
   "search": "搜索贴纸…",
-  "noStickers": "暂无贴纸",
-  "emptyHint": "从当前图像中提取一个主体来制作第一个贴纸。",
   "star": "收藏",
   "unstar": "取消收藏",
   "delete": "删除",

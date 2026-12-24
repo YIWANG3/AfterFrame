@@ -1,4 +1,4 @@
-// The Frame panel's templates: which one is marked as on, what the "⋯" of one of mine
+// The templates in the panel: which one is marked as on, what the "⋯" of one of mine
 // offers, when Clear is there, and the row of what of the one that is on was changed.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

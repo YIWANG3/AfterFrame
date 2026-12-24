@@ -1,5 +1,5 @@
 // The photo's plain layer of the preview, for the editor (render/plainLayer.js): what the
-// photo's row in the layers panel, the layout's samples and the Frame tool's thumbnails are
+// photo's row in the layers panel, the layout's samples and the templates' thumbnails are
 // made of, and the colours of a palette background.
 //
 // The colours are of two samples of it, at the LUT's strength 0 and 1, each read back once
@@ -67,7 +67,7 @@ function samplesOf({ base, s1, grade = null }, edit) {
  *   pictures: pickPicture's input (EditorOverlay's); its preview tier is drawn
  *   edit: the state's { quarterTurns, flipX, flipY, freeAngle, crop, overflow }
  *   strength, gradedRevision, gradeCurrent: useLutTool's
- *   paletteWanted: whether the colours are asked for (the Frame tool, a palette background)
+ *   paletteWanted: whether the colours are asked for (the frame's panels, a palette background)
  * @returns {object}
  *   key: what its pixels are now, null without a picture
  *   ready: there is one, graded by the LUT chosen
@@ -150,7 +150,7 @@ export function usePlainLayer({
     // A cut that goes on changing is read once it has been still: nothing shows the colours
     // while it does (the crop tool's stage has no frame), and they are read by the time it
     // is left. Anything else at once, a cut that changed quickly but has been still since
-    // (dragged before the colours were wanted, the Frame tool opened after the crop) too.
+    // (dragged before the colours were wanted, a frame's panel shown after the crop) too.
     const { key: cut, quick, at } = cutRef.current;
     const settle = quick && cut === baseKey && performance.now() - at < SETTLE_MS && toRead[0].key === baseKey;
     const timer = settle ? setTimeout(start, SETTLE_MS) : null;

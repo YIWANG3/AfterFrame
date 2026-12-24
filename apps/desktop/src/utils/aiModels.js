@@ -1,4 +1,4 @@
-// Model lists from the AI providers, as the UI shows them: the text tool's
+// Model lists from the AI providers, as the UI shows them: the editor's
 // handwriting modal and the repaint feature (features/repaint) both pick from
 // one.
 

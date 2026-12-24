@@ -1,4 +1,4 @@
-// "Custom" in the Frame tool: my logos that belong to no camera (a
+// "Custom" in the artboard's panel: my logos that belong to no camera (a
 // signature, a studio mark), for every photo. Click one to put it in the
 // frame (the editor decides where and in what colour: logoPlacement.js); the
 // "⋯" under it renames or deletes it. The last cell uploads more, several at a

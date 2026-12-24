@@ -1,5 +1,5 @@
-// apply_frame's options as the Frame panel's commands, on a document with the template on
-// already (R2's C8): what they make is what the panel's buttons and sliders make of it.
+// apply_frame's options as the panels' commands, on a document with the template on already
+// (R2's C8): what they make is what the editor's buttons and sliders make of it.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docEquals } from "../../shared/editDocument.mjs";

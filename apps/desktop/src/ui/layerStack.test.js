@@ -108,12 +108,6 @@ describe("keyOwner", () => {
     expect(keyOwner([lightbox])).toBe(lightbox);
     expect(keyOwner([lightbox, menu])).toBe(menu);
   });
-
-  it("skips a layer that leaves the keys to the one below", () => {
-    const editor = layer({ kind: "surface" }), picker = layer({ blocksKeys: false });
-    expect(keyOwner([editor, picker])).toBe(editor);
-    expect(keyOwner([picker])).toBe(null);
-  });
 });
 
 describe("escapeTarget", () => {
@@ -129,12 +123,6 @@ describe("escapeTarget", () => {
     const picker = layer({ kind: "modal", onEscape: close });
     const dropdown = layer({ kind: "popover" });
     expect(escapeTarget([picker, dropdown], false)).toBe(picker);
-  });
-
-  it("goes to a layer that leaves the other keys alone", () => {
-    const editor = layer({ onEscape: close, escapeFromFields: false });
-    const stickers = layer({ onEscape: close, blocksKeys: false });
-    expect(escapeTarget([editor, stickers], false)).toBe(stickers);
   });
 
   it("from a text field: the top layer's unless it leaves fields alone, and then nobody's", () => {

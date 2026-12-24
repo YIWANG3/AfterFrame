@@ -1,5 +1,5 @@
-// The inspector of one layer: a text's, a sticker's or a wash's controls. The Text and the
-// Frame panels, and Properties, show it for the layer they edit. Over a template's element, a
+// The inspector of one layer: a text's, a sticker's or a wash's controls, which Properties
+// shows for the layer that is selected. Over a template's element, a
 // row to restore it as its template has it and to detach it, a node of the user's own
 // (docs/edit-document.md 3.9, U2), and beside each control a dot that puts back what it
 // changed. A text or a sticker on a photo with its depth has where it is in that depth (8.7).

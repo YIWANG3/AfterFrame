@@ -31,9 +31,8 @@ export function useLayerSelection({ doc, layout }) {
   };
 }
 
-/** Whether a click in the layers panel adds what it is on to the selection or takes it away: ⇧
- *  as it did in the Text tool's list, ⌘ too, Ctrl on Windows (8.2). (On the canvas ⌘ picks what
- *  is in a group: layers/picking.js.) */
+/** Whether a click in the layers panel adds what it is on to the selection or takes it away: ⇧,
+ *  ⌘, Ctrl on Windows (8.2). (On the canvas ⌘ picks what is in a group: layers/picking.js.) */
 export const togglesSelection = (event) => !!(event.shiftKey || event.metaKey || event.ctrlKey);
 
 /** Whether a selected id can stay: it is a row of the document (layerTree.selectableIds),

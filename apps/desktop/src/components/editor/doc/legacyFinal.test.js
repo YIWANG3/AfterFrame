@@ -456,7 +456,7 @@ describe("what is not the template's", () => {
     expect(made.frame).toBeNull();
   });
 
-  it("what the Frame tool added is on the artboard, over the photo too", () => {
+  it("what the frame's panel added is on the artboard, over the photo too", () => {
     const info = plate({ id: "info", fromPreset: true, x: 0.2, y: 0.5, tokenSource: { content: "{camera_model}" }, text: "Canon EOS R5" });
     const logo = createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 300, naturalHeight: 100, sourceLabel: "Me" }, { id: "logo", fromPreset: true, x: 0.8, y: 1.1, scale: 0.1, logoRef: { source: "personal", id: "me", color: null } });
     const made = documentOf({ canvas: { ...bareCanvas, pad: { ...bareCanvas.pad, bottom: 0.2 }, bg: { color: "#ffffff" } }, layers: [info, logo] }, REAL);

@@ -1039,7 +1039,7 @@ function operations(chance, sides) {
       const group = newGroup();
       history.command((now) => withChildren(now, parent, [...childrenOf(now, parent), group]));
     },
-    // Copied, with groups or not, and pasted as the Text tool does it: what it was grouped as,
+    // Copied, with groups or not, and pasted as the editor does it: what it was grouped as,
     // but for the groups that are empty.
     pastedGrouped() {
       usual.copiedNodes();

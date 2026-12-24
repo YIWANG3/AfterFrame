@@ -903,7 +903,7 @@ describe("detachElement", () => {
   });
 });
 
-// What the Frame panel asks before it puts the camera's logo in a frame that has none: of
+// What the artboard's panel asks before it puts the camera's logo in a frame that has none: of
 // the document, whether or not the camera has a picture for it now.
 describe("hasCameraLogo", () => {
   const logo = { source: { kind: "brand-logo", logoRef: { variant: "symbol", kind: null, strict: false }, bind: "driver" } };
@@ -1001,7 +1001,7 @@ describe("what is the user's own on the artboard", () => {
 });
 
 describe("photoBgPatch", () => {
-  // The canvas as the Frame panel has it (transition.js's state).
+  // The canvas as the artboard's panel has it (transition.js's state).
   const canvasOf = (doc) => canvasToLegacy(boardOf(doc), photoOf(doc), { mockup: null, scrim: null });
   const BLUR = { mode: "blur", blur: 50 };
   const PALETTE = { mode: "palette" };

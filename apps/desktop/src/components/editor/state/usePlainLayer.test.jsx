@@ -220,7 +220,7 @@ describe("its colours", () => {
   });
 
   // R4 second review: a cut dragged while the colours were not wanted (the crop tool, no
-  // palette background), wanted a while later (the Frame tool opened), has long been still.
+  // palette background), wanted a while later (a frame's panel shown), has long been still.
   it("of a cut dragged before they were wanted are read at once when they are", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {

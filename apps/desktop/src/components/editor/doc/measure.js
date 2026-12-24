@@ -23,7 +23,7 @@ const MOST_KEPT = 2000;
  *     made before is another's
  *   isLoaded(text, font) → boolean: the font a text is measured in has loaded
  *     (fontFaces.fontLoaded). Its width is kept when fonts load: any font loading, also
- *     one no text is in (the Frame tool's previews load every frame font), would
+ *     one no text is in (the templates' thumbnails load every frame font), would
  *     otherwise have every text measured again. Without it, or where it throws, every
  *     width is forgotten
  * @returns {{ measure, forget, close }} measure: as resolveArtboard's env has it.

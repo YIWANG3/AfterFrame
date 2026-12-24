@@ -1,4 +1,4 @@
-// The photo's colours, for the Frame panel's swatch of them.
+// The photo's colours, for the artboard's panel's swatch of them.
 
 import { useEffect, useRef, useState } from "react";
 

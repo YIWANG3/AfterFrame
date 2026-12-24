@@ -136,8 +136,8 @@ const missingOf = ({ missing }) => (missing ? { missing } : null);
 
 const userFrameTemplates = async () => (await api.listFrameTemplates?.().catch(() => null)) || [];
 
-// A frame template on a photo, as the editor's Frame panel puts it on, its options as the
-// panel's commands, saved by the editor's own save (applyFrame.js). The photo's pixels are
+// A frame template on a photo, as the editor puts it on, its options as its panels'
+// commands, saved by the editor's own save (applyFrame.js). The photo's pixels are
 // read from `pixelPath` (a RAW's rendition); the result is a version of `originPath`,
 // with its EXIF, and in the catalog, or the frame failed.
 // With a `document`, the edit stored with a file made of that photo, the template goes in
@@ -202,7 +202,7 @@ async function handleCapabilities() {
     collage_group_sizes: GROUP_SIZE_OPTIONS,
     collage_max_per_page: MAX_TEMPLATE_COUNT,
     edit_layer_types: ["text", "sticker"],
-    // apply_frame's options: the canvas ratios the frame tool offers (any W:H
+    // apply_frame's options: the canvas ratios the editor offers (any W:H
     // works) and the cameras a mockup template can show.
     frame_ratios: FRAME_RATIOS,
     frame_cameras: frameCameras(),

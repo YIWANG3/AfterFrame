@@ -1,9 +1,10 @@
-// The Frame panel's templates: a compact strip (it scrolls sideways; the chevron expands it
-// to a grid), the user's own first, in the cells of TemplateCell. "Save as template" keeps
-// the current look as one; Clear, there only while a template is on, takes it off. Under
-// the templates, while there is any, what of the one that is on was changed and deleted
-// (docs/edit-document.md 7.4, U2): how many changed, the deleted ones to put back one by
-// one, and Restore all. The changed ones are not listed: their rows have a dot.
+// The templates in the artboard's and the instance's panel: a compact strip (it scrolls
+// sideways; the chevron expands it to a grid), the user's own first, in the cells of
+// TemplateCell. "Save as template" keeps the current look as one; Clear, there only while a
+// template is on, takes it off. Under the templates, while there is any, what of the one that
+// is on was changed and deleted (docs/edit-document.md 7.4, U2): how many changed, the deleted
+// ones to put back one by one, and Restore all. The changed ones are not listed: their rows
+// have a dot.
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

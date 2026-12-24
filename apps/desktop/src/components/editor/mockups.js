@@ -1,6 +1,6 @@
 // The camera mockups in frame-mockups/: which cameras there are, which one a
 // photo gets, and their pictures. Deleting the folder takes the feature away
-// cleanly: there are then no mockups and the frame tool doesn't offer one.
+// cleanly: there are then no mockups and no template offers one.
 //
 // The pictures load as data URLs (a chunk each, fetched the first time a
 // camera is used): a picture from the packaged app's file:// pages would taint

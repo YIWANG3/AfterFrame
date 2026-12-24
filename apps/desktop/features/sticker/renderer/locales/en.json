@@ -1,13 +1,8 @@
 {
-  "tool": "Sticker",
   "sidebar": "Stickers",
-  "addLayer": "Add sticker layer",
-  "hideLayerPicker": "Hide sticker picker",
   "inLibrary": "{{count}} stickers",
   "library": "Library",
   "search": "Search stickers…",
-  "noStickers": "No stickers yet",
-  "emptyHint": "Make your first one by extracting a subject from the current image.",
   "star": "Star",
   "unstar": "Unstar",
   "delete": "Delete",

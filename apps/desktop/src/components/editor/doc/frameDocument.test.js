@@ -1,6 +1,6 @@
 // apply_frame's document (R2's C8): the photo's, as an empty recipe makes it, with the
 // template put on and the options given after, planned as the editor plans the same
-// template put on the same photo in its Frame panel.
+// template put on the same photo.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
@@ -36,7 +36,7 @@ const recipeBase = (s1) => docFromAgentRecipe({}, { s1, source: SOURCE, blobs: c
 // The editor's, of a photo it has just opened.
 const editorBase = (s1) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { normalizedCrop: null, s1, source: SOURCE, blobs: createBlobStore(), env });
 
-// The Frame panel's: the template put on (applyFramePreset), laid out with its colours
+// The editor's: the template put on (applyFramePreset), laid out with its colours
 // (layOutColoured), planned as the save plans it.
 function editorPlan(s1, template) {
   const doc = applyTemplate(editorBase(s1), componentFromBuiltin(template), { exif });

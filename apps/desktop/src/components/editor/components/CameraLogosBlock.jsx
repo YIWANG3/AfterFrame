@@ -1,4 +1,4 @@
-// "Camera logo" in the Frame tool: this photo's camera, in two rows.
+// "Camera logo" in the artboard's panel: this photo's camera, in two rows.
 //   Brand (every model of it): the built-in marks, each its own cell (Sony's
 //   α and SONY), or the logo of mine the brand was given.
 //   Model (this one only; a drone's lenses named the same are one): its own

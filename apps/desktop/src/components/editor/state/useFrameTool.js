@@ -1,4 +1,4 @@
-// The Frame tool's templates: a thumbnail of each on this photo, this camera's logos,
+// The frame's templates: a thumbnail of each on this photo, this camera's logos,
 // and the user's own templates saved, renamed and deleted. A template is put on as an
 // instance of it in the edit's document (EditorOverlay, doc/frameCommands.js). What
 // they are made with (the EXIF, the profile, the logo registry …) is read by
@@ -76,7 +76,7 @@ export function useFrameTool({
   // ── This photo's camera logos ───────────────────────────────────────────
   // The camera's brand and model (as the app names them), the built-in marks
   // of each, and which of my logos the brand and the model were given: the
-  // Frame tool's camera logo rows.
+  // artboard's camera logo rows.
   const cameraLogo = useMemo(() => {
     if (!logos) return null;
     const names = cameraNamesFor(exif, logos.base, logos.namer);
@@ -208,7 +208,7 @@ export function useFrameTool({
   }, [active, plainReady, thumbsKey, logos, thumbsDepth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The photo's camera has no mockup picture (a phone, a maker not here, no
-  // EXIF): the Frame panel says so. { camera: its name or null } or null.
+  // EXIF): the camera's section says so. { camera: its name or null } or null.
   const mockupMissing = useMemo(() => {
     const labelled = labelledExif(exif, logos);
     if (mockupMatchFor(labelled) !== "none") return null;

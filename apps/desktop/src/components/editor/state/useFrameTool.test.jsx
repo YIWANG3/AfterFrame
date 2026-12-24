@@ -1,5 +1,5 @@
-// What the Frame tool draws its thumbnails on: the photo as it is seen, and when. And
-// what it saves as a template. How each is drawn is frameThumbnails.test.js's.
+// What the templates' thumbnails are drawn on: the photo as it is seen, and when. And
+// what is saved as a template. How each is drawn is frameThumbnails.test.js's.
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";

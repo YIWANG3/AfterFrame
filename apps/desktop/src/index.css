@@ -784,7 +784,7 @@ aside.border-l [class*="fill-\[rgb(225"] { fill: rgb(var(--accent-color)); color
 aside.border-l .bg-hover { background: var(--fill); }
 aside.border-l .border-accent\/50 { border-color: transparent; }
 
-/* ───────── 8b · 编辑器面板 / 工具栏:零分割线,用留白分组(Apple 侧栏做法),分组标题略提亮承担分组职责 ───────── */
+/* ───────── 8b · 编辑器右侧面板和它上面的插入栏:零分割线,用留白分组(Apple 侧栏做法),分组标题略提亮承担分组职责 ───────── */
 [data-editor-wheel-scope="panel"] .border-b, [data-editor-wheel-scope="panel"] .border-t,
 [data-editor-wheel-scope="panel"] .border-l, [data-editor-wheel-scope="panel"] .border-r { border-color: transparent; }
 [data-editor-wheel-scope="panel"] .px-4.py-3 { padding-top: 14px; padding-bottom: 14px; }
@@ -792,7 +792,7 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 [data-editor-wheel-scope="panel"] .tracking-\[0\.14em\].text-muted2 { color: rgb(var(--muted-text)); }
 [data-editor-wheel-scope="panel"], .fixed.inset-0[data-layer="editor"] .rounded-xl.border.bg-chrome\/95 { border-color: transparent; background: var(--pop); }
 /* 面板底栏(重置 / 撤销 / 重做 / 完成):浮在面板底部的玻璃条,内容从它底下滚过;滚动区底部让位 52px。
-   四个面板的底栏都是 `.border-t.px-3.py-2`;AI 面板未激活时整块 .hidden,其底栏不算数。
+   各面板的底栏都是 `.border-t.px-3.py-2`;AI 重绘那一页关着时整块 .hidden,其底栏不算数。
    面板里限高的小滚动区(下拉、logo 选单 max-h-44)不是主滚动区,不让位 */
 [data-editor-wheel-scope="panel"] { position: relative; }
 [data-editor-wheel-scope="panel"] .border-t.px-3.py-2 {
@@ -814,8 +814,9 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 [data-editor-wheel-scope="panel"] input.split-ratio-input:focus-visible {
   border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none;
 }
-/* 色板圆点:黑点在深底、白点在浅底都要靠一圈可见边;用正文色 18% 两套主题通吃 */
-[data-editor-wheel-scope="panel"] .rounded-full[class*="border-border"] { border-color: rgb(var(--text-color) / 0.18); }
+/* 色板圆点:黑点在深底、白点在浅底都要靠一圈可见边;用正文色 18% 两套主题通吃。手写弹窗不在面板里,同样要 */
+[data-editor-wheel-scope="panel"] .rounded-full[class*="border-border"],
+[data-layer="editor"] .shadow-overlay.bg-chrome .rounded-full[class*="border-border"] { border-color: rgb(var(--text-color) / 0.18); }
 /* ── 8c · 面板里仍带描边 + bg-app 的整宽容器(深度模型选择器之类):无描边、fill-2 底。字段本身见 fields.jsx ── */
 [data-editor-wheel-scope="panel"] div.w-full.rounded-md.border[class*="bg-app"] { border-color: transparent; background-color: var(--fill-2); }
 /* 分段组(斜体 / 下划线 …):外框去线换 fill 底 */
@@ -829,8 +830,9 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border:hover .ml-2.flex.shrink-0,
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border:focus-within .ml-2.flex.shrink-0 { opacity: 1; }
 [data-editor-wheel-scope="panel"] .space-y-2 > [role="button"] + [role="button"] { margin-top: 2px; }
-/* 分组标题:四个面板统一 11px / 600 / 0.04em(0.14em 的字距在中文上拉得太开);贴纸面板自己那套 9px 也并进来 */
-[data-editor-wheel-scope="panel"] .tracking-\[0\.14em\], [data-editor-wheel-scope="panel"] h4.uppercase, [data-editor-wheel-scope="panel"] h2.uppercase {
+/* 分组标题:各面板和编辑器里的弹窗(手写)统一 11px / 600 / 0.04em(0.14em 的字距在中文上拉得太开);贴纸那两页自己的 9px 也并进来 */
+[data-editor-wheel-scope="panel"] .tracking-\[0\.14em\], [data-layer="editor"] .shadow-overlay.bg-chrome .tracking-\[0\.14em\],
+[data-editor-wheel-scope="panel"] h4.uppercase, [data-editor-wheel-scope="panel"] h2.uppercase {
   font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: rgb(var(--muted-text));
 }
 
@@ -874,8 +876,6 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
    底栏按钮 8px,关闭钮圆形;字段的圆角由 fields.jsx 自带 */
 .shadow-overlay.bg-chrome .border-t.px-4.py-3 { border-color: transparent; padding-top: 4px; justify-content: flex-end; }
 .shadow-overlay.bg-chrome .border-t.px-4.py-3 > * { order: 2; border-radius: 8px; }
-/* 手写弹窗是从文字面板里渲染出来的,DOM 上仍在编辑器面板作用域内,面板的字段 / 按钮圆角规则会把它的底栏按钮拆成 5 和 8 两档;这里压回统一的 8 */
-[data-editor-wheel-scope="panel"] .shadow-overlay.bg-chrome .border-t.px-4.py-3 > * { border-radius: 8px; }
 .shadow-overlay.bg-chrome .border-t.px-4.py-3 > [class*="accent-color"] { order: 3; }
 .shadow-overlay.bg-chrome .border-t.px-4.py-3 > [class*="rose-"] { order: 1; margin-right: auto; }
 .shadow-overlay.bg-chrome button.p-1.rounded-md { border-radius: 999px; }

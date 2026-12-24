@@ -346,7 +346,7 @@ describe("the version", () => {
     expect([env.version, env.measured()]).toEqual([version + 1, measured + 2]);
   });
 
-  // The Frame tool's previews load every frame font, whatever the frame is in.
+  // The templates' thumbnails load every frame font, whatever the frame is in.
   it("goes up for a font that loaded that no text is in, and measures nothing again", async () => {
     const FONT = { fontPx: 20, weight: 400, italic: false, family: "Outfit", tracking: 0 };
     layouts.asks = (laidWith) => laidWith.measure("Canon", FONT);

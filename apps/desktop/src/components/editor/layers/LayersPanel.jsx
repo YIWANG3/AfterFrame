@@ -21,7 +21,7 @@ import { dropOf, zoneOf } from "./layerTree";
 import { onTreeKey } from "./treeKeys";
 import { useLayerTree } from "./useLayerTree";
 
-// The same material as the tool's card on the right (PanelChrome): the editor's skin
+// The same material as the card on the right (PanelChrome): the editor's skin
 // gives it --pop and no border (index.css, 8b).
 const CARD = "pointer-events-auto rounded-xl border border-border/60 bg-chrome/95 shadow-overlay backdrop-blur-xl";
 
@@ -106,9 +106,8 @@ function zoneUnder(row, event) {
  *   doc, layout: the edit's; selectedIds, onSelectionChange(next | (prev) => next): the
  *     editor's one selection (useLayerSelection)
  *   onPick(next | (prev) => next): what the user picks here (a row clicked, ⇧ or ⌘ clicked,
- *     its menu opened, the arrows in the tree), which the right card follows
- *     (inspect/usePanelFollow.js); onSelectionChange where there is none. What the panel
- *     selects of itself, the next row after a Delete, is onSelectionChange's
+ *     its menu opened, the arrows in the tree); onSelectionChange where there is none. What
+ *     the panel selects of itself, the next row after a Delete, is onSelectionChange's
  *   depth: whether the photo has a depth field; size: the artboard's export size
  *   photoThumb: the photo's row's picture (PhotoThumb's source, and onDrawn), or none
  *   frozen: every row locked, its buttons not to be pressed, nothing named, dragged or

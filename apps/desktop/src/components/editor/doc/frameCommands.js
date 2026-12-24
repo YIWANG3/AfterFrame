@@ -112,7 +112,7 @@ export function ownCanvas(doc) {
 }
 
 // A colour without a mode is a solid one, and none is white. One with a mode is kept
-// whole: the frame panel keeps a gradient and a blur in a solid one, for when it is
+// whole: the artboard's panel keeps a gradient and a blur in a solid one, for when it is
 // switched back. A copy, so the template's own stays as it is.
 function fillOfTemplate(bg) {
   if (!bg?.mode) return fillFromLegacy({ color: bg?.color || "#ffffff" });
@@ -184,8 +184,8 @@ const PHOTO_BG_PAD = 0.08;
 const PHOTO_BG_STYLE = Object.freeze({ radius: 15, shadow: 45 });
 
 /**
- * What another background changes of the canvas, as the Frame panel and apply_frame put
- * it on. A background made from the photo needs room to show: with no margin yet (a
+ * What another background changes of the canvas, as the artboard's panel and apply_frame
+ * put it on. A background made from the photo needs room to show: with no margin yet (a
  * template's own counts, a ratio does not: it only widens one axis, and picking it before
  * or after the background ends the same) it gets one, and the photo soft corners and a
  * shadow unless it has a style, so it sits on it. Only when the background before was

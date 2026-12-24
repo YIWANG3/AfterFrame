@@ -20,8 +20,8 @@ import { testHooks } from "../../../testHooks";
 import { IN_MEMORY } from "./canvasHelpers";
 import { workerPool } from "./workerPool";
 
-// The most reads in workers at once: the Frame tool's start reads a few canvases
-// together (its thumbnails' photo, the layer row's, what is under the frame).
+// The most reads in workers at once: the templates shown read a few canvases
+// together (their thumbnails' photo, the layer row's, what is under the frame).
 export const READERS = 4;
 
 const readers = workerPool(

@@ -1,6 +1,4 @@
 {
-  "tool": "LUT",
-  "title": "LUT",
   "add": "添加 LUT",
   "importFiles": "导入 LUT 文件…",
   "importFilesHint": "复制进 LUT 库，原文件挪走、删掉都不影响",

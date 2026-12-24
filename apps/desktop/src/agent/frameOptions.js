@@ -1,8 +1,8 @@
-// apply_frame's options, as the commands the editor's Frame panel gives once a template is
+// apply_frame's options, as the commands the editor's panels give once a template is
 // on: the background (a colour, the photo's colours, the photo blurred, how blurred), a
 // canvas ratio, the photo's corners and shadow, and which camera a mockup shows. A
-// background made from the photo brings its margin, corners and shadow as the panel's
-// does (photoBgPatch). The frame's text and logos then have the colours the editor gives
+// background made from the photo brings its margin, corners and shadow as the artboard's
+// panel does (photoBgPatch). The frame's text and logos then have the colours the editor gives
 // them on it: the layout's (doc/frameColors.js).
 
 import { boardOf, patchBoard, patchPhoto, photoOf } from "../components/editor/doc/commands";
@@ -39,7 +39,7 @@ export function frameCameras() {
 
 export const FRAME_RATIOS = CANVAS_ASPECTS;
 
-// The canvas as the Frame panel has it (transition.js's state), and a change of it written
+// The canvas as the artboard's panel has it (transition.js's state), and a change of it written
 // to the document as the panel's is (transition.js's MADE).
 const canvasOf = (doc) => canvasToLegacy(boardOf(doc), photoOf(doc), { mockup: null, scrim: null });
 
@@ -71,7 +71,7 @@ function backgroundOf(o, bg) {
 }
 
 /**
- * `options` as the Frame panel's commands on `doc`, a template on it already (applyTemplate):
+ * `options` as the panels' commands on `doc`, a template on it already (applyTemplate):
  * { background: "blur" | "palette" | "#rrggbb", backgroundBlur: 0..100, ratio: "4:5" |
  * "none", photoCorner: 0..100, photoShadow: 0..100, camera: a mockup id or "auto" }. The
  * document itself when there is nothing to change. Throws on a value the template cannot

@@ -383,7 +383,7 @@ describe("the history, step by step as it is without React", () => {
   }
 });
 
-// What the Frame tool does besides, and what it is laid out with. Shorter: each step lays
+// What a frame's panels do besides, and what it is laid out with. Shorter: each step lays
 // a frame out.
 const FRAMED = [...USUAL, "template", "template", "noTemplate", "camera", "cameraSlider", "surroundings", "surroundings"];
 const FRAMED_STEPS = 150;
@@ -1444,7 +1444,7 @@ for (const strict of [false, true]) {
 
     it("that is open is one step and the baseline, whatever was made before it came", () => {
       const base = { ...HALF, aspectKey: "1:1" };
-      run((h) => h.applyLayers(() => TEXT)); // the text tool is there before the picture is
+      run((h) => h.applyLayers(() => TEXT)); // a text can be there before the picture is
       zoomTo(3);
       run((h) => h.seed(base, photo(OTHER_SHAPE)));
       expect([at(), editor.editorState, editor.layers, editor.cropView]).toEqual([[0, 1], base, TEXT, { zoom: 1 }]);

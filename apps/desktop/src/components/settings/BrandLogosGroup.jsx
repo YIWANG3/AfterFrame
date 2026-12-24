@@ -3,7 +3,7 @@
 // logo of mine, for every model; a model's is its own, or the brand's. Click
 // a model's name to rename it (a drone's lenses named the same are one
 // camera, sharing a model logo); a brand with no built-in logo can be named
-// too. The Frame tool's camera logo rows change the same choices.
+// too. The camera logo rows of the editor's artboard change the same choices.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

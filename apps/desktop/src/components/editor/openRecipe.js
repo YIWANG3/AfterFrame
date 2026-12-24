@@ -75,7 +75,7 @@ const named = (key, via) => ({ key, ...(via && { values: { context: via } }) });
  *   via: where that is so of a picture made of the original, how it was made ("repaint",
  *     "flatten"); else null
  *   says: [{ key, values }] of the editor's strings, in the order they are said
- *   inSplit: whether it opens in the Split tool: a slice, whose set is what is made again
+ *   inSplit: whether it opens in Split: a slice, whose set is what is made again
  *   resetsCrop: whether the turns and the crop go: the picture has another shape by now
  */
 export function openRecipe(answer, { capabilities = null, from, size = null } = {}) {

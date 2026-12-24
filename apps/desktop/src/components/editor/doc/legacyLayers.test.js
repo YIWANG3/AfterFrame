@@ -84,7 +84,7 @@ describe("the layers of a document", () => {
   });
 });
 
-// What the Frame panel puts on the artboard: made there, of its lengths already.
+// What the artboard's panel puts on it: made there, of its lengths already.
 describe("placedAt", () => {
   const env = envOf(CANON);
   const { size } = resolveArtboard(docOf([]), env); // 1.5 × 1.3 R

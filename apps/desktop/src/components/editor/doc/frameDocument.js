@@ -1,5 +1,5 @@
-// A photo's document with a template on it, as the editor's Frame panel makes it: the
-// template put on first (applyTemplate), then apply_frame's options as the panel's own
+// A photo's document with a template on it, as the editor makes it: the
+// template put on first (applyTemplate), then apply_frame's options as its panels' own
 // commands after it (frameOptionsToCommands), then laid out with the colours the app
 // gives a frame, and planned. apply_frame's; the template thumbnails' (C9).
 

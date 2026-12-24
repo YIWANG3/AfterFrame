@@ -1,4 +1,4 @@
-// The camera logo chooser (the Frame tool's, Settings' too): each logo of mine in it has a
+// The camera logo chooser (the artboard's panel's, Settings' too): each logo of mine in it has a
 // delete button that is always there.
 
 import { describe, expect, it, vi } from "vitest";

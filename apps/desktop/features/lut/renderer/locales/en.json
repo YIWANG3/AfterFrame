@@ -1,6 +1,4 @@
 {
-  "tool": "LUT",
-  "title": "LUT",
   "add": "Add LUTs",
   "importFiles": "Import LUT files…",
   "importFilesHint": "Copied into the LUT library; the originals can move or go",
