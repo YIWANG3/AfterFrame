@@ -149,8 +149,17 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     mode: excludedFacets.includes(facet) ? "exclude" : "include",
     onMode: (mode) => onChange(withExcluded(f, facet, mode === "exclude")),
   });
-  const tagModes = tagMatchModes(toList(f.tag).length);
-  const tagMode = tagMatchMode({ excluded: excludedFacets.includes("tag"), tagMatch: f.tag_match, pickedCount: toList(f.tag).length });
+  const tagCount = toList(f.tag).length;
+  const tagModes = tagMatchModes(tagCount);
+  const tagMode = tagMatchMode({ excluded: excludedFacets.includes(tagCount ? "tag" : "tag_group"), tagMatch: f.tag_match, pickedCount: tagCount });
+  // One gesture can replace a whole group with its remaining members. Apply
+  // both parts together so a second update cannot restore the old filter.
+  const selectTags = (tags, groups, mode = tagMode) => {
+    let next = setOrDelete(setOrDelete(f, "tag", tags), "tag_group", groups);
+    next = setOrDelete(next, "tag_match", Array.isArray(tags) && (mode === "all" || mode === "by_group") ? mode : undefined);
+    next = withExcluded(next, "tag", mode === "exclude" && !isEmptyValue(tags));
+    onChange(withExcluded(next, "tag_group", mode === "exclude" && !isEmptyValue(groups)));
+  };
   // Whether a facet has anything to offer in this view; the ones not listed
   // always do. One with nothing is left off the bar unless it is filtering:
   // counts follow the other filters, so its options can run out while its
@@ -248,18 +257,12 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           groups={facetValues?.tag_groups || []}
           ungroupedCount={facetValues?.ungrouped_tag_count || 0}
           emptyNote={emptyNote("tag")}
-          onSearch={(q, group) => api.searchFacet({ field: "tag", q, group, limit: 60, ...(facetScope || {}) })}
-          // A match mode only means something with several tags; a single pick drops it.
-          onSelect={(v) => onChange(setOrDelete(setFacet("tag", "tag", v), "tag_match", Array.isArray(v) ? f.tag_match : undefined))}
-          // "Any tag of the group" shares the chip and the exclude switch with the tags.
-          onSelectGroups={(v) => onChange(setFacet("tag_group", "tag_group", v))}
+          onSearch={(q, group, limit = 60) => api.searchFacet({ field: "tag", q, group, limit, ...(facetScope || {}) })}
+          onSelect={selectTags}
           modes={tagModes}
           mode={tagMode}
-          onMode={(mode) => onChange(setOrDelete(
-            withExcluded(withExcluded(f, "tag", mode === "exclude"), "tag_group", mode === "exclude" && toList(f.tag_group).length > 0),
-            "tag_match", mode === "all" || mode === "by_group" ? mode : undefined,
-          ))}
-          excluded={excludedFacets.includes("tag")}
+          onMode={(mode) => selectTags(f.tag, f.tag_group, mode)}
+          excluded={tagMode === "exclude"}
         />
       );
       case "asset_type": return (

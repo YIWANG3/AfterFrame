@@ -533,6 +533,7 @@
     "tagMore_other": "还有 {{count}} 个",
     "ungrouped": "未分组",
     "anyInGroup": "有这组里任意一个标签",
+    "tagGroupLoadFailed": "未能加载组内全部标签，请重试。",
     "clearFileNames": "移除这份清单"
   },
   "ocr": {
