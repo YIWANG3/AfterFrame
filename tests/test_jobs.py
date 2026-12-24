@@ -506,8 +506,14 @@ class AiRepaintOriginTest(unittest.TestCase):
         shutil.copyfile(self.source, edit)
         register_image_file(self.connection, self.catalog, edit, origin_path=raw)
 
+        # A JPG of the RAW's name takes what is called after it into its set: it is
+        # the RAW's repaint all the same.
+        self.connection.execute(
+            "UPDATE resource_set_items SET parent_asset_id = ? WHERE asset_id = ?", (photo, version)
+        )
+
         history = list_repaint_history(self.connection, str(raw.resolve()), catalog_root=self.catalog.root)
-        self.assertEqual([entry["asset_id"] for entry in history], [older, version])
+        self.assertEqual([(entry["asset_id"], entry["parent_asset_id"]) for entry in history], [(older, raw_id), (version, raw_id)])
         self.assertTrue(all(entry["preview_path"] for entry in history))
 
 

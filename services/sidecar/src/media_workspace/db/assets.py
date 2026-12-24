@@ -838,7 +838,9 @@ def list_catalog_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
 
 def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, catalog_root: Path | None = None) -> list[dict]:
     """Every AI repaint of the photo at *asset_path*, the newest first: those in
-    its resource set or, for a RAW, those made from it.
+    its resource set or, for a RAW, those made from it. The set also has the
+    copies saved of the photo, so `parent_asset_id` says what each was made of;
+    None where that is not known.
 
     With *catalog_root*, each record carries `preview_path`: the version's
     512 px catalog preview, so a list of versions can show what each one
@@ -854,7 +856,8 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
     if not photo:
         return []
 
-    if photo["asset_type"] == "raw":
+    is_raw = photo["asset_type"] == "raw"
+    if is_raw:
         # A RAW is in no resource set: what is made from it is linked to it by
         # the registry, which does not say how it was made. The jobs do. Those
         # of an older version only have the RAW's path.
@@ -893,7 +896,7 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
             "asset_id": repaint["asset_id"],
             "output_path": repaint["canonical_path"],
             "preview_path": str((catalog_root / preview_relative).resolve()) if catalog_root and preview_relative else None,
-            "parent_asset_id": repaint["parent_asset_id"],
+            "parent_asset_id": photo["asset_id"] if is_raw else repaint["parent_asset_id"],
         }
         # What it was made with. By the asset and not the file: the user may
         # have renamed or moved the file since.
