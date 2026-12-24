@@ -573,9 +573,10 @@ const addText = {
     await clear(layerText);
     await type(layerText, "PACIFIC");
     await sleep(600);
-    // Over the rock's shoulders, half of it against the sky.
+    // Over the rock's shoulders, half of it against the sky: by the photo's height, which the
+    // panels beside it have a say in.
     const title = () => document.querySelector("[data-selection-handle]")?.parentElement;
-    await drag(title, 0, -innerHeight * 0.17);
+    await drag(title, 0, -0.28 * document.querySelector("[data-editor-photo-pan-hotspot]").getBoundingClientRect().height);
     await sleep(700);
   },
 };

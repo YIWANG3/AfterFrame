@@ -1,9 +1,9 @@
 // The layer canvas on the web (R5's C4): in dev mode, under StrictMode, which mounts
 // the editor, takes it down and mounts it again, the stage's one layer canvas draws a
 // text and settles, and draws it again from what it kept after Crop, which has no layers.
-// And the site demo's tools tour: its title, put behind the subject on the fake depth
-// and moved over the rock by the visitor, is the photo where the subject is and the
-// title's colour elsewhere, as the layer canvas draws it.
+// And the site demo's tools tour: its title, moved over the rock's top and put behind the
+// subject on the fake depth, is the photo where the subject is and the title's colour
+// elsewhere, as the layer canvas draws it.
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { openTool } = require("../e2e/helpers/app");
@@ -113,7 +113,7 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   expect(Math.abs(again - first), `its ink ${again} against ${first} before`).toBeLessThanOrEqual(first * 0.05);
 });
 
-test("the tools tour's title behind the subject, moved over the rock: the photo where the subject is, the title's colour elsewhere", async ({ page }) => {
+test("the tools tour's title behind the subject: the photo where the subject is, the title's colour elsewhere", async ({ page }) => {
   test.setTimeout(120_000);
   // The size the home page gives the app at 1440 × 900 (04-site-demos).
   await page.setViewportSize({ width: 1120, height: 700 });
@@ -126,22 +126,12 @@ test("the tools tour's title behind the subject, moved over the rock: the photo 
   const id = await page.evaluate(() => window.__afterframeTest.getState().layers.find((layer) => layer.type === "text" && /pacific/i.test(layer.text))?.id);
   expect(id, "the tour's title").toBeTruthy();
   expect(await settledNode(page, id), "drawn behind the subject").toMatchObject({ drawn: true, occluded: true });
-  // The tour leaves it on the photo's top edge, over the sky only (its drag is a part of
-  // the window's height, and the photo is small at this size): the visitor drags it down
-  // over the rock's top, its middle 0.27 of the photo down, all of it on the photo. (The
-  // fake depth there: the sky 0, the rock 12 to 15 of 255; the tour's slide to 1 hides
-  // all but the sky.)
+  // Where the tour leaves it, over the rock's top. (The fake depth there: the sky 0, the
+  // rock 12 to 15 of 255; the tour's slide to 1 hides all but the sky.)
   const onPhoto = await page.locator("[data-frame-photo]").boundingBox();
-  const start = await hitBox(page, id);
-  const [x, y] = [start.x + start.width / 2, start.y + start.height / 2];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, onPhoto.y + onPhoto.height * 0.27, { steps: 8 });
-  await page.mouse.up();
   const box = await hitBox(page, id);
   expect(box.y, "all of it on the photo").toBeGreaterThan(onPhoto.y);
   expect(box.y + box.height, "all of it on the photo").toBeLessThan(onPhoto.y + onPhoto.height);
-  expect(await settledNode(page, id), "still behind the subject").toMatchObject({ drawn: true, occluded: true });
   const shown = await stage(page);
 
   // It in front of everything (the document as it is, but with nothing hiding it: its
