@@ -199,7 +199,7 @@ taken by then):
 | `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (Windows, the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). The engine is the build's own again once the editor closes. |
 | `getLastEncode(by)`, `getWorkerReads(by)` | The canvases encoded so far and how the last one was, `{ count, path, format }`, and how many canvases a worker read back. Both of all callers together, or of one: `by` is `"save"` or `"sticker"` for an encode, and `"frame-thumbs"` (the Frame panel's thumbnails), `"layer-thumb"` (the photo's row in the layers panel), `"layout-samples"` (what is under a frame's text), `"palette"` (the photo's colours) or `"other"` for a read. |
 | `getFrameThumbsMade()` | How many sets of the Frame panel's thumbnails were made and shown: one more each time they are all drawn again. |
-| `openTool(key)` | Opens a tool the way a click on the rail does (`selectTool`), by its key (`inspect`, `crop`, `lut`, `split`, `text`, `frame`, `sticker`, `ai`), or one of two intents: `image` selects the photo and opens Properties, `artboard` selects the artboard and opens Properties. It resolves `{ tool, panel }` once `[data-editor-panel]` of that panel is on the page. It throws on a label (the rail's names follow the language), on a key it does not know, on a tool this build lacks (LUT, Sticker, AI, by the rail's own rule), and after 5 s, naming the tool and panel there are then. `setTool` stays the bare switch, with no wait, and none of what `selectTool` does on the way: it does not make a run of layer edits still waiting a step before Split (R3). Use `openTool("split")` to go into Split as the rail does. |
+| `openTool(key)` | Opens a tool the way a click on the rail does (`selectTool`), by its key (`inspect`, `crop`, `lut`, `split`, `text`, `frame`, `sticker`, `ai`), or one of two intents: `image` selects the photo and opens Properties, `artboard` selects nothing and opens Properties, which then shows the artboard. It resolves `{ tool, panel }` once `[data-editor-panel]` of that panel is on the page. It throws on a label (the rail's names follow the language), on a key it does not know, on a tool this build lacks (LUT, Sticker, AI, by the rail's own rule), and after 5 s, naming the tool and panel there are then. `setTool` stays the bare switch, with no wait (it throws on a key that is no tool's as well), and none of what `selectTool` does on the way: it does not make a run of layer edits still waiting a step before Split (R3). Use `openTool("split")` to go into Split as the rail does. |
 | `getState().panel` | The right card's panel now: the tool's key outside Properties, and in Properties `artboard`, `image`, `instance`, `layer` or `multi`. |
 | `getLayout()` | The layout of the edit (in R): `size`, `pad`, `bands`, the photo's box and every node's box. |
 | `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
@@ -229,7 +229,9 @@ photos they make at test time.
 A selection made through `selectLayers` never makes the right card follow: only
 the user's own picks in the layers panel do (click, ⇧ or ⌘ click, the row menu,
 the arrows in the tree). In `e2e/helpers/app.js`, `openTool(window, key)` and
-`panelOf(window)` wrap the first two.
+`panelOf(window)` wrap the first two, `openEditorOn(window, item, key)` opens a
+photo in a tool the same way, and `pickTool(window, key)` clicks the tool's own
+button, for a spec that is about the click or needs the mouse there.
 
 `openEditor(path)` gives the frame layout no EXIF, so a template has no
 camera and its texts and logo come out empty (`bar-id`'s bar is blank on the

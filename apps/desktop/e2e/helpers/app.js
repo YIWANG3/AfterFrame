@@ -625,19 +625,33 @@ async function waitForEditor(window, { preview = false, timeout = 15_000, previe
 
 // Opens the editor on `item` (a browse row, or a file path) through the test
 // backdoor, waits until it can be edited (preview decoded, first snapshot
-// taken) and selects `tool`. closeEditor is the way back: the editor is
+// taken) and opens `tool` (openTool). closeEditor is the way back: the editor is
 // gone once its Save button is.
 async function openEditorOn(window, item, tool) {
   await window.evaluate((it) => window.__afterframeTest.openEditor(it), item);
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
-  if (tool) await window.evaluate((t) => window.__afterframeTest.setTool(t), tool);
+  if (tool) await openTool(window, tool);
 }
 // The editor's tool `key` (src/components/editor/editorTools.js: crop, lut, split, text,
 // frame, sticker, ai), opened as a click on the tool rail opens it, once its panel is
-// there: { tool, panel }. A tool this build lacks, or a label, throws.
+// there: { tool, panel }. "image" and "artboard" are Properties with the photo, with
+// nothing selected. A tool this build lacks, or a label, throws.
 async function openTool(window, key) {
   return window.evaluate((k) => window.__afterframeTest.openTool(k), key);
+}
+// The same as a user does it: a click on the tool's button on the rail, found by its key
+// (its test id and its name follow the language). Gives getState() once the tool is there
+// and the edit rendered; with `rendered: false`, which is for a look at what is still on its
+// way, once the tool is there. For the web specs too: their page has the same rail.
+async function pickTool(window, key, { rendered = true } = {}) {
+  await window.locator(`[data-tool="${key}"]`).click();
+  // The rail can be there a moment before the backdoor's methods are (waitForEditor).
+  await expect.poll(() => window.evaluate(() => window.__afterframeTest.getTool?.())).toBe(key);
+  return window.evaluate(async (wait) => {
+    if (wait) await window.__afterframeTest.waitForRender();
+    return window.__afterframeTest.getState();
+  }, rendered);
 }
 // What the editor's right card shows: the panel's data-editor-panel.
 async function panelOf(window) {
@@ -692,6 +706,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };
