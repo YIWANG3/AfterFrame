@@ -39,7 +39,7 @@ import {
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
-import { ORIGINAL, isOnOriginal, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
+import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, patchLayers } from "./editor/layerEdits";
@@ -78,6 +78,7 @@ import { useEditorView } from "./editor/state/useEditorView";
 import { useOriginalPicture } from "./editor/state/useOriginalPicture";
 import { usePhotoPictures, useShownPicture } from "./editor/state/usePhotoPictures";
 import { usePhotoSources, sourcePathOf } from "./editor/state/usePhotoSources";
+import { useRepaintResults } from "./editor/state/useRepaintResults";
 import { usePointerHeld } from "./editor/state/usePointerHeld";
 import { lookOf, prepareLook } from "./editor/state/photoLook";
 import { turnedPreview } from "./editor/state/photoPictures";
@@ -204,13 +205,6 @@ function sizeOfSource(source) {
   const { width, height } = getSourceDimensions(source);
   return width > 0 && height > 0 ? { w: width, h: height } : null;
 }
-
-// How many times a photo was made into a new file it goes on as.
-const flattensOf = (doc) => sourceRowsOf(doc).filter(({ via }) => via === "flatten").length;
-
-// The document with the photo drawn from a repaint, by the job that made it (usePhotoSources,
-// `make`).
-const withRepaint = (job) => (doc, made) => takeSource(doc, { ...made, via: "repaint", job });
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited. The crop panel's Reset goes back to its geometry, and so does that of an
@@ -1318,40 +1312,9 @@ export default function EditorOverlay({
     busy: isMakingVersion, // until the edit is on the new file: that is after the save
   } : null;
 
-  // What the AI Repaint panel's list is pressed on: one of them, or a repaint of the photo that
-  // only the library has.
-  const pickVersion = ({ sid: of, jobId, assetId, path, at }) => photoSources.use(of ?? { path, assetId, at, make: withRepaint(jobId) });
-  // A repaint asked for there is what the photo is drawn from once it is done. Where the edit
-  // was made into a new file meanwhile, that is what it goes on as: the repaint has none of it.
-  // Then the edit stays as it is, it is said that the repaint is ready, and it can be used from
-  // there or from the panel, which has it from the library.
-  const flattenedRef = useRef(new Map()); // jobId → how many times it had been as that was asked for
-  function repaintStarted({ jobId }) {
-    flattenedRef.current.set(jobId, flattensOf(editRef.current.doc));
-    onRepaintStarted({ jobId });
-  }
-  async function takeRepaint({ jobId, assetId, path }) {
-    onSaveComplete?.(path);
-    const { stay } = original;
-    const repaint = { path, assetId, at: new Date().toISOString(), make: withRepaint(jobId) };
-    const before = flattenedRef.current.get(jobId);
-    const became = await photoSources.take({
-      ...repaint, make: (doc, made) => (flattensOf(doc) > before ? doc : repaint.make(doc, made)),
-    });
-    if (became !== "offered") return;
-    pushToast?.({
-      title: t("overlay.version.repaintReady"),
-      message: t("overlay.version.repaintReadyMsg"),
-      ttl: 20_000,
-      actions: [{
-        label: t("overlay.version.useRepaint"),
-        primary: true,
-        onClick: () => {
-          if (original.isOpen(stay)) void photoSources.use(repaint);
-        },
-      }],
-    });
-  }
+  const { pickVersion, repaintStarted, takeRepaint } = useRepaintResults({
+    photoSources, editRef, original, onStarted: onRepaintStarted, onSaved: onSaveComplete, pushToast, t,
+  });
 
   layoutSettleRef.current = layoutEnv.settle;
   layoutMeasureRef.current = layoutEnv.measure;
