@@ -627,6 +627,7 @@ test("the panels of a split of a repaint are written also where the editor is cl
 });
 
 test("a picture put in use while a subject is found in the other, or cut out of it, lets go of it", async () => {
+  test.skip(lacks("stickerExtract"), "this build has no cut-out");
   await openEditorOn(ctx.window, await photoFor("cliff"));
   await repainted(BLUE);
   const { at } = await editNow();

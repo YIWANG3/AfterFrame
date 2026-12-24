@@ -581,7 +581,11 @@ class MadeSourcesTest(EditRecipeCase):
             stored["sources"], {"s1": photo[source_id], "s2": photo[repaint_id], "s3": photo[moved_id], "s4": photo[repaint_id], "s5": None}
         )
         # The output, put where one was, is not that.
-        self.connection.execute("UPDATE asset_links SET recipe_json = replace(recipe_json, '/Volumes/CARD/gone.jpg', ?)", (str(output),))
+        self.connection.execute(
+            "UPDATE asset_links SET recipe_json = replace(recipe_json, ?, ?)", (json.dumps("/Volumes/CARD/gone.jpg"), json.dumps(str(output)))
+        )
+        (recipe_json,) = self.connection.execute("SELECT recipe_json FROM asset_links WHERE recipe_json IS NOT NULL").fetchone()
+        self.assertEqual(json.loads(recipe_json)["doc"]["sources"]["s5"]["path"], str(output))
         self.assertIsNone(get_edit_recipe(self.connection, answer["asset_id"])["sources"]["s5"])
 
     def test_a_file_written_over_one_has_no_recipe(self) -> None:

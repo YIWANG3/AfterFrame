@@ -1102,6 +1102,7 @@ test("a picture that is read again is seen where the one there was is, zoomed an
 });
 
 test("a subject found in the repaint in use is placed on the photo, over itself and over what covers it", async () => {
+  test.skip(lacks("stickerExtract"), "this build has no cut-out");
   const photo = await photoFor("cliff");
   await openEditorOn(ctx.window, photo, "ai");
   await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
