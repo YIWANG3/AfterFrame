@@ -500,12 +500,13 @@ test.describe("LUTs (macOS)", () => {
     await expect(cell("Invert").getByTestId("lut-favorite-badge")).toBeVisible();
     await expect(cell("Swap RB").getByTestId("lut-favorite-badge")).toHaveCount(0);
 
-    // Filtered down to one, the card keeps its height.
-    const panelHeight = () => ctx.window.locator("[data-editor-wheel-scope='panel']").evaluate((el) => el.getBoundingClientRect().height);
-    const fullHeight = await panelHeight();
+    // Filtered down to one, the card keeps its height, and the page all of the card.
+    const heights = () => ctx.window.locator("[data-editor-wheel-scope='panel'], [data-testid='lut-panel']").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    const full = await heights();
+    expect(full).toHaveLength(2);
     await ctx.window.getByTestId("lut-filter-favorites").click();
     await expect(ctx.window.locator("[data-lut-cell]")).toHaveCount(1);
-    expect(await panelHeight()).toBe(fullHeight);
+    expect(await heights()).toEqual(full);
     await expect(ctx.window.locator("[data-lut-group='favorites'], [data-lut-group='recent']")).toHaveCount(0);
 
     // And from the star on the chosen LUT: unstarred, the filter is empty and says how to star one.
