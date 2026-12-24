@@ -259,6 +259,9 @@ jobs:
       - name: Run Electron E2E
         env:
           AFTERFRAME_E2E_SHARD: mac:${{ matrix.shard }}/${{ needs.route.outputs.total }}
+          # The editor's layers panel is open here and collapsed on Windows: the
+          # stage is narrow with it at CI's 1024 px, and each is what some user has.
+          AFTERFRAME_E2E_LAYERS_PANEL: open
         run: npm run e2e:only --prefix apps/desktop -- ${{ needs.route.outputs.args }}
       - name: Upload E2E failure diagnostics
         if: failure()

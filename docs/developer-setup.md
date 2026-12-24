@@ -132,7 +132,9 @@ in `e2e/helpers/app.js` writes its preference before the first photo opens:
 `launchApp({ layersPanel })` is `"collapsed"` by default (a spec written
 before the panel keeps the stage it was written for), `"open"` opens it, and
 `null` writes nothing (a first run, or a relaunch that must see what was
-remembered). These environment variables change a whole local run:
+remembered). CI runs the whole suite both ways: open on
+the Mac, collapsed on Windows. These environment variables change a whole local
+run:
 `AFTERFRAME_E2E_LAYERS_PANEL=open` makes `"open"` the default, and
 `AFTERFRAME_E2E_WINDOW=1024x684` launches every app in a window of that size,
 which is also its minimum, as on CI's runners. `AFTERFRAME_E2E_DPR=N` launches

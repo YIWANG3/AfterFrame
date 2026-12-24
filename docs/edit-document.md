@@ -2797,7 +2797,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 新 e2e `230-no-rail`：不点工具栏做一遍原来的事，插入栏、Esc 的级数、按住的滑杆、从文件放图、每个面板控件的名字和 Tab；只裁剪、存盘的人编辑器不多载入、不多问。
   - 点工具栏的 spec 都改成经 `openTool`、`pickTool`、`insert` 进（意图不变）；因为行为变了而改的断言列在 PR 里。
   - 网页版的 spec、官网演示的导览（`src/demo/director.js`）和 `scripts/bench-editor` 跟着换入口；官网演示的封面图重做了三个功能的（`docs/assets/demo/*-{tools,ai,handwriting}.webp`）。
-- 还没做的：2026-12-15 审查落在这里的 MH-4（[review/2026-12-15-editor-hacks-and-duplicates.md](review/2026-12-15-editor-hacks-and-duplicates.md)），让 CI 有一片展开着图层面板跑（现在 e2e 默认把它收起，产品默认展开）。
+- CI：Mac 那边的整套 e2e 展开着图层面板跑（`quality.yml` 的 `AFTERFRAME_E2E_LAYERS_PANEL: open`，2026-12-15 审查的 MH-4），Windows 照旧收起，两种都有人看着。
 - 已知：
   - 套着 LUT 时，1080 × 720 的窗口里 LUT 列表只看得到一行多一点。
   - 新加的文字把字全删光再点别处，会留下一个看不见的图层和一步（以前就这样）。
