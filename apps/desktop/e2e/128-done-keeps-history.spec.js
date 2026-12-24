@@ -1912,6 +1912,7 @@ test.describe("the LUT's page", () => {
     await shows(0.2, photoY * 0.2, GREY / 2, "the graded photo");
     expect(Math.abs(await words() - white), "the words, not graded").toBeLessThan(0.1 * white);
     await ctx.window.getByTestId("lut-strength").fill("50");
+    await ctx.window.getByTestId("lut-strength").dispatchEvent("pointerup"); // let go of: a step
     await shows(0.2, photoY * 0.2, GREY * 0.75, "the photo at half strength");
     await shows(0.5, (1 + photoY) / 2, 255, "the margin, not graded");
 
