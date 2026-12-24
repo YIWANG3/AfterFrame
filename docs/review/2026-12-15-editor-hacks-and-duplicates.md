@@ -162,7 +162,7 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 
 ### 测试与 spec（main，@ef094383）
 
-- [x] **MH-4 e2e 默认把图层面板预置成收起，产品默认展开；在默认样子下会挂的 spec 不在 CI 上跑**（CONFIRMED（部分），低）`e2e/helpers/app.js` 的 `launchApp`。推翻的一半：N39 的几条挂在 spec 自己在 320 px 舞台上的几何，不在面板或产品；150、151、159、161、162 在 CI 上展开着跑。去处：**U6**（第 12 节已写 U6 再跑一次展开；先修 N39 里相对舞台的偏移，再让 CI 有一片展开着跑）。已修（#U6）：Mac 那边整套展开着跑，Windows 收起。
+- [x] **MH-4 e2e 默认把图层面板预置成收起，产品默认展开；在默认样子下会挂的 spec 不在 CI 上跑**（CONFIRMED（部分），低）`e2e/helpers/app.js` 的 `launchApp`。推翻的一半：N39 的几条挂在 spec 自己在 320 px 舞台上的几何，不在面板或产品；150、151、159、161、162 在 CI 上展开着跑。去处：**U6**（第 12 节已写 U6 再跑一次展开；先修 N39 里相对舞台的偏移，再让 CI 有一片展开着跑）。已修（#755）：Mac 那边整套展开着跑，Windows 收起。
 - [ ] **MH-5 173 第 11b 条的锐度门槛是读数减 0.1，「software」那一行按挂掉的 CI 拟的，「约 100%」那条挂不了**（CONFIRMED（部分），低）`e2e/173-preview-export-parity.spec.js` 的 `SHARPNESS`。推翻的一半：software 的读数在 Mac 上关掉 GPU 合成复现过，darwin 的门槛分得开 GPU 和软件；空白或画错的舞台仍会让比值掉下来挂掉。R5 不动 11b，另加 11d。去处：随手（11d 在 R5 里稳定以后，11b 的「约 100%」改成冒烟检查或删）。
 - [x] **MH-6 173 bar-id 的字：严的那条在两个 CI 平台都 `test.fail`，加了一条松的，门槛放在读数和空白之间**（CONFIRMED，已有计划，低）推翻的一半：松的那条有反面对照（去掉屏幕上的字读 101 到 112，门槛 70），丢字、挪字照样挂。去处：R5（#625）的 C4 去掉了 darwin 的 `test.fail`；win32 还不同才加回，只记读数的范围。
 - [x] **MH-7 123 的预期失败按两个 CI 不设的环境变量判**（CONFIRMED，已有计划，低）`e2e/123-layer-glow-parity.spec.js`。CI 跑的是完整的 `< 6`，不藏东西。去处：R5（#625）的 C4 去掉了。
@@ -195,7 +195,7 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 - [ ] **MD-17 两个 `padEquals`，对 null 的语义不同**（CONFIRMED，低）`imageMath.js` 的缺的按 0；`state/editorStateModel.js` 的 null 只等于 null，`transition.js` 用这个。去处：**R6**（`editorStateModel` 那个随过渡层去掉，留按 0 补齐的那个）。
 - [ ] **MD-23 小工具重复：两个 `steady()`，`scaledSizes` 对 `scaledNodeSizes`**（CONFIRMED（部分），低）`src/utils/math.js`、`render/contentKeys.js`、`render/drawables.js`。推翻的一半：两个 `steady` 做的事不同（一个给像素长度取整到 1e-3，一个给缓存键递归取到 1e-6），是重名不是重复。去处：**R6**（`scaledSizes` 随 v1 的适配去掉）；`contentKeys` 的那个改名随手。
 - [x] **MD-21 贴纸的图载两遍、缓存两份（舞台的缓存、排版的环境）**（CONFIRMED，低）`EditorOverlay.jsx` 的 `stickerImageCache`、`state/useLayoutEnv.js` 的 `pictureSize`。R5 的计划有意都留（牵连排版）。去处：**U4**（图片图层要一个图库，`pictureSize` 读画的那份缓存；R5D-12 的两份等解码一起）。 做了（#744，4b4fd940、3df877cf）：`render/stickerPictures.js` 一个库，画、排版、保存等的是同一次解码；`frameLoaders.js` 的 `pictureSize` 问画的那份（`ready(path)`）。时限各算各的，晚来等的也等满自己那 10 秒。边框工具的缩略图另有一份，照片关掉时一起放掉（以前一直留着）。
-- [x] **CR-5 舞台留着两个照片框（排版的、计划的），按使用方各换一遍，还带着排版的退路**（PLAUSIBLE，低，@7ab459a0）`EditorOverlay.jsx` 的 `windowView`、`screenOutputView.contentRect`、`screenImageRect` 每次渲染都算；C3 把一部分使用方挪到计划的放置，各自没计划时退回排版的框；`inPhotoWindow` 按两个内容框的比例换；裁剪、贴纸、AI 工具的 `PhotoCanvas` 按 `screenImageRect` 放；`getState().outputContentRect`（150 读）仍是排版的。不是 MD-2 或 R5D-4：是照片自己的框在舞台上存了两份。去处：**U6**（U6 重排舞台、去掉工具栏，`imageMath.js` 的舞台计算本来就在它的文件里：一个由计划来的照片框，只退一次，`windowView`、`PhotoCanvas`、`getState` 都读它）。 做了（#U6）：`render/photoOnStage.js` 给照片和整张照片在舞台上的框，有边框时由计划来，没有时就是排版的那个对象，只退这一次；`windowView`、`screenImageRect`、`inPhotoWindow` 和各处的退路删了，`getState().outputContentRect` 是画出来的照片。输出的框仍由排版定（适配、平移、裁剪、格子的宽度），这一份不能由计划来。
+- [x] **CR-5 舞台留着两个照片框（排版的、计划的），按使用方各换一遍，还带着排版的退路**（PLAUSIBLE，低，@7ab459a0）`EditorOverlay.jsx` 的 `windowView`、`screenOutputView.contentRect`、`screenImageRect` 每次渲染都算；C3 把一部分使用方挪到计划的放置，各自没计划时退回排版的框；`inPhotoWindow` 按两个内容框的比例换；裁剪、贴纸、AI 工具的 `PhotoCanvas` 按 `screenImageRect` 放；`getState().outputContentRect`（150 读）仍是排版的。不是 MD-2 或 R5D-4：是照片自己的框在舞台上存了两份。去处：**U6**（U6 重排舞台、去掉工具栏，`imageMath.js` 的舞台计算本来就在它的文件里：一个由计划来的照片框，只退一次，`windowView`、`PhotoCanvas`、`getState` 都读它）。 做了（#755）：`render/photoOnStage.js` 给照片和整张照片在舞台上的框，有边框时由计划来，没有时就是排版的那个对象，只退这一次；`windowView`、`screenImageRect`、`inPhotoWindow` 和各处的退路删了，`getState().outputContentRect` 是画出来的照片。输出的框仍由排版定（适配、平移、裁剪、格子的宽度），这一份不能由计划来。
 
 ### 边框、模板与颜色（main）
 
