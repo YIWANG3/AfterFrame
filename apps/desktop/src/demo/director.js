@@ -330,21 +330,12 @@ const byTestId = (id) => () => {
   const el = document.querySelector(`[data-testid="${id}"]`);
   return el && visible(el) ? el : null;
 };
-const editorTool = (labelKey) => () =>
-  document.querySelector(`[data-editor-wheel-scope="toolbar"] button[title="${i18n.t(labelKey)}"]`);
-const textPreset = (name) => () =>
-  [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === `Aa${name}` && visible(el));
-// The frame panel's templates, named "Family · variant" (no-break spaces
-// round the dot), the nth of those in view in their scrolling row.
-const frameTemplate = (n) => () =>
-  [...document.querySelectorAll("button")].filter((el) => {
-    const r = el.getBoundingClientRect();
-    return /·/.test(el.title) && visible(el) && r.left >= 0 && r.right <= innerWidth && !el.closest('[data-editor-wheel-scope="toolbar"]');
-  })[n];
+// A button of the editor's insert bar, once it can be pressed: the photo is there to edit.
+const insertButton = (what) => () => document.querySelector(`[data-testid="insert-${what}"]:not([aria-disabled])`);
+const textPreset = (name) => () => document.querySelector(`[data-text-preset="${name}"]`);
+// The nth of the frame templates: on their page, or in the artboard's panel once one is on.
+const frameTemplate = (n) => () => [...document.querySelectorAll("[data-frame-template] > button")].filter(visible)[n];
 
-// The AI tool on the rail: the one that isn't locked and isn't a core tool.
-const aiTool = () =>
-  [...document.querySelectorAll('[data-editor-wheel-scope="toolbar"] button')].find((el) => /AI/.test(el.title) && !/·/.test(el.title));
 // A style card in the repaint panel, by the start of its name.
 const styleCard = (name) => () => {
   const label = [...document.querySelectorAll("button, [role=button]")].find((el) => el.textContent.trim().startsWith(name) && el.getBoundingClientRect().width);
@@ -355,7 +346,8 @@ async function inRepaint() {
   await inLibrary();
   await addRepaintPhoto();
   await inEditor(REPAINT_STEM);
-  await click(aiTool);
+  await click(byTestId("crop-done"));
+  await click(byTestId("image-repaint"));
   await waitFor(styleCard("Baroque"));
 }
 
@@ -417,8 +409,8 @@ const peopleOpen = {
 async function inHandwriting() {
   await inLibrary();
   await inEditor(handwritingDemo().photo);
-  await click(editorTool("editor:overlay.tools.text"));
-  await click(() => document.querySelector(`button[title="${i18n.t("editor:text.addHandwriting")}"]`));
+  await click(insertButton("sticker"));
+  await click(byTestId("sticker-handwriting"));
   await waitFor(byTestId("handwriting-text-input"));
 }
 
@@ -553,17 +545,21 @@ const changeRatio = {
   },
 };
 
-// The editor, on one of the library's photos.
+// The editor, on one of the library's photos: it opens in Crop.
 async function inEditor(stem) {
   await click(card(stem));
   await key("e");
-  await waitFor(editorTool("editor:overlay.tools.text"));
+  await waitFor(insertButton("text"));
 }
 
-async function inTextTool() {
+// A text put on the photo and selected, its looks in its panel, not yet the title.
+async function inText() {
   await inLibrary();
   await inEditor("sample-05");
-  await click(editorTool("editor:overlay.tools.text"));
+  await click(insertButton("text"));
+  // Its words can be typed at once, once they have the focus: left as they are. By the event
+  // itself, which the browser doesn't send while its window is not the one in front.
+  fire(await waitFor(() => document.activeElement?.closest("[data-text-editor]")), FocusEvent, "focusout");
   await waitFor(textPreset("Dune"));
 }
 
@@ -602,7 +598,7 @@ const titleOnCanvas = () => document.querySelector("[data-editor-layer-wrapper] 
 const behindSubject = {
   title: t("放到主体后面", "Behind the subject"),
   async run() {
-    await click(byTestId("text-depth-signpost"));
+    await click(() => document.querySelector('[data-layer-row="photo"]'));
     await click(byText("button", i18n.t("editor:text.depth.generate")));
     await waitFor(byText("button", i18n.t("editor:text.depth.ready")));
     await sleep(700);
@@ -615,7 +611,7 @@ const behindSubject = {
 const addFrame = {
   title: t("套一个相框", "Put it in a frame"),
   async run() {
-    await click(editorTool("editor:overlay.tools.frame"));
+    await click(insertButton("frame"));
     await sleep(800);
     for (const n of [2, 0]) {
       await click(frameTemplate(n));
@@ -781,7 +777,7 @@ const TOURS = {
   tags: [inTags, [browseTags, addTag]],
   "find-by-list": [inFindByList, [findByList, listToCollection]],
   collage: [inCollage, [changeLayout, shuffleCollage, changeRatio]],
-  tools: [inTextTool, [addText, behindSubject, addFrame]],
+  tools: [inText, [addText, behindSubject, addFrame]],
   ai: [inRepaint, [repaintGenerate, repaintCompare]],
   people: [inPeople, [peopleName, peopleOpen]],
   handwriting: [inHandwriting, [writingGenerate, writingAdd]],
@@ -907,7 +903,7 @@ export function startDirector() {
   keepTheme();
   // Dev only: the steps by hand from the console, to work on a chapter.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("manual")) {
-    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText, sidebarItem, tagButton, addTagButton, aiTool, styleCard, addRepaintPhoto, fakeRepaint };
+    window.__demo = { click, hover, key, type, clear, card, menuItem, submenuRow, sidebarCollection, newCollection, searchBox, seedSampleTags, waitFor, byText, sidebarItem, tagButton, addTagButton, insertButton, styleCard, addRepaintPhoto, fakeRepaint };
     return;
   }
   for (const type of ["pointerdown", "keydown", "wheel"]) {
