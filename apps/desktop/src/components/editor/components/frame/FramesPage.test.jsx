@@ -4,11 +4,12 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
+import InlineEdit from "../../../InlineEdit";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { Section } from "../../text/controls";
 import FramesPage from "./FramesPage";
 import MoreMenu from "./MoreMenu";
-import TemplateCell, { TemplateNameField } from "./TemplateCell";
+import TemplateCell from "./TemplateCell";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => (options?.name ? `${key} ${options.name}` : key) }) }));
@@ -30,8 +31,9 @@ function page(props = {}) {
   const cells = (root = host.tree) => elementsOf(root).filter((el) => el.type === TemplateCell).map((el) => ({ ...el.props, drawn: elementsOf(hookHost(TemplateCell, el.props).tree) }));
   const cell = (id) => cells().find(({ template }) => template.id === id);
   const menu = (id) => cell(id).drawn.find((el) => el.type === MoreMenu)?.props.items ?? null;
-  const field = () => elementsOf(groups()[0]).find((el) => el.type === TemplateNameField)?.props ?? null;
-  return { host, calls, groups, cells, cell, menu, field };
+  // The fields names are typed in, by the cell each is in.
+  const fields = () => cells().flatMap(({ template, drawn }) => drawn.filter((el) => el.type === InlineEdit).map((el) => [template.id, el.props]));
+  return { host, calls, groups, cells, cell, menu, fields };
 }
 
 describe("the page of the frame templates", () => {
@@ -63,20 +65,22 @@ describe("the page of the frame templates", () => {
     expect(calls).toEqual([["apply", PRESETS[2]]]);
   });
 
-  it("renames one of the user's in a field over their group", () => {
-    const { host, calls, menu, field } = page();
-    expect([menu(PRESETS[0].id), field()]).toEqual([null, null]);
-    menu("user:2").find(({ key }) => key === "rename").onSelect();
+  it("renames one of the user's where its name is, the cell no higher for it", () => {
+    const { host, calls, cell, menu, fields } = page();
+    expect([menu(PRESETS[0].id), fields()]).toEqual([null, []]);
+    const rename = (id) => { menu(id).find(({ key }) => key === "rename").onSelect(); host.render(); };
+    const nameRow = () => cell("user:2").drawn.find((el) => el.props.className?.includes("h-4")).props;
+    expect(nameRow()["data-frame-template-name"]).toBeUndefined();
+    rename("user:2");
+    expect(fields()).toEqual([["user:2", expect.objectContaining({ initial: "Mine 2" })]]);
+    expect([nameRow()["data-frame-template-name"], menu("user:2")]).toEqual(["true", null]);
+    fields()[0][1].onConfirm("Ours");
     host.render();
-    expect(field().initial).toBe("Mine 2");
-    field().onConfirm("Ours");
+    expect([fields(), calls]).toEqual([[], [["rename", "user:2", "Ours"]]]);
+    rename("user:1");
+    fields()[0][1].onCancel();
     host.render();
-    expect([field(), calls]).toEqual([null, [["rename", "user:2", "Ours"]]]);
-    menu("user:1").find(({ key }) => key === "rename").onSelect();
-    host.render();
-    field().onCancel();
-    host.render();
-    expect([field(), calls.length]).toEqual([null, 1]);
+    expect([fields(), calls.length]).toEqual([[], 1]);
   });
 
   it("duplicates one, and deletes one once that is confirmed", async () => {

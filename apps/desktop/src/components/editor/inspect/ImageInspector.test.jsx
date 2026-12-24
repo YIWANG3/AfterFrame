@@ -1,8 +1,8 @@
 // Properties' panel of the photo: Crop, a row of the LUT that is on (none without the LUT
 // tool) with its strength, Cut Out Subject and AI Repaint, each opening its tool with the
-// button pressed once the edit has begun; the photo's versions; its style; and its scene depth: what makes it and shows it, or, without a depth
-// engine, where it is to be had. Its model is the one the app comes with or a file of the
-// user's, a choice of the two.
+// button pressed once the edit has begun; the photo's versions; its style; and its scene
+// depth: what makes it and shows it, or, without a depth engine, where it is to be had. Its
+// model is the one the app comes with or a file of the user's, a choice of the two.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";

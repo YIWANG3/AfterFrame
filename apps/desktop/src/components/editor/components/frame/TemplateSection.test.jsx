@@ -3,9 +3,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
+import InlineEdit from "../../../InlineEdit";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import MoreMenu from "./MoreMenu";
-import TemplateCell, { TemplateNameField } from "./TemplateCell";
+import TemplateCell from "./TemplateCell";
 import TemplateSection from "./TemplateSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
@@ -63,11 +64,11 @@ describe("the templates", () => {
 
     items[0].onSelect();
     host.render();
-    const naming = elements().find((el) => el.type === TemplateNameField);
+    const naming = elements().find((el) => el.type === InlineEdit);
     expect(naming.props.initial).toBe("Mine");
     await naming.props.onConfirm("Ours");
     host.render();
-    expect(elements().some((el) => el.type === TemplateNameField)).toBe(false);
+    expect(elements().some((el) => el.type === InlineEdit)).toBe(false);
     items[1].onSelect();
     await items[2].onSelect();
     expect(calls).toEqual([["rename", MINE.id, "Ours"], ["duplicate", MINE.id, "border.copyName Mine"], ["delete", MINE.id]]);

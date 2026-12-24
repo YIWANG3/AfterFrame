@@ -4,9 +4,10 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import InlineEdit from "../../../InlineEdit";
 import { isUserTemplate } from "../../frameUserTemplates";
 import { Section } from "../../text/controls";
-import TemplateCell, { TemplateNameField } from "./TemplateCell";
+import TemplateCell from "./TemplateCell";
 
 /**
  * @param {object} props
@@ -20,8 +21,19 @@ export default function FramesPage({
   templates = [], thumbs, cellAspect, current = null, onApply, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate,
 }) {
   const { t } = useTranslation("editor");
-  // The template whose name is being typed, or null.
+  // The id of the template whose name is being typed, or null. Typed in its own cell: the
+  // user's own can be more than the page shows at once, and it stays where it is scrolled to.
   const [renamed, setRenamed] = useState(null);
+  const fieldOf = ({ id, name }) => (
+    <InlineEdit
+      initial={name}
+      onConfirm={(next) => {
+        setRenamed(null);
+        return onRenameTemplate?.(id, next);
+      }}
+      onCancel={() => setRenamed(null)}
+    />
+  );
   const groups = [
     { key: "mine", label: t("frame.yours"), cells: templates.filter(isUserTemplate) },
     { key: "presets", label: t("border.presets"), cells: templates.filter((template) => !isUserTemplate(template)) },
@@ -31,16 +43,6 @@ export default function FramesPage({
       {groups.map(({ key, label, cells }) => (
         <div key={key} data-frame-group={key}>
           <Section label={label}>
-            {key === "mine" && renamed && (
-              <TemplateNameField
-                initial={renamed.name}
-                onConfirm={(name) => {
-                  setRenamed(null);
-                  return onRenameTemplate?.(renamed.id, name);
-                }}
-                onCancel={() => setRenamed(null)}
-              />
-            )}
             <div className="grid grid-cols-2 gap-3">
               {cells.map((template) => (
                 <TemplateCell
@@ -50,8 +52,9 @@ export default function FramesPage({
                   cellAspect={cellAspect}
                   isOn={template.id === current}
                   isNamed
+                  nameField={template.id === renamed ? fieldOf(template) : null}
                   onApply={onApply}
-                  onRename={setRenamed}
+                  onRename={({ id }) => setRenamed(id)}
                   onDuplicate={onDuplicateTemplate}
                   onDelete={onDeleteTemplate}
                 />

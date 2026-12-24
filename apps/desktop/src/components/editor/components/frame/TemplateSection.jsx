@@ -9,8 +9,9 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookmarkPlus, ChevronDown } from "lucide-react";
 import { keyboardFocused } from "../../../../ui/layers";
+import InlineEdit from "../../../InlineEdit";
 import MoreMenu from "./MoreMenu";
-import TemplateCell, { TemplateNameField } from "./TemplateCell";
+import TemplateCell from "./TemplateCell";
 
 /**
  * @param {object} props
@@ -112,16 +113,18 @@ export default function TemplateSection({
         </div>
       </div>
       {naming && (
-        <TemplateNameField
-          initial={naming.name}
-          onConfirm={async (name) => {
-            const target = naming;
-            setNaming(null);
-            if (target.id) await onRenameTemplate?.(target.id, name);
-            else await onSaveTemplate?.(name);
-          }}
-          onCancel={() => setNaming(null)}
-        />
+        <div className="mb-1.5 rounded-md border border-border/70 bg-app text-[11px]" data-frame-template-name="true">
+          <InlineEdit
+            initial={naming.name}
+            onConfirm={async (name) => {
+              const target = naming;
+              setNaming(null);
+              if (target.id) await onRenameTemplate?.(target.id, name);
+              else await onSaveTemplate?.(name);
+            }}
+            onCancel={() => setNaming(null)}
+          />
+        </div>
       )}
       {expanded ? (
         <div className="grid grid-cols-3 gap-1.5">

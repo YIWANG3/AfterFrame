@@ -5,7 +5,6 @@
 
 import { useTranslation } from "react-i18next";
 import { Copy, Pencil, Trash2 } from "lucide-react";
-import InlineEdit from "../../../InlineEdit";
 import { confirm } from "../../../confirm";
 import { isUserTemplate } from "../../frameUserTemplates";
 import { builtinTemplateName } from "../../layers/layerLabels";
@@ -17,9 +16,10 @@ import MoreMenu from "./MoreMenu";
  *   isOn: whether it is the one on
  *   isNamed: a built-in one has its name under it too, and all of them larger: the page's
  *     cells, which have the room
+ *   nameField: on the page, the field its name is typed in, in the name's place, or null
  *   onApply(template), onRename(template), onDuplicate(id, name), onDelete(id)
  */
-export default function TemplateCell({ template, thumb, cellAspect, isOn = false, isNamed = false, onApply, onRename, onDuplicate, onDelete }) {
+export default function TemplateCell({ template, thumb, cellAspect, isOn = false, isNamed = false, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
   const { t } = useTranslation("editor");
   const { id } = template;
   const isMine = isUserTemplate(template);
@@ -53,7 +53,10 @@ export default function TemplateCell({ template, thumb, cellAspect, isOn = false
           : <div className="absolute inset-0 m-auto h-3.5 w-3.5 rounded-full bg-hover" data-frame-thumb-pending="true" />}
       </button>
       {/* The "⋯" sits in the name's row: the picture's is the cell's one button of its own. */}
-      {(isMine || isNamed) && (
+      {nameField ? (
+        // Of the name's height, the field past it above and below: the cells under it stay.
+        <div className="mt-1 flex h-4 items-center" data-frame-template-name="true">{nameField}</div>
+      ) : (isMine || isNamed) && (
         <div className={`flex items-center gap-0.5 pl-0.5 ${isNamed ? "mt-1 h-4" : ""}`}>
           <div className={`min-w-0 flex-1 truncate text-center text-muted2 ${isNamed ? "text-[11px]" : "text-[9.5px]"}`}>{name}</div>
           {isMine && (
@@ -69,15 +72,6 @@ export default function TemplateCell({ template, thumb, cellAspect, isOn = false
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-/** The field a template's name is typed in, over the cells. */
-export function TemplateNameField({ initial, onConfirm, onCancel }) {
-  return (
-    <div className="mb-1.5 rounded-md border border-border/70 bg-app text-[11px]" data-frame-template-name="true">
-      <InlineEdit initial={initial} onConfirm={onConfirm} onCancel={onCancel} />
     </div>
   );
 }
