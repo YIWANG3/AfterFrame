@@ -475,7 +475,10 @@
       "watermarkHint": "作者名、边框模板（不含 logo 文件）"
     },
     "includeKeys": "包含 API 密钥",
-    "includeKeysHint": "密钥会用下面的密码加密。忘记密码将无法导入密钥。",
+    "preferencesOnly": "默认只导出设置。API 密钥和登录状态留在这台电脑上。",
+    "checkKey": "请确认 {{names}} 是否需要填写密钥。",
+    "reconnect": "请重新登录以下服务或填写密钥。{{names}}",
+    "includeKeysHint": "下列服务的密钥会用你的密码加密。登录状态不会随设置迁移。",
     "importKeys": "导入 API 密钥",
     "passphrase": "密码",
     "passphrasePlaceholder": "设置密码,至少 8 位",
@@ -500,6 +503,8 @@
     "importedKeys": "已导入 {{count}} 个 API 密钥",
     "faceModelNote": "人脸识别模型不随设置迁移,需要时请在「人物」中重新安装。",
     "errors": {
+      "scope_changed": "无法核对密钥范围。请关闭后重新打开此选项核对。",
+      "no_keys": "所选设置中没有已保存的密钥。关闭「包含 API 密钥」即可只导出设置。",
       "no_sections": "请至少选择一项",
       "weak_passphrase": "密码至少 8 位",
       "mismatch": "两次输入的密码不一致",

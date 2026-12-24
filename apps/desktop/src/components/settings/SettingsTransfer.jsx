@@ -79,14 +79,40 @@ function ErrorLine({ error }) {
 function ExportDialog({ theme, onClose }) {
   const { t } = useTranslation("settings");
   const [sections, setSections] = useState(() => new Set(SECTIONS));
-  const [includeKeys, setIncludeKeys] = useState(true);
+  const [withKeys, setWithKeys] = useState(false);
+  const [scope, setScope] = useState(null);
+  const canInclude = sections.has("repaint") || sections.has("annotation");
+  const includeKeys = withKeys && canInclude;
+  const selectedKeys = scope?.filter((key) => sections.has(key.section));
   const [pass, setPass] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
 
+  async function chooseKeys(on) {
+    setWithKeys(on);
+    setPass("");
+    setConfirm("");
+    setError(null);
+    setScope(null);
+    if (!on) return;
+    setBusy(true);
+    try {
+      const keys = await api.settingsExportKeyScope();
+      setScope(keys);
+    } catch {
+      setError({ code: "scope_changed" });
+      setWithKeys(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function toggleSection(id, on) {
+    if (!on && (id === "annotation" || id === "repaint") && sections.has("annotation") !== sections.has("repaint")) {
+      void chooseKeys(false);
+    }
     setSections((prev) => {
       const next = new Set(prev);
       if (on) next.add(id); else next.delete(id);
@@ -96,6 +122,7 @@ function ExportDialog({ theme, onClose }) {
 
   async function handleExport() {
     if (!sections.size) return setError({ code: "no_sections" });
+    if (includeKeys && !selectedKeys?.length) return setError({ code: "no_keys" });
     if (includeKeys && pass.length < MIN_PASSPHRASE) return setError({ code: "weak_passphrase" });
     if (includeKeys && pass !== confirm) return setError({ code: "mismatch" });
     setBusy(true);
@@ -104,6 +131,7 @@ function ExportDialog({ theme, onClose }) {
       const res = await api.exportSettings({
         sections: SECTIONS.filter((s) => sections.has(s)),
         includeSecrets: includeKeys,
+        keyScope: includeKeys ? selectedKeys : undefined,
         passphrase: includeKeys ? pass : undefined,
         theme,
       });
@@ -141,23 +169,30 @@ function ExportDialog({ theme, onClose }) {
       footer={(
         <>
           <Button variant="secondary" onClick={onClose}>{t("transfer.cancel")}</Button>
-          <Button variant="primary" onClick={handleExport} disabled={busy} data-testid="transfer-export-confirm">
+          <Button variant="primary" onClick={handleExport} disabled={busy || (includeKeys && !selectedKeys?.length)} data-testid="transfer-export-confirm">
             {busy ? t("transfer.working") : t("transfer.export")}
           </Button>
         </>
       )}
     >
       {SECTIONS.map((id) => (
-        <SectionCheck key={id} id={id} checked={sections.has(id)} onChange={(on) => toggleSection(id, on)} />
+        <SectionCheck key={id} id={id} checked={sections.has(id)} disabled={busy} onChange={(on) => toggleSection(id, on)} />
       ))}
       <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/50 pt-3">
         <div className="min-w-0">
           <div className="text-[12px] text-text">{t("transfer.includeKeys")}</div>
-          <div className="mt-0.5 text-[11px] leading-snug text-muted2">{t("transfer.includeKeysHint")}</div>
+          <div className="mt-0.5 text-[11px] leading-snug text-muted2">{t(includeKeys ? "transfer.includeKeysHint" : "transfer.preferencesOnly")}</div>
         </div>
-        <Toggle on={includeKeys} onChange={setIncludeKeys} />
+        <Toggle label={t("transfer.includeKeys")} on={includeKeys} disabled={!canInclude || busy} onChange={chooseKeys} />
       </div>
-      {includeKeys && (
+      {includeKeys && selectedKeys && (
+        <div className="mt-2 max-h-20 overflow-auto break-words text-[11px] text-muted" role="status" data-testid="transfer-key-scope">
+          {selectedKeys.length === 0 && t("transfer.errors.no_keys")}
+          {selectedKeys.map(({ section, id, name }) =>
+            <p key={section + id}>{t("transfer.sections." + section)} · {name}</p>)}
+        </div>
+      )}
+      {includeKeys && selectedKeys?.length > 0 && (
         <div className="mt-3 space-y-2">
           <PassphraseInput value={pass} onChange={setPass} placeholder={t("transfer.passphrasePlaceholder")} testId="transfer-pass" autoFocus />
           <PassphraseInput value={confirm} onChange={setConfirm} placeholder={t("transfer.passphraseConfirm")} testId="transfer-pass-confirm" />
@@ -239,6 +274,18 @@ function ImportDialog({ inspected, onClose }) {
       >
         <div className="space-y-1.5 text-[12px] text-text" data-testid="transfer-import-result">
           <div>{t("transfer.imported")}</div>
+          {result.reconnect?.length > 0 && (
+            <div className="max-h-24 space-y-1 overflow-auto break-words">
+              {["repaint", "annotation"].flatMap((section) => [false, true].map((optional) => {
+                const names = new Set(result.reconnect.filter((item) => item.section === section && item.optional === optional)
+                  .map((item) => item.name));
+                if (!names.size) return null;
+                return <p key={section + optional}>
+                  {t("transfer.sections." + section)} · {t(optional ? "transfer.checkKey" : "transfer.reconnect", { names: [...names].join(" · ") })}
+                </p>;
+              }))}
+            </div>
+          )}
           {includeKeys && <div className="text-muted">{t("transfer.importedKeys", { count: result.tokenCount })}</div>}
           {result.warnings?.map((w) => <div key={w} className="text-warn">{t(`transfer.errors.${w}`)}</div>)}
           {/* Where People isn't available (Windows) there's nothing to reinstall. */}
@@ -291,7 +338,7 @@ function ImportDialog({ inspected, onClose }) {
                   {t("transfer.keysInFile", { count: summary.secretCount })}
                 </div>
               </div>
-              <Toggle on={includeKeys} onChange={setIncludeKeys} />
+              <Toggle label={t("transfer.importKeys")} on={includeKeys} onChange={setIncludeKeys} />
             </div>
             {includeKeys && (
               <div className="mt-2">

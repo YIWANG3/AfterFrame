@@ -477,7 +477,10 @@
       "watermarkHint": "Author name, frame templates (not logo files)"
     },
     "includeKeys": "Include API keys",
-    "includeKeysHint": "Keys are encrypted with the password below. Without it, they cannot be imported.",
+    "preferencesOnly": "Only settings are included. API keys and signed-in sessions stay on this computer.",
+    "checkKey": "Check whether {{names}} needs a key.",
+    "reconnect": "Sign in or add a key for {{names}}.",
+    "includeKeysHint": "Keys for the services below will be encrypted with your password. Account sign-ins are never transferred.",
     "importKeys": "Import API keys",
     "passphrase": "Password",
     "passphrasePlaceholder": "Set a password (8+ characters)",
@@ -502,6 +505,8 @@
     "importedKeys": "Imported {{count}} API keys",
     "faceModelNote": "Face recognition models are not transferred. Reinstall one under People if needed.",
     "errors": {
+      "scope_changed": "Couldn’t verify the list of keys. Turn the option off and back on to review it.",
+      "no_keys": "No saved keys for these sections. Turn off “Include API keys” to export settings only.",
       "no_sections": "Select at least one item",
       "weak_passphrase": "Password must be at least 8 characters",
       "mismatch": "Passwords do not match",
