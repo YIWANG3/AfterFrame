@@ -29,10 +29,10 @@ test.describe("Demo (slow walkthrough)", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test("01 — app launches and gallery shows 10 seeded images", async () => {
+  test("01 — app launches and gallery shows the 14 seeded images", async () => {
     await galleryCards(window).first().waitFor({ timeout: 15_000 });
     const count = await galleryCards(window).count();
-    expect(count).toBe(10);
+    expect(count).toBe(14);
     await window.waitForTimeout(BEAT);
   });
 
@@ -56,29 +56,38 @@ test.describe("Demo (slow walkthrough)", () => {
     await window.waitForTimeout(BEAT);
   });
 
-  test("05 — tour each tool panel: Crop → Text → Sticker → AI Repaint", async () => {
+  test("05 — tour the right card: Crop, the photo's panel and its pages, the templates", async () => {
     // Crop is the default; just dwell
     await expect(window.getByText(/Aspect Ratio/i).first()).toBeVisible();
     await window.waitForTimeout(BEAT);
 
-    await window.getByRole("button", { name: /^Text$/i }).first().click();
-    await expect(window.locator('[data-editor-section="Presets"]').getByText("Presets", { exact: true })).toBeVisible();
+    const panel = (name) => window.locator(`[data-editor-panel="${name}"]`);
+    await window.getByTestId("crop-done").click();
+    await expect(panel("image")).toBeVisible();
     await window.waitForTimeout(BEAT);
 
-    await window.getByRole("button", { name: /^Sticker$/i }).first().click();
-    await expect(window.getByRole("button", { name: /Create new/i })).toBeVisible();
-    await window.waitForTimeout(BEAT);
+    for (const page of ["cutout", "repaint"]) {
+      await window.getByTestId(`image-${page}`).click();
+      await expect(panel(page)).toBeVisible();
+      await window.waitForTimeout(BEAT);
+      await window.getByTestId("panel-back").click();
+      await expect(panel("image")).toBeVisible();
+    }
 
-    await window.getByRole("button", { name: /AI Repaint/i }).first().click();
+    await window.getByTestId("insert-frame").click();
+    await expect(panel("frames")).toBeVisible();
     await window.waitForTimeout(BEAT);
+    await window.getByTestId("panel-back").click();
   });
 
-  test("06 — back to Text tool, add a text layer via backdoor", async () => {
-    await window.getByRole("button", { name: /^Text$/i }).first().click();
+  test("06 — add a text from the insert bar, typed at once", async () => {
+    await window.getByTestId("insert-text").click();
+    await expect(window.locator('[data-editor-panel="layer"]')).toBeVisible();
     await window.waitForTimeout(BEAT);
-    const result = await window.evaluate(() => window.__afterframeTest.addTextLayer("DEMO RUN"));
-    expect(result.count).toBeGreaterThan(0);
-    // Let the new layer render
+    await window.keyboard.type("DEMO RUN", { delay: 80 });
+    await window.keyboard.press("Escape");
+    const { layers } = await window.evaluate(() => window.__afterframeTest.getState());
+    expect(layers.map(({ text }) => text)).toEqual(["DEMO RUN"]);
     await window.waitForTimeout(BEAT * 2);
   });
 
