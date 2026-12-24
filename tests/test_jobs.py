@@ -8,9 +8,10 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -234,11 +235,14 @@ class JobsTest(unittest.TestCase):
             init_db(connection)
             set_catalog_path(connection, catalog.root)
             waits: list[tuple[float, bool]] = []
+            # job_runner's own name for the module, not time.sleep itself: the
+            # reader threads sleep too, when subprocess waits for an ExifTool
+            # process that has read its share of files to exit.
+            clock = Mock(wraps=time, sleep=lambda s: waits.append((s, connection.in_transaction)))
 
             def run(folder: Path, env: dict[str, str]) -> None:
                 job = create_job(connection, "import", payload={})
-                with patch.dict("os.environ", env), \
-                        patch("media_workspace.job_runner.time.sleep", side_effect=lambda s: waits.append((s, connection.in_transaction))):
+                with patch.dict("os.environ", env), patch("media_workspace.job_runner.time", clock):
                     run_import_job(connection, catalog.root, job["job_id"], [], [folder], mode="processed_only", generate_hd=False)
 
             run(photos, {})
