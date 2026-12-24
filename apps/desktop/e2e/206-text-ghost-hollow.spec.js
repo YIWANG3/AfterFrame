@@ -165,24 +165,35 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   // Hollow: in Ghost's place the same text with its fill drawn clear by its opacity (white at
   // 0; nothing in it reads "transparent"), the rest of the document Ghost's, as one step. The
   // text's area on the stage, and the save's drawing (renderPreviewAt), are then Ghost's, px
-  // for px: the photo through its letters, whatever colour a fill of them would be. Then that
-  // step undone, Ghost's document as it was, for the file's check.
+  // for px: the photo through its letters, whatever colour a fill of them would be. Ghost's
+  // picture on the stage is the first that is made of these letters outlined, and on this
+  // Mac's GPU that one can have a few px of their edges a level off all the later ones, which
+  // are alike whatever their fill (2026-12-24: 5 or 6 px of the first, none among the 60 made
+  // after it). So it is held to that level, and px for px it is another of Ghost's: with red
+  // kept for its fill, which is off, a picture of its own. Then those steps undone, Ghost's
+  // document as it was, for the file's check.
   const docOf = () => window.evaluate(() => window.__afterframeTest.getDocument());
   const ghostDoc = await docOf();
-  const clearDoc = structuredClone(ghostDoc);
   const nodeOf = (nodes) => nodes.map((node) => (node.id === ghost.id ? node : nodeOf(node.children ?? []))).find(Boolean);
-  Object.assign(nodeOf(clearDoc.artboards[0].children), { fillEnabled: true, fillColor: "#ffffff", fillOpacity: 0 });
+  // The document with the text's fill so, on the stage and as the save draws it.
+  const withFill = async (fill) => {
+    const doc = structuredClone(ghostDoc);
+    Object.assign(nodeOf(doc.artboards[0].children), fill);
+    await window.evaluate((d) => window.__afterframeTest.loadDocument(d), doc);
+    await expect.poll(docOf).toEqual(doc);
+    await still(window);
+    return { stage: await windowShot(ctx.app, window), drawn: await previewRaw(window, 1, { layers: true }) };
+  };
   const drawnGhost = await previewRaw(window, 1, { layers: true });
-  await window.evaluate((doc) => window.__afterframeTest.loadDocument(doc), clearDoc);
-  await expect.poll(docOf).toEqual(clearDoc);
-  await still(window);
-  const stageClear = await windowShot(ctx.app, window);
-  const drawnClear = await previewRaw(window, 1, { layers: true });
-  const [onStage, drawn] = [difference(pxOf(stageGhost, area), pxOf(stageClear, area)), difference(drawnGhost, drawnClear)];
-  console.log(`[206] Ghost against a clear fill: ${JSON.stringify({ stage: onStage, drawn: { ...drawn, size: [drawnGhost.width, drawnGhost.height] } })}`);
-  expect(onStage.max, "hollow on the stage: as a fill drawn clear").toBe(0);
-  expect(drawn.max, "hollow in the save's drawing: as a fill drawn clear").toBe(0);
-  await window.evaluate(() => window.__afterframeTest.undo());
+  const clear = await withFill({ fillEnabled: true, fillColor: "#ffffff", fillOpacity: 0 });
+  const red = await withFill({ fillColor: "#ff0000" });
+  const onStage = Object.fromEntries(Object.entries({ first: stageGhost, red: red.stage }).map(([name, shot]) => [name, difference(pxOf(shot, area), pxOf(clear.stage, area))]));
+  const drawn = Object.fromEntries(Object.entries({ first: drawnGhost, red: red.drawn }).map(([name, shot]) => [name, difference(shot, clear.drawn)]));
+  console.log(`[206] Ghost against a clear fill: ${JSON.stringify({ stage: onStage, drawn, size: [drawnGhost.width, drawnGhost.height] })}`);
+  expect(onStage.red.max, "hollow on the stage, red kept for its fill: as a fill drawn clear").toBe(0);
+  expect(onStage.first.max, "hollow on the stage: as a fill drawn clear").toBeLessThanOrEqual(1);
+  expect([drawn.first.max, drawn.red.max], "hollow in the save's drawing: as a fill drawn clear").toEqual([0, 0]);
+  for (let i = 0; i < 2; i++) await window.evaluate(() => window.__afterframeTest.undo());
   await expect.poll(docOf).toEqual(ghostDoc);
 
   // In the saved file: what the text changed, black (its letters filled) and white (its outline).
