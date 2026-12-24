@@ -758,7 +758,8 @@ test("in a small window with the layers panel open, a job's card and the Saved o
     await atWindowSize(ctx, [1280, 720], async () => {
       await call("setLayersPanel", true);
       await running([{ jobId: "e2e", jobType: "import", status: "running", progress: 0.4 }]);
-      await ctx.window.evaluate(() => window.dispatchEvent(new CustomEvent("colors:started")));
+      // Named: the jobs asked for before, whose answer is still to come, do not leave it out.
+      await ctx.window.evaluate(() => window.dispatchEvent(new CustomEvent("colors:started", { detail: { jobId: "e2e" } })));
       await call("saveAs", path.join(out, "with-a-card.jpg"));
       const cards = [button("job-dock-card"), button("toast-card").filter({ hasText: "Saved" })];
       for (const it of cards) await expect(it).toBeVisible({ timeout: 15_000 });
@@ -1003,7 +1004,8 @@ test("the LUT page has no line round the photo it is judged by, and closed by a 
 
   const list = button("lut-list");
   const group = (name) => list.locator(`[data-lut-group="${name}"]`);
-  await expect(group("Many looks").locator("[data-lut-cell]")).toHaveCount(40);
+  const looks = group("Many looks").locator("[data-lut-cell]"); // one used lately is in a group of those too
+  await expect(looks).toHaveCount(40);
   await group("Swap pack").getByRole("button").first().click();
   await expect(group("Swap pack").locator("[data-lut-cell]")).toHaveCount(0);
   const again = async () => {
@@ -1013,15 +1015,18 @@ test("the LUT page has no line round the photo it is judged by, and closed by a 
     await button("image-lut").click();
     await expect(list).toBeVisible();
   };
-  await list.evaluate((el) => { el.scrollTop = 400; });
+  await list.evaluate((el) => new Promise((scrolled) => {
+    el.addEventListener("scroll", scrolled, { once: true });
+    el.scrollTop = 400;
+  }));
   await again();
   expect(await list.evaluate((el) => Math.round(el.scrollTop))).toBe(400);
   await expect(group("Swap pack").locator("[data-lut-cell]")).toHaveCount(0);
   await button("lut-search").fill("Look 1");
-  await expect(list.locator("[data-lut-cell]")).toHaveCount(10);
+  await expect(looks).toHaveCount(10);
   await again();
   await expect(button("lut-search")).toHaveValue("Look 1");
-  await expect(list.locator("[data-lut-cell]")).toHaveCount(10);
+  await expect(looks).toHaveCount(10);
   await button("panel-back").click();
   await expect(outline).toHaveCount(1);
 });
