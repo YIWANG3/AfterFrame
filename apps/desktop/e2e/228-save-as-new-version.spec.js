@@ -1,8 +1,8 @@
 // Save as New Version: the photo with what is on it becomes a file of its own, a version of the
-// photo, and the edit goes on over that file, its frame live. And what else a save does of a
-// photo that is drawn from another picture of it than its file: whose camera a file says it is
-// of where the photo is gone, a RAW, a split whose editor is closed first. The repaints come
-// from a provider this spec serves (helpers/repaint.js).
+// photo, and the edit goes on over that file, its frame live; no other save is made until it
+// does. And what else a save does of a photo that is drawn from another picture of it than its
+// file: whose camera a file says it is of where the photo is gone, a RAW, a split whose editor
+// is closed first. The repaints come from a provider this spec serves (helpers/repaint.js).
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -136,6 +136,27 @@ const letWrite = () => ctx.app.evaluate(({ ipcMain }) => {
   resolve?.();
 });
 
+// Between holdDecode(name) and letDecode() the window doesn't get to see a picture whose file is
+// called so: it is on its way, and waits as it is decoded.
+const holdDecode = (name) => ctx.window.evaluate((called) => {
+  const real = HTMLImageElement.prototype.decode;
+  const held = { ...Promise.withResolvers(), begun: 0, real };
+  window.heldDecode = held;
+  HTMLImageElement.prototype.decode = async function decode() {
+    await real.call(this);
+    if (!decodeURIComponent(this.src).includes(called)) return;
+    held.begun += 1;
+    await held.promise;
+  };
+}, name);
+const isDecoding = () => expect.poll(() => ctx.window.evaluate(() => window.heldDecode.begun), { timeout: 30_000 }).toBeGreaterThan(0);
+const letDecode = () => ctx.window.evaluate(() => {
+  const { real, resolve } = window.heldDecode ?? {};
+  window.heldDecode = null;
+  if (real) HTMLImageElement.prototype.decode = real;
+  resolve?.();
+});
+
 // The system's dialog, answered with the name it is offered, or with `file`; and those names.
 const answerDialog = (file = null) => ctx.app.evaluate(({ dialog }, answer) => {
   globalThis.offered = [];
@@ -176,6 +197,7 @@ test.beforeAll(async () => {
 
 test.afterEach(async () => {
   await letWrite();
+  await letDecode();
   await provider.settle(ctx.window);
   if (await call("getEditorOpen")) {
     await expectSoundDocument(ctx.window);
@@ -355,6 +377,59 @@ test("a new version of a photo that is closed while it is written is saved, and 
     await dismissToasts(ctx.window);
   }
   expect((await detailOf(next)).resource_set_id).toBe(stackOfNext);
+});
+
+test("no other save is made until the edit is on the new version's file, but for one of the next photo", async () => {
+  test.setTimeout(120_000);
+  const [photo, next] = [await photoFor("wharf"), await photoFor("dyke")];
+  const header = ctx.window.locator("[data-layer='editor']");
+  const saveAs = header.getByRole("button", { name: /^Save As…$/ });
+  const overwrite = header.getByRole("button", { name: "Overwrite", exact: true });
+  const question = ctx.window.locator("[data-layer='confirm']");
+  await openWithText(photo);
+  await openTool(ctx.window, "split");
+  await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
+  await answerDialog();
+
+  // Written, and still to be read: the edit doesn't know the file as its own yet.
+  await holdDecode("wharf_");
+  await pressNewVersion();
+  await isDecoding();
+  const made = fs.readdirSync(dir).find((name) => name.startsWith("wharf_"));
+  const bytes = fs.readFileSync(inDir(made));
+  await expect(saveAs).toBeDisabled();
+  await expect(overwrite).toBeDisabled();
+  for (const keys of ["ControlOrMeta+s", "ControlOrMeta+Shift+s"]) await ctx.window.keyboard.press(keys);
+  await openTool(ctx.window, "split");
+  await expect(ctx.window.getByTestId("split-export")).toBeDisabled();
+  await ctx.window.waitForTimeout(500);
+  await expect(question).toHaveCount(0);
+  expect(await offeredNames()).toEqual([]);
+  expect(fs.readFileSync(inDir(made)).equals(bytes)).toBe(true);
+  await letDecode();
+  await expect.poll(editNow, { timeout: 15_000 }).toEqual({ sid: "s2", at: [2, 3], texts: [] });
+  await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
+
+  // From then on it is one: it is not what is offered, and is not written over.
+  expect(made).toBe("wharf_version.jpg");
+  await expect(saveAs).toBeEnabled();
+  await answerDialog(inDir(made));
+  await saveAs.click();
+  await expect(toastWith("This photo uses that file. Choose another name.")).toHaveCount(1, { timeout: 15_000 });
+  expect(await offeredNames()).toEqual(["wharf_edited.jpg"]);
+  expect(fs.readFileSync(inDir(made)).equals(bytes)).toBe(true);
+
+  // The photo left while the file is read: the next one is saved at once.
+  await call("addTextLayer", "more");
+  await holdDecode("wharf_version 2");
+  await pressNewVersion();
+  await isDecoding();
+  await openWithText(next);
+  await saveAsTo(inDir("dyke-post.jpg"));
+  expect(fs.existsSync(inDir("dyke-post.jpg"))).toBe(true);
+  await letDecode();
+  await ctx.window.waitForTimeout(500);
+  expect(await editNow()).toEqual({ sid: "s1", at: [1, 2], texts: ["kept"] });
 });
 
 test("the name Save As offers is not that of a file saved edits are on", async () => {

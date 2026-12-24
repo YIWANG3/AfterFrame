@@ -68,6 +68,9 @@ const previewsOf = (record) => [
 
 // How long a save waits for what the edit is drawn with: a logo, a font, the EXIF.
 const SETTLE_LIMIT_MS = 10_000;
+// How long the saves wait for a new version to be put under the photo. A large one takes a
+// while to be read, and its depth to be worked out, and it waits for a hand to leave the edit.
+const TAKE_LIMIT_MS = 60_000;
 // How soon a save that waits lets go once another photo is open.
 const LEFT_POLL_MS = 100;
 
@@ -104,7 +107,7 @@ export function useEditorSave({
 }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite" | "version"
-  const [isMakingVersion, setMakingVersion] = useState(false);
+  const [making, setMaking] = useState(null); // makingRef's, for what is shown
   // Latest-value refs so the async callbacks don't capture stale closures.
   const buildSaveRef = useRef(buildSave); buildSaveRef.current = buildSave;
   const savedEditRef = useRef(savedEdit); savedEditRef.current = savedEdit;
@@ -119,7 +122,10 @@ export function useEditorSave({
   // From the press to the end of the save, its dialog included: Return on a
   // button left focused behind the confirmation presses it again.
   const busyRef = useRef(false);
-  const makingRef = useRef(false); // from the press of a new version until the edit is on it
+  // The photo (useHeldOriginal's stay) a new version is being made of, from the press until the
+  // edit is on it or that is said not to be. The file is there before: a save over it would be
+  // lost to an edit that then goes on from it.
+  const makingRef = useRef(null);
   const executeSaveRef = useRef(null);
 
   const offersOverwrite = api.has("overwriteOriginal");
@@ -130,6 +136,7 @@ export function useEditorSave({
   const whyNot = () => (overwriteReason ? t(`overlay.overwriteRefused.${overwriteReason}`) : t("overlay.overwriteUnsupported"));
   const openedOn = again ? again.versions : {};
   const { stay } = original;
+  const isMakingVersion = making === stay;
   // Does a save of this edit put anything in the file that it doesn't have? Not said until
   // it is known what the file has.
   const isNew = (edit, on = stay) => on.written === null || (on.written !== undefined && !sameOutput(outputOf(edit), on.written));
@@ -139,6 +146,24 @@ export function useEditorSave({
     pushToast?.({ key, title, message, ttl: 20_000 });
   }
 
+  // What `work` comes to; false once the photo `on` is not open any more, or `limit` is over.
+  async function whileOpen(on, work, limit = null) {
+    let poll;
+    let timer;
+    const over = new Promise((resolve) => {
+      poll = setInterval(() => {
+        if (!original.isOpen(on)) resolve(false);
+      }, LEFT_POLL_MS);
+      if (limit) timer = setTimeout(resolve, limit, false);
+    });
+    try {
+      return await Promise.race([work, over]);
+    } finally {
+      clearInterval(poll);
+      clearTimeout(timer);
+    }
+  }
+
   // Until what the edit of the photo `on` is drawn with has come, or failed: then true.
   // False when another photo is open by then, or it took too long, which is said
   // (`message`, the save's by default). settle()
@@ -146,18 +171,7 @@ export function useEditorSave({
   // here at once, or a save on it would be dropped as one at a time with this one.
   async function ready(on, message = t("overlay.saveNotReady")) {
     const wait = settleRef.current;
-    let poll;
-    const left = new Promise((resolve) => {
-      poll = setInterval(() => {
-        if (!original.isOpen(on)) resolve(false);
-      }, LEFT_POLL_MS);
-    });
-    let settled;
-    try {
-      settled = !wait || await Promise.race([wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) }), left]);
-    } finally {
-      clearInterval(poll);
-    }
+    const settled = !wait || await whileOpen(on, wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) }));
     if (!original.isOpen(on)) return false;
     if (!settled) say(message);
     return settled && !sayKeptBack();
@@ -271,7 +285,7 @@ export function useEditorSave({
   }
 
   async function oneAtATime(run) {
-    if (busyRef.current || !canSaveRef.current() || sayKeptBack()) return;
+    if (busyRef.current || original.isOpen(makingRef.current) || !canSaveRef.current() || sayKeptBack()) return;
     busyRef.current = true;
     try {
       await run();
@@ -417,39 +431,50 @@ export function useEditorSave({
     return { part, saved, path: saved?.path ?? savePath };
   }
 
-  // And the edit gone on with, over that file. Nothing of the edit is locked meanwhile:
-  // onFlattened tells whether it can still be. It is not where the file is not the edit (a
-  // sticker was left out), is not in the library, or has no recipe to be edited again by. Then
-  // the file is there, and it is said.
+  // And the edit gone on with, over that file. Nothing of the edit is locked meanwhile, only
+  // the saves: onFlattened tells whether it can still be. It is not where the file is not the
+  // edit (a sticker was left out), is not in the library, or has no recipe to be edited again
+  // by. Then the file is there, and it is said.
   async function handleNewVersion() {
-    if (makingRef.current) return;
-    makingRef.current = true;
-    setMakingVersion(true);
+    if (original.isOpen(makingRef.current)) return;
     const on = original.stay;
+    let made = null;
     try {
-      let made = null;
-      await oneAtATime(() => save("version", async () => { made = await writeVersion(on); }));
+      await oneAtATime(async () => {
+        makingRef.current = on;
+        setMaking(on);
+        await save("version", async () => { made = await writeVersion(on); });
+      });
       if (!made) return;
       const { part, saved, path } = made;
       const notice = saveNotice(saved, t);
       const isKept = !notice && !!saved.assetId;
-      const became = !original.isOpen(on) ? "left" : isKept && await take({
-        path, assetId: saved.assetId, make: (doc, picture) => onFlattened(doc, { ...picture, ...part }, contextOf),
-      });
-      onSaveComplete?.(path, became === "taken" || became === "left" ? notice : {
+      // Once it is said that the edit is not on the file, it is not to be put on it either.
+      let isOver = false;
+      const became = isKept && original.isOpen(on) && await whileOpen(on, take({
+        path, assetId: saved.assetId, make: (doc, picture) => (isOver ? doc : onFlattened(doc, { ...picture, ...part }, contextOf)),
+      }), TAKE_LIMIT_MS);
+      isOver = true;
+      const isOn = became === "taken" || became === "left" || !original.isOpen(on); // or there is no edit any more
+      onSaveComplete?.(path, isOn ? notice : {
         title: t("overlay.savedNotUsed", { name: fileName(path) }), ...(notice && { message: [notice.title, notice.message].filter(Boolean).join(" ") }),
       });
     } finally {
-      makingRef.current = false;
-      setMakingVersion(false);
+      // Where it is not the next photo's by now.
+      if (makingRef.current === on) {
+        makingRef.current = null;
+        setMaking(null);
+      }
     }
   }
 
   return {
-    saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleNewVersion,
-    /** Whether a new version is being made, until the edit is on it: `saving` is over before. */
+    // Which save is going on, a new version until the edit is on it: none can be begun.
+    saving: isMakingVersion ? "version" : saving,
+    choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleNewVersion,
     isMakingVersion,
-    /** Whether a save is going on, from the press to its end, its dialogs included. */
+    /** Whether a save is asking or writing, from the press to its end. A new version's file is
+     *  written before the edit is on it, which waits for this. */
     isBusy: () => busyRef.current,
     whyNotTo,
     /** Until what the edit of the photo `on` (useHeldOriginal's, the one open by default)

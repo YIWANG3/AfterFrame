@@ -15,7 +15,8 @@ describe("whether the split can be exported", () => {
     expect(canExportSplit({ ...ready, windows: undefined })).toBe(false);
   });
 
-  it("is held back by an export already running", () => {
+  it("is held back by an export already running, and by a new version that is being made", () => {
     expect(canExportSplit({ ...ready, exporting: true })).toBe(false);
+    expect(canExportSplit({ ...ready, isMakingVersion: true })).toBe(false);
   });
 });

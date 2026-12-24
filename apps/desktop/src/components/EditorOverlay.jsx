@@ -1230,7 +1230,7 @@ export default function EditorOverlay({
   });
 
   const splitExport = useSplitExport({
-    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, whyNotTo, usingPicture, writeSlices, buildSave: takeEdit,
+    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, whyNotTo, usingPicture, writeSlices, isMakingVersion, buildSave: takeEdit,
     getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
@@ -1238,7 +1238,7 @@ export default function EditorOverlay({
     joinFolder: folderJoin.joinFolder,
   });
   // The panel's button and Enter go by the same value.
-  const splitCanExport = canExportSplit({ windows: splitTool.windows, exporting: splitExport.exporting });
+  const splitCanExport = canExportSplit({ windows: splitTool.windows, exporting: splitExport.exporting, isMakingVersion });
   // The artboard drawn for the split tool's stage and its panels' thumbnails, by the plan
   // the panels are cut by (useSplitPicture). What it is drawn with is buildSave's; the copy of
   // the stickers' pictures is of one opening, and is let go of with it.
