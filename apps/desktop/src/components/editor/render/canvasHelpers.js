@@ -1,9 +1,8 @@
 // Pure canvas / image helpers used by the editor render + export pipeline.
 // No React, no closures — all inputs are passed explicitly.
 
-import { fileName } from "../../../utils/format";
 import { affine, d4FromLegacy, d4Matrix, rotatedBounds } from "../../../../shared/editGeometry.mjs";
-import { exportExtension, mimeForExport } from "../../../../shared/formats.mjs";
+import { mimeForExport } from "../../../../shared/formats.mjs";
 import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 
 const PREVIEW_MAX_EDGE = 2200;
@@ -372,17 +371,6 @@ export function cutRotatedCrop(source, rect, angleDeg = 0, attrs) {
   ctx.rotate((angleDeg * Math.PI) / 180);
   ctx.drawImage(source, -(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
   return canvas;
-}
-
-/** A name that says already that it is an edited copy's, with its number or without. */
-export const EDITED_STEM = /_edited(?: \d+)?$/;
-
-export function deriveEditedFileName(sourcePath, preferredExt = null) {
-  const originalName = fileName(sourcePath || "image.jpg");
-  const dotIndex = originalName.lastIndexOf(".");
-  const stem = dotIndex > 0 ? originalName.slice(0, dotIndex) : originalName;
-  const ext = preferredExt || exportExtension(originalName);
-  return `${stem.replace(EDITED_STEM, "")}_edited.${ext}`;
 }
 
 export function replaceFileName(targetPath, nextFileName) {

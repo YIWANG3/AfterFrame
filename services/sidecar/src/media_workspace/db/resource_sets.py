@@ -4,6 +4,7 @@ Split from the monolithic db.py (review P3-5); one module per domain.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from functools import wraps
 from hashlib import sha1
@@ -512,6 +513,11 @@ def split_incorrectly_merged_sets(connection: sqlite3.Connection, commit: bool =
     return split_count
 
 
+# As the editor calls a new version (copyName.js), to the letter: people call photos "version"
+# something themselves.
+_NEW_VERSION = re.compile(r"_version(?: \d+)?$")
+
+
 def _infer_origin_stem(stem: str) -> tuple[str | None, str]:
     """The stem a derived file was made from, and how, read off its name:
     `IMG_1_edited_crop` came from `IMG_1` as a crop. (None, "import") when
@@ -532,6 +538,10 @@ def _infer_origin_stem(stem: str) -> tuple[str | None, str]:
             next_value = current.split("_crop", 1)[0]
             if inferred_kind == "import":
                 inferred_kind = "crop"
+        elif _NEW_VERSION.search(current):
+            next_value = _NEW_VERSION.sub("", current)
+            if inferred_kind == "import":
+                inferred_kind = "derived"
         if next_value == current:
             break
         current = next_value

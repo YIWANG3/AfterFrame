@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const api = vi.hoisted(() => ({
   platform: "darwin", has: vi.fn(), pickSavePath: vi.fn(), getAssetDetailById: vi.fn(),
   holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(), prepareExportDirectory: vi.fn(), exportSetTargets: vi.fn(),
-  fileVersion: vi.fn(),
+  fileVersion: vi.fn(), getAssetDetail: vi.fn(async (file) => ({ asset_id: file })), listEditOutputs: vi.fn(async () => []),
 }));
 const { saveDocument } = vi.hoisted(() => ({ saveDocument: vi.fn() }));
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -1022,13 +1022,14 @@ describe("a save of an edit on a repaint", () => {
     expect(await Promise.all([REPAINT, photo.image_path, "/out/b.jpg"].map((file) => opened.result.whyNotTo(file, [REPAINT])))).toEqual(["overlay.pickedVersion", "overlay.pickedOriginal", null]);
   });
 
-  it("offers a name no file has, as its copy is likely there", async () => {
+  it("offers the name of the photo's copy as ever, there or not, and no file saved edits are on", async () => {
     api.exportSetTargets.mockImplementation(async ({ dir, names, keepBoth }) => (
       { existing: names, paths: names.map((name) => `${dir}${keepBoth ? name.replace(".", " 2.") : name}`) }
     ));
     await open().result.handleSaveAs();
-    await mount({ layers: [layer("one")] }).result.handleSaveAs(); // of the photo alone, as ever
-    expect(api.pickSavePath.mock.calls.map(([asked]) => asked.defaultPath)).toEqual([`/photos/a${files}_edited 2.jpg`, `/photos/a${files}_edited.jpg`]);
+    api.listEditOutputs.mockResolvedValueOnce([{ asset_id: "of another day" }]);
+    await open().result.handleSaveAs();
+    expect(api.pickSavePath.mock.calls.map(([asked]) => asked.defaultPath)).toEqual([`/photos/a${files}_edited.jpg`, `/photos/a${files}_edited 2.jpg`]);
   });
 
   // Saved on the fifth picture of the photo, the first let go of long ago.
@@ -1207,9 +1208,9 @@ describe("a save of an edit on a repaint", () => {
 // The photo with what is on it as a new file, and the edit gone on with over that. What the
 // file is saved of and what the edit is after are flattened.js's, here as the history has them.
 describe("Save as New Version", () => {
-  const NEW = () => `/photos/a${files}_edited.jpg`;
+  const NEW = () => `/photos/a${files}_version.jpg`;
   const said = () => pushToast.mock.calls.map(([toast]) => [toast.title, toast.message]);
-  const GOES_ON = () => `overlay.savedNotUsed a${files}_edited.jpg`;
+  const GOES_ON = () => `overlay.savedNotUsed a${files}_version.jpg`;
   const stored = { assetId: "new", recipe: { stored: true } };
   const AT = "2026-12-23T09:00:00.000Z";
   let history;
@@ -1282,7 +1283,7 @@ describe("Save as New Version", () => {
       history.commitLayers([createDefaultLayer({ id: "t2", text: "Hi" })]);
       saveDocument.mockResolvedValueOnce({ ...stored, path: "/photos/another took that.jpg" });
       await host.result.handleNewVersion();
-      expect(names()).toEqual([NEW(), `/photos/a${files}_edited 2.jpg`]);
+      expect(names()).toEqual([NEW(), `/photos/a${files}_version 2.jpg`]);
       expect(history.live.doc.sources.s3.path).toBe("/photos/another took that.jpg");
       expect(onSaveComplete).toHaveBeenLastCalledWith("/photos/another took that.jpg", null);
     });
@@ -1293,20 +1294,17 @@ describe("Save as New Version", () => {
       await host.result.handleNewVersion();
       history.undo();
       deleted = [NEW()];
-      api.pickSavePath.mockResolvedValueOnce(null);
-      await host.result.handleSaveAs(); // nor does Save As offer it
-      expect(api.pickSavePath).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: `/photos/a${files}_edited 2.jpg` }));
       await host.result.handleNewVersion();
-      expect([names(), said(), onIt()]).toEqual([[NEW(), `/photos/a${files}_edited 2.jpg`], [], "s3"]);
+      expect([names(), said(), onIt()]).toEqual([[NEW(), `/photos/a${files}_version 2.jpg`], [], "s3"]);
     });
   });
 
-  it("goes beside the file that was opened where the photo's folder is gone", async () => {
+  it("goes beside the file that was opened where the photo's folder is gone, under the photo's name", async () => {
     api.prepareExportDirectory.mockImplementation(async (dir) => (dir === "/photos/" ? null : dir));
     const host = open({ item: { ...photo, image_path: "/elsewhere/b_edited.jpg" }, source: photo, again: { versions: { s1: OF_ITS_FILE }, quality: 90, overwriteReason: null } });
     host.result.original.holds(host.result.original.stay, null);
     await host.result.handleNewVersion();
-    expect(saveOf(0).savePath).toBe("/elsewhere/b_edited.jpg");
+    expect(saveOf(0).savePath).toBe(`/elsewhere/a${files}_version.jpg`);
   });
 
   it("is of the edit as it is once what it is drawn with has come", async () => {

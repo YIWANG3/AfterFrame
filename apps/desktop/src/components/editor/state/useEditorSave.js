@@ -371,9 +371,7 @@ export function useEditorSave({
     const used = sourceFiles();
     let savePath;
     try {
-      // A copy is likely there already where there are other pictures of the photo.
-      const hasMade = used.some((path) => path !== originPath);
-      const defaultPath = await copyPathOf(copyOf, { free: !!again || hasMade, not: used, preset });
+      const defaultPath = await copyPathOf(copyOf, { free: !!again, not: used, preset });
       if (!preset || preset.destination === "ask") setChoosing(true);
       savePath = await saveTarget(preset, outputPath, { defaultPath, filters: SAVE_FILTERS }, t);
     } catch (error) {
@@ -402,11 +400,12 @@ export function useEditorSave({
     if (canOverwrite) await overwrite();
   });
 
-  // The photo with what is on it as a new file of it, under the next free name of a copy: no one
-  // is asked for one. It is beside the photo, or beside the output where that folder is gone.
+  // The photo with what is on it as a new file of it, under the next free name of a version: no
+  // one is asked for one. It is beside the photo, or beside the output where that folder is gone.
   async function writeVersion(on) {
     const folder = await api.prepareExportDirectory(replaceFileName(originPath, "")).catch(() => null);
-    const savePath = await copyPathOf(folder ? originPath : outputPath, { free: true, not: sourceFiles() });
+    const beside = folder ? originPath : replaceFileName(outputPath, fileName(originPath));
+    const savePath = await copyPathOf(beside, { as: "version", free: true, not: sourceFiles() });
     if (!(await ready(on))) return null;
     const edit = takeEdit();
     const part = flattenedPart(edit.doc, contextOf);
