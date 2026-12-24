@@ -62,6 +62,7 @@ const rememberedTab = () => readPref(TAB_PREF, "general", oneOf(TABS.map((entry)
 export default function SettingsOverlay({
   open,
   initialTab = null,
+  initialConnection,
   tagShortcuts,
   editors,
   onEditorsChange,
@@ -151,7 +152,7 @@ export default function SettingsOverlay({
                 {tab === "general" && <GeneralSettings theme={theme} setTheme={setTheme} />}
                 {tab === "export" && <ExportSettings />}
                 {tab === "shortcuts" && <ShortcutsSettings key={info?.catalogPath} tagShortcuts={tagShortcuts} />}
-                {tab === "ai" && <AnnotationSettings />}
+                {tab === "ai" && <AnnotationSettings initialConnection={initialConnection} onReturn={onClose} />}
                 {settingsTabs.map(({ id, Pane }) => (tab === id ? <Pane key={id} /> : null))}
                 {tab === "models" && <ModelSettings catalogPath={info?.catalogPath} onPeople={() => selectTab("people")} />}
                 {tab === "people" && <PeopleSettings onModels={() => selectTab("models")} />}

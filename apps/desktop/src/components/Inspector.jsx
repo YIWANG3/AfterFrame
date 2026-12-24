@@ -184,7 +184,7 @@ function ignoreSelectionClick(event) {
   }
 }
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast, editedFrom, onEdit }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onRequestAnnotation, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast, editedFrom, onEdit }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -403,6 +403,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
 
   const annotationsSection = (
     <AnnotationsSection
+      onRequestAnnotation={onRequestAnnotation}
       assetId={detail.asset_id}
       // The 512 px preview first, as batch annotation does: the model gets 512 px
       // either way, and the original may be a RAW, a 100 MP file or offline.

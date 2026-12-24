@@ -101,6 +101,7 @@ test("the Inspector's Analyze Again runs on a RAW", async () => {
   const before = provider.images.length;
   await ctx.window.locator(`[data-gallery-item='true'][data-asset-id='${lone}']`).click();
   await ctx.window.getByRole("button", { name: /^(Analyze again|Annotate with AI)$/ }).first().click();
+  await ctx.window.getByTestId("annotation-consent").getByRole("button", { name: "Send 1 preview" }).click();
   await expect(ctx.window.getByText("AI annotation saved.")).toBeVisible({ timeout: 15_000 });
   expect(provider.images.length).toBe(before + 1);
 });
@@ -117,6 +118,7 @@ test("Analyze Again reads the photo's preview, so it works with the original off
     await ctx.window.locator(`[data-gallery-item='true']:not([data-asset-id='${lone}'])`).first().click();
     await ctx.window.locator(`[data-gallery-item='true'][data-asset-id='${lone}']`).click();
     await ctx.window.getByRole("button", { name: /^(Analyze again|Annotate with AI)$/ }).first().click();
+    await ctx.window.getByTestId("annotation-consent").getByRole("button", { name: "Send 1 preview" }).click();
     await expect(ctx.window.getByText("AI annotation saved.")).toBeVisible({ timeout: 15_000 });
     expect(provider.images.length).toBe(before + 1);
   } finally {

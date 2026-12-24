@@ -90,6 +90,7 @@ import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
 import useAnnotationJob from "./components/annotation/useAnnotationJob";
+import AnnotationConsent from "./components/annotation/AnnotationConsent";
 import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
@@ -248,6 +249,7 @@ export default function App() {
   // The tab Settings opens on when something asks for one (⌘/ → shortcuts);
   // null opens the tab it was left on.
   const [settingsTab, setSettingsTab] = useState(null);
+  const [connection, setConnection] = useState(null);
   const [exportCollection, setExportCollection] = useState(null);
   const onExportTree = api.has("planCollectionExport") ? setExportCollection : null;
   const [exportItems, setExportItems] = useState(null);
@@ -596,7 +598,7 @@ export default function App() {
   }
 
   const [dropActive, setDropActive] = useState(false);
-  const { annotate: runAnnotation } = useAnnotationJob(pushToast, workspace.pokeJobs);
+  const { annotate: runAnnotation, request: labelRequest, dismiss: dismissLabels } = useAnnotationJob(activeCatalogPath);
   const canReadText = api.has("startLocalOcr") && ["darwin", "win32"].includes(api.platform);
   const textJob = workspace.jobs.find((job) => job.jobType === "local_ocr");
   const pausedTextJob = textJob?.status === "paused" ? textJob.jobId : null;
@@ -1285,7 +1287,8 @@ export default function App() {
     }
   }
 
-  function openSettings(tab = null) {
+  function openSettings(tab = null, connect = null) {
+    setConnection(connect);
     setJumpCatalog(null);
     setSettingsTab(tab);
     setSettingsOpen(true);
@@ -1969,6 +1972,7 @@ export default function App() {
   // The selected photo's details: the grid's right pane, and the lightbox's.
   const editedFrom = useEditedFrom(workspace.detail);
   const inspectorProps = {
+    onRequestAnnotation: runAnnotation,
     detail: workspace.detail,
     // The gallery's row, not the detail: the player compares the two.
     onAudition: (assetId) => {
@@ -2555,13 +2559,18 @@ export default function App() {
           void diskFolders.refresh();
         }} />}
       {api.has("catalogHistory") && <CatalogHistory current={catalogPath} onShow={() => setSettingsOpen(false)} onSwitch={workspace.switchCatalog} />}
+      {labelRequest && labelRequest.catalogPath === activeCatalogPath && (
+        <AnnotationConsent suspended={settingsOpen} request={labelRequest} onClose={dismissLabels} onConnect={(type) => openSettings("ai", type)}
+          pokeJobs={workspace.pokeJobs} />
+      )}
       <SettingsOverlay
         tagShortcuts={tagShortcuts}
         open={settingsOpen}
         initialTab={settingsTab}
+        initialConnection={labelRequest ? connection : null}
         editors={externalEditors}
         onEditorsChange={setExternalEditors}
-        onClose={() => { setSettingsOpen(false); setSettingsTab(null); }}
+        onClose={() => { setSettingsOpen(false); setSettingsTab(null); setConnection(null); }}
         theme={workspace.theme}
         setTheme={workspace.setTheme}
         info={workspace.info}
