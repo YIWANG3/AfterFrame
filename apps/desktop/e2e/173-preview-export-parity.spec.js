@@ -1066,17 +1066,18 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
 // the same lattice and nothing tells the two apart (the review of C5b: the layer canvas on
 // screenOutputRect passed here in CI's and the panel's windows, where only the 4:5 margins
 // were a px apart). The two are drawn alike on one lattice; what is left is the photo's own
-// pixels (the stage's preview against the file's decode at W) and the compositing. Read
-// (R5's C5b, mean and max of the four): default 0.1 and 1.73 to 1.74 (the solid 3 % margin,
-// 36 runs), the Mac mini's 1440 × 920 0.1 and 1.73, CI's 0.11 and 0.64 to 0.66, 684's 0.11
-// and 0.64, with the layers panel 0.12 and 0.71, a software canvas 0.28 and 0.94 to 0.96,
-// dpr 1.5 0.11 and 1.39: mean < 0.5, max < 2, the smallest round numbers above every reading
-// (were 11's 1 and 8; 3 for the max from C5b's build to its review). A stage drawn a px off
-// its lattice reads above 2: the box's height from the layout's (stageBoxOf rounding rect.h)
-// 7.09, the framed canvas a screen px right 7.08, the layer canvas on the layout's box 24.59
-// (bar-id at the Mac mini's 1384 laid out against 1383); the limits of 11 let the first two
-// pass.
-const LATTICE_FILE = { mean: 0.5, max: 2 };
+// pixels (the stage's preview against the file's decode at W) and the compositing. Read (mean
+// and max of the four): the default window 0.11 and 1.97 to 2.13 at W 1956 to 1972 (the page
+// is 891 to 897 css px high there), CI's 0.1 and 0.67, with the layers panel 0.11 and 0.95, a
+// software canvas 0.28 and 0.96, dpr 1.5 0.11 and 1.39. The max is the solid 3 % margin's, at
+// the edge of one of big.jpg's discs, and goes up and down with W: 1.48 to 2.13 over 22 widths
+// from 1504 to 1964, and to a thousandth the same with the right card 84 css px further in, W
+// for W (that stage's own W was 1880: 1.74, and the limit 2). So mean < 0.5, max < 2.5, the
+// smallest round numbers above every reading. A stage drawn a px off its lattice reads 6.9 to
+// 7.1 at every one of those widths: the box's height from the layout's (stageBoxOf rounding
+// rect.h) 7.09, the framed canvas a screen px right 7.08, the layer canvas on the layout's box
+// 24.59 (bar-id at the Mac mini's 1384 laid out against 1383).
+const LATTICE_FILE = { mean: 0.5, max: 2.5 };
 
 test("14: in a frame, the stage is the file at its width", async () => {
   test.setTimeout(300_000);
