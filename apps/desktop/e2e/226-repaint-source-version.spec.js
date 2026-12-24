@@ -1032,6 +1032,52 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
   await expect(aiPanel().getByTestId("repaint-version")).toHaveText(["OriginalIn use", /^Repaint \w+ \d+, /]);
 });
 
+// The camera's picture is 16:9, and so is its repaint; the RAW's own render, which a LUT asks
+// for, is 3:2. Whole they are each other's whole, until a ratio is chosen on one of them.
+test("a ratio chosen on the repaint of a RAW is kept on its render of another shape, and the text stays where it is in it", async () => {
+  test.skip(lacks("lut"), "without a LUT there is the camera's picture alone");
+  test.setTimeout(120_000);
+  const folder = path.join(dir, "raw-wide");
+  fs.mkdirSync(folder);
+  const photo = path.join(folder, "moor.dng");
+  await writeSyntheticDng(photo, { width: 2048, height: 1366, previewWidth: 2048, previewHeight: 1152 });
+  expect((await importAndWait(ctx.mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+  await openEdited(await detailOf(photo));
+  const sid = await repainted(await repaintPicture({ width: 1536, height: 864, ground: GREEN }));
+  const doc = await call("getDocument");
+  photoNode(doc).adjustments = await swapLut();
+  photoNode(doc).children[0].anchor.v = 0.2;
+  await call("loadDocument", doc);
+
+  const title = ctx.window.locator(".editor-header-title");
+  const switchTo = async (to) => {
+    await openVersions();
+    await useVersion(to);
+    await expect.poll(sidNow, { timeout: 60_000 }).toBe(to);
+    await call("waitForRender");
+  };
+  const press = async (ratio, size) => {
+    await openTool(ctx.window, "crop");
+    await ctx.window.locator("[data-editor-panel='crop']").getByRole("button", { name: ratio, exact: true }).click();
+    await expect(title).toContainText(`Crop ${size}`);
+  };
+  // How far down in what is seen the text is.
+  const placeNow = async () => {
+    const { geometry: { crop }, children: [{ anchor }] } = photoNode(await call("getDocument"));
+    return (anchor.v - crop.cy) / crop.h;
+  };
+  await switchTo("s1");
+  for (const [ratio, onRepaint, onRender] of [["1:1", "864 × 864", "1152 × 1152"], ["16:9", "1536 × 864", "2048 × 1152"]]) {
+    await press("Original", "2048 × 1366");
+    await switchTo(sid);
+    await press(ratio, onRepaint);
+    const place = await placeNow();
+    await switchTo("s1");
+    await expect(title).toContainText(onRender);
+    expect(await placeNow()).toBeCloseTo(place, 6);
+  }
+});
+
 for (const [how, closes] of [["over one on its repaint", false], ["after one on its repaint was closed", true]]) {
   test(`a photo opened ${how} begins with its own picture`, async () => {
     const [photo, other] = [await photoFor(closes ? "heron" : "stork"), await photoFor(closes ? "crane" : "ibis")];
