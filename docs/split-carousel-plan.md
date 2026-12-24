@@ -1,7 +1,7 @@
 # 无缝切图（Split）设计方案
 
 > UI mock: docs/prototypes/split-ui.html
-> **状态（2026-09-15）**: P1 已实现（feat/split）。后续按反馈补了自定义比例、目标目录 + 子目录复选框、web 壳逐张下载（e2e-web/03-web-split）。工具 `split`、`splitMath.js` + 单元测试、`useSplitTool` / `useSplitExport`、`SplitOverlay` / `SplitPanel`、主进程 `processAndSavePanels`（一次解码同一栅格切 N 片，含自由角度），e2e `33-split.spec.js` 已进 CI 子集。与设计的差异：选了 LUT、或者 sharp 读不了原件（HEIC、PSD）时走 canvas 路径，同样一次裁剪再切；仍不支持图层。2026-12 编辑器去掉了「应用」（edit-document 的 PR1b），切图永远从照片文件切，默认区域从裁剪开始（e2e 129）。2026-12-07 起（编辑器重构的 R3，`feat/r3-slices`）切图切的是画板的切片：整张完成的画板（裁剪、拉直、LUT、留白、模板、机模、图层、深度都在），区域存画板坐标、出不了画板，有图层也能切、切图里图层锁定，永远按原尺寸切，原生切失败和另存为一样退到画布。下文 P1 设计里被它取代的地方各自标了「R3 起」，现在的样子以 [edit-document.md](edit-document.md) 3.3、6.1、6.5、8.9 为准。
+> **状态（2026-09-15）**: P1 已实现（feat/split）。后续按反馈补了自定义比例、目标目录 + 子目录复选框、web 壳逐张下载（e2e-web/03-web-split）。工具 `split`、`splitMath.js` + 单元测试、`useSplitTool` / `useSplitExport`、`SplitOverlay` / `SplitPanel`、主进程 `processAndSavePanels`（一次解码同一栅格切 N 片，含自由角度），e2e `33-split.spec.js` 已进 CI 子集。与设计的差异：选了 LUT、或者 sharp 读不了原件（HEIC、PSD）时走 canvas 路径，同样一次裁剪再切；仍不支持图层。2026-12 编辑器去掉了「应用」（edit-document 的 PR1b），切图永远从照片文件切，默认区域从裁剪开始（e2e 129）。2026-12-07 起（编辑器重构的 R3，`feat/r3-slices`）切图切的是画板的切片：整张完成的画板（裁剪、拉直、LUT、留白、模板、机模、图层、深度都在），区域存画板坐标、出不了画板，有图层也能切、切图里图层锁定，永远按原尺寸切，原生切失败和另存为一样退到画布。下文 P1 设计里被它取代的地方各自标了「R3 起」，现在的样子以 [edit-document.md](edit-document.md) 3.3、6.1、6.5、8.9 为准。2026-12-24 起（U6）编辑器没有右侧工具栏，切图从画板面板的「切片」进，左上角是返回。
 
 ## 需求
 
