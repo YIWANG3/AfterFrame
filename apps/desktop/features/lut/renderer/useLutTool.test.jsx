@@ -16,12 +16,23 @@ import { createDefaultLayer } from "../../../src/components/editor/textState";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
-const library = vi.hoisted(() => ({ luts: null, used: [] }));
+// `scanned`: a scan has read the folders, and says so once this is settled.
+const library = vi.hoisted(() => ({ luts: null, used: [], scanned: null }));
 vi.mock("../../../src/api", () => ({
   default: {
-    has: (name) => name === "noteLutUsed" || (name === "listLuts" && !!library.luts),
+    has: (name) => name === "noteLutUsed" || (["listLuts", "importLuts"].includes(name) && !!library.luts),
     noteLutUsed: async (id) => { library.used.push(id); return { recent: [id] }; },
-    listLuts: async () => ({ luts: library.luts }),
+    listLuts: async () => {
+      const { luts } = library;
+      await library.scanned;
+      return { luts };
+    },
+    // A file of that name, copied into the library; one that is there is said to be.
+    importLuts: async ([id]) => {
+      if (library.luts.some((lut) => lut.id === id)) return { imported: [], duplicates: [id], failed: [] };
+      library.luts = [...library.luts, { id, name: id, group: "Mine", source: "library", root: "", recent: -1, revision: "1" }];
+      return { imported: [id], duplicates: [], failed: [] };
+    },
     trashLut: async (id) => { library.luts = library.luts.filter((lut) => lut.id !== id); return {}; },
   },
 }));
@@ -118,6 +129,7 @@ beforeEach(() => {
   const container = stubDocument();
   library.luts = null;
   library.used = [];
+  library.scanned = null;
   pool.jobs = [];
   pool.gradeCanvas = vi.fn(() => new Promise(() => {}));
   root = createRoot(container);
@@ -236,6 +248,16 @@ describe("LUT thumbnails of a list that is left and opened again", () => {
     await made({ opening: "2" });
     await show({ previewSource: null, open: false, opening: "2" });
     expect(tool.thumbs.size).toBe(0);
+  });
+
+  it("are made for the photo opened next with the list still open, though its picture is the same", async () => {
+    await made({ opening: "1" });
+    await leave(...all);
+    await show({ previewSource: picture, opening: "2" });
+    expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill(undefined));
+    await ask(...all);
+    await finishAll();
+    expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill("photo 1"));
   });
 
   it("one that could not be made is tried again", async () => {
@@ -1376,6 +1398,42 @@ describe("the LUT in the editor's history", () => {
     await wait(REST);
     expect([shown, recorded].map(({ mock }) => mock.calls.map(([state]) => state.lut.id))).toEqual([["a", "b"], ["b"]]);
     expect([on(), ...at()]).toEqual(["b", 2, 3]);
+  });
+
+  it("one imported is on, and so is the copy there was; one that is on already stays", async () => {
+    await listed(["a", "1"]);
+    for (const id of ["new", "a"]) {
+      await run(() => tool.importPaths([id]));
+      expect(on()).toBe(id);
+    }
+    const steps = at();
+    await run(() => tool.importPaths(["a"]));
+    expect([on(), ...at()]).toEqual(["a", ...steps]);
+  });
+
+  it("one imported while the library was being read is found in it all the same", async () => {
+    await listed(["a", "1"]);
+    const scan = Promise.withResolvers();
+    library.scanned = scan.promise;
+    await run(() => { void tool.refresh(); }); // the window is back, as the file dialog closes
+    await run(() => { void tool.importPaths(["new"]); });
+    library.scanned = null;
+    await run(() => scan.resolve());
+    expect([on(), tool.library.luts.length]).toEqual(["new", 2]);
+  });
+
+  it.each([
+    ["the next photo open", { opening: "2" }, () => openPhoto("/b.jpg"), [0, 1]],
+    ["the editor closed", { open: false }, () => run(() => editor.end()), [-1, 0]],
+  ])("one that is in the library only with %s is put on nothing", async (_when, later, leave, steps) => {
+    await listed(["a", "1"]);
+    const scan = Promise.withResolvers();
+    library.scanned = scan.promise;
+    await run(() => { void tool.importPaths(["new"]); });
+    await showEditor(later);
+    await leave();
+    await run(() => scan.resolve());
+    expect([on(), ...at(), tool.library.luts.length]).toEqual([null, ...steps, 2]);
   });
 
   it("a click on another is a step after it", async () => {

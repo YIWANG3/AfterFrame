@@ -154,6 +154,12 @@ export function useLutTool({
     })();
     return refreshingRef.current;
   }, [thumbs]);
+  // After something was changed here: a scan that was under way, as the window came back from
+  // the file dialog, can have read the folders before that.
+  const rescan = useCallback(async () => {
+    await refreshingRef.current;
+    return refresh();
+  }, [refresh]);
 
   // Scan when the tool is first shown in a session, and again whenever the
   // window comes back to the front while it's open: LUTs dropped into (or
@@ -501,10 +507,11 @@ export function useLutTool({
       .finally(() => releaseCanvasImage(canvas));
     return () => { alive = false; };
   }, [thumbPlan, isRead]);
-  // Those of another picture go, at once. The list left keeps them; another photo doesn't.
+  // Those of another picture go, at once. The list left keeps them; another photo doesn't, and
+  // begins its own, also where its picture is the very same.
   useEffect(() => {
     if (active) thumbs.begin(thumbPlan?.key ?? null);
-  }, [active, thumbPlan, thumbs]);
+  }, [active, stay, thumbPlan, thumbs]);
   useEffect(() => () => {
     thumbs.begin(null);
     setThumbRead(null);
@@ -592,16 +599,18 @@ export function useLutTool({
   }, []);
 
   // ── library actions ─────────────────────────────────────────────────────
-  const afterImport = useCallback(async (res) => {
+  // `asked`: the photo it was asked for on (`stay`).
+  const afterImport = useCallback(async (res, asked) => {
     if (!res || res.canceled) return;
     const imported = res.imported?.length || 0;
     const duplicates = res.duplicates?.length || 0;
     const failed = res.failed || [];
-    const next = await refresh();
-    // Select what was just brought in (or the copy already there).
+    const next = await rescan();
+    // Select what was just brought in (or the copy already there), on that photo alone. One
+    // that is on stays: selected again it would be taken off.
     const firstId = res.imported?.[0] || res.duplicates?.[0];
     const entry = next?.luts?.find((l) => l.id === firstId);
-    if (entry && (imported + duplicates) === 1) select(entry);
+    if (entry && (imported + duplicates) === 1 && latestRef.current.stay === asked && stateNow().lut?.id !== entry.id) select(entry);
     const parts = [];
     if (imported) parts.push(t("importedCount", { count: imported }));
     if (duplicates) parts.push(t("duplicateCount", { count: duplicates }));
@@ -613,13 +622,14 @@ export function useLutTool({
       tone: failed.length && !imported && !duplicates ? "error" : undefined,
       ttl: failed.length ? 9000 : 4000,
     });
-  }, [refresh, select, pushToast, t]);
+  }, [stateNow, rescan, select, pushToast, t]);
 
   const importPaths = useCallback(async (paths) => {
     if (!api.has?.("importLuts")) return;
+    const { stay: asked } = latestRef.current;
     setImporting(true);
     try {
-      await afterImport(await api.importLuts(paths || null));
+      await afterImport(await api.importLuts(paths || null), asked);
     } finally {
       setImporting(false);
     }
@@ -631,8 +641,8 @@ export function useLutTool({
       pushToast?.({ title: t(`errors.${res.error}`, { defaultValue: res.error }), tone: "error", ttl: 6000 });
       return;
     }
-    if (!res?.canceled) await refresh();
-  }, [refresh, pushToast, t]);
+    if (!res?.canceled) await rescan();
+  }, [rescan, pushToast, t]);
 
   // An added folder that can't be read (moved, renamed, its drive away):
   // point at where it is now, or stop reading it. Neither touches a file.
@@ -644,20 +654,20 @@ export function useLutTool({
     }
     if (res?.canceled) return;
     if (res?.folder && res.folder !== oldPath) await api.removeLutFolder(oldPath);
-    await refresh();
-  }, [refresh, pushToast, t]);
+    await rescan();
+  }, [rescan, pushToast, t]);
 
   const removeFolder = useCallback(async (folderPath) => {
     await api.removeLutFolder(folderPath);
-    await refresh();
-  }, [refresh]);
+    await rescan();
+  }, [rescan]);
 
   const setLogMark = useCallback(async (entry, isLog) => {
     // Back to the guess when the mark would say what the guess says.
     const mark = isLog === !!entry.logGuess ? null : (isLog ? "log" : "normal");
     await api.setLutLogMark(entry.id, mark);
-    await refresh();
-  }, [refresh]);
+    await rescan();
+  }, [rescan]);
 
   const trash = useCallback(async (entry) => {
     const ok = await confirm({
@@ -676,8 +686,8 @@ export function useLutTool({
     forgetLut(entry.id);
     grades.forgetLut(entry.id);
     if (stateNow().lut?.id === entry.id) select(null);
-    await refresh();
-  }, [stateNow, grades, refresh, select, pushToast, t]);
+    await rescan();
+  }, [stateNow, grades, rescan, select, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);
