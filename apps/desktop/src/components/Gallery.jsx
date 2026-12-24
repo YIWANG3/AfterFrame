@@ -9,7 +9,7 @@ import { contactLayout, groupRuns } from "./contactLayout";
 import { startGalleryDrag, endGalleryDrag } from "./galleryDrag";
 import { useGalleryZoom } from "./useGalleryZoom";
 import ContextMenu from "./GalleryContextMenu";
-import { CAPTION_HEIGHT, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
+import { CAPTION_HEIGHT, VIEW_PADDING, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
 
 const OVERSCAN_PX = 800;
 // How long the cards on screen hold still before their originals are asked about.
@@ -591,7 +591,7 @@ export default function Gallery({
       {header && <div ref={headerRef} onPointerDown={(event) => event.stopPropagation()}>{header}</div>}
       <div ref={contentRef} className="relative" style={{ height: totalHeight }} {...contactEvents}>
         {dense && layout ? (
-          <ContactSheet layout={layout} entries={visibleItems} width={containerWidth - 16} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight))}
+          <ContactSheet layout={layout} entries={visibleItems} width={containerWidth - 2 * VIEW_PADDING} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight))}
             offset={scrollTop - headerHeight} inset={insets.top}
             scroll={contentScrollTop} selected={selectedIdSet} primary={selectedAssetId} catalog={catalog}
             tiles={tiles} transition={transition} hitBoxes={hitBoxes} bust={previewBust} />

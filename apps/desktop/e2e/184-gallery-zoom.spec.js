@@ -233,6 +233,31 @@ test("pinching across the card boundary keeps the same selection and scroll cont
   await expect(sheet()).toHaveCount(0);
 });
 
+test("full rows reach the right edge and the last photo is clickable after a resize", async () => {
+  const width = (n) => app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 900), n);
+  try {
+    for (const [w, size] of [[1419, 40], [1303, 64], [1080, 96]]) {
+      // Set the zoom while the slider is still visible in the wide toolbar.
+      await width(1440);
+      await firstRow(size);
+      const before = await sheet().boundingBox();
+      await width(w);
+      await expect.poll(async () => (await sheet().boundingBox()).width).toBeLessThan(before.width);
+      const box = await sheet().boundingBox();
+      await sheet().click({ position: { x: Math.floor(box.width) - 3, y: 6 } });
+      await expect(gallery()).not.toHaveAttribute("data-primary", "burst-099-3");
+      const last = await primary();
+      expect(last).toMatch(/^burst-/);
+      await press("ArrowLeft");
+      await expect(gallery()).not.toHaveAttribute("data-primary", last);
+      await press("ArrowRight");
+      await expect(gallery()).toHaveAttribute("data-primary", last);
+    }
+  } finally {
+    await width(1440);
+  }
+});
+
 test("tiny cells select without zooming, double-click opens the ordinary editable lightbox", async () => {
   await firstRow(8);
   const pitch = Number(await sheet().getAttribute("data-pitch"));
