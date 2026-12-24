@@ -400,9 +400,9 @@ test("a subject on the photo is over itself, and over the text that was there: o
   expect(await page().evaluate(() => window.__placeSaid)).toContainEqual(["Placing…", "true"]);
   await expect(page().locator("[data-tool='inspect']")).toBeFocused();
   expect(await state()).toMatchObject({ tool: "inspect", panel: "layer", selectedIds: [layer.id] });
-  // First of what is on the photo, called as the panel had it.
+  // First of what is on the photo, called what it is.
   const rows = (await call("getLayerTree")).filter(({ parentId }) => parentId === "photo");
-  expect(rows.map(({ id, label }) => [id, label])).toEqual([[layer.id, "plain"], ["over", expect.any(String)]]);
+  expect(rows.map(({ id, label }) => [id, label])).toEqual([[layer.id, "Cut-out"], ["over", expect.any(String)]]);
   expect(await call("getLastEncode", "cutout")).toMatchObject({ count: count + 1, format: "png" });
   // Not the library's, and nothing is left of the looking.
   expect(await library()).toEqual([]);
@@ -607,7 +607,7 @@ test("one still being cut out when the photo is turned is not put on it, whether
   }
 });
 
-test("each of several has a name of its own until one is given; one saved to the library as the tool is left is in it", async () => {
+test("each of several has a name of its own for the library until one is given, and is a cut-out on the photo; one saved to the library as the tool is left is in it", async () => {
   test.setTimeout(120_000);
   await open("plain.png");
   await call("setTool", "sticker");
@@ -617,7 +617,7 @@ test("each of several has a name of its own until one is given; one saved to the
   await expect(nameField()).toHaveValue("plain 2");
   await place();
   const [node] = await childrenOf();
-  expect(node.name).toBe("plain 2");
+  expect(node.name).toBe("Cut-out");
   expect(node.anchor.u).toBeGreaterThan(0.6); // the blue one
   expect(await library()).toEqual([]);
 

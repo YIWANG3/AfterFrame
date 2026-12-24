@@ -16,8 +16,8 @@ import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 //   • Library tab: browse / star / delete entries from local sticker folder
 //   • Create new tab: run VisionKit subject segmentation on the current image,
 //     pick an instance, then either put it on the photo, over itself, as a layer
-//     (cutoutLayer.js), or adjust its outline, bake it to a PNG and save that to
-//     the library
+//     (cutoutLayer.js), or, in the section under that, adjust its outline, bake
+//     it to a PNG and save that to the library
 //
 // The library's stickers become layers in the Text tool, not here.
 //
@@ -234,7 +234,7 @@ function CreateNew({
   // The outline is remembered for the next cut-out (utils/prefs.js).
   const [outline, setOutline] = usePref("sticker.outline", DEFAULT_OUTLINE, checkOutline);
   const [name, setName] = useState("");
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // { of: "detect" | "place" | "save", text }, said by what failed
   const previousScratchRef = useRef(null);
   // What the instances were found in (renderInput's), for where they are on the photo.
   const lookedAtRef = useRef(null);
@@ -287,7 +287,7 @@ function CreateNew({
       const input = await renderInput();
       if (!aliveRef.current) return;
       if (input.tooSmall) {
-        setError(t("tooSmall"));
+        setError({ of: "detect", text: t("tooSmall") });
         setPhase("idle");
         return;
       }
@@ -312,14 +312,14 @@ function CreateNew({
       }
       setPhase("preview");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError({ of: "detect", text: err instanceof Error ? err.message : String(err) });
       setPhase("idle");
     }
   }
 
   // The subject chosen as a layer on the photo, over itself. Its pixels are made first, which
   // takes a while; it is graded as the photo is by then, so once more where the photo's LUT
-  // was undone meanwhile.
+  // was undone meanwhile. It is called what it is, not as the file, but where the user named it.
   async function handlePlace() {
     const instance = instances[activeIdx];
     if (!instance || busy) return;
@@ -333,11 +333,12 @@ function CreateNew({
         cut = await cutoutPixels({ ...lookedAtRef.current, instance, grade: nowRef.current.grader(gradedBy) });
         if (!aliveRef.current) return;
       } while (!lutEquals(gradedBy, nowRef.current.lut));
-      nowRef.current.onPlace({ ...cut, name: nowRef.current.name.trim() || t("cutoutName") }, placeRef.current);
+      const given = nowRef.current.name === prefilledRef.current ? "" : nowRef.current.name.trim();
+      nowRef.current.onPlace({ ...cut, name: given || t("cutoutName") }, placeRef.current);
     } catch (err) {
       if (!aliveRef.current) return; // its PNG went with the panel
       console.error("[StickerPanel] placing failed", err);
-      setError(t("placeFailed"));
+      setError({ of: "place", text: t("placeFailed") });
     }
     setPhase("preview");
   }
@@ -379,7 +380,7 @@ function CreateNew({
         return;
       }
       previousScratchRef.current = scratchDir; // to be tried again
-      setError(message);
+      setError({ of: "save", text: message });
       setPhase("preview");
     }
   }
@@ -432,15 +433,25 @@ function CreateNew({
           )}
         </div>
 
-        {error && (
-          <div className="mb-3 rounded-md bg-[rgb(var(--error-color)/0.08)] px-2 py-1.5 text-[10px] text-[rgb(var(--error-color))]">
-            {error}
-          </div>
-        )}
+        {error && error.of !== "save" && <Failure>{error.text}</Failure>}
 
         {phase !== "idle" && phase !== "detecting" && instances.length > 0 && (
           <>
-            <Section label={t("detected", { count: instances.length })}>
+            <Section
+              label={t("detected", { count: instances.length })}
+              action={(
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  disabled={busy}
+                  className="-my-1 -mr-1 flex h-5 w-5 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text disabled:opacity-60"
+                  aria-label={t("startOver")}
+                  title={t("startOver")}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            >
               <div data-testid="detected-sticker-grid" className="grid grid-cols-4 gap-1.5">
                 {instances.map((inst, i) => (
                   <button
@@ -462,7 +473,21 @@ function CreateNew({
               </div>
             </Section>
 
-            <Section label={t("preview")}>
+            {/* Not `disabled`: from the keys, the focus stays on it until it is handed on. */}
+            <button
+              ref={placeRef}
+              type="button"
+              data-testid="place-cutout"
+              onClick={handlePlace}
+              aria-disabled={busy || undefined}
+              className="mb-4 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-text transition-colors hover:border-[rgb(var(--accent-color))] hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-60"
+            >
+              {phase === "placing" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {phase === "placing" ? t("placing") : t("placeOnPhoto")}
+            </button>
+
+            {/* The library's sticker alone has the outline and the name. */}
+            <Section label={t("saveAsSticker")}>
               <div className="mb-3 aspect-square overflow-hidden rounded-app border border-border bg-checker">
                 {activeInst && (
                   <OutlinePreview
@@ -485,54 +510,29 @@ function CreateNew({
                 color={outline.color}
                 onChange={(c) => setOutline((o) => ({ ...o, color: c }))}
               />
-            </Section>
-
-            <Section label={t("name")}>
-              <TextInput
-                size="md"
-                value={name}
-                onChange={setName}
-                placeholder={t("stickerName")}
-                className="w-full"
-              />
+              <div className="flex items-center gap-1.5">
+                <TextInput
+                  size="md"
+                  value={name}
+                  onChange={setName}
+                  placeholder={t("stickerName")}
+                  className="min-w-0 flex-1"
+                />
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={busy}
+                  className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-3 text-[11px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-60"
+                >
+                  {phase === "saving" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {phase === "saving" ? t("saving") : t("saveSticker")}
+                </button>
+              </div>
+              {error?.of === "save" && <Failure>{error.text}</Failure>}
             </Section>
           </>
         )}
       </div>
-
-      {phase !== "idle" && phase !== "detecting" && instances.length > 0 && (
-        <div className="flex items-center gap-1.5 border-t border-border/60 px-3 py-2">
-          <button
-            type="button"
-            onClick={handleReset}
-            disabled={busy}
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted2 hover:bg-hover hover:text-text disabled:opacity-60"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-          {/* Not `disabled`: from the keys, the focus stays on it until it is handed on. */}
-          <button
-            ref={placeRef}
-            type="button"
-            data-testid="place-cutout"
-            onClick={handlePlace}
-            aria-disabled={busy || undefined}
-            className="ml-auto flex h-7 items-center gap-1.5 rounded-md border border-border/60 bg-app px-3 text-[11px] text-text transition-colors hover:border-border hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-60"
-          >
-            {phase === "placing" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            {phase === "placing" ? t("placing") : t("placeOnPhoto")}
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={busy}
-            className="flex h-7 items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-3 text-[11px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-60"
-          >
-            {phase === "saving" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            {phase === "saving" ? t("saving") : t("saveSticker")}
-          </button>
-        </div>
-      )}
     </div>
   );
 }
@@ -571,10 +571,21 @@ function OutlineColorRow({ color, onChange }) {
 /* ─── Helper components ──────────────────────────────────────── */
 
 
-function Section({ label, children }) {
+function Section({ label, action = null, children }) {
   return (
     <div className="mb-3">
-      <h4 className="mb-1.5 text-[9px] uppercase tracking-wider text-muted3">{label}</h4>
+      <div className="mb-1.5 flex items-center justify-between">
+        <h4 className="text-[9px] uppercase tracking-wider text-muted3">{label}</h4>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Failure({ children }) {
+  return (
+    <div className="my-3 rounded-md bg-[rgb(var(--error-color)/0.08)] px-2 py-1.5 text-[10px] text-[rgb(var(--error-color))]">
       {children}
     </div>
   );

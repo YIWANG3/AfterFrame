@@ -247,7 +247,8 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
  *   outputBasePath, originAssetId: the photo's own file and its id, whichever
  *     version is in use: the repaint is a version of it and goes beside it, and
  *     its repaints are listed
- *   versions: what the edit has of the photo, the original first (versionRows.js)
+ *   versions, unreadable: what the edit has of the photo, the original first, and
+ *     which of the library's could not be read (versionRows.js)
  *   onUse, compareState, onCompareChange: RepaintVersions's
  *   onStarted, onResult, followed: useRepaintJob's
  *   folder, addToFolder, onAddToFolderChange: the folder the editor was opened
@@ -256,7 +257,7 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
  *     finish after the editor is closed
  */
 export default function AiRepaintPanel({
-  inputPath, outputBasePath, originAssetId, versions, onUse, onCompareChange, compareState,
+  inputPath, outputBasePath, originAssetId, versions, unreadable, onUse, onCompareChange, compareState,
   onStarted, onResult, followed, folder, addToFolder, onAddToFolderChange, targetCollectionId,
 }) {
   const { t } = useTranslation("repaint");
@@ -331,7 +332,7 @@ export default function AiRepaintPanel({
     }, () => { /* not known now: what is listed stays */ });
     return () => { live = false; };
   }, [outputBasePath, timesListed]);
-  const rows = useMemo(() => versionRows(versions, repaints), [versions, repaints]);
+  const rows = useMemo(() => versionRows(versions, repaints, unreadable), [versions, repaints, unreadable]);
 
   function persistStyles(nextStyles) {
     void api.saveAiStyles(nextStyles);

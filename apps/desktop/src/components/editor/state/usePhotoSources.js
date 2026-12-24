@@ -33,6 +33,8 @@ export const sourcePathOf = (doc, sid, { recipe, original }) => (
 // says.
 const sizeOf = ({ size, downsampled, rendition }) => (downsampled ? rendition?.s1 ?? null : size);
 
+const NONE = [];
+
 // The library's word of a file (the recipe's `sources`) → the row's.
 const STORED = { missing: "missing", offline: "offline", unknown: "offline", notInLibrary: "notInLibrary" };
 
@@ -73,6 +75,9 @@ export function rowStateOf({ isAsked, isGone, isHeld, stored }) {
  * @returns {object}
  *   rows: photoSources.sourceRowsOf's, with `size` ({ w, h } of the file, null where that is not
  *     known), `state` and `canUse` (rowStateOf); none before the edit has begun
+ *   unreadable: those that turned out in this opening not to be there to be read, each once it
+ *     was asked for: a version of the edit, whose row says so, by its sid; one that only the
+ *     library has by its asset
  *   use(which) → Promise<boolean>: whether the photo is drawn from it then. `which`: a sid, also
  *     that of the one in use, which drops a pick on its way and is no step; or, as take's, one
  *     the edit does not have yet
@@ -91,13 +96,14 @@ export function usePhotoSources(o) {
   latest.current = o;
   const pickRef = useRef(null); // the pick on its way: { about, head, isDropped, isWanted, answer }
   const [asked, setAsked] = useState(null); // { stay, sid } of it, for its row
-  const [gone, setGone] = useState({ stay: null, sids: [] }); // those whose file was not there
+  const [failed, setFailed] = useState({ stay: null, names: NONE }); // `unreadable`, of which opening
   const takesRef = useRef(Promise.resolve()); // the end of the take asked for last
   const [perStay] = useState(() => new WeakMap()); // stay → { sizes: sid → { w, h }, told: Set of sids }
   const keptOf = (here) => {
     if (!perStay.has(here)) perStay.set(here, { sizes: new Map(), told: new Set() });
     return perStay.get(here);
   };
+  const unreadable = failed.stay === stay ? failed.names : NONE;
   const inUse = sourceIdOf(doc);
 
   // ── What is known of them ──────────────────────────────────────────────────
@@ -131,7 +137,7 @@ export function usePhotoSources(o) {
       size: held ? sizeOf(held) : keptOf(stay).sizes.get(sid) ?? null,
       ...rowStateOf({
         isAsked: (asked?.stay === stay && asked.sid === sid) || (sid === inUse && loadState === "loading"),
-        isGone: (gone.stay === stay && gone.sids.includes(sid)) || !!pictures.stateOf(file)?.error?.isGone,
+        isGone: unreadable.includes(sid) || !!pictures.stateOf(file)?.error?.isGone,
         isHeld: !!held,
         stored: isRendered ? null : recipe?.sources?.[sid] ?? null,
       }),
@@ -147,15 +153,16 @@ export function usePhotoSources(o) {
   };
 
   // What came of a picture that is read; null where it can't be, which is said, or it is not
-  // wanted any more.
-  async function read(reading, sid, isWanted) {
+  // wanted any more. One the edit has can be asked for again as long as there is a file.
+  async function read(reading, { sid, assetId }, isWanted) {
     const { stay: here, onUnreadable } = latest.current;
     try {
       const picture = await reading;
       return isWanted() ? picture : null;
     } catch (error) {
       if (!isWanted()) return null;
-      if (error?.isGone && sid) setGone((now) => ({ stay: here, sids: now.stay === here ? [...now.sids, sid] : [sid] }));
+      const name = sid ? error?.isGone && sid : assetId;
+      if (name) setFailed((now) => ({ stay: here, names: now.stay === here ? [...now.names, name] : [name] }));
       console.warn("[versions] a picture could not be read:", error?.message || error);
       onUnreadable();
       return null;
@@ -198,7 +205,7 @@ export function usePhotoSources(o) {
     }
     const { pictures: held } = latest.current;
     return held.using(file, (async () => {
-      const picture = await read(held.hold(file), sid, isWanted);
+      const picture = await read(held.hold(file), { sid }, isWanted);
       if (!picture) return false;
       const { size } = picture;
       if (!isPhoto || isNew) know(sid, picture, about);
@@ -234,7 +241,7 @@ export function usePhotoSources(o) {
     return held.using(file, (async () => {
       await before();
       if (!isWanted()) return "left";
-      const picture = await read(reading, null, isWanted);
+      const picture = await read(reading, { assetId }, isWanted);
       if (!picture) return isWanted() ? "unreadable" : "left";
       const { size } = picture;
       const sid = latest.current.edits.newSid();
@@ -324,5 +331,5 @@ export function usePhotoSources(o) {
     return sourcePathOf(doc, sid, { recipe: stored, original: photo.path });
   };
 
-  return { rows, use, drop, take, pathOf };
+  return { rows, unreadable, use, drop, take, pathOf };
 }

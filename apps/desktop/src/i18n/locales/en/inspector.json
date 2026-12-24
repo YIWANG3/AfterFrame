@@ -25,8 +25,8 @@
     "missing_repaint": "Repaint missing",
     "missing_flatten": "New version missing",
     "offline": "Original offline",
-    "offline_repaint": "Repaint offline",
-    "offline_flatten": "New version offline",
+    "offline_repaint": "Repaint not connected",
+    "offline_flatten": "New version not connected",
     "unreadable": "Can’t reopen this edit"
   },
   "colors": {

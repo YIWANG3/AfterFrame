@@ -90,6 +90,13 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   await expect(page.locator(".editor-header-title")).toContainText("1800 × 900");
   await rows.nth(1).click();
   await isSeen(BLUE);
+
+  // Opened again it is on the photo itself, and has the repaint from the library.
+  await call("closeEditor");
+  await page.keyboard.press("e");
+  await page.getByTestId("tool-ai-repaint").click();
+  await isSeen(RED);
+  await expect(rows).toHaveText(["OriginalIn use", /^Repaint \w+ \d+, /]);
   expect(errors).toEqual([]);
 });
 

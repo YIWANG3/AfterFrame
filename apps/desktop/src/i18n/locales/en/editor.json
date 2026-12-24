@@ -51,7 +51,7 @@
     "version": {
       "unreadable": "That picture can’t be read. The photo stays as it is.",
       "repaintReady": "The repaint is ready",
-      "repaintReadyMsg": "The photo goes on as the version saved since.",
+      "repaintReadyMsg": "The photo now uses the new version you saved.",
       "useRepaint": "Use This Repaint"
     },
     "openedFile": {
@@ -65,8 +65,8 @@
       "notInLibrary_repaint": "Opened this file: the repaint it uses isn’t in the library.",
       "notInLibrary_flatten": "Opened this file: the new version it uses isn’t in the library.",
       "offline": "Opened this file: the original is offline.",
-      "offline_repaint": "Opened this file: the repaint it uses is offline.",
-      "offline_flatten": "Opened this file: the new version it uses is offline.",
+      "offline_repaint": "Opened this file: the repaint it uses isn’t connected.",
+      "offline_flatten": "Opened this file: the new version it uses isn’t connected.",
       "newer": "Opened this file: it was saved by a newer AfterFrame.",
       "unsupported": "Opened this file: this computer can’t show its effects.",
       "unreadable": "Opened this file: its edit can’t be read."
@@ -246,8 +246,6 @@
     }
   },
   "compare": {
-    "before": "Before",
-    "after": "After",
     "sideBySide": "Side by side",
     "topBottom": "Top / Bottom",
     "close": "Close (Esc)",
@@ -443,6 +441,7 @@
       "title": "Versions",
       "original": "Original",
       "repaint": "Repaint {{number}}",
+      "repaintAt": "Repaint {{at, datetime}}",
       "saved": "New version {{number}}",
       "compare": "Compare {{name}} with the original",
       "state": {

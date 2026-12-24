@@ -503,7 +503,7 @@ test("a repaint that is done once the edit went on from a new version changes no
   expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
 
   const ready = toastWith("The repaint is ready");
-  await expect(ready).toContainText("The photo goes on as the version saved since.", { timeout: 15_000 });
+  await expect(ready).toContainText("The photo now uses the new version you saved.", { timeout: 15_000 });
   expect([await editNow(), await call("getDocument")]).toEqual(before);
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(editNow).toEqual({ sid: "s2", at: [2, 5], texts: [] });
@@ -530,7 +530,9 @@ test("a repaint that is done once the edit went on from a new version changes no
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s2", at: [4, 6], texts: ["one", "two"] });
   const [{ output_path: made }] = await ctx.window.evaluate((p) => window.mediaWorkspace.listRepaintHistory(p), photo);
-  await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version")).toContainText(["Original", path.basename(made), "New version 1"]);
+  const versions = ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version");
+  await expect(versions).toHaveText(["Original", /^Repaint \w+ \d+, .*\d+:\d\d/, /^New version 1/]);
+  await expect(versions.nth(1)).toHaveAttribute("title", path.basename(made));
 });
 
 test("an edit on a new version is opened again on it, and a file says whose camera it is of for as long as one that knows is there", async () => {

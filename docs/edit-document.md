@@ -988,7 +988,7 @@ createDerivedStore({ maxEntries, maxBytes, bytesOf }) => {
 - 「放到照片上」（`place-cutout`，13.3 第 15 项，U4 做了；`features/sticker/renderer/cutoutLayer.js`）：把检测到的主体直接放成照片上的一个图层，正好盖在主体自己上面，照片和它之间的文字就到了主体后面，不用深度。
   - 像素按抠出来的形状从照片自己的像素上重取，不用检测出来的那张 PNG：检测的输入长边最多 4096，更大的照片上会比周围糊。取的格子就是照片按原尺寸保存的那个格子（`placementOf`），所以盖在自己上面和照片分不出来；过了画布的上限才缩小。
   - 照片有 LUT 时，按那一刻的 LUT 和强度画进像素里。以后改照片的 LUT，它不跟着变；图层自己的 LUT 没做。
-  - 它是一个贴纸图层，存在文档里（`blob` 源，保存时进 edit-assets），不进贴纸库。没有描边，要描边在它自己的属性里加。名字用面板的名字框里的，清空了就叫「抠图」。
+  - 它是一个贴纸图层，存在文档里（`blob` 源，保存时进 edit-assets），不进贴纸库。没有描边，要描边在它自己的属性里加。面板的次序也这样说：先是检测到的主体，接着「放到照片上」，再下面才是「存为贴纸」一节，预览、描边、名字和保存按钮都在里面。名字叫「抠图」；名字框里自动填的是给贴纸库的，用户自己打了名字才用那个名字。
   - 放在照片上所有图层的最上面，选中它，右边到「属性」，一步撤销。正在取像素时换了照片、转了向或者换了来源，就不放，说「没能放到照片上。」。
   - 照片以后转向、镜像、拉直，它和别的附着图层一样只挪位置，不跟着转（3.7）。
 
@@ -1459,7 +1459,7 @@ R3 做了，下面写的是做出来的样子。
 
 U4 已做，下面写的是做出来的样子。照片能从几张图里挑一张来画：原图、它的 AI 重绘、连同上面的东西存成的新版本（3.2、3.5）。边框、画板上的东西、LUT 不属于哪一张，换了图还在。只有照片有版本，贴纸、logo、手写字没有。
 
-**版本在哪**。图片面板的「版本」一节（`inspect/VersionsSection.jsx`）：有两张以上时列出来，第一行是「原图」，后面不分重绘还是新版本，最新做出来的在前。名字是「重绘 1」「新版本 1」这样（`inspect/versionNames.js` 的 `versionNameOf`，各数各的，按进这份编辑的先后，1 是第一张，以后不变）。每一行右边写尺寸，不能直接用时写状态：加载中…、缺失、未连接、不在图库、换过。按一行就用那一张，再按在用的那一行，是不要正在路上的那一张。每个版本有一个「和原图对比」按钮，用今天的 `BeforeAfterCompare`；原图或者那个版本的文件不在时灰掉。标题旁边是「存为新版本」，网页版没有它，所以网页版只有一张图时没有这一节。AI 重绘面板里的「版本」列得更全（`versionRows.js`）：多了图库里这张照片别的重绘，次序是同一个：原图在前，别的混在一起，最新做出来的在前；每行有小图，也是按一下就用；这个列表取代了「结果」一节，两个对比按钮（左右、上下）一直看得见。那里做过、这份编辑没用过的重绘写它的文件名，用上以后才有「重绘 N」，还在原来那一行。先后（`photoSources.js` 的 `newestFirst`）比的是做出来的时间：编辑里的是 `at`，图库里的是那个任务结束的时间（`finished_at`；UTC，不写时区，只到秒，所以都按秒比，同一秒的，后进编辑的在前）；用上图库里的一张时，`at` 记的是它做出来的时间，不是用上的时间。不知道时间的排在最后。
+**版本在哪**。图片面板的「版本」一节（`inspect/VersionsSection.jsx`）：有两张以上时列出来，第一行是「原图」，后面不分重绘还是新版本，最新做出来的在前。名字是「重绘 1」「新版本 1」这样（`inspect/versionNames.js` 的 `versionNameOf`，各数各的，按进这份编辑的先后，1 是第一张，以后不变）。每一行右边写尺寸，不能直接用时写状态：加载中…、缺失、未连接、不在图库、换过。按一行就用那一张，再按在用的那一行，是不要正在路上的那一张。每个版本有一个「和原图对比」按钮，用今天的 `BeforeAfterCompare`；原图或者那个版本的文件不在时灰掉。标题旁边是「存为新版本」，网页版没有它，所以网页版只有一张图时没有这一节。AI 重绘面板里的「版本」列得更全（`versionRows.js`）：多了图库里这张照片别的重绘，就是照着这张照片、照着这份编辑里的某一张、或者照着列表里的某一张重绘出来的，隔几层都算；图库把另存出来的副本和它的重绘也归在这张照片名下，但副本已经是另一张照片，它的重绘不列。不知道照着哪张做的（旧版本做的，或者那张已经移出图库）照样列。次序是同一个：原图在前，别的混在一起，最新做出来的在前；每行有小图，也是按一下就用；这个列表取代了「结果」一节，两个对比按钮（左右、上下）一直看得见。那里做过、这份编辑没用过的重绘叫「重绘」加做出来的日期和时间（用户的时区和语言，不是今年的带年份；不知道时间的写文件名），文件名是那一行的提示，对比时图上写的也是这个名字；用上以后才有「重绘 N」，还在原来那一行。它的文件读不出来时，按了说一次，那一行在这次打开里就是「缺失」，不能再按。先后（`photoSources.js` 的 `newestFirst`）比的是做出来的时间：编辑里的是 `at`，图库里的是那个任务结束的时间（`finished_at`；UTC，不写时区，只到秒，所以都按秒比，同一秒的，后进编辑的在前）；用上图库里的一张时，`at` 记的是它做出来的时间，不是用上的时间。不知道时间的排在最后。
 
 **怎么换**（`state/usePhotoSources.js`）。都是一步，一次撤销回去，工具和选中不变：
 - 用户按的（`use`）：以最后按的为准；按完又做了别的（撤销、重做、改了什么、关了照片）就不换了。
@@ -1661,7 +1661,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
   - testid 和属性：图片面板 `image-cutout`、`image-repaint`、`image-new-version`，版本的一行 `data-version="s1|s2|…"` 和 `data-version-state="ready|preparing|missing|offline|notInLibrary|changed"`，行里的 `version-use`（`aria-pressed` 是在用）和 `version-compare`；菜单项 `newVersion`；AI 重绘面板的一行 `repaint-version`（`aria-pressed` 是在用，字里带状态）；贴纸面板 `place-cutout`。按不了的写 `aria-disabled`，不写 `disabled`（菜单项照旧 `disabled`）：Playwright 的 `click` 会一直等到超时，`toBeDisabled()` 照样过。
   - 后门没有新方法。`openEditor` 的返回多一个 `via`（9.3）；要看画的是哪一张，读 `getDocument()` 里照片的 `source`。
   - e2e：`226-repaint-source-version`、`227-cutout-layer`、`228-save-as-new-version`，网页版 `e2e-web/14-web-repaint`。重绘的假服务商在 `e2e/helpers/repaint.js`：答什么图、什么时候答、答错误，由 spec 定，不联网。
-  - 文案：编辑器 `image.cutOut`、`image.unavailable`、`image.repainting`、`image.newVersion`、`image.versions.*`、`newVersion.*`、`layers.menu.newVersion`、`overlay.version.*`、`overlay.savedNotUsed`、`overlay.savedWithoutCameraData`、`overlay.pickedVersion`、`overlay.overwriteRefused.version`，`overlay.openedFile.*`、`overlay.reedit.*` 里带 `_repaint`、`_flatten` 的（i18next 的 `context`）；Inspector `editedFrom` 同样；移除的确认 `deleteDetailOnVersion`；重绘自己的 `useVersion`、`versionState.*`、`versionDetails`、`photoRepainting`、`otherRepainting`、`failed`（去掉 `results`）；贴纸自己的 `placeOnPhoto`、`placing`、`placeFailed`、`cutoutName`、`saveFailed`。
+  - 文案：编辑器 `image.cutOut`、`image.unavailable`、`image.repainting`、`image.newVersion`、`image.versions.*`、`newVersion.*`、`layers.menu.newVersion`、`overlay.version.*`、`overlay.savedNotUsed`、`overlay.savedWithoutCameraData`、`overlay.pickedVersion`、`overlay.overwriteRefused.version`，`overlay.openedFile.*`、`overlay.reedit.*` 里带 `_repaint`、`_flatten` 的（i18next 的 `context`）；Inspector `editedFrom` 同样；移除的确认 `deleteDetailOnVersion`；重绘自己的 `useVersion`、`versionState.inUse`（别的状态用编辑器的 `image.versions.state.*`）、`versionDetails`、`compareSideOf`、`compareTopBottomOf`、`photoRepainting`、`otherRepainting`、`failed`（去掉 `results`）；贴纸自己的 `placeOnPhoto`、`placing`、`placeFailed`、`cutoutName`、`saveAsSticker`、`startOver`、`saveFailed`（去掉 `preview`、`name`）；编辑器的 `compare.before`、`compare.after` 去掉，对比时两边都写版本的名字。
 - 还没做的：`insert-text`、`insert-frame`、`insert-sticker`、`insert-image`、`insert-shape`（U6）。
 - 所有新文案进 `src/i18n/locales/en/` 和 `zh-CN/`（功能自己的文案在 `features/*/renderer/locales/`）；中文不用破折号；`.afcatalog` 说「文件夹」。
 
@@ -2698,7 +2698,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 编辑器开着时，任务栏里没有重绘的卡片。重绘的卡片和后台活动里的那一行没有「取消」（以前有，按了停不下来）；网页版的任务都没有，那里什么都取消不了。面板没开着时重绘失败，App 弹提示（以前没有人说）。
   - 送给服务商的图：带方向标签的转正，HEIC、TIFF 一类转成 JPEG，色彩配置文件留着，格式按内容认、不按扩展名；即梦的超分也是，像素不减。服务商答的不是图就是失败，以前会存成一个打不开的文件，还登记成版本。
   - Agent 的 `repaint_asset` 对 RAW 送编辑器用的那张图，任务状态多 `origin`（9.5）；已经有一个在跑时不起新的，返回里说出来（`already_running`，`note` 里是哪张照片的）。
-  - 贴纸面板多一个「放到照片上」；图片面板多两行和「版本」一节；照片行的菜单多一项。
+  - 贴纸面板多一个「放到照片上」，存贴纸的那些（预览、描边、名字、保存按钮）收进它下面的「存为贴纸」一节，不再有底栏；图片面板多两行和「版本」一节；照片行的菜单多一项。
   - 保存时读不到相机信息，会说一句。切图导出按下以后关掉编辑器，照样写完。
 - 顺手修的，之前就有的：两次连着起重绘会起两个任务（ee142c0e）；照片的文件夹不在时，先花钱请求、再存不下（45233b99）；删掉的 LUT 撤销后还看得见（25871e63）；工具换走时正在存的贴纸会丢，不说（f83fa1f8）；边框缩略图把看过的每张贴纸一直留在内存里（3df877cf）。
 - 测试：
@@ -2710,7 +2710,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 存为新版本以后和之前有几处看得出不同，列在 8.10。
   - `saveFile.js` 读不出 EXIF 时只在日志里说；带透明的（越界的裁剪、透明的照片）存成 JPEG 的新版本时，透明的地方会填上颜色。
   - 删除合集时连照片一起移除、删除排除的照片，确认框不说哪些编辑会用不了（以前就这样，9.3）。
-  - 重绘失败后一两秒内关掉面板，可能谁都不说。只在图库里、文件已经没了的重绘，列表里照样能按，按了才说读不出来。按下「生成」到任务建好之间正好存完一个新版本的，那张重绘做完还是会用上。
+  - 重绘失败后一两秒内关掉面板，可能谁都不说。只在图库里、文件已经没了的重绘，按了才知道读不出来，之前看着和别的一样。同一分钟里做的两张重绘，没用过时名字一样，靠小图和提示里的文件名分。按下「生成」到任务建好之间正好存完一个新版本的，那张重绘做完还是会用上。
   - 图库里比「重绘 1」早做的一张，后用上，叫「重绘 2」，却列在「重绘 1」下面：名字按进编辑的先后，次序按做出来的时间。
   - 换到另一张图以后，裁剪工具里的清晰图晚约 150 ms。四张 4500 万像素的图一起留着时占多少内存，没有量。
   - U4 之前的程序读不懂有几张图的 recipe：打开文件自己，recipe 不动（9.2）。

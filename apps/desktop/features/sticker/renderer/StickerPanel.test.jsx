@@ -19,7 +19,7 @@ vi.mock("../../../src/api", () => ({ default: api }));
 const fields = vi.hoisted(() => ({}));
 vi.mock("../../../src/ui", () => ({
   SliderRow: () => null,
-  TextInput: ({ placeholder, onChange }) => { fields[placeholder] = onChange; return null; },
+  TextInput: ({ placeholder, onChange }) => { fields[placeholder] = onChange; return `[${placeholder}]`; },
 }));
 const cutout = vi.hoisted(() => ({ cutoutPixels: null }));
 vi.mock("./cutoutLayer", () => ({ cutoutPixels: (...args) => cutout.cutoutPixels(...args) }));
@@ -264,7 +264,20 @@ describe("putting a found subject on the photo", () => {
     expect(api.stickerSave).not.toHaveBeenCalled();
   });
 
-  it("calls each of several by its number, until one is given a name", async () => {
+  // The outline is the library's sticker's alone, and so is the name the field is filled with.
+  it("is by what was found, before what the sticker of the library is made of", async () => {
+    await show(props);
+    await detect();
+    const order = ["detected", "placeOnPhoto", "saveAsSticker", "[stickerName]", "saveSticker", "library"].map((word) => shown().indexOf(word));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const preview = all(container).findIndex((node) => "data-outline-preview" in node.attributes);
+    const at = (button) => all(container).indexOf(button);
+    expect(at(placeButton())).toBeLessThan(preview);
+    expect(preview).toBeLessThan(at(buttonOf("saveSticker")));
+  });
+
+  it("calls it a cut-out, until it is given a name: the field's own is the library's", async () => {
     api.stickerDetect = vi.fn(async () => TWO);
     await show(props);
     await detect();
@@ -276,16 +289,10 @@ describe("putting a found subject on the photo", () => {
     await act(async () => fields.stickerName("tabby"));
     await choose(0);
     await place();
-    expect(onPlace.mock.calls.map(([{ name }]) => name)).toEqual(["cat 1", "cat 2", "tabby"]);
-  });
-
-  it("calls it what the panel does, and where that was cleared by what it is", async () => {
-    await show(props);
-    await detect();
-    await place();
+    expect(onPlace.mock.calls.map(([{ name }]) => name)).toEqual(["cutoutName", "cutoutName", "tabby"]);
     await act(async () => fields.stickerName(" "));
     await place();
-    expect(onPlace.mock.calls.map(([{ name }]) => name)).toEqual(["cat", "cutoutName"]);
+    expect(onPlace.mock.lastCall[0].name).toBe("cutoutName");
   });
 
   it("says it is at it, and does nothing else meanwhile", async () => {
@@ -301,7 +308,7 @@ describe("putting a found subject on the photo", () => {
     expect(button.attributes).toMatchObject({ "aria-disabled": "true" });
     expect(isOff(button)).toBe(false);
     expect(isOff(buttonOf("saveSticker"))).toBe(true);
-    expect(isOff(all(container).filter((node) => node.nodeName === "BUTTON" && textOf(node) === "").at(-1))).toBe(true); // Reset
+    expect(isOff(all(container).find((node) => node.attributes.title === "startOver"))).toBe(true);
     await place();
     expect(cutout.cutoutPixels).toHaveBeenCalledTimes(1);
     await act(async () => cutting.resolve(CUT));
@@ -320,7 +327,7 @@ describe("putting a found subject on the photo", () => {
     expect(onPlace).not.toHaveBeenCalled();
     await act(async () => second.resolve(CUT));
     expect(cutout.cutoutPixels.mock.calls.map(([{ grade }]) => grade)).toEqual(["teal at 0.6", "teal at 1"]);
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cat" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cutoutName" }, placeButton()]]);
   });
 
   it("has the name it was given meanwhile, and goes to the editor as it is by then", async () => {

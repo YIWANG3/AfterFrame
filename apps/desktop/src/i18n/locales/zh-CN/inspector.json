@@ -25,8 +25,8 @@
     "missing_repaint": "重绘缺失",
     "missing_flatten": "新版本缺失",
     "offline": "原图没有连接",
-    "offline_repaint": "重绘没有连接",
-    "offline_flatten": "新版本没有连接",
+    "offline_repaint": "重绘未连接",
+    "offline_flatten": "新版本未连接",
     "unreadable": "编辑记录打不开"
   },
   "colors": {

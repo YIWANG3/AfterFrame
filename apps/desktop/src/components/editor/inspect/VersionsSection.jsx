@@ -8,10 +8,7 @@
 import { useTranslation } from "react-i18next";
 import { Columns2, FilePlus2, Loader } from "lucide-react";
 import { Section } from "../text/controls";
-import { versionNameOf } from "./versionNames";
-
-// Whether there is no file to read: one that is held can be used all the same.
-const isAway = ({ state }) => state === "missing" || state === "offline";
+import { canCompare, versionNameOf } from "./versionNames";
 
 /**
  * @param {object} props
@@ -53,9 +50,7 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
             const { sid, via, inUse, size, state, canUse } = row;
             const name = versionNameOf(row, t);
             const cantUse = !inUse && !canUse;
-            // It is of two files, this one's and the original's, which an edit on another
-            // version is opened without.
-            const cantCompare = isAway(row) || isAway(rows[0]) || (cantUse && state !== "preparing");
+            const cantCompare = !canCompare(row, rows[0]);
             const compare = t("image.versions.compare", { name });
             return (
               <div
