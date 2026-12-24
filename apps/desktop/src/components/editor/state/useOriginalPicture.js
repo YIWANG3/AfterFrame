@@ -6,8 +6,8 @@
 // already made is reused). Where that JPEG is smaller than the RAW (a Fuji GFX embeds
 // 4000×3000 of 11648×8735), a full-size render replaces it, so a save keeps the RAW's pixels
 // (useRawEditSource). Both are waited for rather than starting on the thumbnail, so edits
-// aren't laid out on a 512px image; the HD, then the thumbnail, stand in if they fail. The
-// LUT tool grades a RAW on its own render of it (useLutSource), which stands in from then on.
+// aren't laid out on a 512px image; the HD, then the thumbnail, stand in if they fail. A
+// LUT grades a RAW on its own render of it (useLutSource), which stands in from then on.
 //
 // None of that is asked for while the edit is on another picture and never was on this one.
 // While it is on another, this one stays the picture its steps are on: gone back to, it is
@@ -26,7 +26,7 @@ import { until } from "./until";
  *   open, stay, opening: the editor's; source: the photo's row; catalogKey
  *   onOriginal: whether the photo itself is what the edit is on
  *   neutral: an edit that was saved on the LUT's render of a RAW is opened on it, and waits for it
- *   lut: { active, available }: whether the LUT tool is open, and there is one
+ *   lut: { active, available }: whether the LUT page is open, and this version has LUTs
  *   pictures: usePhotoPictures's
  *   dress(picture): until all there is of the edit is made for it (photoLook.js), before it is
  *     put in place of another

@@ -453,7 +453,7 @@ module.exports = (ctx) => {
         "its colours (family photo-bg); the photo played back on a camera's screen (family mockup)). " +
         "template ids come from get_editor_capabilities frame_templates, which also lists the user's own " +
         "templates saved in the editor (user: true); their text and logo follow each photo. EXIF is read from the photo " +
-        "automatically. A built-in template takes options the way the editor's frame tool changes it: background, " +
+        "automatically. A built-in template takes options the way the editor changes it: background, " +
         "background_blur, ratio, photo_corner, photo_shadow and, for a mockup template, camera. As in the editor, a " +
         "background made from the photo ('blur', 'palette') over a template's flat one also gives the photo rounded " +
         "corners and a shadow, and a margin where the template has none; photo_corner and photo_shadow, when given, win. " +

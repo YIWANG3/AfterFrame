@@ -1,4 +1,4 @@
-// The lut feature module (docs/lut-plan.md): the editor's LUT tool and the
+// The lut feature module (docs/lut-plan.md): the editor's LUT page and the
 // LUT library in Settings ▸ Library. Pure data, read by both processes
 // (features/manifests.mjs): no code imports here, only names and paths.
 export default {

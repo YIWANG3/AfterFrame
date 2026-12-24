@@ -3,9 +3,9 @@
 The editing tools (LUT, AI repaint, sticker extraction) live in
 self-contained feature modules under this directory, each assembled from its
 manifest; the app body under `src/` and `electron/` manages the library. The
-plan and the reasons are in `docs/feature-modules-plan.md`; the LUT tool
+plan and the reasons are in `docs/feature-modules-plan.md`; the LUT page
 (`lut/`) is the shape to copy; AI Repaint (`repaint/`) adds a Settings tab
-and an MCP tool; the sticker tool (`sticker/`) adds a canvas overlay, a
+and an MCP tool; cutting stickers out (`sticker/`) adds a canvas overlay, a
 sidebar view and a layer source, and needs a native helper. The manifest's
 current shape is **manifest v3** (`manifestSchema.mjs`, the reference
 below).

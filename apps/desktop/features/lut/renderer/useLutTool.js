@@ -1,4 +1,4 @@
-// The editor's LUT tool (docs/lut-plan.md §4): the library list, the chosen
+// The LUT of the editor (docs/lut-plan.md §4): the library list, the chosen
 // LUT and its strength (in the editor history, editorState.lut), the graded
 // preview, and the per-LUT thumbnails of the current photo.
 //
@@ -447,7 +447,7 @@ export function useLutTool({
     const grade = (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true, revision });
     return Object.assign(grade, { hash: () => hashOfGrade(chosen.id, revision) });
   }, []);
-  // Which version of a LUT's file a grade of it is of, for what keeps one (the split tool's
+  // Which version of a LUT's file a grade of it is of, for what keeps one (Split's
   // picture, useSplitPicture): its revision as the library was last read, null where it was
   // never in it.
   const versionOf = useCallback((id) => library?.revisions?.get(id) ?? null, [library]);

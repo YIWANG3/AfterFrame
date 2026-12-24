@@ -1,4 +1,4 @@
-// The LUT tool's part of the test api (editorTestApi.js), whose chunk it is in: loaded with
+// The LUT's part of the test api (editorTestApi.js), whose chunk it is in: loaded with
 // the launchers' flag only. `h` is the editor's bag; `h.lutTool`, what useLutTool gives.
 
 import { lutPoolInfo } from "./lut/lutPool";

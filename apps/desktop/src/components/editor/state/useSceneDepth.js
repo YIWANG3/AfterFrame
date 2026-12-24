@@ -49,7 +49,7 @@ export async function decodeField(fieldPath) {
 
 /**
  * @param o.itemKey    the photo; `sourcePath` is the picture of it on screen (of
- *   a RAW its preview, or the neutral render the LUT tool puts in its place)
+ *   a RAW its preview, or the neutral render the LUT page puts in its place)
  * @param o.sid        which version of the photo that is a picture of, one of the document's
  *   sources: the original, a repaint of it
  * @param o.rendition  what is known of that picture's file (loadPicture.renditionOf), null until it is
@@ -115,7 +115,7 @@ export function useSceneDepth({ open, itemKey, sid, sourcePath, rendition, photo
 
   // A picture whose depth was worked out before has it at once: the main
   // process's cache is asked, nothing is inferred. So is it about the picture
-  // the LUT tool puts in place of a RAW's preview (review F25).
+  // the LUT page puts in place of a RAW's preview (review F25).
   useEffect(() => {
     if (!open || !renditionKey || !depthAvailable()) return;
     const since = store.generation;

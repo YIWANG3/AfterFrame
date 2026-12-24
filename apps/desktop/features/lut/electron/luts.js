@@ -1,4 +1,4 @@
-// LUT library IPC (docs/lut-plan.md §1): the editor's LUT tool and the
+// LUT library IPC (docs/lut-plan.md §1): the editor's LUT page and the
 // Library settings read it; ./lutLibrary.js does the work. The main-process
 // entry of the lut feature module (features/lut/manifest.mjs `electron`),
 // registered by electron/features.js with the same host as every ipc module. Errors come back

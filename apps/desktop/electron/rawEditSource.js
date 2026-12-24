@@ -40,7 +40,7 @@ function cacheName(rawPath, stat) {
 }
 
 // Which renderer made a cached render ("image-io" for Apple's, "libraw"), kept
-// beside it: the LUT tool names the picture it grades (docs/lut-plan.md).
+// beside it: the LUT page names the picture it grades (docs/lut-plan.md).
 const rendererNote = (render) => render.replace(/\.jpg$/, ".json");
 
 function readRenderer(render) {
@@ -110,7 +110,7 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
   /**
    * @param {object} options  { path, hdPath, width, height, neutral }: the RAW, its HD
    *   preview, the RAW's size; `neutral`: always the full render, never the camera's
-   *   embedded JPEG (the LUT tool's, docs/lut-plan.md)
+   *   embedded JPEG (a LUT's, docs/lut-plan.md)
    * @returns {Promise<object|null>} { path, full, renderer } ("image-io", "libraw";
    *   null for the HD), with `error`, `width` and `height` (the HD's) where a render
    *   that was needed failed; null where there is no RAW to read
