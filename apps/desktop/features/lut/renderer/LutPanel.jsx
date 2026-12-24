@@ -249,7 +249,7 @@ export default function LutPanel({
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropActive(false); }}
       onDrop={handleDrop}
     >
-      <div className={["border-b border-border/60 px-4", onBack ? "pb-3 pt-1" : "py-3"].join(" ")}>
+      <div className={["border-b border-border/60 px-4 empty:hidden", onBack ? "pb-3 pt-1" : "py-3"].join(" ")}>
         {onBack ? null : (
           <div className="flex items-center justify-between">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("title")}</div>

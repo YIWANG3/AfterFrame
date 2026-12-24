@@ -314,6 +314,14 @@ describe("as a page of the photo's panel", () => {
     expect([byId("lut-add"), textOf(container).includes("title")]).toEqual([undefined, false]);
   });
 
+  it("has no strip over an empty library where nothing is to be said in it", async () => {
+    tool = toolOf([]);
+    await show({}, { onBack });
+    const [head] = byId("lut-panel").childNodes;
+    expect([head.childNodes, head.attributes.class.split(" ").includes("empty:hidden")]).toEqual([[], true]);
+    expect(byId("lut-empty-import")).toBeDefined();
+  });
+
   it("without a way back it has them all itself, and the search leaves Escape alone", async () => {
     await show({}, { onUndo: () => {}, onRedo: () => {}, canUndo: true });
     expect([!!byId("lut-add"), textOf(container).includes("title"), search.props.onKeyDown]).toEqual([true, true, undefined]);
