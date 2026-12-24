@@ -451,6 +451,25 @@ test("the name Save As offers is not that of a file saved edits are on", async (
   expect(await offeredFor(photo)).toBe("stile_edited 3.jpg");
 });
 
+test("a new version in a folder that can't be written to is sent to Save As", async () => {
+  test.skip(process.platform === "win32", "a folder of another's is not made by its mode there");
+  const folder = inDir("locked");
+  fs.mkdirSync(folder);
+  const photo = await photoFor("locked/sill");
+  await openWithText(photo);
+  fs.chmodSync(folder, 0o555);
+  try {
+    await pressNewVersion();
+    await expect(toastWith("This folder can’t be written to. Use Save As to choose another.")).toContainText("Save failed", { timeout: 30_000 });
+    expect(await editNow()).toEqual({ sid: "s1", at: [1, 2], texts: ["kept"] });
+    await saveAsTo(inDir("sill-post.jpg"));
+    expect(fs.existsSync(inDir("sill-post.jpg"))).toBe(true);
+  } finally {
+    fs.chmodSync(folder, 0o755);
+  }
+  expect(fs.readdirSync(folder)).toEqual(["sill.jpg"]);
+});
+
 test("a repaint that is done while a new version is written comes first, and the file is only saved", async () => {
   await openWithText(await photoFor("spill"));
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));

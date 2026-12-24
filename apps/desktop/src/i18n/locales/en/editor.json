@@ -429,7 +429,8 @@
   },
   "newVersion": {
     "nothing": "No changes on the photo to save",
-    "tooLarge": "The photo is too large to save at full size"
+    "tooLarge": "The photo is too large to save at full size",
+    "notWritable": "This folder can’t be written to. Use Save As to choose another."
   },
   "image": {
     "lut": "LUT",

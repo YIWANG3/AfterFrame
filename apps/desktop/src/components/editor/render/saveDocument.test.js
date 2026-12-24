@@ -498,6 +498,16 @@ describe("a new file that is to be as large as the photo", () => {
     expect(await saveDocument(text.doc, envOf(text), WHOLE)).toMatchObject({ route: "canvas", smaller: null });
     expect(await saveDocument(bare.doc, envOf(bare, { picture }), WHOLE)).toMatchObject({ route: "sharp" });
   });
+
+  // Nothing is too large then, and a smaller edit would not be written there either.
+  it("says that it can't be written there, where that is why the main process did not", async () => {
+    const picture = Object.assign(r.picture("photo", bare.s1.w, bare.s1.h), { downsampled: true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const [said, expected] of [["EROFS: read-only file system, open '/out/x.tmp'", /EROFS/], ["Input file has corrupt header", "not smaller"]]) {
+      api.processAndSave.mockRejectedValueOnce(new Error(`Error invoking remote method 'workspace:process-and-save': Error: ${said}`));
+      await expect(saveDocument(bare.doc, envOf(bare, { picture }), WHOLE), said).rejects.toThrow(expected);
+    }
+  });
 });
 
 describe("the steps of a save", () => {

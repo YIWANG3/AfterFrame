@@ -48,6 +48,7 @@ import { replaceFileName } from "../render/canvasHelpers";
 import { saveDocument } from "../render/saveDocument";
 import { overwriteTarget } from "./useHeldOriginal";
 import { OPENING_TOASTS } from "../openRecipe";
+import { isNotWritable } from "../notWritable";
 import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
 import { saveNotice } from "./saveNotice";
@@ -276,7 +277,9 @@ export function useEditorSave({
       // written (render/layerCut.js). Over the photo it is at the photo's own size, which
       // leaves the layer to be made smaller; a Save As may be saved smaller too.
       const said = error instanceof OverwriteRefused ? t(`overlay.overwriteRefused.${error.reason}`)
-        : error instanceof LayerTooLarge ? t(kind === "saveAs" ? "overlay.layerTooLarge" : "overlay.layerTooLargeFullSize") : null;
+        : error instanceof LayerTooLarge ? t(kind === "saveAs" ? "overlay.layerTooLarge" : "overlay.layerTooLargeFullSize")
+          // The one save that asks for no place to write to.
+          : kind === "version" && isNotWritable(error) ? t("newVersion.notWritable") : null;
       say(t("overlay.saveFailed"), said || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
     } finally {
       busyRef.current = false;

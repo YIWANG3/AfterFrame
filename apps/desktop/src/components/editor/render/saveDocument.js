@@ -19,6 +19,7 @@ import { isNativeScale } from "../doc/layout";
 import { lutToLegacy } from "../doc/legacy";
 import { isOnOriginal } from "../doc/photoSources";
 import { loadMockupImage } from "../mockups";
+import { isNotWritable } from "../notWritable";
 import { OverwriteRefused } from "../overwriteRefused";
 import { resolveSlices, sliceWindows } from "../doc/slices";
 import { getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
@@ -239,6 +240,7 @@ export async function saveDocument(doc, env, target) {
   // main process cuts the whole file, larger than asked. Over the photo it is the photo at
   // its own size whatever was asked.
   const sharp = !overPhoto && heldToPicture(doc, plan) ? null : sharpArgsOf(plan, { api: bridge, pixelPath, metadataPath, grade, quality: encode.quality });
+  let unwritten = null; // why it could write no file there
   if (sharp && await isAsLoaded(bridge, pixelPath, version)) {
     // Over the photo no canvas where that fails: the canvas has less of the photo (its colours
     // in sRGB, the metadata the catalog knows), and an overwrite has no other copy.
@@ -257,6 +259,7 @@ export async function saveDocument(doc, env, target) {
     } catch (nativeError) {
       if (nativeError?.spaceError || nativeError instanceof OverwriteRefused) throw nativeError;
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
+      if (isNotWritable(nativeError)) unwritten = nativeError;
     }
     if (written) {
       const path = saved?.path ?? savePath;
@@ -271,7 +274,7 @@ export async function saveDocument(doc, env, target) {
   if (!picture) throw new Error("Image not loaded");
   const fits = !plan.size || fitsCanvas(plan.size, limit);
   const whyWhole = tooLargeLabel ?? (overPhoto ? TOO_LARGE : null);
-  if (whyWhole && (picture.downsampled || !fits)) throw new Error(whyWhole);
+  if (whyWhole && (picture.downsampled || !fits)) throw unwritten ?? new Error(whyWhole);
   const drawn = fits ? plan : fitted(planOf, plan.size, limit);
   const { executor, reason } = selectExecutor(drawn.need, { capabilities });
   if (!executor) throw new Error(`This edit cannot be drawn by this app (${reason})`);

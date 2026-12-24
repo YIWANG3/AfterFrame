@@ -1388,6 +1388,20 @@ describe("Save as New Version", () => {
     expect([saveDocument.mock.calls.length, onIt(), onSaveComplete.mock.calls, joinFolder.mock.calls]).toEqual([2, "s1", [], []]);
   });
 
+  // It is the one save that asks for no place: another has to be named.
+  it("sends to Save As where the photo's folder can't be written to, and says anything else as it is", async () => {
+    const why = (code) => new Error(`Error invoking remote method 'workspace:save-image': Error: ${code}: no, open '/photos/.afterframe-1.tmp'`);
+    for (const code of ["EACCES", "EPERM", "EROFS", "EIO"]) {
+      saveDocument.mockRejectedValueOnce(why(code));
+      await open().result.handleNewVersion();
+    }
+    saveDocument.mockRejectedValueOnce(why("EACCES"));
+    await open().result.handleSaveAs();
+    const as = (error) => ["overlay.saveFailed", error];
+    expect(said()).toEqual([...Array(3).fill(as("newVersion.notWritable")), as(why("EIO").message), as(why("EACCES").message)]);
+    expect([onIt(), onSaveComplete.mock.calls]).toEqual(["s1", []]);
+  });
+
   describe("holds the other saves back until the edit is on it", () => {
     const stateOf = ({ result }) => [result.saving, result.isBusy(), result.isMakingVersion];
     // Every save there is but the split tool's (useSplitExport.test.js): pressed, and how many
