@@ -415,6 +415,28 @@ test("a picture chosen is what media:// shows of a HEIC; one that can't be read 
   assert.deepEqual(empty.picking.asked, []);
 });
 
+test("a TIFF chosen keeps its transparency; one without any is what media:// shows of it", async (t) => {
+  const jpeg = await picture("red", "jpeg");
+  let shown;
+  const { put, call, picking } = await setup(t, { transcodeToJpeg: async () => shown });
+  shown = put("transcode-cache/1.jpg", jpeg);
+  picking.filePaths = [put("logo.TIF", await sharp(await picture({ r: 255, g: 0, b: 0, alpha: 0.5 })).tiff({ compression: "lzw" }).toBuffer())];
+  const logo = await call("pick-layer-image");
+  const { data, info } = await sharp(fs.readFileSync(logo.path)).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([logo.name, path.extname(logo.path), info.channels, [...data.subarray(0, 4)]], ["logo.TIF", ".png", 4, [255, 0, 0, 128]]);
+  picking.filePaths = [put("photo.tif", await sharp(jpeg).tiff().toBuffer())];
+  assert.ok(fs.readFileSync((await call("pick-layer-image")).path).equals(jpeg));
+});
+
+test("a picture chosen that the library can't keep is told from one that can't be read", async (t) => {
+  const { put, call, picking } = await setup(t);
+  put("a.afcatalog/edit-assets", "a file where the folder would be");
+  picking.filePaths = [put("star.png", await picture("red"))];
+  assert.deepEqual(await call("pick-layer-image"), { path: null, name: "star.png", reason: "not_kept" });
+  picking.filePaths = [put("words.png", "not a picture")];
+  assert.deepEqual(await call("pick-layer-image"), { path: null, name: "words.png" });
+});
+
 test("what cannot be stored is an answer, with why and where", async (t) => {
   const { doc, call, prepare } = await setup(t);
   assert.deepEqual(await call("prepare-edit-recipe", { doc: null }), { doc: null, reason: "invalid", at: "" });

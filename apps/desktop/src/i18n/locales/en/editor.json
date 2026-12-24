@@ -525,7 +525,8 @@
     "sticker": "Sticker",
     "image": "Image",
     "shape": "Shape",
-    "imageFailed": "That picture could not be read"
+    "imageFailed": "That picture could not be read",
+    "imageNotKept": "That picture could not be saved to the library"
   },
   "panel": {
     "back": "Back"

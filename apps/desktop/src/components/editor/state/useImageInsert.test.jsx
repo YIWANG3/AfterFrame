@@ -110,6 +110,12 @@ describe("a picture chosen", () => {
     expect(log).toEqual([said, said]);
   });
 
+  it("that the library can't keep is said to be that", async () => {
+    insertImage();
+    await choose({ path: null, name: PARIS.name, reason: "not_kept" });
+    expect(log).toEqual([["insert.imageNotKept", PARIS.name, "error"]]);
+  });
+
   it("is asked for in one dialog at a time, and again after that", async () => {
     insertImage();
     await act(() => insertImage());
@@ -117,6 +123,21 @@ describe("a picture chosen", () => {
     await choose(null);
     insertImage();
     expect(picker.asked).toBe(2);
+  });
+
+  it("is asked for anew on another photo, with the first one's dialog still out", async () => {
+    insertImage();
+    const answerFirst = picker.answer;
+    await show({ owner: null });
+    await show({ owner: "photo 2" });
+    insertImage();
+    expect(picker.asked).toBe(2);
+    await act(async () => answerFirst({ ...PARIS, path: "/first.jpg" }));
+    insertImage(); // the second one is still out
+    expect([picker.asked, decoding.size]).toEqual([2, 0]);
+    await choose();
+    await decode();
+    expect(log).toEqual(put());
   });
 
   it("is asked for again after a dialog that failed", async () => {

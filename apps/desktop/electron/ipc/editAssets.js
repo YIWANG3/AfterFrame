@@ -170,11 +170,19 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
 // and no BMP, which sharp can't read.
 const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
 
+// media:// shows a TIFF as a JPEG, which has no transparency: one that has some is taken as it
+// is. A photo stays the JPEG, as a PNG of it would be many times that.
+async function chosenBytes(file, transcodeToJpeg) {
+  const { format, hasAlpha } = await sharp(file, { limitInputPixels: false }).metadata().catch(() => ({}));
+  return format === "tiff" && hasAlpha ? fs.promises.readFile(file) : shownBytes(file, transcodeToJpeg);
+}
+
 /**
  * pickLayerImage(event): a picture put on the artboard in the editor, chosen in a dialog →
  * { path, name }, null when cancelled. It is the library's from here on, and `path` its copy
  * there: the file it was chosen as may be changed or deleted before the edit is saved, or be
- * chosen again after it was changed. `name` is that file's; no path: it can't be read.
+ * chosen again after it was changed. `name` is that file's; no path: it can't be read, or
+ * with `reason` "not_kept", the library can't be written to.
  */
 function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
   return async function pickLayerImage(event) {
@@ -187,12 +195,21 @@ function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
     if (canceled || !file) return null;
     dialogs.rememberPicker("layerImage", file);
     const name = path.basename(file);
+    const failed = (err, reason) => {
+      console.warn("[edit-assets] the picture chosen was not kept:", err?.message || err);
+      return { path: null, name, ...reason };
+    };
+    let bytes;
+    try {
+      ({ bytes } = await storable(await chosenBytes(file, transcodeToJpeg)));
+    } catch (err) {
+      return failed(err);
+    }
     try {
       const root = catalogPath();
-      return { path: path.join(root, ...assetPathOf(await store(root, await shownBytes(file, transcodeToJpeg)))), name };
+      return { path: path.join(root, ...assetPathOf(await store(root, bytes))), name };
     } catch (err) {
-      console.warn("[edit-assets] the picture chosen was not kept:", err?.message || err);
-      return { path: null, name };
+      return failed(err, { reason: "not_kept" });
     }
   };
 }

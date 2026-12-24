@@ -523,7 +523,8 @@
     "sticker": "贴纸",
     "image": "图片",
     "shape": "形状",
-    "imageFailed": "这张图片读不出来"
+    "imageFailed": "这张图片读不出来",
+    "imageNotKept": "这张图片存不进图库"
   },
   "panel": {
     "back": "返回"

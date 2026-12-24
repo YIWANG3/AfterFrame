@@ -25,7 +25,7 @@ export function useImageInsert({ owner, stickerImageCache, isIdle, beforePut, pu
   // The same photo opened again is another opening.
   const openingRef = useRef({ owner });
   if (openingRef.current.owner !== owner) openingRef.current = { owner };
-  const askingRef = useRef(false);
+  const askingRef = useRef(null); // the opening a dialog is out for
   const nowRef = useRef(null); // this render's
   nowRef.current = { isIdle, beforePut, putPicture };
   const lastRef = useRef(Promise.resolve()); // the last of those that wait, in the order they were decoded
@@ -39,18 +39,20 @@ export function useImageInsert({ owner, stickerImageCache, isIdle, beforePut, pu
   } : undefined), [isOpen]);
 
   return async function insertImage() {
-    if (askingRef.current) return; // a Mac's dialog leaves the window free to press the button again
     const opening = openingRef.current;
+    // A Mac's dialog leaves the window free: to press the button again, or to go to another
+    // photo, which has a dialog of its own.
+    if (askingRef.current === opening) return;
     const isWanted = () => openingRef.current === opening;
-    askingRef.current = true;
+    askingRef.current = opening;
     let picked;
     try {
       picked = await api.pickLayerImage();
     } finally {
-      askingRef.current = false;
+      if (askingRef.current === opening) askingRef.current = null;
     }
     if (!picked) return;
-    const { path, name } = picked; // no path: the file can't be read
+    const { path, name, reason } = picked; // no path: the file can't be read, or not be kept
     if (path && isObjectUrl(path)) {
       if (isWanted()) objectUrlsRef.current.push(path);
       else URL.revokeObjectURL(path);
@@ -59,7 +61,7 @@ export function useImageInsert({ owner, stickerImageCache, isIdle, beforePut, pu
     const img = path && (await stickerImageCache.ready(path));
     if (!isWanted()) return;
     if (!img) {
-      pushToast?.({ title: t("insert.imageFailed"), message: name, tone: "error", ttl: 6000 });
+      pushToast?.({ title: t(reason === "not_kept" ? "insert.imageNotKept" : "insert.imageFailed"), message: name, tone: "error", ttl: 6000 });
       return;
     }
     // Not in turn with the frame's changes, which an undo or another page drops: a picture that
