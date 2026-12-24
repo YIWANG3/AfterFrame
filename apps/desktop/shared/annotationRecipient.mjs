@@ -1,11 +1,10 @@
+import { activeAnnotationProvider } from "./annotationProviders.mjs";
+
 // Keep both the recipient displayed at confirmation and the one checked at
 // dispatch tied to the same public settings. Never put a token in a review.
 export function annotationRecipient(settings) {
-  const providers = settings?.providers || [];
-  const p = providers.find((item) => item.id === settings.activeProviderId) || providers[0];
-  // An explicitly deactivated connection (including a removed required
-  // key) is never permission to pick a different saved service.
-  if (!p || settings.activeProviderId === null || p.keyRemoved) return null;
+  const p = activeAnnotationProvider(settings);
+  if (!p) return null;
   return {
     id: p.id, name: p.name || "", type: p.type, model: p.model,
     baseUrl: p.baseUrl || null,

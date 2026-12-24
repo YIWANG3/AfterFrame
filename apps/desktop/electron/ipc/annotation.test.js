@@ -6,8 +6,9 @@ const path = require("node:path");
 const { register } = require("./annotation");
 const { createSettingsStore } = require("../settingsStore");
 const { createTokenStore } = require("../tokens");
+const { annotationRecipient } = require("../../shared/annotationRecipient.mjs");
 
-async function fixture(t) {
+async function fixture(t, { tasks = {}, launchSidecarJob } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-annotation-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "settings.json");
@@ -30,7 +31,7 @@ async function fixture(t) {
   const probe = ({ apiKey }) => { probes.push(apiKey); return { ok: true }; };
   const tokens = createTokenStore({ safeStorage, ...store });
   const service = register({
-    ...store, tokens, getUserDataPath: () => dir, tasks: {},
+    ...store, tokens, getUserDataPath: () => dir, tasks, launchSidecarJob,
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     commands: {
@@ -48,6 +49,41 @@ test("a legacy provider works before the first edit and after a preferences-only
   await invoke("save-annotation-settings", { maxWorkers: 4 });
   assert.equal(read().aiAnnotation.providers, undefined);
   assert.equal(await service.hasProvider(), true);
+});
+
+test("a manual batch needs the reviewed library, selection and resolved recipient before starting", async (t) => {
+  let busy = true;
+  const created = [];
+  const launches = [];
+  const { invoke, file, save, read, tokens } = await fixture(t, {
+    tasks: {
+      latestJobStatus: async () => ({ active: busy }),
+      createJob: async (_kind, payload) => { created.push(payload); return { job_id: "job" }; },
+      formatJobStatus: (job) => job.job_id,
+    },
+    launchSidecarJob: (args) => launches.push(args),
+  });
+  await save({ kind: "add", provider: { id: "cloud", type: "openai", model: "vision" }, apiKey: "mock" });
+  const provider = annotationRecipient(read().aiAnnotation);
+  assert.equal(provider.baseUrl, null);
+  const approval = { provider, catalogPath: path.dirname(file), scope: "reviewed-photos" };
+  const start = (overrides = {}) => invoke("annotation-start", { approval: { ...approval, ...overrides } });
+  await assert.rejects(start(), /Annotation in progress/);
+  busy = false;
+  await assert.rejects(start({ scope: null }), /Missing annotation approval/);
+  await assert.rejects(start({ catalogPath: "another-library" }), /Annotation recipient changed/);
+  await tokens.setStoredProviderConfig("annotation:cloud", {
+    token: JSON.stringify({ token: "mock", base_url: "https://different.invalid/v1" }),
+  });
+  await assert.rejects(start(), /Annotation recipient changed/);
+  assert.equal(created.length, 0);
+  assert.equal(launches.length, 0);
+
+  await tokens.setStoredProviderConfig("annotation:cloud", { token: "mock" });
+  assert.equal(await start(), "job");
+  assert.equal(created.length, 1);
+  assert.equal(created[0].approved_scope, approval.scope);
+  assert.equal(launches.length, 1);
 });
 
 test("replacing a key at a new endpoint drops any address packed in the old token", async (t) => {

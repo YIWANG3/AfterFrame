@@ -40,7 +40,22 @@ test("connect from a photo, cancel, try one of two, and approve the remaining ph
     await editor.getByRole("textbox").first().fill("Studio");
     await editor.getByPlaceholder("https://openrouter.ai/api/v1").fill("http://127.0.0.1:" + server.address().port + "/v1");
     await editor.getByPlaceholder("model-id").fill("fixture");
-    await editor.getByRole("button", { name: /^(Add provider|Save and use)$/i }).click();
+    // The photo flow must stay in the editor until a save actually succeeds.
+    await ctx.app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:update-annotation-provider";
+      const commit = ipcMain._invokeHandlers.get(channel);
+      ipcMain.removeHandler(channel);
+      ipcMain.handleOnce(channel, () => {
+        ipcMain.handle(channel, commit);
+        throw new Error("Failed to save provider");
+      });
+    });
+    const save = editor.getByRole("button", { name: "Save and use", exact: true });
+    await save.click();
+    await expect(editor.getByRole("alert")).toContainText("Try again");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("Studio");
+    expect(requests).toHaveLength(0);
+    await save.click();
     await expect(w.locator("[data-settings-overlay]")).toHaveCount(0);
     await expect(dialog).toContainText("127.0.0.1");
     await expect(dialog).toContainText("Studio");
