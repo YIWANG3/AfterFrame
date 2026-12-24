@@ -112,6 +112,8 @@ test.describe("Depth-mask layer stacking", () => {
 // A glow is as big against the photo as the text and stickers it is around,
 // whatever the output is: the whole photo, a crop not applied yet, or the
 // photo with margins.
+// Beside no layers panel: a px of the 404 css px it leaves the stage in CI's window is 4 of
+// the photo's, more than the 3 past the sticker's edge that are looked at.
 test.describe("Glow sizes", () => {
   const fs = require("node:fs");
   const os = require("node:os");
@@ -128,7 +130,7 @@ test.describe("Glow sizes", () => {
   test.beforeAll(async () => {
     temp = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-glow-"));
     await sharp({ create: { width: W, height: H, channels: 3, background: "#000000" } }).jpeg({ quality: 95 }).toFile(FIX);
-    ({ app, window, userDataDir } = await launchApp({ testName: "glow-sizes" }));
+    ({ app, window, userDataDir } = await launchApp({ testName: "glow-sizes", layersPanel: "collapsed" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });

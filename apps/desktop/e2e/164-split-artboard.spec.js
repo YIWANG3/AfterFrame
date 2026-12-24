@@ -13,6 +13,7 @@ const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
   launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks, pickTool,
+  wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
 const { readRaw, difference, markCentroid, meanOf, pixelAt } = require("./helpers/pixels");
 const { resizedRaw } = require("./helpers/parity");
@@ -99,6 +100,7 @@ test.afterAll(async () => {
 
 test.afterEach(async () => {
   if (await backdoor("getEditorOpen")) await expectSoundDocument(ctx.window);
+  await layersPanelAsLaunched(ctx.window);
 });
 
 // The editor just opened on the photo, in Split, with its region there. The
@@ -1352,6 +1354,7 @@ test("decoded from the file off the main thread, a tight crop in each EXIF orien
 test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save As writes it, plain, straightened and in margins", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(240_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const photo = path.join(tmp, "lut-sharp.jpg");
   await writeTurned(photo, turnedUpright(), 1);
   await registerPhoto(ctx.window, photo);
@@ -1421,6 +1424,7 @@ test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save 
 // the same shape stays until the next is drawn, as in R3), far from the window's raster.
 test("a tight crop: a soft picture of the preview, with the text on it, stands in until the sharp one is drawn", async () => {
   test.setTimeout(120_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const photo = path.join(tmp, "soft.jpg");
   await writeTurned(photo, turnedUpright(), 1);
   await registerPhoto(ctx.window, photo);
@@ -1703,6 +1707,7 @@ async function fileMean(file) {
 test("under a LUT that is not linear, Split's picture of a straightened photo is graded after the cut, as the panels are", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(300_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   await libraryLut("Square", SQUARE);
   const cases = [
     { photo: await stripes(1200, 800), crop: 0.75, from: ["preview", "whole"] },
@@ -1849,6 +1854,7 @@ function diffInAndOut(a, b, box) {
 test("under a LUT, Split's picture from the preview is where the file's is: turned, mirrored and straightened, or straight", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(360_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   await libraryLut("Square", SQUARE);
   const photo = await discsOnWaves(2400, 1600);
   const ODD = { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 };
@@ -1979,6 +1985,7 @@ test("a LUT replaced in place while the editor is open: each row of Split's pict
 test("in Split under a LUT nothing is read back on the main thread as its picture is drawn", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(240_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const { id } = await libraryLut("Square", SQUARE);
   const cases = [
     { photo: await stripes(2200, 1467), crop: 0.75, from: ["preview"], bg: "palette" },

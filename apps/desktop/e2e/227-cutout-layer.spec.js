@@ -337,8 +337,26 @@ function beyond(one, a, b, { mask }) {
   return most;
 }
 
+// Off macOS there is nothing to look for the subject with, and the photo's Cut Out is locked.
+// What is found is ours to say here, and what becomes of it is the same code everywhere, and
+// is looked at everywhere: the page is told of no such lack, and read again.
+async function unlockCutOut() {
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const [answer] = ipcMain.listeners("app:capabilities");
+    ipcMain.removeAllListeners("app:capabilities");
+    ipcMain.on("app:capabilities", (event) => {
+      const told = {};
+      answer(told);
+      event.returnValue = { ...told.returnValue, stickerExtract: true };
+    });
+  });
+  await page().reload();
+  await expect.poll(() => page().evaluate(() => !!window.__afterframeTest?.openEditor)).toBe(true);
+}
+
 test.beforeAll(async () => {
   ctx = await launchApp({ testName: "cutout-layer", catalogFixture: "empty" });
+  if (lacks("stickerExtract")) await unlockCutOut();
   dir = path.join(fs.realpathSync.native(ctx.userDataDir), "photos");
   fs.mkdirSync(dir);
   await writePhoto("plain.png", { width: 1200, height: 800 });
@@ -419,6 +437,7 @@ test("a subject on the photo is over itself, and over the text that was there: o
   expectSame(await pictures(), placed, "redone");
   // Taken away, and that undone: its pixels are kept for it.
   await call("selectLayers", [layer.id]);
+  expect((await rendered()).selectedIds).toEqual([layer.id]); // the keys go by what is on screen
   await press("Backspace");
   await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over"]);
   await press("ControlOrMeta+z");

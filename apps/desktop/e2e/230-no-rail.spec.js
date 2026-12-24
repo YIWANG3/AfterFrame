@@ -80,9 +80,10 @@ test("a photo opened, cropped, done and saved asks for nothing but itself, and o
   });
   const [photo] = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }));
 
-  // The photo's EXIF, its file, and whether its depth was worked out before.
+  // The photo's EXIF, its file, and whether its depth was worked out before, for which the
+  // file is described: a build without scene depth asks for neither.
   await openEditorOn(ctx.window, photo);
-  await expectAsked("opened", ["getAssetDetailById", "fileVersion", "renditionInfo", ...(lacks("depth") ? [] : ["computeDepth"])]);
+  await expectAsked("opened", ["getAssetDetailById", "fileVersion", ...(lacks("depth") ? [] : ["renditionInfo", "computeDepth"])]);
 
   const panel = ctx.window.locator('[data-editor-panel="crop"]');
   await panel.getByRole("button", { name: "1:1", exact: true }).click();
@@ -230,6 +231,14 @@ const saveMoon = () => ctx.window.evaluate(async () => {
   await window.mediaWorkspace.stickerSave({ bytes, name: "Moon" });
 });
 const moonCell = () => card("stickers").getByRole("button", { name: "Moon", exact: true }).first();
+// The page has the library, and its search, where the build has the stickers: on Windows its
+// row is greyed there. A picture is put on the photo from a file then, which every build has.
+const HAS_LIBRARY = !lacks("stickerExtract");
+async function chooseMoonFile() {
+  const file = path.join(out, "Moon.png");
+  await sharp({ create: { width: 60, height: 40, channels: 3, background: "#000000" } }).png().toFile(file);
+  await answerDialog(file);
+}
 // Those of the layers that are a picture of the user's: not the template's, no logo.
 const picturesIn = ({ layers }) => layers.filter(({ type, logoRef, presetId }) => type === "sticker" && !logoRef && !presetId);
 // The LUT "Swap", there from the first test that needs it; and more of them than their list
@@ -345,10 +354,12 @@ test("Escape held down is one press: it closes the page, not the editor with the
     expect(await state()).toMatchObject({ page: null, panel: "layer", selectedIds: [kept] });
   }
   // From the page's search too, which has Escape for itself.
-  await openTool(ctx.window, "stickers");
-  await ctx.window.locator('[data-editor-panel="stickers"] input').click();
-  await hold("Escape");
-  expect(await state()).toMatchObject({ page: null, panel: "layer", selectedIds: [kept] });
+  if (HAS_LIBRARY) {
+    await openTool(ctx.window, "stickers");
+    await ctx.window.locator('[data-editor-panel="stickers"] input').click();
+    await hold("Escape");
+    expect(await state()).toMatchObject({ page: null, panel: "layer", selectedIds: [kept] });
+  }
   // Pressed again it is the next one: what is selected is let go of.
   await ctx.window.keyboard.press("Escape");
   await expect.poll(async () => (await state()).selectedIds).toEqual([]);
@@ -368,11 +379,13 @@ test("Escape with the handwriting's dialog open closes that, also from the searc
     await expect(dialog).toHaveCount(0);
     expect((await state()).page).toBe("stickers");
   };
-  await openIt();
-  await search.focus();
-  await ctx.window.keyboard.press("Escape");
-  await isClosed();
-  await expect(search).toBeFocused();
+  if (HAS_LIBRARY) {
+    await openIt();
+    await search.focus();
+    await ctx.window.keyboard.press("Escape");
+    await isClosed();
+    await expect(search).toBeFocused();
+  }
 
   await openIt();
   await dialog.focus();
@@ -509,9 +522,14 @@ test.describe("each panel", () => {
   async function openAll() {
     await openWithText();
     await insert(ctx.window, "shape");
-    await saveMoon();
-    await openTool(ctx.window, "stickers");
-    await moonCell().click();
+    if (HAS_LIBRARY) {
+      await saveMoon();
+      await openTool(ctx.window, "stickers");
+      await moonCell().click();
+    } else {
+      await chooseMoonFile();
+      await insert(ctx.window, "image");
+    }
     await expect.poll(async () => (await state()).panel).toBe("layer");
     // A text with all there is of a look: each part has its own rows.
     await call("selectLayers", SELECTED.layer(await state()));
@@ -651,7 +669,8 @@ test("with the mouse: the photo's panel and the bar lead to all there is, each w
   await expect(templateCell("artboard", "bar-id")).toBeInViewport();
 
   await insert(ctx.window, "sticker");
-  const stuck = await steps(1, "a sticker", () => moonCell().click());
+  if (!HAS_LIBRARY) await chooseMoonFile();
+  const stuck = await steps(1, "a sticker", () => (HAS_LIBRARY ? moonCell().click() : insert(ctx.window, "image")));
   expect(stuck).toMatchObject({ page: null, panel: "layer", selectedIds: picturesIn(stuck).map(({ id }) => id) });
   const washed = await steps(1, "a wash", () => insert(ctx.window, "shape"));
   expect(washed).toMatchObject({ page: null, panel: "layer", selectedIds: [washed.layers.find(({ type }) => type === "overlay").id] });
@@ -888,12 +907,16 @@ test("by the keys the focus stays on what is still there, and goes on into the p
   });
   await isFocusOn("insert-text");
 
-  await steps(1, "a sticker", async () => {
-    await pressOn("insert-sticker");
-    await moonCell().focus();
-    await press("Enter");
-  });
-  await isFocusIn('[data-editor-panel="layer"]');
+  if (HAS_LIBRARY) {
+    await steps(1, "a sticker", async () => {
+      await pressOn("insert-sticker");
+      await moonCell().focus();
+      await press("Enter");
+    });
+    await isFocusIn('[data-editor-panel="layer"]');
+  } else {
+    await steps(1, "a picture", () => pressOn("insert-image"));
+  }
   // An undo that takes what a page was opened over closes it.
   await pressOn("insert-sticker");
   await isFocusOn("panel-back");

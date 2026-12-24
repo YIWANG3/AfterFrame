@@ -101,7 +101,8 @@ test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-fill-"));
   photo = path.join(tmp, "photo.jpg");
   await writePhoto(photo);
-  ctx = await launchApp({ testName: "text-fill-switch" });
+  // The letters' px are counted: on a stage as wide as it gets.
+  ctx = await launchApp({ testName: "text-fill-switch", layersPanel: "collapsed" });
   await page().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photo);
   await expect.poll(
     () => page().evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),
