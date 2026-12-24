@@ -1,6 +1,6 @@
 // The stage while a picture of the photo is read again: one that was let go of, for an undo or
-// a redo to it. It stays as it was drawn last until that is there, to be looked at only:
-// blank, it would flash for a picture that takes a few frames.
+// a redo to it. It stays as it was drawn last until that is there with all it is seen with, to
+// be looked at only: blank, it would flash for a picture that takes a few frames.
 
 import { useEffect, useRef, useState } from "react";
 import EditorLoading from "./EditorLoading";

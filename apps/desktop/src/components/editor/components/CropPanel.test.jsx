@@ -8,7 +8,7 @@ const nothing = () => {};
 const panel = (patch) => (
   <CropPanel
     t={(key) => key} aspectKey="free" onCommitAspect={nothing} onTurn={nothing} onMirror={nothing}
-    imageZoom={1} minZoom={1} onZoomChange={nothing} onZoomCommit={nothing}
+    imageZoom={1} minZoom={1} onZoomChange={nothing} onZoomCommit={nothing} ready
     onReset={nothing} onUndo={nothing} onRedo={nothing} onDone={nothing} {...patch}
   />
 );
@@ -38,6 +38,19 @@ describe("the crop panel", () => {
 
   it("lights none for a ratio of its own", () => {
     expect(lit({ aspectKey: "custom" })).toEqual([]);
+  });
+
+  // Of its own: the undo and the redo, which can be pressed on to another picture.
+  it("is greyed but for undo and redo while there is no picture", () => {
+    const greyed = (patch) => [...renderToStaticMarkup(panel({ canUndo: true, canRedo: true, ...patch })).matchAll(/<(fieldset|button|input)([^>]*)>|<\/fieldset>/g)]
+      .reduce(({ all, isIn }, [, tag, attrs]) => {
+        if (!tag) return { all, isIn: false };
+        const isDisabled = / disabled=""/.test(attrs);
+        return tag === "fieldset" ? { all, isIn: isDisabled } : { all: [...all, isIn || isDisabled], isIn };
+      }, { all: [], isIn: false }).all;
+    const own = ASPECT_PRESETS.length + 4 + 1; // the ratios, the turns and mirrors, the slider
+    expect(greyed({ ready: true })).toEqual(Array(own + 4).fill(false));
+    expect(greyed({ ready: false })).toEqual([...Array(own + 1).fill(true), false, false, true]);
   });
 
   it("turns and mirrors by the buttons, once for each press", () => {

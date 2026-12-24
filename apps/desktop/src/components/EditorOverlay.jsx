@@ -386,12 +386,14 @@ export default function EditorOverlay({
   const photoPictures = usePhotoPictures({
     stay: original.stay, describes: depthAvailable(), onLetGo: (preview) => lutTool.forget(preview),
   });
+  // All the edit there is needs made of one, before it is put in the place of another.
+  const dress = (picture) => prepareLook(lookFor(edit.doc, picture), lookTools);
   const originalPicture = useOriginalPicture({
     open, stay: original.stay, opening: openingKey, source, catalogKey, onOriginal,
     neutral: !!recipe && isOnOriginal(recipe.doc) && recipe.doc.sources[ORIGINAL].rendition === "raw-neutral",
     lut: { active: tool === "lut", available: lutAvailable },
     pictures: photoPictures,
-    dress: (picture) => prepareLook(lookFor(editRef.current.doc, picture), lookTools),
+    dress,
     onPreviewOnly: (notice) => pushToast?.({
       title: t("overlay.rawPreviewOnlyTitle"),
       message: t(notice.key, notice.values),
@@ -412,13 +414,16 @@ export default function EditorOverlay({
   const { sourceImage, previewSource, loadState, loadError, rendition, sourceImageRef } = useShownPicture({
     pictures: photoPictures, open, path: sourcePath,
     waiting: awaitingSource,
+    // One of those that were made of it: the photo's own is held for as long as it is open.
+    doc: edit.doc, dress: isInHistory && !onOriginal ? dress : null,
     needed: originalPicture.files,
     known: versionFiles,
     decodeErrorLabel: t("overlay.decodeError"),
+    missingFileLabel: t("overlay.missingFile"),
     missingSourceLabel: t("overlay.noSource"),
   });
-  // One that was let go of is read again for an undo or a redo to it. How large it is is known
-  // all the while.
+  // One that was let go of is read again for an undo or a redo to it, and the stage is held as it
+  // was (HeldStage) until all of it is there. How large it is is known all the while.
   const isReadAgain = isInHistory && !onOriginal && loadState === "loading";
   const known = knownSources();
   const sizeReadAgain = isReadAgain ? known[sid] : null;
@@ -522,14 +527,17 @@ export default function EditorOverlay({
   }
 
   // The view that fits the edit there is now, in the margins its document is laid out with,
-  // as the stage shows it: after a change, that is, not for one to come.
+  // as the stage shows it: after a change, that is, not for one to come. Null without a
+  // picture to fit: useArtboardFit makes the view right once there is one.
   function fitTransform() {
+    if (!transformedPreview) return null;
     const edited = { ...editorStateRef.current, pad: layoutRef.current.pad };
     return fitTransformFor(view, edited, { transformedPreview, viewportSize, placement });
   }
 
   function resetViewToFit() {
-    setArtboardView(fitTransform());
+    const fitted = fitTransform();
+    if (fitted) setArtboardView(fitted);
   }
 
   function applyCanvasPad(nextPad, { record = false } = {}) {
@@ -634,6 +642,7 @@ export default function EditorOverlay({
 
     const onMove = (moveEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
+      if (!sourceImageRef.current) return; // the stage is held: an undo in the middle of a drag
       const point = pointFromClient(moveEvent.clientX, moveEvent.clientY);
       setArtboardView(panViewBy(startTransform, point.x - startPoint.x, point.y - startPoint.y, picture));
     };
@@ -904,8 +913,8 @@ export default function EditorOverlay({
 
   // A drag on the picture, or anywhere with Space held: in the crop tool the photo
   // moves under the box, elsewhere the view, and nothing of what is saved (Split
-  // has neither). A double click fits that view again.
-  const beginPan = view === "workspace" ? beginImagePan : movesView(view) ? beginOutputViewPan : undefined;
+  // has neither). A double click fits that view again. Neither where the stage is held.
+  const beginPan = isReadAgain ? undefined : view === "workspace" ? beginImagePan : movesView(view) ? beginOutputViewPan : undefined;
   const panning = viewPanning || activeInteraction === "image-pan";
   const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
   const onPhotoDoubleClick = movesView(view) ? resetViewToFit : undefined;
@@ -917,7 +926,7 @@ export default function EditorOverlay({
   const photoTurn = useMemo(() => ({ quarterTurns, flipX, flipY }), [quarterTurns, flipX, flipY]);
 
   useArtboardFit({
-    kind: view, picture: { sid, preview: previewSource }, rect: baseView?.rect ?? null, viewportSize, turned: quarterTurns % 2 === 1,
+    stay: original.stay, kind: view, picture: { sid, preview: previewSource }, rect: baseView?.rect ?? null, viewportSize, turned: quarterTurns % 2 === 1,
     fit: resetViewToFit,
     onPicture: (before, after) => setArtboardView((current) => viewOnPicture(current, before, after, fitTransform())),
   });
@@ -1211,14 +1220,17 @@ export default function EditorOverlay({
     pushToast,
     t,
     joinFolder: folderJoin.joinFolder,
-    // What the edit is drawn with comes first, and the picture of the photo: a step back can be
-    // to one that is read again.
+    // What the edit is drawn with comes first, and the picture of the photo, on the stage with all
+    // of its look: a step back can be to one that is read again.
     settle: async ({ limit, isWanted }) => {
       const end = performance.now() + limit;
-      const isRead = () => !!photoPictures.heldOf(photoSources.pathOf(sourceIdOf(editRef.current.doc)));
+      const isShown = () => {
+        const held = photoPictures.heldOf(photoSources.pathOf(sourceIdOf(editRef.current.doc)));
+        return !!held && held.image === sourceImageRef.current;
+      };
       if (!(await reopened.settle({ limit, isWanted }))) return false;
-      await until(() => isRead() || !isWanted() || performance.now() > end);
-      return isRead();
+      await until(() => isShown() || !isWanted() || performance.now() > end);
+      return isShown();
     },
     // The pictures the photo can be drawn from (usePhotoSources, below).
     shownSid: sid,
@@ -1544,7 +1556,7 @@ export default function EditorOverlay({
   } = useFramePlacement({
     transformedPreview, normalizedCrop, photoLight: layoutEnv.photoLight, palette: plain.palette, whenGraded: lutTool.whenGraded,
     editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, blobs, stickerImageCache, frameToolRef,
-    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked,
+    command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked || isReadAgain,
   });
 
   // What the test api's methods read (editorTestApi.js), this render's: none in the product.
@@ -1959,6 +1971,7 @@ export default function EditorOverlay({
     cameraLogo: frameTool.cameraLogo,
     onPlaceCameraLogo: (mark) => placeCameraLogo(mark),
     onChooseCameraLogo: (logo, scope) => chooseCameraLogo(logo, scope),
+    canAdd: loadState === "ready",
     canvasPad: editorState.canvas?.pad,
     canvasBg: editorState.canvas?.bg,
     canvasAspect: editorState.canvas?.aspect ?? null,
@@ -2376,13 +2389,12 @@ export default function EditorOverlay({
                   }}
                   onZoomCommit={flushZoomSlider}
                   onReset={handleReset}
-                  canReset={loadState === "ready"}
                   onUndo={handleUndo}
                   canUndo={historyIndex > 0}
                   onRedo={handleRedo}
                   canRedo={historyIndex >= 0 && historyIndex < history.length - 1}
                   onDone={finishCrop}
-                  canDone={loadState === "ready"}
+                  ready={loadState === "ready"}
                 />
               </div>
             ) : tool === "frame" ? (
@@ -2589,6 +2601,7 @@ export default function EditorOverlay({
             viewportWidth={viewportSize.width}
             viewportHeight={viewportSize.height}
             centerX={placement?.centerX ?? stageCenterX(viewportSize)}
+            disabled={loadState !== "ready"}
             onChangeStart={beginAngleDrag}
             onChange={updateAngle}
             onChangeEnd={endAngleDrag}

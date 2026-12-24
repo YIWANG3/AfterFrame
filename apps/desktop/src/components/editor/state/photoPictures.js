@@ -18,7 +18,7 @@ const HELD = 4;
  *   onLetGo(preview): one was let go of
  */
 export function createPhotoPictures({ describes, onLetGo }) {
-  // path → { status, picture, rendition, error, whole }, the one shown last at the end
+  // path → { status, picture, rendition, error, whole, isDressed }, the one shown last at the end
   const entries = new Map();
   const readers = new Map(); // path → what reads that one, promises
   const listeners = new Set();
@@ -39,7 +39,7 @@ export function createPhotoPictures({ describes, onLetGo }) {
   }
 
   function load(path) {
-    const entry = { status: "loading", picture: null, rendition: null, error: null, whole: null };
+    const entry = { status: "loading", picture: null, rendition: null, error: null, whole: null, isDressed: false };
     entries.set(path, entry);
     const isWanted = () => entries.get(path) === entry;
     const described = !describes ? null : askRendition(path).then((rendition) => {
@@ -80,9 +80,18 @@ export function createPhotoPictures({ describes, onLetGo }) {
     /** The same at once, or null where it is not held. Its `rendition` is null until it is
      *  known, and where nobody asks. */
     heldOf: (path) => entries.get(path)?.picture ?? null,
-    /** { status, error, rendition } of a file that was asked for: "loading", "ready" or
-     *  "failed"; null of any other. Its rendition can be there before the picture is. */
+    /** { status, error, rendition, isDressed } of a file that was asked for: "loading", "ready"
+     *  or "failed"; null of any other. Its rendition can be there before the picture is.
+     *  `isDressed`: what dressed() said. */
     stateOf: (path) => entries.get(path) ?? null,
+    /** The picture of a file can be shown as soon as it is there, for as long as it is held: all
+     *  it is seen with (photoLook.js) is made, or it is not waited for. */
+    dressed(path) {
+      const entry = entries.get(path);
+      if (!entry || entry.isDressed) return;
+      entry.isDressed = true;
+      if (entry.picture) tell();
+    },
     /** Keeps the picture of a file, held by now or later, until `work` is over; gives
      *  `work`. For who reads it past this render: a save, a grade, a request that waits. */
     using(path, work) {

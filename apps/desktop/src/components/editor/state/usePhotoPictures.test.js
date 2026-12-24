@@ -51,7 +51,7 @@ function mount(props, { strict = false } = {}) {
     return { pictures, version: pictures.heldOf(path)?.version, ...shown };
   }, {
     open: true, stay: {}, path: A, waiting: false, needed: [], known: () => [],
-    decodeErrorLabel: "Not a picture", missingSourceLabel: "Nothing there", ...props,
+    doc: {}, dress: null, decodeErrorLabel: "Not a picture", missingFileLabel: "Gone", missingSourceLabel: "Nothing there", ...props,
   }, { strict });
   return Object.assign(host, { seen });
 }
@@ -161,16 +161,137 @@ describe.each([["", false], [" in StrictMode", true]])("the picture on the stage
   });
 });
 
+// An undo or a redo to one that was let go of. What it is seen with, `dress`, is made when the
+// test says: `made` has what is waited for, [picture, done(error)].
+describe.each([["", false], [" in StrictMode", true]])("a picture that takes the place of another%s", (_, strict) => {
+  let made;
+  const dress = (picture) => new Promise((resolve, reject) => {
+    made.push([picture.path, (error) => (error ? reject(error) : resolve())]);
+  });
+  const statesOf = (host) => host.seen.map(([path, picture, state]) => [path, !!picture, state]);
+  async function goneTo(path, props = {}) {
+    made = [];
+    const host = mount({ known: () => [A, B] }, { strict });
+    await settled();
+    host.seen.length = 0;
+    host.render({ path, dress, ...props });
+    await settled();
+    return host;
+  }
+
+  it("is on its way until all it is seen with is made", async () => {
+    const host = await goneTo(B);
+    expect(host.result.pictures.heldOf(B)).toBeTruthy(); // it is decoded by now
+    expect(host.result).toMatchObject({ loadState: "loading", sourceImage: null, previewSource: null, rendition: { renditionKey: `key of ${B}` } });
+    expect(new Set(made.map(([path]) => path))).toEqual(new Set([B]));
+    made.at(-1)[1]();
+    await settled();
+    expect(host.result).toMatchObject({ loadState: "ready", sourceImage: host.result.pictures.heldOf(B).image });
+    expect(new Set(statesOf(host).map(String))).toEqual(new Set([`${B},false,loading`, `${B},true,ready`]));
+  });
+
+  it("is waited for as the edit is by then, and not for one that was before", async () => {
+    const host = await goneTo(B);
+    const [, before] = made.at(-1);
+    made.length = 0;
+    host.render({ doc: { lut: "another" } });
+    await settled();
+    before();
+    await settled();
+    expect(host.result.loadState).toBe("loading");
+    expect(made).not.toHaveLength(0);
+    made.at(-1)[1]();
+    await settled();
+    expect(host.result.loadState).toBe("ready");
+  });
+
+  it("is there without what could not be made", async () => {
+    const host = await goneTo(B);
+    made.at(-1)[1](new Error("no LUT"));
+    await settled();
+    expect(host.result.loadState).toBe("ready");
+  });
+
+  it("is there in the render it is gone back to, whatever the edit is by then, and nothing is made for it", async () => {
+    const host = await goneTo(B);
+    made.at(-1)[1]();
+    await settled();
+    made.length = 0;
+    host.seen.length = 0;
+    host.render({ path: A, doc: {} }); // the photo as it was opened, which waited for nothing
+    host.render({ path: B, doc: {} });
+    await settled();
+    expect(new Set(statesOf(host).map(String))).toEqual(new Set([`${A},true,ready`, `${B},true,ready`]));
+    expect(made).toEqual([]);
+  });
+
+  it("is waited for again where it was left before all of it was made", async () => {
+    const host = await goneTo(B);
+    const [, before] = made.at(-1);
+    host.render({ path: A });
+    before();
+    await settled();
+    made.length = 0;
+    host.render({ path: B });
+    await settled();
+    expect(host.result.loadState).toBe("loading");
+    made.at(-1)[1]();
+    await settled();
+    expect(host.result.loadState).toBe("ready");
+  });
+
+  // Nothing was on the stage before it.
+  it("is not so where the photo is opened: it is there as soon as it is decoded, and stays as its edit begins", async () => {
+    made = [];
+    api.renditionInfo.mockReturnValue(new Promise(() => {})); // what is said of its file takes longer
+    const host = mount({}, { strict });
+    await settled();
+    expect(host.result.loadState).toBe("ready");
+    host.seen.length = 0;
+    host.render({ dress, doc: {} });
+    await settled();
+    expect(new Set(statesOf(host).map(String))).toEqual(new Set([`${A},true,ready`]));
+    expect(made).toEqual([]);
+  });
+
+  it("is waited for by nobody once another photo is open", async () => {
+    const host = await goneTo(B);
+    const [, before] = made.at(-1);
+    host.render({ stay: {}, path: A, dress: null });
+    await settled();
+    host.seen.length = 0;
+    before();
+    await settled();
+    expect(host.seen).toEqual([]);
+    expect(host.result.loadState).toBe("ready");
+  });
+});
+
 describe("a picture that can't be read", () => {
+  let status;
   beforeEach(() => {
+    status = 500;
     vi.stubGlobal("Image", class { async decode() { throw new Error("no picture"); } });
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status })));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is said on the stage in the app's words, whose file is gone in others, and the error in the console", async () => {
+    const host = mount({ known: () => [A, B] });
+    await settled();
+    expect(host.result).toMatchObject({ loadState: "error", loadError: "Not a picture" });
+    expect(console.warn.mock.calls).toEqual([[expect.any(String), "HTTP 500"]]);
+    api.fileVersion.mockResolvedValue(null); // no such file
+    host.render({ path: B, dress: async () => {} });
+    await settled();
+    expect(host.result).toMatchObject({ loadState: "error", loadError: "Gone", sourceImage: null });
   });
 
   it("is said on the stage, and goes from there with an undo", async () => {
     const host = mount({ known: () => [A, B] });
     await settled();
-    expect(host.result).toMatchObject({ loadState: "error", loadError: "HTTP 404", sourceImage: null });
+    expect(host.result).toMatchObject({ loadState: "error", sourceImage: null });
     const asked = api.fileVersion.mock.calls.length;
     host.render({}); // and is not tried over and over
     await settled();

@@ -337,6 +337,30 @@ const looksIn = (seen, looks) => seen
     ?? `none of them: ${JSON.stringify(one)}`)
   .filter((name, i, all) => name !== all[i - 1]);
 
+// A picture that is asked for is not read before `readOn()`.
+const holdReads = () => ctx.window.evaluate(() => {
+  const { decode } = HTMLImageElement.prototype;
+  const held = Promise.withResolvers();
+  HTMLImageElement.prototype.decode = async function () {
+    await held.promise;
+    return decode.call(this);
+  };
+  window.__readOn = () => {
+    HTMLImageElement.prototype.decode = decode;
+    held.resolve();
+  };
+});
+const readOn = () => ctx.window.evaluate(() => window.__readOn());
+
+// Five repaints of the photo there is, s2 to s6, one after the other: more than are held.
+const GROUNDS = { s2: BLUE, s3: RED, s4: GREEN, s5: [100, 20, 110], s6: [20, 100, 110] };
+async function repaintedFive(sizeOfOne) {
+  for (const [i, [sid, ground]] of Object.entries(GROUNDS).entries()) {
+    expect(await repainted(await repaintPicture({ ...sizeOfOne, ground }), `take ${i + 1}`)).toBe(sid);
+  }
+  await dismissToasts(ctx.window);
+}
+
 test("a repaint is what the photo is drawn from, in one step, with the edit as it was", async () => {
   const photo = await photoFor("gulls");
   const bytes = fs.readFileSync(photo);
@@ -875,20 +899,6 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
   }
   await dismissToasts(ctx.window);
 
-  // A picture that is asked for is not read before `readOn()`.
-  const holdReads = () => ctx.window.evaluate(() => {
-    const { decode } = HTMLImageElement.prototype;
-    const held = Promise.withResolvers();
-    HTMLImageElement.prototype.decode = async function () {
-      await held.promise;
-      return decode.call(this);
-    };
-    window.__readOn = () => {
-      HTMLImageElement.prototype.decode = decode;
-      held.resolve();
-    };
-  });
-  const readOn = () => ctx.window.evaluate(() => window.__readOn());
   // The photo on the stage, where it is and what is said over it; the header's words, and where
   // all that is in the panel is but for what a version's row says.
   const seen = () => ctx.window.evaluate(() => {
@@ -943,6 +953,152 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
   await readOn();
   await opened;
   await waitForEditor(ctx.window, { preview: true });
+});
+
+test("an undo or a redo to a picture that is read again is the one there was, then the other under its LUT and on its colours", async () => {
+  test.setTimeout(120_000);
+  const photo = await photoFor("harbour");
+  await openEditorOn(ctx.window, photo);
+  const lut = await swapLut();
+  await repaintedFive({ width: 1536, height: 1024 });
+  await openTool(ctx.window, "frame");
+  await call("setPad", { top: 0.15, right: 0.15, bottom: 0.15, left: 0.15 });
+  const doc = await call("getDocument");
+  doc.artboards[0].fill = { kind: "derived", from: "photo", mode: "palette" };
+  if (lut) photoNode(doc).adjustments = lut;
+  // The same edit on each of them, so that a step is from one picture to another and no more.
+  await readyToLook();
+  const looks = {};
+  const isSeen = (sid) => expect.poll(async () => near((await restNow()).photo, lut ? swapped(GROUNDS[sid]) : GROUNDS[sid], 6), { timeout: 15_000 }).toBe(true);
+  await call("loadDocument", doc);
+  await openVersions();
+  for (const sid of ["s2", "s3", "s4", "s5", "s6"]) {
+    await useVersion(sid);
+    await expect.poll(sidNow).toBe(sid);
+    await isSeen(sid);
+    looks[sid] = await restNow();
+  }
+  await openTool(ctx.window, "frame");
+  await isSeen("s6");
+
+  // The two that are held are there in the first frame. The two that are not come later, and
+  // until then every frame is the one there was, whatever is said over it; so is it on the way back.
+  const key = process.platform === "darwin" ? "Meta" : "Control";
+  for (const [redo, there, [first, second]] of [[false, ["s5", "s4"], ["s3", "s2"]], [true, ["s3", "s4"], ["s5", "s6"]]]) {
+    for (const sid of there) {
+      expect(looksIn(await framesOf(redo), looks), `${redo ? "redo" : "undo"} to ${sid}`).toEqual([sid]);
+      await call("waitForRender");
+    }
+    for (const [from, to] of [[there[1], first], [first, second]]) {
+      await watch();
+      await ctx.window.keyboard.press(`${key}+${redo ? "Shift+" : ""}z`);
+      await isSeen(to);
+      const seen = (await stopWatching()).map((one) => ({ ...one, isLoading: false }));
+      expect(looksIn(seen, looks), `${redo ? "redo" : "undo"} from ${from} to ${to}`).toEqual([from, to]);
+    }
+  }
+});
+
+test("a picture that is read again is seen where the one there was is, zoomed and moved, and one whose file is gone is said to be", async () => {
+  test.setTimeout(120_000);
+  const photo = await photoFor("lagoon");
+  await openEditorOn(ctx.window, photo);
+  await repaintedFive({ width: 1200, height: 900 });
+  await openTool(ctx.window, "text");
+  await call("waitForRender");
+  const { mouse, keyboard } = ctx.window;
+  const stage = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const middle = [stage.x + stage.width * 0.4, stage.y + stage.height / 2];
+  const pan = async (dx, dy) => {
+    await keyboard.down("Space");
+    await mouse.move(...middle);
+    await mouse.down();
+    await mouse.move(middle[0] + dx, middle[1] + dy, { steps: 4 });
+    await mouse.up();
+    await keyboard.up("Space");
+  };
+  // Where the photo is on the stage.
+  const seenAt = async () => {
+    await call("waitForRender");
+    const { outputRect } = await call("getState");
+    return outputRect && ["x", "y", "width", "height"].map((side) => Math.round(outputRect[side] * 10) / 10);
+  };
+  const fitted = await seenAt();
+  await mouse.move(...middle);
+  for (let i = 0; i < 4; i += 1) await mouse.wheel(0, -120);
+  await expect.poll(async () => (await seenAt())[2]).toBeGreaterThan(fitted[2] * 2);
+  await pan(70, -40);
+  const moved = await seenAt();
+
+  const isOn = (sid) => expect.poll(async () => near(await call("sampleSourcePixel"), GROUNDS[sid])).toBe(true);
+  for (const sid of ["s5", "s4", "s3"]) {
+    await call("undo");
+    await isOn(sid);
+    expect(await seenAt(), `undo to ${sid}`).toEqual(moved);
+  }
+  // Nor does the hand move the one that is held, whether it had hold of it already or not.
+  const viewport = ctx.window.locator("[data-editor-viewport]");
+  await holdReads();
+  await keyboard.down("Space");
+  await mouse.move(...middle);
+  await mouse.down();
+  await call("undo");
+  await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading…");
+  await mouse.move(middle[0] + 90, middle[1] + 30, { steps: 4 });
+  await mouse.up();
+  await expect(viewport).toHaveCSS("cursor", "default");
+  await keyboard.up("Space");
+  await pan(-120, 60);
+  await readOn();
+  await isOn("s2");
+  expect(await seenAt(), "undo to s2, and a hand on the stage meanwhile").toEqual(moved);
+
+  // In the crop tool nothing of the photo can be changed before it is there.
+  for (const sid of ["s3", "s4"]) {
+    await call("redo");
+    await isOn(sid);
+  }
+  await openTool(ctx.window, "crop");
+  const crop = ctx.window.locator("[data-editor-panel='crop']");
+  const buttons = ["1:1", "90° L", "Flip H", "Reset", "Done"].map((name) => crop.getByRole("button", { name, exact: true }));
+  for (const button of buttons) await expect(button).toBeEnabled();
+  await holdReads();
+  await call("redo");
+  await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading…");
+  for (const button of buttons) await expect(button).toBeDisabled();
+  await expect(crop.getByRole("slider")).toBeDisabled();
+  await readOn();
+  await isOn("s5");
+  for (const button of buttons) await expect(button).toBeEnabled();
+  await openTool(ctx.window, "text");
+
+  // One whose file is gone since it was let go of: a redo is the one before again, where it was.
+  await call("redo");
+  await isOn("s6");
+  for (const sid of ["s5", "s4", "s3"]) {
+    await call("undo");
+    await isOn(sid);
+  }
+  await mouse.move(...middle);
+  await mouse.wheel(0, -120);
+  const there = await seenAt();
+  fs.rmSync((await call("getDocument")).sources.s2.path);
+  await call("undo");
+  await expect(viewport.getByText("This picture’s file is missing.", { exact: true })).toBeVisible();
+  await expect(viewport).not.toContainText("Failed to fetch");
+  for (const sid of ["s3", "s4", "s5"]) {
+    await call("redo");
+    await isOn(sid);
+    expect(await seenAt(), `redo to ${sid}`).toEqual(there);
+  }
+  // Nor is it lost to what fits the view, with no picture to fit: margins, and none again.
+  await holdReads();
+  await call("redo");
+  await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading…");
+  for (const side of [0.1, 0]) await call("setPad", { top: side, right: side, bottom: side, left: side });
+  await readOn();
+  await isOn("s6");
+  expect(await seenAt(), "redo to s6, and margins that came and went meanwhile").toEqual(there);
 });
 
 test("a subject found in the repaint in use is placed on the photo, over itself and over what covers it", async () => {

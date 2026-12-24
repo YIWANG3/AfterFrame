@@ -6,40 +6,43 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 /**
  * @param {object} o
+ *   stay: this opening of the editor (useHeldOriginal's)
  *   kind, viewportSize; turned: whether the photo lies on its side
  *   picture: { sid, preview }: which of the photo's pictures is shown, and its preview, null
  *     while there is none
  *   rect: what the view moves (baseViewFor's rect), or null
- *   fit()
+ *   fit(): asked for only where there is a picture
  *   onPicture(before, after): another of the photo's pictures is shown in the place of one, and
  *     these are that rect on each: the view is made right for it (editorView.viewOnPicture)
  */
-export function useArtboardFit({ kind, picture: { sid, preview }, rect, viewportSize, turned, fit, onPicture }) {
-  const hasPicture = !!preview;
+export function useArtboardFit({ stay, kind, picture: { sid, preview }, rect, viewportSize, turned, fit, onPicture }) {
+  // What the view there is is right for. Null: it is fitted as soon as there is a picture.
+  const [rightFor, setRightFor] = useState(preview ? { stay, kind, sid } : null);
+  // Another picture of the photo is on its way in the place of the one it is right for (it is
+  // read again): it is left as it is until that is there, as the stage is (HeldStage).
+  const isLeft = !preview && rightFor?.stay === stay && rightFor.sid !== sid;
+  const hasPicture = !!preview || isLeft;
+  const rectRef = useRef(null); // the last there was
   // Another tool's kind of view, and the picture come back (a RAW's other rendering).
   // While rendering: the artboard is drawn in effects that run before this component's,
   // and the size the view left behind gives it can be many times the stage's.
-  const fitKey = `${kind}|${hasPicture}`;
-  const [fittedFor, setFittedFor] = useState(fitKey);
-  // Another picture of the photo, in the commit that shows it, for the same reason.
-  const [shownOf, setShownOf] = useState(sid);
-  const rectRef = useRef(null); // what the last commit had
-  if (fittedFor !== fitKey) {
-    setFittedFor(fitKey);
-    setShownOf(sid);
+  if (preview && rightFor?.kind !== kind) {
+    setRightFor({ stay, kind, sid });
     fit();
-  } else if (shownOf !== sid && hasPicture) {
-    setShownOf(sid);
+  } else if (preview && rightFor.sid !== sid) {
+    // Another picture of the photo, in the commit that shows it, for the same reason.
+    setRightFor({ stay, kind, sid });
     if (rectRef.current && rect) onPicture(rectRef.current, rect);
   }
-  useLayoutEffect(() => { rectRef.current = rect; });
+  useLayoutEffect(() => { if (rect) rectRef.current = rect; });
 
   // The stage made another size (a window resize, the layers panel opened or closed) or
   // the photo laid on its side (review F5). Before the paint: the picture is in its new
   // place already, and would be seen there moved and scaled as for the old one. After
   // useCarriedCrop's effect, whose crop it goes by when the picture comes back.
   useLayoutEffect(() => {
-    fit();
+    if (preview) fit();
+    else setRightFor(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewportSize.width, viewportSize.height, viewportSize.left, turned, hasPicture]);
 

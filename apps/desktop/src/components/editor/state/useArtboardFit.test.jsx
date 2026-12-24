@@ -55,7 +55,7 @@ async function rest() {
   }
 }
 
-function Editor({ source, kind, inset = 0, sid = "s1" }) {
+function Editor({ source, kind, inset = 0, sid = "s1", stay = "first" }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
   const { editorState, editorStateRef, layout, layoutRef, editRef, apply, mapHistory } = edits;
@@ -69,7 +69,7 @@ function Editor({ source, kind, inset = 0, sid = "s1" }) {
     kind, { ...editorStateRef.current, pad: layoutRef.current.pad }, { transformedPreview, viewportSize, placement },
   );
   useArtboardFit({
-    kind, picture: { sid, preview: source }, rect, viewportSize, turned: quarterTurns % 2 === 1,
+    stay, kind, picture: { sid, preview: source }, rect, viewportSize, turned: quarterTurns % 2 === 1,
     fit: () => view.setArtboardView(fitTransform()),
     onPicture: (before, after) => view.setArtboardView((now) => viewOnPicture(now, before, after, fitTransform())),
   });
@@ -79,7 +79,7 @@ function Editor({ source, kind, inset = 0, sid = "s1" }) {
   editor = { ...view, ...edits, ...viewport, carried, fitTransform };
   return <div ref={viewport.viewportRef} />;
 }
-const show = (source = EMBEDDED, kind = "artboard", inset = 0, sid = "s1") => root.render(<Editor source={source} kind={kind} inset={inset} sid={sid} />);
+const show = (source = EMBEDDED, kind = "artboard", inset = 0, sid = "s1", stay) => root.render(<Editor source={source} kind={kind} inset={inset} sid={sid} stay={stay} />);
 const fitted = (given, source, viewportSize) => {
   const transformedPreview = turnedSize(given, source);
   const state = laidOut(given, transformedPreview);
@@ -284,16 +284,76 @@ describe("the artboard's view", () => {
       }
     });
 
-    // Let go of, and read again.
-    it("is fitted where there was none for a while", async () => {
-      await open("artboard");
-      editor.setArtboardView(MOVED);
-      await rest();
-      show(null, "artboard", 0, "s2");
-      await rest();
-      show(EMBEDDED, "artboard", 0, "s2");
-      await rest();
-      expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+    // One that was let go of and is read again: there is none for a while.
+    describe("that is read again", () => {
+      let before;
+      async function gone() {
+        await open("artboard");
+        editor.setArtboardView(MOVED);
+        await rest();
+        before = commits.at(-1).rect;
+        show(null, "artboard", 0, "s2");
+        await rest();
+        commits.length = 0;
+      }
+
+      it("stays where it is for one of the same shape, in the commit that shows it", async () => {
+        await gone();
+        show({ width: 1100, height: 619 }, "artboard", 0, "s2");
+        await rest();
+        seen(before, commits[0].rect);
+        seen(before, commits.at(-1).rect);
+      });
+
+      it("is fitted for one of another, in the commit that shows it", async () => {
+        await gone();
+        show(RENDER, "artboard", 0, "s2");
+        await rest();
+        expect(commits[0].rect).toEqual(fitted(CROPPED, RENDER, LARGE));
+        expect(commits.at(-1).rect).toEqual(commits[0].rect);
+      });
+
+      it("stays where it is by the way back, where that one never came", async () => {
+        await gone();
+        show(EMBEDDED);
+        await rest();
+        seen(before, commits[0].rect);
+        expect(editor.artboardView).toEqual(MOVED);
+      });
+
+      it("is fitted once it is there to a stage made another size meanwhile", async () => {
+        await gone();
+        measure(SMALL);
+        await rest();
+        show(EMBEDDED, "artboard", 0, "s2");
+        await rest();
+        expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, SMALL));
+      });
+
+      it("is fitted once it is there in a tool that was opened meanwhile", async () => {
+        await open("workspace");
+        editor.setArtboardView(MOVED);
+        await rest();
+        for (const kind of ["workspace", "artboard"]) {
+          show(null, kind, 0, "s2");
+          await rest();
+        }
+        commits.length = 0;
+        show(EMBEDDED, "artboard", 0, "s2");
+        await rest();
+        expect(commits[0].rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+      });
+
+      it("is fitted for another photo, whatever picture of it is shown", async () => {
+        await open("artboard");
+        editor.setArtboardView(MOVED);
+        await rest();
+        for (const picture of [null, EMBEDDED]) {
+          show(picture, "artboard", 0, "s2", "second");
+          await rest();
+        }
+        expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+      });
     });
   });
 });
