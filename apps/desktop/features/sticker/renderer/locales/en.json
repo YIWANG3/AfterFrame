@@ -45,7 +45,7 @@
     "noMatch": "No stickers match \"{{query}}\"",
     "noStickers": "No stickers yet",
     "tryDifferent": "Try a different search.",
-    "emptyHint": "Open any photo in the editor → switch to the Sticker tool → Create new.",
+    "emptyHint": "Open a photo in the editor and choose Cut Out Subject.",
     "reveal": "Reveal in Finder",
     "deleteSticker": "Delete sticker",
     "selectSticker": "Select a sticker",

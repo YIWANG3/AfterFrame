@@ -30,5 +30,6 @@
   "copyFilesTitle": "Copy Files To",
   "copyFilesButton": "Copy Here",
   "moveFilesTitle": "Move Files To",
-  "moveFilesButton": "Move Here"
+  "moveFilesButton": "Move Here",
+  "layerImageTitle": "Choose a picture"
 }

@@ -505,7 +505,7 @@
     "deleteTitle": "删除模板「{{name}}」？",
     "deleteMessage": "已经用它加过边框的照片不受影响。",
     "logosTitle": "自定义",
-    "logosSubtitle": "签名、工作室标志这类，所有照片都能用：在编辑器的「边框」里点一下放进边框，也可以把 SVG 或 PNG 拖进编辑器。单色的会自动配色。导出设置不包含 logo 文件。",
+    "logosSubtitle": "签名、工作室标志这类，所有照片都能用：在编辑器画板的「加到边框里」点一下放进边框，也可以把 SVG 或 PNG 拖进编辑器。单色的会自动配色。导出设置不包含 logo 文件。",
     "importLogo": "上传…",
     "rename": "改名",
     "logoTintable": "可换颜色",

@@ -507,7 +507,7 @@
     "deleteTitle": "Delete template “{{name}}”?",
     "deleteMessage": "Photos already framed with it stay as they are.",
     "logosTitle": "Custom",
-    "logosSubtitle": "A signature, a studio mark… for every photo: click one in the editor's Frame tool, or drag an SVG or PNG into the editor. One-colour logos are recoloured to suit. Settings export does not include logo files.",
+    "logosSubtitle": "A signature, a studio mark… for every photo: click one under “Add to the frame” in the editor, or drag an SVG or PNG into the editor. One-colour logos are recoloured to suit. Settings export does not include logo files.",
     "importLogo": "Upload…",
     "rename": "Rename",
     "logoTintable": "Recolourable",

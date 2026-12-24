@@ -190,7 +190,7 @@
     "loading": "加载中…",
     "search": "搜索…",
     "pickSticker": "选择贴纸",
-    "noStickers": "图库中暂无贴纸，切换到贴纸工具来制作。",
+    "noStickers": "还没有贴纸。选中照片，点「抠出主体」。",
     "noMatches": "无匹配",
     "linkTopBottom": "链接上/下",
     "unlinkTopBottom": "取消链接上/下",
@@ -242,7 +242,9 @@
       "author": "作者",
       "missing": "这张照片没有这项信息",
       "noAuthor": "先在「设置 › 水印」里填写作者名"
-    }
+    },
+    "weight": "字重",
+    "decoration": "字形和对齐"
   },
   "compare": {
     "sideBySide": "并排",
@@ -291,7 +293,7 @@
     "deleteTitle": "删除模板「{{name}}」？",
     "deleteMessage": "已经用它加过边框的照片不受影响。",
     "templateSaved": "已存为模板",
-    "templateSkipped": "{{count}} 个图层只有像素（比如手写贴纸），没有存进模板",
+    "templateSkipped": "{{count}} 个图层只有像素或是你的文件，没有存进模板",
     "templateOnPhoto": "{{count}} 个图层在照片上，没有存进模板。先「从照片分离」再存就会留下",
     "templateFailed": "模板没能保存",
     "placeLogo": "放进边框",
@@ -413,7 +415,8 @@
     "uploadCustom": "上传",
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
-    "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo"
+    "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo",
+    "yours": "我的模板"
   },
   "artboard": {
     "rotate": "转横竖",
@@ -450,7 +453,9 @@
         "notInLibrary": "不在图库",
         "changed": "换过"
       }
-    }
+    },
+    "styleNeedsFrame": "照片外面要有边距、比例或机模",
+    "styleNeedsMargin": "照片外面要有边距"
   },
   "instance": {
     "changed": "改过 {{count}} 项",
@@ -462,7 +467,8 @@
     "detachScrim": "蒙层不能分离",
     "detachLogo": "照片上的 logo 不能分离",
     "detachNotReady": "还没排好",
-    "switch": "换模板"
+    "switch": "换模板",
+    "restoreField": "恢复{{field}}"
   },
   "layers": {
     "title": "图层",
@@ -475,7 +481,8 @@
       "overlay": "蒙层",
       "layer": "图层",
       "frame": "边框",
-      "group": "编组"
+      "group": "编组",
+      "image": "图片"
     },
     "collapse": "收起图层",
     "expand": "展开图层",
@@ -519,5 +526,17 @@
         "deep": "组不能再套了"
       }
     }
+  },
+  "insert": {
+    "label": "插入",
+    "text": "文字",
+    "frame": "边框",
+    "sticker": "贴纸",
+    "image": "图片",
+    "shape": "形状",
+    "imageFailed": "这张图片读不出来"
+  },
+  "panel": {
+    "back": "返回"
   }
 }
