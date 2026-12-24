@@ -7,7 +7,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DESKTOP, PHOTOS, helpers, installSampler, medianOf, fmt, pause } = require("./lib");
-const { launchApp, closeApp, closeEditor, waitForEditor, openTool, importAndWait, byImagePath } = helpers;
+const { goTo } = require("./places");
+const { launchApp, closeApp, closeEditor, waitForEditor, importAndWait, byImagePath } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
 const STEM = process.env.STEM || "p24";
@@ -93,14 +94,14 @@ const EDIT = {
   cut: () => call("loadRecipe", { geometry: CUT }),
   async framed() {
     await call("loadRecipe", { geometry: CUT, layers: [{ type: "text", text: "A morning at the harbour", x: 0.5, y: 0.8 }] });
-    await openTool(ctx.window, "frame");
+    await goTo(ctx.window, "frame");
     await call("applyFramePreset", "bar-id");
   },
   async pictures() {
     await call("loadRecipe", { geometry: CUT, layers: [{ type: "sticker", path: sticker, x: 0.3, y: 0.4, scale: 0.3 }] });
-    await openTool(ctx.window, "text");
     const { window } = ctx;
-    await window.getByTitle("AI handwriting").click();
+    await goTo(window, "handwriting");
+    await window.getByTitle("AI handwriting").or(window.getByTestId("sticker-handwriting")).first().click();
     await window.getByTestId("handwriting-text-input").fill("harbour");
     await window.getByTestId("handwriting-generate").click();
     await window.getByTestId("handwriting-candidate-0").waitFor({ timeout: 30_000 });

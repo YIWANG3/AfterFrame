@@ -67,8 +67,10 @@ async function installSampler(window) {
       };
     };
     // The editor that `open` opens, until the photo can be edited and is drawn: { mounted,
-    // preview, edit, basePainted }, ms after it. `tool`: gone to as it mounts.
-    perf.untilOpen = (open, tool = null) => new Promise((resolve, reject) => {
+    // preview, edit, basePainted }, ms after it. `place` (places.js): gone to as it mounts,
+    // and again while the card is not there: the opening puts its own first place once there
+    // is a picture, and a build can refuse another before.
+    perf.untilOpen = (open, place = null) => new Promise((resolve, reject) => {
       const marks = {};
       const t0 = performance.now();
       // The stage's draws until the photo can be edited: the count is the editor's and
@@ -79,10 +81,9 @@ async function installSampler(window) {
       const tick = () => {
         const api = window.__afterframeTest;
         const now = performance.now();
-        if (!marks.mounted && typeof api.getPreviewReady === "function") {
-          marks.mounted = now - t0;
-          if (tool) api.setTool(tool);
-        }
+        if (!marks.mounted && typeof api.getPreviewReady === "function") marks.mounted = now - t0;
+        const isThere = !place || (!!marks.mounted && window.__place.there(place));
+        if (marks.mounted && !isThere) window.__place.go(place);
         if (!marks.preview && api.getPreviewReady?.()) marks.preview = now - t0;
         if (!marks.edit && api.getEditReady?.()) marks.edit = now - t0;
         // The stage's picture of the photo first drawn: getPlanCanvas().draws up from
@@ -91,7 +92,7 @@ async function installSampler(window) {
         const draws = api.getPlanCanvas?.()?.draws ?? 0;
         if (!marks.edit) drawsBefore = draws;
         else if (!marks.basePainted && draws > drawsBefore) marks.basePainted = now - t0;
-        if (marks.edit && marks.basePainted) resolve(marks);
+        if (marks.edit && marks.basePainted && isThere) resolve(marks);
         else if (now - t0 > 60000) reject(new Error("open timeout"));
         else requestAnimationFrame(tick);
       };
@@ -290,7 +291,22 @@ async function canvasMemory(window) {
 // The sizes of the canvases canvasMemory counts, as it left them: ["1200x800", …].
 const canvasSizes = (window) => window.evaluate(() => window.__canvasMemory?.().sizes ?? []);
 
+// What `Performance.enable` is sent with. CLOCK=cpu: cost()'s times are what the main thread ran
+// for, not what went by meanwhile, so that what else the machine is doing is not in them.
+const CLOCK = process.env.CLOCK === "cpu" ? { timeDomain: "threadTicks" } : {};
+
+// BUSY=1: one core kept busy for as long as the script runs. macOS gives the app's light work
+// a clock that follows how busy the machine is, so a build that asks less of the GPU can
+// take more milliseconds for the same work; with a core busy two builds get the same clock.
+// The loop ends with the script, killed or not (it looks whether its parent is still there).
+if (process.env.BUSY === "1") {
+  const loop = `for (;;) { for (let i = 0; i < 1e8; i++); if (process.ppid !== ${process.pid}) break; }`;
+  const busy = require("node:child_process").spawn(process.execPath, ["-e", loop], { stdio: "ignore" });
+  busy.unref();
+  process.on("exit", () => busy.kill());
+}
+
 module.exports = {
   REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, planDraws, counted, medianOf, fmt,
-  pause, wiggle, cost, openRow, closeEd, memory, installCanvasRegistry, canvasMemory, canvasSizes,
+  pause, wiggle, CLOCK, cost, openRow, closeEd, memory, installCanvasRegistry, canvasMemory, canvasSizes,
 };
