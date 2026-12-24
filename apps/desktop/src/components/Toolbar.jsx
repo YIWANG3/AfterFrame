@@ -426,7 +426,10 @@ export default function Toolbar({
         </IconButton>
       )}
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
+      {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
+        }}>
         {onSearchReference ? (
           <button
             type="button"
@@ -446,7 +449,6 @@ export default function Toolbar({
           autoFocus={compact}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => setSearchFocused(true)}
-          onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
           // ⌘F (src/shortcuts) focuses this box.
           data-toolbar-search="true"
           aria-label={t("toolbar.search")}
@@ -471,9 +473,18 @@ export default function Toolbar({
           </button>
         )}
         {/* The tags the text matches: one click turns the word into a tag filter. */}
-        {onPickTag && searchFocused && tagHits.length > 0 && (
-          <div data-testid="search-tag-suggestions" className="absolute left-0 right-0 top-full z-50 mt-1 rounded-md border border-border/60 bg-chrome py-1 shadow-overlay">
-            {tagHits.map((hit) => (
+        {searchFocused && ((onPickTag && tagHits.length > 0) || (onSemanticSearch && query.trim())) && (
+          <div data-testid="search-tag-suggestions" className="absolute left-0 right-0 top-full z-50 mt-1 min-w-40 rounded-md border border-border/60 bg-chrome py-1 shadow-overlay">
+            {onSemanticSearch && query.trim() && (
+              <button type="button" data-testid="semantic-suggestion"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => { setSearchFocused(false); onSemanticSearch(); }}
+                className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-text hover:bg-hover">
+                <TextSearch size={14} className="shrink-0 text-accent" />
+                {t("semantic.title")}
+              </button>
+            )}
+            {onPickTag && tagHits.map((hit) => (
               <button
                 key={hit.value}
                 type="button"

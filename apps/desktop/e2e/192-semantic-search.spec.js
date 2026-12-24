@@ -43,7 +43,8 @@ test("strong matches can be empty and the wider search remains available", async
     await toggle.check();
     await input.fill("梵高自画像");
     await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No indexed photos", { timeout: 30_000 });
+    await expect(dialog.getByTestId("search-preparation")).toContainText("Prepare 13 photos in this library");
+    expect((await w.evaluate(() => window.mediaWorkspace.semanticStatus(true))).job.active).toBe(false);
     await w.keyboard.press("Escape");
     await settings(w);
     await w.getByRole("button", { name: "Build index" }).click();
@@ -141,7 +142,7 @@ test("keyword search still works with no model and a failed or cancelled offline
     }
     expect(fs.existsSync(directory(userDataDir))).toBe(false);
     await w.keyboard.press("Escape");
-    await expect(w.getByTestId("semantic-open")).toHaveCount(0);
+    await expect(w.getByTestId("semantic-open")).toHaveCount(status.available ? 1 : 0);
     await w.locator("[data-toolbar-search]").fill("B0016108");
     await expect(galleryCards(w)).toHaveCount(1);
     await expect(galleryCards(w).first()).toContainText("B0016108");
@@ -196,7 +197,7 @@ test("description filters narrow the index and can be bypassed or used without a
     await w.getByTestId("semantic-open").click();
     await input.fill("in 1991 rated 5 stars");
     await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No indexed photos match");
+    await expect(dialog.getByRole("alert")).toContainText("No photos match");
     await input.fill("Could you please show me all my photos from 2025?");
     await expect(dialog).toContainText("newest first");
     await input.fill("Photos shot on a Hasselblad in 2025 rated 5 stars");
@@ -229,7 +230,8 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
     await open.click();
     await dialog.getByRole("textbox").fill("海狮");
     await dialog.getByRole("textbox").press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No indexed photos", { timeout: 30_000 });
+    await expect(dialog.getByTestId("search-preparation")).toContainText("Prepare 13 photos in this library");
+    expect((await w.evaluate(() => window.mediaWorkspace.semanticStatus(true))).job.active).toBe(false);
     await w.keyboard.press("Escape");
     await settings(w);
     await button("Build index").click();
@@ -279,7 +281,9 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
     await expect(w.getByTestId("semantic-index")).toHaveCount(0);
     expect(sqlite(db, "SELECT count(*) FROM asset_semantic")).toBe("0");
     await w.keyboard.press("Escape");
-    await expect(open).toHaveCount(0);
+    await open.click();
+    await expect(dialog.getByTestId("search-preparation")).toContainText("191 MB");
+    await w.keyboard.press("Escape");
     await expect(keyword).toHaveValue("red");
   } finally {
     await closeApp(app, userDataDir);
@@ -441,7 +445,7 @@ test("automatic indexing, current view, description filters and strong matches w
     await input.fill("2025年用佳能拍的五星照片");
     await expect(strong).toHaveCount(0);
     await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No indexed photos match these filters. Try widening the search", { timeout: 30_000 });
+    await expect(dialog.getByRole("alert")).toContainText("No photos match these filters. Try widening the search", { timeout: 30_000 });
     await input.fill("2025年用佳能拍的五星城市天际线");
     await strong.check();
     await input.press("Enter");
@@ -462,6 +466,252 @@ test("automatic indexing, current view, description filters and strong matches w
     await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first", { timeout: 30_000 });
     await expect(galleryCards(w)).toHaveCount(1);
     await expect(galleryCards(w).first()).toContainText("0Y1A6707");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+// Exercise the real gallery, search and consent dialog even in a build without
+// the optional runtime. No downloads or external requests leave the test.
+test("a keyword becomes a visual search only on confirmation, with retry and a single library job", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-setup" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    const asset = sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT asset_id FROM assets WHERE stem LIKE 'IMG_0695%' LIMIT 1");
+    await app.evaluate(({ ipcMain }, { catalogPath, asset }) => {
+      const state = globalThis.searchSetup = { calls: [], info: {
+        catalogPath, available: true, installed: false, present: false, indexed: 0, total: 13, job: {},
+      } };
+      const handle = (channel, handler) => {
+        ipcMain.removeHandler("workspace:" + channel);
+        ipcMain.handle("workspace:" + channel, handler);
+      };
+      handle("semantic-status", () => state.info);
+      handle("semantic-action", async (_, { action, expectedTotal }) => {
+        state.calls.push(action);
+        if (action === "download") {
+          if (state.outcome === "full") throw new Error("ENOSPC");
+          if (state.outcome === "offline") throw new Error("Network offline");
+          if (state.outcome !== "success") {
+            state.info.progress = 0.3;
+            return new Promise((resolve) => { state.release = resolve; });
+          }
+          state.info.installed = state.info.present = true;
+          return { installed: true };
+        }
+        if (action === "cancel") {
+          state.info.progress = null;
+          state.release();
+        }
+        if (action === "index" && expectedTotal === 13) {
+          state.info.job = { jobId: "fixture-search", active: true };
+          state.info.indexed = 3;
+          return state.info.job;
+        }
+      });
+      handle("semantic-search", (_, args) => {
+        state.calls.push(args.query);
+        if (state.info.job.active) return new Promise((resolve) => {
+          state.endPartial = () => resolve({ hasIndex: true, ids: [] });
+        });
+        return { hasIndex: true, ids: [asset] };
+      });
+    }, { catalogPath: catalogDir, asset });
+    const calls = () => app.evaluate(() => globalThis.searchSetup.calls);
+    const refresh = () => w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    await refresh();
+    const input = w.locator("[data-toolbar-search]");
+    const query = "雪地里的小狗";
+    await input.fill(query);
+    await expect(galleryCards(w)).toHaveCount(0);
+    await w.getByTestId("semantic-suggestion").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const setup = dialog.getByTestId("search-preparation");
+    const download = setup.getByRole("button", { name: "Download and prepare" });
+    await expect(dialog.getByRole("textbox")).toHaveValue(query);
+    await expect(setup).toContainText("191 MB");
+    await expect(setup).toContainText("Prepare 13 photos in this library");
+    await expect(setup).toContainText("No photos are uploaded");
+    await expect(setup).toContainText("won’t turn on automatic updates");
+    await dialog.getByRole("textbox").press("Enter");
+    expect(await calls()).toEqual([]);
+    if (shot) {
+      await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+      await expect(setup).toContainText("只在本机分析");
+      for (const theme of ["light", "dark"]) {
+        await w.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+        await w.screenshot({ path: path.join(shot, "prepare-" + theme + ".png"), animations: "disabled" });
+      }
+      await w.evaluate(() => window.__afterframeTest.setLocale("en"));
+    }
+    await download.click();
+    await expect(setup).toContainText("30%");
+    await setup.getByRole("button", { name: "Cancel" }).click();
+    await expect(download).toBeVisible();
+    expect(await calls()).toEqual(["download", "cancel"]);
+    for (const [outcome, message] of [["full", "Not enough disk space"], ["offline", "Check your connection"]]) {
+      await app.evaluate((_, value) => { globalThis.searchSetup.outcome = value; }, outcome);
+      await download.click();
+      await expect(setup.getByRole("alert")).toContainText(message);
+      await expect(dialog.getByRole("textbox")).toHaveValue(query);
+    }
+    await app.evaluate(() => { globalThis.searchSetup.outcome = "success"; });
+    await download.click();
+    await expect(setup).toContainText("3 of 13");
+    await expect(dialog.getByRole("button", { name: "Search ready photos" })).toBeEnabled();
+    await expect(download).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Search ready photos" }).click();
+    await expect.poll(() => app.evaluate(() => !!globalThis.searchSetup.endPartial)).toBe(true);
+    // A stale terminal snapshot cannot consume the job we just started.
+    await app.evaluate(() => {
+      globalThis.searchSetup.info.job = { jobId: "old", status: "cancelled", active: false };
+    });
+    await refresh();
+    await expect(setup).toContainText("Prepare 10 photos in this library");
+    await expect(setup.getByRole("alert")).toHaveCount(0);
+    await app.evaluate(() => {
+      const { info } = globalThis.searchSetup;
+      info.job = { jobId: "fixture-search", active: false, status: "succeeded" };
+      info.indexed = 13;
+    });
+    await refresh();
+    await expect(setup).toHaveCount(0);
+    await app.evaluate(() => globalThis.searchSetup.endPartial());
+    await expect(w.getByTestId("gallery-title")).toHaveText("“" + query + "”");
+    await expect(galleryCards(w).first()).toContainText("IMG_0695");
+    await w.getByRole("button", { name: "Back to previous search" }).click();
+    await expect(input).toHaveValue(query);
+    expect(await calls()).toEqual(["download", "cancel", "download", "download", "download", "index", query, query]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("missing previews don't invite a download, incomplete files need confirmation and stopping keeps ready photos", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-recovery" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await app.evaluate(({ ipcMain }, catalogPath) => {
+      const info = globalThis.recovery = { catalogPath, available: true, total: 0, indexed: 0, waitingForPreview: 1, calls: [] };
+      ipcMain.removeHandler("workspace:semantic-status");
+      ipcMain.handle("workspace:semantic-status", () => info);
+      ipcMain.removeHandler("workspace:semantic-action");
+      ipcMain.handle("workspace:semantic-action", (_, { action, jobId }) => {
+        info.calls.push(action);
+        if (action === "remove-incomplete") info.present = false;
+        if (action === "stop" && jobId === "partial") info.job = { active: false, status: "cancelled" };
+      });
+    }, catalogDir);
+    const update = async (values) => {
+      await app.evaluate((_, data) => { Object.assign(globalThis.recovery, data); }, values);
+      await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    };
+    await update({});
+    await w.getByTestId("semantic-open").click();
+    const panel = w.getByTestId("search-preparation");
+    await expect(panel).toContainText("1 RAW photo is waiting for a thumbnail");
+    await expect(panel.getByRole("button", { name: /Download/ })).toHaveCount(0);
+    await update({ total: 4, waitingForPreview: 0, present: true });
+    const remove = panel.getByRole("button", { name: "Remove incomplete files" });
+    await remove.click();
+    await expect(panel).toContainText("all libraries on this device");
+    await panel.getByRole("button", { name: "Cancel" }).click();
+    expect(await app.evaluate(() => globalThis.recovery.calls)).toEqual([]);
+    await remove.click();
+    await remove.click();
+    await expect(panel.getByRole("button", { name: "Use offline files…" })).toBeEnabled();
+    await update({ present: true, installed: true, indexed: 2, job: { active: true, jobId: "partial" } });
+    await panel.getByRole("button", { name: "Stop" }).click();
+    await expect(panel).toContainText("Prepare 2 photos in this library");
+    await expect(panel).not.toContainText("191 MB");
+    expect(await app.evaluate(() => globalThis.recovery.calls)).toEqual(["remove-incomplete", "stop"]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("an offline restore searches the latest description and choices when the library is already prepared", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-restore" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await app.evaluate(({ ipcMain }, catalogPath) => {
+      const restore = globalThis.restore = { catalogPath, available: true, installed: false, indexed: 13, total: 13, job: {} };
+      for (const key of ["status", "action", "search"]) ipcMain.removeHandler("workspace:semantic-" + key);
+      ipcMain.handle("workspace:semantic-status", () => ({ ...restore, release: undefined }));
+      ipcMain.handle("workspace:semantic-action", async (_, { action }) => {
+        if (action === "import") {
+          await new Promise((resolve) => { restore.release = resolve; });
+          restore.installed = true;
+          return { installed: true };
+        }
+        if (action === "index") return { ready: true };
+      });
+      ipcMain.handle("workspace:semantic-search", (_, { query, scope }) => {
+        restore.query = query;
+        restore.strong = scope?.strongOnly;
+        return { ids: [], hasIndex: true, scored: true };
+      });
+    }, catalogDir);
+    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    await w.locator("[data-toolbar-search]").fill("first query");
+    await w.getByTestId("semantic-suggestion").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    await dialog.getByRole("button", { name: "Use offline files…" }).click();
+    await expect(dialog).toContainText("Checking offline files");
+    await dialog.getByRole("textbox").fill("snowy mountains");
+    await dialog.getByRole("checkbox", { name: "Only show strong matches" }).check();
+    await app.evaluate(() => globalThis.restore.release());
+    await expect(dialog.getByRole("alert")).toContainText("No strong matches");
+    expect(await app.evaluate(() => [globalThis.restore.query, globalThis.restore.strong])).toEqual(["snowy mountains", true]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("switching libraries while downloading drops the old search and requires fresh consent", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-switch" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    const other = path.join(userDataDir, "Second.afcatalog");
+    fs.mkdirSync(other);
+    sqlite(path.join(catalogDir, "catalog.sqlite3"), `VACUUM INTO '${path.join(other, "catalog.sqlite3").replaceAll("'", "''")}'`);
+    await app.evaluate(({ ipcMain }, other) => {
+      const status = ipcMain._invokeHandlers.get("workspace:semantic-status");
+      const state = globalThis.switchSearch = { calls: [] };
+      ipcMain.removeHandler("workspace:pick-catalog");
+      ipcMain.handle("workspace:pick-catalog", () => other);
+      ipcMain.removeHandler("workspace:semantic-status");
+      ipcMain.handle("workspace:semantic-status", async (e, counts) => {
+        const info = await status(e, counts);
+        return { ...info, available: true, present: !!state.installed, installed: !!state.installed };
+      });
+      ipcMain.removeHandler("workspace:semantic-action");
+      ipcMain.handle("workspace:semantic-action", async (_, { action, catalogPath }) => {
+        state.calls.push([action, catalogPath]);
+        if (action === "download") {
+          await new Promise((resolve) => { state.release = resolve; });
+          state.installed = true;
+          return { installed: true };
+        }
+      });
+    }, other);
+    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    await w.getByTestId("semantic-open").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    await dialog.getByRole("textbox").fill("old library");
+    await dialog.getByRole("button", { name: "Download and prepare" }).click();
+    await expect(dialog).toContainText("Downloading");
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:open"));
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => w.evaluate(async () => (await window.mediaWorkspace.getInfo()).catalogPath)).toBe(other);
+    // Even a transfer completing too late to cancel must never start a job in B.
+    await app.evaluate(() => globalThis.switchSearch.release());
+    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    await w.getByTestId("semantic-open").click();
+    await expect(dialog.getByRole("textbox")).toHaveValue("");
+    await expect(dialog.getByRole("button", { name: "Prepare photos" })).toBeEnabled();
+    await expect(dialog).not.toContainText("191 MB");
+    expect(await app.evaluate(() => globalThis.switchSearch.calls)).toEqual([["download", catalogDir], ["cancel", catalogDir]]);
   } finally {
     await closeApp(app, userDataDir);
   }

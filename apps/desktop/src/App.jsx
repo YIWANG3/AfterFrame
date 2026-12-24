@@ -2231,7 +2231,7 @@ export default function App() {
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
                 reference={workspace.reference}
-                onSemanticSearch={semantic?.available && semantic.installed && workspace.info?.catalogPath && !workspace.editingSmartCollection
+                onSemanticSearch={semantic?.available && workspace.info?.catalogPath && !workspace.editingSmartCollection
                   ? () => setSemanticCatalog(workspace.info.catalogPath) : null}
                 onSearchReference={api.has("searchReference") && workspace.info?.catalogPath && !workspace.editingSmartCollection
                   ? () => setReferenceCatalog(workspace.info.catalogPath) : null}
@@ -2601,7 +2601,7 @@ export default function App() {
         <SemanticSearch
           key={`semantic:${semanticCatalog}`}
           catalogPath={semanticCatalog}
-          initial={workspace.reference?.description || ""}
+          initial={workspace.query || workspace.reference?.description || ""}
           scope={workspace.semanticScope}
           initialStrong={workspace.reference?.strongOnly}
           onClose={() => setSemanticCatalog(null)}

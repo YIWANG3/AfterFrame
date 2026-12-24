@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import api from "../api";
 
-// Only Settings requests counts. The toolbar needs neither a catalog scan
+// Only open dialogs request counts. The toolbar needs neither a catalog scan
 // nor a running model to know whether to offer visual descriptions.
 export default function useSemanticStatus(catalogPath, counts = false) {
   const [status, setStatus] = useState(null);
