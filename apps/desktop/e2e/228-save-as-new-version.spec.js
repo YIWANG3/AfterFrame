@@ -11,12 +11,14 @@ const { test, expect } = require("@playwright/test");
 const {
   launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait, lacks,
 } = require("./helpers/app");
+const { standInForDetect } = require("./helpers/detection");
 const { writeExif, readExif, writeSyntheticDng } = require("./helpers/images");
 const { DISCS, writeBlocks, gridDiff } = require("./helpers/parity");
 const { readRaw } = require("./helpers/pixels");
 const { repaintPicture, fakeRepaintProvider, addRepaintProvider, startRepaint, repaintEnd, repaint } = require("./helpers/repaint");
 const { captureComposed } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
+const { addSwapLut } = require("./helpers/swapLut");
 
 const PHOTO = { width: 1200, height: 900 };
 const BLUE = [20, 40, 120];
@@ -26,7 +28,7 @@ const CAMERA = ["Canon", "Canon EOS R5m2", "2026:05:04 18:05:00"];
 let ctx;
 let provider;
 let dir;
-let lut = null; // swaps red and blue; null where there are no LUTs
+let swap = null; // the LUT that swaps red and blue, as the photo has it on; null where there are none
 
 const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const detailOf = (file) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file);
@@ -153,14 +155,7 @@ test.beforeAll(async () => {
   dir = path.join(fs.realpathSync.native(ctx.userDataDir), "photos");
   fs.mkdirSync(dir);
   await addRepaintProvider(ctx.window, provider);
-  if (lacks("lut")) return;
-  const pack = path.join(ctx.userDataDir, "Swap pack");
-  fs.mkdirSync(pack);
-  const at = [0, 0.25, 0.5, 0.75, 1];
-  const rows = at.flatMap((b) => at.flatMap((g) => at.map((r) => `${b} ${g} ${r}`)));
-  fs.writeFileSync(path.join(pack, "Swap.cube"), `LUT_3D_SIZE ${at.length}\n${rows.join("\n")}\n`);
-  await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
-  lut = (await ctx.window.evaluate(() => window.mediaWorkspace.listLuts())).luts.find(({ name }) => name === "Swap");
+  if (!lacks("lut")) swap = await addSwapLut(ctx.window, ctx.userDataDir);
 });
 
 test.afterEach(async () => {
@@ -190,9 +185,9 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
 
   await call("setAspect", "3:2");
   await call("addTextLayer", "kept");
-  if (lut) {
+  if (swap) {
     const doc = await call("getDocument");
-    photoNode(doc).adjustments = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: { id: lut.id, name: lut.name, hash: null, input: "display" } }];
+    photoNode(doc).adjustments = swap;
     await call("loadDocument", doc);
   }
   await openTool(ctx.window, "frame");
@@ -337,7 +332,6 @@ test("a new version of a photo that is closed while it is written is saved, and 
     await letWrite();
     await expect(toastWith(name)).toHaveCount(1, { timeout: 15_000 });
     await expect(toastWith("This edit doesn’t use it.")).toHaveCount(0);
-    await ctx.window.waitForTimeout(500);
     expect([await editNow(), await call("getDocument")]).toEqual(before);
     expect((await detailOf(inDir(name))).resource_set_id).toBe((await detailOf(photo)).resource_set_id);
     await closeEditor(ctx.window);
@@ -357,7 +351,7 @@ test("a repaint that is done while a new version is written comes first, and the
   await isWriting();
   provider.release();
   expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
-  await ctx.window.waitForTimeout(2500); // the editor has heard of it, and its picture is read
+  await expect.poll(() => call("getPicturesRead"), { timeout: 15_000 }).toContain("s2");
   expect(await editNow()).toEqual({ sid: "s1", at: [1, 2], texts: ["kept"] });
   await letWrite();
   await expect(toastWith("Saved as spill_edited.jpg. This edit doesn’t use it.")).toHaveCount(1, { timeout: 15_000 });
@@ -510,43 +504,49 @@ test("a picture put in use while a subject is found in the other, or cut out of 
   await openEditorOn(ctx.window, await photoFor("cliff"));
   await repainted(BLUE);
   const { at } = await editNow();
-  // The first disc is what is found, in the picture that was looked at, once it is let to.
+  // The first disc is what is found in the picture that was looked at.
   const [{ at: [fx, fy], rgb }] = DISCS;
   const r = 50;
   const size = 2 * r + 2;
   const file = inDir("cliff-disc.png");
   await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><circle cx="${r + 1}" cy="${r + 1}" r="${r}" fill="rgb(${rgb})"/></svg>`)).png().toFile(file);
-  await ctx.app.evaluate(({ ipcMain }, answer) => {
-    globalThis.detection = Promise.withResolvers();
-    ipcMain.removeHandler("workspace:sticker-detect");
-    ipcMain.handle("workspace:sticker-detect", async () => {
-      await globalThis.detection.promise;
-      return answer;
-    });
-  }, { scratchDir: null, instances: [{ index: 1, absolutePath: file, width: size, height: size, bbox: { x: Math.round(fx * 1536) - r, y: Math.round(fy * 1024) - r, w: 2 * r, h: 2 * r } }] });
+  const instances = [{ index: 1, absolutePath: file, width: size, height: size, bbox: { x: Math.round(fx * 1536) - r, y: Math.round(fy * 1024) - r, w: 2 * r, h: 2 * r } }];
+  const detection = await standInForDetect(ctx.app);
   const detect = ctx.window.getByRole("button", { name: "Detect subjects", exact: true });
   const place = ctx.window.getByTestId("place-cutout");
 
   await openTool(ctx.window, "sticker");
   await detect.click();
-  await expect(detect).toHaveCount(0);
+  await detection.asked();
   await call("undo");
   await expect(detect).toBeVisible();
-  await ctx.app.evaluate(() => globalThis.detection.resolve());
-  await ctx.window.waitForTimeout(500);
+  // The answer is heard, and nobody's: the folder that came with it goes.
+  const scratchDir = fs.mkdtempSync(inDir("afterframe-sticker-"));
+  await detection.answer({ scratchDir, instances });
+  await expect.poll(() => fs.existsSync(scratchDir)).toBe(false);
   await expect(place).toHaveCount(0);
   expect(await editNow()).toEqual({ sid: "s1", at: [at[0] - 1, at[1]], texts: [] });
 
   await call("redo");
   await call("waitForRender");
   await detect.click();
+  await detection.answer({ scratchDir: null, instances });
   await expect(place).toBeVisible();
   await ctx.window.evaluate(() => {
+    // The last of what is done for its pixels.
+    const { readAsDataURL } = FileReader.prototype;
+    window.__cutOut = new Promise((done) => {
+      FileReader.prototype.readAsDataURL = function (blob) {
+        FileReader.prototype.readAsDataURL = readAsDataURL;
+        this.addEventListener("loadend", () => setTimeout(done));
+        readAsDataURL.call(this, blob);
+      };
+    });
     document.querySelector("[data-testid='place-cutout']").click();
     window.__afterframeTest.undo();
   });
   await expect(detect).toBeVisible();
-  await ctx.window.waitForTimeout(1000);
+  await ctx.window.evaluate(() => window.__cutOut);
   expect(await editNow()).toEqual({ sid: "s1", at: [at[0] - 1, at[1]], texts: [] });
   expect((await call("getState")).layers).toEqual([]);
 });

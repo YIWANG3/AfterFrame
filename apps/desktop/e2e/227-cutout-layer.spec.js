@@ -16,10 +16,12 @@ const sharp = require("sharp");
 const {
   launchApp, closeApp, closeEditor, dismissToasts, expectSoundDocument, lacks, onMacOS14, openEditorOn, openTool, waitForEditor,
 } = require("./helpers/app");
+const { standInForDetect } = require("./helpers/detection");
 const { crop, readRaw } = require("./helpers/pixels");
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { stageBox } = require("./helpers/stage");
+const { addSwapLut } = require("./helpers/swapLut");
 
 // libvips keeps a file it has read open: on Windows the app then cannot write that name
 // again (e2e/28-mcp-render.spec.js).
@@ -27,6 +29,7 @@ sharp.cache(false);
 
 let ctx;
 let dir;
+let detection;
 const inDir = (name) => path.join(dir, name);
 const page = () => ctx.window;
 const call = (name, ...args) => page().evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
@@ -133,20 +136,15 @@ function blended(photo, over, soft) {
 
 // ── What is found ────────────────────────────────────────────────────────────
 
-const DETECT = "workspace:sticker-detect";
 const detectButton = () => page().getByRole("button", { name: "Detect subjects", exact: true });
 const placeButton = () => page().getByTestId("place-cutout");
 const nameField = () => page().getByPlaceholder("Sticker name");
 const foundNow = () => page().getByTestId("detected-sticker-grid").getByRole("button");
 const scratchFolders = () => fs.readdirSync(dir).filter((name) => name.startsWith("afterframe-sticker-"));
 
-// The app's question, once it has asked: the picture it wants looked at.
-async function asked() {
-  await expect.poll(() => ctx.app.evaluate(() => !!globalThis.__detection), { timeout: 20_000 }).toBe(true);
-  return Buffer.from(await ctx.app.evaluate(() => globalThis.__detection.png), "base64");
-}
-// The answer to it: these subjects, each in a PNG of its own as native/extract-sticker.swift
-// writes them, with a pixel of room around it where the picture goes on.
+// The answer to the app's question about a picture: these subjects, each in a PNG of its own as
+// native/extract-sticker.swift writes them, with a pixel of room around it where the picture
+// goes on.
 async function answer(png, subjects) {
   const picture = await readRaw(png);
   const { width, height } = picture;
@@ -174,16 +172,13 @@ async function answer(png, subjects) {
       bbox: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, width: box.width, height: box.height,
     });
   }
-  await ctx.app.evaluate((_electron, found) => {
-    globalThis.__detection.answer(found);
-    globalThis.__detection = null;
-  }, { scratchDir, sourceWidth: width, sourceHeight: height, instances });
+  await detection.answer({ scratchDir, sourceWidth: width, sourceHeight: height, instances });
   return picture;
 }
 // Looked for in the Sticker tool, as the user does, and found. → the picture looked at
 async function detect(...subjects) {
   await detectButton().click();
-  const picture = await answer(await asked(), subjects);
+  const picture = await answer(await detection.asked(), subjects);
   await expect(foundNow()).toHaveCount(subjects.length);
   // Read whole, all of them: on Windows a folder does not go while one of its files is open.
   await expect.poll(() => foundNow().locator("img").evaluateAll((images) => images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
@@ -350,13 +345,7 @@ test.beforeAll(async () => {
   // 800 × 1200 as it is shown.
   await writePhoto("tagged.jpg", { width: 1200, height: 800, orientation: 6 });
   await writePhoto("long.png", { width: 5200, height: 1300, grain: 6 });
-  await ctx.app.evaluate(({ ipcMain }, channel) => {
-    globalThis.__detectForReal = ipcMain._invokeHandlers.get(channel);
-    ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, (_event, { pngBytes }) => new Promise((resolve) => {
-      globalThis.__detection = { png: Buffer.from(pngBytes).toString("base64"), answer: resolve };
-    }));
-  }, DETECT);
+  detection = await standInForDetect(ctx.app);
 });
 
 test.afterEach(async () => {
@@ -451,11 +440,7 @@ test("a subject on the photo is over itself, and over the text that was there: o
 test("on a photo with a LUT it has the photo's look, once and as strong; the crop goes through it", async () => {
   test.skip(lacks("lut"), "this build has no LUT tool");
   test.setTimeout(120_000);
-  // Red and blue change places.
-  const pack = path.join(ctx.userDataDir, "Cut-out pack");
-  fs.mkdirSync(pack);
-  fs.writeFileSync(path.join(pack, "Swap.cube"), ["LUT_3D_SIZE 2", ...[0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((r) => `${b} ${g} ${r}`)))].join("\n"));
-  await page().evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  await addSwapLut(page(), ctx.userDataDir);
 
   await open("plain.png");
   // What is found is then against the picture's left and upper edge, where its PNG has no room.
@@ -572,7 +557,7 @@ test("a turn, a mirror, another angle and another photo take away what was found
   await nothing();
   // One still looked for: its answer is nobody's.
   await detectButton().click();
-  const png = await asked();
+  const png = await detection.asked();
   await undo(); // the turn
   await answer(png, ["red"]);
   await nothing();
@@ -676,14 +661,9 @@ test("each of several has a name of its own until one is given; one saved to the
 test("one the tool itself found is over itself", async () => {
   test.skip(!onMacOS14() || lacks("stickerExtract"), "needs macOS 14+ and a build with extract-sticker");
   test.setTimeout(180_000);
-  await ctx.app.evaluate(({ ipcMain }, channel) => {
-    ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, async (...args) => (globalThis.__found = await globalThis.__detectForReal(...args)));
-  }, DETECT);
   // How much of each pixel of what was looked at the first one it found has: its PNG put where
   // its pixels are that picture's.
-  const softFound = async () => {
-    const { scratchDir, instances: [{ bbox, absolutePath }] } = await ctx.app.evaluate(() => globalThis.__found);
+  const softOfFirst = async ({ scratchDir, instances: [{ bbox, absolutePath }] }) => {
     const [picture, cut] = await Promise.all([path.join(scratchDir, "input.png"), absolutePath].map(readRaw));
     const at = { x: Math.max(0, bbox.x - 1), y: Math.max(0, bbox.y - 1), w: cut.width, h: cut.height };
     const whole = Uint8Array.from({ length: cut.width * cut.height }, (_, i) => (cut.data[i * 4 + 3] === 255 ? 1 : 0));
@@ -699,9 +679,9 @@ test("one the tool itself found is over itself", async () => {
   const over = await pictures();
   await call("setTool", "sticker");
   await detectButton().click();
-  // The first run loads the model.
-  await expect(foundNow().first()).toBeVisible({ timeout: 120_000 });
-  const soft = await softFound();
+  const found = await detection.ask(); // the first time it loads the model
+  await expect(foundNow().first()).toBeVisible();
+  const soft = await softOfFirst(found);
   await place();
   expectInFile({ photo, over, placed: await pictures() }, soft);
 });

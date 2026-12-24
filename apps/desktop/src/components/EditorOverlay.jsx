@@ -1550,7 +1550,7 @@ export default function EditorOverlay({
     addTextLayer, commitLayers, depthAdopting, layers, tool, setTool, panel, t, layersLocked,
     // As the rail switches tools (declared further down, called later).
     selectTool: (key) => selectTool(key),
-    edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
+    edit, editRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,

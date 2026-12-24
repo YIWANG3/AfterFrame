@@ -2700,6 +2700,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
 - 测试：
   - 新单测：`doc/` 的 `carriedCrop`、`photoSources`、`flattened`、`editHistory.sources`（几张图之间随机的一串编辑）；`state/` 的 `loadPicture`、`photoPictures`、`usePhotoPictures`、`usePhotoSources`、`photoLook`、`useOriginalPicture`、`usePointerHeld`、`picturesComeBack`、`versionsLaidOut`、`useStickerImageCache`；`render/` 的 `saveSources`；`inspect/` 的 `VersionsSection`、`versionNames`；重绘的 `AiRepaintPanel`、`versionRows`；贴纸的 `cutoutLayer`；网页版的 `api/browser/ai`。`useEditorImage`、`useRendition` 的单测跟着文件删掉，内容在 `loadPicture`、`photoPictures` 里。
   - 新 e2e：`226-repaint-source-version`（逐帧看撤销、重做没有闪一下，LUT、照片取色都开着；拖着、打着字时等；五张图里放掉的那张还能撤销回来；RAW；主体后面的图层；确认覆盖时回来的重绘）、`227-cutout-layer`（盖在自己上面，差几个像素、几级）、`228-save-as-new-version`，网页版 `14-web-repaint`。因为行为变了而改的：`218-edit-recipe`（「原图换过」那句换成说在用的那张图）、`219-mcp-layer-document`（`sources` 每条多几个字段）、`225-groups-recipe`（`openEditor` 多 `via`）、`220-edit-recipe-raw`、`108-mcp-crop-heic`。
+  - 后门 `getPicturesRead()`：打开以来读过照片的哪几张图，按文档里的名字（`s1`、`s2` …）。测「这时不该换」的，等到这里有了它再看没换，不用睡几秒。e2e 的助手：`helpers/repaint.js`（假的服务商）、`helpers/detection.js`（替系统工具回答找主体）、`helpers/swapLut.js`（红蓝对调的 LUT）。
   - 存图语料（没用过别的来源的文档，这个 PR 前后逐字节比）和整套 e2e 的读数写在 PR 里。
 - 已知：
   - 存为新版本以后和之前有几处看得出不同，列在 8.10。
