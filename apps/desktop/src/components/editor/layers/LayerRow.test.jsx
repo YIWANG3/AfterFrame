@@ -1,5 +1,6 @@
 // A row of the layers panel: what it says of its layer, and what its parts do.
 
+import { Image, Layers } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import InlineEdit from "../../InlineEdit";
@@ -39,6 +40,13 @@ describe("a row", () => {
     expect(shown({ row: row(), focusable: true }).props.tabIndex).toBe(0);
     expect(shown({ row: ARTBOARD }).props).toMatchObject({ "aria-level": 1, "aria-expanded": true, "data-testid": "artboard-row" });
     expect(shown({ row: ARTBOARD }).props["data-layer-parent"]).toBeUndefined();
+  });
+
+  // layerTree.js names them. One this has none for would get the layers' own.
+  it("has an icon for each thing the tree says a row shows: a picture's and a logo's the photo's", () => {
+    const drawn = (icon) => elementsOf(shown({ row: row({ icon }) })).map((el) => el.type);
+    for (const icon of ["artboard", "photo", "text", "image", "logo", "overlay", "frame", "group"]) expect(drawn(icon), icon).not.toContain(Layers);
+    for (const icon of ["photo", "image", "logo"]) expect(drawn(icon), icon).toContain(Image);
   });
 
   it("can be dragged where the tree says: what is attached, the instance; not an element, the photo or the artboard", () => {
