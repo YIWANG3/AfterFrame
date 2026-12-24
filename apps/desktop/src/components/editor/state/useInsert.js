@@ -1,0 +1,112 @@
+// What the insert bar and the stickers page put into the edit. A layer lands in the middle of
+// what the crop keeps, selected, and so its panel shows; from Crop, that is left first, what
+// it had waiting a step of its own before the layer's. A new text's words are typed at once.
+
+import { useEffect, useRef, useState } from "react";
+import { keyboardFocused } from "../../../ui/layers";
+import { readPref } from "../../../utils/prefs";
+import { loadSystemFontFamilies } from "../fontFamilies";
+import { TEXT_STYLE_PREF, rememberedTextStyle } from "../text/textStyleMemory";
+import { FONT_OPTIONS, createDefaultLayer, createOverlayLayer, createStickerLayer, pickTextStyle } from "../textState";
+
+// Once the window has nothing else to do; → what calls it off. (Safari has no idle callback.)
+function whenIdle(run) {
+  if (window.requestIdleCallback) {
+    const id = window.requestIdleCallback(run);
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = setTimeout(run, 200);
+  return () => clearTimeout(id);
+}
+
+/**
+ * @param {object} options
+ *   owner: what tells this opening of a photo from the next, null while the editor is closed
+ *   card: useRightCard's
+ *   canInsert: the edit can take something now
+ *   addLayer(layer): useTextTool's; addShownLayers(layers), setSelectedIds: the editor's
+ *   insertImage(): useImageInsert's
+ *   hand(target, press): usePanelFocus's
+ * @returns {object}
+ *   onText, onFrame, onSticker, onImage, onShape: the insert bar's, given the button pressed
+ *   placeSticker(sticker), placeHandwriting(result): one of the library's, and what
+ *     HandwritingModal makes, on the photo
+ *   handwriting: { isOpen, open(), close() }, whether that is open
+ *   typeIn, onTypeInTaken, onTypingEnded: TextCanvas's, of a text the bar put there
+ */
+export function useInsert({ owner, card, canInsert, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t }) {
+  // Of one opening: with another photo there is no text to type in and no handwriting to make.
+  const [state, setState] = useState({ owner, isWriting: false, typeIn: null });
+  let now = state;
+  if (now.owner !== owner) {
+    now = { owner, isWriting: false, typeIn: null };
+    setState(now);
+  }
+  const patch = (changes) => setState((was) => ({ ...was, ...changes }));
+
+  // The font a new text starts in may have been uninstalled since it was last used: what is
+  // installed is listed once an opening, only for one that is not the app's own, and not for
+  // somebody who only crops.
+  const openingRef = useRef({ owner, hasListed: false });
+  if (openingRef.current.owner !== owner) openingRef.current = { owner, hasListed: false };
+  const isDue = canInsert && card.mode === "properties";
+  useEffect(() => {
+    const opening = openingRef.current;
+    if (!isDue || opening.hasListed) return undefined;
+    const { fontFamily } = readPref(TEXT_STYLE_PREF, {}, pickTextStyle);
+    if (!fontFamily || FONT_OPTIONS.some(({ family }) => family === fontFamily)) return undefined;
+    return whenIdle(() => {
+      opening.hasListed = true;
+      void loadSystemFontFamilies();
+    });
+  }, [owner, isDue]);
+
+  // → whether something can be put in: out of Crop, and off the page there is.
+  const comesOut = () => canInsert && card.toProperties();
+
+  const isTextOfKeysRef = useRef(false);
+  function onText(button) {
+    if (!comesOut()) return;
+    const layer = createDefaultLayer({ text: t("frame.newText"), ...rememberedTextStyle() });
+    addLayer(layer);
+    isTextOfKeysRef.current = keyboardFocused(button);
+    patch({ typeIn: layer.id });
+  }
+  function onShape() {
+    if (!comesOut()) return;
+    const layer = createOverlayLayer({ sourceLabel: t("text.overlayLayer") });
+    addShownLayers([layer]);
+    setSelectedIds(new Set([layer.id]));
+  }
+  function onImage() {
+    if (canInsert) void insertImage();
+  }
+  // A page of the bar's own, over what is selected; pressed again, it closes.
+  const togglePage = (page) => (button) => {
+    if (!canInsert) return;
+    if (card.page === page) card.back({ button });
+    else if (card.mode !== "crop" || card.back()) card.openPage(page, { button });
+  };
+
+  function placeSticker({ path, width, height, name, sourceLabel }) {
+    if (!comesOut()) return;
+    addLayer(createStickerLayer({ stickerPath: path, naturalWidth: width, naturalHeight: height, sourceLabel: name || sourceLabel }));
+  }
+  function placeHandwriting({ handwriting, ...sticker }) {
+    if (!comesOut()) return;
+    addLayer(createStickerLayer(sticker, { handwriting }));
+    patch({ isWriting: false });
+  }
+
+  return {
+    onText, onFrame: togglePage("frames"), onSticker: togglePage("stickers"), onImage, onShape,
+    placeSticker, placeHandwriting,
+    handwriting: { isOpen: now.isWriting, open: () => patch({ isWriting: true }), close: () => patch({ isWriting: false }) },
+    typeIn: now.typeIn,
+    onTypeInTaken: () => patch({ typeIn: null }),
+    // Asked for by the keys and done with by them: back to the button. (Its words had the focus.)
+    onTypingEnded: ({ byKey }) => {
+      if (byKey && isTextOfKeysRef.current) hand({ testId: "insert-text" }, { byKeys: true });
+    },
+  };
+}
