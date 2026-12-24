@@ -64,8 +64,8 @@
       "notInLibrary_repaint": "所用的重绘不在图库里，已打开这个文件。",
       "notInLibrary_flatten": "所用的新版本不在图库里，已打开这个文件。",
       "offline": "原图没有连接，已打开这个文件。",
-      "offline_repaint": "所用的重绘没有连接，已打开这个文件。",
-      "offline_flatten": "所用的新版本没有连接，已打开这个文件。",
+      "offline_repaint": "所用的重绘未连接，已打开这个文件。",
+      "offline_flatten": "所用的新版本未连接，已打开这个文件。",
       "newer": "由更新的 AfterFrame 保存，已打开这个文件。",
       "unsupported": "这台电脑不支持其中的效果，已打开这个文件。",
       "unreadable": "编辑记录读不出来，已打开这个文件。"

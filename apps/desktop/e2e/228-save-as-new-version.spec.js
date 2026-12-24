@@ -385,7 +385,7 @@ test("a repaint that is done once the edit went on from a new version changes no
   expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
 
   const ready = toastWith("The repaint is ready");
-  await expect(ready).toContainText("The photo goes on as the version saved since.", { timeout: 15_000 });
+  await expect(ready).toContainText("The photo now uses the new version you saved.", { timeout: 15_000 });
   expect([await editNow(), await call("getDocument")]).toEqual(before);
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(editNow).toEqual({ sid: "s2", at: [2, 5], texts: [] });
