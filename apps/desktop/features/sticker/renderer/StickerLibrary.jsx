@@ -49,7 +49,7 @@ export default function StickerLibrary({ onPick, onEscape }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-3 pb-2">
+      <div className="px-4 pb-2">
         <div className="mb-2 flex items-center justify-between">
           <h4 className="text-[9px] uppercase tracking-wider text-muted3">{t("library")}</h4>
           {stickers && <span className="text-[10px] text-muted3">{t("inLibrary", { count: stickers.length })}</span>}
@@ -71,7 +71,7 @@ export default function StickerLibrary({ onPick, onEscape }) {
         />
       </div>
       {/* The room at the top is for the ring of a cell. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-1">
         {stickers?.length === 0 && (
           <div className="rounded-lg bg-[var(--fill)] px-4 py-6 text-center text-[11px] leading-relaxed text-muted2">
             {t("editor:text.noStickers")}

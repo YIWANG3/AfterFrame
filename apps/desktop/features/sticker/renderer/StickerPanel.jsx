@@ -244,7 +244,7 @@ function CreateNew({
 
   return (
     <div>
-      <div className="px-3 pb-3">
+      <div className="px-4 pb-3">
         <div className="mb-3">
           {phase === "idle" && (
             <button

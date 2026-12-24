@@ -19,7 +19,7 @@ export default function StickersPage({ handwritingHint = null, libraryHint = nul
   const row = (hint) => ({ locked: Boolean(hint), hint, value: hint ? t("editor:image.unavailable") : null });
   return (
     <div className="flex min-h-0 flex-1 flex-col pt-3">
-      <div className="flex flex-col gap-1.5 px-3 pb-3">
+      <div className="flex flex-col gap-1.5 px-4 pb-3">
         <ToolRow testId="sticker-handwriting" icon={Brush} label={t("editor:text.addHandwriting")} {...row(handwritingHint)} onOpen={onHandwriting} />
         {libraryHint && <ToolRow label={t("library")} {...row(libraryHint)} />}
       </div>
