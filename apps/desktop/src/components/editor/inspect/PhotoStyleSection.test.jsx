@@ -19,7 +19,8 @@ const NAMES = ["corners", "shadow", "border"];
 /** What each of the three needs before the file shows it (its row's title), null of one that is live. */
 const needs = (props) => {
   const rows = opened(props).filter((el) => el.type === "fieldset");
-  expect(rows.map((row) => elementsOf(row.props.children)[0].props.testId ?? elementsOf(row.props.children)[0].type))
+  const drawn = rows.map((row) => elementsOf(row.props.children).find(({ type }) => typeof type !== "string"));
+  expect(drawn.map(({ type, props: { testId } }) => testId ?? type))
     .toEqual(["frame-photo-radius", "frame-photo-shadow", InnerBorderRows]);
   return Object.fromEntries(rows.map(({ props: { disabled, title } }, i) => {
     expect(disabled).toBe(title !== undefined);
@@ -72,6 +73,15 @@ describe("what of the photo's style is live", () => {
     }
     expect(elements.filter((el) => el.type === SliderRow).map((el) => el.props.value)).toEqual([20, 40]);
   });
+});
+
+// A row that came into a flex fieldset ended the drag of its slider (80-frame-backgrounds
+// drags it in the app).
+it("lays its rows out in a box inside the fieldset, not by the fieldset", () => {
+  for (const { props: { className, children } } of opened({}).filter((el) => el.type === "fieldset")) {
+    expect(className.split(" ")).not.toContain("flex");
+    expect(elementsOf(children)[0].props.className.split(" ")).toContain("flex");
+  }
 });
 
 describe("the photo's inner border", () => {

@@ -28,14 +28,16 @@ export default function PhotoStyleSection({ photo = null, onPhoto, onPhotoCommit
   const shadowNeeds = radius > 0 ? cornersNeed : borderNeeds;
   // Not pointer-events-none: a title takes the pointer. The cursor is over what the rows set
   // themselves (a range's hand, a scrubbed number's arrows). A disabled range still has the
-  // pointer's events, and would commit as it is let go of.
+  // pointer's events, and would commit as it is let go of. The rows are laid out by a box of
+  // their own: Chromium lays a fieldset out anew when a row comes into it, as the border's
+  // sides do on the first move of its slider, and the drag would end there.
   const rows = (needs, draw) => (
     <fieldset
       disabled={!!needs}
       title={needs ?? undefined}
-      className="flex min-w-0 flex-col gap-1.5 disabled:opacity-35 [&:disabled_*]:!cursor-default"
+      className="min-w-0 disabled:opacity-35 [&:disabled_*]:!cursor-default"
     >
-      {draw(needs ? undefined : onPhotoCommit)}
+      <div className="flex flex-col gap-1.5">{draw(needs ? undefined : onPhotoCommit)}</div>
     </fieldset>
   );
 
