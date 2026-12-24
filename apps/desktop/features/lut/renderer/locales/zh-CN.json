@@ -1,6 +1,4 @@
 {
-  "tool": "LUT",
-  "title": "LUT",
   "add": "添加 LUT",
   "importFiles": "导入 LUT 文件…",
   "importFilesHint": "复制进 LUT 库，原文件挪走、删掉都不影响",
@@ -85,7 +83,7 @@
   },
   "settings": {
     "title": "LUT",
-    "subtitle": "编辑器里的 LUT 工具用。所有图库共用。",
+    "subtitle": "编辑器里给照片套 LUT 用。所有图库共用。",
     "library": "LUT 库",
     "libraryHint": "在编辑器里导入的 LUT 副本：{{count}} 个，占 {{size}}。清空会把整个文件夹移到废纸篓，你导入时用的原文件不受影响。",
     "libraryLoading": "正在读取 LUT 库…",

@@ -1,10 +1,10 @@
-// Where the Text tool puts a new and a pasted layer: in the middle of what the crop
-// keeps of the photo, and in the output on screen, whatever part of the photo that is.
+// Where a new and a pasted layer go: in the middle of what the crop keeps of the photo, and
+// in the output on screen, whatever part of the photo that is.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
 import { shownView } from "../doc/testing/shownView";
-import { applyPreset, createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
 import { useLayerSelection } from "./useLayerSelection";
 import { useTextTool } from "./useTextTool";
 
@@ -144,15 +144,17 @@ describe("a new text", () => {
     }
   });
 
-  // What the panel adds: its "+ Text", and a preset with nothing selected.
-  it("of a look is there too, and is the selected one", () => {
+  // What the insert bar adds: a text of the look last used, which can be a preset's, and a sticker.
+  it("of a look is there too, as a sticker is, and is the selected one", () => {
     show(RIGHT_HALF, { top: 0, right: 0, bottom: 0.5, left: 0 });
     const preset = PRESETS.find(({ style }) => style.rotation);
-    for (const styled of [createDefaultLayer({ fontSize: 90, italic: true }), applyPreset(createDefaultLayer({ text: "New Title" }), preset)]) {
-      host.tree.addText(styled);
+    const sticker = createStickerLayer({ stickerPath: "/leaf.png", naturalWidth: 300, naturalHeight: 200 });
+    for (const styled of [createDefaultLayer({ fontSize: 90, italic: true }), createDefaultLayer({ ...preset.style, preset: preset.name }), sticker]) {
+      host.tree.addLayer(styled);
       const layer = layers.at(-1);
       expect(layer).toEqual({ ...basis.current.fromDisplay([styled])[0], x: 0.75, y: 0.5 });
-      expect(shown(layer).fontSize).toBeCloseTo(styled.fontSize, 9);
+      const size = styled === sticker ? "scale" : "fontSize";
+      expect(shown(layer)[size]).toBeCloseTo(styled[size], 9);
       host.render();
       expect([...host.tree.selectedIds]).toEqual([styled.id]);
     }

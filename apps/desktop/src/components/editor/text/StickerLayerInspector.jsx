@@ -6,7 +6,7 @@ import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
 import { layerKeyOf } from "../textState";
-import { Section } from "./controls";
+import { dottedRow, Section } from "./controls";
 import DepthPositionSection from "./DepthPositionSection";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import GlowSection from "./GlowSection";
@@ -60,7 +60,9 @@ function filledHandwriting(handwriting, alpha, patch) {
   };
 }
 
-export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit }) {
+// `dotOf(group, field)`: LayerInspector's, a template's logo's dots. Its picture has no control
+// here: the dot of it is the section's, over its size.
+export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit, dotOf = () => null }) {
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const hwFill = layer.handwriting?.fill;
@@ -69,9 +71,15 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
   const sizePct = Math.round((layer.scale ?? 0.4) * 100);
   return (
     <>
-      <Section label={t("text.transform")}>
-        <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { scale: v / 100 })} suffix="%" />
-        <SliderRow label={t("text.opacity")} min={0} max={100} value={layer.opacity ?? 100} onChange={(v) => update(layer.id, { opacity: v })} suffix="%" />
+      <Section label={t("text.transform")} dot={dotOf("logo", t("layers.names.logo"))}>
+        {dottedRow(
+          <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { scale: v / 100 })} suffix="%" />,
+          dotOf("height", t("text.size")),
+        )}
+        {dottedRow(
+          <SliderRow label={t("text.opacity")} min={0} max={100} value={layer.opacity ?? 100} onChange={(v) => update(layer.id, { opacity: v })} suffix="%" />,
+          dotOf("opacity", t("text.opacity")),
+        )}
       </Section>
 
       {/* Fill — handwriting stickers only: re-colorized from the cached raw
@@ -79,6 +87,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
       {layer.handwriting?.rawPath && (
         <Section label={t("text.fill")}>
           <PaintRow
+            label={t("text.fill")}
             paint={{
               mode: hwFill?.mode === "gradient" ? "gradient" : "solid",
               color: hwFill?.color ?? "#ffffff",
@@ -102,11 +111,12 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
       {hasSceneDepth && <DepthPositionSection layer={layer} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
 
       {/* Outline — same shape as text Stroke (StrokeFieldRow handles both) */}
-      <Section label={t("text.outline")} right={
-        <Toggle on={hasOutline} onChange={() => update(layer.id, { outlineWidth: hasOutline ? 0 : 8 })} />
+      <Section label={t("text.outline")} dot={dotOf("outline", t("text.outline"))} right={
+        <Toggle on={hasOutline} label={t("text.outline")} onChange={() => update(layer.id, { outlineWidth: hasOutline ? 0 : 8 })} />
       }>
         {hasOutline && (
           <StrokeFieldRow
+            label={t("text.outline")}
             paint={{
               mode: "solid",
               color: layer.outlineColor || "#ffffff",
@@ -127,15 +137,15 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
         )}
       </Section>
 
-      <Section label={t("text.shadow")} right={
-        <Toggle on={layer.shadow} onChange={() => update(layer.id, { shadow: !layer.shadow })} />
+      <Section label={t("text.shadow")} dot={dotOf("shadow", t("text.shadow"))} right={
+        <Toggle on={layer.shadow} label={t("text.shadow")} onChange={() => update(layer.id, { shadow: !layer.shadow })} />
       }>
         {layer.shadow && (
           <ShadowFieldRow layer={layer} onChange={(patch) => update(layer.id, patch)} />
         )}
       </Section>
 
-      <GlowSection layer={layer} update={update} />
+      <GlowSection layer={layer} update={update} dot={dotOf("glow", t("text.glow"))} />
     </>
   );
 }

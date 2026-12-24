@@ -155,7 +155,6 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       clearTimeout(session.layerCommitTimer);
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
-    resetPhotoLayers: rendering(edits.resetPhotoLayers),
     /** What a command of the document's makes of it (doc/commands.js, doc/frameCommands.js),
      *  as a step of its own. */
     command: rendering(edits.command),
@@ -177,6 +176,13 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       edits.nudge(ids, make);
     }),
     endNudge: rendering(edits.endNudge),
+    /** The LUTs the arrow keys pass (editHistory.browse): one step once they have stopped, which
+     *  is for the LUT tool to say (endBrowse), or before the next thing that is done. */
+    browse: rendering((state) => {
+      clearTimeout(session.layerCommitTimer);
+      edits.browse(state);
+    }),
+    endBrowse: rendering(edits.endBrowse),
     flushLayerCommit: rendering(edits.flushLayerCommit),
     commitCurrent: rendering(edits.commitCurrent),
     recordGeometry: rendering(edits.recordGeometry),

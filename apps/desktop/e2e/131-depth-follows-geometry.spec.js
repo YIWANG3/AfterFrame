@@ -15,7 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1600, H = 1000;
@@ -59,7 +59,6 @@ test.afterAll(async () => {
 
 const hook = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => hook("getState");
-const setTool = (tool) => hook("setTool", tool);
 
 // Wide enough to cover the photo, whichever way up.
 const sticker = (over = {}) => ({
@@ -85,7 +84,7 @@ async function drawn() {
 }
 
 async function show(...layers) {
-  await setTool("text");
+  await openTool(window, "inspect");
   await hook("setTestLayers", layers);
   await hook("selectLayers", []);
   await drawn();
@@ -94,7 +93,7 @@ async function show(...layers) {
 // The editor, fresh on the photo, with the test's field and the sticker.
 async function fresh({ depth = field, layers = [sticker()] } = {}) {
   if (await hook("getEditorOpen")) await closeEditor(window);
-  await openEditorOn(window, FIX, "text");
+  await openEditorOn(window, FIX, "inspect");
   if (depth) await hook("loadTestDepth", depth);
   await show(...layers);
 }
@@ -187,8 +186,10 @@ async function save(name) {
   const file = path.join(tmp, `${name.replace(/[^a-z0-9]+/gi, "-")}.png`);
   await hook("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  // Its toast is over the corner the next screenshot is of. It may go by itself.
+  // Its toast is over the corner the next screenshot is of, and comes once the library was
+  // read again. It may go by itself.
   const toasts = window.getByTestId("toast-card");
+  await expect(toasts).not.toHaveCount(0);
   await expect.poll(async () => {
     if (await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 1000 }).catch(() => {});
     return toasts.count();
@@ -224,9 +225,9 @@ async function check(name) {
 // ── Edits, as a user makes them ──────────────────────────────────────────────
 
 async function inCrop(edit) {
-  await setTool("crop");
+  await openTool(window, "crop");
   await edit();
-  await setTool("text");
+  await openTool(window, "inspect");
   await drawn();
 }
 
@@ -326,8 +327,8 @@ test("text is hidden the same way as a sticker", async () => {
 });
 
 test("the mask goes along when the view is moved, and is not made again", async () => {
-  // The photo's, as one on the artboard is never behind the photo's subject. Any
-  // tool picks it up, so it stops well short of the photo's right edge (straightening
+  // The photo's, as one on the artboard is never behind the photo's subject. A press
+  // on it would pick it up, so it stops well short of the photo's right edge (straightening
   // enlarges it), in the near half that hides it anyway: the drag takes hold of the
   // photo there, not the sticker.
   await fresh({ layers: [sticker({ x: -0.2 })] });
@@ -383,22 +384,22 @@ const FRAMES = [
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.35);
   }],
   ["bar-id", async () => {
-    await setTool("frame");
+    await openTool(window, "artboard");
     await hook("applyFramePreset", "bar-id");
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.1);
   }],
   ["a square canvas", async () => {
-    await setTool("frame");
+    await openTool(window, "artboard");
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
   }],
   ["a camera's screen", async () => {
-    await setTool("frame");
+    await openTool(window, "artboard");
     await hook("applyFramePreset", "camera-screen-plain");
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
   }],
   ["a camera above the photo", async () => {
-    await setTool("frame");
+    await openTool(window, "artboard");
     await hook("applyFramePreset", "camera-screen-stack-plain");
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
   }],
@@ -417,7 +418,7 @@ for (const [name, frame] of FRAMES) {
     const { s, file } = await check(name);
 
     expect(file.info).toMatchObject({ width: uncovered.info.width, height: uncovered.info.height });
-    const o = s.outputRect, c = s.outputContentRect;
+    const o = s.stageRect, c = s.outputContentRect; // both where they are drawn
     const x0 = Math.floor(((c.x - o.x) / o.width) * file.info.width) - 1;
     const y0 = Math.floor(((c.y - o.y) / o.height) * file.info.height) - 1;
     const x1 = Math.ceil(((c.x + c.width - o.x) / o.width) * file.info.width) + 1;
@@ -442,7 +443,7 @@ test("the frame's own text is never hidden", async () => {
   if (await hook("getEditorOpen")) await closeEditor(window);
   const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
     .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-  await openEditorOn(window, row, "frame");
+  await openEditorOn(window, row, "artboard");
   await hook("applyFramePreset", "bar-id");
   await expect.poll(async () => (await state()).layers.some((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")).toBe(true);
   await inCrop(() => turn(1));
@@ -490,7 +491,7 @@ test("undo and redo take the mask along", async () => {
 test("a template's thumbnail hides the layer where the photo is near, mirrored as the photo is", async () => {
   await fresh();
   await inCrop(flipH);
-  await setTool("frame");
+  await openTool(window, "artboard");
   const thumb = window.locator('[data-frame-template="overlay-exif"] img');
   await expect(thumb).toHaveCount(1, { timeout: 30_000 });
   // Fractions of the thumbnail, which overlay-exif fills with the photo, above its scrim and
@@ -521,10 +522,11 @@ test("a resized window and a zoomed crop: the screen and the file still agree", 
   const minimum = await win.evaluate((w) => w.getMinimumSize());
   try {
     const before = (await state()).outputContentRect.width;
-    // The CI display can clamp growth to its work area: shrink instead.
+    // The CI display can clamp growth to its work area: shrink instead, and by enough that
+    // the height says how large the photo is, in a window where the width did.
     await win.evaluate((w, [width, height]) => {
       w.setMinimumSize(800, 480);
-      w.setSize(width, height - 120);
+      w.setSize(width, height - 204);
     }, size);
     await expect.poll(async () => (await state()).outputContentRect.width).not.toBe(before);
     // Until it is fitted to the new window.
@@ -617,7 +619,7 @@ test.describe("with the depth section (macOS)", () => {
 
   test("with margins the depth map stays on the photo: the margins keep their colour", async () => {
     await fresh({ layers: [] });
-    await hook("openTool", "frame");
+    await hook("openTool", "artboard");
     await hook("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
     await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
@@ -710,7 +712,7 @@ test.describe("with the depth section (macOS)", () => {
     await expect.poll(() => app.evaluate(() => globalThis.__depthGate.inferring)).toBe(1);
 
     await closeEditor(window);
-    await openEditorOn(window, FIX_B, "text");
+    await openEditorOn(window, FIX_B, "inspect");
     await show(sticker());
     await toDepth();
     await expect(generate()).toBeVisible();
@@ -724,7 +726,7 @@ test.describe("with the depth section (macOS)", () => {
 
     // It is there on the photo it was for.
     await closeEditor(window);
-    await openEditorOn(window, FIX, "text");
+    await openEditorOn(window, FIX, "inspect");
     await show(sticker());
     await toDepth();
     await expect(ready()).toBeVisible();
@@ -757,7 +759,7 @@ test.describe("with the depth section (macOS)", () => {
       await fresh({ depth: null });
       await expect.poll(() => window.evaluate(() => window.__heldFields.length)).toBeGreaterThan(0);
       await closeEditor(window);
-      await openEditorOn(window, FIX_B, "text");
+      await openEditorOn(window, FIX_B, "inspect");
       await show(sticker());
       await toDepth();
       await expect(generate()).toBeVisible();

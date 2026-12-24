@@ -1,0 +1,311 @@
+// What the insert bar and the stickers page put in, with the right card's own hook: out of
+// Crop first, one layer, selected; the two pages; and what belongs to one opening.
+
+import { act, StrictMode, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const fonts = vi.hoisted(() => ({ load: null }));
+vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: () => fonts.load(), fontFamilyAvailable: () => true }));
+
+import { useLayer } from "../../../ui/layers";
+import { TEXT_STYLE_PREF } from "../text/textStyleMemory";
+import { createDefaultLayer } from "../textState";
+import { useInsert } from "./useInsert";
+import { useRightCard } from "./useRightCard";
+
+const CROP = { mode: "crop", selected: new Set() };
+const PROPERTIES = { mode: "properties", selected: new Set(["photo"]) };
+class Button {
+  constructor(testid, isInPanel = false) { Object.assign(this, { dataset: { testid }, isInPanel }); }
+  hasAttribute() { return false; }
+  closest(selector) { return selector === "[data-editor-panel]" && this.isInPanel ? this : null; }
+}
+const TEXT = new Button("insert-text");
+const FRAME = new Button("insert-frame");
+const ROW = new Button("sticker-handwriting", true);
+const LEAF = { path: "/stickers/leaf.png", width: 300, height: 200, name: "Leaf" };
+const WRITTEN = { stickerPath: "data:image/png;base64,AA", naturalWidth: 90, naturalHeight: 40, sourceLabel: "hi", handwriting: { rawPath: "/h/raw.png" } };
+
+function stubDocument() {
+  const on = { addEventListener: () => {}, removeEventListener: () => {} };
+  presses = [];
+  const document = { ...on, nodeType: 9, addEventListener: (type, listener) => presses.push([type, listener]) };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("Element", Button);
+  vi.stubGlobal("window", {
+    ...on, document, HTMLIFrameElement: class {},
+    requestIdleCallback: (run, { timeout }) => { idle.set(run, timeout); return run; },
+    cancelIdleCallback: (id) => idle.delete(id),
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
+}
+
+let root;
+let props;
+let card;
+let insert; // what the hook returned last
+let selectedIds;
+let log; // in order: what was landed, added, asked for, and where the focus was handed
+let isDragging;
+let idle;
+let prefs;
+let presses; // what the document listens to
+// The last thing pressed: "pointerdown", or "keydown".
+const pressed = (type) => presses.filter(([what]) => what === type).forEach(([, listener]) => listener({ key: "Tab" }));
+function Host({ owner, opensIn, canInsert }) {
+  useLayer(owner !== null, { kind: "surface" }); // as the editor: with it, what was pressed last is known
+  const [ids, setIds] = useState(new Set());
+  selectedIds = ids;
+  const hand = (target, press) => log.push(["hand", target.testId ?? target.panel, press]);
+  card = useRightCard({
+    owner, opensIn, photoId: "photo", selectedIds: ids, setSelectedIds: setIds, hand: () => {},
+    switchRef: { current: { canSwitch: !isDragging, land: () => log.push("landed") } },
+  });
+  insert = useInsert({
+    owner, card, canInsert, canSwitch: !isDragging, hand, t: (key) => key, setSelectedIds: setIds,
+    addLayer: (layer) => {
+      log.push(layer);
+      setIds(new Set([layer.id]));
+    },
+    addShownLayers: (layers) => log.push(...layers),
+    insertImage: async () => { log.push("asked for a picture"); },
+  });
+  return null;
+}
+const show = (patch = {}) => {
+  props = { ...props, ...patch };
+  act(() => root.render(<StrictMode><Host {...props} /></StrictMode>));
+};
+const does = (action) => act(() => { action(insert); });
+const added = () => log.filter((one) => one.type);
+
+beforeEach(() => {
+  idle = new Map();
+  prefs = new Map();
+  vi.stubGlobal("localStorage", { getItem: (key) => prefs.get(key) ?? null, setItem: (key, value) => prefs.set(key, value) });
+  root = createRoot(stubDocument());
+  fonts.load = vi.fn(async () => []);
+  props = { owner: "photo 1", opensIn: PROPERTIES, canInsert: true };
+  log = [];
+  isDragging = false;
+});
+afterEach(() => {
+  pressed("keydown");
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+const THINGS = [
+  ["a text", ({ onText }) => onText(TEXT), { type: "text", text: "frame.newText" }],
+  ["a shape", ({ onShape }) => onShape(), { type: "overlay", sourceLabel: "text.overlayLayer" }],
+  ["a sticker", ({ placeSticker }) => placeSticker(LEAF), { type: "sticker", stickerPath: LEAF.path, naturalWidth: 300, naturalHeight: 200, sourceLabel: "Leaf" }],
+  ["handwriting", ({ placeHandwriting }) => placeHandwriting(WRITTEN), { type: "sticker", ...WRITTEN }],
+];
+describe.each(THINGS)("%s", (_name, put, layer) => {
+  it("is one layer, selected, whose panel shows whatever page was open", () => {
+    show();
+    act(() => { card.openPage("stickers"); });
+    log = [];
+    does(put);
+    expect(log).toEqual(["landed", expect.objectContaining(layer)]);
+    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", null, [added()[0].id]]);
+  });
+
+  it("comes out of Crop, after what that had waiting", () => {
+    show({ opensIn: CROP });
+    does(put);
+    expect(log).toEqual(["landed", expect.objectContaining(layer)]);
+    expect([card.mode, [...selectedIds]]).toEqual(["properties", [added()[0].id]]);
+  });
+
+  it("is not put in during a drag on the crop, nor where the edit takes nothing", () => {
+    isDragging = true;
+    show({ opensIn: CROP });
+    does(put);
+    isDragging = false;
+    show({ canInsert: false });
+    does(put);
+    expect([log, card.mode]).toEqual([[], "crop"]);
+  });
+});
+
+describe("a new text", () => {
+  it("has the look last used, and is typed in once it is there", () => {
+    prefs.set(`afterframe.pref.${TEXT_STYLE_PREF}`, JSON.stringify({ fontSize: 77, italic: true }));
+    show();
+    does(({ onText }) => onText(TEXT));
+    const [text] = added();
+    expect(text).toMatchObject({ text: "frame.newText", fontSize: 77, italic: true, fontFamily: createDefaultLayer().fontFamily });
+    expect(insert.typeIn).toBe(text.id);
+    does(({ onTypeInTaken }) => onTypeInTaken());
+    expect(insert.typeIn).toBe(null);
+  });
+
+  it("is typed in by none but its own opening", () => {
+    show();
+    does(({ onText }) => onText(TEXT));
+    show({ owner: "photo 2" });
+    expect(insert.typeIn).toBe(null);
+  });
+
+  // The keys' focus stays on a button of theirs that the mouse clicks.
+  it("asked for by the pointer on the button the keys were on does not either", () => {
+    show();
+    document.activeElement = TEXT;
+    pressed("pointerdown");
+    does(({ onText }) => onText(TEXT));
+    log = [];
+    does(({ onTypingEnded }) => onTypingEnded({ byKey: true }));
+    expect(log).toEqual([]);
+  });
+
+  it.each([
+    ["asked for and ended by the keys gives them back to the button", TEXT, true, [["hand", "insert-text", { byKeys: true }]]],
+    ["ended by a press elsewhere does not", TEXT, false, []],
+    ["asked for by the pointer does not", null, true, []],
+  ])("%s", (_name, focused, byKey, handed) => {
+    show();
+    document.activeElement = focused;
+    does(({ onText }) => onText(TEXT));
+    log = [];
+    does(({ onTypingEnded }) => onTypingEnded({ byKey }));
+    expect(log).toEqual(handed);
+  });
+});
+
+describe("the bar's pages", () => {
+  it.each([["frames", ({ onFrame }) => onFrame(FRAME)], ["stickers", ({ onSticker }) => onSticker(FRAME)]])("%s: opened over what is selected, closed by a second press", (page, press) => {
+    show();
+    act(() => { card.pick(new Set(["words"])); });
+    does(press);
+    expect([card.page, card.pageRef.current.from, [...selectedIds]]).toEqual([page, "insert-frame", ["words"]]);
+    does(press);
+    expect([card.page, [...selectedIds]]).toEqual([null, ["words"]]);
+  });
+
+  it("are opened over the photo from Crop, as from its panel", () => {
+    show({ opensIn: CROP });
+    does(({ onFrame }) => onFrame(FRAME));
+    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", "frames", ["photo"]]);
+  });
+
+  it("open neither during a drag on the crop, nor where the edit takes nothing", () => {
+    isDragging = true;
+    show({ opensIn: CROP });
+    does(({ onFrame }) => onFrame(FRAME));
+    expect([card.mode, card.page]).toEqual(["crop", null]);
+    isDragging = false;
+    show({ canInsert: false });
+    does(({ onFrame }) => onFrame(FRAME));
+    expect([card.mode, card.page]).toEqual(["crop", null]);
+  });
+});
+
+it("a picture is asked for from where the card is, which stays as it is", () => {
+  show({ opensIn: CROP });
+  does(({ onImage }) => onImage());
+  expect([log, card.mode]).toEqual([["asked for a picture"], "crop"]);
+  for (const [dragged, canInsert] of [[true, true], [false, false]]) {
+    isDragging = dragged;
+    show({ canInsert });
+    does(({ onImage }) => onImage());
+  }
+  expect(log).toHaveLength(1);
+});
+
+describe("handwriting's dialog", () => {
+  it("closes with what it made, and with another photo", () => {
+    show();
+    does(({ handwriting }) => handwriting.open());
+    expect(insert.handwriting.isOpen).toBe(true);
+    does(({ placeHandwriting }) => placeHandwriting(WRITTEN));
+    expect(insert.handwriting.isOpen).toBe(false);
+    does(({ handwriting }) => handwriting.open());
+    show({ owner: "photo 2" });
+    expect(insert.handwriting.isOpen).toBe(false);
+  });
+
+  it("stays, with what it made, where the edit can't take that now", () => {
+    show();
+    does(({ handwriting }) => handwriting.open());
+    show({ canInsert: false });
+    does(({ placeHandwriting }) => placeHandwriting(WRITTEN));
+    expect([insert.handwriting.isOpen, added()]).toEqual([true, []]);
+    does(({ handwriting }) => handwriting.close());
+    expect(insert.handwriting.isOpen).toBe(false);
+  });
+
+  const KEYS = "keydown";
+  const POINTER = "pointerdown";
+  const [WORDS, BODY, SEARCH] = [new Button("handwriting-text-input"), new Button("body"), new Button("search", true)];
+  const BACK = [["hand", "sticker-handwriting", { byKeys: true }]];
+  it.each([
+    ["asked for and closed by the keys gives them back to its row", KEYS, WORDS, KEYS, BACK],
+    ["does too where nothing has them", KEYS, BODY, KEYS, BACK],
+    ["leaves them in the panel behind it", KEYS, SEARCH, KEYS, []],
+    ["asked for by the pointer has none to give", POINTER, BODY, KEYS, []],
+    ["closed by the pointer gives none", KEYS, WORDS, POINTER, []],
+  ])("%s", (_name, openedBy, focused, closedBy, handed) => {
+    show();
+    document.activeElement = ROW;
+    pressed(openedBy);
+    does(({ handwriting }) => handwriting.open(ROW));
+    document.activeElement = focused;
+    pressed(closedBy);
+    does(({ handwriting }) => handwriting.close());
+    expect([insert.handwriting.isOpen, log]).toEqual([false, handed]);
+  });
+
+  it.each([
+    ["the keys go on to its sticker's panel", KEYS, [["hand", "layer", { byKeys: true }]]],
+    ["the pointer's focus does not", POINTER, []],
+  ])("what it made is put in: %s", (_name, pressedBy, handed) => {
+    show();
+    does(({ handwriting }) => handwriting.open(ROW));
+    document.activeElement = new Button("handwriting-add");
+    pressed(pressedBy);
+    does(({ placeHandwriting }) => placeHandwriting(WRITTEN));
+    expect(log).toEqual(["landed", expect.objectContaining({ type: "sticker" }), ...handed]);
+  });
+});
+
+describe("the fonts installed", () => {
+  const remember = (fontFamily) => prefs.set(`afterframe.pref.${TEXT_STYLE_PREF}`, JSON.stringify({ fontFamily }));
+  const waitIdle = () => { for (const run of idle.keys()) { idle.delete(run); run(); } };
+
+  it("are listed once an opening, in Properties, when idle, for a font that is not the app's", () => {
+    remember("Papyrus");
+    show({ opensIn: CROP });
+    waitIdle();
+    expect(fonts.load).not.toHaveBeenCalled();
+    act(() => { card.back(); });
+    expect(fonts.load).not.toHaveBeenCalled();
+    expect([...idle.values()], "in 2 s, idle or not").toEqual([2000]);
+    act(() => { card.openMode("crop"); }); // before it was idle: not then
+    waitIdle();
+    expect(fonts.load).not.toHaveBeenCalled();
+    act(() => { card.back(); });
+    waitIdle();
+    expect(fonts.load).toHaveBeenCalledTimes(1);
+    act(() => { card.openMode("crop"); });
+    act(() => { card.back(); });
+    waitIdle();
+    expect(fonts.load).toHaveBeenCalledTimes(1);
+    show({ owner: null, canInsert: false });
+    show({ owner: "photo 1", canInsert: true, opensIn: PROPERTIES });
+    waitIdle();
+    expect(fonts.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("are not listed for the app's own font, for none remembered, nor before the edit has begun", () => {
+    show();
+    remember(createDefaultLayer().fontFamily);
+    show({ owner: "photo 2" });
+    remember("Papyrus");
+    show({ owner: "photo 3", canInsert: false });
+    waitIdle();
+    expect(fonts.load).not.toHaveBeenCalled();
+  });
+});

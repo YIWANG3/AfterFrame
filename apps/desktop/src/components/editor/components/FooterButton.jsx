@@ -1,4 +1,4 @@
-// A tool panel's footer button (Reset / Undo / Redo / Done): an icon, a
+// A panel's footer button (Reset / Undo / Redo / Done): an icon, a
 // label or both; `primary` is the accent-filled Done. `title`: what an icon alone
 // is, as its tooltip and its accessible name.
 

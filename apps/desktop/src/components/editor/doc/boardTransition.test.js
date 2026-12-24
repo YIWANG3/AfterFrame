@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createGroup, docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
+import { createGroup, createTextLayer, docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
 import { drawOrder, planDocument } from "../render/renderPlan";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
-import { applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
+import { addPlaced, applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { legacyFromAttached } from "./legacyLayers";
 import { gathered } from "./nodeTree";
@@ -595,6 +595,64 @@ const THERE = [
   ["all of that", { fontSize: 60, rotation: 5, x: 0.4, y: 0.9, tracking: 0.2, fontFamily: "Inter", fillColor: "#ff0000" }],
 ];
 const FIRST = { tracking: 0.07, x: 0.31, fillColor: "#112233" };
+
+// A size typed in the inspector, and a style preset, keep a text's pins (`keepsPins`): it
+// grows from them, as it does when its words get longer. A corner that is dragged does not:
+// what it is stretched about is the text's middle.
+describe("a text given another size that keeps its pins", () => {
+  const AT = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 };
+  const pinned = (h, v) => framed("bar-full").run((doc) => addPlaced(doc, createTextLayer({
+    id: "mine", text: "Mine", fontSize: 40, place: { h: { edge: h, d: 0.03 }, v: { edge: v, d: 0.02 }, of: "parent" },
+  })));
+  const pointOf = (edit, id, h, v) => affine.apply(edit.board.layoutOf(edit.doc).boxes[id].matrix, [AT[h], AT[v]]);
+  const put = (edit, id, patch, options) => edit.set(edit.board.write(
+    edit.doc, edit.layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)), edit.head, options,
+  ));
+  const size = (edit, id, times) => ({ fontSize: edit.layer(id).fontSize * times });
+  const expectAt = (actual, expected) => actual.forEach((n, i) => expect(n).toBeCloseTo(expected[i], 12));
+
+  it.each([["left", "top"], ["right", "bottom"], ["left", "bottom"], ["right", "top"], ["center", "center"]])("at the %s and the %s, stays there", (h, v) => {
+    const edit = pinned(h, v);
+    const [pin, { place }] = [pointOf(edit, "mine", h, v), nodeOf(edit, "mine")];
+    put(edit, "mine", size(edit, "mine", 3), { keepsPins: true });
+    expect(nodeOf(edit, "mine")).toMatchObject({ fontSize: 120 });
+    expect(nodeOf(edit, "mine").place).toEqual(place);
+    expectAt(pointOf(edit, "mine", h, v), pin);
+  });
+
+  it("not told to, stays where its middle is, and its pins are others", () => {
+    const edit = pinned("left", "bottom");
+    const [middle, { place }] = [pointOf(edit, "mine", "center", "center"), nodeOf(edit, "mine")];
+    put(edit, "mine", size(edit, "mine", 3));
+    expectAt(pointOf(edit, "mine", "center", "center"), middle);
+    expect(nodeOf(edit, "mine").place).not.toEqual(place);
+  });
+
+  it("a template's element, has its size changed and nothing else, and back it is no step", () => {
+    const edit = framed("bar-full");
+    const [pin, fontSize] = [pointOf(edit, "frame/model", "left", "bottom"), edit.layer("frame/model").fontSize];
+    put(edit, "frame/model", size(edit, "frame/model", 2), { keepsPins: true });
+    expect(Object.keys(overrides(edit).model)).toEqual(["fontSize"]);
+    expect(pointOf(edit, "frame/model", "left", "bottom")[0]).toBeCloseTo(pin[0], 12);
+    put(edit, "frame/model", { fontSize }, { keepsPins: true });
+    expectNoStep(edit, edit.steps);
+  });
+
+  it("moved with it, has the pin of the axis it is moved along alone", () => {
+    const edit = pinned("left", "bottom");
+    const { place } = nodeOf(edit, "mine");
+    put(edit, "mine", { ...size(edit, "mine", 3), x: edit.layer("mine").x + 0.2 }, { keepsPins: true });
+    expect(nodeOf(edit, "mine").place.v).toEqual(place.v);
+    expect(nodeOf(edit, "mine").place.h).not.toEqual(place.h);
+  });
+
+  it("turned with it, is turned about its middle, as one that is only turned", () => {
+    const edit = pinned("left", "bottom");
+    const middle = pointOf(edit, "mine", "center", "center");
+    put(edit, "mine", { ...size(edit, "mine", 3), rotation: 20 }, { keepsPins: true });
+    expectAt(pointOf(edit, "mine", "center", "center"), middle);
+  });
+});
 
 describe("changed and changed back", () => {
   function thereAndBack(edit, id, patch) {

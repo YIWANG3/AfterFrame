@@ -24,7 +24,7 @@ export function useArtboardFit({ stay, kind, picture: { sid, preview }, rect, vi
   const isLeft = !preview && rightFor?.stay === stay && rightFor.sid !== sid;
   const hasPicture = !!preview || isLeft;
   const rectRef = useRef(null); // the last there was
-  // Another tool's kind of view, and the picture come back (a RAW's other rendering).
+  // Another kind of view, and the picture come back (a RAW's other rendering).
   // While rendering: the artboard is drawn in effects that run before this component's,
   // and the size the view left behind gives it can be many times the stage's.
   if (preview && rightFor?.kind !== kind) {

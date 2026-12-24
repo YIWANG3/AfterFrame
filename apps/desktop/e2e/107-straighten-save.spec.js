@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, openTool } = require("./helpers/app");
 const { writeExif, readExif } = require("./helpers/images");
 const { readRaw, difference, markCentroid } = require("./helpers/pixels");
 
@@ -117,7 +117,7 @@ test.beforeAll(async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await backdoor("setTool", "crop");
+  await openTool(ctx.window, "crop");
 });
 
 test.afterAll(async () => {

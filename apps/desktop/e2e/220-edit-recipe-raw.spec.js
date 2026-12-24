@@ -104,7 +104,7 @@ test("the edit of a RAW stays when its HD preview comes late", async () => {
 });
 
 test("an edit saved of a RAW's neutral render is that picture again when it is opened", async () => {
-  test.skip(process.platform !== "darwin", "the LUT tool is macOS-only for now");
+  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
   test.setTimeout(180_000);
   const { window, userDataDir } = ctx;
   const pack = path.join(userDataDir, "Raw pack");
@@ -135,11 +135,11 @@ test("an edit saved of a RAW's neutral render is that picture again when it is o
   const answer = await window.evaluate((id) => window.mediaWorkspace.getEditRecipe(id), (await rawRow("neutral-post.jpg")).asset_id);
   expect(answer.doc.sources.s1).toMatchObject({ assetId: raw.asset_id, rendition: "raw-neutral" });
 
-  // Without the LUT tool, which is what asks for that picture of any other RAW.
+  // Without a look at the LUTs, which is what asks for that picture of any other RAW.
   expect(await call("openEditor", await rawRow("neutral-post.jpg"), {})).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
   expect(await picture()).toMatch(/raw-edit-cache/);
-  expect((await rendered()).tool).toBe("inspect");
+  expect(await rendered()).toMatchObject({ mode: "properties", page: null, panel: "image" });
   await graded();
   expect((await saved("neutral-again.jpg")).equals(first)).toBe(true);
   await expect(overwrite).toBeDisabled();

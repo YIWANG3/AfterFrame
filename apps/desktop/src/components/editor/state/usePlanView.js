@@ -10,7 +10,7 @@
 // (useStageDraft's get()). Without one, and in the crop, sticker and AI tools ("photo"): the whole photo
 // turned and mirrored (photoView.js), drawn 1:1 from the picture pickPicture picks; the
 // crop, the angle, the zoom and the pan are the CSS's. There the same plan is made where it
-// is asked for (`planned`: the layers and the window are placed by it, R5's 4.1), not drawn.
+// is asked for (`planned`: the layers are placed by it, R5's 4.1), not drawn.
 //
 // The plan is the same for a pan and the picture it is drawn from: neither is in it, nor in
 // the keys; a zoom, the window and the screen's density change it only through the width the

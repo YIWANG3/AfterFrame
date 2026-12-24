@@ -13,7 +13,8 @@ import { StackedColorField, StackedField } from "./controls";
 // Inline row: [swatch (opens picker)] + [Type dropdown] + [Opacity %] (+ optional trailing).
 // All children are 24px tall. Swatch is a 36x24 rectangle so a gradient is legible
 // without the endpoint colors looking like a "band" at the edge of a tiny square.
-export function PaintRow({ paint, availableModes, onUpdate, opacityValue, onOpacityChange, opacityMax = 100, trailing, multiStop = false }) {
+// `label`: what it paints, its section's heading, said of the dropdown to a screen reader.
+export function PaintRow({ label, paint, availableModes, onUpdate, opacityValue, onOpacityChange, opacityMax = 100, trailing, multiStop = false }) {
   const { t } = useTranslation("editor");
   const [open, setOpen] = useState(false);
   const swatchRef = useRef(null);
@@ -34,7 +35,7 @@ export function PaintRow({ paint, availableModes, onUpdate, opacityValue, onOpac
       >
         <span className="block h-full w-full rounded-[3px]" style={{ background: swatchBg }} />
       </button>
-      <Select className="flex-1" value={paint.mode} onChange={(mode) => onUpdate({ mode })}>
+      <Select className="flex-1" value={paint.mode} onChange={(mode) => onUpdate({ mode })} aria-label={label}>
         {availableModes.includes("solid") && <option value="solid">{t("text.solid")}</option>}
         {availableModes.includes("gradient") && <option value="gradient">{t("text.linear")}</option>}
       </Select>
@@ -47,6 +48,7 @@ export function PaintRow({ paint, availableModes, onUpdate, opacityValue, onOpac
             max={opacityMax}
             onChange={onOpacityChange}
             className="w-10"
+            ariaLabel={t("text.opacity")}
           />
           <span className="text-[10px] text-muted2">%</span>
         </>
@@ -78,9 +80,11 @@ export function PaintRow({ paint, availableModes, onUpdate, opacityValue, onOpac
 // changes only need to happen here. The range reaches as far as the width:
 // layers are shown against the output, so a small crop with margins can show a
 // stroke of 8 as 64, and a cap of 50 would cut it at the first touch.
-export function StrokeFieldRow({ paint, availableModes, onPaintUpdate, width, maxWidth, onWidthChange }) {
+export function StrokeFieldRow({ label, paint, availableModes, onPaintUpdate, width, maxWidth, onWidthChange }) {
+  const { t } = useTranslation("editor");
   return (
     <PaintRow
+      label={label}
       paint={paint}
       availableModes={availableModes}
       onUpdate={onPaintUpdate}
@@ -93,6 +97,7 @@ export function StrokeFieldRow({ paint, availableModes, onPaintUpdate, width, ma
             max={Math.max(maxWidth, width ?? 0)}
             onChange={onWidthChange}
             className="w-10"
+            ariaLabel={t("text.width")}
           />
           <span className="text-[10px] text-muted2">px</span>
         </>

@@ -137,6 +137,8 @@ function spanAlong(quad, [dx, dy]) {
 //   blobs: as in attachedFromLegacy
 //   pictureSize: resolveArtboard's env's, a sticker's picture's size as decoded; without
 //     it a sticker is the shape its naturalWidth and naturalHeight say
+//   keepsPins: whether a text given another size grows from the edges it is pinned to, as it
+//     does when its words get longer, and not about its middle
 
 const PICTURE = ["stickerPath", "logoRef", "handwriting", "naturalWidth", "naturalHeight"];
 // What is not a field of the node under the same name. A layer on the artboard is in
@@ -170,7 +172,7 @@ export function placedFields(node, was, now, ctx) {
   if (isReworded(changed)) Object.assign(fields, wordsOf(now, changed));
   if (changed.has("fillColor")) fields.autoColor = false;
   const isMoved = changed.has("x") || changed.has("y");
-  let isResized = isGrown(changed);
+  let isResized = isGrown(changed, ctx);
   if (node.type === "image") {
     const hasOther = PICTURE.some((key) => changed.has(key));
     // A camera's logo that is another than it was put there as is stored as it is seen,
@@ -193,7 +195,9 @@ export function placedFields(node, was, now, ctx) {
 
 const changedIn = (was, now) => new Set(Object.keys({ ...was, ...now }).filter((key) => !valueEquals(was[key], now[key])));
 const isReworded = (changed) => changed.has("text") || changed.has("tokenSource");
-const isGrown = (changed) => ["scale", "fontSize", "rotation"].some((key) => changed.has(key));
+// What is about its centre as it was. Where the pins are kept a text's size is not: it is laid
+// out from them.
+const isGrown = (changed, { keepsPins = false }) => changed.has("scale") || changed.has("rotation") || (changed.has("fontSize") && !keepsPins);
 
 // A v1 size is against the turned photo's width, and one on the artboard is in R.
 const widthInR = ({ s2, s3 }) => s2.w / Math.min(s3.w, s3.h);
@@ -246,10 +250,11 @@ function stickerShape(layer, { pictureSize, blobs }) {
 // nearest to there now. What was only made bigger, or turned, stays about its centre and
 // keeps the edge it is pinned to, at another distance. A distance from the middle (of the
 // artboard, or for a template's line of its band) is the same one: written down as it is
-// now, the line would no longer follow its template to a margin of another size.
+// now, the line would no longer follow its template to a margin of another size. A text whose
+// size keeps its pins (`keepsPins`) has none that change by it.
 // Null for none; all of them for what had no place, an element on the photo.
 function changedPlace(before, changed, now, ctx) {
-  const { frames, layout, isResized = isGrown(changed) } = ctx;
+  const { frames, layout, isResized = isGrown(changed, ctx) } = ctx;
   const moved = { h: changed.has("x"), v: changed.has("y") };
   if (!moved.h && !moved.v && !isResized) return null;
   const board = boardBox(layout);

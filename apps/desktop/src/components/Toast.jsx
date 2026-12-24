@@ -50,7 +50,7 @@ export default function ToastStack({ toasts, onDismiss, inline = false }) {
   if (!toasts?.length) return null;
   return (
     <div
-      className={["pointer-events-none flex flex-col-reverse gap-2", inline ? "" : "fixed bottom-4 right-4"].join(" ")}
+      className={["pointer-events-none flex flex-col-reverse gap-2", inline ? "max-w-full" : "fixed bottom-4 right-4"].join(" ")}
       style={inline ? undefined : { zIndex: Z.toast }}
     >
       {toasts.map((t) => (
@@ -76,7 +76,7 @@ function ToastItem({ toast, onDismiss }) {
       ref={ref}
       data-testid="toast-card"
       className={[
-        "floating-status-card pointer-events-auto relative w-[340px] overflow-hidden p-3 transition-all duration-200",
+        "floating-status-card pointer-events-auto relative w-[340px] max-w-full overflow-hidden p-3 transition-all duration-200",
         entered ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0",
       ].join(" ")}
     >

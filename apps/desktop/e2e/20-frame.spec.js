@@ -12,7 +12,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, openTool } = require("./helpers/app");
 
 const SRC_W = 3000, SRC_H = 2000; // deliberately > PREVIEW_MAX_EDGE (2200)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-unified-frame-"));
@@ -43,7 +43,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "inspect");
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
@@ -86,7 +86,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-    await openEditorOn(window, row, "frame");
+    await openEditorOn(window, row, "artboard");
     const elements = () => window.evaluate(() => window.__afterframeTest.getState().layers
       .filter((l) => l.fromPreset).map((l) => [l.type, l.presetId, l.presetKey]));
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
@@ -105,7 +105,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-    await openEditorOn(window, row, "frame");
+    await openEditorOn(window, row, "artboard");
     const logo = () => window.evaluate(() => window.__afterframeTest.getState().layers.find((l) => l.presetKey === "logo") ?? null);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect.poll(async () => (await logo())?.presetId).toBe("bar-id");

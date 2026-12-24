@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import cx from "./cx";
 import { FIELD_CHROME } from "./fields";
 
@@ -68,6 +68,11 @@ export default function NumberInput({
     return next;
   };
 
+  // A scrub goes with the field: a panel that is closed with the button still down is not to
+  // go on writing.
+  const endScrubRef = useRef(null);
+  useEffect(() => () => endScrubRef.current?.(), []);
+
   const handleMouseDown = (e) => {
     if (!drag || e.button !== 0) return;
     // Already focused: the caret is the user's, let the input handle it.
@@ -86,14 +91,18 @@ export default function NumberInput({
       last = clamp(Math.round(raw / step) * step);
       onChange?.(last);
     };
-    const onUp = () => {
+    const end = () => {
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
+    };
+    const onUp = () => {
+      end();
       if (!dragging) ref.current?.focus(); // a click: type instead
       else onCommit?.(last);
     };
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
+    endScrubRef.current = end;
   };
 
   const input = (

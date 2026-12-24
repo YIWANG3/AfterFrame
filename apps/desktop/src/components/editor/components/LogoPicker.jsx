@@ -2,7 +2,7 @@
 // the built-in marks, "follow the brand" for a model, or none), or one of
 // this brand's camera logos; the last cell uploads a new one for the brand,
 // which is picked at once. Each logo has a small delete button on its corner,
-// always shown. In the Frame tool's camera logo rows (a popover) and
+// always shown. In the artboard's camera logo rows (a popover) and
 // Settings › Watermark.
 
 import { useEffect, useState } from "react";

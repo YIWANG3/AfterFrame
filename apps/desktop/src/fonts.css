@@ -1,9 +1,9 @@
-/* Bundled text fonts (text tool, its presets, the frame tool): local woff2
-   from @fontsource, so the text tool works offline and a save never waits on
+/* Bundled text fonts (the editor's texts, their presets, the frames): local woff2
+   from @fontsource, so a text works offline and a save never waits on
    the CDN. All faces are SIL OFL 1.1 (see licenses/fonts-OFL.txt). Latin
    faces, plus Latin Extended for Plus Jakarta Sans upright; Chinese (Noto
    Sans SC) stays on the Google Fonts CDN, because bundling its slices would
-   add 10-20 MB to the installer (see index.html). Outfit, the frame tool's
+   add 10-20 MB to the installer (see index.html). Outfit, the frames'
    grotesk, is in index.css.
 
    Each face names its subset's unicode-range, copied from fontsource's own

@@ -642,6 +642,95 @@ describe("what the arrow keys move", () => {
   });
 });
 
+// The arrow keys in the list of LUTs (useLutTool's browseTo): only the one they stop on is a step.
+describe("the LUTs the arrow keys pass", () => {
+  const pass = (...ids) => ids.forEach((id) => h.browse({ ...h.state, lut: { id, name: id, strength: 1 } }));
+  const lutOn = () => h.state.lut?.id ?? null;
+  const [frame, moved] = [builtin("bar-id"), (doc) => setNodeFields(doc, "a", { opacity: 0.5 })];
+  beforeEach(() => h.commitLayers([text("a")]));
+
+  it("are one step however many, once it is said that they have stopped; one undo takes it back", () => {
+    pass("x", "y", "z");
+    expect([h.index, h.steps.length, lutOn(), h.isOnItsWay(h.live)]).toEqual([1, 2, "z", true]);
+    h.endBrowse();
+    h.endBrowse();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+    h.undo();
+    expect(lutOn()).toBe(null);
+  });
+
+  it("back at the one they began on are no step", () => {
+    pass("x");
+    h.endBrowse();
+    pass("y", "x");
+    h.endBrowse();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+  });
+
+  // Each: what is done, what is seen of it, and what is then let go of.
+  it.each([
+    ["a command", () => h.command(moved), () => h.layers[0].opacity === 0.5],
+    ["a template", () => h.applyTemplate(frame), () => !!frameOf(h.live.doc)],
+    ["a commit", () => h.record({ ...h.state, quarterTurns: 1 }), () => h.state.quarterTurns === 1],
+    ["a turn", () => h.recordGeometry(turnGeometry(geometryOf(h.live), 1)), () => h.state.quarterTurns === 1],
+    ["layers put in", () => h.commitLayers([...h.layers, text("b")]), () => h.layers.length === 2],
+    ["typing in a panel", () => h.commitLayersCoalesced(withLayer(h.layers, "a", { text: "ab" }), "a:text"), () => h.layers[0].text === "ab"],
+    ["a key that moves a layer", () => h.nudge(["a"], moved), () => h.layers[0].opacity === 0.5],
+    ["the softness", () => h.setFeather(0.3), () => h.feather === 0.3],
+    ["a layer dragged", () => { h.applyDoc(moved); h.applyDoc(moved); }, () => h.layers[0].opacity === 0.5],
+    ["layers changed live", () => h.applyLayers(withLayer(h.layers, "a", { x: 0.9 })), () => h.layers[0].x === 0.9],
+    ["the crop dragged", () => { h.apply(ANGLED); h.apply({ ...ANGLED, freeAngle: 8 }, { stash: false }); }, () => h.state.freeAngle === 8],
+  ])("become a step before %s, which is another, and is taken back alone", (_what, act, isDone) => {
+    pass("x", "y");
+    act();
+    h.commitCurrent();
+    expect([h.index, h.steps.length, isDone()]).toEqual([3, 4, true]);
+    h.undo();
+    expect([lutOn(), isDone()]).toEqual(["y", false]);
+    h.undo();
+    expect([lutOn(), h.layers.map(({ id }) => id)]).toEqual([null, ["a"]]);
+  });
+
+  it("become a step before a slider of the camera's is dragged", () => {
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const { index } = h;
+    const radius = () => frameOf(h.live.doc).params.mockup.radius;
+    const was = radius();
+    pass("x");
+    for (const to of [4, 9]) h.setMockup({ radius: to }, { live: true });
+    h.setMockup({ radius: 9 });
+    expect([h.index, lutOn(), radius()]).toEqual([index + 2, "x", 9]);
+    h.undo();
+    expect([lutOn(), radius()]).toEqual(["x", was]);
+  });
+
+  it("are what an undo takes back, and nothing before them; a redo has them again", () => {
+    pass("x", "y");
+    h.undo();
+    expect([lutOn(), h.layers.length]).toEqual([null, 1]);
+    h.redo();
+    expect(lutOn()).toBe("y");
+  });
+
+  it("go on over another rendition of the photo, which is no edit", () => {
+    pass("x");
+    carryTo(OTHER_SHAPE);
+    h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/a.jpg" } });
+    expect(h.index).toBe(1);
+    pass("y");
+    h.endBrowse();
+    expect([h.index, h.steps.length, lutOn()]).toEqual([2, 3, "y"]);
+  });
+
+  it("are nothing of the next photo", () => {
+    pass("x");
+    h.end();
+    open(OTHER_SHAPE, "/b.jpg");
+    h.endBrowse();
+    expect([h.index, h.steps.length, lutOn()]).toEqual([0, 1, null]);
+  });
+});
+
 describe("a frame's text that says what the photo's data say", () => {
   it("keeps its source while it is moved, and the words once it is retyped", () => {
     const tokenSource = { content: "{camera_model}" };
@@ -1044,82 +1133,6 @@ describe("the depth's softness", () => {
     expect([h.feather, h.layers.length]).toEqual([DEFAULT_FEATHER, 2]);
   });
 
-  describe("at the text panel's Reset", () => {
-    const canvas = { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.5, left: 0 }, bg: { mode: "solid", color: "#ffffff" }, aspect: "4:5" };
-    // What it leaves alone.
-    const restOf = ({ doc }) => {
-      const { children: [, ...onBoard], ...board } = boardOf(doc);
-      const { children: _attached, masks: _masks, ...photo } = photoOf(doc);
-      return { ...board, ...onBoard, ...photo };
-    };
-    // A template whose wash is on the photo, and what the user put on the artboard.
-    beforeEach(() => {
-      h.applyTemplate(builtin("overlay-exif"));
-      h.record({ ...ANGLED, canvas, lut: LUT });
-      h.commitLayers([...h.layers, behind(), sticker("s", pixels("s")), text("f"), wash("w"), sticker("logo", pixels("l"))], onBoard("f", "logo"));
-      h.setFeather(0.3);
-    });
-
-    it.each([
-      ["stays where there is a depth", true, 0.3],
-      ["goes back to the default where there is none", false, DEFAULT_FEATHER],
-    ])("%s, in the step that takes what is on the photo", (_what, keepFeather, feather) => {
-      const { layers, live: before } = h;
-      h.resetPhotoLayers({ keepFeather }); // the softness was no step yet
-      expect([h.index, h.steps.length, h.feather]).toEqual([5, 6, feather]);
-      expect(h.layers.map(({ id }) => id)).toEqual(["frame/scrim", "f", "logo"]);
-      expect(childrenOf(h.live)).toEqual([]);
-      expect(masksOf(h.live).map((mask) => mask.feather)).toEqual(keepFeather ? [0.3] : []);
-      const [was, is] = [before, h.live].map(restOf);
-      for (const key of Object.keys({ ...was, ...is })) expect(is[key], key).toBe(was[key]);
-      for (const layer of h.layers) expect(layers).toContain(layer); // the same objects
-
-      h.undo();
-      expect([h.feather, h.layers]).toEqual([0.3, layers]);
-      h.redo();
-      expect([h.feather, h.layers.length]).toEqual([feather, 3]);
-      expect(h.problems).toEqual([]);
-    });
-
-    it("goes back to the default by itself, and there is no step of nothing", () => {
-      h.resetPhotoLayers({ keepFeather: true });
-      for (let i = 0; i < 2; i += 1) {
-        h.resetPhotoLayers({ keepFeather: true });
-        expect([h.feather, h.index]).toEqual([0.3, 5]);
-      }
-      for (let i = 0; i < 2; i += 1) {
-        h.resetPhotoLayers({ keepFeather: false });
-        expect([h.feather, h.index]).toEqual([DEFAULT_FEATHER, 6]);
-      }
-      // What can be done again stays.
-      h.undo();
-      h.resetPhotoLayers({ keepFeather: true });
-      expect([h.index, h.steps.length]).toEqual([5, 7]);
-    });
-
-    it("is undone apart from what was being done", () => {
-      h.commitLayersCoalesced(withLayer(h.layers, "a", { x: 0.6 }), "a:x");
-      h.resetPhotoLayers({ keepFeather: true });
-      h.undo();
-      expect([h.index, h.layers.find(({ id }) => id === "a").x]).toEqual([5, 0.6]);
-    });
-
-    it("is undone to the zoom its crop was last seen at", () => {
-      h.commitCurrent();
-      view = { zoom: 5 };
-      h.resetPhotoLayers({ keepFeather: true });
-      expect(h.steps.slice(-2).map(({ cropView }) => cropView.zoom)).toEqual([5, 5]);
-    });
-
-    // What is on the artboard is in front of the subject, whatever it was given as.
-    it("keeps no mask for a layer of the frame's", () => {
-      h.commitLayers([...h.layers, text("g", { zPosition: 0.2 })], onBoard("g"));
-      expect(h.layers.find(({ id }) => id === "g").zPosition).toBe(1);
-      h.resetPhotoLayers({ keepFeather: false });
-      expect([h.feather, masksOf(h.live).length, h.problems]).toEqual([DEFAULT_FEATHER, 0, []]);
-    });
-  });
-
   it("is a step of its own before and after what else there is", () => {
     const others = [
       () => h.commitLayers([text("a")]),
@@ -1266,11 +1279,6 @@ describe("the mark that says the photo is edited", () => {
     ["a template put on and taken away", () => {
       h.applyTemplate(builtin("camera-screen"));
       h.removeFrame();
-    }],
-    ["what is on the photo and a softness, reset without a depth", () => {
-      h.commitLayers([text("a", { zPosition: 0.4 }), sticker("s", "/s.png"), wash("w")]);
-      h.setFeather(0.3);
-      h.resetPhotoLayers({ keepFeather: false });
     }],
     ["the softness there and back", () => {
       h.setFeather(0.3);

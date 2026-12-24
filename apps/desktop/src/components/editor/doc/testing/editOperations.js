@@ -13,7 +13,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../.
 import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
-import { boardOf, isTaken, patchBoard, photoOf, setOcclusion } from "../commands";
+import { boardOf, featherOf, isTaken, patchBoard, patchFeather, photoOf, removeNode, setOcclusion } from "../commands";
 import { shapeChange } from "../carriedCrop";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { regroupOf } from "../copiedTrees";
@@ -846,10 +846,15 @@ function operations(chance, sides) {
       for (const value of [0.11, 0.25, feather]) soften(value);
       commit();
     },
-    // The text panel's Reset.
-    photoLayersReset() {
+    // All there is on the photo taken off it at once, hidden and in groups too, and the
+    // softness as it was or as a photo's begins.
+    photoCleared() {
       const frame = history.layers.filter(isFrames);
-      history.resetPhotoLayers({ keepFeather: random() < 0.5 });
+      const keepsFeather = random() < 0.5;
+      history.command((doc) => {
+        const bare = photoOf(doc).children.reduce((left, { id }) => removeNode(left, id), doc);
+        return patchFeather(bare, keepsFeather ? featherOf(bare) : DEFAULT_FEATHER);
+      });
       const { layers: left } = history;
       if (left.length !== frame.length || left.some((layer, i) => layer !== frame[i])) {
         throw new Error(`other layers are left than the frame's: ${difference(left, frame)}`);
@@ -1039,7 +1044,7 @@ function operations(chance, sides) {
       const group = newGroup();
       history.command((now) => withChildren(now, parent, [...childrenOf(now, parent), group]));
     },
-    // Copied, with groups or not, and pasted as the Text tool does it: what it was grouped as,
+    // Copied, with groups or not, and pasted as the editor does it: what it was grouped as,
     // but for the groups that are empty.
     pastedGrouped() {
       usual.copiedNodes();
@@ -1165,7 +1170,7 @@ const SAME_NODES = new Set([
 ]);
 const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", ...SLICE_OPS, "softened", "softenedAndBack", "copied", "copiedNodes"]);
 const SAME_STATE = new Set([
-  "softened", "softenedAndBack", "photoLayersReset", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
+  "softened", "softenedAndBack", "photoCleared", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
   "clearedAndBack", "behindAndBack", "copied", "pasted", "copiedNodes", ...SLICE_OPS,
 ]);
 // What leaves one's own on the artboard alone, and what is changed of the template.
@@ -1196,10 +1201,10 @@ const NEVER_MOVES = new Set([
   "shown", "locked", "renamed", "orderedNodes", "stepped", "deletedNodes", "occluded", "detached", ...PICTURE_OPS,
 ]);
 // What a hidden node, of the photo's or on the artboard, is there after (it is not drawn, and
-// no write of the layers sees it): all but going back and forth in the steps, the text
-// panel's Reset, a photo opened, and what the panel does to those it names (`touched`).
+// no write of the layers sees it): all but going back and forth in the steps, the photo
+// cleared, a photo opened, and what the panel does to those it names (`touched`).
 // What it is: all but those, and a crop carried over to another rendition or picture.
-const LOSES_HIDDEN = new Set(["ungrouped", "undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoLayersReset", "open"]);
+const LOSES_HIDDEN = new Set(["ungrouped", "undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoCleared", "open"]);
 const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes", "occluded", "detached"]);
 // What puts another template on, takes it away or changes its camera: the template's and
 // its elements' hidden ones go with it.
@@ -1421,8 +1426,8 @@ function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
 
 // ── What is in groups ────────────────────────────────────────────────────────
 
-// What takes groups apart or brings others: back and forth in the steps, the text panel's
-// Reset, a photo opened, and what is done to the groups themselves.
+// What takes groups apart or brings others: back and forth in the steps, the photo
+// cleared, one opened, and what is done to the groups themselves.
 const MAKES_GROUPS = new Set([...LOSES_HIDDEN, "grouped", "ungrouped", "groupEmpty", "pastedGrouped"]);
 const ORDERS = new Set(["orderedNodes", "stepped"]);
 const NAMES = new Set(["shown", "locked", "renamed", "staleHidden"]);

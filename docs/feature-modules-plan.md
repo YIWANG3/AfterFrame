@@ -1,6 +1,6 @@
 # 编辑功能迁成 feature module：实施计划
 
-> **当前清单为 v2**，字段和变更原因见 §12。下文各次迁移按当时的实现记录。
+> **当前清单为 v3**，字段和变更原因见 §12。下文各次迁移按当时的实现记录。
 
 > **状态（2026-11-02）**：§11 四项已拍板；四个准备 PR 已合入 main（0a #252、0b #255、0c #253、0d #254）；PR 1（LUT）已合入（#257）；PR 2（AI 重绘）已合入（#258）；PR 3（贴纸）已合入（#259），落地形状见 §8 末尾；清单 v1 冻结已合入（#260），见 §12；i18n 搬进各功能自己的 namespace 做在 `feat/feature-i18n`，见 §13。方向和代码地图见 [plugin-architecture-research.md](plugin-architecture-research.md)，本文只讲怎么做：六个 PR，每个零行为变化、可独立合入和回滚。基于 main fa2e8b38（#249）读代码得出，未运行。
 
@@ -39,19 +39,19 @@ apps/desktop/
     cubeLut.mjs            # 两进程共用的纯函数留在 shared，不进 feature
 ```
 
-### 1.1 清单示例（v2）
+### 1.1 清单示例（v3）
 
 ```js
 // features/lut/manifest.mjs 的节选。两个进程都能读取这份纯数据。
 export default {
-  manifestVersion: 2,
+  manifestVersion: 3,
   id: "lut",
   capability: "lut",
   platforms: ["darwin"],
   helper: null,
   web: false,
   contributes: {
-    editorTool: { key: "lut", labelKey: "lut:tool", unavailable: "hidden" },
+    editorTool: { key: "lut", unavailable: "hidden" },
     settingsGroup: { tab: "library" },
     ipc: [
       ["listLuts", "app:luts", 0],
@@ -319,9 +319,18 @@ export default {
 
 ## 12. 清单版本
 
+### v3（2026-12-24）
+
+三份内置清单一同改用 `manifestVersion: 3`。
+
+- `editorTool` 从编辑器工具栏的一个按钮变成图片面板里的一页：`key` 是 `lut`、`cutout`、`repaint`（`src/components/editor/state/useRightCard.js` 的 `PHOTO_PAGES`）。移除 `labelKey`，渲染层不再导出 `icon`。
+- `layerSource` 只剩 `id`，移除 `labelKey` 和 `hideLabelKey`。渲染层的 `layerSource` 只给 `{ Page }`，`list`、`thumbUrl`、`icon` 随贴纸选择弹层一起去掉。
+
+校验器拒绝旧版本号，并将去掉的字段视为未知字段。
+
 ### v2（2026-12-11，#524 F7）
 
-LUT、AI 重绘和贴纸提取的内置清单一同改用 `manifestVersion: 2`。[字段表](../apps/desktop/features/README.md#manifest-v2)列出了各字段的用途和读取位置。
+LUT、AI 重绘和贴纸提取的内置清单一同改用 `manifestVersion: 2`。[字段表](../apps/desktop/features/README.md#manifest-v3)列出了各字段的用途和读取位置。
 
 - 移除 `trust`。宿主只加载 `features/manifests.mjs` 静态列出的内置模块，权限不由清单决定。
 - 移除 `editorTool.mount`。面板何时挂载仍由 `EditorOverlay` 决定。

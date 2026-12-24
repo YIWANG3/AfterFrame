@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, waitForMcp, callToolOk } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, waitForMcp, callToolOk, openTool } = require("./helpers/app");
 
 const W = 1200;
 const H = 800;
@@ -56,7 +56,7 @@ test("a mirrored photo cropped to its left half saves that half", async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await openTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
   await expect.poll(async () => (await state()).aspectKey).toBe("free");
 

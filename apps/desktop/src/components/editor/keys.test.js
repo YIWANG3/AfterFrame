@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { enterAction } from "./keys";
 
+const actions = (event) => ["crop", "split", "properties"].map((mode) => enterAction(mode, event));
+
 describe("Return", () => {
-  it("is Done in Crop and exports in Split; in the other tools it does nothing", () => {
-    const actions = ["crop", "lut", "split", "text", "frame", "sticker", "ai"].map((tool) => [tool, enterAction(tool, { repeat: false })]);
-    expect(actions.filter(([, action]) => action !== null)).toEqual([["crop", "done"], ["split", "export"]]);
+  it("is Done in Crop and exports in Split; in Properties, whatever its page, it does nothing", () => {
+    expect(actions({ repeat: false })).toEqual(["done", "export", null]);
   });
 
-  it("held down does nothing more: the split that Done comes back to is not exported", () => {
-    for (const tool of ["crop", "split", "text"]) expect(enterAction(tool, { repeat: true })).toBe(null);
+  it("held down does nothing more", () => {
+    expect(actions({ repeat: true })).toEqual([null, null, null]);
   });
 });

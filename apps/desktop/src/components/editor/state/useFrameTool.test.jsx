@@ -1,5 +1,5 @@
-// What the Frame tool draws its thumbnails on: the photo as it is seen, and when. And
-// what it saves as a template. How each is drawn is frameThumbnails.test.js's.
+// What the templates' thumbnails are drawn on: the photo as it is seen, and when. And
+// what is saved as a template. How each is drawn is frameThumbnails.test.js's.
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -259,7 +259,7 @@ describe("the thumbnails", () => {
     expect(plains.length).toBe(3);
   });
 
-  it("are made again for the author, which is read again on each visit to the tool", async () => {
+  it("are made again for the author, which is read again each time they are shown", async () => {
     await show();
     await later(300);
     await show({ active: false });
@@ -296,22 +296,26 @@ describe("Save as template", () => {
   });
 
   // An edit that was opened has its pictures in edit-assets.
-  it("has the library's stickers for those of an edit that was opened, and asks for them only then", async () => {
+  it("has the library's stickers and no other picture, and asks for them only where there is one", async () => {
     await show();
     const sha1 = "ab".repeat(20);
     const env = envOf(EXIF["Canon R5"]);
     const place = { h: { edge: "right", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
-    const paths = async (source) => {
-      const doc = addPlaced(framed("bar-id").doc, createImageLayer({ id: "cat", source, natural: { w: 2, h: 1 }, height: 0.1, place }));
+    const cat = (source) => addPlaced(framed("bar-id").doc, createImageLayer({ id: "cat", source, natural: { w: 2, h: 1 }, height: 0.1, place }));
+    const paths = async (doc) => {
       let made;
       await act(async () => { made = await tool.saveTemplate("Mine", { doc, layout: resolveArtboard(doc, env), measure }); });
       return [made.template.layers.map(({ stickerPath }) => stickerPath).filter(Boolean), made.skipped, files.asked];
     };
-    files.stickers = [{ id: sha1, path: `/stickers/${sha1}.png` }];
-    expect(await paths({ kind: "file", path: "/cat.png" })).toEqual([["/cat.png"], 0, 0]);
-    expect(await paths({ kind: "asset", sha1, ext: "png", path: `/library/edit-assets/ab/${sha1}.png` })).toEqual([[`/stickers/${sha1}.png`], 0, 1]);
+    const path = `/stickers/${sha1}.png`;
+    const kept = { kind: "asset", sha1, ext: "png", path: `/library/edit-assets/ab/${sha1}.png` };
+    files.stickers = [{ id: sha1, path }];
+    expect(await paths(framed("bar-id").doc)).toEqual([[], 0, 0]);
+    expect(await paths(cat({ kind: "library", id: sha1, path }))).toEqual([[path], 0, 1]);
+    expect(await paths(cat(kept))).toEqual([[path], 0, 2]);
+    expect(await paths(cat({ kind: "file", path: "/Users/me/Paris.jpg" }))).toEqual([[], 1, 3]);
     files.stickers = [];
-    expect(await paths({ kind: "asset", sha1, ext: "png", path: `/library/edit-assets/ab/${sha1}.png` })).toEqual([[], 1, 2]);
+    expect(await paths(cat(kept))).toEqual([[], 1, 4]);
   });
 
   // The photo's EXIF names no camera there is a picture of; the name the logos give it does.

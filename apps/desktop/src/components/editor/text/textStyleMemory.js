@@ -1,6 +1,6 @@
-// "+ Text" starts from the look of the text the user last styled: in the Text or the Frame
-// panel, on the canvas or with a preset, on this photo or an earlier one, rather than the
-// built-in default (utils/prefs.js).
+// A new text starts from the look of the text the user last styled, in its panel, on the
+// canvas or with a preset, on this photo or an earlier one, rather than the built-in default
+// (utils/prefs.js).
 
 import { useEffect, useRef } from "react";
 import { isTextLayer } from "../layerStack";

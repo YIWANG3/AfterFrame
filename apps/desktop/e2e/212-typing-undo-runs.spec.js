@@ -34,7 +34,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, openTool, importThroughToolbar, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, importThroughToolbar, expectSoundDocument, wideStage, layersPanelAsLaunched } = require("./helpers/app");
 const { registerPhoto } = require("./helpers/slices");
 const { captureElement } = require("./helpers/screenshot");
 const { readRaw, difference } = require("./helpers/pixels");
@@ -143,6 +143,7 @@ test.afterEach(async () => {
     await expectSoundDocument(ctx.window);
     await closeEditor(ctx.window);
   }
+  await layersPanelAsLaunched(ctx.window);
 });
 
 const LAYER = {
@@ -151,10 +152,10 @@ const LAYER = {
   fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", shadow: false, glow: false,
 };
-// The photo open in the text tool with one text on it, "Hello": the edit's steps then.
+// The photo open in Properties with one text on it, "Hello": the edit's steps then.
 async function withText() {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await backdoor("setTestLayers", [LAYER]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
@@ -849,6 +850,10 @@ test("24: words that repeat in a run, two nodes taken out inside it: ⌘Z goes b
 
 test("25: a long text typed at length, past the characters the box keeps: ⌘Z takes the run back, ⇧⌘Z puts it back, the field kept", async () => {
   test.setTimeout(120_000);
+  // In CI's window with the layers panel open something of the page is taken out a few letters
+  // in. The box's floor has moved up inside that run, so ⌘Z leaves those letters there: a limit
+  // of the cap (RUN_LIMIT, CHAR_LIMIT) that is not what this looks at.
+  await wideStage(ctx.window);
   await withText();
   // 9,999 characters (100 lines of 99), then 500 letters in one step of Chromium's: about 5.1
   // million characters of snapshots, over the 4 million kept, so the box's floor moved up inside
@@ -895,7 +900,7 @@ const apartFromWhole = () => ctx.window.evaluate(async (s) => {
 
 test("26: with R5's layer canvas, a ⌘Z and a ⇧⌘Z of three of Chromium's steps inside a Caveat line: the canvas draws the box's words, the line shaped whole", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   const words = "Lake Tahoe at dusk";
   await backdoor("setTestLayers", [{ ...LAYER, text: words, fontFamily: "Caveat", fontSize: 96, align: "left" }]);
@@ -1089,7 +1094,7 @@ const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
 
 test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo (the box's runs a node split, a step Chromium redoes itself): the canvas draws the box's words as it drew them typed, and they are the document's once it is done", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   // The window read: the text's box with words wider than any typed here, and 8 css px round it.
   await backdoor("setTestLayers", [{ ...LAYER, text: "Hello big world house" }]);

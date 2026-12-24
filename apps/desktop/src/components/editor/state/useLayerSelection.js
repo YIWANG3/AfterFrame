@@ -1,14 +1,15 @@
 // What is selected in the editor: one selection over the whole document (docs/edit-
-// document.md, 8.13), whichever tool or panel picks it, and across tools. Any row of the
+// document.md, 8.13), whatever picks it, and across modes and pages. Any row of the
 // layers panel can be: a hidden node, the photo, the artboard, the template's instance.
 //
 // Ids that name nothing any more (an undone add, a template taken away) are let go of
 // whenever the document changes. Not while it is not laid out: a template's elements
-// are none until it is, so one selected in another tool would be lost in that moment.
+// are none until it is, so one that is selected would be lost in that moment.
 // Letting go is the same however often it is done, so StrictMode's second run of the
-// effect changes nothing.
+// effect changes nothing. It is done as the document is drawn: later, it would also let go of
+// what was made and selected meanwhile, which the document it goes by has not.
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { boardOf } from "../doc/commands";
 import { kindOf } from "../doc/layerCommands";
 import { selectableIds } from "../layers/layerTree";
@@ -19,7 +20,7 @@ import { selectableIds } from "../layers/layerTree";
  */
 export function useLayerSelection({ doc, layout }) {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!doc || !layout) return;
     setSelectedIds((prev) => kept(prev, keepable(doc, layout)));
   }, [doc, layout]);
@@ -31,9 +32,8 @@ export function useLayerSelection({ doc, layout }) {
   };
 }
 
-/** Whether a click in the layers panel adds what it is on to the selection or takes it away: ⇧
- *  as it did in the Text tool's list, ⌘ too, Ctrl on Windows (8.2). (On the canvas ⌘ picks what
- *  is in a group: layers/picking.js.) */
+/** Whether a click in the layers panel adds what it is on to the selection or takes it away: ⇧,
+ *  ⌘, Ctrl on Windows (8.2). (On the canvas ⌘ picks what is in a group: layers/picking.js.) */
 export const togglesSelection = (event) => !!(event.shiftKey || event.metaKey || event.ctrlKey);
 
 /** Whether a selected id can stay: it is a row of the document (layerTree.selectableIds),

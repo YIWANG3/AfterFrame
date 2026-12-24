@@ -3,12 +3,13 @@
 // → colorize → sticker layer on the canvas. No network, no API keys. Then its colour
 // picked again, which waits for the generation to be read: what is done to the layers
 // meanwhile stays. And where it lands, with margins, and how large it is in one.
+// It is made from the insert bar's Sticker, whose page has it over the library.
 
 const path = require("node:path");
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool, insert, insertText } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -19,11 +20,16 @@ const rendered = (window) => window.evaluate(() => window.__afterframeTest.waitF
 
 const INK = "#f55b5b"; // one of the picker's presets; a sticker starts white
 
+async function openHandwriting(window) {
+  await insert(window, "sticker");
+  await window.getByTestId("sticker-handwriting").click();
+}
+
 // Through the modal, as a sticker of its own. A generation is read once and kept, so a
 // test that holds the reading needs a text no other test has. Returns the layer's id.
 async function addHandwriting(window, text) {
   const before = (await state(window)).layers.map((l) => l.id);
-  await window.getByTitle("AI handwriting").click();
+  await openHandwriting(window);
   await window.getByTestId("handwriting-text-input").fill(text);
   await window.getByTestId("handwriting-generate").click();
   await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
@@ -180,12 +186,12 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "inspect");
   });
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
   test("generate via mock → matte → add as sticker layer", async () => {
-    await window.getByTitle("AI handwriting").click();
+    await openHandwriting(window);
     const input = window.getByTestId("handwriting-text-input");
     await expect(input).toBeVisible({ timeout: 5_000 });
     await input.fill("让子弹飞");
@@ -211,6 +217,35 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     expect(layer.handwriting?.provider).toBe("mock");
     expect(layer.naturalWidth).toBeGreaterThan(0);
     expect(layer.naturalHeight).toBeGreaterThan(0);
+  });
+
+  test("by the keys: closed once it has made something, the focus is on its row again; added, in the sticker's panel", async () => {
+    const pressOn = async (testId) => {
+      await window.getByTestId(testId).focus();
+      await window.keyboard.press("Enter");
+    };
+    const make = async () => {
+      await pressOn("sticker-handwriting");
+      await window.getByTestId("handwriting-text-input").focus();
+      await window.keyboard.type("by key");
+      await pressOn("handwriting-generate");
+      await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
+    };
+    const before = await layerCount(window);
+    await pressOn("insert-sticker");
+    await make();
+    // Generate was off meanwhile, and has given the focus up.
+    expect(await window.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("handwriting-text-input")).toHaveCount(0);
+    await expect(window.getByTestId("sticker-handwriting")).toBeFocused();
+
+    await make();
+    await pressOn("handwriting-add");
+    await expect.poll(() => layerCount(window)).toBe(before + 1);
+    await expect(window.locator('[data-editor-panel="layer"] :focus')).toHaveCount(1);
+    await undo(window);
+    await expect.poll(() => layerCount(window)).toBe(before);
   });
 
   test("a layer moved while a new colour waits for the generation stays where it was put", async () => {
@@ -254,7 +289,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await holdGenerations(window);
     await pickInk(window);
     await expect.poll(async () => (await heldGenerations(window)).waiting).toBe(1);
-    // Selected and deleted by its key: the Text tool lists no rows any more.
+    // Selected and deleted by its key.
     await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), sticker);
     await window.keyboard.press("Delete");
     const ids = async () => (await state(window)).layers.map((l) => l.id);
@@ -274,22 +309,22 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await expectSoundDocument(window);
   });
 
-  test("with a margin below the photo it lands in the middle of the output, a new text in the photo's", async () => {
+  test("with a margin below the photo it lands in the middle of the photo, as a new text does", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect.poll(async () => (await state(window)).canvasPad?.bottom).toBe(0.3);
     const sticker = await addHandwriting(window, "星垂平野");
     const before = await layerCount(window);
-    await window.getByTitle("Add text layer", { exact: true }).click();
+    await insertText(window);
     await expect.poll(() => layerCount(window)).toBe(before + 1);
     await rendered(window);
     const { layers, displayLayers } = await state(window);
     const { id: text } = layers.at(-1);
     const shown = (id) => displayLayers.find((l) => l.id === id);
     // The photo is the upper 1 / 1.3 of the output: its short edge is its height.
-    expect(shown(sticker).x).toBeCloseTo(0.5, 9);
-    expect(shown(sticker).y).toBeCloseTo(0.5, 9);
-    expect(shown(text).x).toBeCloseTo(0.5, 9);
-    expect(shown(text).y).toBeCloseTo(0.5 / 1.3, 9);
+    for (const id of [sticker, text]) {
+      expect(shown(id).x).toBeCloseTo(0.5, 9);
+      expect(shown(id).y).toBeCloseTo(0.5 / 1.3, 9);
+    }
     await expectSoundDocument(window);
   });
 
@@ -311,7 +346,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     // is traced: each compose's size of it.
     expect((await state(window)).artboardLayers).toEqual([]);
     const { sizes } = await window.evaluate(() => window.__afterframeTest.traceLayerCanvas(true));
-    await dragLayer(window, id, 0, 0.385); // to the middle of the margin
+    await dragLayer(window, id, 0, 0.5); // from the photo's middle to the margin's
     expect((await state(window)).artboardLayers).toMatchObject([{ id, kind: "own" }]);
     const dropped = await sizesOf(window, id);
     const composes = await window.evaluate(() => window.__afterframeTest.traceLayerCanvas(false));

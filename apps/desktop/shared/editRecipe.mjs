@@ -64,7 +64,7 @@ const isSha1 = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(val
  *  back on. That is no word of its own: opened again the photo is asked for in the same
  *  way, and its HD is the better one if there is one by then. "raw-render" and
  *  "raw-neutral" are one file, the RAW rendered at full size; the first is asked for where
- *  the camera's own JPEG is too small, the second (the LUT tool's) whatever that is. */
+ *  the camera's own JPEG is too small, the second (a LUT's) whatever that is. */
 export const RENDITIONS = /* @__PURE__ */ Object.freeze(["original", "raw-hd", "raw-render", "raw-neutral", "transcode"]);
 
 // By the word an agent's edit has for it: rawEditSource.js editSourceFor's `source`, and
@@ -78,7 +78,7 @@ const RENDITION_OF = /* @__PURE__ */ Object.freeze({ original: "original", hd: "
  *   source: which picture its pixels were read from, as editSourceFor says it
  *   full: the same of a RAW in the editor, which has no word for it: the `full` of what
  *     rawEditSource answered, false where it answered nothing
- *   neutral: whether it is the render of a RAW the LUT tool asks for
+ *   neutral: whether it is the render of a RAW a LUT asks for
  *   path: the photo's own file, where the page decoded it: a HEIC it was shown as a JPEG
  */
 export function renditionOf({ source = "original", full = null, neutral = false, path = null }) {

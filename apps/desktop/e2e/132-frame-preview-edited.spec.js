@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1600;
@@ -93,7 +93,7 @@ async function clearToasts() {
   }
 }
 
-// The editor just opened on the photo, in the crop tool.
+// The editor just opened on the photo, in Crop.
 async function open(photo) {
   if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) {
     await expectSoundDocument(ctx.window);
@@ -101,18 +101,12 @@ async function open(photo) {
   }
   await clearToasts();
   await openEditorOn(ctx.window, photo);
-  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await expect.poll(async () => (await state()).panel).toBe("crop");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
 
-async function pickTool(tool) {
-  await ctx.window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
-// In the crop tool: turned about 12°.
+// In Crop: turned about 12°.
 async function straighten() {
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
@@ -132,7 +126,7 @@ const TEMPLATES = {
 // The template's margins, background and camera alone: its texts and logos are
 // layers, over the artboard on screen and in the file.
 async function frameWith(template) {
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   await ctx.window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), template);
   await expect.poll(async () => {
     const { canvasPad, canvasMockup, canvasBg } = await state();
@@ -180,7 +174,9 @@ async function saved(name) {
   const file = path.join(tmp, `${name}.png`);
   await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  await clearToasts(); // they lie over the panel's lower controls
+  // That it is saved is said once the library was read again, and lies over the stage.
+  await expect(ctx.window.getByTestId("toast-card")).not.toHaveCount(0);
+  await clearToasts();
   return picture(file);
 }
 
@@ -192,7 +188,7 @@ async function addLogo() {
   return (await mine())[0];
 }
 
-// A template's thumbnail in the Frame tool, as it is now.
+// A template's thumbnail in the artboard's panel, as it is now.
 async function thumbnail(template) {
   const src = await ctx.window.locator(`[data-frame-template="${template}"] img`).getAttribute("src", { timeout: 30_000 });
   return picture(Buffer.from(src.split(",")[1], "base64"));
@@ -299,9 +295,9 @@ test("a straightened photo's blurred margins are of the straightened photo", asy
   const level = await shown();
   for (const [side, row] of Object.entries(rows)) expect(Math.abs(seam(level, row) - 0.5), side).toBeLessThan(0.01);
 
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   await straighten();
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   const preview = await shown();
   const file = await saved("straight-blur");
   for (const [side, row] of Object.entries(rows)) {
@@ -331,7 +327,6 @@ for (const [name, steps] of [
     }
     for (const template of Object.keys(TEMPLATES)) {
       await frameWith(template);
-      await pickTool("text"); // nothing of the frame's own controls over it
       await settled();
       await expect.poll(async () => {
         const { outputRect: r, stageBounds } = await state();
@@ -371,10 +366,10 @@ test("the templates' thumbnails are of the straightened photo", async () => {
     { timeout: 30_000, message: `${template}'s seam at ${row}, for ${at}` },
   ).toBeLessThan(0.02);
   await open(photos.seam);
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   for (const [template, at] of Object.entries(rows)) for (const row of at) await expectSeam(template, row, 0.5);
 
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   await straighten();
   for (const [template, at] of Object.entries(rows)) {
     await frameWith(template);
@@ -391,7 +386,7 @@ for (const [what, color] of [["level", "#141414"], ["straightened", "#ffffff"]])
   test(`a logo on the photo is black or white by what is behind it: ${what}`, async () => {
     await open(photos.horizon);
     if (what === "straightened") await straighten();
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     expect(await addLogo()).toBe(color);
   });
 }
@@ -401,7 +396,6 @@ for (const [what, color] of [["level", "#141414"], ["straightened", "#ffffff"]])
 test("the blurred margins are of the photo alone, whatever is written on it", async () => {
   await open(photos.shapes);
   await frameWith("blur-card");
-  await pickTool("text");
   const before = await settled();
   const drawnBefore = await shown();
   const without = await saved("edge-without-text");
@@ -442,7 +436,7 @@ test("the blurred margins are of the photo alone, whatever is written on it", as
 // ── A LUT ────────────────────────────────────────────────────────────────────
 
 test.describe("under a LUT", () => {
-  test.skip(lacks("lut"), "the LUT tool is macOS-only for now (features/lut/manifest.mjs)");
+  test.skip(lacks("lut"), "LUTs are macOS-only for now (features/lut/manifest.mjs)");
 
   // In a pack of its own: a LUT used before is under Recently used as well.
   const cellOf = (name) => `[data-lut-cell][data-lut-group-key*='|'][data-lut-name='${name}']`;
@@ -474,9 +468,9 @@ test.describe("under a LUT", () => {
     dark = await detail();
   });
 
-  // In the LUT tool, the whole of the LUT on.
+  // On the LUTs' page, the whole of the LUT on.
   async function gradeBy(name) {
-    await pickTool("lut");
+    await pickTool(ctx.window, "lut");
     await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
     const cell = ctx.window.locator(cellOf(name));
     await expect(cell).toHaveCount(1, { timeout: 10_000 });
@@ -538,7 +532,7 @@ test.describe("under a LUT", () => {
       expect(distance(end, ends(graded)[i]), `${end}, ${ends(graded)[i]} at 100`).toBeGreaterThan(20);
     });
 
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     await expectSwatch(await shown(), "half graded");
     expect(distance((await swatch())[0], swatchBefore[0])).toBeGreaterThan(20);
   });
@@ -549,8 +543,8 @@ test.describe("under a LUT", () => {
     await settled();
     expect(isColor(await photoAt(0.5, 0.3), TOP), `on the display: ${await photoAt(0.5, 0.3)}`).toBe(true);
     await swapRedAndBlue();
-    // Here, in the LUT tool: the camera is what is looked at while the LUT is chosen.
-    expect((await state()).tool).toBe("lut");
+    // Here, on the LUTs' page: the camera is what is looked at while the LUT is chosen.
+    expect((await state()).panel).toBe("lut");
     await expect(camera()).toBeVisible();
     await settled();
     for (const [fy, color] of [[0.3, TOP], [0.7, BOTTOM]]) {
@@ -604,10 +598,10 @@ test.describe("under a LUT", () => {
       return colors.map((color, i) => distance(at(0.5, photo * [0.25, 0.75][i]), color)).every((d) => d <= 14) || `${at(0.5, photo * 0.25)}, ${at(0.5, photo * 0.75)}`;
     }, { timeout: 30_000, message: label }).toBe(true);
     await open(photos.blocks);
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     await expectThumbnail([TOP, BOTTOM], "without a LUT");
     await swapRedAndBlue();
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     await expectThumbnail([swapped(TOP), swapped(BOTTOM)], "graded");
 
     while ((await lutState()).lut) {
@@ -624,7 +618,7 @@ test.describe("under a LUT", () => {
     // A bar's text when the bar becomes the blurred photo, my logo put on it, and
     // what a template made for the blurred photo has.
     const onBlur = async () => {
-      await pickTool("frame");
+      await pickTool(ctx.window, "artboard");
       await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-full"));
       await expect.poll(async () => (await modelText())?.fillColor).toBe("#1a1a1a"); // on white
       await ctx.window.locator('[data-bg-mode="blur"]').click();
@@ -648,7 +642,7 @@ test.describe("under a LUT", () => {
 
   test("a template applied as a LUT is chosen is coloured for the photo under that LUT", async () => {
     await open(dark);
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     await expect.poll(async () => !!(await thumbnail("blur-card")).width, { timeout: 30_000 }).toBe(true); // its logos are there
     await gradeBy("Swap RB"); // changes no grey, and leaves the strength at 100
     await ctx.window.evaluate(async (cell) => {
@@ -661,13 +655,13 @@ test.describe("under a LUT", () => {
     expect([...new Set((await frameTexts()).map((l) => l.fillColor))]).toEqual(["#141414"]);
   });
 
-  // In the Frame tool, with the LUT of a step to be redone: its grade is still to be
+  // In the artboard's panel, with the LUT of a step to be redone: its grade is still to be
   // made then. `prepare`: what comes before the LUT.
   async function beforeTheGrade(prepare) {
     await open(dark);
     await prepare?.();
     await gradeBy("Invert");
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     await expect.poll(async () => !!(await thumbnail("blur-card")).width, { timeout: 30_000 }).toBe(true); // its logos are there
     while ((await lutState()).lut) {
       await ctx.window.evaluate(() => window.__afterframeTest.undo());
@@ -691,31 +685,32 @@ test.describe("under a LUT", () => {
     expect((await rendered()).canvasBg).toMatchObject({ mode: "blur" });
   });
 
-  for (const what of ["a Clear", "an undo", "another tool"]) {
+  const OPENED = { "the crop": "crop", "the photo's LUTs": "lut" };
+  for (const what of ["a Clear", "an undo", ...Object.keys(OPENED)]) {
     test(`a template chosen while a LUT is graded does not come after ${what}`, async () => {
       await beforeTheGrade();
-      await ctx.window.evaluate(async (then) => {
+      await ctx.window.evaluate(async ([then, opened]) => {
         window.__afterframeTest.redo();
         await window.__afterframeTest.waitForRender();
         const applied = window.__afterframeTest.applyFramePreset("blur-card");
-        if (then === "another tool") document.querySelector('[data-testid="tool-text"]').click();
+        if (opened) window.__afterframeTest.setTool(opened);
         else {
           await new Promise((done) => { setTimeout(done); }); // it waits by now
           if (then === "a Clear") window.__afterframeTest.clearFramePreset();
           else window.__afterframeTest.undo();
         }
         await applied;
-      }, what);
-      const { tool, layers, canvasPad, canvasBg } = await rendered();
-      expect([tool, layers, canvasPad?.bottom || 0, canvasBg]).toEqual([what === "another tool" ? "text" : "frame", [], 0, null]);
+      }, [what, OPENED[what] ?? null]);
+      const { panel, layers, canvasPad, canvasBg } = await rendered();
+      expect([panel, layers, canvasPad?.bottom || 0, canvasBg]).toEqual([OPENED[what] ?? "artboard", [], 0, null]);
     });
   }
 
   // A slider shows each value at once, and its release records it, in turn.
-  for (const what of ["an undo", "another tool"]) {
+  for (const what of ["an undo", "the photo's panel"]) {
     test(`a blur set while a LUT is graded is a step of its own, though ${what} comes before its turn`, async () => {
       const { historyIndex, canvasBg } = await beforeTheGrade(async () => {
-        await pickTool("frame");
+        await pickTool(ctx.window, "artboard");
         await ctx.window.locator('[data-bg-mode="blur"]').click();
         await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
       });
@@ -728,12 +723,12 @@ test.describe("under a LUT", () => {
         slider.dispatchEvent(new Event("input", { bubbles: true }));
         slider.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
         await new Promise((done) => { setTimeout(done); }); // it waits by now
-        if (then === "another tool") document.querySelector('[data-testid="tool-text"]').click();
+        if (then === "the photo's panel") window.__afterframeTest.setTool("image");
         else window.__afterframeTest.undo();
       }, what);
-      if (what === "another tool") {
+      if (what === "the photo's panel") {
         const left = await rendered();
-        expect([left.tool, left.canvasBg.blur, left.historyIndex]).toEqual(["text", 80, historyIndex + 2]);
+        expect([left.panel, left.canvasBg.blur, left.historyIndex]).toEqual(["image", 80, historyIndex + 2]);
         await ctx.window.evaluate(() => window.__afterframeTest.undo());
       }
       const undone = await rendered();
@@ -747,12 +742,11 @@ test.describe("under a LUT", () => {
 
   test("a bar and the text on it are not graded", async () => {
     await open(dark);
-    await pickTool("frame");
+    await pickTool(ctx.window, "artboard");
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect.poll(async () => (await modelText())?.fillColor).toBe("#1a1a1a");
     await gradeBy("Invert");
-    await pickTool("text");
-    await ctx.window.evaluate(() => window.__afterframeTest.selectLayers([]));
+    await pickTool(ctx.window, "artboard");
     const drawn = await shown();
     const file = await saved("lut-bar");
     const point = inContent(await state());
@@ -865,11 +859,11 @@ test("a tight crop on a camera's display shows the photo's own detail, not the p
   expect(preview, `${preview}, in the file ${inFile}`).toBeGreaterThan(0.3 * inFile);
 });
 
-for (const tool of ["text", "frame"]) {
-  test(`zooming stretches the artboard, and draws it once it rests: the ${tool} tool`, async () => {
+for (const [selected, key] of [["the photo", "image"], ["nothing", "artboard"]]) {
+  test(`zooming stretches the artboard, and draws it once it rests: with ${selected} selected`, async () => {
     await open(photos.seam);
     await frameWith("blur-card");
-    await pickTool(tool);
+    await pickTool(ctx.window, key);
     const before = await settled();
     const { historyLength, outputRect } = await rendered();
 

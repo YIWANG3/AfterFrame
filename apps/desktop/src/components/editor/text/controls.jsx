@@ -1,22 +1,22 @@
-// The text panel's small controls: section chrome, icon buttons, the
-// scrub-to-adjust number cells, segmented groups, link toggles and the preset
-// chip.
+// The inspectors' small controls: section chrome, the scrub-to-adjust number
+// cells, segmented groups, link toggles and the preset chip.
 
 import { Children, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Layers, Link, Unlink } from "lucide-react";
+import { Link, Unlink } from "lucide-react";
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
 import { GRADIENT_ANGLE, fontWeightOf, withDrawnFill } from "../textState";
 
-// A section with nothing under its heading (the text tool's Add) is the heading alone.
-export function Section({ label, action, right, children }) {
+// A section with nothing under its heading (a glow that is off) is the heading alone. `dot`:
+// a RestoreDot, after the label.
+export function Section({ label, dot, action, right, children }) {
   const empty = Children.toArray(children).length === 0;
   return (
     <div className="border-b border-border/60 px-4 py-3" data-editor-section={label}>
       <div className={`${empty ? "" : "mb-2 "}flex items-center justify-between`}>
-        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{label}</span>
+        {withDot(<span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{label}</span>, dot)}
         {action || right || null}
       </div>
       {children}
@@ -24,27 +24,29 @@ export function Section({ label, action, right, children }) {
   );
 }
 
-export function IconBtn({ icon: Icon, onClick, title, disabled }) {
-  return (
-    <button
-      type="button"
-      className="flex h-5 w-5 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-40 disabled:pointer-events-none"
-      onClick={onClick}
-      title={title}
-      disabled={disabled}
-    >
-      <Icon className={["h-3.5 w-3.5", disabled && Icon === Layers ? "animate-pulse" : ""].join(" ")} />
-    </button>
-  );
-}
+// What is said of a control, and the dot after it, if it can have one. Whether there is a
+// `dot` is the layer's, not the control's: it is given shown or not, so a control pulled on
+// is the same one once its dot comes.
+const withDot = (label, dot) => (dot ? <span className="flex min-w-0 items-center">{label}{dot}</span> : label);
+
+/** A row with no label a button could follow, a slider's say, and its dot at the end. `top`:
+ *  the margin the row has over it. */
+export const dottedRow = (row, dot, top = "mt-2") => (dot ? (
+  <div className="flex items-center">
+    <div className="min-w-0 flex-1">{row}</div>
+    <span className={`${top} flex flex-none`}>{dot}</span>
+  </div>
+) : row);
 
 // Scrub-to-adjust numeric field with its label underneath (Sketch-style
-// Size / Spacing / Line cells).
-export function FieldCell({ label, value, min, max, onChange }) {
+// Size / Spacing / Line cells). `dot`: a RestoreDot, after the label.
+export function FieldCell({ label, dot, value, min, max, onChange }) {
   return (
     <div>
-      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" />
-      <div className="mt-0.5 truncate text-center text-[9px] text-muted2">{label}</div>
+      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" ariaLabel={label} />
+      <div className={`mt-0.5 text-[9px] text-muted2 ${dot ? "flex justify-center" : "truncate text-center"}`}>
+        {dot ? withDot(<span className="truncate">{label}</span>, dot) : label}
+      </div>
     </div>
   );
 }
@@ -79,7 +81,7 @@ export function SegGroup({ options, className }) {
 export function StackedField({ label, value, onChange, min, max }) {
   return (
     <div className="flex flex-1 min-w-0 flex-col items-center gap-1">
-      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" />
+      <NumberInput drag value={value} min={min} max={max} onChange={onChange} className="w-full" ariaLabel={label} />
       <span className="text-[10px] text-muted2">{label}</span>
     </div>
   );
@@ -120,17 +122,19 @@ export function StackedColorField({ label, color, onChange, opacity, onOpacityCh
   );
 }
 
+// Two scrub fields that can be linked, a letter under each; `leftName`, `rightName`: what each
+// is, said to a screen reader.
 export function PairedFields({
-  leftLabel, leftValue, onLeftChange,
-  rightLabel, rightValue, onRightChange,
+  leftLabel, leftName, leftValue, onLeftChange,
+  rightLabel, rightName, rightValue, onRightChange,
   min, max,
   linked, onToggleLink, linkTitle,
 }) {
   return (
     <div className="flex flex-1 min-w-0 flex-col gap-1">
       <div className="flex items-stretch gap-2">
-        <NumberInput drag value={leftValue} min={min} max={max} onChange={onLeftChange} className="min-w-0 flex-1" />
-        <NumberInput drag value={rightValue} min={min} max={max} onChange={onRightChange} className="min-w-0 flex-1" />
+        <NumberInput drag value={leftValue} min={min} max={max} onChange={onLeftChange} className="min-w-0 flex-1" ariaLabel={leftName} />
+        <NumberInput drag value={rightValue} min={min} max={max} onChange={onRightChange} className="min-w-0 flex-1" ariaLabel={rightName} />
       </div>
       <div className="relative flex items-center">
         <span className="flex-1 text-center text-[10px] text-muted2">{leftLabel}</span>

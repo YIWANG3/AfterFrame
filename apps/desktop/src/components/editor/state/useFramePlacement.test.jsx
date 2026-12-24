@@ -1,4 +1,4 @@
-// What the Frame panel puts in the frame: one of the user's own on the artboard, where
+// What the artboard's panel puts in the frame: one of the user's own on the artboard, where
 // there is room on it as it is laid out, coloured by the photo as it is seen (waited for
 // while its LUT is being graded, and read before it is looked at) or by the margin.
 
@@ -18,10 +18,11 @@ vi.mock("../render/personalLogos", async (original) => ({
 }));
 
 import api from "../../../api";
-import { createGroup } from "../../../../shared/editDocument.mjs";
+import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { photoOf, setNodeFields } from "../doc/commands";
 import { patchOverride, placedOf, setHidden } from "../doc/frameCommands";
+import { exportScaleOf } from "../doc/layout";
 import { legacyFromDoc } from "../doc/legacy";
 import { gathered } from "../doc/nodeTree";
 import { builtin, framed, openBoard, ownLogo, ownText } from "../doc/testing/boardEdit";
@@ -143,7 +144,7 @@ beforeEach(async () => {
     editRef: { get current() { return { doc: edit.doc }; } },
     layersRef: { get current() { return edit.layers; } },
     layoutRef: { get current() { return layout(); } },
-    measure,
+    measure, s1: S1,
     command: (make) => {
       log.push("placed");
       edit.run(make);
@@ -151,7 +152,7 @@ beforeEach(async () => {
     stickerImageCache: new Map(),
     frameToolRef: { current: null },
     setSelectedIds: (next) => { selected = typeof next === "function" ? next(selected) : next; },
-    setTool: () => {}, pushToast: () => {}, t: (key) => key,
+    onLogoDropped: () => true, pushToast: () => {}, t: (key) => key,
     inTurn: (task) => task(() => false),
   };
   await open();
@@ -161,7 +162,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-// The Frame tool's camera logo, and the colours it was asked for in.
+// The camera's logo (useFrameTool), and the colours it was asked for in.
 function cameraLogo() {
   const asked = [];
   props.frameToolRef.current = {
@@ -306,6 +307,69 @@ describe("what is put in the frame", () => {
     const { box } = layout().photo;
     expect([x > box.x, y > box.y, x + w < box.x + box.w, y + h < box.y + box.h]).toEqual([true, true, true, true]);
     expect(y + h).toBeGreaterThan(box.y + box.h * 0.85);
+  });
+});
+
+describe("a picture from a file", () => {
+  const PATH = "/Users/me/Paris.jpg";
+  // Its image's URL is not its path (utils/format.js).
+  const picture = (naturalWidth, naturalHeight) => ({ src: "media:///Users/me/Paris.jpg?r=1", naturalWidth, naturalHeight });
+  const putIn = (img, name = "Paris") => act(async () => hook.putPicture({ path: PATH, img, name }));
+  const box = () => boxOf(own().at(-1).id);
+
+  it("is the user's own in the middle of the artboard, over the rest, as a step of its own, and what is selected", async () => {
+    await open({ template: "bar-id" });
+    await act(() => hook.placePersonalLogo(OWN_COLOURS));
+    const steps = edit.steps;
+    await putIn(picture(3000, 2000));
+    const node = own().at(-1);
+    expect(node).toMatchObject({ type: "image", name: "Paris", source: { kind: "file", path: PATH }, natural: { w: 3000, h: 2000 } });
+    expect(node).not.toHaveProperty("autoColor");
+    expect([own().length, edit.steps - steps, [...selected], photoOf(edit.doc).children]).toEqual([2, 1, [node.id], []]);
+    const { size } = layout();
+    const { x, y } = centreOf(node.id);
+    near(x, size.w / 2);
+    near(y, size.h / 2);
+    expect(edit.layer(node.id)).toMatchObject({ stickerPath: PATH, sourceLabel: "Paris" });
+  });
+
+  // The artboard is 1.2 × 1.633 of the photo's short side as cropped, 3000 px.
+  it.each([
+    ["wide: half the width", [6000, 2000], "w"],
+    ["tall: half the height", [2000, 9000], "h"],
+  ])("is as large as fits half of both, %s", async (_what, pixels, side) => {
+    await putIn(picture(...pixels));
+    const { size } = layout();
+    near(box()[side], size[side] / 2);
+    expect(box()[side === "w" ? "h" : "w"]).toBeLessThan(size[side === "w" ? "h" : "w"] / 2);
+    near(box().w / box().h, pixels[0] / pixels[1]);
+  });
+
+  it("is never larger than its own pixels in the file that is saved, whatever its scale", async () => {
+    await putIn(picture(300, 150));
+    near(box().w * exportScaleOf(edit.doc, layout(), S1), 300);
+    near(box().w, 300 / 3000);
+    // A file half as large has room for more of it.
+    edit.run((doc) => ({ ...doc, artboards: [{ ...doc.artboards[0], export: { ...doc.artboards[0].export, scale: { mode: "factor", k: 0.5 } } }] }));
+    await putIn(picture(300, 150));
+    near(box().w, 300 / 1500);
+  });
+
+  // Its shadow is off, and as large as any sticker's once it is on.
+  it("goes by the crop of the document, not by the one that was last shown", async () => {
+    await putIn(picture(300, 150));
+    const [before] = own();
+    await show({ normalizedCrop: null, transformedPreview: { width: 10, height: 10 } });
+    await putIn(picture(300, 150));
+    const { id: _id, ...after } = own().at(-1);
+    expect({ id: before.id, ...after }).toEqual(before);
+    near(before.shadowBlur, (20 * S1.w) / 3000);
+  });
+
+  it("without a name of its own has none", async () => {
+    await putIn(picture(300, 150), null);
+    expect(own()[0].name ?? null).toBeNull();
+    expect(validateDoc(edit.doc)).toEqual([]);
   });
 });
 
@@ -636,10 +700,8 @@ describe("Save as template", () => {
 describe("a logo dropped in from Finder", () => {
   const was = { ...api };
   let imported;
-  let tools;
   beforeEach(() => {
     imported = [];
-    tools = [];
     Object.assign(api, {
       has: (name) => name === "importPersonalLogo",
       getPathForFile: (file) => `/logos/${file.name}`,
@@ -648,7 +710,6 @@ describe("a logo dropped in from Finder", () => {
         return { error: "unreadable" };
       },
     });
-    props.setTool = (tool) => tools.push(tool);
   });
   afterEach(() => {
     for (const key of Object.keys(api)) delete api[key];
@@ -669,13 +730,93 @@ describe("a logo dropped in from Finder", () => {
     expect([event.preventDefault.mock.calls.length, imported, hook.logoDropActive]).toEqual([1, ["/logos/mine.png"], false]);
   });
 
-  it("is not while they are locked: nothing is taken, imported or opened", async () => {
+  it("is not while they are locked: nothing is taken or imported", async () => {
     await show({ locked: true });
     const over = dragOver();
     await act(async () => hook.handleLogoDragOver(over));
     expect([over.preventDefault.mock.calls.length, over.dataTransfer.dropEffect, hook.logoDropActive]).toEqual([0, "none", false]);
     const event = drop();
     await act(() => hook.handleLogoDrop(event));
-    expect([event.preventDefault.mock.calls.length, imported, tools]).toEqual([0, [], []]);
+    expect([event.preventDefault.mock.calls.length, imported]).toEqual([0, []]);
+  });
+
+  // What the edit is when the logo is one of mine may not be what it was when it was dropped.
+  describe("whose import takes a while", () => {
+    let arrive; // the logo is one of mine
+    let asked; // whether the edit could take it, each time it was asked
+    let takes;
+    const toasts = [];
+    beforeEach(async () => {
+      asked = [];
+      takes = true;
+      toasts.length = 0;
+      api.importPersonalLogo = () => new Promise((resolve) => { arrive = () => resolve({ logo: OWN_COLOURS }); });
+      const onLogoDropped = () => {
+        asked.push(takes);
+        return takes;
+      };
+      await show({ onLogoDropped, pushToast: ({ title }) => toasts.push(title) });
+    });
+    afterEach(() => vi.useRealTimers());
+    const dropped = () => ({ dropping: hook.handleLogoDrop(drop()) });
+
+    it("is placed at once where the edit can take it", async () => {
+      const { dropping } = dropped();
+      await flush();
+      expect(asked).toEqual([]);
+      arrive();
+      await act(() => dropping);
+      expect([asked, own().length, toasts]).toEqual([[true], 1, ["border.logoImported"]]);
+    });
+
+    it("waits for the end of a drag of the crop", async () => {
+      vi.useFakeTimers();
+      takes = false;
+      const { dropping } = dropped();
+      arrive();
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect([asked.length > 1, own()]).toEqual([true, []]);
+      takes = true;
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      await act(() => dropping);
+      expect(own()).toHaveLength(1);
+    });
+
+    it("stays in the library where Split is open by then, and Split stays open", async () => {
+      const { dropping } = dropped();
+      await show({ locked: true });
+      arrive();
+      await act(() => dropping);
+      expect([asked, own(), toasts]).toEqual([[], [], ["border.logoImported"]]);
+    });
+
+    it("nor is it placed where Split is opened while it waits, or the photo is left", async () => {
+      vi.useFakeTimers();
+      takes = false;
+      const turns = createTurns();
+      for (const leave of [() => show({ locked: true }), async () => turns.drop()]) {
+        await show({ locked: false, inTurn: turns.take });
+        const { dropping } = dropped();
+        arrive();
+        await act(() => vi.advanceTimersByTimeAsync(100));
+        await leave();
+        await act(() => vi.advanceTimersByTimeAsync(50));
+        await act(() => dropping);
+      }
+      expect(own()).toEqual([]);
+    });
+
+    // The next photo has its turns too: nothing of the last one's is waited for in them.
+    it("stays in the library where another photo is open by then, or the same one again", async () => {
+      const first = { id: "first" };
+      for (const next of [[{ id: "second" }], [null, first]]) {
+        await show({ owner: first });
+        const { dropping } = dropped();
+        for (const owner of next) await show({ owner });
+        arrive();
+        await act(() => dropping);
+      }
+      expect([asked, own(), toasts]).toEqual([[], [], ["border.logoImported", "border.logoImported"]]);
+    });
   });
 });

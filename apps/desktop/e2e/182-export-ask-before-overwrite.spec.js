@@ -12,7 +12,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, pickTool } = require("./helpers/app");
 
 sharp.cache(false);
 
@@ -104,7 +104,7 @@ async function exportSplit(w, choice = null, meanwhile = null) {
 }
 
 async function openSplit(w) {
-  await w.getByTestId("tool-split").click();
+  await pickTool(w, "split");
   await expect.poll(async () => (await splitState(w)).windows, { timeout: 15_000 }).toBeTruthy();
   return splitState(w);
 }
@@ -187,7 +187,7 @@ test("Split without a preset asks before writing over files of its panels' names
     expect(await dialogsShown(w)).toBe(3);
 
     // The canvas's route (a margin): Replace writes over the panels of the last export.
-    await backdoor(w, "openTool", "frame");
+    await backdoor(w, "openTool", "artboard");
     await backdoor(w, "setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
     const padded = await openSplit(w);
     expect(padded.count).toBeLessThan(s.count);

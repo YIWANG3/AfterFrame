@@ -40,7 +40,7 @@
 | [pet-recognition-design.md](pet-recognition-design.md) | 阶段 1、2 已实现（2026-11-23，`feat/pet-recognition`）：猫狗个体识别，并进人物任务、schema 16、人物与宠物同一面墙、含宠物筛选、MCP；宠物模型待传 `models` release，打包脚本等阶段 0.5；第 13 节 1 项待定（魔搭镜像） |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
 | [feature-modules-plan.md](feature-modules-plan.md) | LUT、AI 重绘、贴纸提取的迁移记录。§12 说明清单 v2 和旧版的区别，§13 记录各功能的 i18n namespace。 |
-| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做到 U4（照片的版本：重绘、存为新版本，抠出的主体放到照片上），下一步是 U6：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、T1、T2、RC1、RC2、U1 到 U6、R6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做到 U6（右侧工具栏去掉了，加东西从插入栏，右边是选中的那个的面板），下一步是 R6：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、T1、T2、RC1、RC2、U1 到 U6、R6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 
@@ -52,7 +52,7 @@
 | [integration-plan.md](integration-plan.md) | 「打开方式」和监听文件夹，两项都已落地（`IntegrationsSettings.jsx`、`electron/watcher.js`，e2e 16 / 17）；文中「灯箱懒切换」一条已撤回 |
 | [ui-feedback-loop-notes.md](ui-feedback-loop-notes.md) | vibepin 标注 → 修改闭环的交接笔记；vibepin 已作为依赖接入 `src/main.jsx` |
 | [unified-canvas-plan.md](unified-canvas-plan.md) | 统一画布 / 图层模型，已落地（`editorStateModel.js`） |
-| [text-tool-plan.md](text-tool-plan.md) | 文字工具，已落地（`TextPanel` / `TextCanvas`）；第 7 阶段的「应用」已去掉 |
+| [text-tool-plan.md](text-tool-plan.md) | 文字工具当初的实现计划，历史文档：文字现在从编辑器的插入栏加，选中以后在右边的面板改（`text/LayerInspector.jsx`、`TextCanvas.jsx`） |
 | [frame-watermark-plan.md](frame-watermark-plan.md) | 相框 / EXIF 水印，已落地（`useFrameTool`、`frameRender.js`，e2e 20） |
 | [handwriting-sticker-plan.md](handwriting-sticker-plan.md) | Phase 1 / 1.5 已完成（2026-08-01） |
 | [batch-collage-plan.md](batch-collage-plan.md) | P1 已实现（e2e 25） |

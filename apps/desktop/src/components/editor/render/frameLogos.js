@@ -196,7 +196,7 @@ export function builtInModelMarks(brand, model) {
 
 // ── A camera brand's logo, chosen by the user ─────────────────────────────
 // watermarkProfile.brandLogos maps a brand to one of my logos (Settings ›
-// Watermark, or the Frame tool): a built-in brand by its id, a camera with no
+// Watermark, or the artboard's panel): a built-in brand by its id, a camera with no
 // built-in logo by "make:<its EXIF make>". One camera model of a brand can
 // have its own: "<brand key>#<model>" (DJI's FC9184 apart from other DJI).
 // Frames then use that logo wherever they would show the brand's mark, the

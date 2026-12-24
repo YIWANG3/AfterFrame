@@ -1,6 +1,6 @@
 // A part of the photo as a picture of its own: the crop box, or a `region` in
 // its place, turned, mirrored and straightened as it is on screen. No LUT, no
-// layers, no border. What the sticker tool hands to the segmentation tool, and what it
+// layers, no border. What the cut-out hands to the segmentation tool, and what it
 // cuts a subject that goes on the photo out of (cutoutLayer.js).
 //
 // It is the photo's layer at the plan's `geometry` stage (renderPlan.js, R4's 丙 13),

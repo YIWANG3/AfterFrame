@@ -1,5 +1,5 @@
 // What the editor does to the template's instance, of its elements (docs/edit-document.md 3.9,
-// 7.4 and U2): what of them is changed and deleted, for the Frame panel's row; one shown in an
+// 7.4 and U2): what of them is changed and deleted, for the artboard's panel; one shown in an
 // inspector, whether it can be restored and detached; and those commands, each one step. A
 // detached one is a node of the user's own, and selected; so is everything of the template at
 // once (detachAll).
@@ -7,12 +7,13 @@
 import { useMemo } from "react";
 import { isTaken } from "../doc/commands";
 import {
-  componentOf, deletedElementsOf, detachableOf, detachedIn, detachElement, detachFrame, frameOf, restoreAll, restoreElement, whyFrameStays,
+  componentOf, deletedElementsOf, detachableOf, detachedIn, detachElement, detachFrame, frameOf, restoreAll, restoreElement, restoreFields,
+  whyFrameStays,
 } from "../doc/frameCommands";
 import { kindOf } from "../doc/layerCommands";
 import { resolveArtboard } from "../doc/layout";
 import { FRAME_ID } from "../doc/legacy";
-import { changesOf, isChanged } from "../doc/overrides";
+import { changedFieldsOf, changedGroupsOf, changesOf, isChanged } from "../doc/overrides";
 import { elementKeys } from "../doc/resolveInstance";
 import { layOutColoured } from "../doc/transition";
 import { templateName } from "../layers/layerLabels";
@@ -42,11 +43,13 @@ export function detachedIdOf(doc, key, taken = null) {
  *   changeFrame(run): runs a command of the frame's, the view fitted where the output has
  *     another shape (EditorOverlay)
  *   setSelectedIds, t: the editor's
- * @returns {{ changed, removed, elementOf, restore, restoreAll, detach, detachAll }}
+ * @returns {{ changed, removed, elementOf, restore, restoreField, restoreAll, detach, detachAll }}
  *   changed: how many of the elements shown are changed; removed: those deleted, as
  *     deletedElementsOf has them
- *   elementOf(id): of a template's element, { restorable, detach: detachableOf's }; else null
- *   restore(key), restoreAll(), detach(key): one step each; detach says whether it was done
+ *   elementOf(id): of a template's element, { restorable, changed: the groups of its fields
+ *     that are (overrides.changedGroupsOf), detach: detachableOf's }; else null
+ *   restore(key), restoreField(key, group), restoreAll(), detach(key): one step each; detach
+ *     says whether it was done
  *   detachAll(): the whole template, once what is made of it can be drawn whole
  *     (useLayoutEnv.prepare, which waits for a logo in the colour it is given then): null
  *     where it cannot be detached (whyFrameStays), else
@@ -65,7 +68,9 @@ export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command,
   function elementOf(id) {
     if (!frame || kindOf(doc, id) !== "element") return null;
     const key = keyOfElement(id);
-    return { restorable: isChanged(frame, key) || frame.hidden.includes(key), detach: detachableOf(doc, layout, key) };
+    return {
+      restorable: isChanged(frame, key) || frame.hidden.includes(key), changed: changedGroupsOf(frame, key), detach: detachableOf(doc, layout, key),
+    };
   }
 
   // A command of the instance's, while there is one.
@@ -114,6 +119,7 @@ export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command,
     removed,
     elementOf,
     restore: (key) => framed((live) => restoreElement(live, key)),
+    restoreField: (key, group) => framed((live) => restoreFields(live, key, changedFieldsOf(frameOf(live), key, group))),
     restoreAll: () => framed(restoreAll),
     detach,
     detachAll,

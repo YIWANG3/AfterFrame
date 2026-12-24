@@ -14,7 +14,7 @@ import { docFromLegacy, fillFromLegacy } from "./legacy";
 import { gathered } from "./nodeTree";
 import { photoDoc } from "./photoDoc";
 import {
-  EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
+  LIBRARY, EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
 } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
@@ -23,7 +23,7 @@ afterAll(() => vi.unstubAllGlobals());
 
 const CANON = EXIF["Canon R5"];
 const blobs = { put: () => "sha1", get: () => "data:" };
-const given = { id: "user:2", name: "Saved", measure, exif: CANON };
+const given = { id: "user:2", name: "Saved", measure, exif: CANON, stickers: [...LIBRARY, { id: "cat", path: "/cat.png" }] };
 
 // A frame as the editor has it, saved by way of its document.
 function saveOf({ canvas, layers }, s1, { userTemplates = [], normalizedCrop = null, geometry = {}, exif = CANON } = {}) {

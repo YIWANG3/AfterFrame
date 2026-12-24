@@ -1,6 +1,6 @@
 // What a panel has for what is selected as one thing, a group or two and more: where they are
 // to one another, and how opaque they are. No more than that: what else a layer has is in the
-// inspector of the one selected. Properties, the Text and the Frame panel all have it.
+// inspector of the one selected.
 
 import {
   AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,

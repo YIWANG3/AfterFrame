@@ -1,4 +1,5 @@
-// The thumbnail queue, with the panel's cells played by the test: a cell asks
+// The LUT tool on React itself, without its panel, and in the editor's history.
+// Its thumbnail queue has the panel's cells played by the test: a cell asks
 // once when it comes into view (its observer doesn't fire again while it stays
 // there) and gives its place up when it leaves or has its thumbnail
 // (LutPanel.test.jsx).
@@ -6,14 +7,32 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
+import { BASE_STATE } from "../../../src/components/editor/state/editorStateModel";
+import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
+import { useEditorView } from "../../../src/components/editor/state/useEditorView";
+import { createDefaultLayer } from "../../../src/components/editor/textState";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
-const library = vi.hoisted(() => ({ luts: null }));
+// `scanned`: a scan has read the folders, and says so once this is settled.
+const library = vi.hoisted(() => ({ luts: null, used: [], scanned: null }));
 vi.mock("../../../src/api", () => ({
   default: {
-    has: (name) => name === "listLuts" && !!library.luts, listLuts: async () => ({ luts: library.luts }),
+    has: (name) => name === "noteLutUsed" || (["listLuts", "importLuts"].includes(name) && !!library.luts),
+    noteLutUsed: async (id) => { library.used.push(id); return { recent: [id] }; },
+    listLuts: async () => {
+      const { luts } = library;
+      await library.scanned;
+      return { luts };
+    },
+    // A file of that name, copied into the library; one that is there is said to be.
+    importLuts: async ([id]) => {
+      if (library.luts.some((lut) => lut.id === id)) return { imported: [], duplicates: [id], failed: [] };
+      library.luts = [...library.luts, { id, name: id, group: "Mine", source: "library", root: "", recent: -1, revision: "1" }];
+      return { imported: [id], duplicates: [], failed: [] };
+    },
     trashLut: async (id) => { library.luts = library.luts.filter((lut) => lut.id !== id); return {}; },
   },
 }));
@@ -109,6 +128,8 @@ const listed = (...luts) => act(async () => {
 beforeEach(() => {
   const container = stubDocument();
   library.luts = null;
+  library.used = [];
+  library.scanned = null;
   pool.jobs = [];
   pool.gradeCanvas = vi.fn(() => new Promise(() => {}));
   root = createRoot(container);
@@ -125,7 +146,7 @@ describe("LUT thumbnails when the picture changes", () => {
     expect(underWay()).toEqual(["a of photo 1", "b of photo 1"]); // two at a time
     await show({ previewSource: photo(2) });
     await finishAll();
-    expect(["a", "b", "c", "d"].map(tool.thumbFor)).toEqual(Array(4).fill("photo 2"));
+    expect(["a", "b", "c", "d"].map(tool.thumbs.get)).toEqual(Array(4).fill("photo 2"));
   });
 
   it("starts the new one of a LUT while the old one is still being made", async () => {
@@ -137,7 +158,7 @@ describe("LUT thumbnails when the picture changes", () => {
     const [old, fresh] = pool.jobs.splice(0);
     await act(async () => fresh.resolve());
     await act(async () => old.resolve());
-    expect(tool.thumbFor("a")).toBe("photo 2");
+    expect(tool.thumbs.get("a")).toBe("photo 2");
     expect(underWay()).toEqual([]);
   });
 
@@ -147,7 +168,7 @@ describe("LUT thumbnails when the picture changes", () => {
     expect(underWay()).toEqual([]);
     await show({ previewSource: photo(2), baseReady: true });
     await finishAll();
-    expect(["a", "b", "c"].map(tool.thumbFor)).toEqual(Array(3).fill("photo 2"));
+    expect(["a", "b", "c"].map(tool.thumbs.get)).toEqual(Array(3).fill("photo 2"));
   });
 
   it("draws nothing for the cells out of view, nor for the ones that had theirs until they ask", async () => {
@@ -155,14 +176,14 @@ describe("LUT thumbnails when the picture changes", () => {
     await ask("a", "b", "c", "d");
     await leave("d"); // scrolled away
     await finishAll();
-    expect(["a", "b", "c", "d"].map(tool.thumbFor)).toEqual([...Array(3).fill("photo 1"), undefined]);
+    expect(["a", "b", "c", "d"].map(tool.thumbs.get)).toEqual([...Array(3).fill("photo 1"), undefined]);
     await leave("a", "b", "c"); // what a cell does once it has its thumbnail
     await show({ previewSource: photo(2) });
     expect(underWay()).toEqual([]);
-    expect(["a", "b", "c"].map(tool.thumbFor)).toEqual(Array(3).fill(undefined));
+    expect(["a", "b", "c"].map(tool.thumbs.get)).toEqual(Array(3).fill(undefined));
     await ask("a");
     await finishAll();
-    expect(tool.thumbFor("a")).toBe("photo 2");
+    expect(tool.thumbs.get("a")).toBe("photo 2");
   });
 
   it("draws one that another of its cells still wants (Favorites and its pack)", async () => {
@@ -171,15 +192,97 @@ describe("LUT thumbnails when the picture changes", () => {
     await leave("a");
     await show({ previewSource: photo(2), baseReady: true });
     await finishAll();
-    expect(tool.thumbFor("a")).toBe("photo 2");
+    expect(tool.thumbs.get("a")).toBe("photo 2");
   });
 
-  it("stops with the tool: what was queued isn't drawn behind another one", async () => {
+  it("stops with the tool: what was queued isn't drawn behind another one, what was under way is kept", async () => {
     await show({ previewSource: photo(1) });
     await ask("a", "b", "c");
     await show({ previewSource: photo(1), active: false });
     await finishAll();
-    expect(["a", "b", "c"].map(tool.thumbFor)).toEqual(Array(3).fill(undefined));
+    expect(["a", "b", "c"].map(tool.thumbs.get)).toEqual(["photo 1", "photo 1", undefined]);
+  });
+});
+
+describe("LUT thumbnails of a list that is left and opened again", () => {
+  const picture = photo(1);
+  const all = ["a", "b", "c"];
+  async function made(props) {
+    await show({ previewSource: picture, ...props });
+    await ask(...all);
+    await finishAll();
+    await leave(...all);
+  }
+
+  it("are there, and none is made again; what was still waiting then is", async () => {
+    await made();
+    await ask("d", "e", "f");
+    await show({ previewSource: picture, active: false });
+    await leave("d", "e", "f");
+    await finishAll();
+    expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill("photo 1"));
+    await show({ previewSource: picture });
+    await ask(...all, "d", "e", "f");
+    expect(underWay()).toEqual(["f of photo 1"]);
+    await finishAll();
+    expect(tool.thumbs.size).toBe(6);
+  });
+
+  it("are of another picture where the photo is another by then", async () => {
+    await made();
+    for (const props of [{ flipX: true }, { previewSource: photo(2) }]) {
+      await show({ previewSource: picture, active: false, ...props });
+      await show({ previewSource: picture, ...props });
+      expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill(undefined));
+      await ask(...all);
+      await finishAll();
+      await leave(...all);
+      expect(tool.thumbs.size).toBe(3);
+    }
+  });
+
+  it("are let go of with the photo, and as the editor closes", async () => {
+    await made({ opening: "1" });
+    await show({ previewSource: picture, active: false, opening: "2" });
+    expect(tool.thumbs.size).toBe(0);
+    await made({ opening: "2" });
+    await show({ previewSource: null, open: false, opening: "2" });
+    expect(tool.thumbs.size).toBe(0);
+  });
+
+  it("are made for the photo opened next with the list still open, though its picture is the same", async () => {
+    await made({ opening: "1" });
+    await leave(...all);
+    await show({ previewSource: picture, opening: "2" });
+    expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill(undefined));
+    await ask(...all);
+    await finishAll();
+    expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill("photo 1"));
+  });
+
+  it("one that could not be made is tried again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await show({ previewSource: picture });
+    await ask("a");
+    for (let i = 0; i < 3; i += 1) await act(async () => pool.jobs.splice(0)[0].reject(new Error("no")));
+    expect([tool.thumbs.get("a"), tool.errors]).toEqual([null, { a: "failed" }]);
+    await leave("a");
+    await show({ previewSource: picture, active: false });
+    await show({ previewSource: picture });
+    await ask("a");
+    await finishAll();
+    expect([tool.thumbs.get("a"), tool.errors.a]).toEqual(["photo 1", undefined]);
+    vi.restoreAllMocks();
+  });
+
+  it("tell only who shows them: the hook, and the editor with it, isn't rendered", async () => {
+    await show({ previewSource: picture });
+    const told = vi.fn();
+    tool.thumbs.subscribe("a", told);
+    await ask(...all);
+    const { length } = renders;
+    await finishAll();
+    expect([told.mock.calls.length, renders.length]).toEqual([1, length]);
   });
 });
 
@@ -202,7 +305,7 @@ describe("LUT thumbnails and the crop", () => {
     await show({ previewSource: picture, active: false, normalizedCrop: crop(0.5) });
     await show({ previewSource: picture, normalizedCrop: crop(0.5) });
     expect(await askedAt("a")).toBeCloseTo(0.75, 2);
-    expect(tool.thumbFor("a")).toBe("photo 1");
+    expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("another crop shows once it has been still for 200 ms, and only then is anything made again", async () => {
@@ -212,11 +315,11 @@ describe("LUT thumbnails and the crop", () => {
       await show({ previewSource: picture, normalizedCrop: crop(width) });
       await wait(150);
       expect(tool.thumbAspect).toBeCloseTo(0.75, 2);
-      expect(tool.thumbFor("a")).toBe("photo 1");
+      expect(tool.thumbs.get("a")).toBe("photo 1");
     }
     await wait(50);
     expect(tool.thumbAspect).toBeCloseTo(0.9, 2);
-    expect(tool.thumbFor("a")).toBe(undefined);
+    expect(tool.thumbs.get("a")).toBe(undefined);
   });
 
   it("a rounding error, or a crop that comes back, is no change", async () => {
@@ -228,7 +331,7 @@ describe("LUT thumbnails and the crop", () => {
     await wait(100);
     await show({ previewSource: picture, normalizedCrop: crop(0.5) });
     await wait(1000);
-    expect(tool.thumbFor("a")).toBe("photo 1");
+    expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("a turn, a mirror or another picture shows at once, with the crop it comes with", async () => {
@@ -236,13 +339,13 @@ describe("LUT thumbnails and the crop", () => {
     await askedAt("a");
     await show({ previewSource: picture, ...turned, normalizedCrop: { x: 0, y: 0, width: 1, height: 0.5 } });
     expect(tool.thumbAspect).toBeCloseTo(4 / 3, 2);
-    expect(tool.thumbFor("a")).toBe(undefined);
+    expect(tool.thumbs.get("a")).toBe(undefined);
     await show({ previewSource: picture, ...turned, flipX: true, normalizedCrop: { x: 0, y: 0, width: 0.75, height: 0.5 } });
     expect(tool.thumbAspect).toBeCloseTo(1, 2);
     const next = { mark: 2, width: 600, height: 400 };
     await show({ previewSource: next, ...turned, flipX: true, normalizedCrop: null });
     expect(await askedAt("a")).toBeCloseTo(2 / 3, 2);
-    expect(tool.thumbFor("a")).toBe("photo 2");
+    expect(tool.thumbs.get("a")).toBe("photo 2");
   });
 
   it("a crop still moving when the tool is left is not made behind another one", async () => {
@@ -829,11 +932,11 @@ describe("LUT thumbnails when a LUT's file is replaced", () => {
     await finishAll();
     await leave("a", "b");
     await listed(["a", "v2"], ["b", "v1"]);
-    expect([tool.thumbFor("a"), tool.thumbFor("b")]).toEqual([undefined, "photo 1"]);
+    expect([tool.thumbs.get("a"), tool.thumbs.get("b")]).toEqual([undefined, "photo 1"]);
     await ask("a");
     expect(revisions()).toEqual(["a v2"]);
     await finishAll();
-    expect(tool.thumbFor("a")).toBe("photo 1");
+    expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("one under way is made of the new file, and the old file's is dropped, though its cell asks once", async () => {
@@ -844,9 +947,9 @@ describe("LUT thumbnails when a LUT's file is replaced", () => {
     expect(revisions()).toEqual(["a v1", "a v2"]);
     const [old, fresh] = pool.jobs.splice(0);
     await act(async () => old.resolve());
-    expect(tool.thumbFor("a")).toBe(undefined);
+    expect(tool.thumbs.get("a")).toBe(undefined);
     await act(async () => fresh.resolve());
-    expect(tool.thumbFor("a")).toBe("photo 1");
+    expect(tool.thumbs.get("a")).toBe("photo 1");
     expect(underWay()).toEqual([]);
   });
 });
@@ -1085,5 +1188,309 @@ describe("pictures of the photo that come and go", () => {
     expect(tool.grading).toBe(false);
     await done();
     expect(tool.grading).toBe(false);
+  });
+});
+
+describe("the list as it is left", () => {
+  const inList = () => [tool.query, [...tool.collapsed], tool.scrollTop.current, tool.cursor?.id ?? null];
+  const used = async (props) => {
+    await listed(["a", "1"], ["b", "1"]);
+    await show(props);
+    await act(async () => {
+      tool.setQuery("a");
+      tool.toggleCollapsed("user||Pack");
+      tool.select(library.luts[0], "user||Pack");
+    });
+    tool.scrollTop.current = 640;
+  };
+  const asLeft = ["a", ["user||Pack"], 640, "a"];
+
+  it("is found again as long as the photo is open, and is new for the next one", async () => {
+    await show({ opening: "1" });
+    await used({ opening: "1" });
+    expect(inList()).toEqual(asLeft);
+    await show({ opening: "1", active: false });
+    await show({ opening: "1" });
+    expect(inList()).toEqual(asLeft);
+    await show({ opening: "2" });
+    expect(inList()).toEqual(["", [], 0, null]);
+  });
+
+  it("is new where the same photo is opened again", async () => {
+    await show({ opening: "1" });
+    await used({ opening: "1" });
+    await show({ opening: "1", open: false });
+    await show({ opening: "1" });
+    expect(inList()).toEqual(["", [], 0, null]);
+  });
+
+  it("has its groups opened and shut one by one and all at once", async () => {
+    await show({});
+    await listed(["a", "1"]);
+    library.luts = [...library.luts, { ...library.luts[0], id: "b", group: "Other" }];
+    await act(async () => { await tool.refresh(); });
+    const toggled = async (...key) => {
+      await act(async () => tool.toggleCollapsed(...key));
+      return [...tool.collapsed].map((k) => k.split("|")[2]);
+    };
+    expect(await toggled("user||Pack")).toEqual(["Pack"]);
+    expect(await toggled()).toEqual(["Pack", "Other"]);
+    expect(await toggled("user||Pack")).toEqual(["Other"]);
+    expect(await toggled()).toEqual(["Pack", "Other"]);
+    expect(await toggled()).toEqual([]);
+  });
+});
+
+describe("why the LUT that is on can't be applied", () => {
+  const on = (id) => show({ previewSource: photo(1), lut: { id, name: id, strength: 1 } });
+
+  it("is what its file was found to be, or that there is none", async () => {
+    await show({});
+    await listed(["a", "1"], ["bad", "1"]);
+    library.luts[1].error = "not_a_cube";
+    await act(async () => { await tool.refresh(); });
+    const said = [];
+    for (const id of ["a", "bad", "gone"]) {
+      await on(id);
+      said.push(tool.fault);
+    }
+    await show({ previewSource: photo(1) });
+    expect([...said, tool.fault]).toEqual([null, "not_a_cube", "missing", null]);
+  });
+
+  it("is why the photo's own grade failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    pool.gradeCanvas = vi.fn(async () => { throw Object.assign(new Error("no"), { code: "unreadable" }); });
+    await show({});
+    await listed(["a", "1"]);
+    await on("a");
+    expect(tool.fault).toBe("unreadable");
+    vi.restoreAllMocks();
+  });
+});
+
+// The tool as the editor has it: what it does goes into the edit there is.
+describe("the LUT in the editor's history", () => {
+  const entry = (id) => ({ id, name: id });
+  const [REST, TEXT] = [700, "words"];
+  const opened = { w: 600, h: 400 };
+  let editor;
+  let given; // what the tool gets besides
+  function Editor(props) {
+    const view = useEditorView();
+    editor = { ...view, ...useEditDocument(view) };
+    const { editorState, editorStateRef, apply, record, browse, endBrowse } = editor;
+    tool = useLutTool({
+      open: true, opening: "1", active: true, previewSource: null, lut: editorState.lut, editorStateRef,
+      apply, record, browse, endBrowse, ...props,
+    });
+    return null;
+  }
+  const showEditor = (props = {}) => {
+    given = { ...given, ...props };
+    return act(async () => root.render(<Editor {...given} />));
+  };
+  const openPhoto = (path) => act(async () => {
+    editor.end();
+    editor.seed(BASE_STATE, { s1: opened, source: { assetId: 1, path } });
+  });
+  const run = (fn) => act(async () => fn());
+  const wait = (ms) => act(async () => vi.advanceTimersByTime(ms));
+  const press = (...ids) => run(() => ids.forEach((id) => tool.browseTo(entry(id), "pack")));
+  const at = () => [editor.historyIndexRef.current, editor.historyRef.current.length];
+  const on = () => editor.editorState.lut?.id ?? null;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    const kept = new Map();
+    vi.stubGlobal("localStorage", { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) });
+    given = {};
+    await showEditor();
+    await openPhoto("/a.jpg");
+    await run(() => editor.commitLayers(() => [{ ...createDefaultLayer({ text: TEXT }), id: "t" }]));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("the one the arrow keys stop on is a step after 0.7 s, and a recent one", async () => {
+    await press("a", "b");
+    await wait(REST - 1);
+    await press("c");
+    await wait(REST - 1);
+    expect([on(), ...at(), ...library.used]).toEqual(["c", 1, 2]);
+    await wait(1);
+    expect([on(), ...at(), ...library.used]).toEqual(["c", 2, 3, "c"]);
+    await run(() => editor.undo());
+    expect([on(), editor.layers.length]).toEqual([null, 1]);
+  });
+
+  const faded = (doc) => setNodeFields(doc, "t", { opacity: 0.5 });
+  it.each([
+    ["a command", () => editor.command(faded), () => editor.layers[0].opacity === 0.5],
+    ["a commit", () => editor.commitLayers((layers) => layers.map((l) => ({ ...l, opacity: 0.5 }))), () => editor.layers[0].opacity === 0.5],
+    ["a crop", () => editor.record({ ...editor.editorStateRef.current, quarterTurns: 1 }), () => editor.editorState.quarterTurns === 1],
+    ["a gesture", () => {
+      for (const opacity of [0.9, 0.5]) editor.applyDoc((doc) => setNodeFields(doc, "t", { opacity }));
+    }, () => editor.layers[0].opacity === 0.5, () => editor.commitCurrent()],
+  ])("%s before that is a step after the LUT's own, and an undo takes back that one alone", async (_what, edit, isDone, release = () => {}) => {
+    await press("a", "b");
+    await wait(300);
+    await run(edit);
+    await wait(REST); // the arrows' timer, during the gesture
+    await run(release);
+    expect([on(), ...at(), isDone()]).toEqual(["b", 3, 4, true]);
+    expect(library.used).toEqual(["b"]);
+    await run(() => editor.undo());
+    expect([on(), isDone()]).toEqual(["b", false]);
+    await run(() => editor.undo());
+    expect([on(), editor.layers.length]).toEqual([null, 1]);
+  });
+
+  it("an undo before that takes the LUT back and nothing before it, and it is no recent one", async () => {
+    await press("a", "b");
+    await wait(300);
+    await run(() => editor.undo());
+    await wait(REST);
+    expect([on(), editor.layers.length, ...at()]).toEqual([null, 1, 1, 3]);
+    expect(library.used).toEqual([]);
+    await run(() => editor.redo());
+    expect(on()).toBe("b");
+  });
+
+  it("the next photo gets nothing of it", async () => {
+    await press("a");
+    await wait(300);
+    await showEditor({ opening: "2" });
+    await openPhoto("/b.jpg");
+    await wait(2 * REST);
+    expect([on(), ...at(), ...library.used]).toEqual([null, 0, 1]);
+  });
+
+  it("nor does one that comes with the same render", async () => {
+    await press("a");
+    await run(() => {
+      editor.end();
+      editor.seed(BASE_STATE, { s1: opened, source: { assetId: 2, path: "/b.jpg" } });
+      given = { ...given, opening: "2" };
+      root.render(<Editor {...given} />);
+    });
+    await wait(2 * REST);
+    expect([on(), ...at(), ...library.used]).toEqual([null, 0, 1]);
+  });
+
+  it("the list left, it is a step at once", async () => {
+    await press("a");
+    await showEditor({ active: false });
+    expect([on(), ...at(), ...library.used]).toEqual(["a", 2, 3, "a"]);
+    await wait(REST);
+    expect(at()).toEqual([2, 3]);
+  });
+
+  it("and with flushBrowse, which is nothing where the arrows weren't", async () => {
+    await press("a");
+    for (let i = 0; i < 2; i += 1) await run(() => tool.flushBrowse());
+    expect([...at(), ...library.used]).toEqual([2, 3, "a"]);
+  });
+
+  it("one imported is on, and so is the copy there was; one that is on already stays", async () => {
+    await listed(["a", "1"]);
+    for (const id of ["new", "a"]) {
+      await run(() => tool.importPaths([id]));
+      expect(on()).toBe(id);
+    }
+    const steps = at();
+    await run(() => tool.importPaths(["a"]));
+    expect([on(), ...at()]).toEqual(["a", ...steps]);
+  });
+
+  it("one imported while the library was being read is found in it all the same", async () => {
+    await listed(["a", "1"]);
+    const scan = Promise.withResolvers();
+    library.scanned = scan.promise;
+    await run(() => { void tool.refresh(); }); // the window is back, as the file dialog closes
+    await run(() => { void tool.importPaths(["new"]); });
+    library.scanned = null;
+    await run(() => scan.resolve());
+    expect([on(), tool.library.luts.length]).toEqual(["new", 2]);
+  });
+
+  it.each([
+    ["the next photo open", { opening: "2" }, () => openPhoto("/b.jpg"), [0, 1]],
+    ["the editor closed", { open: false }, () => run(() => editor.end()), [-1, 0]],
+  ])("one that is in the library only with %s is put on nothing", async (_when, later, leave, steps) => {
+    await listed(["a", "1"]);
+    const scan = Promise.withResolvers();
+    library.scanned = scan.promise;
+    await run(() => { void tool.importPaths(["new"]); });
+    await showEditor(later);
+    await leave();
+    await run(() => scan.resolve());
+    expect([on(), ...at(), tool.library.luts.length]).toEqual([null, ...steps, 2]);
+  });
+
+  it("a click on another is a step after it", async () => {
+    await press("a");
+    await run(() => tool.select(entry("b"), "pack"));
+    expect([on(), ...at(), ...library.used]).toEqual(["b", 3, 4, "a", "b"]);
+    await run(() => editor.undo());
+    expect(on()).toBe("a");
+  });
+
+  it("the strength dragged is one step after it, of the LUT the arrows were on", async () => {
+    const strength = () => editor.editorState.lut.strength;
+    await press("a");
+    for (const value of [0.8, 0.6]) await run(() => tool.setStrength(value));
+    expect(library.used).toEqual(["a"]);
+    await wait(REST);
+    expect([strength(), ...at()]).toEqual([0.6, 2, 3]);
+    await run(() => tool.setStrength(0.6, { commit: true }));
+    expect(at()).toEqual([3, 4]);
+    await run(() => editor.undo());
+    expect([on(), strength()]).toEqual(["a", 1]);
+  });
+
+  it("a strength from 0 asks for the render a RAW is graded on, once, where it is the camera's JPEG still", async () => {
+    const prepareSource = vi.fn(async () => {});
+    const asked = [];
+    for (const base of ["embedded", "apple", "rendering", null]) {
+      await showEditor({ base, prepareSource });
+      await run(() => tool.select(null));
+      await run(() => tool.select(entry("a")));
+      await run(() => tool.setStrength(0.5, { commit: true }));
+      await run(() => tool.setStrength(0, { commit: true }));
+      expect(prepareSource).not.toHaveBeenCalled();
+      for (const value of [0.1, 0.2]) await run(() => tool.setStrength(value));
+      asked.push(prepareSource.mock.calls.length);
+      prepareSource.mockClear();
+    }
+    expect(asked).toEqual([1, 0, 0, 0]);
+  });
+
+  it("Compare held is let go of with the list, and with the LUT", async () => {
+    await run(() => tool.select(entry("a")));
+    const compared = async () => {
+      await run(() => tool.setComparing(true));
+      return tool.comparing;
+    };
+    expect(await compared()).toBe(true);
+    await run(() => tool.stopComparing());
+    expect(tool.comparing).toBe(false);
+    await compared();
+    await showEditor({ active: false });
+    expect(tool.comparing).toBe(false);
+    await showEditor({ active: true });
+    await compared();
+    await run(() => editor.undo());
+    expect([on(), tool.comparing]).toEqual([null, false]);
+    expect(photoOf(editor.edit.doc).children).toHaveLength(1);
+  });
+
+  it("what the cells are given stays the same with every step", async () => {
+    const cells = () => [tool.select, tool.requestThumb, tool.cancelThumb, tool.toggleCollapsed, tool.thumbs, tool.groups, tool.errors, tool.collapsed];
+    await run(() => tool.select(entry("a")));
+    const before = cells();
+    await run(() => tool.setStrength(0.4));
+    await run(() => tool.setStrength(0.4, { commit: true }));
+    await run(() => editor.undo());
+    expect(cells().map((value, i) => value === before[i])).toEqual(before.map(() => true));
   });
 });

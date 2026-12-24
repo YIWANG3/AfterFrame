@@ -1,17 +1,18 @@
 // Open and save timings for big photos, in a throwaway catalog.
 // STEMS=p24,p45,p12,p100 REPS=5 node open-save.js (STEMS: the photos, p24, p45 and p12
-// if not given). TOOL=frame: the editor goes to that tool as it opens (it opens in Crop),
-// and the photo's picture is first drawn there. A photo's first opening in a launch is
+// if not given). PLACE=frame: the editor goes there (places.js) as it opens (it opens in
+// Crop), and the photo's picture is first drawn there. A photo's first opening in a launch is
 // cold (it is decoded); the ones after it find it decoded: for cold ones, launch again.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { PHOTOS, helpers, installSampler, metrics, fmt } = require("./lib");
+const { installPlaces } = require("./places");
 const { launchApp, closeApp, callTool } = helpers;
 
 const REPS = Number(process.env.REPS || 3);
 const STEMS = (process.env.STEMS || "p24,p45,p12").split(",").filter(Boolean);
-const TOOL = process.env.TOOL || null;
+const PLACE = process.env.PLACE || null;
 
 (async () => {
   const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
@@ -24,6 +25,7 @@ const TOOL = process.env.TOOL || null;
     const imported = await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
     console.log("import", imported.status, Date.now() - t, "ms");
     await installSampler(window);
+    await installPlaces(window);
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
     const pick = (stem) => rows.find((r) => r.stem === stem);
     console.log("metrics idle", fmt(await metrics(app)));
@@ -31,11 +33,11 @@ const TOOL = process.env.TOOL || null;
       const row = pick(stem);
       if (!row) { console.log("no row", stem); continue; }
       for (let i = 0; i < REPS; i++) {
-        const r = await window.evaluate(async ([item, tool]) => {
+        const r = await window.evaluate(async ([item, place]) => {
           const perf = window.__perf;
           perf.start();
           const t0 = performance.now();
-          const marks = await perf.untilOpen(() => window.__afterframeTest.openEditor(item), tool);
+          const marks = await perf.untilOpen(() => window.__afterframeTest.openEditor(item), place);
           // keep sampling 3 s after edit-ready: HD / full-res swaps land here
           await new Promise((r) => setTimeout(r, 3000));
           const s = perf.stop();
@@ -43,7 +45,7 @@ const TOOL = process.env.TOOL || null;
             .filter((e) => e.startTime >= t0 - 1)
             .map((e) => `${decodeURIComponent(e.name).split("/").slice(-2).join("/").slice(-50)} ${Math.round(e.startTime - t0)}→${Math.round(e.responseEnd - t0)}ms ${Math.round((e.encodedBodySize || e.transferSize || 0) / 1024)}KB`);
           return { ...marks, ...s, res };
-        }, [row, TOOL]);
+        }, [row, PLACE]);
         const m = await metrics(app);
         const renderer = m.filter((x) => x.type === "Tab").map((x) => x.mb);
         const gpu = m.filter((x) => x.type === "GPU").map((x) => x.mb);

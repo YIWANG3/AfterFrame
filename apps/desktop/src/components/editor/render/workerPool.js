@@ -5,7 +5,7 @@
 // Why kept. A worker that reads a canvas back holds a context on the GPU, and ending one
 // (terminate(), or the garbage collector) makes the thread that ends it wait until the GPU
 // process has finished that context's work. With the GPU taken by the window's frames
-// (the save's spinner and the Frame tool's pending thumbnails, animated), that wait held
+// (the save's spinner and the templates' pending thumbnails, animated), that wait held
 // the main thread for tens of seconds and the saves stood still: the workers were ended
 // as they answered (PR #610's CI runs, 2026-12-13, reproduced with a software GPU). Nor is
 // one let go without being ended: in Electron 43 a worker nobody references is never

@@ -1,5 +1,5 @@
-// The Frame panel's thumbnails: each template put on the edit (framedDocument) as the
-// panel puts it on, on a small picture of the photo as it is seen (doc/thumbnailDoc.js),
+// The templates' thumbnails: each put on the edit (framedDocument) as a press on it puts
+// it on, on a small picture of the photo as it is seen (doc/thumbnailDoc.js),
 // laid out with an env of their own (frameEnv) and drawn by the render plan
 // (planDocument's thumbnail, the canvas executor) in memory: nothing of them is read back
 // from the GPU, and between two of them whatever is waiting gets to run. With the photo's

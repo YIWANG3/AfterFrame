@@ -5,14 +5,15 @@
 // default one again, in the Reset's step. It is one step, and none where there is nothing
 // to reset. A scroll or a zoom that is not recorded yet is a step before it.
 //
-// The text panel's Reset is of what is on the photo, and the frame panel's of the frame.
+// The artboard panel's Reset is of the frame, and leaves what is on the photo. That goes
+// by being deleted, which leaves the frame.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 
 const W = 1200;
 const H = 800;
@@ -53,12 +54,6 @@ async function edit() {
   };
 }
 
-async function pickTool(tool) {
-  await ctx.window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
 // What a gesture leaves, one step further than before.
 async function step(gesture) {
   const before = await rendered();
@@ -80,7 +75,7 @@ async function dragHandle(selector, dx, dy) {
   await drag(at, { x: at.x + dx, y: at.y + dy });
 }
 
-// In the crop tool, with the wheel over the photo.
+// In Crop, with the wheel over the photo.
 async function zoomIn() {
   const { imageZoom, placement } = await rendered();
   const at = await viewport().boundingBox();
@@ -89,7 +84,7 @@ async function zoomIn() {
   await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(imageZoom * 1.1);
 }
 
-// In the split tool: the region's corner dragged in.
+// In Split: the region's corner dragged in.
 async function dragRegion() {
   await expect(ctx.window.getByTestId("split-region")).toBeVisible();
   const { width } = (await split()).rect;
@@ -97,7 +92,7 @@ async function dragRegion() {
   expect((await split()).rect.width).toBeLessThan(width - 0.05);
 }
 
-// In the frame tool: margins of the photo's colours, with its corners rounded.
+// In the artboard's panel: margins of the photo's colours, with its corners rounded.
 async function addMargins() {
   await step(() => ctx.window.locator('[data-bg-mode="palette"]').click());
   const { canvasPad, canvasPhoto } = await state();
@@ -162,7 +157,7 @@ test.beforeEach(async () => {
   // The panel ratio is remembered: without the one another test picked.
   await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
   await openEditorOn(ctx.window, fixturePath, "crop");
-  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await expect.poll(async () => (await state()).panel).toBe("crop");
 });
 test.afterEach(() => closeEditor(ctx.window));
 
@@ -172,17 +167,17 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
 
   // The margins and the 9:16 canvas first: that holds the artboard's shape through the
   // turns, mirrors, crop and Reset below, so the region dragged after them stays.
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   await addMargins();
   await step(() => ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "9:16" }).click());
 
-  await pickTool("split");
+  await pickTool(ctx.window, "split");
   await expect(ctx.window.getByTestId("split-region")).toBeVisible();
   await step(() => button("1:1").click());
   await dragRegion();
 
   if (!lacks("lut")) {
-    await pickTool("lut");
+    await pickTool(ctx.window, "lut");
     await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
     await step(() => ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Invert']").click());
     await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
@@ -195,7 +190,7 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   const whole = await save("whole.png");
   expect(whole.size[0] / whole.size[1]).toBeCloseTo(9 / 16, 2);
 
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   await step(() => button("90° R").click());
   await step(() => button("Flip H").click());
   await step(() => button("4:5").click());
@@ -221,14 +216,14 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   await expect(edited()).toHaveCount(1);
 
   // It is there in the panels it was set in, and in the file. Looking is no step.
-  await pickTool("split");
+  await pickTool(ctx.window, "split");
   await expect(ctx.window.getByTestId("split-region")).toBeVisible();
   await expect(button("1:1")).toHaveClass(/bg-selected/);
   await expect(ctx.window.getByTestId("split-count")).toHaveText(String(kept.split.count));
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
   await expect(ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "9:16" })).toHaveAttribute("aria-pressed", "true");
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   expect(await edit()).toEqual(after);
   const reset = await save("reset.png");
   expect(reset.size).toEqual(whole.size);
@@ -245,9 +240,9 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
 });
 
 test("on the geometry the photo was opened with, only the zoom goes back, and what can be redone stays", async () => {
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   await addMargins();
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   await step(() => button("90° R").click());
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).quarterTurns).toBe(0);
@@ -270,13 +265,13 @@ test("on the geometry the photo was opened with, only the zoom goes back, and wh
 // split for Reset to make a step of.
 test("a region that Split made anew is no step of Reset's", async () => {
   await step(() => button("90° R").click());
-  await pickTool("split");
+  await pickTool(ctx.window, "split");
   await dragRegion();
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   await step(() => button("90° L").click());
-  await pickTool("split");
+  await pickTool(ctx.window, "split");
   await expect.poll(async () => (await split()).rect.width).toBeCloseTo(1, 2);
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   await zoomIn();
   const before = await edit();
   expect(before.geometry).toEqual(OPENED);
@@ -289,9 +284,9 @@ test("a region that Split made anew is no step of Reset's", async () => {
 // and a region dragged on the cropped one is the default again, in the Reset's step.
 test("of a cropped photo, Reset makes a dragged region the default one again in its step, and one undo brings both back", async () => {
   await step(() => dragHandle('[data-crop-handle="se"]', -160, -20));
-  await pickTool("split");
+  await pickTool(ctx.window, "split");
   await dragRegion();
-  await pickTool("crop");
+  await pickTool(ctx.window, "crop");
   const dragged = await edit();
   expect(dragged.geometry.crop.w).toBeLessThan(0.9);
   expect(dragged.kept.split.auto).toBe(false);
@@ -351,7 +346,7 @@ test("a zoom by an arrow key still held down is a step of its own, which the und
   expect([before.crop, before.imageZoom, before.historyIndex]).toEqual([cropped.crop, cropped.imageZoom, cropped.historyIndex]);
 });
 
-// ── The text and the frame panel's ───────────────────────────────────────────
+// ── The artboard panel's ─────────────────────────────────────────────────────
 
 const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const furthest = (a, b) => {
@@ -366,8 +361,8 @@ const ofFrame = (layer) => layer.fromPreset;
 
 async function openWithCamera() {
   await closeEditor(ctx.window);
-  await openEditorOn(ctx.window, camera, "text");
-  await expect.poll(async () => (await state()).tool).toBe("text");
+  await openEditorOn(ctx.window, camera, "inspect");
+  await expect.poll(async () => (await state()).panel).toBe("artboard");
 }
 
 // A wash, a sticker and a text.
@@ -388,15 +383,15 @@ async function putOnPhoto() {
 // The bar has the camera's name and its logo on it.
 async function applyBar() {
   const framed = await step(() => call("applyFramePreset", "bar-id"));
-  expect(framed.tool).toBe("frame");
+  expect(framed.panel).toBe("artboard");
   expect(framed.layers.filter(ofFrame).map((layer) => layer.presetKey)).toEqual(expect.arrayContaining(["model", "logo"]));
   expect(framed.canvasPad.bottom).toBeGreaterThan(0.05);
   return framed;
 }
 
-// Pressed with nothing left to reset, it is no step. One undo brings back what there was.
-async function expectOneStep(before, after, file) {
-  await button("Reset").click();
+// `press` again, with nothing left for it, is no step. One undo brings back what there was.
+async function expectOneStep(press, before, after, file) {
+  await press();
   const again = await rendered();
   expect([again.historyIndex, again.historyLength]).toEqual([after.historyIndex, after.historyLength]);
   await call("undo");
@@ -409,7 +404,7 @@ async function expectOneStep(before, after, file) {
   await expectSoundDocument(ctx.window);
 }
 
-test("the text panel's Reset takes the texts, stickers and washes off the photo, and leaves the frame", async () => {
+test("the texts, stickers and washes on the photo, deleted at once, leave the frame", async () => {
   await openWithCamera();
   await applyBar();
   const frameAlone = await save("frame-alone.png");
@@ -421,18 +416,20 @@ test("the text panel's Reset takes the texts, stickers and washes off the photo,
   expect(before.layers.filter((layer) => !ofFrame(layer)).map(({ type }) => type)).toEqual(["overlay", "sticker", "text"]);
   const both = { name: "text", ...(await save("text.png")) };
   expect(furthest(both, frameAlone)).toBeGreaterThan(60);
-  await pickTool("text");
 
-  const after = await step(() => button("Reset").click());
+  await call("selectLayers", before.layers.filter((layer) => !ofFrame(layer)).map(({ id }) => id));
+  await expect.poll(async () => (await state()).panel).toBe("multi");
+  const press = () => ctx.window.keyboard.press("Delete");
+  const after = await step(press);
   expect(after.layers).toEqual(before.layers.filter(ofFrame));
-  expect([canvasOf(after), after.tool]).toEqual([canvasOf(before), "text"]);
+  expect([canvasOf(after), after.panel]).toEqual([canvasOf(before), "artboard"]);
   // The bar, the camera's name and its logo are in the file as they were.
-  expect(furthest(await save("text-reset.png"), frameAlone)).toBeLessThan(4);
+  expect(furthest(await save("deleted.png"), frameAlone)).toBeLessThan(4);
   await expect(edited()).toHaveCount(1);
-  await expectOneStep(before, after, both);
+  await expectOneStep(press, before, after, both);
 });
 
-test("the frame panel's Reset takes the frame away, and leaves what is on the photo", async () => {
+test("the artboard panel's Reset takes the frame away, and leaves what is on the photo", async () => {
   await openWithCamera();
   const bare = await putOnPhoto();
   const photoAlone = await save("photo-alone.png");
@@ -442,10 +439,11 @@ test("the frame panel's Reset takes the frame away, and leaves what is on the ph
   const both = { name: "frame", ...(await save("frame.png")) };
   expect(both.size[1]).toBeGreaterThan(H + 40);
 
-  const after = await step(() => button("Reset").click());
+  const press = () => button("Reset").click();
+  const after = await step(press);
   expect(after.layers).toEqual(bare.layers);
-  expect([canvasOf(after), after.tool]).toEqual([canvasOf(bare), "frame"]);
+  expect([canvasOf(after), after.panel]).toEqual([canvasOf(bare), "artboard"]);
   // Neither the bar nor anything on it is in the file.
   expect(furthest(await save("frame-reset.png"), photoAlone)).toBeLessThan(4);
-  await expectOneStep(before, after, both);
+  await expectOneStep(press, before, after, both);
 });

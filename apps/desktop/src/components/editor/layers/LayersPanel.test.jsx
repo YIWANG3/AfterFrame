@@ -96,7 +96,7 @@ const amongSiblings = (doc) => (ids, to) => (
 );
 const anyAction = () => ({ group: null, ungroup: null, attach: null, detach: null, detachFrame: null });
 function panel(props = {}) {
-  const all = { shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), t, size: "6000 × 4500", ...props };
+  const all = { shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), onPick: vi.fn(), t, size: "6000 × 4500", ...props };
   return hookHost(LayersPanel, { allows: amongSiblings(all.doc), actionsOf: anyAction, ...all });
 }
 const rowsOf = (host) => elementsOf(host.tree).filter((el) => el.type === LayerRow).map((el) => el.props);
@@ -133,14 +133,14 @@ describe("the panel", () => {
   });
 
   it("selects the row clicked; ⇧, ⌘ or Ctrl adds it or takes it away", () => {
-    const onSelectionChange = vi.fn();
-    const host = panel({ selectedIds: new Set(["a"]), onSelectionChange });
+    const onPick = vi.fn();
+    const host = panel({ selectedIds: new Set(["a"]), onPick });
     rowProps(host, "s").onSelect({});
-    expect(onSelectionChange).toHaveBeenLastCalledWith(new Set(["s"]));
+    expect(onPick).toHaveBeenLastCalledWith(new Set(["s"]));
     for (const mod of ["shiftKey", "metaKey", "ctrlKey"]) {
       expect(togglesSelection({ [mod]: true })).toBe(true);
       rowProps(host, "s").onSelect({ [mod]: true });
-      const toggle = onSelectionChange.mock.lastCall[0];
+      const toggle = onPick.mock.lastCall[0];
       expect(toggle(new Set(["a"]))).toEqual(new Set(["a", "s"]));
       expect(toggle(new Set(["a", "s"]))).toEqual(new Set(["a"]));
     }
@@ -196,12 +196,12 @@ describe("the panel", () => {
   });
 
   it("⇧ or ⌘ adds a group in place of what is in it that was selected, and one in it in place of the group", () => {
-    const onSelectionChange = vi.fn();
-    const host = panel({ ...edited((doc) => gathered(doc, ["a", "s"], createGroup({ id: "g" }))), selectedIds: new Set(["s"]), onSelectionChange });
+    const onPick = vi.fn();
+    const host = panel({ ...edited((doc) => gathered(doc, ["a", "s"], createGroup({ id: "g" }))), selectedIds: new Set(["s"]), onPick });
     host.render();
     const after = (id, ...was) => {
       rowProps(host, id).onSelect({ shiftKey: true });
-      return onSelectionChange.mock.lastCall[0](new Set(was));
+      return onPick.mock.lastCall[0](new Set(was));
     };
     expect(after("g", "s", "a", "photo")).toEqual(new Set(["photo", "g"]));
     expect(after("a", "g", "frame")).toEqual(new Set(["frame", "a"]));
@@ -312,22 +312,22 @@ describe("the keys on a row", () => {
   });
 
   it("are the tree's: ↓ goes to the next row, and selects it", () => {
-    const onSelectionChange = vi.fn();
-    const event = pressOnRow(panel({ onSelectionChange }), "s", "ArrowDown");
-    expect(onSelectionChange.mock.calls).toEqual([[new Set(["a"])]]);
+    const onPick = vi.fn();
+    const event = pressOnRow(panel({ onPick }), "s", "ArrowDown");
+    expect(onPick.mock.calls).toEqual([[new Set(["a"])]]);
     expect(event.preventDefault).toHaveBeenCalled();
   });
 
   // Its menu, opened from the keys, takes no focus: it is still on the row.
   it("are not, while something is open over the editor: the row's menu", () => {
     keys.owns = false;
-    const onSelectionChange = vi.fn();
-    const host = panel({ onSelectionChange });
+    const onPick = vi.fn();
+    const host = panel({ onPick });
     for (const key of ["ArrowDown", "ArrowUp", "F2", "Enter"]) {
       const event = pressOnRow(host, "s", key);
       expect(event.preventDefault).not.toHaveBeenCalled();
     }
-    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onPick).not.toHaveBeenCalled();
     expect(rowsOf(host).some(({ renaming }) => renaming)).toBe(false);
   });
 });
@@ -494,11 +494,11 @@ describe("the menu on a row", () => {
   const rightClick = (x = 40, y = 50) => ({ clientX: x, clientY: y, currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) } });
 
   it("on a row not selected, selects it and is for it alone; on a selected one, for what is selected", () => {
-    const [onAction, onSelectionChange] = [vi.fn(), vi.fn()];
-    const host = panel({ onAction, onSelectionChange, selectedIds: new Set(["a", "s"]), canPaste: () => true });
+    const [onAction, onPick] = [vi.fn(), vi.fn()];
+    const host = panel({ onAction, onPick, selectedIds: new Set(["a", "s"]), canPaste: () => true });
     rowProps(host, "frame").onMenu(rightClick());
     host.render();
-    expect(onSelectionChange).toHaveBeenLastCalledWith(new Set(["frame"]));
+    expect(onPick).toHaveBeenLastCalledWith(new Set(["frame"]));
     expect(menuOf(host).props).toMatchObject({ x: 40, y: 50 });
     menuOf(host).props.onAction("toggleVisible");
     expect(onAction).toHaveBeenLastCalledWith("toggleVisible", ["frame"]);

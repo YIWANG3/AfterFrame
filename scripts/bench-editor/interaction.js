@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, counted, planDraws, medianOf, fmt } = require("./lib");
+const { installPlaces, goTo } = require("./places");
 const { launchApp, closeApp, callTool } = helpers;
 const { captureElement } = require(path.join(DESKTOP, "e2e/helpers/screenshot.js"));
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
@@ -110,11 +111,12 @@ async function main() {
         const { out, readbacks, draws } = await counted(window, () => sample(window, fn));
         runs.push({ ...out, draws, readbacks: readbacks.total, readbackKinds: readbacks });
         const s = await state(window).catch(() => null);
-        const brief = s && { tool: s.tool, crop: s.cropRect && [s.cropRect.width, s.cropRect.height].map(Math.round), angle: s.freeAngle, zoom: s.imageZoom && +s.imageZoom.toFixed(3), turns: s.quarterTurns, hist: s.historyLength, layers: s.layers.length, pad: s.canvasPad, tier: s.planTier };
+        const brief = s && { panel: s.panel, crop: s.cropRect && [s.cropRect.width, s.cropRect.height].map(Math.round), angle: s.freeAngle, zoom: s.imageZoom && +s.imageZoom.toFixed(3), turns: s.quarterTurns, hist: s.historyLength, layers: s.layers.length, pad: s.canvasPad, tier: s.planTier };
         console.log(key, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)), "| state", fmt(brief));
         if (reset) await reset();
       } catch (e) {
         console.log(key, "FAILED", e.message.split("\n")[0]);
+        process.exitCode = 1;
       }
     }
     if (runs.length > 1) console.log(key, "median", fmt(medianOf(runs)));
@@ -130,6 +132,7 @@ async function main() {
         console.log(key, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)));
       } catch (e) {
         console.log(key, "FAILED", e.message.split("\n")[0]);
+        process.exitCode = 1;
       }
     }
     if (runs.length > 1) console.log(key, "median", fmt(medianOf(runs)));
@@ -139,6 +142,7 @@ async function main() {
     if (process.env.WINDOW) console.log("window", fmt(await sizeWindow(app, window, process.env.WINDOW.split("x").map(Number))));
     await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
     await installSampler(window);
+    await installPlaces(window);
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
     const row = rows.find((r) => r.stem === STEM);
     const openPhoto = async () => {
@@ -152,7 +156,7 @@ async function main() {
     };
     await openPhoto();
     await pause(3000);
-    await window.evaluate(() => window.__afterframeTest.setTool("crop"));
+    await goTo(window, "crop");
     await pause(500);
     const vp = window.locator("[data-editor-viewport='true']");
     const box = await vp.boundingBox();
@@ -237,29 +241,29 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
     });
     await pause(400);
   };
-  await api(window, "setTool", "text");
+  await goTo(window, "layers");
   await pause(600);
   await panAndWheel("");
-  await api(window, "setTool", "frame");
+  await goTo(window, "frame");
   await pause(800);
   await api(window, "applyFramePreset", "blur-card");
   await pause(1500);
-  await api(window, "setTool", "text");
+  await goTo(window, "layers");
   await pause(800);
   await panAndWheel("-framed");
-  await api(window, "setTool", "frame");
+  await goTo(window, "frame");
   await pause(600);
   await api(window, "clearFramePreset");
-  await api(window, "setTool", "text");
+  await goTo(window, "layers");
   await pause(800);
 
   // The window made smaller and larger again, 30 steps each way, a frame apart, in a
   // frame (blur-card): the artboard is stretched, and drawn at its new size once still.
-  await api(window, "setTool", "frame");
+  await goTo(window, "frame");
   await pause(600);
   await api(window, "applyFramePreset", "blur-card");
   await pause(1500);
-  await api(window, "setTool", "text");
+  await goTo(window, "layers");
   await pause(800);
   // Smaller, still for half a second, larger again, still: `draws` counts the ones once
   // still too, so the draws while it changed and after it stopped are printed apart, for
@@ -281,10 +285,10 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
     }
     console.log("window-resize", "draws", ways.join("; "));
   });
-  await api(window, "setTool", "frame");
+  await goTo(window, "frame");
   await pause(600);
   await api(window, "clearFramePreset");
-  await api(window, "setTool", "text");
+  await goTo(window, "layers");
   await pause(600);
 
   // From a crop of 30 % let go of (the crop tool left for the text tool) to the sharp
@@ -296,7 +300,7 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
   await timed(`window-roi${roiAngle ? `-angle${roiAngle}` : ""}`, async () => {
     await openPhoto();
     await pause(1500);
-    await api(window, "setTool", "crop");
+    await goTo(window, "crop");
     await pause(600);
     await cropTo(window, 0.3, roiAngle);
     await api(window, "waitForRender");
@@ -306,16 +310,8 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
     const poll = (async () => { while (polling) { for (const m of await metrics(app)) if (m.type in peaks) peaks[m.type] = Math.max(peaks[m.type], m.mb); await pause(50); } })();
     const { out, draws, readbacks } = await counted(window, () => sample(window, () => window.evaluate(async () => {
       const t0 = performance.now();
-      window.__afterframeTest.setTool("text");
-      await new Promise((resolve, reject) => {
-        const tick = () => {
-          if (window.__afterframeTest.getState().planTier === "roi") return resolve();
-          if (performance.now() - t0 > 20000) return reject(new Error("no sharp raster in 20 s"));
-          requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      });
-      window.__roiMs = performance.now() - t0;
+      window.__place.go("layers");
+      window.__roiMs = await window.__place.until("layers", () => window.__afterframeTest.getState().planTier === "roi", 20000) - t0;
     })));
     polling = false;
     await poll;
@@ -331,26 +327,22 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
 
   // From a tool's button to the first frame with the stage's picture settled again, and
   // how many frames in between had none (getPlanCanvas().settled false).
+  const placeOf = { crop: "crop", text: "layers", frame: "frame" };
   for (const [from, to] of [["crop", "text"], ["text", "crop"], ["crop", "frame"], ["frame", "crop"]]) {
     await timed(`tool-switch ${from}-${to}`, async () => {
-      await api(window, "setTool", from);
+      await goTo(window, placeOf[from]);
       await pause(800);
-      const { out, draws, readbacks } = await counted(window, () => sample(window, () => window.evaluate(async (tool) => {
+      const { out, draws, readbacks } = await counted(window, () => sample(window, () => window.evaluate(async (name) => {
         const t0 = performance.now();
-        window.__afterframeTest.setTool(tool);
+        window.__place.go(name);
         let unsettled = 0;
-        await new Promise((resolve) => {
-          const tick = () => {
-            const plan = window.__afterframeTest.getPlanCanvas?.();
-            if (plan?.settled && window.__afterframeTest.getState().tool === tool) return resolve();
-            unsettled += 1;
-            if (performance.now() - t0 > 10000) return resolve();
-            requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
+        const at = await window.__place.until(name, () => {
+          if (window.__afterframeTest.getPlanCanvas?.()?.settled) return true;
+          unsettled += 1;
+          return false;
         });
-        window.__switch = { ms: performance.now() - t0, unsettled };
-      }, to)));
+        window.__switch = { ms: at - t0, unsettled };
+      }, placeOf[to])));
       const { ms, unsettled } = await window.evaluate(() => window.__switch);
       return { ms: Math.round(ms), unsettledFrames: unsettled, longestTask: out.longestTask, draws, readbacks: readbacks.total };
     });
@@ -358,7 +350,7 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
 
   // The split tool's region moved about: the stage picture is not drawn again for it
   // (its data-split-picture-gen stays; R4's I7).
-  await api(window, "setTool", "split");
+  await goTo(window, "split");
   await window.waitForSelector("[data-split-picture='ready']", { timeout: 30000 }).catch(() => {});
   await pause(600);
   const splitGen = () => window.evaluate(() => document.querySelector("[data-split-picture-gen]")?.getAttribute("data-split-picture-gen") ?? null);
@@ -386,7 +378,7 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
       await cropTo(window, share);
       await api(window, "waitForRender");
     }
-    await api(window, "setTool", afterText ? "text" : "crop");
+    await goTo(window, afterText ? "layers" : "crop");
     if (afterText) await window.waitForFunction(() => window.__afterframeTest.getState().planTier === "roi", null, { timeout: 30000 });
     await pause(1000);
     const peaks = { Tab: 0, GPU: 0 };
@@ -400,7 +392,7 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
       };
       const was = gens();
       const t0 = performance.now();
-      window.__afterframeTest.openTool("split");
+      window.__place.go("split");
       const marks = {};
       await new Promise((resolve, reject) => {
         const tick = () => {
@@ -512,7 +504,7 @@ async function splitLutSegment({ app, window, timed, openPhoto, userDataDir }) {
         let softAt = null;
         const a0 = { ...window.__lutApplies };
         const start = performance.now();
-        if (what === "split") window.__afterframeTest.openTool("split");
+        if (what === "split") window.__place.go("split");
         else window.__afterframeTest[what]();
         await new Promise((resolve, reject) => {
           const tick = () => {
@@ -548,20 +540,20 @@ async function splitLutSegment({ app, window, timed, openPhoto, userDataDir }) {
       ["preview", 0.85, "lut"], ["crop0.3", 0.3, "lut"], ["whole", 0.25, "crop"],
       ["largest", 0.9937, "lut", { at: { cx: 0.5003, cy: 0.4998 }, straight: true }],
     ].filter(([name]) => !only.length || only.includes(name));
-    for (const [name, share, tool, { at, straight = false } = {}] of variants) {
+    for (const [name, share, place, { at, straight = false } = {}] of variants) {
       const turn = straight ? 0 : angle;
       await openPhoto();
       await pause(1500);
-      await api(window, "setTool", "lut");
+      await goTo(window, "lut");
       await api(window, "refreshLuts");
       await window.locator("[data-lut-cell][data-lut-name='Bench Square']").first().click();
       await waitFor(() => window.__afterframeTest.getLutState().gradedReady === true);
       await window.getByTestId("lut-strength").fill("100");
       await waitFor(() => window.__afterframeTest.getLutState().lut?.strength === 1);
-      if (tool !== "lut") await api(window, "setTool", tool);
+      if (place !== "lut") await goTo(window, place);
       await cropTo(window, share, turn, at);
       await api(window, "waitForRender");
-      if (tool === "lut" && share < 1) await waitFor(() => !!window.__afterframeTest.getRoi?.()?.key, null).catch(() => {});
+      if (place === "lut" && share < 1) await waitFor(() => !!window.__afterframeTest.getRoi?.()?.key, null).catch(() => {});
       await pause(1500);
       const first = await measure("split");
       await pause(800);

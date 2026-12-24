@@ -22,8 +22,9 @@ const WEIGHT_OPTIONS = [
 ];
 
 export function WeightSelect({ value, onChange }) {
+  const { t } = useTranslation("editor");
   return (
-    <Select className="flex-1" value={value} onChange={(v) => onChange(Number(v))} options={WEIGHT_OPTIONS} />
+    <Select className="flex-1" value={value} onChange={(v) => onChange(Number(v))} options={WEIGHT_OPTIONS} aria-label={t("text.weight")} />
   );
 }
 

@@ -18,7 +18,7 @@ const isBehind = ({ occlusion }) => !!occlusion && occlusion.z < 1;
  * @param {object} options
  *   picture: that one, held (photoPictures.js)
  *   pixelPath: the file its pixels are read from: the copy held of one that was written over
- *   wantsColors: its colours are asked for whatever the background is (the Frame tool)
+ *   wantsColors: its colours are asked for whatever the background is (the frame's panels)
  */
 export function lookOf(doc, { picture, pixelPath, wantsColors }) {
   const { geometry, adjustments } = photoOf(doc);

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createInstance, deepFreeze } from "../../../../shared/editDocument.mjs";
 import { applyTemplate, frameOf, patchOverride, restoreElement, setHidden, setOverride } from "./frameCommands";
-import { changedKeysOf, changesOf, isChanged } from "./overrides";
-import { builtin, openBoard } from "./testing/boardEdit";
+import { TEXT_STYLE_KEYS } from "../textState";
+import { changedFieldsOf, changedGroupsOf, changedKeysOf, changesOf, isChanged, RESTORE_GROUPS } from "./overrides";
+import { builtin, framed, openBoard } from "./testing/boardEdit";
 import { EXIF, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -41,6 +42,37 @@ describe("which of a template's elements are changed", () => {
     expect(changedKeysOf(frameOf(back))).toEqual(["model"]);
     expect(changedKeysOf(frameOf(restoreElement(patchOverride(back, "model", { locked: true }), "model")))).toEqual([]);
     expect(changedKeysOf(frameOf(setHidden(doc, "model", true)))).toEqual([]);
+  });
+});
+
+describe("the groups of an element's fields the inspector restores", () => {
+  const groupsOf = (field) => Object.keys(RESTORE_GROUPS).filter((group) => RESTORE_GROUPS[group].test(field));
+
+  it("have every field of a text's look in one of them, and no two", () => {
+    expect(TEXT_STYLE_KEYS.filter((field) => groupsOf(field).length !== 1)).toEqual([]);
+    expect(["strikethrough", "strokeWidth", "fillColor", "gradientTo", "bgGradTo", "strokeGradTo", "bold", "align"].map(groupsOf))
+      .toEqual([["decoration"], ["stroke"], ["fill"], ["fill"], ["background"], ["stroke"], ["weight"], ["decoration"]]);
+  });
+
+  it("have none of where it is, its angle, its name, its preset, its eye and its lock", () => {
+    expect(["place", "rotation", "name", "preset", "visible", "locked"].flatMap(groupsOf)).toEqual([]);
+  });
+
+  it("are those of what the tools wrote, in the inspector's order", () => {
+    const edit = framed("bar-full")
+      .change("frame/model", { glow: true, fontSize: 90, x: 0.4, text: "Mine", strokeEnabled: true, strokeWidth: 4 })
+      .change("frame/logo", ({ scale, logoRef }) => ({ outlineWidth: 3, opacity: 40, scale: scale * 2, logoRef: { ...logoRef, color: "#ff0000" } }));
+    const frame = frameOf(edit.doc);
+    expect(changedGroupsOf(frame, "model")).toEqual(["words", "size", "stroke", "glow"]);
+    expect(changedFieldsOf(frame, "model", "stroke").sort()).toEqual(["strokeEnabled", "strokeWidth"]);
+    expect(changedGroupsOf(frame, "logo")).toEqual(["opacity", "height", "outline", "logo"]);
+    expect(changedFieldsOf(frame, "logo", "logo").sort()).toEqual(["source", "tint"]);
+    expect(changedGroupsOf(frame, "lens")).toEqual([]);
+  });
+
+  it("are none of one detached", () => {
+    const node = instance({ overrides: { model: { fontSize: 90 } }, detached: ["model"] });
+    expect([changedGroupsOf(node, "model"), changedFieldsOf(node, "model", "size")]).toEqual([[], []]);
   });
 });
 

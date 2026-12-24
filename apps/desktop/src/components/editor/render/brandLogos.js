@@ -1,6 +1,6 @@
 // The logo registry as frames use it: the built-in brand marks with the
 // user's choices folded in (watermarkProfile.brandLogos → one of my logos,
-// frameLogos.withBrandLogos). The editor's Frame tool and the agent's
+// frameLogos.withBrandLogos). The editor's frames and the agent's
 // apply_frame both load it here, so a choice shows the same everywhere.
 
 import api from "../../../api";

@@ -36,7 +36,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, sizeWindow } = require("./helpers/app");
+const {
+  launchApp, closeApp, closeEditor, insert, openEditorOn, openTool, expectSoundDocument, sizeWindow, wideStage, layersPanelAsLaunched,
+} = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
@@ -152,17 +154,18 @@ test.afterAll(async () => {
 
 test.afterEach(async () => {
   if (await backdoor("getEditorOpen")) await expectSoundDocument(ctx.window);
+  await layersPanelAsLaunched(ctx.window);
 });
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-// `record`: opened on its catalog record, as the grid opens it, which carries what a
-// template and a bound text read (its camera).
-async function open(file, tool = "text", { record = false } = {}) {
+// Opened with the right card at `key` (openTool). `record`: opened on its catalog record, as
+// the grid opens it, which carries what a template and a bound text read (its camera).
+async function open(file, key = "inspect", { record = false } = {}) {
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   const item = record ? await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file) : file;
   await openEditorOn(ctx.window, item);
-  await openTool(ctx.window, tool);
+  await openTool(ctx.window, key);
   await backdoor("waitForRender");
 }
 
@@ -434,10 +437,10 @@ for (const framed of [false, true]) {
   test(`${name}: text and a sticker with a glow, a shadow and an outline: the stage against the file and the plan`, async () => {
     test.setTimeout(120_000);
     if (framed) {
-      await open(photos.large, "frame");
+      await open(photos.large, "artboard");
       await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
       await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
-      await openTool(ctx.window, "text");
+      await openTool(ctx.window, "inspect");
     } else {
       await open(photos.large);
     }
@@ -669,10 +672,11 @@ test("4b: a text behind the subject dragged half off the artboard, then wholly, 
 test("5: a hidden layer has no pixels on the stage", async () => {
   await open(photos.paper);
   await putLayers([text("hidden", { text: "Hidden", fontSize: 140, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5 })]);
-  const view = { x: 0, y: 0, w: 0, h: 0 };
+  // Beside the card, whose colours have a magenta of their own.
+  const stage = await stageClear();
   const all = async () => {
     const shot = await viewShot();
-    return inkBox(shot, { ...view, w: shot.raw.width, h: shot.raw.height }, isMagenta)?.count ?? 0;
+    return inkBox(shot, onShot(shot, stage), isMagenta)?.count ?? 0;
   };
   const shown = await all();
   expect(shown, "seen before it is hidden").toBeGreaterThan(500);
@@ -688,7 +692,8 @@ test("5: a hidden layer has no pixels on the stage", async () => {
 // Through the modal, as a sticker of its own (24-handwriting's addHandwriting).
 async function addHandwriting(words) {
   const before = (await state()).layers.map(({ id }) => id);
-  await ctx.window.getByTitle("AI handwriting").click();
+  await insert(ctx.window, "sticker");
+  await ctx.window.getByTestId("sticker-handwriting").click();
   await ctx.window.getByTestId("handwriting-text-input").fill(words);
   await ctx.window.getByTestId("handwriting-generate").click();
   await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
@@ -708,12 +713,12 @@ const MARGIN_OF_BOX = 0.15;
 
 test("6: a handwriting on the artboard is hit where its ink is", async () => {
   test.setTimeout(90_000);
-  await open(photos.paper, "frame");
+  await open(photos.paper, "artboard");
   await backdoor("setPad", { bottom: 0.3 });
   await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.3);
   await ctx.window.locator('[data-bg-color="#000000"]').click();
   await expect.poll(async () => (await state()).canvasBg?.color ?? null).toBe("#000000");
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   const id = await addHandwriting("墨迹的框");
   await backdoor("waitForRender");
   // Into the middle of the black margin below the photo.
@@ -1026,10 +1031,10 @@ const NODE_AT_HIT = 1; // css px
 
 test("9: a text dragged into a margin: at every frame drawn once, where its hit box is", async () => {
   test.setTimeout(90_000);
-  await open(photos.paper, "frame");
+  await open(photos.paper, "artboard");
   await backdoor("setPad", { bottom: 0.5 });
   await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await putLayers([text("words", { text: "Margin", fontSize: 90, fillColor: MAGENTA, x: 0.5, y: 0.85 })]);
   expect((await state()).attachedLayers).toEqual(["words"]);
   const s = await state();
@@ -1198,10 +1203,10 @@ test("11 with no frame: a text whose font comes late is drawn again when it come
 
 test("11: a text whose font comes late is drawn again when it comes; a font menu opened makes nothing again", async () => {
   test.setTimeout(90_000);
-  await open(photos.paper, "frame");
+  await open(photos.paper, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.05);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   expect(await ctx.window.evaluate(() => document.fonts.check('100 90px "Inter"')), "the face not loaded yet").toBe(false);
   const before = (await layerCanvas())?.rasters ?? 0;
   const layer = text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_FONT });
@@ -1519,7 +1524,7 @@ function inkCount(raw, ground, over = false) {
   return count;
 }
 
-// What of the viewport is the stage's (css px of the page): left of the tool's panel and rail
+// What of the viewport is the stage's (css px of the page): left of the cards on the right
 // and right of the layers panel (or its button), which are over it, CHROME_SHADOW clear of
 // their shadows (read: the panel's shades the stage up to 41 screen px, 20.5 css px, left of
 // its box in the default window).
@@ -1623,6 +1628,7 @@ function panAndRead(px) {
 for (const kind of ["glyphs", "effects"]) {
   test(`13 (${kind}): past the cap, a text is a piece of the view: sharp zoomed in, soft only where a pan has just uncovered, sharp again once still`, async () => {
     test.setTimeout(240_000);
+    await wideStage(ctx.window);
     const make = (k) => [(kind === "effects" ? effectsText : glyphsText)("past", k)];
     const { lc: start } = await pastTheCap(make);
     await expectPiece("past", "zoomed in");
@@ -1966,15 +1972,16 @@ async function framedZoom(what) {
 
 test("13b: in a frame past its caps, what is seen is drawn at the stage's density: the bar's edge sharp, a text a piece over it, a pan past its margin drawn once still", async () => {
   test.setTimeout(240_000);
+  await wideStage(ctx.window);
   let framed = null;
   const opened = async () => {
-    await open(photos.midCamera, "frame", { record: true });
+    await open(photos.midCamera, "artboard", { record: true });
     await expect.poll(async () => {
       await backdoor("applyFramePreset", "bar-id");
       return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
     }, { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-    await openTool(ctx.window, "text");
+    await openTool(ctx.window, "inspect");
     framed = (await state()).layers.filter((l) => l.fromPreset);
   };
   await opened();
@@ -2096,14 +2103,14 @@ const planWindow = () => ctx.window.evaluate(() => {
   const box = el.getBoundingClientRect();
   return { width: el.width, height: el.height, density: el.width / box.width };
 });
-// 13b's photo in bar-id, in the text tool, the stage read by installStageReader.
+// 13b's photo in bar-id, in Properties, the stage read by installStageReader.
 async function openFramedBig() {
-  await open(photos.midCamera, "frame", { record: true });
+  await open(photos.midCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await installStageReader();
   await stageSettled();
 }
@@ -2407,14 +2414,15 @@ async function deferredStage(cdp, stage, open) {
   expect([now.width, now.height], `the stage's viewport on a page of ${at.width} × ${at.height}`).toEqual([stage.width, stage.height]);
   return { page: at, first: [was.width, was.height] };
 }
-// 13b's photo in bar-id, in the frame tool (its panel's sliders), the stage read by
+// 13b's photo in bar-id, at the photo's panel (its sliders), the stage read by
 // installStageReader.
 async function openFramedPanel() {
-  await open(photos.midCamera, "frame", { record: true });
+  await open(photos.midCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
+  await openTool(ctx.window, "image");
   await expect(ctx.window.getByTestId("frame-photo-radius")).toBeVisible();
   await installStageReader();
   await stageSettled();
@@ -2498,6 +2506,7 @@ test("13e: at the fit past the caps a panel's slider moved does not draw the win
 
     // A click on a background (a step made at once) and its undo: each draws the window at once,
     // two frames after, well inside STILL_MS.
+    await openTool(ctx.window, "artboard");
     const bg = (await state()).canvasBg?.color === "#000000" ? "#ffffff" : "#000000";
     const atOnce = (how) => ctx.window.evaluate(async ({ how: what, bg: color }) => {
       if (what === "click") document.querySelector(`[data-bg-color="${color}"]`).click();
@@ -2530,6 +2539,7 @@ function drawnAtEachStep(what, { before, during, atRelease, settled }) {
 
 test("13f: zoomed in past the caps (13b's zoom) a panel's slider dragged draws the window at each step, shown", async () => {
   test.setTimeout(240_000);
+  await wideStage(ctx.window);
   await openFramedPanel();
   const { zoom } = await framedZoom("13f");
   await zoomAt(await middleOfStage(), zoom);
@@ -2698,13 +2708,13 @@ const SNAP_PX = 6; // as near as TextCanvas snaps from
 
 test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit box goes with the pointer, the snap line is on it, the words are drawn in it", async () => {
   test.setTimeout(120_000);
-  await open(photos.tinyCamera, "frame", { record: true });
+  await open(photos.tinyCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await backdoor("selectLayers", []);
   await settle();
   const { id } = (await state()).artboardLayers.find(({ element }) => element === "model");
@@ -2800,7 +2810,7 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
 // css px, half a screen px at DPR 1.
 test("15: a text on the photo bound to the camera, the EXIF late: the hit box and the editor have the words drawn", async () => {
   test.setTimeout(90_000);
-  await open(photos.camera, "text", { record: true });
+  await open(photos.camera, "inspect", { record: true });
   await putLayers([text("bound", {
     text: "Leica Q3", tokenSource: { content: "{camera_model}" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4,
     bgMode: "solid", bgColor: BLOCK, bgOpacity: 100, bgPadTop: 0, bgPadRight: 0, bgPadBottom: 0, bgPadLeft: 0, bgRadius: 0,
@@ -2808,14 +2818,14 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   const box = ctx.window.locator('[data-editor-layer-wrapper="bound"] > div').first();
   // No EXIF read yet: the words it last had.
   expect((await box.innerText()).trim()).toBe("Leica Q3");
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
   // The EXIF has come: the template's words read the camera.
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await backdoor("selectLayers", []);
   await settle();
   const words = (await box.innerText()).trim();
@@ -2887,12 +2897,12 @@ function runEnd({ raw, k, box }, y, from, is) {
 
 test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where its depth hides a layer are where the plan draws them", async () => {
   test.setTimeout(120_000);
-  await open(photos.tiny, "frame");
+  await open(photos.tiny, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
   await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
   await ctx.window.locator('[data-bg-color="#000000"]').click();
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
   await backdoor("selectLayers", []);
   await settle();
@@ -3038,13 +3048,14 @@ const middleOfStage = async () => {
 
 test("17: in a frame, the stage is drawn on the file's lattice at the width it has: after a zoom, a pan, the layers panel and a window resize", async () => {
   test.setTimeout(300_000);
-  await open(photos.largeCamera, "frame", { record: true });
+  await wideStage(ctx.window);
+  await open(photos.largeCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   const framed = (await state()).layers.filter((l) => l.fromPreset);
   await putLayers([
     ...framed,
@@ -3249,10 +3260,10 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     const big = path.join(tmp, "big.png");
     await sharp({ create: { width: 6000, height: 4000, channels: 3, background: { r: MID, g: MID, b: MID } } }).png().toFile(big);
     await registerPhoto(ctx.window, big);
-    await open(big, "frame");
+    await open(big, "artboard");
     await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
-    await openTool(ctx.window, "text");
+    await openTool(ctx.window, "inspect");
     await stageSettled();
     const at = await middleOfStage();
     const toWidth = async (W) => {
@@ -3298,20 +3309,20 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     readings.pastCaps = { own, ownBacking, beyond: stepOf(beyond), steps };
   }
 
-  // From the crop tool, which has no lattice, to the text tool: on the lattice of the box
-  // fitted to the window view from the first frame the text tool is drawn in, and the frame's
+  // From Crop, which has no lattice, to Properties: on the lattice of the box fitted to the
+  // window view from the first frame Properties is drawn in, and the frame's
   // picture drawn once (the render that turns the lattice on is rendered again with the
   // fitted box before it is committed; G17).
   {
     await openTool(ctx.window, "crop");
     await stageSettled();
     const before = await stageNow();
-    const first = await ctx.window.evaluate(() => new Promise((resolve) => {
+    const first = await ctx.window.evaluate(() => new Promise((resolve, reject) => {
       const t = window.__afterframeTest;
-      t.setTool("text");
+      t.openTool("inspect").catch(reject);
       const tick = () => {
         const s = t.getState();
-        if (s.tool === "text" && s.stageLattice) return resolve({ W: s.stageLattice.W, settled: s.stageLattice.settled });
+        if (s.mode === "properties" && s.stageLattice) return resolve({ W: s.stageLattice.W, settled: s.stageLattice.settled });
         return requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -3319,9 +3330,9 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     await stageSettled();
     const after = await stageNow();
     readings.fromCrop = { first, W: after.lattice?.W, draws: after.plan.draws - before.plan.draws };
-    if (first.settled !== true || first.W !== after.lattice?.W) problems.push(`from the crop tool: the first frame at W ${first.W} (settled ${first.settled}), then ${after.lattice?.W}`);
-    if (after.plan.draws - before.plan.draws !== 1) problems.push(`from the crop tool: the frame's picture drawn ${after.plan.draws - before.plan.draws} times, not once`);
-    onLattice("from the crop tool", after);
+    if (first.settled !== true || first.W !== after.lattice?.W) problems.push(`from Crop: the first frame at W ${first.W} (settled ${first.settled}), then ${after.lattice?.W}`);
+    if (after.plan.draws - before.plan.draws !== 1) problems.push(`from Crop: the frame's picture drawn ${after.plan.draws - before.plan.draws} times, not once`);
+    onLattice("from Crop", after);
   }
   note("17: the stage's lattice at each step (screen px; boxes in css px of the page)", readings);
   expect(problems).toEqual([]);

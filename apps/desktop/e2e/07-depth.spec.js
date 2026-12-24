@@ -6,8 +6,8 @@
 // A depth map is of the photo as it is shown, whatever way up its file stores
 // the pixels: the same scene stored turned or mirrored gives the same map. It
 // is kept, so a photo opened again has its depth at once, and one that was cut
-// short (the app quit while writing it) is made again. So has a RAW the LUT tool
-// shows another rendering of. The depth is the photo's: its section is in
+// short (the app quit while writing it) is made again. So has a RAW the LUTs
+// show another rendering of. The depth is the photo's: its section is in
 // Properties' panel of the photo (openTool("image")).
 
 const { test, expect } = require("@playwright/test");
@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, closeEditor, lacks, callToolOk, importAndWait, waitForMcp } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, closeEditor, lacks, callToolOk, importAndWait, waitForMcp, pickTool } = require("./helpers/app");
 const { turnHeifClockwise, writeSyntheticDng, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
@@ -210,10 +210,10 @@ test.describe("Scene depth", () => {
     expect(cachedMaps()).toEqual(maps);
   });
 
-  // The editor opens a RAW on its preview, and the LUT tool puts Apple's render
-  // in its place for as long as it is open: two pictures, each with a map of its
+  // The editor opens a RAW on its preview, and the LUTs put Apple's render
+  // in its place for as long as their page is open: two pictures, each with a map of its
   // own. This one's are of nothing alike, so their masks tell which is shown.
-  test("a RAW's depth stays when the LUT tool shows another rendering of it, and that one's is back when it is opened again", async () => {
+  test("a RAW's depth stays when the LUTs show another rendering of it, and that one's is back when it is opened again", async () => {
     test.skip(!onMacOS() || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
     test.setTimeout(300_000);
     await closeEditor(window);
@@ -246,9 +246,9 @@ test.describe("Scene depth", () => {
       }, red);
       await openTool(window, "image");
     }
-    // To the LUT tool until its render is on screen, and back.
+    // To the photo's LUTs until its render is on screen, and back.
     async function throughLut() {
-      await window.getByTestId("tool-lut").click();
+      await pickTool(window, "lut");
       await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
       await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
       await openTool(window, "image");

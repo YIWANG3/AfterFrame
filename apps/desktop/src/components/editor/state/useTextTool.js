@@ -1,4 +1,4 @@
-// Text tool — new texts, the clipboard and the order of the layers. What is selected
+// New layers on the photo, the clipboard and the order of the layers. What is selected
 // is the editor's (useLayerSelection), and so is a deletion, a command of the
 // document's; the layer STACK + undo/redo, and what was copied, live in the unified
 // history, useEditDocument (commit is its commitLayers). Each action here commits a
@@ -48,9 +48,9 @@ export function useTextTool({
     commit((now) => moveLayerBy(now, id, direction));
   }
 
-  // A new text: in the middle of what the crop keeps of the photo, which is not the
-  // output's where the margins differ, at the size it has on the output.
-  function addText(layer) {
+  // A new text or sticker: in the middle of what the crop keeps of the photo, which is not
+  // the output's where the margins differ, at the size it has on the output.
+  function addLayer(layer) {
     const view = displayBasisRef.current;
     commit((now) => addLayers(now, [layer], view, view.contentCentre));
     setSelectedIds(new Set([layer.id]));
@@ -58,7 +58,7 @@ export function useTextTool({
 
   function addTextLayer(text) {
     const nl = createDefaultLayer({ text: text || "Test Text" });
-    addText(nl);
+    addLayer(nl);
     // Post-add count so callers (e2e) don't wait for a re-render.
     return { id: nl.id, count: layersRef.current.length };
   }
@@ -90,5 +90,5 @@ export function useTextTool({
     setSelectedIds(new Set(top));
   }
 
-  return { moveLayer, addText, addTextLayer, copySelection, pasteClipboard };
+  return { moveLayer, addLayer, addTextLayer, copySelection, pasteClipboard };
 }

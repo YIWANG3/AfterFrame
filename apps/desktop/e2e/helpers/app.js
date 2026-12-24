@@ -371,6 +371,18 @@ function atCiWindow(ctx, check) {
   return atWindowSize(ctx, CI_WINDOW, check);
 }
 
+// The stage as wide as it gets, for a test that zooms far into it or counts its px: the open
+// layers panel leaves it 404 css px in CI's window. After the test, layersPanelAsLaunched.
+const wideStage = (window) => leaveLayersPanel(window, "collapsed");
+const layersPanelAsLaunched = (window) => leaveLayersPanel(window, DEFAULT_LAYERS_PANEL);
+// As the user left it: at once in an open editor (whose method it is), and for the next photo.
+async function leaveLayersPanel(window, state) {
+  await window.evaluate(([key, value]) => {
+    localStorage.setItem(key, JSON.stringify(value));
+    window.__afterframeTest.setLayersPanel?.(value === "open");
+  }, [LAYERS_PANEL_PREF, state]);
+}
+
 async function atWindowSize({ app, window }, size, check) {
   const win = await app.browserWindow(window);
   const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
@@ -625,19 +637,65 @@ async function waitForEditor(window, { preview = false, timeout = 15_000, previe
 
 // Opens the editor on `item` (a browse row, or a file path) through the test
 // backdoor, waits until it can be edited (preview decoded, first snapshot
-// taken) and selects `tool`. closeEditor is the way back: the editor is
-// gone once its Save button is.
-async function openEditorOn(window, item, tool) {
+// taken) and takes its right card to `key` (openTool); without one it is in Crop, as a photo
+// opens. closeEditor is the way back: the editor is gone once its Save button is.
+async function openEditorOn(window, item, key) {
   await window.evaluate((it) => window.__afterframeTest.openEditor(it), item);
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
-  if (tool) await window.evaluate((t) => window.__afterframeTest.setTool(t), tool);
+  if (key) await openTool(window, key);
 }
-// The editor's tool `key` (src/components/editor/editorTools.js: crop, lut, split, text,
-// frame, sticker, ai), opened as a click on the tool rail opens it, once its panel is
-// there: { tool, panel }. A tool this build lacks, or a label, throws.
+// The editor's right card taken to `key`, whatever it shows now, once the edit has begun and
+// the panel is there (src/components/editor/editorTestApi.js): { mode, page, panel }.
+//   crop, split              its two modes, with what is selected as it is
+//   lut, cutout, repaint     the photo's pages, the photo selected
+//   frames, stickers         the insert bar's pages, with what is selected as it is
+//   inspect                  the panel of what is selected, as it is (the artboard's: nothing)
+//   image, artboard          the photo's panel; the artboard's, nothing selected
+// One this build lacks, or any other key, throws.
 async function openTool(window, key) {
   return window.evaluate((k) => window.__afterframeTest.openTool(k), key);
+}
+// The same as a user goes there: by the photo's row in its panel, by the artboard's for Split.
+// So what was selected is let go of for the photo, or for nothing: where it has to stay,
+// openTool. No row leads to a panel of what is selected (inspect, image, artboard): openTool
+// again. Gives getState() once the panel is there and the edit rendered; with
+// `rendered: false`, which is for a look at what is still on its way, once the panel is there.
+const ROWS = {
+  crop: ["image", "image-crop"],
+  lut: ["image", "image-lut"],
+  cutout: ["image", "image-cutout"],
+  repaint: ["image", "image-repaint"],
+  split: ["artboard", "artboard-split"],
+};
+async function pickTool(window, key, { rendered = true } = {}) {
+  const [panel, row] = ROWS[key] ?? [key];
+  // The editor can be there a moment before the backdoor's methods are.
+  await waitForEditor(window);
+  await openTool(window, panel);
+  if (row) {
+    await window.getByTestId(row).click();
+    await expect.poll(() => panelOf(window)).toBe(key);
+  }
+  return window.evaluate(async (wait) => {
+    if (wait) await window.__afterframeTest.waitForRender();
+    return window.__afterframeTest.getState();
+  }, rendered);
+}
+// A button of the insert bar, over the right card: "text", "frame", "sticker", "image", "shape".
+async function insert(window, key) {
+  await window.getByTestId(`insert-${key}`).click();
+}
+// A text put on the photo by the insert bar, which is typed in at once: over with Escape,
+// which keeps its words, `words` or the ones it came with. It is selected. The text is one
+// step, `words` a second.
+async function insertText(window, words = null) {
+  await insert(window, "text");
+  const editor = window.locator("[data-text-editor]");
+  await expect(editor).toBeFocused();
+  if (words !== null) await window.keyboard.type(words);
+  await window.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
 }
 // What the editor's right card shows: the panel's data-editor-panel.
 async function panelOf(window) {
@@ -692,6 +750,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, wideStage, layersPanelAsLaunched, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

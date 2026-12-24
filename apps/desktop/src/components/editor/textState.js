@@ -302,8 +302,8 @@ export function createDefaultLayer(overrides = {}) {
 }
 
 // A text layer's look, without what it says, where it sits or how deep in the
-// scene: what the text tool remembers from the text the user last styled and
-// gives the next "+ Text" (TextPanel). Sizes are in the display basis the
+// scene: what is remembered from the text the user last styled and given to
+// the next one put on the photo (text/textStyleMemory.js). Sizes are in the display basis the
 // panel edits in, so a remembered size looks the same on the next photo.
 export const TEXT_STYLE_KEYS = [
   "fontFamily", "fontSize", "fontWeight", "bold", "italic", "underline", "strikethrough",
@@ -454,8 +454,4 @@ export function toggledFill(layer) {
 export function toggledStroke(layer) {
   if (layer.strokeEnabled) return { strokeEnabled: false };
   return { strokeEnabled: true, ...(layer.strokeWidth > 0 ? null : { strokeWidth: 2 }) };
-}
-
-export function applyPreset(layer, preset) {
-  return { ...layer, ...preset.style, preset: preset.name };
 }

@@ -25,7 +25,7 @@ const EDGES = ["top", "right", "bottom", "left"];
 const TARGETS = new Set(["export", "thumbnail", "view", "layer"]);
 
 // How far a layer alone is drawn (6.1): `geometry`, turned, mirrored, straightened and cut,
-// at its own pixels (what the sticker tool finds a subject in); `before-lut`, the same but
+// at its own pixels (what the cut-out finds a subject in); `before-lut`, the same but
 // `maxEdge` long (the LUT thumbnails); `plain`, as it is seen, graded, cut of a turned
 // picture of the photo (`tier`) as the preview cuts it. `finished` (a camera's screen, a
 // thumbnail) is not drawn yet.
@@ -515,7 +515,7 @@ function plainMatrix(geometry, s1, tier, cut) {
 }
 
 // The long edge of a layer drawn at its own pixels is capped: more is not found, only
-// waited for (the sticker tool's subject).
+// waited for (the cut-out's subject).
 export const REGION_MAX_EDGE = 4096;
 // A side shorter than this holds nothing to find.
 export const MIN_REGION_EDGE = 32;

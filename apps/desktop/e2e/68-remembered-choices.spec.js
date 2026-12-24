@@ -1,10 +1,10 @@
-// Remembered choices (docs/settings-scope.md, src/utils/prefs.js): a tool
+// Remembered choices (docs/settings-scope.md, src/utils/prefs.js): a panel
 // opens on what it was last set to, after a restart too. The first run sets
 // the text look, the collage canvas, the split ratio, the gallery's layout
 // and a Settings tab; the second run, on the same userData, finds them.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor: closeEditorOverlay, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor: closeEditorOverlay, galleryCards, openTool, insertText } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 test.describe.configure({ mode: "serial" });
@@ -15,11 +15,10 @@ let firstByName;
 const cards = () => galleryCards(ctx.window);
 const editorState = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const splitAspect = async () => (await ctx.window.evaluate(() => window.__afterframeTest.getSplitState()))?.aspectKey;
-const addTextButton = () => ctx.window.getByTitle("Add text layer", { exact: true });
 const canvasSlider = (label) => ctx.window.getByText(label, { exact: true }).locator("xpath=../..").locator("input[type=range]");
 const settingsTabs = () => ctx.window.getByRole("navigation", { name: "Settings" });
 
-const openToolOn = (tool) => openEditorOn(ctx.window, fixturePath, tool);
+const openEditor = (key) => openEditorOn(ctx.window, fixturePath, key);
 
 // Back to the gallery, whose layout controls the tests below use.
 async function closeEditor() {
@@ -27,10 +26,10 @@ async function closeEditor() {
   await expect(cards().first()).toBeVisible();
 }
 
-// Adds a text layer with the panel's "+" and returns it as stored.
+// Adds a text layer with the insert bar's Text and returns it as stored.
 async function addTextWithButton() {
   const before = (await editorState()).layers.length;
-  await addTextButton().click();
+  await insertText(ctx.window);
   await expect.poll(async () => (await editorState()).layers.length).toBe(before + 1);
   return (await editorState()).layers.at(-1);
 }
@@ -77,13 +76,13 @@ test.afterAll(async () => {
 });
 
 test("the next text starts with the look of the last one styled", async () => {
-  await openToolOn("text");
+  await openEditor("inspect");
   const first = await addTextWithButton();
   expect(first.fontFamily).toBe("Plus Jakarta Sans");
   expect(first.shadow).toBe(false);
 
   // A preset on the selected text, then another font: both are the look.
-  await ctx.window.getByRole("button", { name: /Noir$/ }).click();
+  await ctx.window.locator('[data-text-preset="Noir"]').click();
   await ctx.window.getByTestId("font-select").click();
   const search = ctx.window.getByPlaceholder("Search fonts…");
   await search.fill("Space Mono");
@@ -92,7 +91,7 @@ test("the next text starts with the look of the last one styled", async () => {
   await expect.poll(async () => (await editorState()).layers.find((l) => l.id === first.id).fontFamily).toBe("Space Mono");
 
   const second = await addTextWithButton();
-  expect(second.text).toBe("New Text");
+  expect(second.text).toBe("Text");
   expect(second.fontFamily).toBe("Space Mono");
   expect(second.italic).toBe(true);
   expect(second.shadow).toBe(true);
@@ -107,7 +106,7 @@ test("the next text starts with the look of the last one styled", async () => {
 // an undo past a crop shows other numbers for the same look. That is not a look
 // to remember: 260 would be, after the redo, on the next whole photo.
 test("an undo and a redo past a crop leave the remembered look as it was", async () => {
-  await openToolOn("text");
+  await openEditor("inspect");
   const text = await addTextWithButton();
   expect(text.fontSize).toBeCloseTo(130, 0);
   const size = ctx.window.locator('[data-editor-section="Font"] input[type="number"]').first();
@@ -115,7 +114,7 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   await expect.poll(shownSize).toBeCloseTo(130, 0);
 
   // The box stays centred, its right edge where the pointer is: the left half.
-  await ctx.window.getByTestId("tool-crop").click();
+  await openTool(ctx.window, "crop");
   const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
   const { cropRectRendered: full } = await editorState();
   const y = box.y + full.y + full.height / 2;
@@ -125,9 +124,9 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   await ctx.window.mouse.up();
   await expect.poll(async () => Math.abs((await editorState()).cropRectRendered.width / full.width - 0.5)).toBeLessThan(0.02);
 
-  // Done: back in the Text tool, the text still selected.
+  // Done: the text still selected, its panel there.
   await ctx.window.getByTestId("crop-done").click();
-  await expect.poll(async () => (await editorState()).tool).toBe("text");
+  await expect.poll(async () => (await editorState()).panel).toBe("layer");
   expect((await editorState()).selectedIds).toEqual([text.id]);
   await expect.poll(async () => Math.round((await shownSize()) / 10)).toBe(26);
   await ctx.window.keyboard.press("ControlOrMeta+z");
@@ -138,7 +137,7 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   expect((await editorState()).layers[0].fontSize).toBe(text.fontSize);
   await closeEditor();
 
-  await openToolOn("text");
+  await openEditor("inspect");
   const next = await addTextWithButton();
   expect(next.fontSize).toBeCloseTo(130, 0);
   expect(next.fontFamily).toBe("Space Mono");
@@ -156,7 +155,7 @@ test("the collage keeps its canvas and export width", async () => {
 });
 
 test("the split keeps its panel ratio, the gallery its layout, Settings its tab", async () => {
-  await openToolOn("split");
+  await openEditor("split");
   await expect.poll(splitAspect).toBe("3:4");
   await ctx.window.getByRole("button", { name: "1:1" }).click();
   await expect.poll(splitAspect).toBe("1:1");
@@ -196,12 +195,12 @@ test("after a restart, everything comes back", async () => {
   await ctx.window.keyboard.press("Escape");
   await expect(settingsTabs()).toHaveCount(0);
 
-  await openToolOn("text");
+  await openEditor("inspect");
   const text = await addTextWithButton();
   expect(text.fontFamily).toBe("Space Mono");
   expect(text.italic).toBe(true);
   expect(text.fillColor).toBe("#efe8da");
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("split"));
+  await openTool(ctx.window, "split");
   await expect.poll(splitAspect).toBe("1:1");
   await closeEditor();
 

@@ -1,5 +1,5 @@
-// What the panels do to what is selected as one thing, a group or two and more, in Text, Frame
-// and Properties alike (inspect/SelectionSection.jsx): line them up by their edges, and make
+// What Properties does to what is selected as one thing, a group or two and more
+// (inspect/SelectionSection.jsx): line them up by their edges, and make
 // them all as opaque. Each is a step of the document's; what else a layer has is its own
 // inspector's.
 

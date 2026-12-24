@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import cx from "./cx";
 import NumberInput, { formatNumber } from "./NumberInput";
 
@@ -13,8 +13,10 @@ import NumberInput, { formatNumber } from "./NumberInput";
 // scrubbed NumberInput, "text" a read-only figure, "none" nothing — a bare
 // range for callers that frame the value themselves.
 //
-// `onCommit(value)` fires when a drag or key press on the range ends and when
-// the number field commits — one history entry per gesture. `resetValue`
+// `onCommit(value)` fires when a drag or key press that moved the range ends and when
+// the number field commits — one history entry per gesture. A press or a key that moved
+// nothing (the Tab that comes to it) gives none: the range can stand on the value rounded
+// to its step, which would be written in the value's place. `resetValue`
 // snaps the value back on a double-click of the track. `inputMin` / `inputMax`
 // let the typed value go past the range (the collage spacing field takes any
 // whole number up to a cap; the slider covers the useful part). `holdRange` is
@@ -35,21 +37,26 @@ export function SliderRow({
   const lo = Math.min(min, held?.min ?? min);
   const hi = Math.max(max, held?.max ?? max);
   const rangeValue = Math.min(hi, Math.max(lo, Number.isFinite(value) ? value : lo));
-  // Pressed and let go of without moving it, a range of mixed values has none to give.
-  const commitRange = onCommit && !mixed ? (e) => onCommit(Number(e.currentTarget.value)) : undefined;
+  const isMoved = useRef(false); // since the last commit
+  const commitRange = (e) => {
+    if (!isMoved.current) return;
+    isMoved.current = false;
+    onCommit?.(Number(e.currentTarget.value));
+  };
+  const name = ariaLabel ?? (typeof label === "string" ? label : undefined);
   const range = (
     <input
       type="range" min={lo} max={hi} step={step} value={rangeValue}
-      onChange={(e) => onChange(Number(e.target.value))}
+      onChange={(e) => { isMoved.current = true; onChange(Number(e.target.value)); }}
       onPointerDown={holdRange ? () => setHeld({ min, max }) : undefined}
-      onPointerUp={(e) => { setHeld(null); commitRange?.(e); }}
+      onPointerUp={(e) => { setHeld(null); commitRange(e); }}
       onBlur={() => setHeld(null)}
       onKeyUp={commitRange}
       // Opt-in: double-click the track to snap back to a default value.
       onDoubleClick={resetValue != null ? () => { onChange(resetValue); onCommit?.(resetValue); } : undefined}
       className={layout === "stacked" ? "mt-1 w-full" : "min-w-0 flex-1"}
       data-testid={testId}
-      aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)}
+      aria-label={name}
       aria-valuetext={mixed}
     />
   );
@@ -65,7 +72,7 @@ export function SliderRow({
         decimals={decimals} prefix={prefix} placeholder={mixed}
         onChange={onChange} onCommit={onCommit}
         className={inputClassName ?? "w-11"}
-        testId={inputTestId}
+        testId={inputTestId} ariaLabel={name}
       />
       {suffix && <span className={cx(stacked ? "text-[11px]" : "text-[10px]", "text-muted2")}>{suffix}</span>}
     </>

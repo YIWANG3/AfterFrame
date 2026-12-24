@@ -4,6 +4,8 @@
 
 走 e2e 的启动方式：临时 userData、种子图库的副本、自己的 MCP 端口，照片先用 MCP `import_directory` 导进这个临时图库再打开，走的是用户从画廊打开照片的那条路。不碰真实图库。改了渲染层要先 `cd apps/desktop && npm run build`。
 
+## 照片，打开和保存
+
 ```bash
 node scripts/bench-editor/make-photos.js
 ```
@@ -15,7 +17,57 @@ REPS=3 node scripts/bench-editor/open-save.js
 STEMS=p24,p45,p12,p100 REPS=5 node scripts/bench-editor/open-save.js
 ```
 
-每张照片打开 `REPS` 次：多久能显示、多久能编辑（`edit`）、舞台上照片的画第一次画好（`basePainted`，测试后门 `getPlanCanvas().draws` 比打开前多了的那一刻），打开后 3 秒内的帧间隔和长任务，再保存一次（不带编辑，走原生路径）。`STEMS` 是要开的照片，缺省 `p24,p45,p12`。编辑器总在裁剪工具里打开；`TOOL=frame` 一打开就换到边框工具，照片的画在那里第一次画好。`basePainted` 数的是能编辑之后（或同一帧里）的那一下：编辑器挂上时舞台会先画一次，那时这张照片的画还没到。同一次启动里，一张照片只有第一次打开是冷的（要解码），之后再开是热的；要冷的数就多启动几次（`REPS=2`：第一次冷、第二次热）。
+每张照片打开 `REPS` 次：多久能显示、多久能编辑（`edit`）、舞台上照片的画第一次画好（`basePainted`，测试后门 `getPlanCanvas().draws` 比打开前多了的那一刻），打开后 3 秒内的帧间隔和长任务，再保存一次（不带编辑，走原生路径）。`STEMS` 是要开的照片，缺省 `p24,p45,p12`。编辑器总在裁剪里打开；`PLACE=frame` 一打开就换到边框（名字见下面的「右侧卡片的位置」），照片的画在那里第一次画好。`basePainted` 数的是能编辑之后（或同一帧里）的那一下：编辑器挂上时舞台会先画一次，那时这张照片的画还没到。同一次启动里，一张照片只有第一次打开是冷的（要解码），之后再开是热的；要冷的数就多启动几次（`REPS=2`：第一次冷、第二次热）。
+
+`BENCH_EDITOR_APP=<另一个检出>/apps/desktop`：所有脚本都改成量那个检出构建好的 App（它的 `dist/`、`node_modules`、e2e 的启动方式），脚本仍是这里的。比「之前」和「之后」就是同一套脚本量两个检出。
+
+## 右侧卡片的位置
+
+编辑器的右侧卡片有两种构建：一种是右边一排工具（`getState().tool`），一种是「模式 + 页」加选中什么就显示什么的属性（`getState().mode`）。同一个地方在两边的 `setTool` 名字不一样（抠图：`sticker` 和 `cutout`），所以脚本不直接写名字，都用 `places.js` 那一张表里的位置：`crop`、`split`、`lut`、`cutout`、`repaint`、`frames`、`stickers`、`layers`（改图层的地方：文字工具，或选中图层的属性）、`handwriting`、`frame`（画板的边框控件）、`photoStyle`（照片的圆角那几项）、`image`、`artboard`（选中照片、选中画板的属性）。是哪种构建由页面自己认。下面写的「裁剪工具」「文字工具」「边框工具」「LUT 工具」「拆图工具」，在新的构建里就是 `crop`、`layers`、`frame`、`lut`、`split` 这几个位置。
+
+`goTo(window, 名字)` 换过去，等到卡片上真的是那块面板（`data-editor-panel`），10 秒不到就报错，写明当时显示的是哪块；页面里计时的用 `window.__place` 的 `go`、`until`。名字在新构建里没有了、或者去了别处，是报错，不会算成「很慢的一次切换」。哪边的名字改了，只改这张表。
+
+## 机器忙闲和时钟
+
+macOS 按机器忙不忙调 CPU 的时钟：App 干的活越轻，时钟越低，同样的活毫秒数反而多。两个构建要比毫秒数，两边都这样跑：
+
+- `BUSY=1`：脚本自己占住一个核（一个空转的子进程，脚本结束就停，脚本被杀它也自己停）。
+- `CLOCK=cpu`：`cost()` 的毫秒数（`taskMs`、`scriptMs`、`perEventMs` 等）改成主线程自己占 CPU 的时间，被别的进程抢走的不算（CDP `Performance.enable` 的 `threadTicks`）。
+
+计数（请求、画了几次、缩略图几张）不受这些影响。同一个构建启动三次，日志放一起看差多少：
+
+```bash
+node scripts/bench-editor/spread.js run-1.log run-2.log run-3.log --only=strength --keys=perEventMs,inputP50
+```
+
+每一段打每次启动的数（一次启动里跑了多遍的取它的中位）、几次的中位、最大和最小差多少；按名字计的（请求、加载的文件）一样就写一行 `the same`，不一样就各写一行。
+
+## 右侧卡片
+
+```bash
+BUSY=1 CLOCK=cpu node scripts/bench-editor/right-card.js
+ONLY=lut-1200 REPS=3 node scripts/bench-editor/right-card.js
+```
+
+每个场景单独启动一次，一分钟左右，用 `p24`（`STEM` 可改）。每一步第一次做（`first`：加载代码、读文件、起 worker 都在里面）和之后的 `REPS` 次（缺省 5，另打中位 `again median`）分开打。每一步除了主线程的毫秒数（`taskMs` 等，同 `deep.js`）、长任务，还报 `tally.js` 数的：
+
+- `asked`：页面向主进程发的请求，按通道；`askedAll` 是总数。开发构建定时问的 `app:dev-staleness` 不算。
+- `chunks`：这一步才加载的 js、css（去掉文件名里的 hash）。
+- `lutThumbs`、`lutGrades`：交给 worker 做的 LUT 缩略图，和调色的预览图。
+- `lutCellRenders`：LUT 列表的格子渲染了几次（React 每提交一次就写一次元素的 props，数的是这个）。
+- `frameThumbs`（边框模板的缩略图做了几套）、`layerThumbs`（图层行的缩略图）、`draws`（舞台底图画了几次）。
+
+场景：
+
+- `crop-done-save`：打开照片（到能编辑、到画好），拖裁剪框的角，点「完成」（`done`；`done ten times` 是再来十次，报一次的中位 `doneMs`、`doneTaskMs`：单次只有几毫秒，比不出来），另存。每步连它之后的一段时间一起计数。
+- `places`：表里的位置各去一次，看每处第一次去要了什么、加载了什么。
+- `artboard-photo`：第一次看画板的面板（到每个模板都有缩略图），再在照片和画板之间来回选十次。
+- `lut-40`、`lut-1200`、`lut-1200-layers`（另加 `blur-card` 和 10 个图层）：先看一眼画板，再打开 LUT（`cellsMs` 到格子都在，`picturesMs` 到看得见的缩略图都到），选一个，强度滑块来回拖，方向键按 15 下，离开。`inputP50`、`inputP95` 是一次输入从到达页面到它的处理和渲染做完，不含之后的样式计算、排版和画；`perEventMs` 是整段主线程时间除以事件数，都含。有几步落在同一个强度上，不算一次输入，所以 `inputs` 比 120 少几次。
+- `lut-left`：1200 个 LUT 翻十二屏，离开，转 90°（换一张画，缩略图全要重做）再来一遍，离开后留着几张缩略图（`keptLeft`，构建没有 `getLutThumbCount` 时是 null）、JS 堆（先 gc），再打开一次要重做几张。
+
+LUT 是 `luts.js` 现做的，写在这次启动的临时 userData 里，关掉 App 就一起删了。
+
+## 裁剪、窗口视图、换工具、拆图
 
 ```bash
 node scripts/bench-editor/interaction.js p45
@@ -30,11 +82,13 @@ node scripts/bench-editor/interaction.js p45
 - `window-roi`：裁剪工具里裁到中间 30%，从切到文字工具到 `getState().planTier === "roi"`（清晰档到位）的毫秒数、这段的最长任务和长动画帧（`loaf`）、渲染进程和 GPU 进程每 50 ms 取一次的内存峰值。每次先重新打开照片：做好的清晰档在照片开着时留着，同一个裁剪再来一次就是现成的。`ROI_ANGLE=7` 再拉直 7°（段名 `window-roi-angle7`）。
 - `tool-switch 甲-乙`：裁剪 ↔ 文字、裁剪 ↔ 边框，从换工具到新工具里 `getPlanCanvas().settled` 的第一帧，中间没画好的帧数。
 - `split-region-drag`：拆图工具里来回拖拆图框，前后的 `data-split-picture-gen`（拖的时候舞台图不重画，它就不变）。
-- `split-enter`：每次重新打开照片，从 `openTool("split")` 到 `data-split-picture="ready"`（`readyMs`），和「第一张图」（`firstMs`：`data-split-soft-gen` 或 `data-split-picture-gen` 比进拆图前变了，按差算，不按大于 0；`firstWasSoft` 先到的是软图），软图上台的时间（`softAtMs`）和那一次画的时间（`softMs`，有软图时才有）、清晰图从哪来（`from`：`preview`、`roi`、`block`、`whole`、`stored`）；最长任务、内存峰值。`SPLIT_CROP=0.3` 先裁到中间 30%；`SPLIT_AFTER_TEXT=1` 先在文字工具里等到清晰档再进拆图，另报拆图舞台图截屏的拉普拉斯 RMS（`laplacianRms`）。
+- `split-enter`：每次重新打开照片，从换到拆图到 `data-split-picture="ready"`（`readyMs`），和「第一张图」（`firstMs`：`data-split-soft-gen` 或 `data-split-picture-gen` 比进拆图前变了，按差算，不按大于 0；`firstWasSoft` 先到的是软图），软图上台的时间（`softAtMs`）和那一次画的时间（`softMs`，有软图时才有）、清晰图从哪来（`from`：`preview`、`roi`、`block`、`whole`、`stored`）；最长任务、内存峰值。`SPLIT_CROP=0.3` 先裁到中间 30%；`SPLIT_AFTER_TEXT=1` 先在文字工具里等到清晰档再进拆图，另报拆图舞台图截屏的拉普拉斯 RMS（`laplacianRms`）。
 
 - `split-lut`（#615）：拆图带 LUT（每个通道平方的 33³ LUT，强度 100%，写进临时 userData 的库）。四种：裁到中间 85%（`preview`，从预览画；拉直的整张裁不了满幅）、裁到中间 30%（`crop0.3`，在 LUT 工具里先等 ROI 栅格）和裁到中间 25%、从裁剪工具进（`whole`，裁剪工具不做 ROI，所以画整张解码的图，先出软图），以及从预览画的最大的不拉直裁剪：以稍偏的中点裁到 99.37%（`largest`，不受 `SPLIT_LUT_ANGLE` 影响，边落在预览像素的小数处，调色的是它外面一圈整像素）。每种先重新打开照片、在 LUT 工具里选好 LUT，再从那个工具进拆图（`first`）；然后在拆图里把裁剪缩小 2%、等画好，再撤销（`undo`）。每一下报：到新一代的 `data-split-picture="ready"` 的毫秒数（`ms`）、到新一代软图的毫秒数（`softMs`，有软图时）、这段里渲染进程主线程的时间（CDP 的 `TaskDuration` 差，`taskMs`）、交给 LUT worker 调的行带数（`bands`，按保存的调色器一次 4 带）和兆像素（`mpx`）、主线程读回（`readbacks`）、从哪张画的（`from`）、这段里渲染进程和 GPU 进程内存的最高值（`peakTabMB`、`peakGpuMB`，`getAppMetrics` 的工作集，每 25 ms 读一次，读不到更短的峰）。`SPLIT_LUT_ANGLE=7` 再拉直 7°；`SPLIT_LUT_VARIANTS=whole`（逗号分开）只跑这几种。`ONLY=split-lut` 只跑它，跳过窗口视图那一串的准备。R3 起有拆图舞台图的渲染层都能跑（main、R4 的「之前」），拿不到的数是 null。
 
 `REPS=5` 每段跑五次，最后打一行 `median`（各数的中位）。`WINDOW=2560x1440` 先把窗口调到那么大；macOS 的窗口不比屏幕的工作区高，调不到时改用 CDP 把页面的视口设成那么大（`Emulation.setDeviceMetricsOverride`，像素密度照屏幕的），开头打一行实际的 `innerWidth`、`innerHeight`、`devicePixelRatio`，用了视口的带 `emulated`。每段都报 `draws`（这段里舞台上照片的画画了几次，`getPlanCanvas().draws` 的差）和 `readbacks`（主线程 GPU 读回的次数差，见下）。`draws` 只数底图（`PlanCanvas`），不数图层：R5 起图层画布另记，`deep.js`、`layers.js` 报成 `rasters`（做了几张图）、`layerDraws`（摆了几次节点，`getLayerCanvas().draws`）、`occlusionBuilds`（做了几张主体后面挡过的图），都是这一段的差。拖动、按整像素平移时 `layerDraws` 涨、`rasters` 不涨是对的：图的键不带位置（`docs/edit-document.md` 5.1）；过了上限的节点平移出边距以后会做新的块（`pieceRasters`，见下）。
+
+## 每次输入的代价、保存、内存
 
 ```bash
 SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
@@ -47,9 +101,11 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 - `reentry`：反复进出边框和 LUT 工具；LUT 库默认 400 个（`NLUT=1200` 可改）；LUT 强度滑块和方向键切换。
 - `close`：关掉编辑器后渲染进程的内存（噪声大，只作参考）。
 - `drags`（不在缺省里）：`STEM`（缺省 `p45`）上的指针拖动，每段 `REPS` 次加中位：`pad-drag`（拖留白的数字框，四边连着）、`pad-scrub-blur-card`（`setPad` 每帧改一次，和 `extra-layers-frame.js` 的同名段一样，作已有的基线一起报）、`radius-drag`、`bg-blur-drag`（`blur-card`）、`mockup-exposure-drag`（`camera-screen-plain`）、`lut-strength-drag`（没边框、`-blur-card`、`-palette-card`，先往 userData 写 400 个 LUT；每种拖完停下后报一次内存 `mem-at-rest…-lut`）、`text-drag`（画板上 `bar-id` 模板的字；照片上的字是 `cost` 的 `textDrag`。抓的是命中框 `[data-editor-layer-wrapper=<id>] > div` 的中间：模板字的包装元素和画板一样大，它的中间在照片上，在那里拖是平移；开头打一行命中框和 DOM 里那串字的框，R5 起 DOM 的字是透明的、只定框的大小，字由图层画布画。计时的几次之后不计时地往右拖 40 px，打出那个字拖之前和之后的 `x`、`y`（只打出来，什么都不判），再撤销）、`sticker-outline-*`（三张 600 × 600、描边 64 的贴纸：拖、拖角改大小、滚轮每次从适配放大到 5 倍和 20 倍，每事件 ms 按真滚了几下算，放大停下后报内存 `sticker-outline-mem-…`，再缩回适配）。每段报每事件的主线程毫秒（`perEventMs`）、帧、`draws`、`readbacks`，以及这段里图层画布做的图（`rasters`）、摆的次数（`layerDraws`）、做的挡过的图（`occlusionBuilds`）（`getLayerCanvas()` 的差，R5 的 C4 之前是 null）；内存是渲染进程和 GPU 进程的 `workingSetSize`，`sticker-outline-mem-…` 另报图层画布的图占的字节（`bytes`）和它的 backing（`backingBytes`，宽 × 高 × 4）。
-- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从进边框工具到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
+- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从照片的面板进画板的面板（以前是边框工具）到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
 
 `reentry` 的进工具和强度拖动也报 `readbacks`。
+
+## 图层
 
 ```bash
 node scripts/bench-editor/layers.js
@@ -62,6 +118,7 @@ ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
   - 「上屏后的第一帧」：R5 的 C4 之前是编辑框 `input`（`type-panel` 是舞台上那个字的 DOM 变了）以后的第一个 rAF；有图层画布以后是它的 `draws` 变了以后的第一个 rAF。两边是同一个量法：在这一键自己的任务里画的（计划 4.3 打字的草稿、面板改字的提交），由挂在 `window` 上的 `input` 监听看到（冒泡到 `window` 时 App 自己的处理和它们的微任务都已跑完），照 C0 记下一个 rAF；在下一个 rAF 里画的记那个 rAF；更晚画的记看到 `draws` 变了的那个 rAF 自己的时间（不是再下一个）。改这段时拿一个假的 `draws`（在 `input` 里同步加一）核一遍两边读数一样。
   - 报 `keyP50`、`keyP95`、`keyMax`、`firstFrame`（在 keydown 后第一帧就上屏的键的比例：延迟不超过一个帧间隔 `frameMs` 加 0.5 ms，`frameMs` 是打字时 rAF 间隔的中位）和每键主线程 ms（`perEventMs`）。「同一帧」看 `firstFrame` 和 `keyMax`，p50、p95 同日 A B B A、`REPS=10` 再比。
 - `layers-drag-10`、`-30`：10 个、30 个图层，拖其中一个字来回走；`-10-plain`：没边框、没深度。
+- `layers-nudge`：10 个图层，选中其中一个字，方向键按住往右重复 60 下（每 30 ms 一下），再往左 60 下。
 - `layers-pan`、`layers-zoom-1.5x`、`layers-zoom-5x`、`layers-zoom-20x`：10 个图层，横向滚轮平移，竖向滚轮从适配放大到 1.5 倍、5 倍、20 倍（1.5 倍在边框里还在导出格子上，R5 的 C5b；只报数，不是门槛的段），另报停下后 500 ms 里的最长任务和到画好的毫秒数；`layers-zoom-50`：50 个图层放大到 5 倍。停下后的三样（`afterStop`）：`afterLongestTask` 是 Long Tasks API 报的最长任务，它不报 50 ms 以下的（门槛就是 50 ms）；`afterTaskMs` 是同一段时间里页面主线程 trace 的最长任务，多短都量（C5b 停下 150 ms 后在一个任务里做新计划、画底图、摆图层）；`settledMs` 从最后一下滚轮算到画好（R5 C5b 的复核之前是 500 ms 量完以后才开始数，读出来总是一帧上下）；`tracedFromMs` 是 trace 开始时离最后一下滚轮多久，`settledMs` 比它小就是画好在 trace 之前、不在 `afterTaskMs` 里。要滚几下先不计时地找一次（每下读一次倍数，滚到目标或连续 6 下不再变大为止，去掉顶住上限后那 6 下），计时的每次只滚这么多下、中间什么都不读（`getState` 的代价随图层数涨，不能算进每事件 ms），停下后报实际到的倍数（`zoom`）：上限是照片适配时的 20 倍（`editorView.maxScaleFor`），有边框留白时对画板不到 20 倍（`blur-card` 上 16.33）。
 - `window-wheel`、`window-wheel-framed`：没有图层，没边框和 `FRAME` 上，照 `interaction.js` 的同名段滚（输出中间，进 20 下、出 20 下，每下 30、隔 8 ms），这里另报每事件 ms、停下后的最长任务和到画好的毫秒数（G5 对它们也要这三样，`interaction.js` 只给帧）。
 - `layers-100`：`p24` 上 20 个图层，滚轮放大到 100%（照片一个像素对一个设备像素），滚几下照上一条先找。
@@ -96,13 +153,17 @@ ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
   - 每种打中位（`median`）和各个计数最多的一次（`most`），再打比前面每种多多少（`over one`，每项依次是差、那一种的、这一种的）。`…ACompose` 是平均每合成一次做几张。`perEventMs` 除以 120 步，`perComposeMs`（中位和差里才有）除以真画了的次数（`composes`）：吸附住没动的那几步什么都不画，吸得多的一种 `perEventMs` 会显得便宜。
   - 一次只能动一个图层的构建只跑 `one`（`layers-open-groups` 只跑 `none`），其余的打一行 `skipped`。
 
+## 存 recipe
+
 ```bash
 STEM=p24 REPS=6 SECTIONS=save,open,library node scripts/bench-editor/recipes.js
 ```
 
 存 recipe（`docs/edit-document.md` 第 9 节）多花的时间。`save` 是三种编辑（`EDITS=cut,framed,pictures`：只裁剪、边框加文字、库贴纸加手写字）的另存为、覆盖原图，和从原图再次编辑以后覆盖存出来的文件（带 recipe 和不带各一半，两次两次地换），每次另报收素材（`prepare`）、写文件（`write`）、写完到登记之间等 recipe（`gap`）、登记（`register`）和其中 sidecar 自己的毫秒数（`sidecar`）；`open` 是选中一张按 E，详情已经在、还不在，和从原图打开存出来的文件；`library` 是把图库重新打开到准备好、到第一页。每种先跑一次不算，再跑 `REPS` 次加中位；要和之前比，`BENCH_EDITOR_APP=<另一个检出>/apps/desktop` 用同一个脚本量那边构建好的 App（没有 recipe 的版本也行），按 A B B A 轮着启动。
 
-`pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js` 和 `layers.js` 共用。
+## 怎么量，噪声
+
+`pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js`、`layers.js` 和 `right-card.js` 共用；图层那一套（`layerSet`、`staged`）在 `layer-set.js` 里。
 
 帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。
 

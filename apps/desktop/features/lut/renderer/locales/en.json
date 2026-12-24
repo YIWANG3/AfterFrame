@@ -1,6 +1,4 @@
 {
-  "tool": "LUT",
-  "title": "LUT",
   "add": "Add LUTs",
   "importFiles": "Import LUT files…",
   "importFilesHint": "Copied into the LUT library; the originals can move or go",
@@ -88,7 +86,7 @@
   },
   "settings": {
     "title": "LUTs",
-    "subtitle": "For the editor's LUT tool. Shared by every catalog.",
+    "subtitle": "For the photo's LUT in the editor. Shared by every catalog.",
     "library": "LUT library",
     "libraryHint": "Copies of the LUTs imported in the editor: {{count}}, {{size}}. Emptying moves the whole folder to the Trash; the files you imported from stay where they were.",
     "libraryLoading": "Reading the LUT library…",

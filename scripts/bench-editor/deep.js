@@ -8,16 +8,18 @@
 //  close  : memory held after closing the editor
 //  drags  : main-thread time per event of the frame's and the layers' pointer drags (R4's I1,
 //           I4 to I6, ST), with the stage's draws and the readbacks; STEM (p45), REPS (1)
-//  thumbs : the Frame tool's template thumbnails with the depth on and a text behind (V6);
+//  thumbs : the templates' thumbnails with the depth on and a text behind (V6);
 //           a rep after the first is of thumbnails made already: one rep a launch
 // Not in the default SECTIONS: drags, thumbs.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
-  DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
+  DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt, pause, wiggle, CLOCK, cost, openRow, closeEd, memory,
   installCanvasRegistry, canvasMemory,
 } = require("./lib");
+const { installPlaces, goTo } = require("./places");
+const { writeLuts } = require("./luts");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
@@ -26,25 +28,9 @@ const STEM = process.env.STEM || "p45";
 const REPS = Number(process.env.REPS || 1);
 // What the save section writes: jpg, or webp, png (the extension picks the encoding).
 const FORMAT = process.env.FORMAT || "jpg";
+// How many LUTs are in the library of the sections that use them (reentry, drags).
+const NLUT = Number(process.env.NLUT || 400);
 const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
-
-function cubeText(n, f) {
-  const rows = [];
-  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) rows.push(f(r / (n - 1), g / (n - 1), b / (n - 1)).map((v) => v.toFixed(6)).join(" "));
-  return `TITLE "perf"\nLUT_3D_SIZE ${n}\n${rows.join("\n")}\n`;
-}
-
-// 400 LUTs in the library (NLUT): 380 x 17^3, 15 x 33^3, 5 x 65^3. Once per run.
-function writeLuts(userDataDir) {
-  const lib = path.join(userDataDir, "afterframe", "luts", "Perf Pack");
-  if (fs.existsSync(lib)) return;
-  fs.mkdirSync(lib, { recursive: true });
-  const NL = Number(process.env.NLUT || 400); const sizes = [...Array(NL - 20).fill(17), ...Array(15).fill(33), ...Array(5).fill(65)];
-  sizes.forEach((n, i) => {
-    const k = (i % 20) / 20;
-    fs.writeFileSync(path.join(lib, `L${String(i).padStart(3, "0")}-${n}.cube`), cubeText(n, (r, g, b) => [Math.min(1, r * (1 - k) + g * k), g, Math.min(1, b * (0.8 + k * 0.2))]));
-  });
-}
 
 async function main() {
   const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
@@ -54,7 +40,7 @@ async function main() {
   const { app, window } = ctx;
   await installCanvasRegistry(window);
   const cdp = await window.context().newCDPSession(window);
-  await cdp.send("Performance.enable");
+  await cdp.send("Performance.enable", CLOCK);
   try {
     // A main-process event-loop lag monitor, installed before anything views the HEIC.
     await app.evaluate(() => {
@@ -70,6 +56,7 @@ async function main() {
     await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
     console.log("main lag during import", fmt(await lag(true)));
     await installSampler(window);
+    await installPlaces(window);
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
     const row = (stem) => rows.find((r) => r.stem === stem);
 
@@ -78,7 +65,7 @@ async function main() {
       const t0 = Date.now();
       await openRow(window, row("p12"));
       console.log("heic first open ms", Date.now() - t0, "main lag", fmt(await lag(true)));
-      await window.evaluate(() => window.__afterframeTest.setTool("split"));
+      await goTo(window, "split");
       await pause(800);
       const dir = path.join(outDir, "heic-split");
       fs.mkdirSync(dir);
@@ -88,7 +75,7 @@ async function main() {
       await closeEd(window);
       // the same with a JPEG, for comparison
       await openRow(window, row("p24"));
-      await window.evaluate(() => window.__afterframeTest.setTool("split"));
+      await goTo(window, "split");
       await pause(800);
       const dir2 = path.join(outDir, "jpg-split");
       fs.mkdirSync(dir2);
@@ -104,7 +91,7 @@ async function main() {
       const costRuns = { 1: [], 4: [] };
       for (let rep = 0; rep < REPS; rep++) for (const rate of [1, 4]) {
         await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-        await window.evaluate(() => window.__afterframeTest.setTool("crop"));
+        await goTo(window, "crop");
         await pause(600);
         const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
         const s = await state(window);
@@ -125,7 +112,7 @@ async function main() {
         const rb = await window.getByTestId("angle-ruler").boundingBox();
         out.ruler = await cost(cdp, window, () => wiggle(window, { x: rb.x + rb.width / 2, y: rb.y + rb.height / 2 }, 90, 0, 1), 120);
         // text layer drag
-        await window.evaluate(() => window.__afterframeTest.setTool("text"));
+        await goTo(window, "layers");
         await pause(400);
         if (!(await state(window)).layers.length) { await window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame 2026")); await pause(800); }
         const layer = (await state(window)).layers.at(-1);
@@ -137,7 +124,7 @@ async function main() {
         out.textDrag = await cost(cdp, window, () => wiggle(window, { x: lb.x + lb.width / 2, y: lb.y + lb.height / 2 }, 140, 70, 1), 120);
         out.textDragMoved = x0 !== (await state(window)).layers.at(-1).x || "returned";
         // frame: blurred card, zoomed in
-        await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+        await goTo(window, "frame");
         await pause(1200);
         await window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-card"));
         await pause(1500);
@@ -181,7 +168,7 @@ async function main() {
           console.log(`save ${stem} ${label}`, fmt({ wallMsMain: c.taskMs, longestTask: c.longestTask, longtasks: c.longtasks, before, peaks, outKB: fs.existsSync(p) ? Math.round(fs.statSync(p).size / 1024) : 0 }));
         };
         await runSave("native");
-        await window.evaluate(() => window.__afterframeTest.setTool("text"));
+        await goTo(window, "layers");
         await window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame"));
         await pause(800);
         await runSave("canvas-text");
@@ -194,7 +181,7 @@ async function main() {
 
     if (SECTIONS.includes("angle")) {
       await openRow(window, row("p24"));
-      await window.evaluate(() => window.__afterframeTest.setTool("crop"));
+      await goTo(window, "crop");
       await pause(500);
       const rb = await window.getByTestId("angle-ruler").boundingBox();
       const c = { x: rb.x + rb.width / 2, y: rb.y + rb.height / 2 };
@@ -227,12 +214,12 @@ async function main() {
     }
 
     if (SECTIONS.includes("reentry")) {
-      writeLuts(ctx.userDataDir);
+      writeLuts(ctx.userDataDir, NLUT);
       await openRow(window, row("p24"));
       await window.evaluate(() => window.__afterframeTest.refreshLuts?.());
       // With the readbacks (lib.js) each costs.
-      const enter = async (tool) => {
-        const { out, readbacks } = await counted(window, () => cost(cdp, window, async () => { await window.evaluate((t) => window.__afterframeTest.setTool(t), tool); await pause(2500); }));
+      const enter = async (place) => {
+        const { out, readbacks } = await counted(window, () => cost(cdp, window, async () => { await goTo(window, place); await pause(2500); }));
         return { ...out, readbacks: readbacks.total };
       };
       const out = {};
@@ -267,7 +254,7 @@ async function main() {
       const base = await tab();
       await openRow(window, row("p45"));
       const opened = await tab();
-      await window.evaluate(() => window.__afterframeTest.setTool("crop"));
+      await goTo(window, "crop");
       await window.evaluate(() => window.__afterframeTest.setAspect("4:3"));
       await pause(500);
       await window.keyboard.press("Enter"); // Done
@@ -330,11 +317,11 @@ async function sliderDrag(window, testId) {
 async function drags({ app, window, cdp, row, userDataDir }) {
   const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
   const seg = (label, fn, events = 120, after = null) => segment(label, { cdp, window }, fn, events, after);
-  writeLuts(userDataDir);
+  writeLuts(userDataDir, NLUT);
   await openRow(window, row);
   await api("refreshLuts");
   const frame = async (id) => {
-    await api("setTool", "frame");
+    await goTo(window, "frame");
     await pause(800);
     if (id) await api("applyFramePreset", id);
     else await api("clearFramePreset");
@@ -356,7 +343,9 @@ async function drags({ app, window, cdp, row, userDataDir }) {
       await pause(8);
     }
   });
+  await goTo(window, "photoStyle");
   await seg("radius-drag", () => sliderDrag(window, "frame-photo-radius"));
+  await goTo(window, "frame");
   await seg("bg-blur-drag", () => sliderDrag(window, "frame-bg-blur"));
   await frame("camera-screen-plain");
   await seg("mockup-exposure-drag", () => sliderDrag(window, "frame-mockup-exposure"));
@@ -364,7 +353,7 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   // The LUT's strength, without a frame and on two cards.
   for (const id of [null, "blur-card", "palette-card"]) {
     await frame(id);
-    await api("setTool", "lut");
+    await goTo(window, "lut");
     await pause(1200);
     if (!(await api("getLutState")).lut) {
       await window.locator("[data-lut-cell]").nth(3).click();
@@ -382,7 +371,7 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   // A template's text dragged about on the artboard (bar-id's): the photo's own text is
   // cost's textDrag.
   await frame("bar-id");
-  await api("setTool", "text");
+  await goTo(window, "layers");
   await pause(800);
   const text = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
   if (!text) throw new Error("bar-id has no words on this photo (make-photos.js gives them a camera)");
@@ -414,7 +403,7 @@ async function drags({ app, window, cdp, row, userDataDir }) {
     await pause(500);
   }
   await frame(null);
-  await api("setTool", "text");
+  await goTo(window, "layers");
   await pause(400);
 
   // Three stickers of 600 × 600 with an outline of 64: one dragged, made larger by a
@@ -467,11 +456,11 @@ async function drags({ app, window, cdp, row, userDataDir }) {
 
 // ── thumbs (R4's V6) ──────────────────────────────────────────────────────────
 
-// Into the Frame tool on p24 with a depth field and a text behind the subject on the
-// photo: from the click to the set of template thumbnails made and shown
-// (getFrameThumbsMade() one more: it counts sets, not thumbnails), when each template's
-// came (its <img>, as e2e/125-frame-thumbs-main-thread counts them), the longest task
-// and the long animation frames in between, REPS times.
+// From the photo's panel to the artboard's (the Frame tool, before) on p24 with a depth
+// field and a text behind the subject on the photo: from the click to the set of template
+// thumbnails made and shown (getFrameThumbsMade() one more: it counts sets, not
+// thumbnails), when each template's came (its <img>, as e2e/125-frame-thumbs-main-thread
+// counts them), the longest task and the long animation frames in between, REPS times.
 async function thumbs({ window, row }) {
   const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
   // The right half near (as e2e/131-depth-follows-geometry's): a field of 64 × 64.
@@ -481,7 +470,9 @@ async function thumbs({ window, row }) {
   const runs = [];
   for (let rep = 0; rep < REPS; rep++) {
     await openRow(window, row);
-    await api("setTool", "text");
+    // Not "layers", with nothing selected: the artboard's panel shows the templates, and they
+    // would be made before they are timed.
+    await goTo(window, "image");
     await pause(400);
     await api("loadTestDepth", depth);
     // Behind the near half (as 131's text): the depth's occlusion is drawn on every thumbnail.
@@ -494,7 +485,7 @@ async function thumbs({ window, row }) {
     const made0 = await api("getFrameThumbsMade");
     const res = await sample(window, () => window.evaluate(async (from) => {
       const t0 = performance.now();
-      window.__afterframeTest.setTool("frame");
+      window.__place.go("frame");
       const cells = () => document.querySelectorAll("[data-frame-template]").length;
       const shown = () => document.querySelectorAll("[data-frame-template] img").length;
       const marks = [];

@@ -1,5 +1,5 @@
-// Remembered choices: what a tool was last set to — the collage's gap, the
-// text tool's font, the split's panel ratio — so the next time it opens it
+// Remembered choices: what a tool was last set to — the collage's gap, a
+// new text's font, the split's panel ratio — so the next time it opens it
 // starts there instead of at the built-in default. Global to this Mac, like
 // the theme and the pane widths (docs/settings-scope.md), and kept in
 // localStorage: no IPC, and the web build behaves the same.

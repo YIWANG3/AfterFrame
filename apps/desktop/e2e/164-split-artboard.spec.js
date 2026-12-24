@@ -1,4 +1,4 @@
-// The split tool cuts the artboard (docs/edit-document.md, section 11, R3): its panels
+// Split cuts the artboard (docs/edit-document.md, section 11, R3): its panels
 // are whole-pixel windows of the picture Save As writes, side by side with no seam, and
 // what the panel reads is what the files are. Each export goes into a folder of its own:
 // libvips keeps a file it has read open, and on Windows the app could not write that
@@ -12,7 +12,8 @@ const zlib = require("node:zlib");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks,
+  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks, pickTool,
+  wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
 const { readRaw, difference, markCentroid, meanOf, pixelAt } = require("./helpers/pixels");
 const { resizedRaw } = require("./helpers/parity");
@@ -99,9 +100,10 @@ test.afterAll(async () => {
 
 test.afterEach(async () => {
   if (await backdoor("getEditorOpen")) await expectSoundDocument(ctx.window);
+  await layersPanelAsLaunched(ctx.window);
 });
 
-// The editor just opened on the photo, in the split tool, with its region there. The
+// The editor just opened on the photo, in Split, with its region there. The
 // panel ratio is remembered: without the one another test picked.
 async function openSplit(photo) {
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
@@ -155,7 +157,7 @@ async function drag(from, to) {
 
 const middleOf = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
 
-// In the split tool: the region's corner dragged in, a step (136's dragRegion).
+// In Split: the region's corner dragged in, a step (136's dragRegion).
 async function dragCorner(dx = -90, dy = -45) {
   const { historyIndex } = await state();
   const { width } = (await split()).rect;
@@ -165,7 +167,7 @@ async function dragCorner(dx = -90, dy = -45) {
   expect((await split()).rect.width).toBeLessThan(width - 0.05);
 }
 
-// In the crop tool: a quarter turn to the right, a mirror, 7° by the ruler, and the
+// In Crop: a quarter turn to the right, a mirror, 7° by the ruler, and the
 // crop's corner dragged in.
 async function turnMirrorStraightenCrop() {
   await openTool(ctx.window, "crop");
@@ -230,7 +232,7 @@ async function addLayers(...layers) {
   await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
 }
 
-// The template's instance on the artboard (the templates load with the frame tool), laid
+// The template's instance on the artboard (the templates load with its panel), laid
 // out with what it needs where `settle`.
 async function applyTemplate(id, { settle = true } = {}) {
   await expect.poll(async () => {
@@ -286,7 +288,7 @@ const onCanvases = (selector, colour) => ctx.window.locator(selector).evaluateAl
 }), colour);
 const onPicture = async (colour) => (await onCanvases("[data-split-picture]", colour))[0];
 
-// The split tool's picture of the artboard, drawn after `since` (a generation).
+// Split's picture of the artboard, drawn after `since` (a generation).
 async function pictureDrawn(since = 0) {
   await expect.poll(async () => {
     const { picture } = await split();
@@ -371,7 +373,7 @@ test("a bare photo's panels, side by side, are the block of it Save As writes", 
   await clearToasts();
 });
 
-// Turned, mirrored, straightened and cropped by the crop tool's controls: the main process
+// Turned, mirrored, straightened and cropped by Crop's controls: the main process
 // cuts the very raster Save As writes. With the photo moved away the canvas cuts the same
 // windows, as near the main process's as Save As's two ways are (e2e/107).
 test("turned, mirrored, straightened and cropped: the panels are Save As's block, and on the canvas as near as Save As's", async () => {
@@ -447,7 +449,7 @@ test("the panel and the header read the files' own sizes: 501 and 500 of 1001", 
 // and the header says so.
 test("with the export's long edge at 2048 the panels are cut at the photo's own size", async () => {
   await openSplit(photos.large);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   const { historyIndex } = await state();
   await ctx.window.locator('[data-export-size="2048"]').click();
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
@@ -473,7 +475,7 @@ test("with the export's long edge at 2048 the panels are cut at the photo's own 
 // says Original, and the artboard's row in the layers panel the export's size.
 test("a template and the export's long edge at 2048: on the canvas the panels are cut at the photo's own size", async () => {
   await openSplit(photos.large);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await applyTemplate("bar-id");
   const { historyIndex } = await state();
   await ctx.window.locator('[data-export-size="2048"]').click();
@@ -521,7 +523,7 @@ test("a dragged region stays through 0.27% of the artboard's shape, is the defau
   await backdoor("setPad", { right: 0.008 });
   // (The layout's size is the artboard's shape: 3 by 1, and now 3.008.)
   await expect.poll(async () => (await backdoor("getLayout")).size.w).toBeGreaterThan(3);
-  // The layout is the live edit's at once, the region the split tool's as last rendered,
+  // The layout is the live edit's at once, the region Split's as last rendered,
   // and a backdoor's edit is rendered a task later: until then offShape read the region of
   // 3 by 1 on 3.008, 0.008 / 3 off (GitHub's macOS VM, 2026-12-18).
   await backdoor("waitForRender");
@@ -641,11 +643,11 @@ test("a photo not decoded whole: the main process cuts it at its own size, turne
   await clearToasts();
 });
 
-// N5: the LUT tool shows a RAW rendered anew (Apple's engine), a picture of the same shape
+// N5: the photo's LUTs show a RAW rendered anew (Apple's engine), a picture of the same shape
 // and another size. The slices are the document's, not the picture's: they stay as they
 // were dragged. 11.2-8: the panels carry the RAW's EXIF, not the rendition's.
-test("a region dragged on a RAW stays as the LUT tool renders it anew, and its panels carry the RAW's EXIF", async () => {
-  test.skip(lacks("lut"), "The LUT tool's rendering of a RAW is Apple's engine (macOS)");
+test("a region dragged on a RAW stays as the LUTs render it anew, and its panels carry the RAW's EXIF", async () => {
+  test.skip(lacks("lut"), "The LUTs' rendering of a RAW is Apple's engine (macOS)");
   test.setTimeout(180_000);
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
@@ -672,7 +674,7 @@ test("a region dragged on a RAW stays as the LUT tool renders it anew, and its p
   expect(dragged.auto).toBe(false);
   const boardBefore = (await split()).board;
 
-  await ctx.window.getByTestId("tool-lut").click();
+  await pickTool(ctx.window, "lut");
   await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
   await openTool(ctx.window, "split");
@@ -735,7 +737,7 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
       await backdoor("waitForRender");
       expect(await backdoor("getDocument")).toEqual(doc);
       expect((await state()).historyIndex).toBe(start + 2);
-      expect((await state()).tool).toBe("split");
+      expect((await state()).panel).toBe("split");
     };
 
     // A click and a drag on the green text, off the region.
@@ -784,7 +786,7 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(start + 1);
     expect((await state()).layers.map(({ id }) => id)).toEqual(["green"]);
-    expect((await state()).tool).toBe("split");
+    expect((await state()).panel).toBe("split");
     await pictureDrawn(generation);
     expect(await onPicture(RED)).toBe(0);
     expect(await onPicture(GREEN)).toBeGreaterThan(20);
@@ -818,7 +820,7 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(index);
     expect((await state()).layers[0].text).toBe("I");
-    expect((await state()).tool).toBe("split");
+    expect((await state()).panel).toBe("split");
   });
 });
 
@@ -828,12 +830,11 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
 test("with a template and a text the panels are the artboard's: Enter exports them, the block Save As writes", async () => {
   test.setTimeout(90_000);
   await openSplit(photos.large);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await applyTemplate("bar-id");
   await addLayers(text("red", { fillColor: "#ff0000", x: 0.5, y: 0.5 }));
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
-  await expect(ctx.window.getByTestId("split-blocked")).toHaveCount(0);
   await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
   const s = await split();
   expect(s.isAutoCount).toBe(true);
@@ -850,7 +851,7 @@ test("with a template and a text the panels are the artboard's: Enter exports th
   expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
   await clearToasts();
   // Off any field, which would keep Enter to itself.
-  await ctx.window.getByTestId("tool-split").click();
+  await ctx.window.evaluate(() => document.activeElement?.blur());
   await ctx.window.keyboard.press("Enter");
   await expect(toasts().filter({ hasText: `Exported ${s.count} panels` })).toHaveCount(1, { timeout: 30_000 });
   await expect.poll(async () => (await split()).exporting).toBe(false);
@@ -877,7 +878,7 @@ test("with a template and a text the panels are the artboard's: Enter exports th
 test("while the artboard's picture is drawn the stage shows the photo where it goes, on the artboard's white; the handles show on it", async () => {
   test.setTimeout(90_000);
   await openSplit(photos.blue);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await applyTemplate("bar-id");
   await addLayers(text("slow", { fillColor: "#ff0000", x: 0.1, y: 0.15, fontSize: 60 }));
   const { size, photo } = await backdoor("getLayout");
@@ -888,7 +889,7 @@ test("while the artboard's picture is drawn the stage shows the photo where it g
   await slowFonts(6000);
   let box;
   try {
-    await ctx.window.getByTestId("tool-split").click();
+    await pickTool(ctx.window, "split", { rendered: false });
     await expect(ctx.window.locator('[data-split-picture="drawing"]')).toHaveCount(1);
     await expect(ctx.window.locator("[data-split-placeholder] canvas")).toHaveCount(1);
     // The artboard's box in the window (boardRect is the stage's): the picture's canvas is on it.
@@ -991,7 +992,7 @@ test("in Split a file dragged in is not taken: no hint, and nothing can be dropp
   await expect(hint).toHaveCount(0);
   await dragged("drop");
   await expect(hint).toHaveCount(0);
-  expect((await state()).tool).toBe("split");
+  expect((await state()).panel).toBe("split");
 });
 
 // The LUT grades the photo and nothing on it; a text behind the subject shows the photo
@@ -1011,7 +1012,7 @@ test("a LUT, a text in front and one behind, a sticker and a wash: in the panels
     fs.writeFileSync(path.join(pack, "Swap RB.cube"), cube);
     const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
     expect(imported).toHaveLength(1);
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await backdoor("refreshLuts");
     const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
     await expect(cell).toHaveCount(1, { timeout: 10_000 });
@@ -1072,7 +1073,7 @@ test("a LUT, a text in front and one behind, a sticker and a wash: in the panels
 });
 
 // ⌘S and ⇧⌘S are the editor's in Split too: Save As asks where the picture goes, not the
-// panels, and Overwrite asks first. Neither exports, and the tool stays.
+// panels, and Overwrite asks first. Neither exports, and Split stays.
 test("in Split ⇧⌘S asks where to save the picture and ⌘S asks to overwrite it; no panel is written", async () => {
   await openSplit(photos.stripes);
   await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));
@@ -1091,7 +1092,6 @@ test("in Split ⇧⌘S asks where to save the picture and ⌘S asks to overwrite
   });
   const asked = () => ctx.app.evaluate(() => globalThis.__savePanelCalls);
   try {
-    await ctx.window.getByTestId("tool-split").click();
     await ctx.window.keyboard.press("ControlOrMeta+Shift+s");
     await expect.poll(async () => (await asked()).length).toBe(1);
     const [proposed] = await asked();
@@ -1106,7 +1106,7 @@ test("in Split ⇧⌘S asks where to save the picture and ⌘S asks to overwrite
   } finally {
     await ctx.app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.__showSaveDialog; });
   }
-  expect((await state()).tool).toBe("split");
+  expect((await state()).panel).toBe("split");
   expect((await split()).exporting).toBe(false);
   expect(fs.readdirSync(tmp).sort()).toEqual(before);
   expect(fs.readFileSync(photos.stripes).equals(was)).toBe(true);
@@ -1152,7 +1152,7 @@ test("the export waits for a logo on its way, and the panels have it", async () 
   const { logo } = await ctx.window.evaluate((o) => window.mediaWorkspace.importPersonalLogo(o), { filePath: svg, kind: "camera", brand: "canon" });
   // By its catalog row, which the frame reads the camera of (140's).
   await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera));
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await applyTemplate("bar-id");
   const brandRow = ctx.window.locator('[data-camera-logos] [data-camera-level="brand"]');
   let s;
@@ -1277,7 +1277,7 @@ async function cropInSplit(crop, more = {}, since = null) {
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
 }
 
-// The split tool's picture on the stage, read in the test (never by the app).
+// Split's picture on the stage, read in the test (never by the app).
 async function stageRaw() {
   const png = await ctx.window.locator("[data-split-picture]").evaluate((canvas) => canvas.toDataURL("image/png").split(",")[1]);
   return readRaw(Buffer.from(png, "base64"));
@@ -1354,6 +1354,7 @@ test("decoded from the file off the main thread, a tight crop in each EXIF orien
 test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save As writes it, plain, straightened and in margins", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(240_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const photo = path.join(tmp, "lut-sharp.jpg");
   await writeTurned(photo, turnedUpright(), 1);
   await registerPhoto(ctx.window, photo);
@@ -1407,7 +1408,7 @@ test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save 
   await pictureDrawn(generation);
   await asSaved("straightened", 1);
   ({ generation } = (await split()).picture);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await ctx.window.locator('[data-bg-color="#000000"]').click();
   await expect.poll(async () => (await backdoor("getDocument")).artboards[0].fill?.color ?? null).toBe("#000000");
@@ -1423,6 +1424,7 @@ test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save 
 // the same shape stays until the next is drawn, as in R3), far from the window's raster.
 test("a tight crop: a soft picture of the preview, with the text on it, stands in until the sharp one is drawn", async () => {
   test.setTimeout(120_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const photo = path.join(tmp, "soft.jpg");
   await writeTurned(photo, turnedUpright(), 1);
   await registerPhoto(ctx.window, photo);
@@ -1524,7 +1526,7 @@ const readsSeen = () => ctx.window.evaluate(() => {
 test("in Split nothing is read back on the main thread as the region, the count and the ratio change", async () => {
   test.setTimeout(90_000);
   await openSplit(photos.pano);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await applyTemplate("bar-id");
   await ctx.window.locator('[data-bg-mode="palette"]').click();
   await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
@@ -1598,7 +1600,7 @@ async function libraryLut(name, text) {
   return listed();
 }
 
-// The LUT tool, and `name` chosen in it at `percent` strength (full where not given): its cell.
+// The photo's LUTs, and `name` chosen of them at `percent` strength (full where not given): its cell.
 async function chooseLut(name, percent = 100) {
   await openTool(ctx.window, "lut");
   await backdoor("refreshLuts");
@@ -1705,6 +1707,7 @@ async function fileMean(file) {
 test("under a LUT that is not linear, Split's picture of a straightened photo is graded after the cut, as the panels are", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(300_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   await libraryLut("Square", SQUARE);
   const cases = [
     { photo: await stripes(1200, 800), crop: 0.75, from: ["preview", "whole"] },
@@ -1716,7 +1719,7 @@ test("under a LUT that is not linear, Split's picture of a straightened photo is
     await chooseLut("Square");
     for (const angle of [1, 7]) {
       const what = `${path.basename(photo)} at ${angle}°`;
-      // In the LUT tool, a window view: the window's raster of a tight crop is made there.
+      // With the LUTs open, a window view: the window's raster of a tight crop is made there.
       await openTool(ctx.window, "lut");
       await setGeometry({ angle, crop: { cx: 0.5, cy: 0.5, w: crop, h: crop } });
       if (from.includes("roi")) await expect.poll(async () => (await backdoor("getRoi")).key, { timeout: 20_000 }).not.toBeNull();
@@ -1744,7 +1747,7 @@ test("under a LUT, a background of the photo's colours or of it blurred is in Sp
     await openOn(photo);
     await chooseLut("Square");
     await setGeometry({ angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.75, h: 0.75 } });
-    await openTool(ctx.window, "frame");
+    await openTool(ctx.window, "artboard");
     await backdoor("setPad", { top: 0.2, right: 0.2, bottom: 0.2, left: 0.2 });
     await ctx.window.locator(`[data-bg-mode="${mode}"]`).click();
     await expect(ctx.window.locator(`[data-bg-mode="${mode}"]`)).toHaveAttribute("aria-pressed", "true");
@@ -1851,6 +1854,7 @@ function diffInAndOut(a, b, box) {
 test("under a LUT, Split's picture from the preview is where the file's is: turned, mirrored and straightened, or straight", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(360_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   await libraryLut("Square", SQUARE);
   const photo = await discsOnWaves(2400, 1600);
   const ODD = { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 };
@@ -1868,7 +1872,7 @@ test("under a LUT, Split's picture from the preview is where the file's is: turn
       await chooseLut("Square", percent);
       await setGeometry(geometry);
       if (framed) {
-        await openTool(ctx.window, "frame");
+        await openTool(ctx.window, "artboard");
         await backdoor("setPad", { top: 0.12, right: 0.12, bottom: 0.12, left: 0.12 });
         await ctx.window.locator('[data-bg-color="#000000"]').click();
         await expect.poll(async () => (await backdoor("getDocument")).artboards[0].fill?.color ?? null).toBe("#000000");
@@ -1925,7 +1929,7 @@ test("under a LUT, Split's picture from the preview is where the file's is: turn
 // lutLibrary.js): each row of both is of the new table, whichever worker graded it. The
 // editor's other pictures of a replaced LUT are 215's. A photo of one red; a 3³ LUT that
 // swaps red and blue chosen (the preview and its thumbnail graded by it), then its file a 5³
-// one that swaps red and green, the library read again, and Split. Graded by the LUT tool's
+// one that swaps red and green, the library read again, and Split. Graded by the LUTs'
 // grade of the preview, Split was all blue.
 test("a LUT replaced in place while the editor is open: each row of Split's picture, and of the panel, is graded by the new one", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
@@ -1973,14 +1977,15 @@ test("a LUT replaced in place while the editor is open: each row of Split's pict
 // background of the photo's colours, straightened and straight (a crop at fractions of the
 // preview's pixels: the whole pixels around it graded, in memory, the crop drawn of them
 // onto the stage, and the background samples that part of them); from the window's raster,
-// which the LUT tool grades before (on the main thread, for the stage), not in Split; from
+// which the LUTs grade before (on the main thread, for the stage), not in Split; from
 // the photo decoded whole, and from a block decoded from the file (macOS only, as that test
 // above), each with a soft picture of the preview first, cut and graded the same way. A
-// tenth of a photo of 3000 px is drawn whole in any window: it is entered from the crop
-// tool, which makes no raster of it.
+// tenth of a photo of 3000 px is drawn whole in any window: it is entered from
+// Crop, which makes no raster of it.
 test("in Split under a LUT nothing is read back on the main thread as its picture is drawn", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(240_000);
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const { id } = await libraryLut("Square", SQUARE);
   const cases = [
     { photo: await stripes(2200, 1467), crop: 0.75, from: ["preview"], bg: "palette" },
@@ -1994,11 +1999,11 @@ test("in Split under a LUT nothing is read back on the main thread as its pictur
     if (block) expect(await backdoor("setSplitBlockDecode", true)).toBe(true);
     try {
       await chooseLut("Square");
-      // Not in the LUT tool's window view: no raster of the crop made there, but where it is asked for.
+      // Not in the LUTs' window view: no raster of the crop made there, but where it is asked for.
       await openTool(ctx.window, bg || from.includes("roi") ? "lut" : "crop");
       await setGeometry(geometry ?? { angle: 7, crop: { cx: 0.5, cy: 0.5, w: crop, h: crop } });
       if (bg) {
-        await openTool(ctx.window, "frame");
+        await openTool(ctx.window, "artboard");
         await backdoor("setPad", { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 });
         await ctx.window.locator(`[data-bg-mode="${bg}"]`).click();
         await expect(ctx.window.locator(`[data-bg-mode="${bg}"]`)).toHaveAttribute("aria-pressed", "true");
@@ -2006,7 +2011,7 @@ test("in Split under a LUT nothing is read back on the main thread as its pictur
         await expect.poll(async () => (await backdoor("getRoi")).gradedId, { timeout: 20_000 }).toBe(id);
       }
       await backdoor("waitForRender");
-      // A quiet moment before the watch, on purpose: what the tool before Split was still
+      // A quiet moment before the watch, on purpose: what the view before Split was still
       // doing (its own picture, its colours read in a worker) is not Split's.
       await ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
       await watchReads();

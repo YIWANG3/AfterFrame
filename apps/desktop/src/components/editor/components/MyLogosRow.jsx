@@ -1,4 +1,4 @@
-// "Custom" in the Frame tool: my logos that belong to no camera (a
+// "Custom" in the artboard's panel: my logos that belong to no camera (a
 // signature, a studio mark), for every photo. Click one to put it in the
 // frame (the editor decides where and in what colour: logoPlacement.js); the
 // "⋯" under it renames or deletes it. The last cell uploads more, several at a
@@ -29,7 +29,7 @@ export default function MyLogosRow({ onPlace }) {
   // Reload on any change, wherever it was made (Settings, a drop on the editor).
   useEffect(() => {
     let alive = true;
-    const load = () => loadPersonalLogos({ fresh: true }).then((list) => { if (alive) setLogos(list); });
+    const load = () => loadPersonalLogos().then((list) => { if (alive) setLogos(list); });
     load();
     const unsubscribe = subscribePersonalLogos(load);
     return () => { alive = false; unsubscribe(); };

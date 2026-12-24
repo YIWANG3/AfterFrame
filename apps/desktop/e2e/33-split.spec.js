@@ -1,8 +1,8 @@
-// Seamless split tool (docs/split-carousel-plan.md): defaults, what undo and
+// Seamless split (docs/split-carousel-plan.md): defaults, what undo and
 // "Edited" make of the default region, count/aspect commits, the UI export
 // into the <stem>_split subfolder, pixel-exact
 // seamlessness against the source, and registration into the version stack.
-// Drives the real tool rail / panel buttons; reads state through the
+// Drives the real buttons of the panels; reads state through the
 // __afterframeTest backdoor; asserts on the files with sharp.
 
 const { test, expect } = require("@playwright/test");
@@ -10,7 +10,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, dismissToasts } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, dismissToasts, pickTool } = require("./helpers/app");
 const { stitch, meanDiff, windowOf, spanOf, writeStriped, registerPhoto } = require("./helpers/slices");
 
 const W = 2400;
@@ -59,7 +59,7 @@ test.describe("Seamless split", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
   });
   test.afterAll(async () => {
@@ -91,7 +91,7 @@ test.describe("Seamless split", () => {
     const edited = () => window.getByText("Edited", { exact: true });
     const regionMade = () => expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
 
-    // The photo as it was opened, on the crop tool, with nothing to undo.
+    // The photo as it was opened, in Crop, with nothing to undo.
     const reopen = async () => {
       await window.evaluate(() => window.__afterframeTest.closeEditor());
       await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
@@ -102,11 +102,11 @@ test.describe("Seamless split", () => {
     test.beforeEach(reopen);
     test.afterAll(async () => {
       await reopen();
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
     });
 
-    test("undoing a crop from the split tool keeps a region, and the crop can be redone", async () => {
+    test("undoing a crop from Split keeps a region, and the crop can be redone", async () => {
       // The crop box starts as the whole photo and stays centred; its right
       // edge goes where the pointer is, so this leaves the photo's left half.
       const box = await window.locator("[data-editor-viewport='true']").boundingBox();
@@ -121,7 +121,7 @@ test.describe("Seamless split", () => {
       expect(Math.abs(cropped.width / full.width - 0.5)).toBeLessThan(0.02);
       await expect(edited()).toHaveCount(1);
 
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
       await window.keyboard.press("ControlOrMeta+z");
       // "Edited" goes with the render that undoes the crop. The step it goes
@@ -145,21 +145,21 @@ test.describe("Seamless split", () => {
     });
 
     test("looking at a split does not mark the photo Edited", async () => {
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
       await expect(window.getByTestId("split-overlay")).toBeVisible();
       await expect(edited()).toHaveCount(0);
-      await window.getByTestId("tool-crop").click();
+      await pickTool(window, "crop");
       await expect(window.getByTestId("split-overlay")).toHaveCount(0);
       await expect(edited()).toHaveCount(0);
       // Its settings are edits.
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await window.getByRole("button", { name: "Fewer panels" }).click();
       await expect(edited()).toHaveCount(1);
     });
 
     // A click on a layer commits what there is to commit. That was the region
-    // the split tool had just made: one more undo step, and no redo left.
+    // Split had just made: one more undo step, and no redo left.
     test("after a look at the split, clicking a text layer adds no undo step", async () => {
       const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("Still here"));
       await expect.poll(async () => (await state()).historyLength).toBe(2);
@@ -169,9 +169,9 @@ test.describe("Seamless split", () => {
       await window.evaluate(() => window.__afterframeTest.waitForRender());
       expect((await state()).historyIndex).toBe(1);
 
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
-      await window.getByTestId("tool-text").click();
+      await pickTool(window, "inspect");
       await window.evaluate(() => window.__afterframeTest.selectLayers([]));
       await expect.poll(async () => (await state()).selectedIds).toEqual([]);
       await window.locator(`[data-editor-layer-wrapper="${id}"]`).locator("div").first().click();
@@ -182,12 +182,12 @@ test.describe("Seamless split", () => {
       await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
     });
 
-    // It zoomed the crop tool, which is not on screen, and moved the crop under the
+    // It zoomed Crop, which is not on screen, and moved the crop under the
     // region: a step, with the region somewhere else on the photo.
     test("the wheel over the split moves neither the crop nor the region", async () => {
       await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
       await expect.poll(async () => (await state()).historyLength).toBe(2);
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
       await window.evaluate(() => window.__afterframeTest.waitForRender());
       const seen = async () => {
@@ -328,10 +328,9 @@ test.describe("Seamless split", () => {
 
     await window.evaluate(() => window.__afterframeTest.addTextLayer("In the panels"));
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
-    await expect(window.getByTestId("split-blocked")).toHaveCount(0);
     await expect(window.getByTestId("split-export")).toBeEnabled();
     // Off the checkbox, which keeps Enter to itself as any field does.
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await window.keyboard.press("Enter");
     await expect.poll(panels, { timeout: 30_000 }).toEqual([
       "pano-fixture_split_01.jpg", "pano-fixture_split_02.jpg", "pano-fixture_split_03.jpg",
@@ -401,8 +400,7 @@ test.describe("Seamless split", () => {
       await window.mouse.move(to.x, to.y, { steps: 12 });
       await window.mouse.up();
     };
-    await window.getByTestId("tool-crop").click();
-    await expect.poll(async () => (await state()).tool).toBe("crop");
+    await pickTool(window, "crop");
     await window.getByRole("button", { name: "90° R", exact: true }).click();
     await expect.poll(async () => (await state()).quarterTurns).toBe(1);
     await window.getByRole("button", { name: "Flip H", exact: true }).click();
@@ -419,7 +417,7 @@ test.describe("Seamless split", () => {
     await expect.poll(async () => (await state()).crop.w).toBeLessThan(crop.w - 0.02);
     await window.evaluate(() => window.__afterframeTest.waitForRender());
 
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await expect.poll(async () => (await splitState(window)).windows, { timeout: 10_000 }).toBeTruthy();
     const s = await splitState(window);
     const dir = path.join(tmp, "turned");
@@ -459,7 +457,7 @@ test.describe("Seamless split", () => {
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), heic);
     await waitForEditor(window, { preview: true });
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
     // Narrow panels, so the region (two 9:16 panels, 600 of the 800 px) sits
     // off the photo's left edge and a slice cut from the wrong place shows.

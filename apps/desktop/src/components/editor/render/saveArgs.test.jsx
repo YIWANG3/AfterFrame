@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGroup } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, createGroup } from "../../../../shared/editDocument.mjs";
 import { featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
@@ -321,10 +321,11 @@ describe("what goes into the file", () => {
       editor.commitLayers(() => BEHIND);
       editor.commitLayers(() => []);
     }],
-    ["a layer behind the subject and a softness, reset without a depth", () => {
+    ["a layer behind the subject and a softness, there and back", () => {
       editor.commitLayers(() => BEHIND);
       editor.setDepthFeather(0.3);
-      editor.resetPhotoLayers({ keepFeather: false });
+      editor.commitLayers(() => []);
+      editor.setDepthFeather(DEFAULT_FEATHER);
     }],
     ["a layer undone", () => {
       editor.commitLayers(() => BEHIND);
@@ -336,10 +337,10 @@ describe("what goes into the file", () => {
   ];
   const markOnly = [
     ["the softness, with nothing behind the subject", () => editor.setDepthFeather(0.3)],
-    ["the softness that a reset of the layer behind the subject leaves", () => {
+    ["the softness that the layer behind the subject leaves, deleted", () => {
       editor.commitLayers(() => BEHIND);
       editor.setDepthFeather(0.3);
-      editor.resetPhotoLayers({ keepFeather: true });
+      editor.commitLayers(() => []);
     }],
     ["the crop's ratio, with the crop it was", () => editor.record({ ...BASE_STATE, aspectKey: "1:1" })],
     ["a LUT of no strength", () => editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 0 } })],

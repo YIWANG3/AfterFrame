@@ -1,110 +1,30 @@
-// LUT tool panel (docs/lut-plan.md §4): the current photo through each LUT
-// in the library, grouped by folder; the chosen one's strength; import and
-// "add a folder" (read in place, no copy). Presentational: useLutTool owns
+// The list of LUTs (docs/lut-plan.md §4), a page over the photo's panel: the current photo
+// through each LUT in the library, grouped by folder; the chosen one's strength; import and
+// "add a folder" (read in place, no copy). Its title, the way back and AddLuts stand in the
+// row over it (PanelHeader), Undo and Redo at its foot. Presentational: useLutTool owns
 // the state, EditorOverlay draws the graded photo.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Search, FileInput, FolderPlus, FolderOpen, Eye, X, ChevronDown, ChevronRight,
-  Trash2, Tag, Undo2, Redo2, AlertTriangle, Plus, ChevronsDownUp, ChevronsUpDown,
-  Star, StarOff, History, Grid2x2, Grid3x3,
+  Search, FileInput, FolderPlus, FolderOpen, Eye, X,
+  Trash2, Tag, Undo2, Redo2, Plus, ChevronsDownUp, ChevronsUpDown,
+  Star, StarOff, Grid2x2, Grid3x3,
 } from "lucide-react";
 import api from "../../../src/api";
-import { SliderRow, Spinner, TextInput } from "../../../src/ui";
+import { Spinner, TextInput } from "../../../src/ui";
+import FooterButton from "../../../src/components/editor/components/FooterButton";
 import FaceMenu from "../../../src/components/FaceMenu";
 import { formatBytes } from "../../../src/utils/format";
 import { insideRefs, useLayer, useOwnsKeys } from "../../../src/ui/layers";
-
-function LogBadge({ t }) {
-  return (
-    <span
-      className="pointer-events-none rounded bg-black/65 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-amber-300"
-      title={t("logHint")}
-      data-testid="lut-log-badge"
-    >
-      Log
-    </span>
-  );
-}
-
-// One LUT: the photo graded by it, made when the cell scrolls into view.
-function LutCell({ entry, groupKey, selected, current, error, thumb, aspect, scrollRoot, onRequest, onCancel, onClick, onContextMenu, t }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || thumb !== undefined) return undefined;
-    // A cell gives up only what it asked for: the LUT may be in view in
-    // another one, and an observer also reports a cell that starts out of view.
-    let asked = false;
-    const observer = new IntersectionObserver((entries) => {
-      for (const e of entries) {
-        if (e.isIntersecting === asked) continue;
-        asked = e.isIntersecting;
-        if (asked) onRequest(entry.id);
-        else onCancel(entry.id);
-      }
-    }, { root: scrollRoot?.current || null, rootMargin: "200px 0px" });
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      if (asked) onCancel(entry.id);
-    };
-  }, [entry.id, thumb, scrollRoot, onRequest, onCancel]);
-
-  // The arrow keys move the current cell: keep it in view.
-  useEffect(() => {
-    if (current) ref.current?.scrollIntoView({ block: "nearest" });
-  }, [current]);
-
-  const broken = error || entry.error;
-  return (
-    <button
-      ref={ref}
-      type="button"
-      data-lut-cell={entry.id}
-      data-lut-name={entry.name}
-      data-lut-group-key={groupKey}
-      data-selected={selected ? "true" : "false"}
-      data-current={current ? "true" : "false"}
-      onClick={onClick}
-      onContextMenu={onContextMenu}
-      title={broken ? `${entry.name} · ${t(`errors.${broken}`, { defaultValue: broken })}` : entry.name}
-      className="group flex min-w-0 flex-col gap-1 text-left"
-    >
-      <div
-        className={[
-          "relative w-full overflow-hidden rounded-app bg-app transition",
-          selected ? "ring-2 ring-[rgb(var(--accent-color))]" : "ring-1 ring-border/50 group-hover:ring-border",
-        ].join(" ")}
-        style={{ aspectRatio: String(Math.min(1.5, Math.max(0.75, aspect))) }}
-      >
-        {broken ? (
-          <div className="absolute inset-0 flex items-center justify-center text-amber-400/80">
-            <AlertTriangle className="h-4 w-4" />
-          </div>
-        ) : thumb ? (
-          <img src={thumb} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
-        ) : (
-          <div className="absolute inset-0 animate-pulse bg-hover/60" />
-        )}
-        {entry.log ? <div className="absolute left-1 top-1"><LogBadge t={t} /></div> : null}
-        {entry.favorite ? (
-          <div className="absolute right-1 top-1 rounded bg-black/55 p-[2px]" title={t("favorite")} data-testid="lut-favorite-badge">
-            <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
-          </div>
-        ) : null}
-      </div>
-      <span className={["truncate text-[10.5px] leading-tight", selected ? "text-text" : "text-muted"].join(" ")}>
-        {entry.name}
-      </span>
-    </button>
-  );
-}
+import LutList, { LogBadge } from "./LutList";
+import { LutFault, LutStrength } from "./LutRow";
 
 // "+ Add LUTs": the two ways in, each saying in one line what it does to the
-// user's files — two bare icons left people guessing which was which.
-function AddLutsMenu({ t, importing, onImport, onAddFolder }) {
+// user's files — two bare icons left people guessing which was which. `tool`:
+// useLutTool's. In the row over the page (PanelHeader), which is not the panel's.
+export function AddLuts({ tool: { importing, importPaths, addFolder } }) {
+  const { t } = useTranslation("lut");
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   // A layer over the editor (ui/layers.js): Escape closes the menu alone, and
@@ -145,15 +65,13 @@ function AddLutsMenu({ t, importing, onImport, onAddFolder }) {
       </button>
       {open ? (
         <div className="absolute right-0 top-8 z-30 w-max rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" data-testid="lut-add-menu">
-          {item("lut-import", FileInput, t("importFiles"), t("importFilesHint"), onImport)}
-          {item("lut-add-folder", FolderPlus, t("addFolderShort"), t("addFolderHint"), onAddFolder)}
+          {item("lut-import", FileInput, t("importFiles"), t("importFilesHint"), () => importPaths(null))}
+          {item("lut-add-folder", FolderPlus, t("addFolderShort"), t("addFolderHint"), addFolder)}
         </div>
       ) : null}
     </div>
   );
 }
-
-const GRID_COLUMNS = { 2: "grid-cols-2", 3: "grid-cols-3" };
 
 // The chosen LUT's particulars: its cube size and where it's kept; the full
 // path on hover. (Its whole name is the heading above, wrapped, not cut.)
@@ -188,31 +106,35 @@ function baseLabel(base, t) {
   return t(`base.${base}`);
 }
 
+/**
+ * @param {object} props
+ *   tool: useLutTool's; lut: the LUT that is on, or null; base: useLutSource's
+ *   onBack(): Escape in the search goes back to the photo's panel
+ */
 export default function LutPanel({
-  tool, lut, base, onUndo, onRedo, canUndo, canRedo,
+  tool, lut, base, onUndo, onRedo, canUndo, canRedo, onBack,
 }) {
   const { t } = useTranslation("lut");
   const scrollRef = useRef(null);
-  const [collapsed, setCollapsed] = useState(() => new Set());
   const [menu, setMenu] = useState(null); // { x, y, entry }
   const [dropActive, setDropActive] = useState(false);
   const {
-    library, loading, importing, query, setQuery, groups, errors,
+    library, loading, importing, query, setQuery, groups, collapsed, toggleCollapsed, scrollTop, errors, fault,
     select, browseTo, cursor, toggleFavorite, view, setView,
     setStrength, importPaths, addFolder, relocateFolder, removeFolder, setLogMark, trash,
-    grading, setComparing, requestThumb, cancelThumb, thumbFor, thumbAspect,
+    grading, setComparing, stopComparing, requestThumb, cancelThumb, thumbs, thumbAspect,
   } = tool;
   const selectedEntry = lut ? library?.luts?.find((l) => l.id === lut.id) : null;
-  // Chosen, then moved or deleted in Finder (the list is rescanned when the
-  // window comes back): say so rather than fail at save.
-  const selectedMissing = !!(lut && library && !loading && !selectedEntry);
-  const selectedError = lut ? errors[lut.id] || selectedEntry?.error || (selectedMissing ? "missing" : null) : null;
-  // Once there are LUTs the panel keeps its full height: a filter or search
-  // that leaves a few mustn't shrink it and move everything under the pointer.
   const total = library?.luts?.length || 0;
-  const strengthPct = Math.round((lut?.strength ?? 1) * 100);
   const unavailableFolders = (library?.folders || []).filter((f) => !f.available);
+  // A LUT can be in two of them.
+  const count = useMemo(() => new Set(groups.flatMap((g) => g.luts.map((l) => l.id))).size, [groups]);
   const allCollapsed = groups.length > 0 && groups.every((g) => collapsed.has(g.key));
+
+  // Opened again, the list is where it was left.
+  useLayoutEffect(() => {
+    scrollRef.current.scrollTop = scrollTop.current;
+  }, [scrollTop]);
 
   const isFileDrag = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
   async function handleDrop(event) {
@@ -264,7 +186,7 @@ export default function LutPanel({
   useEffect(() => {
     const onKey = (event) => {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.defaultPrevented) return;
       if (!ownsKeys()) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
@@ -274,6 +196,10 @@ export default function LutPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [ownsKeys]);
 
+  const openMenu = useCallback((event, entry) => {
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY, entry });
+  }, []);
   const menuItems = menu ? [
     menu.entry.favorite
       ? { key: "unfav", icon: StarOff, label: t("unfavorite"), onClick: () => toggleFavorite(menu.entry) }
@@ -289,7 +215,7 @@ export default function LutPanel({
 
   return (
     <div
-      className={["relative flex flex-col", total > 0 ? "h-[calc(100vh-10rem)]" : "max-h-[calc(100vh-10rem)]"].join(" ")}
+      className="relative flex min-h-0 flex-1 flex-col"
       data-testid="lut-panel"
       onDragOver={(event) => {
         if (!isFileDrag(event)) return;
@@ -301,28 +227,16 @@ export default function LutPanel({
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropActive(false); }}
       onDrop={handleDrop}
     >
-      <div className="border-b border-border/60 px-4 py-3">
-        <div className="flex items-center justify-between">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("title")}</div>
-          <div className="flex items-center gap-1">
-            <button type="button" className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35" onClick={onUndo} disabled={!canUndo} title={t("undo")} aria-label={t("undo")}>
-              <Undo2 className="h-3.5 w-3.5" />
-            </button>
-            <button type="button" className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35" onClick={onRedo} disabled={!canRedo} title={t("redo")} aria-label={t("redo")}>
-              <Redo2 className="h-3.5 w-3.5" />
-            </button>
-            <AddLutsMenu t={t} importing={importing} onImport={() => importPaths(null)} onAddFolder={addFolder} />
-          </div>
-        </div>
+      <div className="border-b border-border/60 px-4 pb-3 pt-1 empty:hidden">
         {base ? (
-          <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] leading-snug text-muted2" data-testid="lut-base" data-base={base}>
+          <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] leading-snug text-muted2 first:mt-0" data-testid="lut-base" data-base={base}>
             {base === "rendering" ? <Spinner className="h-3 w-3" /> : null}
             {baseLabel(base, t)}
           </div>
         ) : null}
 
         {lut ? (
-          <div className="mt-3 rounded-lg bg-app px-3 py-2.5" data-testid="lut-selected">
+          <div className="mt-3 rounded-lg bg-app px-3 py-2.5 first:mt-0" data-testid="lut-selected">
             <div className="flex items-center gap-2">
               <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] font-medium leading-snug text-text" title={lut.name} data-testid="lut-selected-name">{lut.name}</span>
               {selectedEntry?.log ? <LogBadge t={t} /> : null}
@@ -351,31 +265,19 @@ export default function LutPanel({
               </button>
             </div>
             {selectedEntry ? <LutInfo entry={selectedEntry} library={library} t={t} /> : null}
-            {selectedError ? (
-              <div className="mt-1.5 text-[11px] leading-snug text-amber-400" data-testid="lut-selected-error">
-                {selectedMissing ? t("selectedMissing") : t(`errors.${selectedError}`, { defaultValue: selectedError })}
-              </div>
-            ) : selectedEntry?.log ? (
+            <LutFault fault={fault} />
+            {selectedEntry?.log && !fault ? (
               <div className="mt-1.5 text-[10.5px] leading-snug text-amber-300/80">{t("logHint")}</div>
             ) : null}
-            <SliderRow
-              label={t("strength")}
-              min={0} max={100} step={1}
-              value={strengthPct}
-              valueMode="text" suffix="%"
-              onChange={(v) => setStrength(v / 100)}
-              onCommit={(v) => setStrength(v / 100, { commit: true })}
-              resetValue={100}
-              testId="lut-strength"
-            />
+            <LutStrength strength={lut.strength ?? 1} onStrength={setStrength} />
             <button
               type="button"
               data-testid="lut-compare"
               className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-border/60 py-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text active:bg-selected"
               onPointerDown={(e) => { e.currentTarget.setPointerCapture?.(e.pointerId); setComparing(true); }}
-              onPointerUp={() => setComparing(false)}
-              onPointerCancel={() => setComparing(false)}
-              onLostPointerCapture={() => setComparing(false)}
+              onPointerUp={stopComparing}
+              onPointerCancel={stopComparing}
+              onLostPointerCapture={stopComparing}
             >
               <Eye className="h-3.5 w-3.5" />
               {grading ? t("applying") : t("holdToCompare")}
@@ -383,17 +285,44 @@ export default function LutPanel({
           </div>
         ) : null}
 
+        {/* What is looked for, and how big. */}
         {total > 0 ? (
-          <div className="relative mt-3">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted2" />
-            <TextInput
-              size="md"
-              value={query}
-              onChange={setQuery}
-              placeholder={t("search")}
-              data-testid="lut-search"
-              className="w-full pl-7"
-            />
+          <div className="mt-3 flex items-center gap-1 first:mt-0">
+            <div className="relative mr-1 min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted2" />
+              <TextInput
+                size="md"
+                value={query}
+                onChange={setQuery}
+                // The editor leaves Escape to its fields (ui/layers.js). Not one held down
+                // from before, nor one of a dialog over the editor.
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !ownsKeys()) return;
+                  event.preventDefault();
+                  onBack();
+                }}
+                placeholder={t("search")}
+                data-testid="lut-search"
+                className="w-full pl-7"
+              />
+            </div>
+            {[[2, Grid2x2, t("largeThumbs")], [3, Grid3x3, t("smallThumbs")]].map(([cols, Icon, label]) => (
+              <button
+                key={cols}
+                type="button"
+                data-testid={`lut-columns-${cols}`}
+                aria-pressed={columns === cols}
+                title={label}
+                aria-label={label}
+                className={[
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors",
+                  columns === cols ? "bg-selected text-text" : "text-muted hover:bg-hover hover:text-text",
+                ].join(" ")}
+                onClick={() => setView({ columns: cols })}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
           </div>
         ) : null}
 
@@ -448,37 +377,17 @@ export default function LutPanel({
                 {t("hideLog")}
               </button>
             </div>
-            {/* How many, how big, and all groups open or shut. */}
-            <div className="mt-1.5 flex items-center gap-1 text-[10.5px] text-muted2">
-              <span className="min-w-0 flex-1 truncate">
-                {t("groupsSummary", {
-                  groups: groups.filter((g) => !g.special).length,
-                  count: new Set(groups.flatMap((g) => g.luts.map((l) => l.id))).size,
-                })}
+            {/* How many, and all groups open or shut. As high without that. */}
+            <div className="mt-1.5 flex min-h-6 items-center gap-1 text-[10.5px] text-muted2">
+              <span className="min-w-0 flex-1 truncate" data-testid="lut-count">
+                {t("groupsSummary", { groups: groups.filter((g) => !g.special).length, count })}
               </span>
-              {[[2, Grid2x2, t("largeThumbs")], [3, Grid3x3, t("smallThumbs")]].map(([cols, Icon, label]) => (
-                <button
-                  key={cols}
-                  type="button"
-                  data-testid={`lut-columns-${cols}`}
-                  aria-pressed={columns === cols}
-                  title={label}
-                  aria-label={label}
-                  className={[
-                    "flex h-6 w-6 items-center justify-center rounded transition-colors",
-                    columns === cols ? "bg-selected text-text" : "text-muted hover:bg-hover hover:text-text",
-                  ].join(" ")}
-                  onClick={() => setView({ columns: cols })}
-                >
-                  <Icon className="h-3 w-3" />
-                </button>
-              ))}
               {groups.length > 1 ? (
                 <button
                   type="button"
                   data-testid="lut-toggle-all"
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-hover hover:text-text"
-                  onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(groups.map((g) => g.key)))}
+                  className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-hover hover:text-text"
+                  onClick={() => toggleCollapsed()}
                 >
                   {allCollapsed ? <ChevronsUpDown className="h-3 w-3" /> : <ChevronsDownUp className="h-3 w-3" />}
                   {allCollapsed ? t("expandAll") : t("collapseAll")}
@@ -489,7 +398,12 @@ export default function LutPanel({
         ) : null}
       </div>
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2" data-testid="lut-list">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        data-testid="lut-list"
+        onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop; }}
+      >
         {total === 0 ? (
           <div className="flex flex-col items-center gap-3 px-2 py-6 text-center">
             <div className="text-[12px] text-text">{loading ? t("loading") : t("empty")}</div>
@@ -526,72 +440,44 @@ export default function LutPanel({
               : t("noMatch")}
           </div>
         ) : (
-          groups.map((group) => {
-            const isCollapsed = collapsed.has(group.key);
-            return (
-              <div key={group.key} className="mb-2" data-lut-group={group.special || group.title || "library"}>
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-1 rounded px-1 py-1 text-left text-[10.5px] font-medium text-muted2 hover:text-text"
-                  onClick={() => setCollapsed((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(group.key)) next.delete(group.key);
-                    else next.add(group.key);
-                    return next;
-                  })}
-                  title={group.source === "folder" ? group.root : undefined}
-                >
-                  {isCollapsed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
-                  {group.special === "favorites" ? <Star className="h-3 w-3 shrink-0 fill-amber-300/80 text-amber-300/80" /> : null}
-                  {group.special === "recent" ? <History className="h-3 w-3 shrink-0" /> : null}
-                  <span className="min-w-0 flex-1 truncate">
-                    {group.special ? t(`${group.special}`) : group.title || t("ungrouped")}
-                  </span>
-                  {group.source === "folder" ? <FolderOpen className="h-3 w-3 shrink-0 opacity-60" /> : null}
-                  <span className="tabular-nums opacity-70">{group.luts.length}</span>
-                </button>
-                {!isCollapsed ? (
-                  <div className={["mt-1 grid gap-x-1.5 gap-y-2", GRID_COLUMNS[columns]].join(" ")}>
-                    {group.luts.map((entry) => (
-                      <LutCell
-                        key={`${group.key}:${entry.id}`}
-                        entry={entry}
-                        groupKey={group.key}
-                        selected={lut?.id === entry.id}
-                        current={!!cursor && cursor.groupKey === group.key && cursor.id === entry.id}
-                        error={errors[entry.id]}
-                        thumb={thumbFor(entry.id)}
-                        aspect={thumbAspect}
-                        scrollRoot={scrollRef}
-                        onRequest={requestThumb}
-                        onCancel={cancelThumb}
-                        onClick={() => select(entry, group.key)}
-                        onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, entry }); }}
-                        t={t}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })
+          <LutList
+            groups={groups}
+            collapsed={collapsed}
+            cursor={cursor}
+            errors={errors}
+            thumbs={thumbs}
+            aspect={thumbAspect}
+            lutId={lut?.id ?? null}
+            columns={columns}
+            scrollRef={scrollRef}
+            onRequest={requestThumb}
+            onCancel={cancelThumb}
+            onSelect={select}
+            onMenu={openMenu}
+            onToggle={toggleCollapsed}
+            t={t}
+          />
         )}
       </div>
 
-      {library ? (
-        <button
-          type="button"
-          className="flex items-center gap-1.5 border-t border-border/60 px-4 py-2 text-left text-[10.5px] text-muted2 transition-colors hover:text-text"
-          onClick={() => api.openCacheDir?.("luts")}
-          title={library.library?.dir}
-          data-testid="lut-library-footer"
-        >
-          <FolderOpen className="h-3 w-3 shrink-0" />
-          <span className="truncate">
-            {t("libraryFooter", { count: library.library?.count || 0, size: formatBytes(library.library?.bytes) || "0 MB" })}
-          </span>
-        </button>
-      ) : null}
+      <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("redo")} />
+        {library ? (
+          <button
+            type="button"
+            className="ml-auto flex min-w-0 items-center gap-1.5 px-1 py-1 text-left text-[10.5px] text-muted2 transition-colors hover:text-text"
+            onClick={() => api.openCacheDir?.("luts")}
+            title={library.library?.dir}
+            data-testid="lut-library-footer"
+          >
+            <FolderOpen className="h-3 w-3 shrink-0" />
+            <span className="truncate">
+              {t("libraryFooter", { count: library.library?.count || 0, size: formatBytes(library.library?.bytes) || "0 MB" })}
+            </span>
+          </button>
+        ) : null}
+      </div>
 
       {dropActive ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-app/70" data-testid="lut-drop-hint">

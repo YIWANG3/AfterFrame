@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 
 const W = 1600;
 const H = 1000;
@@ -49,18 +49,12 @@ async function writePhoto(name, exif = null) {
   }, { timeout: 20_000 }).toBe(true);
 }
 
-// The editor just opened on the photo, in the crop tool, and its document.
+// The editor just opened on the photo, in Crop, and its document.
 async function open(photo) {
   await openEditorOn(ctx.window, photo, "crop");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await rendered();
   return documentNow();
-}
-
-async function pickTool(tool) {
-  await ctx.window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
 }
 
 // The document a gesture leaves, one step further than before.
@@ -138,7 +132,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
     return documents.at(-1);
   };
 
-  // The crop tool's are the photo's geometry.
+  // Crop's are the photo's geometry.
   await took(() => call("setAspect", "1:1"));
   await took(() => pan(-60, 0));
   const { geometry } = photoIn(await took(straighten));
@@ -149,7 +143,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   expect(Math.abs(geometry.crop.cx - 0.5)).toBeGreaterThan(0.02);
 
   // A text is on the photo: at the point of it that the middle of the crop shows.
-  await pickTool("text");
+  await pickTool(ctx.window, "inspect");
   const [text] = photoIn(await took(() => call("addTextLayer", "Harbour"))).children;
   expect(text).toMatchObject({ type: "text", text: "Harbour" });
   const { u, v } = text.anchor;
@@ -159,7 +153,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   expect(Math.hypot(u - 0.5, v - 0.5)).toBeGreaterThan(0.02);
 
   if (!lacks("lut")) {
-    await pickTool("lut");
+    await pickTool(ctx.window, "lut");
     await call("refreshLuts");
     await expect(invert()).toHaveCount(1, { timeout: 10_000 });
     const graded = await took(() => invert().click());
@@ -168,7 +162,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
 
   // The frame is an instance of the template, next to the photo; its layers are the
   // template's elements, after what is on the photo.
-  await pickTool("frame");
+  await pickTool(ctx.window, "artboard");
   const framed = await took(() => call("applyFramePreset", "bar-id"));
   const { layers, canvasPad } = await state();
   const ofFrame = layers.filter((layer) => layer.fromPreset).map((layer) => layer.id);
@@ -200,14 +194,14 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   expect(await call("getDocumentProblems")).toEqual([]);
 
   // How the edit is looked at is none of it, and a save leaves it as it is.
-  await pickTool("text");
+  await pickTool(ctx.window, "inspect");
   await call("selectLayers", [text.id]);
   await rendered();
-  expect(await call("getView")).toMatchObject({ tool: "text", selection: [text.id] });
-  await pickTool("crop");
+  expect(await call("getView")).toMatchObject({ mode: "properties", page: null, selection: [text.id] });
+  await pickTool(ctx.window, "crop");
   await call("setView", { zoom: 1.5 });
   await rendered();
-  expect(await call("getView")).toMatchObject({ tool: "crop", cropView: { zoom: 1.5 } });
+  expect(await call("getView")).toMatchObject({ mode: "crop", cropView: { zoom: 1.5 } });
   const file = path.join(tmp, "framed.png");
   await call("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
@@ -219,7 +213,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
 test("another photo has a document of its own", async () => {
   await open(photos.camera);
   await step(() => call("setAspect", "1:1"));
-  await pickTool("text");
+  await pickTool(ctx.window, "inspect");
   await step(() => call("addTextLayer", "Harbour"));
   await expectSoundDocument(ctx.window);
   await closeEditor(ctx.window);

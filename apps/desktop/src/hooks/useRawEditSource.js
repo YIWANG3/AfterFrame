@@ -67,7 +67,7 @@ export function previewOnlyNotice(result, rawSize) {
 }
 
 // The RAW rendered by Apple's RAW engine at full size, never the camera's
-// embedded JPEG: what the LUT tool grades (docs/lut-plan.md). { path, renderer, version }
+// embedded JPEG: what a LUT grades (docs/lut-plan.md). { path, renderer, version }
 // once made ("image-io", or "libraw" where Image I/O failed; the version as above),
 // undefined while rendering, null when there is nothing to ask or the render failed.
 // `opening` as above.

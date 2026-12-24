@@ -12,7 +12,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MoreHorizontal } from "lucide-react";
-import { keyboardFocused } from "../../../../ui/layers";
+import { pressedByKeys } from "../../../../ui/layers";
 import useDismiss from "../../../../ui/useDismiss";
 import { Z } from "../../../../ui/zIndex";
 
@@ -94,7 +94,7 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
         aria-haspopup="menu"
         aria-expanded={!!anchor}
         onClick={(event) => {
-          keysRef.current = keyboardFocused(event.currentTarget);
+          keysRef.current = pressedByKeys(event.currentTarget);
           if (anchor) { close(); return; }
           const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
           setAt(null);

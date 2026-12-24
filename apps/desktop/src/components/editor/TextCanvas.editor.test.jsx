@@ -121,31 +121,34 @@ afterEach(async () => {
 // The stage as the editor wires it (EditorOverlay): the layer canvas draws the words typed
 // (the compositor's draft), moves the editor to where it draws them, and lets the draft go
 // once its text is no longer typed in. `seen` gets what it does: the steps made, the
-// compositor, the editor's box.
-function Stage({ initial, pinned = null, seen }) {
+// compositor, the editor's box, how the typing of a text given to it (`typeIn`, let go of
+// once it is taken) ended.
+function Stage({ initial, pinned = null, given = null, seen }) {
   const [layers, setLayers] = useState(initial);
   const [image, setImage] = useState(IMAGE);
   const [typed, setTyped] = useState(null);
+  const [typeIn, setTypeIn] = useState(given);
   const compositor = useMemo(() => createLayerCompositor({ isLoaded: () => true, now: () => 0 }), []);
   const canvasRef = useRef(null);
   const boxRef = useRef(null);
-  Object.assign(seen, { compositor, boxRef, canvasRef, setLayers, setImage });
+  Object.assign(seen, { compositor, boxRef, canvasRef, setLayers, setImage, typeIn, setTypeIn });
   const nodes = useMemo(() => layers.map((one) => ({ id: one.id, layer: one })), [layers]);
   return (
     <div>
       <LayerCanvas ref={canvasRef} compositor={compositor} nodes={nodes} rect={image} size={STAGE} typed={typed} typedBox={boxRef} pictures={new Map()} />
       <TextCanvas
-        tool="text" layers={layers} selection={NOTHING} imageRect={image} onPick={() => {}} onSelect={() => {}} onOpen={() => true} pinnedSide={() => pinned}
+        layers={layers} selection={NOTHING} imageRect={image} onPick={() => {}} onSelect={() => {}} onOpen={() => true} pinnedSide={() => pinned}
         onPatch={(patch) => setLayers((was) => was.map((one) => ({ ...one, ...patch[one.id] })))}
         onLayersCommit={() => { seen.steps += 1; }}
+        typeIn={typeIn} onTypeInTaken={() => setTypeIn(null)} onTypingEnded={(how) => seen.ended.push(how)}
         onEditingChange={setTyped} onDraft={(id, text) => canvasRef.current?.draft(id, text)} editBoxRef={boxRef}
       />
     </div>
   );
 }
-async function stage(initial, { strict = false, pinned } = {}) {
-  const seen = { steps: 0 };
-  const tree = <Stage initial={initial} pinned={pinned} seen={seen} />;
+async function stage(initial, { strict = false, pinned, given } = {}) {
+  const seen = { steps: 0, ended: [] };
+  const tree = <Stage initial={initial} pinned={pinned} given={given} seen={seen} />;
   await act(async () => root.render(strict ? <StrictMode>{tree}</StrictMode> : tree));
   return seen;
 }
@@ -161,6 +164,12 @@ async function type(editor, words, { composing = false } = {}) {
   editor.childNodes = [Object.assign(new FakeText(words), { parentNode: editor })];
   await fire(editor, "onInput", { nativeEvent: { isComposing: composing } });
 }
+// A key on it. As in a page, an editor that is blurred is told so.
+async function press(editor, key, event = {}) {
+  editor.blur = () => propsOf(editor).onBlur({ currentTarget: editor });
+  await fire(editor, "onKeyDown", { key, ...event });
+}
+const textOf = (id) => boxOf(id).childNodes[0].textContent;
 const drawnWords = (from) => r.log.slice(from).filter(([, method]) => method === "fillText").map(([, , words]) => words);
 
 describe("the editor a text is typed in", () => {
@@ -350,6 +359,91 @@ describe.each([false, true])("typed in on the stage (StrictMode %s)", (strict) =
     const from = r.log.length;
     await act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, fillColor: "#ff0000" }))));
     expect(drawnWords(from)).toEqual(["Hello"]);
+  });
+});
+
+// One just put on the photo, say (`typeIn`).
+describe.each([false, true])("a text given to be typed in (StrictMode %s)", (strict) => {
+  const NEW = layer({ id: "new", text: "New text" });
+
+  it("is typed in once it is among the layers, all its words chosen, and is then let go of", async () => {
+    const seen = await stage([layer()], { strict });
+    await act(async () => seen.setTypeIn("new"));
+    expect([editorOf(), seen.typeIn]).toEqual([null, "new"]);
+    await act(async () => seen.setLayers((was) => [...was, NEW]));
+    expect([editorOf().textContent, document.activeElement === editorOf(), seen.typeIn]).toEqual(["New text", true, null]);
+    // From its middle: it is pinned to nothing yet.
+    expect(boxOf("new").style.transform).toBe("translate(-50%, -50%) rotate(0deg)");
+    expect([seen.steps, seen.ended]).toEqual([0, []]);
+  });
+
+  it("grows from its middle, wherever the text typed in before it grew from", async () => {
+    const seen = await stage([layer(), NEW], { strict, pinned: "left" });
+    await startTyping();
+    expect(boxOf("t").style.transform).toBe("translate(0, -50%)");
+    await act(async () => seen.setTypeIn("new"));
+    expect([boxOf("new").style.left, boxOf("new").style.transform]).toEqual(["480px", "translate(-50%, -50%) rotate(0deg)"]);
+  });
+
+  it("is so when it is there as the stage is put up", async () => {
+    const seen = await stage([layer(), NEW], { strict, given: "new" });
+    expect([editorOf()?.textContent, seen.typeIn]).toEqual(["New text", null]);
+  });
+
+  it("left with Escape or ⌘Return, keeps the words as one step, and says a key ended it", async () => {
+    for (const [key, event] of [["Escape"], ["Enter", { metaKey: true }]]) {
+      const seen = await stage([NEW], { strict, given: "new" });
+      const editor = editorOf();
+      await type(editor, "Night boats");
+      await press(editor, key, event);
+      expect([editorOf(), seen.steps, textOf("new"), seen.ended], key).toEqual([null, 1, "Night boats", [{ byKey: true }]]);
+      await act(async () => root.render(<div />));
+    }
+  });
+
+  it("left with Escape and no word typed, makes no step", async () => {
+    const seen = await stage([NEW], { strict, given: "new" });
+    await press(editorOf(), "Escape");
+    expect([editorOf(), seen.steps, textOf("new"), seen.ended]).toEqual([null, 0, "New text", [{ byKey: true }]]);
+  });
+
+  it("left with a press elsewhere, keeps the words, and says no key ended it", async () => {
+    const seen = await stage([NEW], { strict, given: "new" });
+    await type(editorOf(), "Night boats");
+    await fire(editorOf(), "onBlur");
+    expect([seen.steps, textOf("new"), seen.ended]).toEqual([1, "Night boats", [{ byKey: false }]]);
+  });
+
+  it("a word of it double-clicked, Escape keeps the words still; double-clicked once it is done, it takes them back and nothing is said", async () => {
+    const seen = await stage([NEW], { strict, given: "new" });
+    await fire(boxOf("new"), "onDoubleClick");
+    await type(editorOf(), "Night boats");
+    await press(editorOf(), "Escape");
+    expect([seen.steps, textOf("new"), seen.ended]).toEqual([1, "Night boats", [{ byKey: true }]]);
+    const editor = await startTyping("new");
+    await type(editor, "Gone");
+    await press(editor, "Escape");
+    expect([editorOf(), seen.steps, textOf("new"), seen.ended]).toEqual([null, 1, "Night boats", [{ byKey: true }]]);
+  });
+
+  // An agent's edit can take it out while it is typed in, and bring it back.
+  it("taken out while it is typed in and let go of, it is as any other once it is back: double-clicked, Escape takes the words back", async () => {
+    const seen = await stage([NEW], { strict, given: "new" });
+    await act(async () => seen.setLayers([]));
+    const canvas = all(container).find((node) => propsOf(node)?.onPointerDownCapture);
+    await fire(canvas, "onPointerDown", { target: canvas });
+    await act(async () => seen.setLayers([NEW]));
+    expect(editorOf()).toBeNull();
+    const editor = await startTyping("new");
+    await type(editor, "Gone");
+    await press(editor, "Escape");
+    expect([editorOf(), seen.steps, textOf("new"), seen.ended]).toEqual([null, 0, "New text", []]);
+  });
+
+  it("leaves Escape to an IME that composes", async () => {
+    const seen = await stage([NEW], { strict, given: "new" });
+    await press(editorOf(), "Escape", { nativeEvent: { isComposing: true } });
+    expect([editorOf() !== null, seen.ended]).toEqual([true, []]);
   });
 });
 

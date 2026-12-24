@@ -94,7 +94,7 @@ test("Plus Jakarta Sans sets AVATAR exactly as its latin file alone does", async
 
 // The page itself is set in the system font (index.css); Tailwind's font-sans
 // starts with Plus Jakarta Sans, and the sidebar's target-folder key and the
-// text tool's preset chips use it. A font-sans line in the page renders in
+// text presets' chips use it. A font-sans line in the page renders in
 // that font, kerned the same as the canvas sets it.
 test("DOM text in Tailwind's font-sans is Plus Jakarta Sans, as wide as the canvas sets it", async () => {
   const { dom, canvas } = await ctx.window.evaluate(async () => {
@@ -122,7 +122,7 @@ test("DOM text in Tailwind's font-sans is Plus Jakarta Sans, as wide as the canv
   await ctx.window.evaluate(() => document.querySelector("[data-font-probe]").remove());
 });
 
-test("the frame tool's fonts load the way ensureFrameFontsLoaded asks for them", async () => {
+test("the frame templates' fonts load the way ensureFrameFontsLoaded asks for them", async () => {
   const loaded = await ctx.window.evaluate(async (families) => {
     const out = {};
     for (const family of families) {

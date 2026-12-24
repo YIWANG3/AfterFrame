@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import TextPanel from "../TextPanel";
 import GlowSection from "./GlowSection";
+import LayerInspector from "./LayerInspector";
 import { ShadowFieldRow, StrokeFieldRow } from "./PaintRow";
 import StickerLayerInspector from "./StickerLayerInspector";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -53,11 +53,9 @@ describe("a size past its field's usual range", () => {
   });
 
   it("a font size", () => {
-    const panel = (fontSize) => (
-      <TextPanel layers={[createDefaultLayer({ id: "t", fontSize })]} selectedIds={new Set(["t"])} onPatchCoalesced={() => {}} onSelectionChange={() => {}} />
-    );
-    expect(fields(panel(3000))[0]).toEqual([8, 3000, 3000]);
-    expect(fields(panel(6.5))[0]).toEqual([6.5, 2000, 6.5]);
-    expect(fields(panel(72))[0]).toEqual([8, 2000, 72]);
+    const text = (fontSize) => <LayerInspector layer={createDefaultLayer({ id: "t", fontSize })} onPatchCoalesced={() => {}} />;
+    expect(fields(text(3000))[0]).toEqual([8, 3000, 3000]);
+    expect(fields(text(6.5))[0]).toEqual([6.5, 2000, 6.5]);
+    expect(fields(text(72))[0]).toEqual([8, 2000, 72]);
   });
 });

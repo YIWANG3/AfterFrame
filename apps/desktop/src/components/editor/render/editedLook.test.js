@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CLEAR_FILL_MOST, editedLook, fillNearlyClear } from "./editedLook";
-import { applyPreset, createDefaultLayer, PRESETS } from "../textState";
+import { createDefaultLayer, PRESETS } from "../textState";
 
 // A text with every effect on: a shadow, a glow and a stroke (and a gradient stroke's
 // fields), over a solid fill, a background, an underline and a strike-through.
@@ -97,7 +97,7 @@ describe("editedLook (R5's C5c)", () => {
       }
     }
     // The preset as a text is given it: no shadow, no glow, so nothing taken off.
-    const ghost = applyPreset(createDefaultLayer({ id: "g", text: "Ghost" }), PRESETS.find(({ name }) => name === "Ghost"));
+    const ghost = createDefaultLayer({ id: "g", text: "Ghost", ...PRESETS.find(({ name }) => name === "Ghost").style, preset: "Ghost" });
     expect([ghost.fillEnabled, ghost.fillOpacity, ghost.strokeEnabled, ghost.shadow, !!ghost.glow]).toEqual([false, 100, true, false, false]);
     expect(fillNearlyClear(ghost)).toBe(true);
     expect(editedLook(ghost)).toBe(ghost);

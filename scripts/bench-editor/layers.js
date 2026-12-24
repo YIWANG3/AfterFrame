@@ -3,7 +3,7 @@
 // tools, and the memory they hold. Each segment REPS times (5), then its median.
 //   ONLY=type-stage,layers-drag-10 node scripts/bench-editor/layers.js   only those
 // Segments (R5's plan, section 5; the gates of its 12.2 in brackets):
-//   type-stage, type-panel (G7, G8); layers-drag-10, -30, -10-plain (G3); layers-pan (G4);
+//   type-stage, type-panel (G7, G8); layers-drag-10, -30, -10-plain (G3); layers-nudge; layers-pan (G4);
 //   layers-zoom-5x, -20x, layers-zoom-50, window-wheel, -framed (G5); layers-zoom-1.5x (reported: in a
 //   frame the zoom that stays on the export's lattice, R5's C5b); layers-100 (G6); text-resize, text-rotate,
 //   sticker-rotate (G15); type-stage-fx (G16); tool-switch crop-text, crop-frame with 10
@@ -17,9 +17,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
-  DESKTOP, PHOTOS, helpers, installSampler, sample, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
+  DESKTOP, PHOTOS, helpers, installSampler, sample, counted, medianOf, fmt, pause, wiggle, CLOCK, cost, openRow, closeEd, memory,
   installCanvasRegistry, canvasMemory, canvasSizes,
 } = require("./lib");
+const { installPlaces, goTo } = require("./places");
+const { TEXT, SHADOW, GLOW, STROKE, api, state, stickerPicture, layerSet, nearOnTheRight, staged } = require("./layer-set");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
@@ -29,7 +31,7 @@ const TOGETHER = [
   "group-opacity-slider",
 ];
 const ALL = [
-  "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-1.5x", "layers-zoom-5x",
+  "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-nudge", "layers-pan", "layers-zoom-1.5x", "layers-zoom-5x",
   "layers-zoom-20x", "layers-zoom-50", "window-wheel", "window-wheel-framed", "layers-100", "text-resize", "text-rotate",
   "sticker-rotate", "type-stage-fx", "tool-switch", "layers-open", "layers-mem", "layers-pan-20x", "layers-drag-20x",
   "framed-pan-10x", ...TOGETHER, "layers-open-groups",
@@ -37,16 +39,12 @@ const ALL = [
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : ALL;
 const REPS = Number(process.env.REPS || 5);
 const STEM = process.env.STEM || "p45";
-// The frame the layered segments are on (a margin of the photo blurred); -plain has none.
-const FRAME = process.env.FRAME || "blur-card";
 // The bench photos' widths (make-photos.js), for 100 %.
 const WIDTHS = { p24: 6000, p45: 8192, p100: 12288 };
 // A segment by its name, or all of one name with what follows it ("text-resize" is
 // "text-resize fit" and "text-resize 100%").
 const wants = (name) => ONLY.some((o) => name === o || name.startsWith(`${o} `));
 
-const api = (window, name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
-const state = (window) => api(window, "getState");
 // The layer canvas's counters, null each until there is one (R5's C4); from C4b (audit
 // R5H-12) whether the last compose was over the cache's cap (overBudget, when the nodes
 // furthest from the middle are made at half the density), how many nodes are drawn below
@@ -117,87 +115,6 @@ async function segment(label, env, fn, events, options) {
   for (let rep = 0; rep < REPS; rep++) runs.push(await runOnce(label, rep, env, fn, events, options));
   if (runs.length > 1) console.log("layers", label, "median", fmt(medianOf(runs)));
   return runs;
-}
-
-// ── The layers ───────────────────────────────────────────────────────────────
-
-const TEXT = {
-  type: "text", fontFamily: "Plus Jakarta Sans", fontSize: 140, fontWeight: 700, bold: false, italic: false, underline: false,
-  strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center", fillMode: "solid",
-  fillColor: "#ffffff", fillOpacity: 100, gradientFrom: "#ffffff", gradientFromOpacity: 100, gradientTo: "#d2a05a",
-  gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1, strokeEnabled: false,
-  strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80, bgPadTop: 15, bgPadRight: 25,
-  bgPadBottom: 15, bgPadLeft: 25, shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4,
-  shadowBlur: 8, glow: false, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 24, glowIntensity: 2,
-};
-const SHADOW = { shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: 6, shadowY: 10, shadowBlur: 14 };
-const GLOW = { glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 24, glowIntensity: 2 };
-const STROKE = { strokeEnabled: true, strokeColor: "#000000", strokeWidth: 6 };
-
-async function stickerPicture() {
-  const png = await sharp({ create: { width: 600, height: 600, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
-    .composite([{ input: Buffer.from('<svg width="600" height="600"><circle cx="300" cy="300" r="240" fill="#f0c020"/><rect x="200" y="200" width="200" height="200" fill="#3060d0"/></svg>') }])
-    .png().toBuffer();
-  return `data:image/png;base64,${png.toString("base64")}`;
-}
-
-// `n` layers spread over the photo (R5's plan, section 5): 3 in 5 texts, 2 in 5 stickers;
-// half the texts with a shadow, a third with an outline, a fifth with a glow; the stickers
-// an outline of 16 px, half with a shadow; with `depth`, two of them behind the subject
-// (zPosition 0.5).
-function layerSet(n, picture, { depth = true } = {}) {
-  const cols = Math.ceil(Math.sqrt(n * 1.5));
-  const rows = Math.ceil(n / cols);
-  let texts = 0;
-  let stickers = 0;
-  let behind = 0;
-  return Array.from({ length: n }, (_, i) => {
-    const x = (0.5 + (i % cols)) / cols;
-    const y = (0.5 + Math.floor(i / cols)) / rows;
-    const z = depth && behind < 2 && i % 3 === 1 ? (behind++, 0.5) : 1;
-    if (i % 5 < 3) {
-      const t = texts++;
-      return {
-        ...TEXT, id: `bench-text-${i}`, text: `Layer ${i}`, x, y, fontSize: Math.round(600 / cols), zPosition: z,
-        ...(t % 2 === 0 ? SHADOW : null), ...(t % 3 === 0 ? STROKE : null), ...(t % 5 === 0 ? GLOW : null),
-      };
-    }
-    const s = stickers++;
-    return {
-      id: `bench-sticker-${i}`, type: "sticker", stickerPath: picture, naturalWidth: 600, naturalHeight: 600, scale: 0.4 / cols,
-      x, y, rotation: 0, opacity: 100, zPosition: z, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
-      ...(s % 2 === 0 ? SHADOW : { shadow: false }), glow: false,
-    };
-  });
-}
-
-// The right half near (e2e/131's depth field).
-async function nearOnTheRight() {
-  const field = Buffer.alloc(64 * 64);
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) field[y * 64 + x] = x >= 32 ? 255 : 0;
-  return `data:image/png;base64,${(await sharp(field, { raw: { width: 64, height: 64, channels: 1 } }).toColourspace("srgb").png().toBuffer()).toString("base64")}`;
-}
-
-// The photo open in the text tool with `layers` on it, on FRAME unless `plain`, with the
-// depth field unless `plain`; none selected, drawn and its fonts in.
-async function staged(window, row, layers, { plain = false, frame = FRAME, depth } = {}) {
-  await openRow(window, row);
-  if (!plain && frame) {
-    await api(window, "setTool", "frame");
-    await pause(800);
-    await api(window, "applyFramePreset", frame);
-    await pause(1500);
-  }
-  await api(window, "setTool", "text");
-  await pause(600);
-  if (!plain && depth) await api(window, "loadTestDepth", depth);
-  // The frame's own layers (a template's texts) stay: setTestLayers puts all of them.
-  const framed = (await state(window)).layers.filter((l) => l.fromPreset);
-  await api(window, "setTestLayers", [...framed, ...layers]);
-  await api(window, "selectLayers", []);
-  await window.evaluate(() => document.fonts.ready.then(() => undefined));
-  await api(window, "waitForRender");
-  await pause(1200);
 }
 
 // A layer's hit box (the wrapper's first child).
@@ -691,13 +608,13 @@ async function grabOn(window, id, stage) {
 
 // ── A document opened ────────────────────────────────────────────────────────
 
-// The photo opened anew in the text tool and `doc`, of `count` layers, put on it (loadDocument),
+// The photo opened anew where the layers are edited and `doc`, of `count` layers, put on it (loadDocument),
 // to its layers seen: { openMs, longestTask, p95 }. Seen: until R5, its fonts loaded, every
 // layer's DOM there and each <img> in the hit boxes complete and decoded, then the next frame;
 // from R5's C4 on, the layer canvas settled. The editor is left open.
 async function openedWith(window, photo, doc, count) {
   await openRow(window, photo);
-  await api(window, "setTool", "text");
+  await goTo(window, "layers");
   await pause(800);
   const r = await sample(window, () => window.evaluate(async ({ d, n }) => {
     const t0 = performance.now();
@@ -999,11 +916,12 @@ async function main() {
   const { app, window } = ctx;
   await installCanvasRegistry(window);
   const cdp = await window.context().newCDPSession(window);
-  await cdp.send("Performance.enable");
+  await cdp.send("Performance.enable", CLOCK);
   const env = { cdp, window };
   try {
     await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
     await installSampler(window);
+    await installPlaces(window);
     await noteWheels(window);
     console.log("layers", "page", fmt(await window.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }))));
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
@@ -1048,6 +966,26 @@ async function main() {
       await closeEd(window);
     }
 
+    // One of 10 layers moved by an arrow held down, 60 repeats (30 ms apart, as a key repeats)
+    // to the right, then as many back, each way a step.
+    if (wants("layers-nudge")) {
+      await staged(window, row(STEM), ten, { depth });
+      const { id } = ten.find((l) => l.type === "text" && l.zPosition === 1);
+      const at = async () => (await state(window)).displayLayers.find((l) => l.id === id).x;
+      const x0 = await at();
+      const hold = async (key) => {
+        for (let i = 0; i < 60; i++) { await window.keyboard.down(key); await pause(30); }
+        await window.keyboard.up(key);
+      };
+      await api(window, "selectLayers", [id]);
+      await pause(400);
+      await hold("ArrowRight");
+      if ((await at()) <= x0) throw new Error("layers-nudge: the arrow held did not move the layer");
+      await hold("ArrowLeft");
+      await segment("layers-nudge", env, async () => { await hold("ArrowRight"); await hold("ArrowLeft"); }, 120);
+      await closeEd(window);
+    }
+
     // 10 layers: the view panned by a sideways wheel, and zoomed in to 5 and 20 times, each
     // from the fit; after: the longest task in the 500 ms after, and to settled.
     if (wants("layers-pan") || wants("layers-zoom-1.5x") || wants("layers-zoom-5x") || wants("layers-zoom-20x") || wants("layers-mem")) {
@@ -1056,9 +994,9 @@ async function main() {
       await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
       const settleAfter = () => afterStop(env);
       const fit = async () => {
-        await api(window, "setTool", "crop");
+        await goTo(window, "crop");
         await pause(300);
-        await api(window, "setTool", "text");
+        await goTo(window, "layers");
         await pause(800);
       };
       if (wants("layers-pan")) {
@@ -1091,7 +1029,7 @@ async function main() {
       await staged(window, row(STEM), layerSet(50, picture), { depth });
       const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
       await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
-      const fit = async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); };
+      const fit = async () => { await goTo(window, "crop"); await pause(300); await goTo(window, "layers"); await pause(800); };
       let notches = null;
       await segment("layers-zoom-50", env, () => wheelBy(window, notches), () => notches, {
         before: async () => { if (notches == null) notches = await notchesTo(window, 5, fit); else await fit(); },
@@ -1126,7 +1064,7 @@ async function main() {
       const target = 6000 / (s.outputContentRect.width * dpr);
       const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
       await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
-      const fit = async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); };
+      const fit = async () => { await goTo(window, "crop"); await pause(300); await goTo(window, "layers"); await pause(800); };
       let notches = null;
       await segment("layers-100", env, () => wheelBy(window, notches), () => notches, {
         before: async () => { if (notches == null) notches = await notchesTo(window, target, fit); else await fit(); },
@@ -1148,9 +1086,9 @@ async function main() {
       const dpr = await window.evaluate(() => devicePixelRatio);
       const hundred = WIDTHS[STEM] / ((await state(window)).outputContentRect.width * dpr);
       const toFit = async () => {
-        await api(window, "setTool", "crop");
+        await goTo(window, "crop");
         await pause(300);
-        await api(window, "setTool", "text");
+        await goTo(window, "layers");
         await pause(800);
       };
       // The view at `at`, with `where()` (a box) panned into the stage at 100 %.
@@ -1250,26 +1188,19 @@ async function main() {
     // from R5's C4 on, getLayerCanvas).
     if (wants("tool-switch")) {
       await staged(window, row(STEM), ten, { depth });
-      for (const to of ["text", "frame"]) {
+      for (const [to, place] of [["text", "layers"], ["frame", "frame"]]) {
         await segment(`tool-switch crop-${to}`, env, async () => {
-          await window.evaluate(async (tool) => {
+          await window.evaluate(async (name) => {
             const t0 = performance.now();
-            window.__afterframeTest.setTool(tool);
-            await new Promise((resolve) => {
-              const tick = () => {
-                const plan = window.__afterframeTest.getPlanCanvas?.();
-                const layers = window.__afterframeTest.getLayerCanvas?.();
-                const there = window.__afterframeTest.getState().tool === tool;
-                if (there && plan?.settled && (layers == null || layers.settled)) return resolve();
-                if (performance.now() - t0 > 10000) return resolve();
-                requestAnimationFrame(tick);
-              };
-              requestAnimationFrame(tick);
+            window.__place.go(name);
+            const at = await window.__place.until(name, () => {
+              const layers = window.__afterframeTest.getLayerCanvas?.();
+              return window.__afterframeTest.getPlanCanvas?.()?.settled && (layers == null || layers.settled);
             });
-            window.__switch = Math.round(performance.now() - t0);
-          }, to);
+            window.__switch = Math.round(at - t0);
+          }, place);
         }, 1, {
-          before: async () => { await api(window, "setTool", "crop"); await pause(800); },
+          before: async () => { await goTo(window, "crop"); await pause(800); },
           after: async () => ({ switchMs: await window.evaluate(() => window.__switch) }),
         });
       }

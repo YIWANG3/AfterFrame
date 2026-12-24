@@ -13,7 +13,7 @@ let ctx;
 test.beforeAll(async () => {
   const fixturePath = await ensureFixture();
   ctx = await launchApp({ testName: "editor-view-never-scrolls" });
-  await openEditorOn(ctx.window, fixturePath, "text");
+  await openEditorOn(ctx.window, fixturePath, "inspect");
 });
 
 test.afterAll(async () => {

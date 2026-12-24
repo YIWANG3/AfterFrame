@@ -44,7 +44,7 @@ export default function ConfirmDialog({
           <Icon className="h-[18px] w-[18px]" />
         </div>
         <h2 className="max-w-full text-[13.5px] font-semibold text-text [overflow-wrap:anywhere]">{title}</h2>
-        {message && <p className="mt-1.5 text-[12.5px] leading-snug text-muted">{message}</p>}
+        {message && <p className="mt-1.5 max-w-full text-[12.5px] leading-snug text-muted [overflow-wrap:anywhere]">{message}</p>}
         {detail && <p className="mt-1 text-[11.5px] leading-relaxed text-muted2">{detail}</p>}
       </div>
       {choices?.length ? (

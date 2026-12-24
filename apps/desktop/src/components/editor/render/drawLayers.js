@@ -3,7 +3,7 @@
 // (loadLayerFonts, which a caller awaits before drawing, and missingFonts read
 // document.fonts, and layerDrawer's loadLayerPictures loads pictures).
 // The render plan's canvas executor draws a document's nodes with it (drawables.js,
-// executors/canvas2d.js): the saves and the Frame panel's thumbnails. Each layer is drawn
+// executors/canvas2d.js): the saves and the templates' thumbnails. Each layer is drawn
 // in layerRaster.js's three steps, one after the other (R5's C2). A text's or a sticker's
 // picture past what a canvas draws is drawn as the part of it that lands on the canvas, or
 // not at all (layerCut.js): never as a canvas that draws nothing.
@@ -113,8 +113,8 @@ const plainName = (family) => family.replace(/["']/g, "").toLowerCase();
 /**
  * Load the font faces the text layers need, for their own characters, before
  * they are drawn. A canvas draws text whose face has not loaded in a system
- * fallback and only starts the load: a save straight after adding text on the
- * Crop tool (no layer on screen to load the font) or an agent's edit_asset
+ * fallback and only starts the load: a save from Crop straight after a text was put
+ * on (no layer on screen to load the font) or an agent's edit_asset
  * render came out in the fallback font (2026-11-29). Settles even when a face
  * fails to load; gives up after `timeoutMs` (a font on a network that hangs)
  * and the text is drawn with what has loaded, as before.

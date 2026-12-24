@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, dismissToasts } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, dismissToasts, pickTool } = require("./helpers/app");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-repaint-ref-"));
 const photoPath = path.join(tmp, "harbour.jpg");
@@ -55,7 +55,7 @@ test.beforeAll(async () => {
   // Registering the photo lets its folder through media:// (the editor loads
   // the preview from there) and gives the repaint a version stack to join.
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photoPath);
-  await openEditorOn(ctx.window, photoPath, "ai");
+  await openEditorOn(ctx.window, photoPath, "repaint");
 });
 
 test.afterAll(async () => {
@@ -120,15 +120,16 @@ test("after a crop and Done the repaint is of the photo's own file, whole", asyn
   const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
   const results = () => fs.readdirSync(tmp).filter((f) => f.startsWith("harbour_ai-repaint_"));
   const before = results();
-  await ctx.window.getByTestId("tool-crop").click();
+  await pickTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
   await expect.poll(async () => {
     const s = await state();
     return s.cropRectRendered.width / s.imageRect.width;
   }).toBeCloseTo(800 / 1200, 2);
   await ctx.window.getByTestId("crop-done").click();
-  await expect.poll(async () => (await state()).tool).toBe("ai");
-  // It is shown whole as well.
+  await expect.poll(async () => (await state()).panel).toBe("image");
+  // On its page it is shown whole as well.
+  await pickTool(ctx.window, "repaint");
   const { outputRect, imageRect } = await state();
   expect(outputRect.width / outputRect.height).toBeCloseTo(1200 / 800, 2);
   expect(outputRect.width).toBeCloseTo(imageRect.width, 0);

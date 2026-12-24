@@ -1,4 +1,4 @@
-// What the editor does to a template's elements (useInstanceEdits): what the Frame panel says
+// What the editor does to a template's elements (useInstanceEdits): what the artboard's panel says
 // is changed and deleted, what an inspector offers of one, and the steps restore and detach.
 
 import { describe, expect, it, vi } from "vitest";
@@ -58,11 +58,13 @@ describe("an element in the inspector", () => {
   it("is a template's only: what else is selected has nothing to restore or detach", () => {
     const { api } = edits();
     expect(["photo", "artboard", "frame", "frame/never"].map(api.elementOf)).toEqual([null, null, null, null]);
-    expect(api.elementOf("frame/model")).toEqual({ restorable: false, detach: { ok: true, reason: null } });
+    expect(api.elementOf("frame/model")).toEqual({ restorable: false, changed: [], detach: { ok: true, reason: null } });
   });
 
-  it("can be restored once changed, and says why one can't be detached", () => {
-    expect(edits("bar-full", (doc) => patchOverride(doc, "model", { fontSize: 90 })).api.elementOf("frame/model").restorable).toBe(true);
+  it("can be restored once changed, says which of its fields are, and why one can't be detached", () => {
+    const { api } = edits("bar-full", (doc) => patchOverride(doc, "model", { fontSize: 90, bold: true, fontWeight: 700, visible: false }));
+    expect(api.elementOf("frame/model")).toMatchObject({ restorable: true, changed: ["weight", "size"] });
+    expect(api.elementOf("frame/lens").changed).toEqual([]);
     expect(edits("overlay-exif").api.elementOf("frame/scrim").detach).toEqual({ ok: false, reason: "scrim" });
   });
 });
@@ -78,6 +80,17 @@ describe("the steps", () => {
     const all = edits("bar-full", changed);
     all.api.restoreAll();
     expect([all.h.index, frameOf(all.h.live.doc).overrides, frameOf(all.h.live.doc).hidden]).toEqual([at + 1, {}, []]);
+  });
+
+  it("restore one group of an element's fields, one step of the frame's, and none of what is not changed", () => {
+    const { h, api, asked } = edits("bar-full", (doc) => patchOverride(doc, "model", { strokeEnabled: true, strokeWidth: 4, fontSize: 90 }));
+    const at = h.index;
+    api.restoreField("model", "stroke");
+    expect([h.index, asked.framed, frameOf(h.live.doc).overrides.model]).toEqual([at + 1, 1, { fontSize: 90 }]);
+    api.restoreField("model", "stroke");
+    expect(h.index).toBe(at + 1);
+    api.restoreField("model", "size");
+    expect([h.index, frameOf(h.live.doc).overrides]).toEqual([at + 2, {}]);
   });
 
   it("detach an element as a node of its own, one step, and select it", () => {

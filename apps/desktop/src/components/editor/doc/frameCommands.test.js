@@ -11,7 +11,7 @@ import { planDocument } from "../render/renderPlan";
 import { withColors } from "./frameColors";
 import {
   addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, frameOf, hasCameraLogo, patchOverride, photoBgPatch,
-  placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
+  placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, restoreFields, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { gathered, placeIn } from "./nodeTree";
@@ -611,8 +611,33 @@ describe("restoring a template's elements", () => {
     expect(restoreElement(doc, "model")).toBe(doc);
   });
 
+  it("restoreFields gives some of one's fields back, the rest of what is changed of it as it is", () => {
+    const { place: moved, ...rest } = { place: { h: { edge: "left", d: 0.2 }, of: "parent" }, fontSize: 90, text: "Mine" };
+    const doc = deepFreeze(patchOverride(setOverride(of("bar-full"), "model", { place: moved, ...rest }), "model", { visible: false, locked: true }));
+    const out = deepFreeze(restoreFields(doc, "model", ["fontSize", "lineHeight"]));
+    expect(frameOf(out).overrides).toEqual({ model: { place: moved, text: "Mine", visible: false, locked: true } });
+    sound(out);
+    expect(frameOf(restoreFields(out, "model", ["text", "bind"])).overrides).toEqual({ model: { place: moved, visible: false, locked: true } });
+  });
+
+  it("restoreFields takes the name of its preset too, and the override with its last field", () => {
+    const doc = deepFreeze(setOverride(of("bar-full"), "model", { fontSize: 90, tracking: 0.1, preset: "Dune" }));
+    const out = deepFreeze(restoreFields(doc, "model", ["tracking"]));
+    expect(frameOf(out).overrides).toEqual({ model: { fontSize: 90 } });
+    expect(docEquals(restoreFields(out, "model", ["fontSize"]), of("bar-full"))).toBe(true);
+  });
+
+  it("restoreFields is the document itself where none of them is changed", () => {
+    const doc = deepFreeze(setOverride(of("bar-full"), "model", { fontSize: 90, preset: "Dune" }));
+    expect(restoreFields(doc, "model", ["tracking"])).toBe(doc);
+    expect(restoreFields(doc, "model", [])).toBe(doc);
+    expect(restoreFields(doc, "lens", ["fontSize"])).toBe(doc);
+    expect(restoreFields(doc, "nothing", ["fontSize"])).toBe(doc);
+  });
+
   it("there is nothing to restore without a template", () => {
     expect(() => restoreElement(bare(), "model")).toThrow(RangeError);
+    expect(() => restoreFields(bare(), "model", ["fontSize"])).toThrow(RangeError);
     expect(() => restoreAll(bare())).toThrow(RangeError);
   });
 });
@@ -641,10 +666,10 @@ describe("deletedElementsOf", () => {
     const put = deepFreeze(applyTemplate(bare(), userTemplate(), CANON));
     const doc = deepFreeze(setNodeFields(put, "frame", { hidden: ["l6", "l2", "l0", "l4"] }));
     expect(deletedElementsOf(doc)).toEqual([
-      { key: "l0", label: "Overlay" }, { key: "l2", label: "typed α" }, { key: "l4", label: "Logo" }, { key: "l6", label: "Sticker" },
+      { key: "l0", label: "Overlay" }, { key: "l2", label: "typed α" }, { key: "l4", label: "Logo" }, { key: "l6", label: "Image" },
     ]);
     // A row of an element is not called by the name its template gave it (useLayerRows).
-    expect(deletedElementsOf(doc, { layout: layoutOf(doc), env: ENV }).map(({ label }) => label)).toEqual(["Overlay", "typed α", "Logo", "Sticker"]);
+    expect(deletedElementsOf(doc, { layout: layoutOf(doc), env: ENV }).map(({ label }) => label)).toEqual(["Overlay", "typed α", "Logo", "Image"]);
   });
 });
 
@@ -878,7 +903,7 @@ describe("detachElement", () => {
   });
 });
 
-// What the Frame panel asks before it puts the camera's logo in a frame that has none: of
+// What the artboard's panel asks before it puts the camera's logo in a frame that has none: of
 // the document, whether or not the camera has a picture for it now.
 describe("hasCameraLogo", () => {
   const logo = { source: { kind: "brand-logo", logoRef: { variant: "symbol", kind: null, strict: false }, bind: "driver" } };
@@ -976,7 +1001,7 @@ describe("what is the user's own on the artboard", () => {
 });
 
 describe("photoBgPatch", () => {
-  // The canvas as the Frame panel has it (transition.js's state).
+  // The canvas as the artboard's panel has it (transition.js's state).
   const canvasOf = (doc) => canvasToLegacy(boardOf(doc), photoOf(doc), { mockup: null, scrim: null });
   const BLUR = { mode: "blur", blur: 50 };
   const PALETTE = { mode: "palette" };

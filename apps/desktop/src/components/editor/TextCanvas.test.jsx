@@ -38,7 +38,7 @@ const at = ([clientX, clientY], more) => ({
 
 function canvasWith(layers, more) {
   const canvas = hookHost(TextCanvas, {
-    tool: "text", layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onOpen: vi.fn(() => true),
+    layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onOpen: vi.fn(() => true),
     onPatch: vi.fn(), onLayersCommit: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
   });
   if (canvas.tree) underHeader(canvas, 0);
@@ -125,7 +125,7 @@ describe("the box of a text that is edited", () => {
   // stage at any zoom, and where the layer canvas grows the words typed from.
   it("goes by the edge the layer is pinned to, where it was as editing began", () => {
     const pinnedSide = vi.fn(() => "right");
-    const canvas = canvasWith([text], { tool: "frame", pinnedSide });
+    const canvas = canvasWith([text], { pinnedSide });
     expect(typed(canvas).editFrom).toBe(null);
     typed(canvas).onDoubleClick(240);
     canvas.render();
@@ -147,7 +147,7 @@ describe("the box of a text that is edited", () => {
   });
 
   it("keeps that edge where it is on the output as the stage is zoomed", () => {
-    const canvas = canvasWith([text], { tool: "frame", pinnedSide: () => "left" });
+    const canvas = canvasWith([text], { pinnedSide: () => "left" });
     typed(canvas).onDoubleClick(240);
     canvas.render({ imageRect: { ...imageRect, width: 3840, height: 2160 } });
     const { editFrom, imageWidth } = typed(canvas);
@@ -333,6 +333,53 @@ describe("a layer locked, pressed, hovered, or selected", () => {
     canvas.tree.props.onPointerDownCapture({ target: elsewhere });
     expect(focused.blur).toHaveBeenCalledTimes(1);
     expect([canvas.props.onPick, canvas.props.onSelect].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
+  });
+});
+
+describe("the photo pressed, beside the layers", () => {
+  const photoPressed = (e = at([700, 400]), more) => {
+    const canvas = canvasWith([text], {
+      selection: selectionOf("t"), backgroundPanRect: imageRect, onBackgroundPointerDown: vi.fn(), onBackgroundClick: vi.fn(), ...more,
+    });
+    elementsOf(canvas.tree).find((one) => one.props["data-editor-photo-pan-hotspot"]).props.onPointerDown(e);
+    return canvas;
+  };
+  const clicks = (canvas) => canvas.props.onBackgroundClick.mock.calls.length;
+
+  it("and let go of where it was, is a click of it, once; what is selected is the editor's to say", () => {
+    const canvas = photoPressed();
+    expect(canvas.props.onBackgroundPointerDown).toHaveBeenCalledTimes(1);
+    listeners.pointermove(at([700, 400])); // a press may come with a move that goes nowhere
+    expect(clicks(canvas)).toBe(0);
+    listeners.pointerup(at([700, 400]));
+    expect([clicks(canvas), listeners]).toEqual([1, {}]);
+    expect(canvas.props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it("and dragged, though back to where it was, moves the view alone", () => {
+    const canvas = photoPressed();
+    listeners.pointermove(at([701, 400]));
+    listeners.pointermove?.(at([700, 400]));
+    listeners.pointerup?.(at([700, 400]));
+    expect(clicks(canvas)).toBe(0);
+    expect(canvas.props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["by another button", { button: 1 }], ["with ⇧", { shiftKey: true }], ["with ⌘", { metaKey: true }], ["with Ctrl", { ctrlKey: true }], ["with ⌥", { altKey: true }],
+  ])("%s, moves the view and is no click", (_name, how) => {
+    const canvas = photoPressed(at([700, 400], how));
+    listeners.pointerup?.(at([700, 400]));
+    expect(canvas.props.onBackgroundPointerDown).toHaveBeenCalledTimes(1);
+    expect(clicks(canvas)).toBe(0);
+  });
+
+  it("is no click once the page has taken the pointer, nor where the editor wants none", () => {
+    const canvas = photoPressed();
+    listeners.pointercancel();
+    expect([clicks(canvas), listeners]).toEqual([0, {}]);
+    photoPressed(at([700, 400]), { onBackgroundClick: null });
+    expect(() => listeners.pointerup(at([700, 400]))).not.toThrow();
   });
 });
 

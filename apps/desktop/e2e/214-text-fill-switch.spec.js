@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, insertText } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { crop, readRaw } = require("./helpers/pixels");
 
@@ -101,7 +101,8 @@ test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-fill-"));
   photo = path.join(tmp, "photo.jpg");
   await writePhoto(photo);
-  ctx = await launchApp({ testName: "text-fill-switch" });
+  // The letters' px are counted: on a stage as wide as it gets.
+  ctx = await launchApp({ testName: "text-fill-switch", layersPanel: "collapsed" });
   await page().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photo);
   await expect.poll(
     () => page().evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),
@@ -109,7 +110,7 @@ test.beforeAll(async () => {
   ).toBeTruthy();
 });
 
-test.beforeEach(() => openEditorOn(page(), photo, "text"));
+test.beforeEach(() => openEditorOn(page(), photo, "inspect"));
 
 test.afterEach(async () => {
   await expectSoundDocument(page());
@@ -188,8 +189,10 @@ test("a gradient's fill goes off and on too, and a shadow is then the outline's 
 });
 
 test("Ghost is a text with its fill off; turned on it is white, and the picker gives it real colours", async () => {
-  await page().locator("button").filter({ has: page().locator("span", { hasText: /^Ghost$/ }) }).click();
-  await expect.poll(async () => (await texts()).length).toBe(1);
+  await insertText(page(), "GHOST");
+  await expect.poll(async () => (await texts()).map(({ fillEnabled }) => fillEnabled !== false)).toEqual([true]);
+  await step(() => page().locator("button").filter({ has: page().locator("span", { hasText: /^Ghost$/ }) }).click());
+  expect(await texts()).toHaveLength(1);
   await expect(switchOf("Fill")).not.toBeChecked();
   await expect(switchOf("Stroke")).toBeChecked();
 

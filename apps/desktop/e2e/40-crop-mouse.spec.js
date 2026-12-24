@@ -1,4 +1,4 @@
-// The crop tool driven by the mouse — handles, pan, wheel zoom and the angle
+// Crop driven by the mouse — handles, pan, wheel zoom and the angle
 // ruler. 18-editor-transform covers the same state through buttons and the
 // backdoor; the pointer paths (useCropTool.beginCropResize / beginImagePan /
 // handlePointerMove, useViewportWheel, AngleRuler's pointer handlers,
@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, openTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -65,7 +65,7 @@ test.beforeAll(async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await openTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
   await expect.poll(async () => (await state()).aspectKey).toBe("free");
 });
@@ -133,10 +133,11 @@ test("the wheel zooms the view, box and photo together about the crop centre: th
 
 test("dragging inside the crop pans the photo and leaves the crop where it is", async () => {
   // setAspect re-centres a full-size crop, so shrink it first: the placement
-  // clamp only leaves room to pan when the crop is smaller than the photo.
+  // clamp only leaves room to pan when the crop is smaller than the photo. By a share of
+  // the box, so that its middle is clear of its handles on a small stage too.
   const full = await geometry();
   const corner = full.handle("se");
-  await drag(corner, { x: corner.x - 120, y: corner.y - 90 });
+  await drag(corner, { x: corner.x - full.r.width * 0.2, y: corner.y - full.r.height * 0.2 });
   const before = await geometry();
   expect(before.r.width).toBeLessThan(before.s.imageRect.width - 100);
   // A south-east handle drag leaves the photo glued to the crop's top-left
@@ -203,6 +204,8 @@ test("the export honours a mouse-made crop", async () => {
 // edits made before it.
 test("a zoom slider drag is one undo step, and Undo goes back to before it", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
+  // In a low window the panel's list ends over the "Saved" of the test before.
+  await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   const y = box.y + box.height / 2;
   const before = await state();
@@ -443,7 +446,7 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await openTool(ctx.window, "crop");
   await expect(slider).toBeVisible();
 
   const g = await geometry();
@@ -554,7 +557,7 @@ function findMark({ data, info }, isMark, within = { left: 0, top: 0, right: inf
 // Last: it opens a photo of its own. The photo turns under the upright crop
 // box, so a narrow box can be longer than the photo is high (here by a sixth).
 // The save used to hold it to the photo's height: its two ends were missing
-// from the file, though the crop tool showed them.
+// from the file, though Crop showed them.
 test("a straightened photo keeps the whole of a narrow crop when saved", async () => {
   const sharp = require("sharp");
   narrowDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-crop-narrow-"));
@@ -587,6 +590,9 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   await expectSoundDocument(ctx.window);
   await closeEditor(ctx.window);
   await openEditorOn(ctx.window, photo, "crop");
+  // The stage as wide as it goes: beside the layers panel, in a small window, the box below
+  // would be narrower than a crop can be (48 px).
+  await ctx.window.evaluate(() => window.__afterframeTest.setLayersPanel(false));
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
   await expect.poll(async () => (await state()).aspectKey).toBe("free");
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
@@ -616,7 +622,9 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   await drag(zero, { x: zero.x + ruler.width / 2 + 10, y: zero.y });
   await expect.poll(async () => (await state()).freeAngle).toBe(45);
-  const slider = await ctx.window.getByRole("slider", { name: /image scale/i }).boundingBox();
+  const zoom = ctx.window.getByRole("slider", { name: /image scale/i });
+  await zoom.scrollIntoViewIfNeeded(); // as above, in a low window
+  const slider = await zoom.boundingBox();
   const track = { x: slider.x + 4, y: slider.y + slider.height / 2 };
   await drag(track, { x: track.x - 40, y: track.y });
   await expect.poll(async () => {
@@ -629,7 +637,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   const scale = W / imageRect.width; // photo pixels per screen pixel
   const size = { width: crop.width * scale, height: crop.height * scale };
   expect(size.height).toBeGreaterThan(H * 1.1);
-  // Where the crop tool's geometry puts a mark in the saved file.
+  // Where Crop's geometry puts a mark in the saved file.
   const rad = (freeAngle * Math.PI) / 180;
   const inFile = (mark) => {
     const u = mark.x - (crop.x + crop.width / 2 - imageRect.x) * scale;
@@ -640,7 +648,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
     };
   };
 
-  // And where the crop tool shows it, inside the box, once that is painted.
+  // And where Crop shows it, inside the box, once that is painted.
   await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const shot = await sharp(await captureElement(ctx.app, ctx.window, viewport()))
     .removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -651,7 +659,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   };
   const shown = marks.map((mark) => {
     const at = findMark(shot, mark.is, boxInShot);
-    expect(at.count, `${mark.name} in the crop tool`).toBeGreaterThan(20);
+    expect(at.count, `${mark.name} in Crop`).toBeGreaterThan(20);
     return { x: at.x / kx, y: at.y / ky };
   });
 
@@ -666,7 +674,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
       expect(Math.hypot(at.x - expected.x, at.y - expected.y), `${label}: ${mark.name} at ${at.x}, ${at.y}`).toBeLessThan(3);
       // The same spot on screen, to two screen pixels.
       const off = Math.hypot(crop.x + at.x / scale - shown[i].x, crop.y + at.y / scale - shown[i].y);
-      expect(off, `${label}: ${mark.name} in the file and in the crop tool`).toBeLessThan(2);
+      expect(off, `${label}: ${mark.name} in the file and in Crop`).toBeLessThan(2);
     }
     // The box is inside the turned photo: its corners are grey, not empty.
     for (const [left, top] of [[0, 0], [saved.info.width - 4, 0], [0, saved.info.height - 4], [saved.info.width - 4, saved.info.height - 4]]) {

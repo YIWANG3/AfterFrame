@@ -1,4 +1,4 @@
-// The split tool's panels, read back and held to what they must be: put side by side
+// Split's panels, read back and held to what they must be: put side by side
 // they are the very block of the artboard that Save As writes (e2e/164-split-artboard).
 // Pictures are RGBA, 4 bytes a pixel, as helpers/pixels.js reads them, so its
 // difference and markCentroid work on them too. The photos the specs split are made

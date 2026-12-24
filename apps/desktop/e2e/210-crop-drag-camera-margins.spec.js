@@ -7,15 +7,15 @@
 // the released crop had them thinner around the camera, nearly gone at a very wide crop,
 // and the artboard on screen was of another shape.
 //
-// A margin typed into the Frame panel and not entered is a step once the Crop tool is
-// clicked: no crop drag begins on margins that are no step yet.
+// A margin typed into the artboard's panel and not entered is a step once the photo is
+// clicked, on the way to Crop: no crop drag begins on margins that are no step yet.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, pickTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -41,12 +41,6 @@ async function rendered() {
   return state();
 }
 
-async function pickTool(tool) {
-  await window().getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
 // A 3:2 Canon EOS R5 photo of its own, in the editor, its crop free, in 机模 · 上下.
 async function framed() {
   made += 1;
@@ -63,7 +57,7 @@ async function framed() {
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await call("setAspect", "free");
   await expect.poll(async () => (await state()).aspectKey).toBe("free");
-  await pickTool("frame");
+  await pickTool(window(), "artboard");
   const before = (await rendered()).historyIndex;
   await call("applyFramePreset", "camera-screen-stack");
   await expect.poll(async () => (await state()).historyIndex).toBe(before + 1);
@@ -71,7 +65,7 @@ async function framed() {
   return rendered();
 }
 
-// Top = 20 in the Frame panel, entered: a step.
+// Top = 20 in the artboard's panel, entered: a step.
 async function topOf20() {
   const { historyIndex } = await rendered();
   await topField().click();
@@ -83,7 +77,7 @@ async function topOf20() {
   return rendered();
 }
 
-// The artboard where the Frame tool shows it, once it stays there.
+// The artboard where Properties shows it, once it stays there.
 async function onScreen() {
   let last = null;
   await expect.poll(async () => {
@@ -95,11 +89,11 @@ async function onScreen() {
   return last;
 }
 
-// In the Crop tool, the south side held and dragged to FIRST, then `between` with the
+// In Crop, the south side held and dragged to FIRST, then `between` with the
 // button still down, then to LAST and let go: what is there once the release is step
-// `index`, and its artboard on screen in the Frame tool.
+// `index`, and its artboard on screen in Properties.
 async function dragSouth(index, between = async () => {}) {
-  const atStart = await pickTool("crop");
+  const atStart = await pickTool(window(), "crop");
   const handle = window().locator('[data-crop-handle="s"]');
   const at = await handle.boundingBox();
   const box = await handle.locator("..").boundingBox();
@@ -112,7 +106,7 @@ async function dragSouth(index, between = async () => {}) {
   await window().mouse.move(x, box.y + box.height * LAST, { steps: 6 });
   await window().mouse.up();
   await expect.poll(async () => (await state()).historyIndex).toBe(index);
-  await pickTool("frame");
+  await pickTool(window(), "artboard");
   return onScreen();
 }
 
@@ -144,7 +138,7 @@ test.afterEach(async () => {
   if (ctx && (await call("getEditorOpen"))) await expectSoundDocument(window());
 });
 
-test("a margin typed and not entered is a step once the Crop tool is clicked", async () => {
+test("a margin typed and not entered is a step once the photo is clicked, and Crop opens on it", async () => {
   await framed();
   const { historyIndex } = await rendered();
   await topField().click();
@@ -154,7 +148,12 @@ test("a margin typed and not entered is a step once the Crop tool is clicked", a
   expect((await rendered()).historyIndex).toBe(historyIndex);
   await expect(topField()).toBeFocused();
 
-  const inCrop = await pickTool("crop");
+  await window().locator("[data-editor-photo-pan-hotspot]").click();
+  await expect.poll(async () => (await state()).selectedIds).toEqual(["photo"]);
+  expect((await rendered()).historyIndex).toBe(historyIndex + 1);
+  await window().getByTestId("image-crop").click();
+  await expect.poll(async () => (await state()).mode).toBe("crop");
+  const inCrop = await rendered();
   expect(inCrop.historyIndex).toBe(historyIndex + 1);
   expect(inCrop.canvasPad.top).toBeCloseTo(0.2, 9);
 });

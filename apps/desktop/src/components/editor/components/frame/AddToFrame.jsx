@@ -1,4 +1,4 @@
-// What the Frame panel adds to the frame: photo info, a text, this camera's logo and my
+// What the artboard's panel adds to the frame: photo info, a text, this camera's logo and my
 // logos. The editor picks the spot and the colour of each.
 
 import { useState } from "react";

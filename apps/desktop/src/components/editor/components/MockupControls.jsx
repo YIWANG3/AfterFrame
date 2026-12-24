@@ -55,6 +55,7 @@ export default function MockupControls({ mockup, rotation, missing = null, onCha
           value={mockup.id}
           options={CAMERA_GROUPS}
           onChange={(id) => onChange({ id })}
+          aria-label={t("border.mockup.camera")}
           data-frame-mockup-camera="true"
         />
       </Row>
@@ -92,7 +93,7 @@ export default function MockupControls({ mockup, rotation, missing = null, onCha
       />
       <Row label={t("border.mockup.reflection")}>
         <span data-frame-mockup-reflection="true">
-          <Toggle on={!!mockup.reflection} onChange={(on) => onChange({ reflection: on })} />
+          <Toggle on={!!mockup.reflection} label={t("border.mockup.reflection")} onChange={(on) => onChange({ reflection: on })} />
         </span>
       </Row>
     </div>

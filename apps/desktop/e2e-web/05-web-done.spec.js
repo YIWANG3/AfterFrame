@@ -1,4 +1,4 @@
-// The crop tool's Done on the web: the photo stays whole, the Text tool shows what
+// Crop's Done on the web: the photo stays whole, Properties shows what
 // the crop leaves of it, as sharp as the photo is (in dev mode, so under
 // StrictMode), and the download is that.
 const sharp = require("sharp");
@@ -30,7 +30,7 @@ async function dropPhoto(page, name) {
   }, { name, ...SIZE });
 }
 
-test("Done shows the crop in the Text tool, sharp, and the download is the crop", async ({ page }) => {
+test("Done shows the crop, sharp, with the photo's panel, and the download is the crop", async ({ page }) => {
   await page.goto("/web.html");
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
   await dropPhoto(page, "columns");
@@ -43,7 +43,7 @@ test("Done shows the crop in the Text tool, sharp, and the download is the crop"
   await expect(page.getByText("Crop 1800 × 1800")).toBeVisible();
 
   await page.getByTestId("crop-done").click();
-  await expect(page.getByTitle("Add text layer", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-editor-panel='image']")).toBeVisible();
   await expect(page.getByText("Edited", { exact: true })).toBeVisible();
   const content = page.locator("[data-editor-photo-pan-hotspot='true']");
   const { width, height } = await content.boundingBox();

@@ -108,14 +108,14 @@ async function isOnPhoto(id) {
   return false;
 }
 
-// The editor on a photo, in a tool, as it is opened.
-async function open(tool = "text", file = photos.canon) {
+// The editor on a photo, its right card at `key` (openTool), nothing selected.
+async function open(key = "artboard", file = photos.canon) {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file);
-  await openEditorOn(window(), item, tool);
+  await openEditorOn(window(), item, key);
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
@@ -210,9 +210,18 @@ async function drag(from, to) {
   await window().mouse.up();
 }
 
-// What the page has now is on the screen: a picture of the window taken right after nothing is
-// selected any more can still have the outline.
-const onScreen = () => window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+// What the page has now is on the screen, and nothing of what it had: a picture of the window
+// taken right after nothing is selected any more can still have the outline, and on a screen of
+// one px to the css px a handle at a part of a px leaves the px at its corner (8 levels off,
+// where both of the stage's canvases have none of it) until the stage is painted anew. So it
+// is, hidden for a frame.
+async function onScreen() {
+  const drawn = () => window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+  await viewport().evaluate((stage) => { stage.style.visibility = "hidden"; });
+  await drawn();
+  await viewport().evaluate((stage) => { stage.style.visibility = ""; });
+  await drawn();
+}
 // The artboard as it is on the stage, with nothing selected over it and the pointer nowhere on
 // it, and as it is saved.
 async function pictures() {
@@ -368,7 +377,7 @@ test("two squares over one another in a group of 50 %: as deep where both are as
 });
 
 test("the row's menu does the same; greyed, it says why; of one on the photo and one on the artboard the group is on the photo and looks the same", async () => {
-  await open("frame");
+  await open();
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
   const now = (await rendered()).layers;
@@ -423,7 +432,8 @@ test("a group hidden is not on the stage nor in the file; locked, the canvas nei
   await nothing(async () => {
     const from = middleOf(await onCanvas("red").boundingBox());
     await window().mouse.click(from.x, from.y);
-    expect(await selected()).toEqual([]);
+    // It goes through to the photo under it.
+    expect(await selected()).toEqual(["photo"]);
     await drag(from, { x: from.x + 60, y: from.y + 40 });
     await select(group);
     await press("ArrowRight");
@@ -471,7 +481,7 @@ test("a text behind the subject whose row is dragged among the artboard's is the
 });
 
 test("a row is dragged into a group and out of it, the last one out takes it away; onto a template's element there is no line and no step", async () => {
-  await open("frame");
+  await open();
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
   await put(...(await rendered()).layers, text("a", { y: 0.2 }), text("b", { y: 0.4 }), text("c", { y: 0.6 }));
@@ -507,7 +517,7 @@ test("a row is dragged into a group and out of it, the last one out takes it awa
 test("Attach to Photo and Detach from Photo: a text, one of the camera's data and the camera's logo are where they were and look the same, one step each; a nudge leaves them there", async () => {
   test.setTimeout(120_000);
   for (const template of ["bar-id", null]) {
-    await open("frame");
+    await open();
     if (template) {
       await step(() => call("applyFramePreset", template));
       await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
@@ -517,7 +527,7 @@ test("Attach to Photo and Detach from Photo: a text, one of the camera's data an
     for (const [what, button] of [["bound", '[data-token="camera_model"]'], ["logo", "[data-place-camera-logo]"]]) {
       const had = new Set((await nodes()).keys());
       await select();
-      await step(() => window().locator(`[data-editor-panel="frame"] ${button}`).first().click());
+      await step(() => window().locator(`[data-editor-panel="artboard"] ${button}`).first().click());
       added[what] = [...(await nodes()).keys()].find((id) => !had.has(id));
     }
     expect((await nodeNow(added.logo)).source.kind).toBe("brand-logo");
@@ -551,9 +561,9 @@ test("Attach to Photo and Detach from Photo: a text, one of the camera's data an
 });
 
 test("with nothing else on the artboard, a text and the camera's logo come off the photo where they are, the logo the camera's still", async () => {
-  await open("frame");
+  await open();
   await put(text("plain", { x: 0.3, y: 0.3 }));
-  await step(() => window().locator('[data-editor-panel="frame"] [data-place-camera-logo]').first().click());
+  await step(() => window().locator('[data-editor-panel="artboard"] [data-place-camera-logo]').first().click());
   const logo = (await call("getNodes")).at(-1).id;
   await step(() => choose(logo, "attach"));
   expect(await childrenOf("artboard"), "the photo alone").toEqual(["photo"]);
@@ -571,13 +581,13 @@ test("with nothing else on the artboard, a text and the camera's logo come off t
 });
 
 test("a text of the camera's name pasted from another camera's photo says the same words before it is attached, after, and in the file", async () => {
-  await open("frame", photos.sony);
-  await step(() => window().locator('[data-editor-panel="frame"] [data-token="camera_model"]').click());
+  await open("artboard", photos.sony);
+  await step(() => window().locator('[data-editor-panel="artboard"] [data-token="camera_model"]').click());
   const [copied] = (await state()).selectedIds;
   const says = async (id) => (await rendered()).layers.find((layer) => layer.id === id).text;
   const sony = await says(copied);
   await press("ControlOrMeta+c");
-  await open("frame", photos.canon);
+  await open("artboard", photos.canon);
   await step(() => press("ControlOrMeta+v"));
   const [id] = (await state()).selectedIds;
   const words = await says(id);
@@ -674,7 +684,7 @@ test("a group is copied and pasted with ids of its own in it too, onto another p
   await undoable(() => choose(group, "delete"));
   expect(await childrenOf("photo")).toEqual(["c"]);
 
-  await open("text", photos.sony);
+  await open("artboard", photos.sony);
   await step(() => press("ControlOrMeta+v"));
   const [there] = await groups();
   expect((await nodeNow(there)).opacity).toBe(40);
@@ -689,7 +699,7 @@ test("saved as a template with a group on the artboard and put on again it looks
   // Twice: until an edit with the camera's logo was saved and closed the stage scales that a
   // little differently (the file is the same), and it is looked at in another edit below.
   for (let i = 0; i < 2; i++) {
-    await open("frame");
+    await open();
     await step(() => call("applyFramePreset", "bar-id"));
     await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
     await pictures();
@@ -703,7 +713,7 @@ test("saved as a template with a group on the artboard and put on again it looks
     await opacityField().press("Enter");
   });
   const save = async (name) => {
-    await openTool(window(), "frame");
+    await openTool(window(), "artboard");
     await select();
     await window().locator("[data-save-frame-template]").click();
     const field = window().locator("[data-frame-template-name] input");
@@ -727,7 +737,7 @@ test("saved as a template with a group on the artboard and put on again it looks
   await dismissToasts(window());
   expect(await groups()).toEqual([group]);
 
-  await open("frame");
+  await open();
   await step(() => window().locator(`[data-frame-template="${whole.id}"] > button`).first().click());
   await expect.poll(async () => (await rendered()).layers.filter(({ text: words }) => ["one", "two", "third"].includes(words)).length).toBe(3);
   await expectSame(looked, "put on again");

@@ -5,7 +5,7 @@
 // renderer code (which would be a cycle: renderers import the host's
 // components, some of which import src/i18n).
 //
-// A feature's labelKeys in its manifest carry the namespace ("lut:tool"), so
+// A feature's labelKeys in its manifest carry the namespace ("sticker:sidebar"), so
 // the host's t() resolves them whichever namespace its hook was given.
 import manifests from "./manifests.mjs";
 import { SUPPORTED_LOCALES } from "../src/i18n/locales.js";

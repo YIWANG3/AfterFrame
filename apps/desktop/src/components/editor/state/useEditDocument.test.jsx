@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, photoOf, removeNode, setNodeFields } from "../doc/commands";
+import { boardOf, featherOf, patchFeather, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
@@ -228,13 +228,23 @@ function operations(chance, plain) {
       plain.setFeather(feather);
       timed = false;
     },
+    // The arrow keys in the list of LUTs, which no timer of the hook's ends.
+    browsed() {
+      const next = { ...plain.state, lut: pick([null, { id: "L", name: "L", strength: 0.5 }, { id: "M", name: "M", strength: 1 }]) };
+      both((h) => h.browse(next));
+      timed = false;
+    },
+    browseEnds: () => both((h) => h.endBrowse()),
     commitCurrent: () => both((h) => h.commitCurrent()),
     undo: () => both((h) => h.undo()),
     redo: () => both((h) => h.redo()),
     flush: () => both((h) => h.flushLayerCommit()),
-    photoLayersReset() {
-      const keepFeather = pick([true, false]);
-      both((h) => h.resetPhotoLayers({ keepFeather }));
+    photoCleared() {
+      const keepsFeather = pick([true, false]);
+      both((h) => h.command((doc) => {
+        const bare = photoOf(doc).children.reduce((left, { id }) => removeNode(left, id), doc);
+        return patchFeather(bare, keepsFeather ? featherOf(bare) : DEFAULT_FEATHER);
+      }));
     },
     wait() {
       act(() => vi.advanceTimersByTime(351));
@@ -304,7 +314,8 @@ function operations(chance, plain) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "softened", "live", "liveLayers", "recordStale",
-  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "photoLayersReset",
+  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "photoCleared",
+  "browsed", "browsed", "browseEnds",
 ];
 
 function expectSame(plain, at) {
@@ -375,7 +386,7 @@ describe("the history, step by step as it is without React", () => {
   }
 });
 
-// What the Frame tool does besides, and what it is laid out with. Shorter: each step lays
+// What a frame's panels do besides, and what it is laid out with. Shorter: each step lays
 // a frame out.
 const FRAMED = [...USUAL, "template", "template", "noTemplate", "camera", "cameraSlider", "surroundings", "surroundings"];
 const FRAMED_STEPS = 150;
@@ -1091,18 +1102,6 @@ for (const strict of [false, true]) {
       expect([at(), editor.depthFeather]).toEqual([[1, 2], 0.3]);
     });
 
-    it.each([
-      ["goes", false, [DEFAULT_FEATHER, false]],
-      ["stays", true, [0.3, true]],
-    ])("%s at the text panel's Reset, and is rendered", (_what, keepFeather, left) => {
-      run((h) => h.commitLayers(() => TEXT));
-      run(softened(0.3));
-      run((h) => h.resetPhotoLayers({ keepFeather }));
-      expect([at(), editor.layers, editor.depthFeather, editor.edited]).toEqual([[3, 4], [], ...left]);
-      run((h) => h.undo());
-      expect([editor.layers, editor.depthFeather, editor.edited]).toEqual([TEXT, 0.3, true]);
-    });
-
     it("is no other photo's", () => {
       run(softened(0.2));
       run(letGo);
@@ -1147,6 +1146,37 @@ for (const strict of [false, true]) {
       run(nudged);
       expect(at()).toEqual([index, index + 1]);
       run(letGo);
+      expect(at()).toEqual([index + 1, index + 2]);
+    });
+  });
+
+  describe(`the LUTs the arrow keys pass${strict ? " (StrictMode)" : ""}`, () => {
+    const passed = (id) => (h) => h.browse({ ...h.editorStateRef.current, lut: { id, name: id, strength: 1 } });
+    beforeEach(() => {
+      mount(strict);
+      open();
+      run((h) => h.commitLayers(() => TEXT));
+    });
+
+    it("are no step however long they rest, until it is said that they have stopped", () => {
+      run(passed("x"));
+      run(passed("y"));
+      wait(5000);
+      expect([at(), editor.editorState.lut.id]).toEqual([[1, 2], "y"]);
+      run((h) => h.endBrowse());
+      expect(at()).toEqual([2, 3]);
+      run((h) => h.undo());
+      expect(editor.editorState.lut).toBe(null);
+    });
+
+    it("are not ended by the timer of a run of a layer's before them", () => {
+      run(movedTo(0.1));
+      run(passed("x"));
+      const [index] = at();
+      wait(1000);
+      run(passed("y"));
+      expect(at()).toEqual([index, index + 1]);
+      run((h) => h.endBrowse());
       expect(at()).toEqual([index + 1, index + 2]);
     });
   });
@@ -1405,7 +1435,7 @@ for (const strict of [false, true]) {
 
     it("that is open is one step and the baseline, whatever was made before it came", () => {
       const base = { ...HALF, aspectKey: "1:1" };
-      run((h) => h.applyLayers(() => TEXT)); // the text tool is there before the picture is
+      run((h) => h.applyLayers(() => TEXT)); // a text can be there before the picture is
       zoomTo(3);
       run((h) => h.seed(base, photo(OTHER_SHAPE)));
       expect([at(), editor.editorState, editor.layers, editor.cropView]).toEqual([[0, 1], base, TEXT, { zoom: 1 }]);

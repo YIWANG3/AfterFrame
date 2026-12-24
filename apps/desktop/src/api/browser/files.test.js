@@ -86,3 +86,32 @@ describe("the import's report", () => {
     });
   });
 });
+
+describe("a picture chosen for the editor", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  // The browser's picker, answered with these files; none: cancelled.
+  const answered = (files) => {
+    const input = {};
+    input.click = () => {
+      if (!files) return input.oncancel();
+      input.files = files;
+      return input.onchange();
+    };
+    vi.stubGlobal("document", { createElement: () => input });
+    return input;
+  };
+
+  it("is one file, by a URL of its bytes and its name", async () => {
+    const input = answered([jpeg("Paris.jpg")]);
+    const picked = await fileMethods.pickLayerImage();
+    expect([input.type, input.accept, input.multiple]).toEqual(["file", "image/*", false]);
+    expect(picked).toEqual({ path: expect.stringMatching(/^blob:/), name: "Paris.jpg" });
+    expect(await (await fetch(picked.path)).text()).toBe("jpeg");
+    URL.revokeObjectURL(picked.path);
+  });
+
+  it("is none when the picker is cancelled", async () => {
+    answered(null);
+    expect(await fileMethods.pickLayerImage()).toBeNull();
+  });
+});

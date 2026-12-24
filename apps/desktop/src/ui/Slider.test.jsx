@@ -75,7 +75,7 @@ describe("a slider over several things whose values differ", () => {
     const { range, field, onCommit } = parts();
     expect([range.value, range["aria-valuetext"], field.value, field.placeholder]).toEqual([0, "Mixed", null, "Mixed"]);
     range.onPointerUp({ currentTarget: { value: "0" } });
-    range.onKeyUp?.({ currentTarget: { value: "0" } });
+    range.onKeyUp({ currentTarget: { value: "0" } });
     expect(onCommit).not.toHaveBeenCalled();
   });
 
@@ -85,8 +85,46 @@ describe("a slider over several things whose values differ", () => {
     expect(onChange.mock.calls).toEqual([[40]]);
     const one = parts({ value: 40, mixed: undefined });
     expect([one.range.value, one.range["aria-valuetext"], one.field.value, one.field.placeholder]).toEqual([40, undefined, 40, undefined]);
-    one.range.onPointerUp({ currentTarget: { value: "40" } });
-    expect(one.onCommit.mock.calls).toEqual([[40]]);
+    one.range.onChange({ target: { value: "50" } });
+    one.range.onPointerUp({ currentTarget: { value: "50" } });
+    expect(one.onCommit.mock.calls).toEqual([[50]]);
+  });
+});
+
+it("a slider's range and its number are called by its label, or by what it is given in its place", () => {
+  const names = (props) => elementsOf(hookHost(SliderRow, { min: 0, max: 100, value: 40, onChange() {}, ...props }).tree)
+    .filter((el) => el.props.type === "range" || el.type === NumberInput).map((el) => el.props["aria-label"] ?? el.props.ariaLabel);
+  expect(names({ label: "Corners" })).toEqual(["Corners", "Corners"]);
+  expect(names({ label: "Corners", ariaLabel: "The photo's corners" })).toEqual(["The photo's corners", "The photo's corners"]);
+  expect(names({})).toEqual([undefined, undefined]);
+});
+
+describe("what a slider gives to be kept", () => {
+  // A LUT at 45.5 %, over a range of whole ones: the browser has the range at 46.
+  const range = () => {
+    const [onChange, onCommit] = [vi.fn(), vi.fn()];
+    const props = elementsOf(hookHost(SliderRow, { min: 0, max: 100, value: 45.5, onChange, onCommit }).tree).find((el) => el.props.type === "range").props;
+    const at = (value) => ({ target: { value }, currentTarget: { value } });
+    return { ...props, onChange: (value) => props.onChange(at(value)), up: (value) => props.onPointerUp(at(value)), keyUp: (value) => props.onKeyUp(at(value)), onCommit };
+  };
+
+  it("is nothing for a key that came to it, or a press that did not move it", () => {
+    const { up, keyUp, onCommit } = range();
+    keyUp("46");
+    up("46");
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("is one value for each drag or key that moved it", () => {
+    const { onChange, up, keyUp, onCommit } = range();
+    for (const value of ["50", "60", "70"]) onChange(value);
+    up("70");
+    up("70");
+    expect(onCommit.mock.calls).toEqual([[70]]);
+    onChange("71");
+    keyUp("71");
+    keyUp("71");
+    expect(onCommit.mock.calls).toEqual([[70], [71]]);
   });
 });
 

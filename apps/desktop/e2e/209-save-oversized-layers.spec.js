@@ -203,7 +203,7 @@ test.afterAll(async () => {
 
 test("a line of text longer than a canvas is wide is in the file, as one that is not", async () => {
   test.setTimeout(120_000);
-  await openEditorOn(ctx.window, photos.wide, "text");
+  await openEditorOn(ctx.window, photos.wide, "inspect");
   await put(text("W".repeat(128)));
   const fits = await redOf(await saveTo("w128.png"));
   await put(text("W".repeat(22)));
@@ -234,11 +234,11 @@ test("a line of text longer than a canvas is wide is in the file, as one that is
 test("type so large that a word is past a canvas's area is in the file", async () => {
   test.setTimeout(120_000);
   const hellos = text("HELLOS", { fontSize: 2000 });
-  await openEditorOn(ctx.window, photos.half, "text");
+  await openEditorOn(ctx.window, photos.half, "inspect");
   await put(hellos);
   const half = await redOf(await saveTo("hellos-half.png"));
   await close();
-  await openEditorOn(ctx.window, photos.wide, "text");
+  await openEditorOn(ctx.window, photos.wide, "inspect");
   await put(hellos);
   const whole = await redOf(await saveTo("hellos.png"));
   // Before: 0.
@@ -250,7 +250,7 @@ test("type so large that a word is past a canvas's area is in the file", async (
 
 test("a sticker twice the file's width fills it, as one one and a half times it does", async () => {
   test.setTimeout(120_000);
-  await openEditorOn(ctx.window, photos.wide, "text");
+  await openEditorOn(ctx.window, photos.wide, "inspect");
   for (const scale of [1.5, 2]) {
     await put(sticker(scale));
     // Before: the whole file at 1.5, 0 red at 2.0.
@@ -270,7 +270,7 @@ test("a sticker twice the file's width fills it, as one one and a half times it 
 // 64 × 96 that is 5.5 px, so this one is 2048 × 3072.
 test("a sticker twice the file's width is where one one and a half times it is", async () => {
   test.setTimeout(120_000);
-  await openEditorOn(ctx.window, photos.wide, "text");
+  await openEditorOn(ctx.window, photos.wide, "inspect");
   for (const scale of [1.5, 2]) {
     await put(sticker(scale, quartered));
     const file = await redOf(await saveTo(`quartered-${scale}.png`));
@@ -301,7 +301,7 @@ test("a sticker twice the file's width is where one one and a half times it is",
 
 test("the artboard's slices and an agent's edit have the layer too", async () => {
   test.setTimeout(180_000);
-  await openEditorOn(ctx.window, photos.wide, "text");
+  await openEditorOn(ctx.window, photos.wide, "inspect");
   await put(sticker(2));
   await openTool(ctx.window, "split");
   await expect.poll(async () => !!(await backdoor("getSplitState")).rect, { timeout: 10_000 }).toBe(true);
@@ -340,7 +340,7 @@ test("a layer too large to draw even in part: the save says so and writes nothin
   test.setTimeout(180_000);
   const before = hashOf(photos.wide);
   const filesBefore = fs.readdirSync(tmp).sort();
-  await openEditorOn(ctx.window, photos.wide, "text");
+  await openEditorOn(ctx.window, photos.wide, "inspect");
   await put(text("W".repeat(152)));
   await backdoor("setLayerCanvasLimit", 4_000_000);
   try {

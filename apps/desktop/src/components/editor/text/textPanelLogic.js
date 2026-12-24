@@ -1,4 +1,4 @@
-// The text panel's pure logic: the layer's flat paint fields ↔ the paint
+// The text inspector's pure logic: the layer's flat paint fields ↔ the paint
 // object the colour picker edits, and merging a handwriting fill patch.
 
 import { GRADIENT_ANGLE } from "../textState";

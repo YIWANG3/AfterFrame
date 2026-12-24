@@ -209,7 +209,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
   // The picture the editor edits a RAW from (../rawEditSource.js): its HD
   // preview when that is the RAW's full size, else a full-size render.
   // `neutral`: always the full render, never the camera's embedded JPEG — the
-  // LUT tool grades Apple's rendering of the RAW, without the camera's look
+  // LUT page grades Apple's rendering of the RAW, without the camera's look
   // (docs/lut-plan.md). { path, full, renderer } or null when there is no RAW
   // to read; renderer is "image-io" / "libraw" for a render, null for the HD.
   const region = require("../rawZoomRegion").createRawZoomRegion({ platform, nativeBin, commands, getUserDataPath });

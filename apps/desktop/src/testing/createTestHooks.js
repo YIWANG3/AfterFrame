@@ -137,7 +137,7 @@ export function createTestHooks() {
     /** How many, and how the last one was, or of those `by` asked for: { count, path, format }. */
     lastEncode: (by = null) => ({ ...(by === null ? encoded : encodes.get(by) ?? NO_ENCODE) }),
 
-    // The sets of the Frame panel's thumbnails made (state/useFrameTool.js), and the pictures
+    // The sets of the templates' thumbnails made (state/useFrameTool.js), and the pictures
     // the photo's row in the layers panel was drawn with (layers/PhotoThumb.jsx).
     /** The product's. */
     frameThumbsMade() {

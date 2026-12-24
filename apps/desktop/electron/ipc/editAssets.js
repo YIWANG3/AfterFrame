@@ -40,6 +40,27 @@ async function confirm(file, ref) {
   return isWhole(file, ref);
 }
 
+// What was drawn of a HEIC is the JPEG media:// has of it: kept as it is, the edit comes out
+// the same to the byte.
+async function shownBytes(file, transcodeToJpeg) {
+  const shown = needsBrowserTranscode(file) ? await transcodeToJpeg(file) : file;
+  if (!shown) throw new Error(`Not a picture that can be read: ${file}`);
+  return fs.promises.readFile(shown);
+}
+
+async function store(root, picture) {
+  const { bytes, ext } = await storable(picture);
+  const ref = { kind: "asset", sha1: crypto.createHash("sha1").update(bytes).digest("hex"), ext };
+  const file = path.join(root, ...assetPathOf(ref));
+  if (await confirm(file, ref)) return ref;
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  // Over whatever has its name, as that is not it. By a rename, which any disk can: a copy to
+  // the name, where a disk has no links, would leave a part of it there if it were cut off.
+  await throughTemp(file, (temp) => fs.promises.writeFile(temp, bytes), { bytes: bytes.length })
+    .catch(async (err) => { if (!(await isWhole(file, ref))) throw err; }); // the same picture, by another save
+  return ref;
+}
+
 // The version of a photo that is gone, as far as it is known (renditionInfo.js fileIdentity):
 // nothing on a disk is of it, so nothing is ever the same as it.
 function fingerprintOfGone(version) {
@@ -63,24 +84,7 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     if (file.startsWith("data:")) return bytesOfDataUrl(file);
     const at = path.resolve(file);
     if (!(await isAllowed(at))) throw new Error(`Not a picture this library may use: ${at}`);
-    // What was drawn of a HEIC is the JPEG media:// has of it: kept as it is, the edit
-    // comes out the same to the byte.
-    const shown = needsBrowserTranscode(at) ? await transcodeToJpeg(at) : at;
-    if (!shown) throw new Error(`Not a picture that can be read: ${at}`);
-    return fs.promises.readFile(shown);
-  }
-
-  async function store(root, picture) {
-    const { bytes, ext } = await storable(picture);
-    const ref = { kind: "asset", sha1: crypto.createHash("sha1").update(bytes).digest("hex"), ext };
-    const file = path.join(root, ...assetPathOf(ref));
-    if (await confirm(file, ref)) return ref;
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    // Over whatever has its name, as that is not it. By a rename, which any disk can: a copy to
-    // the name, where a disk has no links, would leave a part of it there if it were cut off.
-    await throughTemp(file, (temp) => fs.promises.writeFile(temp, bytes), { bytes: bytes.length })
-      .catch(async (err) => { if (!(await isWhole(file, ref))) throw err; }); // the same picture, by another save
-    return ref;
+    return shownBytes(at, transcodeToJpeg);
   }
 
   async function confirmed(root, ref) {
@@ -162,9 +166,57 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
   };
 }
 
+// What the editor can draw and a saved edit can keep: no RAW, which media:// does not show,
+// and no BMP, which sharp can't read.
+const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
+
+// media:// shows a TIFF as a JPEG, which has no transparency: one that has some is taken as it
+// is. A photo stays the JPEG, as a PNG of it would be many times that.
+async function chosenBytes(file, transcodeToJpeg) {
+  const { format, hasAlpha } = await sharp(file, { limitInputPixels: false }).metadata().catch(() => ({}));
+  return format === "tiff" && hasAlpha ? fs.promises.readFile(file) : shownBytes(file, transcodeToJpeg);
+}
+
+/**
+ * pickLayerImage(event): a picture put on the artboard in the editor, chosen in a dialog →
+ * { path, name }, null when cancelled. It is the library's from here on, and `path` its copy
+ * there: the file it was chosen as may be changed or deleted before the edit is saved, or be
+ * chosen again after it was changed. `name` is that file's; no path: it can't be read, or
+ * with `reason` "not_kept", the library can't be written to.
+ */
+function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
+  return async function pickLayerImage(event) {
+    const { canceled, filePaths: [file] = [] } = await dialogs.showOpenDialogFor(event, {
+      title: t()("dialog.layerImageTitle"),
+      properties: ["openFile"],
+      filters: [{ name: "Images", extensions: LAYER_IMAGE_EXTENSIONS }],
+      ...dialogs.pickerStart("layerImage"),
+    });
+    if (canceled || !file) return null;
+    dialogs.rememberPicker("layerImage", file);
+    const name = path.basename(file);
+    const failed = (err, reason) => {
+      console.warn("[edit-assets] the picture chosen was not kept:", err?.message || err);
+      return { path: null, name, ...reason };
+    };
+    let bytes;
+    try {
+      ({ bytes } = await storable(await chosenBytes(file, transcodeToJpeg)));
+    } catch (err) {
+      return failed(err);
+    }
+    try {
+      const root = catalogPath();
+      return { path: path.join(root, ...assetPathOf(await store(root, bytes))), name };
+    } catch (err) {
+      return failed(err, { reason: "not_kept" });
+    }
+  };
+}
+
 // → { prepareEditRecipe, getEditRecipe } for the agents' tools as well. What the features
 // register is asked for when it is used: they come after this.
-function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath }) {
+function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath, dialogs, t }) {
   const { versionOf } = heldOriginals;
   const personalLogos = () => personalLogosIn(getUserDataPath());
   const luts = () => services.luts;
@@ -176,6 +228,9 @@ function register({ ipcMain, catalog, commands, services, heldOriginals, media, 
     commands, catalogPath: catalog.path, versionOf, luts, personalLogos,
   }));
 
+  ipcMain.handle("workspace:pick-layer-image", withCatalog(catalog.state, null, createLayerImagePicker({
+    catalogPath: catalog.path, transcodeToJpeg, dialogs, t,
+  })));
   ipcMain.handle("workspace:prepare-edit-recipe", (_event, request) => prepareEditRecipe(request));
   ipcMain.handle("workspace:get-edit-recipe", (_event, assetId) => getEditRecipe(assetId));
   ipcMain.handle("workspace:list-edit-outputs", withCatalog(catalog.state, [], (_event, assetIds) => commands.listEditOutputs(assetIds)));

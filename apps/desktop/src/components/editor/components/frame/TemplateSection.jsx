@@ -1,21 +1,19 @@
-// The Frame panel's templates: a compact strip (it scrolls sideways; the chevron expands it
-// to a grid), the user's own first, named. Click one to put it on; the one that is on is
-// marked (aria-current: clicking it again puts it on afresh, it is no toggle). A template
-// of mine has a "⋯" under it to rename, duplicate or delete it. "Save as template" keeps
-// the current look as one; Clear, there only while a template is on, takes it off. Under
-// the templates, while there is any, what of the one that is on was changed and deleted
-// (docs/edit-document.md 7.4, U2): how many changed, the deleted ones to put back one by
-// one, and Restore all. The changed ones are not listed: their rows have a dot.
+// The templates in the artboard's and the instance's panel: a compact strip (it scrolls
+// sideways; the chevron expands it to a grid), the user's own first, in the cells of
+// TemplateCell. "Save as template" keeps the current look as one; Clear, there only while a
+// template is on, takes it off. Under the templates, while there is any, what of the one that
+// is on was changed and deleted (docs/edit-document.md 7.4, U2): how many changed, the deleted
+// ones to put back one by one, and Restore all. The changed ones are not listed: their rows
+// have a dot.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookmarkPlus, ChevronDown, Copy, Pencil, Trash2 } from "lucide-react";
-import { isUserTemplate } from "../../frameUserTemplates";
-import { builtinTemplateName } from "../../layers/layerLabels";
+import { BookmarkPlus, ChevronDown } from "lucide-react";
+import { pressedByKeys } from "../../../../ui/layers";
 import InlineEdit from "../../../InlineEdit";
-import { confirm } from "../../../confirm";
-import { keyboardFocused } from "../../../../ui/layers";
+import { showCell } from "../showCell";
 import MoreMenu from "./MoreMenu";
+import TemplateCell from "./TemplateCell";
 
 /**
  * @param {object} props
@@ -42,7 +40,7 @@ export default function TemplateSection({
   // first template, not to the page (docs/focus-design.md, rule 1).
   const rootRef = useRef(null);
   const handOnRef = useRef(false);
-  const handOn = (target) => { handOnRef.current = keyboardFocused(target); };
+  const handOn = (target) => { handOnRef.current = pressedByKeys(target); };
   useLayoutEffect(() => {
     if (!handOnRef.current) return;
     handOnRef.current = false;
@@ -51,53 +49,24 @@ export default function TemplateSection({
     (root.querySelector("[data-testid='instance-removed']") ?? root.querySelector("[data-frame-template] > button"))?.focus();
   });
 
-  const remove = async (tpl) => {
-    const ok = await confirm({
-      title: t("border.deleteTitle", { name: tpl.name }), message: t("border.deleteMessage"),
-      confirmLabel: t("border.delete"), cancelLabel: t("actions.cancel", { ns: "common" }), danger: true,
-    });
-    if (ok) onDeleteTemplate?.(tpl.id);
-  };
+  // The strip opens at the template that is on, and goes to it when another is, or the
+  // user's own have come in before it.
+  const at = templates.findIndex(({ id }) => id === current);
+  const showCurrent = useCallback((strip) => showCell(strip, at), [at]);
 
-  const Thumb = (tpl) => {
-    const thumb = thumbs?.get?.(tpl.id);
-    const mine = isUserTemplate(tpl);
-    const on = tpl.id === current;
-    return (
-      <div key={tpl.id} className="relative" data-frame-template={tpl.id}>
-        <button
-          type="button" title={mine ? tpl.name : builtinTemplateName(tpl, t)}
-          aria-current={on ? "true" : undefined}
-          onClick={() => onApplyPreset?.(tpl)}
-          style={{ aspectRatio: String(cellAspect || 0.8) }}
-          // The picture fills the cell's box and is contained in it: a tall
-          // template (9:16, a camera held upright) shows whole, not cut.
-          className={`relative block w-full shrink-0 overflow-hidden transition hover:bg-hover ${on ? "ring-1 ring-inset ring-[rgb(var(--accent-color))]" : ""}`}
-        >
-          {thumb
-            ? <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-contain p-1" />
-            // Still, not pulsing: 30-odd dots animated together kept a slow GPU drawing the
-            // window every frame, and a save's readback waited behind it (PR #610, 2026-12-13).
-            : <div className="absolute inset-0 m-auto h-3.5 w-3.5 rounded-full bg-hover" data-frame-thumb-pending="true" />}
-        </button>
-        {/* The "⋯" sits in the name's row: the picture's is the cell's one button of its own. */}
-        {mine && (
-          <div className="flex items-center gap-0.5 pl-0.5">
-            <div className="min-w-0 flex-1 truncate text-center text-[9.5px] text-muted2">{tpl.name}</div>
-            <MoreMenu
-              title={t("border.more")}
-              data={{ "data-frame-template-more": tpl.id }}
-              items={[
-                { key: "rename", icon: Pencil, label: t("border.rename"), onSelect: () => setNaming({ id: tpl.id, name: tpl.name }) },
-                { key: "duplicate", icon: Copy, label: t("border.duplicate"), onSelect: () => onDuplicateTemplate?.(tpl.id, t("border.copyName", { name: tpl.name })) },
-                { key: "delete", icon: Trash2, label: t("border.delete"), onSelect: () => remove(tpl) },
-              ]}
-            />
-          </div>
-        )}
-      </div>
-    );
-  };
+  const cellOf = (template) => (
+    <TemplateCell
+      key={template.id}
+      template={template}
+      thumb={thumbs?.get?.(template.id)}
+      cellAspect={cellAspect}
+      isOn={template.id === current}
+      onApply={onApplyPreset}
+      onRename={({ id, name }) => setNaming({ id, name })}
+      onDuplicate={onDuplicateTemplate}
+      onDelete={onDeleteTemplate}
+    />
+  );
 
   return (
     <div ref={rootRef} data-frame-templates="true">
@@ -154,13 +123,13 @@ export default function TemplateSection({
       )}
       {expanded ? (
         <div className="grid grid-cols-3 gap-1.5">
-          {templates.map(Thumb)}
+          {templates.map(cellOf)}
         </div>
       ) : (
         // Compact strip: scroll horizontally; scrollbar hidden (drag/wheel to scroll).
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div ref={showCurrent} className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {templates.map((tpl) => (
-            <div key={tpl.id} className="w-[30%] shrink-0">{Thumb(tpl)}</div>
+            <div key={tpl.id} className="w-[30%] shrink-0">{cellOf(tpl)}</div>
           ))}
         </div>
       )}

@@ -241,7 +241,7 @@ describe("a photo's text dragged towards a margin", () => {
     expect(whose(h, "wash")).toBe("photo");
   });
 
-  // It is the artboard's like what was added in the Frame tool (docs/edit-document.md 7.1).
+  // It is the artboard's like what its panel adds (docs/edit-document.md 7.1).
   it("is kept by Save as template, and one left on the photo is not", () => {
     const h = opened();
     added(h, text("t", { text: "In the margin" }), text("o", { text: "On the photo", y: 0.3 }));

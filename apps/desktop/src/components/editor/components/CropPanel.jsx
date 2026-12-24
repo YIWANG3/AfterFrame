@@ -1,9 +1,8 @@
-// Crop / transform tool panel: aspect-ratio presets, quarter-turn + flip
-// buttons, the image-scale slider, and the reset/undo/redo/done footer.
-// Presentational — the parent (EditorOverlay) owns all state and passes the
-// commit handlers + current values, and says whether there is a picture (`ready`): without one
-// nothing of it does anything but undo and redo. Extracted from EditorOverlay (Phase 4) so
-// the crop tool matches the <TextPanel>/... shape.
+// Crop's panel: aspect-ratio presets, quarter-turn + flip buttons, the image-scale slider,
+// and the reset/undo/redo/done footer. Presentational — the parent (EditorOverlay) owns all
+// state and passes the commit handlers + current values, and says whether there is a picture
+// (`ready`): without one nothing of it does anything but undo, redo and Done, the way out,
+// which is there once the edit has begun (`canDone`), whatever became of the picture.
 
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +12,7 @@ import { ASPECT_PRESETS, getAspectRatio } from "../cropMath";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
 import FooterButton from "./FooterButton";
 import { SliderRow } from "../../../ui";
+import { CornerRoom } from "../../CornerCards";
 
 // The turns and the mirrors: each press does it once more, so none of them is "on".
 const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
@@ -38,6 +38,7 @@ export function AspectButton({ preset, active, onClick }) {
   return (
     <button
       type="button"
+      aria-pressed={active}
       className={[
         "flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-[11px] transition-colors",
         active ? "bg-selected text-accent" : "text-muted hover:bg-hover hover:text-text",
@@ -69,11 +70,11 @@ export default function CropPanel({
   onUndo, canUndo,
   onRedo, canRedo,
   onDone,
-  ready,
+  ready, canDone,
 }) {
   return (
     <>
-      <div className="max-h-[calc(100vh-10rem)] overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <fieldset disabled={!ready} className="min-w-0 disabled:pointer-events-none disabled:opacity-35">
           <div className="border-b border-border/60 px-4 py-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.aspectRatio")}</div>
@@ -143,13 +144,14 @@ export default function CropPanel({
           </div>
         </fieldset>
       </div>
+      <CornerRoom />
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         <FooterButton icon={RotateCcw} label={t("overlay.reset")} onClick={onReset} disabled={!ready} />
-        <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
-        <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
         <div className="flex-1" />
-        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!ready} primary testId="crop-done" />
+        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
       </div>
     </>
   );

@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
 const { fileRaw, gridDiff, writeGradient } = require("./helpers/parity");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -84,7 +84,7 @@ const contentsOf = ({ artboards: [board] }) => ({ ...board, slices: null });
 
 // These on the photo, and saved as `name` beside it.
 async function savedWith(name, layers, edit = async () => {}, photo = "photo.jpg") {
-  await openEditorOn(page(), await rowOf(await assetOf(inDir(photo))), "text");
+  await openEditorOn(page(), await rowOf(await assetOf(inDir(photo))), "artboard");
   await call("setPad", { bottom: 0.3 });
   await call("setTestLayers", layers);
   await edit();
@@ -278,8 +278,7 @@ test("a camera's logo on the photo is, where an agent draws the recipe on a phot
   // In the margin, where there is nothing else: the one is laid out there, the other is on the photo.
   const logoOn = async (name, side) => {
     const doc = await savedWith(name, [], async () => {
-      await openTool(page(), "frame");
-      await page().locator('[data-editor-panel="frame"] [data-place-camera-logo]').first().click();
+      await page().locator('[data-editor-panel="artboard"] [data-place-camera-logo]').first().click();
       await expect.poll(async () => (await rendered()).layers.filter(({ logoRef }) => logoRef)).toHaveLength(1);
       if (side === "photo") await call("attachLayers", (await rendered()).layers.map(({ id }) => id));
     });

@@ -1,4 +1,4 @@
-// My logos in the Frame tool: each with a "⋯" that is always there, to rename or delete it.
+// My logos in the artboard's panel: each with a "⋯" that is always there, to rename or delete it.
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";

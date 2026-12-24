@@ -1,7 +1,8 @@
-// Split tool on the web bridge: no file system, so the N panels arrive as
+// Split on the web bridge: no file system, so the N panels arrive as
 // sequential browser downloads named after the source file.
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
+const { pickTool } = require("../e2e/helpers/app");
 
 const FIXTURE = "/e2e/fixtures/real-images/0Y1A6707-9.jpg"; // 2400 × 1600
 
@@ -31,12 +32,12 @@ async function openFixture(page) {
   await expect(card).toBeVisible({ timeout: 20_000 });
   await card.click();
   await page.keyboard.press("e");
-  await expect(page.getByTestId("tool-crop")).toBeVisible();
+  await expect(page.getByTestId("insert-text")).toBeVisible();
 }
 
 test("split exports N panels as browser downloads", async ({ page }) => {
   await openFixture(page);
-  await page.getByTestId("tool-split").click();
+  await pickTool(page, "split");
   // 2400 × 1600 at 3:4 → floor(2400 / 1200) = 2 panels of 1200 × 1600.
   await expect(page.getByTestId("split-count")).toHaveText("2");
   await expect(page.getByTestId("split-panel-size")).toHaveText("1200 × 1600");
@@ -61,7 +62,7 @@ test("a text layer is in the panels downloaded", async ({ page }) => {
     opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: 0.5, y: 0.5,
   }]));
   await expect.poll(() => page.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
-  await page.getByTestId("tool-split").click();
+  await pickTool(page, "split");
   await expect(page.getByTestId("split-count")).toHaveText("2");
   await expect(page.getByTestId("split-panel-size")).toHaveText("1200 × 1600");
 

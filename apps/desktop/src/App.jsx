@@ -76,6 +76,7 @@ import usePeopleGroups from "./hooks/usePeopleGroups";
 import DesignSystemPanel from "./components/DesignSystemPanel";
 import ToastStack, { useToasts } from "./components/Toast";
 import { useCopySmallImage } from "./hooks/useCopySmallImage";
+import CornerCards from "./components/CornerCards";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
@@ -2504,13 +2505,11 @@ export default function App() {
       </div>
       )}
 
-      {/* Single bottom-right surface: running-job cards stacked above
-          transient toasts — no overlap between the two. */}
-      <div className="fixed bottom-4 right-4 flex flex-col items-end gap-2" style={{ zIndex: Z.toast }}>
+      <CornerCards>
         <JobDock inline jobs={dockedJobs(workspace.jobs, !!editorItem)} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
         <ToastStack inline toasts={toasts} onDismiss={dismissToast} />
         {!api.isPackaged && <DevStaleNotice />}
-      </div>
+      </CornerCards>
       <AudioPlayer key={activeCatalogPath} ref={audioPlayer} dark={lightboxOpen} />
       <Lightbox
         onAudition={(item) => audioPlayer.current?.audition(item)}

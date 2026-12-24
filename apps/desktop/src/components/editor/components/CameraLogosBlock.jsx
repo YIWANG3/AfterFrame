@@ -1,4 +1,4 @@
-// "Camera logo" in the Frame tool: this photo's camera, in two rows.
+// "Camera logo" in the artboard's panel: this photo's camera, in two rows.
 //   Brand (every model of it): the built-in marks, each its own cell (Sony's
 //   α and SONY), or the logo of mine the brand was given.
 //   Model (this one only; a drone's lenses named the same are one): its own
@@ -23,13 +23,14 @@ export default function CameraLogosBlock({ cameraLogo, onPlace, onChoose }) {
   const [choosing, setChoosing] = useState(null); // "brand" | "model" | null
   const rootRef = useRef(null);
 
+  // Again with a choice: the chooser asks for the list anew, and one of it may not be in this.
   useEffect(() => {
     let alive = true;
-    const load = () => loadPersonalLogos({ fresh: true }).then((list) => { if (alive) setLogos(list); });
+    const load = () => loadPersonalLogos().then((list) => { if (alive) setLogos(list); });
     load();
     const unsubscribe = subscribePersonalLogos(load);
     return () => { alive = false; unsubscribe(); };
-  }, []);
+  }, [cameraLogo?.brandChoice, cameraLogo?.modelChoice]);
 
   // The chooser closes on a click elsewhere or Esc. It is a layer over the
   // editor (ui/layers.js): Esc closes it and not the editor.

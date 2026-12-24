@@ -30,5 +30,6 @@
   "copyFilesTitle": "拷贝文件到",
   "copyFilesButton": "拷贝到这里",
   "moveFilesTitle": "移动文件到",
-  "moveFilesButton": "移动到这里"
+  "moveFilesButton": "移动到这里",
+  "layerImageTitle": "选择图片"
 }

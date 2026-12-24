@@ -85,8 +85,8 @@ describe("the width of a text", () => {
     expect(measure("Canon", FONT)).toBe(40);
   });
 
-  // Fonts load while the editor is open that no text is in (the Frame tool's previews load
-  // every frame font). A width measured in its own font is what it will be.
+  // Fonts load while the editor is open that no text is in (the templates' thumbnails
+  // load every frame font). A width measured in its own font is what it will be.
   it("is kept when fonts load where it was measured in its own font, and asked again where it was not", () => {
     const there = new Set(["Outfit 400"]);
     const isLoaded = vi.fn((text, { family, weight }) => there.has(`${family} ${weight}`));

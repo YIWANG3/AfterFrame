@@ -11,12 +11,11 @@ export function shouldIgnoreKey(event) {
   return target.isContentEditable || tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
 }
 
-// What a bare Return does in a tool: Done in Crop, the panels in Split, nothing in
-// the others. Held down, it is for the tool it was pressed in: Done comes back to
-// Split, which must not export of it.
-export function enterAction(tool, event) {
+// What a bare Return does in a mode of the right card: Done in Crop, the panels in Split,
+// nothing in Properties. Held down it is one press: what it opens is not exported by it.
+export function enterAction(mode, event) {
   if (event.repeat) return null;
-  if (tool === "crop") return "done";
-  if (tool === "split") return "export";
+  if (mode === "crop") return "done";
+  if (mode === "split") return "export";
   return null;
 }

@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const exifr = require("exifr");
-const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, openTool } = require("./helpers/app");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 
 async function openEditorOnFirstAsset(window) {
@@ -57,9 +57,9 @@ test.describe("Save pipeline", () => {
   });
 
   test("canvas fallback save: add a text layer then save", async () => {
-    // Switch to Text tool + add a layer (addTextLayer returns post-add count)
-    await window.waitForFunction(() => typeof window.__afterframeTest?.setTool === "function", null, { timeout: 10_000 });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    // Out of Crop, and a layer added (addTextLayer returns post-add count)
+    await waitForEditor(window);
+    await openTool(window, "inspect");
     const result = await window.evaluate(() => window.__afterframeTest.addTextLayer("Hello E2E"));
     expect(result.id).toBeTruthy();
     expect(result.count).toBeGreaterThan(0);
@@ -161,8 +161,8 @@ test.describe("Save pipeline", () => {
 
     const before = await sharp(path.join(tmpDir, "native-save.jpg")).metadata();
 
-    await window.waitForFunction(() => typeof window.__afterframeTest?.setTool === "function", null, { timeout: 10_000 });
-    await window.evaluate(() => window.__afterframeTest.setTool("crop"));
+    await waitForEditor(window);
+    await openTool(window, "crop");
     // Rotating before the preview finishes decoding is silently ignored
     await waitForEditor(window, { preview: true });
     await window.getByRole("button", { name: /90° L/ }).click();

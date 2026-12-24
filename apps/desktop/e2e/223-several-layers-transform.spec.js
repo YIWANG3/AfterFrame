@@ -15,7 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, atCiWindow, closeApp, openEditorOn, openTool, closeEditor, dismissToasts, expectSoundDocument } = require("./helpers/app");
+const { launchApp, atCiWindow, closeApp, openEditorOn, closeEditor, dismissToasts, expectSoundDocument } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -174,13 +174,13 @@ async function withMargin(pad = { bottom: 0.5 }) {
   return onScreen();
 }
 
-async function open(tool = "text") {
+async function open(key = "artboard") {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
-  await openEditorOn(window(), item, tool);
+  await openEditorOn(window(), item, key);
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
@@ -272,9 +272,8 @@ test("one in a group and one outside it are dragged together, with ⌘ click (Ct
 });
 
 test("selected with a template, a text is dragged and the template stays; selected with a locked layer, that stays", async () => {
-  await open("frame");
+  await open();
   await step(() => call("applyFramePreset", "bar-id"));
-  await call("setTool", "text");
   await step(async () => call("setTestLayers", [...(await state()).layers, words("t", { x: 0.3, y: 0.4 }), square("locked", "red", { x: 0.6, y: 0.4 })]));
   await edited((doc) => { photoIn(doc).children.find((node) => node.id === "locked").locked = true; });
   const frame = async () => (await call("getDocument")).artboards[0].children.find((node) => node.type === "instance");
@@ -524,10 +523,10 @@ test("several selected have one box about them, with a handle at each corner and
   await expect(ownHandles()).toHaveCount(0);
   await expect(box().locator("[data-selection-box-handle]")).toHaveCount(5);
   expectBox(await box().boundingBox(), await boxRound(["a", "b", "t"]), "about all three");
-  // It is not in the way of what is in it.
+  // It is not in the way of what is in it: the photo, there.
   const { x, y, width, height } = await box().boundingBox();
   await window().mouse.click(x + width * 0.75, y + height * 0.9);
-  expect(await selected()).toEqual([]);
+  expect(await selected()).toEqual(["photo"]);
   await expect(box()).toHaveCount(0);
 
   await grouped("g", ["a", "b"]);
@@ -697,7 +696,7 @@ test("lined up with what is in the margin, one on the photo is the artboard's fr
   for (const id of ["on", "own"]) expectWay(way[id], [0, 0], `${id}, undone`);
 });
 
-// Of layers by themselves, in Text, Frame and Properties, it is 162's.
+// Of layers by themselves it is 162's.
 test("a group is as opaque as it is set to with what is selected beside it, locked or not, what is in it as it was; no panel has anything of one layer for it, by itself or with a text", async () => {
   await open();
   await put(square("a", "red", { x: 0.25, y: 0.3 }), square("b", "red", { x: 0.35, y: 0.3 }), square("c", "blue", { x: 0.6, y: 0.6 }), words("t", { x: 0.5, y: 0.8 }));
@@ -729,19 +728,16 @@ test("a group is as opaque as it is set to with what is selected beside it, lock
 
   // Nothing of one layer: it would be of one in the group, or of the text beside it, alone.
   const ofOne = () => window().locator("[data-editor-section='Font'], [data-editor-section='Content']");
-  for (const tool of ["text", "frame", "inspect"]) {
-    await openTool(window(), tool);
-    await call("selectLayers", ["t"]);
-    await expect(ofOne(), tool).toHaveCount(2);
-    await call("selectLayers", ["g"]);
-    await expect(field(), tool).toHaveValue("60");
-    await expect(ofOne(), tool).toHaveCount(0);
-    await expect(window().locator("[data-align]"), `${tool}: nothing to line it up with`).toHaveCount(0);
-    await call("selectLayers", ["g", "t"]);
-    await expect(field(), tool).toHaveAttribute("placeholder", "Mixed");
-    await expect(ofOne(), tool).toHaveCount(0);
-    await expect(window().locator("[data-align]"), tool).toHaveCount(8);
-  }
+  await call("selectLayers", ["t"]);
+  await expect(ofOne()).toHaveCount(2);
+  await call("selectLayers", ["g"]);
+  await expect(field()).toHaveValue("60");
+  await expect(ofOne()).toHaveCount(0);
+  await expect(window().locator("[data-align]"), "nothing to line it up with").toHaveCount(0);
+  await call("selectLayers", ["g", "t"]);
+  await expect(field()).toHaveAttribute("placeholder", "Mixed");
+  await expect(ofOne()).toHaveCount(0);
+  await expect(window().locator("[data-align]")).toHaveCount(8);
 });
 
 // Of single layers, and of the same one dragged at once, it is 162's; of words typed on the canvas, 41's.

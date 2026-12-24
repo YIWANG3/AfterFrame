@@ -1,7 +1,7 @@
 // What a frame is made with besides the photo and the edit: the photo's EXIF (the source's,
 // as a copy can have lost some of it), the watermark profile, the user's own templates, the
 // camera logos (with the user's choice of logo for each), and the pictures and fonts it is
-// drawn with. Read while the Frame tool is open, as they always were, and while there is
+// drawn with. Read while the frame's panels are at hand, and while there is
 // anything on the artboard but the photo (`needed`): a document's frame is laid out with
 // them (useLayoutEnv).
 
@@ -100,7 +100,8 @@ const AS_DATA = { same: valueEquals };
 
 /**
  * @param {object} options
- *   active: the Frame tool is open
+ *   active: the frame's panels are at hand: the artboard's, a template's or the frames page
+ *     has been shown in this stay in Properties
  *   needed: there is a frame to lay out without it
  *   item: the source's browse row
  *   photoKey: what tells this photo from the next (and this time it is open from the
@@ -116,7 +117,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   const readingRef = useRef(0);
 
   // Start from the browse item, then upgrade to full detail (complete EXIF) —
-  // once per asset, not per tool activation.
+  // once per asset, not each time it is active.
   const [exif, setExif, exifRef] = useTracked(exifFromItem(item), AS_DATA);
   const detailRef = useRef(null); // the read of the detail, settled either way
   useEffect(() => { setExif(exifFromItem(item)); }, [item, setExif]);
@@ -164,18 +165,17 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     }
     return userDataRef.current;
   }
-  // Read again on each visit to the tool and each photo opened: the editor
-  // can stay in the Frame tool from one photo to the next. A read is dropped
-  // when the tool is put down, so a preset applied the moment it is picked
-  // up again, before this effect has run, reads the profile anew instead of
-  // the last visit's (a camera renamed since went unseen).
+  // Read again on each visit to the frame's panels and each photo opened. A
+  // read is dropped when the visit is over, so a preset applied the moment the
+  // next one begins, before this effect has run, reads the profile anew instead
+  // of the last visit's (a camera renamed since went unseen).
   useEffect(() => {
     if (!active) return undefined;
     userDataRef.current = null;
     loadUserData();
     return () => { userDataRef.current = null; };
   }, [active, item?.asset_id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A frame laid out without the tool is laid out with them too.
+  // A frame laid out while no panel asks for them is laid out with them too.
   useEffect(() => {
     if (needed && !active) loadUserData();
   }, [needed, active, item?.asset_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -216,7 +216,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     loadLogos({ fresh: true });
   }
   useEffect(() => subscribeBrandLogos(reloadLogos), []); // eslint-disable-line react-hooks/exhaustive-deps
-  // The profile is read again on each visit to the tool: choices changed
+  // The profile is read again each time it is active anew: choices changed
   // where nothing announced them (a settings import) are picked up then.
   useEffect(() => {
     if (!logos || !profile) return;

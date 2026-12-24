@@ -2,6 +2,7 @@
 const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
+const { goTo } = require("./places");
 
 module.exports = async ({ window, record, wiggle, pause, state }) => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfout-"));
@@ -13,7 +14,7 @@ module.exports = async ({ window, record, wiggle, pause, state }) => {
   try {
     console.log("save-plain-ms", await timeSave("plain.jpg"));
     // Text layer
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await goTo(window, "layers");
     await pause(400);
     await record("text-add", async () => {
       await window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame 2026"));
@@ -28,7 +29,7 @@ module.exports = async ({ window, record, wiggle, pause, state }) => {
     }
     console.log("save-text-ms", await timeSave("text.jpg"));
     // Frame presets
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await goTo(window, "frame");
     await pause(800);
     for (const id of ["bar-exif", "blur-card", "palette-card", "camera-screen-plain", "mag-cover"]) {
       await record(`frame-${id}`, async () => {

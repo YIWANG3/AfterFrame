@@ -177,9 +177,13 @@ function composedOut(el) {
    back from it (typedText): at each input, its draft (the layer canvas draws it), as the
    document's words change under it (its own still drawn), and as it loses the focus. Its
    handlers are the latest it is rendered with. While an IME composes, its fill is `line`
-   (composingLine) and its words are drawn clear (composingIn). */
-function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
+   (composingLine) and its words are drawn clear (composingIn). It is left by a press
+   elsewhere, by ⌘Return, which writes the words as that does, and by Escape, which takes them
+   back unless `escapeKeeps` them. `byKey` of what it is told as it is left: by one of those
+   keys. */
+function EditableDiv({ initialText, style, line, escapeKeeps = false, onDraft, onDone, onCancel }) {
   const ref = useRef(null);
+  const leftByKey = useRef(false);
   const enteredRef = useRef(null); // the text on entry
   const handlers = useRef(null);
   const composing = useRef(false); // an IME composes in it
@@ -188,7 +192,7 @@ function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
     // The text changed while it composes (its fill, its opacity: an agent's): the line's colour.
     if (composing.current && ref.current) composingIn(ref.current, line);
   });
-  // Taken down while an IME composes (another tool, the text taken out by an agent): no
+  // Taken down while an IME composes (Crop opened, the text taken out by an agent): no
   // highlight left. A layout effect's cleanup, in the commit that takes the editor out: a
   // passive one left the highlight set for a frame after (C7d's verify).
   useLayoutEffect(() => () => composedOut(null), []);
@@ -248,19 +252,21 @@ function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
       }}
       onBlur={(e) => {
         const text = typedText(e.currentTarget);
+        const byKey = leftByKey.current;
         // Left as it was entered: not an edit.
-        if (text === enteredRef.current) handlers.current.onCancel();
-        else handlers.current.onDone(text);
+        if (text === enteredRef.current) handlers.current.onCancel({ byKey });
+        else handlers.current.onDone(text, { byKey });
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          e.currentTarget.blur();
-        }
         // Escape while an IME composes is the IME's (it takes back what is composed).
-        if (e.key === "Escape" && !e.nativeEvent?.isComposing) {
+        const isEscape = e.key === "Escape" && !e.nativeEvent?.isComposing;
+        if ((e.key === "Enter" && (e.metaKey || e.ctrlKey)) || (isEscape && escapeKeeps)) {
           e.preventDefault();
-          handlers.current.onCancel();
+          leftByKey.current = true;
+          e.currentTarget.blur();
+        } else if (isEscape) {
+          e.preventDefault();
+          handlers.current.onCancel({ byKey: true });
         }
       }}
     />
@@ -371,11 +377,18 @@ export default function TextCanvas({
   onGestureStart = null,
   onGesture = null,
   onGestureEnd = null,
-  tool,
   // Told the id of the text typed in, null once none is: the one whose editor is up (none
   // while that text is not among `layers`, taken out or hidden while it is typed in; its
   // editor is up again, with the document's words, once it is back, as on `main`).
   onEditingChange = null,
+  // A text to be typed in as if it were double-clicked, by its id, once it is among `layers`
+  // (just put there, say); null for none. onTypeInTaken: it is. Its words are its first ones,
+  // and there are none to go back to: Escape keeps them, as ⌘Return does. onTypingEnded: they
+  // are typed, { byKey } by one of those keys or not (a press elsewhere). Not told of a text
+  // that was double-clicked.
+  typeIn = null,
+  onTypeInTaken,
+  onTypingEnded,
   // (id, text) the words typed in that text, as they are typed (its draft: the layer canvas
   // draws them).
   onDraft = null,
@@ -386,8 +399,11 @@ export default function TextCanvas({
   // meanwhile the layer canvas stretches a text with effects, and each text of several, and
   // makes it at its size once the pointer rests.
   onResizingChange = null,
+  // The photo, where no layer is over it: what a press takes hold of the view by, and what one
+  // that goes nowhere is (the main button's, with no modifier). Null for the latter: nothing.
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
+  onBackgroundClick = null,
   onBackgroundDoubleClick = null,
   // The edge a layer on the artboard is pinned to across, by id ("left", "right",
   // "center"); null for one on the photo. What its box grows from as it is edited.
@@ -415,6 +431,8 @@ export default function TextCanvas({
   // The edge the edited box grows from, as editing began: { pinned, edge } (edge: a fraction
   // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
+  // The text typed in where it was given (`typeIn`), not double-clicked.
+  const [givenId, setGivenId] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
   // The box about several, while they are dragged or a handle of it is held: { rect, box, turn },
   // as it was when they were pressed but for what has been done to it. (To work it out measures
@@ -433,8 +451,16 @@ export default function TextCanvas({
     onEditingChange?.(typedId);
   }, [typedId, onEditingChange]);
   useLayoutEffect(() => () => onEditingChange?.(null), [onEditingChange]);
-  // A drag still held as it is taken down moves nothing more: the layer of that id can be
-  // another document's by then.
+  // In the commit it is there: its editor is up in the first frame it is drawn in.
+  useLayoutEffect(() => {
+    if (typeIn === null || !layers.some((layer) => layer.id === typeIn)) return;
+    setEditFrom({ pinned: null, edge: null });
+    setEditingId(typeIn);
+    setGivenId(typeIn);
+    onTypeInTaken();
+  }, [typeIn, layers, onTypeInTaken]);
+  // A drag still held as it is taken down moves nothing more, and a press is no click: the
+  // layer of that id, and the photo, can be another document's by then.
   useEffect(() => () => {
     dragRef.current = null;
   }, []);
@@ -446,12 +472,26 @@ export default function TextCanvas({
     }
   }, [onSelect]);
 
+  // What is selected stays while the view is moved: it is let go of beside the photo.
   const handleBackgroundPanPointerDown = useCallback((e) => {
-    if (!onBackgroundPointerDown) return;
-    onSelect(new Set());
     setEditingId(null);
     onBackgroundPointerDown(e);
-  }, [onSelect, onBackgroundPointerDown]);
+    if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    const press = {};
+    dragRef.current = press;
+    const end = () => {
+      for (const [name, listener] of listeners) window.removeEventListener(name, listener);
+    };
+    const listeners = [
+      ["pointermove", (me) => { if (me.clientX !== e.clientX || me.clientY !== e.clientY) end(); }],
+      ["pointerup", () => {
+        end();
+        if (dragRef.current === press) onBackgroundClick?.();
+      }],
+      ["pointercancel", end],
+    ];
+    for (const [name, listener] of listeners) window.addEventListener(name, listener);
+  }, [onBackgroundPointerDown, onBackgroundClick]);
 
   // The pointer followed from a press on until it is let go of: `go(e)` at each place it comes to
   // since, which moves `ids`, then `done(isClick)`, whether it was let go of where it was.
@@ -616,19 +656,21 @@ export default function TextCanvas({
     const edge = half === null ? null : pinned === "left" ? x - half : pinned === "right" ? x + half : null;
     setEditingId(layerId);
     setEditFrom({ pinned, edge });
-  }, [onOpen, pinnedSide, layers, shownOf, imageRect]);
+    // One given is so still when a word of it is double-clicked as it is typed in, and no longer.
+    setGivenId((was) => (was === layerId && editingId === layerId ? was : null));
+  }, [onOpen, pinnedSide, layers, shownOf, imageRect, editingId]);
 
-  const handleEditBlur = useCallback((layerId, newText) => {
+  const handleEditBlur = useCallback((layerId, newText, { byKey = false } = {}) => {
     setEditingId(null);
+    setGivenId(null);
     if (newText !== undefined) {
       onPatch({ [layerId]: { text: newText } });
       onLayersCommit?.(); // text edit is one undoable step
     }
-  }, [onPatch, onLayersCommit]);
+    if (givenId === layerId) onTypingEnded({ byKey });
+  }, [onPatch, onLayersCommit, givenId, onTypingEnded]);
 
-
-  // The tools that edit layers on the canvas: Properties, Text and Frame.
-  if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
+  if (!imageRect) return null;
 
   const scale = imageRect.width / 1920;
   const { moved, hasHandles, outlined } = selection;
@@ -723,12 +765,13 @@ export default function TextCanvas({
                 hover={hover}
                 isEditing={editingId === layer.id}
                 editFrom={editingId === layer.id ? editFrom : null}
+                escapeKeeps={givenId === layer.id}
                 editBoxRef={editBoxRef}
                 onPress={(e) => pressLayer(e, layer.id)}
                 onHandle={onHandle}
                 onDoubleClick={(width) => handleDoubleClick(layer.id, width)}
                 onDraft={(text) => onDraft?.(layer.id, text)}
-                onEditBlur={(text) => handleEditBlur(layer.id, text)}
+                onEditBlur={(text, how) => handleEditBlur(layer.id, text, how)}
               />
             )}
           </div>
@@ -765,7 +808,7 @@ function textLayout(layer, fontSize) {
 }
 
 function TextLayerEl({
-  layer, fontSize, imageWidth, px, py, isSelected, outline, hover = null, isEditing, editFrom = null,
+  layer, fontSize, imageWidth, px, py, isSelected, outline, hover = null, isEditing, editFrom = null, escapeKeeps = false,
   editBoxRef = null, onPress, onHandle, onDoubleClick, onDraft, onEditBlur,
 }) {
   const boxRef = useRef(null);
@@ -825,9 +868,10 @@ function TextLayerEl({
             zIndex: 1,
           }}
           line={composingLine(layer)}
+          escapeKeeps={escapeKeeps}
           onDraft={onDraft}
-          onDone={(text) => onEditBlur(text)}
-          onCancel={() => onEditBlur(undefined)}
+          onDone={(text, how) => onEditBlur(text, how)}
+          onCancel={(how) => onEditBlur(undefined, how)}
         />
       ) : (
         // The words, laid out and not drawn: the layer canvas draws them.

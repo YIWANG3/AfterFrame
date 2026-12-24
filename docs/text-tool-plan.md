@@ -1,6 +1,8 @@
 # Text Overlay Tool — Implementation Plan
 
 > **Superseded in part (2026-12)**: nothing is composited before the save any more. Phase 7 (Apply) was removed from the editor with the crop tool's Apply; text stays a layer until the photo is saved, in one history with the crop (see PR1b in [edit-document.md](edit-document.md)). The rest is how the tool was first built.
+>
+> **Superseded (2026-12-24)**: the editor has no tools at its right any more, and no Text tool. A text is added from the insert bar, and set in the panel of what is selected (`text/LayerInspector.jsx`, its presets in `text/PresetStrip.jsx`); `TextPanel.jsx` is gone. See section 8.3 of [edit-document.md](edit-document.md).
 
 ## Architecture Overview
 

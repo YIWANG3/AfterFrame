@@ -6,7 +6,7 @@
 // a ring.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, galleryCards, insert, insertText, openTool } = require("./helpers/app");
 
 test.describe("Keyboard focus", () => {
   let app, window, userDataDir;
@@ -50,16 +50,17 @@ test.describe("Keyboard focus", () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
     await openEditorOn(window, row);
 
-    // The tool rail: clicked, then a key that does nothing in the editor.
-    await window.getByTestId("tool-frame").click();
-    await expect(window.locator("[data-frame-templates]")).toBeVisible();
+    // The insert bar: clicked, then a key that does nothing to the photo.
+    await insert(window, "frame");
+    await expect(window.locator('[data-editor-panel="frames"] [data-frame-template]').first()).toBeVisible();
     await expect.poll(async () => (await focus()).onBody).toBe(true);
     await window.keyboard.press("ArrowRight");
     expect((await focus()).anyVisible).toBe(false);
 
-    // A template, clicked, then Space held and let go (the hand tool). Left
+    // A template of the artboard's panel, clicked, then Space held and let go (the hand tool). Left
     // focused, the button would take the Space as a second press.
-    const template = window.locator("[data-frame-template] > button").nth(1);
+    await openTool(window, "artboard");
+    const template = window.locator("[data-frame-templates] [data-frame-template] > button").nth(1);
     await template.evaluate((el) => {
       window.__templateClicks = 0;
       el.addEventListener("click", () => { window.__templateClicks += 1; });
@@ -100,11 +101,11 @@ test.describe("Keyboard focus", () => {
 
   test("a clicked layer row draws no ring, and an arrow after it nudges the layer", async () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
-    await openEditorOn(window, row, "text");
+    await openEditorOn(window, row, "inspect");
     const state = () => window.evaluate(() => window.__afterframeTest.getState());
     await window.evaluate(() => window.__afterframeTest.setLayersPanel(true));
     try {
-      await window.getByTitle("Add text layer", { exact: true }).click();
+      await insertText(window);
       await expect.poll(async () => (await state()).attachedLayers.length).toBe(1);
       const [id] = (await state()).attachedLayers;
       const xOf = async () => (await state()).displayLayers.find((layer) => layer.id === id).x;

@@ -18,7 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, pickTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -85,12 +85,6 @@ async function step(edit, count = 1) {
 // Until the page has drawn twice more.
 const frames = () => window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
-async function pickTool(tool) {
-  await window().getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
 // The artboard and the photo on the screen, as they were drawn last.
 async function onScreen() {
   const s = await rendered();
@@ -115,14 +109,14 @@ async function dragTo(id, to, steps = 12) {
   await window().mouse.up();
 }
 
-// The editor on the photo, in a tool, with the given depth.
-async function open(tool = "text") {
+// The editor on the photo, in Properties, with the given depth.
+async function open() {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
-  await openEditorOn(window(), item, tool);
+  await openEditorOn(window(), item, "inspect");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await call("loadTestDepth", depth);
   return rendered();
@@ -447,8 +441,6 @@ test("wholly past the artboard's edge a text stays the photo's: not among the ar
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
-  // A template put on turns the Frame tool on; the text is dragged in the Text tool.
-  await pickTool("text");
   const screen = await onScreen();
   expect(Math.abs(screen.photo.y - screen.board.y), "no margin above the photo").toBeLessThan(1);
   // What is on the artboard: the template's lines.
@@ -480,8 +472,6 @@ test("through the bar and on past the artboard's edge in one drag a text is the 
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
-  // A template put on turns the Frame tool on; the text is dragged in the Text tool.
-  await pickTool("text");
   const screen = await onScreen();
   const counted = (await rendered()).artboardLayers.map(({ id }) => id);
   expect(counted).not.toContain("words");
@@ -550,7 +540,7 @@ test("Save as template keeps a photo text dragged into the margin, and not one l
   await step(() => dragTo("words", bottomMargin(screen)));
   expect((await rendered()).attachedLayers).toEqual(["stays"]);
 
-  await pickTool("frame");
+  await pickTool(window(), "artboard");
   const had = (await templates()).length;
   await window().locator("[data-save-frame-template]").click();
   const name = window().locator("[data-frame-template-name] input");
@@ -565,7 +555,7 @@ test("Save as template keeps a photo text dragged into the margin, and not one l
 });
 
 test("a copy of the user's own text whose colour was picked keeps that colour on another background, and so does a copy of a template's line", async () => {
-  await open("frame");
+  await open();
   await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
   const own = async () => (await state()).artboardLayers.filter(({ kind }) => kind === "own").map(({ id }) => id);
@@ -573,6 +563,7 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   // Two of the user's own texts: one keeps the colour the app gives it.
   await step(() => window().locator("[data-frame-text]").click());
   const [picked] = await own();
+  await pickTool(window(), "artboard");
   await step(() => window().locator("[data-frame-text]").click());
   const auto = (await own()).find((id) => id !== picked);
   const ink = async (id) => lightness(layerOf(await rendered(), id).fillColor);
@@ -591,8 +582,6 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   expect(ownIn(await documentNow(), picked).autoColor, "picked").toBe(false);
 
   // Copied and pasted: a text of the user's own on the artboard, red too.
-  await pickTool("text");
-  await pickTool("frame");
   expect((await state()).selectedIds).toEqual([picked]);
   const copied = await rendered();
   await window().keyboard.press("ControlOrMeta+c");
@@ -613,8 +602,6 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   });
   await window().keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
-  await pickTool("text");
-  await pickTool("frame");
   expect((await state()).selectedIds).toEqual(["frame/model"]);
   const lined = await rendered();
   await window().keyboard.press("ControlOrMeta+c");
@@ -627,6 +614,7 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   expect(ownIn(await documentNow(), line).autoColor, "the line's copy's colour is picked").toBe(false);
 
   // On black the app's colour goes light, the picked ones stay.
+  await pickTool(window(), "artboard");
   await step(() => window().locator('[data-frame-canvas] [data-bg-color="#000000"]').click());
   expect(await ink(auto), "the app's colour on black").toBeGreaterThan(0.7);
   expect(layerOf(await rendered(), picked).fillColor, "the text on black").toBe(RED);

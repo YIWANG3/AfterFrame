@@ -5,7 +5,7 @@
 
 import { useEffect, useRef } from "react";
 import {
-  Blend, Cannabis, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
+  Blend, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
 } from "lucide-react";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
@@ -13,7 +13,7 @@ import PhotoThumb from "./PhotoThumb";
 import { opens } from "./treeKeys";
 
 const ICONS = {
-  artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, sticker: Cannabis, overlay: Blend, frame: PhotoFrame, group: Group,
+  artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, image: Image, overlay: Blend, frame: PhotoFrame, group: Group,
 };
 
 export const ROW_HEIGHT = 30;

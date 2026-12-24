@@ -1,4 +1,4 @@
-// The font families installed on this machine, for the editor's text tool.
+// The font families installed on this machine, for the editor's texts.
 // Asked of the OS: AppKit through osascript (JXA) on macOS — more reliable
 // than a swift CLI — and System.Drawing through PowerShell on Windows.
 // Anything else, and any failure, is an empty list.

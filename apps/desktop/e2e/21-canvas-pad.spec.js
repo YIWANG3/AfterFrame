@@ -9,7 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool, insert, panelOf } = require("./helpers/app");
 
 const SRC_W = 1600, SRC_H = 1200; // small enough that sourceImage == full res
 const FIX = path.join(__dirname, "fixtures", "canvas-pad-1600.jpg");
@@ -34,7 +34,7 @@ test.describe("Canvas margin (pad) save", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "inspect");
     await window.evaluate(() => window.__afterframeTest.addTextLayer("pad"));
   });
   test.afterEach(() => expectSoundDocument(window));
@@ -80,17 +80,20 @@ test.describe("Canvas margin (pad) save", () => {
   });
 
   // Phase 3: applying a frame preset sets the canvas margins from the template
-  // and switches to the Text tool (text layers come from EXIF placeholders —
-  // empty on this synthetic fixture, so the observable here is the margin).
-  test("applyFramePreset sets canvas margins from the template + switches to the Frame tool", async () => {
+  // and goes on from the frames page to the artboard's panel, whatever was selected
+  // (text layers come from EXIF placeholders — empty on this synthetic fixture, so the
+  // observable here is the margin).
+  test("a template of the frames page sets canvas margins and leaves the artboard's panel open, its page and the text let go of", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({})); // reset
-    await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+    expect(await panelOf(window)).toBe("layer");
+    await insert(window, "frame");
+    await window.locator('[data-frame-template="bar-id"] button').first().click();
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
       .toBeGreaterThan(0.05); // bar-id has a bottom margin
-    expect(await window.evaluate(() => window.__afterframeTest.getState().tool)).toBe("frame");
+    expect(await panelOf(window)).toBe("artboard");
     await window.evaluate(() => window.__afterframeTest.setPad({})); // restore
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "inspect");
   });
 
   test("clearing a frame preset removes the border and keeps ordinary layers", async () => {
@@ -291,7 +294,7 @@ test.describe("Canvas margin (pad) save", () => {
   test("dragging the photo content pans the image while a border is active", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
     await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "inspect");
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })

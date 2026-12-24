@@ -46,7 +46,7 @@ function sidOf(doc) {
 /**
  * @param {object} options
  *   open, item, itemKey: the editor's, and the photo it has
- *   active: the Frame tool is open
+ *   active: the frame's panels are at hand (useFrameResources)
  *   doc: the edit's document as it is now
  *   sourceImage: the picture the edit is of, whose size a document is exported at
  *   sids: the versions of the photo the edit's document may come to show (its sources, and
@@ -64,7 +64,7 @@ function sidOf(doc) {
  *     what is attached to the photo (useEditDocument's `layout`). Without it, the edit is
  *     laid out here
  * @returns {object}
- *   resources: useFrameResources's, for the Frame tool
+ *   resources: useFrameResources's, for the frame's panels
  *   needed: something is laid out; doc, layout, missing: that, its layout (null when
  *     nothing is), and what it did without (doc/frameResources.js)
  *   env: what it was laid out with (null when nothing is)
@@ -306,7 +306,7 @@ export function useLayoutEnv({
   /**
    * Until the photo as it is seen is read, for a background made from it that is about to
    * be put on: the first layout on it has the colours of the frame's text and logos, as
-   * the Frame panel always gave them before it made the change. Nothing where nothing is
+   * the panel always gave them before it made the change. Nothing where nothing is
    * laid out.
    * @param {object} options  limit (ms), isWanted, as prepare's
    * @returns {Promise<boolean>} false when it is not wanted any more, or took too long

@@ -1,10 +1,10 @@
 import api from "../../../src/api";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Search, Sparkles, Trash2, Star, Loader2, RotateCcw } from "lucide-react";
+import { Sparkles, Loader2, RotateCcw } from "lucide-react";
 
 import { SliderRow, TextInput } from "../../../src/ui";
-import { localFileUrl, fileName, stickerLabel } from "../../../src/utils/format";
+import { localFileUrl, fileName } from "../../../src/utils/format";
 import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopover";
 import { lutEquals } from "../../../src/components/editor/state/editorStateModel";
 import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
@@ -12,14 +12,11 @@ import { cutoutPixels } from "./cutoutLayer";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
-// The Sticker tool's panel (the sticker feature module):
-//   • Library tab: browse / star / delete entries from local sticker folder
-//   • Create new tab: run VisionKit subject segmentation on the current image,
-//     pick an instance, then either put it on the photo, over itself, as a layer
-//     (cutoutLayer.js), or, in the section under that, adjust its outline, bake
-//     it to a PNG and save that to the library
-//
-// The library's stickers become layers in the Text tool, not here.
+// Cut Out Subject, a page over the photo's panel (the sticker feature module): run VisionKit
+// subject segmentation on the current image, pick an instance, then either put it on the
+// photo, over itself, as a layer (cutoutLayer.js), or, in the section under that, adjust its
+// outline, bake it to a PNG and save that to the library. The library's stickers are put on
+// the photo from their own page (StickersPage.jsx).
 //
 // What is segmented is a picture of what is on screen: `renderInput` (the
 // tool's hook, useStickerTool) draws the selection, or without one the photo as
@@ -27,195 +24,43 @@ import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 // too: with another photo, or the same one turned, what was found is let go of.
 //
 // A subject that goes on the photo is as the photo is seen: `lut` is the edit's LUT
-// now ({ id, strength }, or null), `grader` useLutTool's. `onPlace(cut, button)`
-// puts it there: { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode),
-// and the button it was asked with.
+// now ({ id, strength }, or null), `grader` useLutTool's. `onPlace(cut)` puts it there:
+// { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode).
 
 export default function StickerPanel({
   sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready, picture, lut, grader, onPlace,
 }) {
   const { t } = useTranslation("sticker");
-  const [stickers, setStickers] = useState([]);
-  const [highlightId, setHighlightId] = useState(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const list = await api.stickerList();
-      setStickers(list || []);
-    } catch (err) {
-      console.error("[StickerPanel] list failed", err);
-    }
-  }, []);
-
-  useEffect(() => { refresh(); }, [refresh]);
-
   function handleSaved(entry) {
-    setStickers((prev) => [entry, ...prev.filter((s) => s.id !== entry.id)]);
-    setHighlightId(entry.id);
     pushToast?.({
       title: t("savedTitle"),
       message: entry.sourceLabel || t("savedMsg"),
       ttl: 6000,
     });
-    setTimeout(() => setHighlightId((id) => (id === entry.id ? null : id)), 2000);
-  }
-
-  // One scrolling column: make-a-sticker on top, the library underneath.
-  // (Was two tabs; the tab switch hid the library while detecting and hid
-  // the detect button while browsing.)
-  return (
-    <div className="flex flex-1 min-h-0 flex-col">
-      <div className="flex-1 overflow-y-auto pt-3">
-        <CreateNew
-          key={picture}
-          sourcePath={sourcePath}
-          sourceLabel={sourceLabel}
-          onSaved={handleSaved}
-          pushToast={pushToast}
-          region={region}
-          onClearRegion={onClearRegion}
-          renderInput={renderInput}
-          cropped={cropped}
-          ready={ready}
-          lut={lut}
-          grader={grader}
-          onPlace={onPlace}
-        />
-        <Library
-          stickers={stickers}
-          highlightId={highlightId}
-          onChanged={refresh}
-        />
-      </div>
-    </div>
-  );
-}
-
-/* ─── Library tab ─────────────────────────────────────────────── */
-
-function Library({ stickers, highlightId, onChanged }) {
-  const { t } = useTranslation("sticker");
-  const [query, setQuery] = useState("");
-  const filtered = useMemo(() => {
-    if (!query.trim()) return stickers;
-    const q = query.trim().toLowerCase();
-    return stickers.filter((s) => stickerLabel(s).toLowerCase().includes(q));
-  }, [stickers, query]);
-
-  async function handleDelete(sticker) {
-    if (!confirm(t("deleteConfirm", { label: stickerLabel(sticker) }))) return;
-    await api.stickerDelete(sticker.id);
-    onChanged();
-  }
-  async function handleStar(sticker) {
-    await api.stickerToggleStar(sticker.id);
-    onChanged();
   }
 
   return (
-    <div className="px-3 pb-3">
-      <div className="mb-2 flex items-center justify-between">
-        <h4 className="text-[9px] uppercase tracking-wider text-muted3">{t("library")}</h4>
-        <span className="text-[10px] text-muted3">{t("inLibrary", { count: stickers.length })}</span>
-      </div>
-      <div className="pb-2">
-        <div className="relative">
-          <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted3" />
-          <TextInput
-            size="md"
-            value={query}
-            onChange={setQuery}
-            placeholder={t("search")}
-            className="w-full pl-7"
-          />
-        </div>
-      </div>
-
-      <div className="pt-1">
-        {stickers.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <div className="grid grid-cols-3 gap-1.5">
-            {filtered.map((s) => (
-              <StickerThumb
-                key={s.id}
-                sticker={s}
-                highlight={highlightId === s.id}
-                onDelete={() => handleDelete(s)}
-                onStar={() => handleStar(s)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+    <div className="min-h-0 flex-1 overflow-y-auto pt-3">
+      <CreateNew
+        key={picture}
+        sourcePath={sourcePath}
+        sourceLabel={sourceLabel}
+        onSaved={handleSaved}
+        pushToast={pushToast}
+        region={region}
+        onClearRegion={onClearRegion}
+        renderInput={renderInput}
+        cropped={cropped}
+        ready={ready}
+        lut={lut}
+        grader={grader}
+        onPlace={onPlace}
+      />
     </div>
   );
 }
 
-function EmptyState() {
-  const { t } = useTranslation("sticker");
-  return (
-    <div className="mt-2 flex flex-col items-center gap-1.5 rounded-lg bg-[var(--fill)] px-4 py-6 text-center">
-      <div className="text-[12px] text-text">{t("noStickers")}</div>
-      <div className="text-[11px] leading-relaxed text-muted2">{t("emptyHint")}</div>
-    </div>
-  );
-}
-
-function StickerThumb({ sticker, highlight, onDelete, onStar }) {
-  const { t } = useTranslation("sticker");
-  return (
-    <div className="group flex flex-col" title={stickerLabel(sticker)}>
-      <div
-        className={[
-          "relative aspect-square overflow-hidden rounded-app border bg-checker transition-all",
-          highlight
-            ? "border-[rgb(var(--accent-color))] ring-2 ring-[rgb(var(--accent-color))]"
-            : "border-border hover:border-[rgb(var(--accent-color))]",
-        ].join(" ")}
-      >
-        <img
-          src={localFileUrl(sticker.thumbPath || sticker.path)}
-          alt=""
-          className="h-full w-full object-contain"
-          draggable
-          onDragStart={(e) => {
-            e.dataTransfer.effectAllowed = "copy";
-            e.dataTransfer.setData("application/x-afterframe-sticker", JSON.stringify({
-              id: sticker.id, path: sticker.path,
-            }));
-          }}
-        />
-        {sticker.starred && (
-          <Star className="absolute left-1 top-1 h-3 w-3 fill-[rgb(var(--accent-color))] text-[rgb(var(--accent-color))]" />
-        )}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-6 items-end justify-end gap-1 bg-gradient-to-t from-black/70 to-transparent px-1 pb-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onStar(); }}
-            className="flex h-4 w-4 items-center justify-center rounded text-white/80 hover:text-white"
-            title={sticker.starred ? t("unstar") : t("star")}
-          >
-            <Star className={`h-3 w-3 ${sticker.starred ? "fill-current" : ""}`} />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="flex h-4 w-4 items-center justify-center rounded text-white/80 hover:text-white"
-            title={t("delete")}
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
-      <div className="mt-1 truncate px-0.5 text-[9px] text-muted2">
-        {stickerLabel(sticker)}
-      </div>
-    </div>
-  );
-}
-
-/* ─── Create new tab ─────────────────────────────────────────── */
+/* ─── Create new ─────────────────────────────────────────────── */
 
 const DEFAULT_OUTLINE = { width: 8, color: "#ffffff" };
 const checkOutline = (value) => {
@@ -238,7 +83,6 @@ function CreateNew({
   const previousScratchRef = useRef(null);
   // What the instances were found in (renderInput's), for where they are on the photo.
   const lookedAtRef = useRef(null);
-  const placeRef = useRef(null);
   // As it is by the time a subject's pixels are there.
   const nowRef = useRef(null);
   nowRef.current = { name, lut, grader, onPlace };
@@ -334,7 +178,7 @@ function CreateNew({
         if (!aliveRef.current) return;
       } while (!lutEquals(gradedBy, nowRef.current.lut));
       const given = nowRef.current.name === prefilledRef.current ? "" : nowRef.current.name.trim();
-      nowRef.current.onPlace({ ...cut, name: given || t("cutoutName") }, placeRef.current);
+      nowRef.current.onPlace({ ...cut, name: given || t("cutoutName") });
     } catch (err) {
       if (!aliveRef.current) return; // its PNG went with the panel
       console.error("[StickerPanel] placing failed", err);
@@ -400,7 +244,7 @@ function CreateNew({
 
   return (
     <div>
-      <div className="px-3 pb-3">
+      <div className="px-4 pb-3">
         <div className="mb-3">
           {phase === "idle" && (
             <button
@@ -475,7 +319,6 @@ function CreateNew({
 
             {/* Not `disabled`: from the keys, the focus stays on it until it is handed on. */}
             <button
-              ref={placeRef}
               type="button"
               data-testid="place-cutout"
               onClick={handlePlace}

@@ -90,13 +90,6 @@ describe("a pick of the user's", () => {
     expect(picks.mock.calls).toEqual([[new Set(["photo"])], [new Set(["photo"])]]);
     expect(changes).not.toHaveBeenCalled();
   });
-
-  it("is the selection's own change where the editor follows none", () => {
-    const onSelectionChange = vi.fn();
-    const host = hookHost(LayersPanel, { shown: true, ...edited(), selectedIds: new Set(), onSelectionChange, t });
-    rowOf(host, "photo").onSelect({});
-    expect(onSelectionChange).toHaveBeenCalledWith(new Set(["photo"]));
-  });
 });
 
 describe("the next row after a Delete from the keys", () => {

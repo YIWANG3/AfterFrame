@@ -1,6 +1,6 @@
 # frame-mockups
 
-Camera pictures for the frame tool's camera-mockup template: the photo is
+Camera pictures for the frames' camera-mockup template: the photo is
 played back on a camera's display, the camera's back seen straight on. See
 `TRADEMARKS.md` for the notice (product photos and trademarks of their owners;
 deletable any time).

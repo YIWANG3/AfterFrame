@@ -7,8 +7,26 @@ const sharp = require("sharp");
 // `captured`: called once the window's picture is taken and before it is encoded (which
 // takes a while), to read what the page had then (184 #13: whether a picture the stage
 // makes 150 ms after a pan had been made by the shot).
-async function captureElement(app, page, locator, { captured = null } = {}) {
+//
+// Without the toasts and job cards (CornerCards), which stand over the editor's stage and come
+// and go in their own time: a save is said 20 s, a job is listed whenever it starts.
+async function captureElement(app, page, locator, options = {}) {
   await locator.waitFor({ state: "visible" });
+  const areHidden = await page.evaluate(async () => {
+    const cards = document.querySelector('[data-testid="corner-cards"]');
+    if (!cards?.offsetHeight) return false; // none: the shot is at once
+    cards.style.display = "none"; // a toast's transition would keep it visible a while
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return true;
+  });
+  try {
+    return await capture(app, page, locator, options);
+  } finally {
+    if (areHidden) await page.evaluate(() => { document.querySelector('[data-testid="corner-cards"]').style.display = ""; });
+  }
+}
+
+async function capture(app, page, locator, { captured = null } = {}) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const box = await locator.boundingBox();
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -58,8 +76,8 @@ async function captureElement(app, page, locator, { captured = null } = {}) {
 // margins, a ratio or a camera, else the crop (the whole photo without one).
 // The layers, their masks and the straightened photo are in it, which
 // sampleDisplayPixel (the photo's own canvas, not there in a frame) has none of.
-// For the Text, Frame and LUT tools, where the output is on screen whole (LUT:
-// without its layers);
+// For Properties and the pages in it that leave the output on screen whole (LUT, the
+// templates, the stickers);
 // deselect first, or the selection's handles are in the picture too. Returns
 // (fx, fy) => [r, g, b], 0..1 across that picture.
 // In a frame it is read where the stage's canvas paints the artboard (its box on the page),

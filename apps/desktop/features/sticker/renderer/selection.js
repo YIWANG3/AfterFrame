@@ -1,4 +1,4 @@
-// The Sticker tool's selection, and what its overlay draws, as plain geometry.
+// Cut Out Subject's selection, and what its overlay draws, as plain geometry.
 //
 // A selection is a crop box of its own: { cx, cy, w, h } in S2n
 // (shared/editGeometry.mjs), upright on screen, the photo turned under it by

@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, dismissToasts, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, dismissToasts, galleryCards, openTool } = require("./helpers/app");
 
 const FOLDER = "Edits home";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-edit-folder-"));
@@ -110,7 +110,7 @@ test("Save puts the copy in the folder while the box is ticked, and the choice i
 });
 
 test("split panels join the folder; the panel's box is the same choice", async () => {
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("split"));
+  await openTool(ctx.window, "split");
   const box = ctx.window.getByTestId("split-add-to-folder");
   await expect(box).toBeChecked();
   await expect(box.locator("xpath=..")).toContainText(FOLDER);
@@ -129,7 +129,7 @@ test("split panels join the folder; the panel's box is the same choice", async (
 });
 
 test("an AI repaint joins the folder (the job puts it there)", async () => {
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("ai"));
+  await openTool(ctx.window, "repaint");
   const box = ctx.window.getByTestId("repaint-add-to-folder");
   await expect(box).toBeChecked();
   await ctx.window.getByPlaceholder("Enter a one-time prompt...").fill("make it dusk");

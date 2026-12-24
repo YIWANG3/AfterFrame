@@ -14,7 +14,7 @@
 //
 // A feature that has moved into a feature module says the same in its
 // manifest (`platforms`, `helper`; features/<id>/manifest.mjs), and
-// electron/features.js turns that into flags: the LUT tool is macOS-only for
+// electron/features.js turns that into flags: the LUT page is macOS-only for
 // now, sticker extraction is macOS-only and needs its helper, see their
 // manifests. The table below is for the features that have not moved yet;
 // the two must not overlap (capabilities.test.js).

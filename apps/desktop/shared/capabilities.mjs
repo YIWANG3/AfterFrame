@@ -23,7 +23,7 @@ const FEATURES = {
   fileSystem: "Show in Finder, copy path, refresh and delete from disk",
   integrations: "Settings ▸ Integrations: the MCP server for AI agents",
   libraryManagement: "Settings ▸ Library: the catalog, watched folders, previews, analysis, cache and storage",
-  lut: "the editor's LUT tool and the LUT library",
+  lut: "the editor's LUTs and the LUT library",
   people: "People: face recognition (Vision and Core ML)",
   rawSources: "adding RAW source folders and pairing RAWs with their exports",
   sidecarJobs: "the toolbar's import, metadata and preview tasks, run by the sidecar",

@@ -1,19 +1,29 @@
-// The inspector of one layer, which the Text and the Frame panels show: which controls for
-// which layer, and what a field writes.
+// The inspector of one layer: which controls for which layer, and what a field writes.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { SliderRow } from "../../../ui";
+import { createEditHistory } from "../doc/editHistory";
+import { writeHiddenNode } from "../doc/hiddenLayers";
+import { setShown } from "../doc/layerCommands";
+import { RESTORE_GROUPS } from "../doc/overrides";
+import { shownView } from "../doc/testing/shownView";
+import { inspectedOf } from "../inspect/inspected";
+import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
 import { PresetPreview, Section } from "./controls";
 import DepthPositionSection from "./DepthPositionSection";
 import LayerInspector from "./LayerInspector";
 import OverlayLayerInspector from "./OverlayLayerInspector";
 import { PaintRow } from "./PaintRow";
+import RestoreDot from "./RestoreDot";
 import StickerLayerInspector from "./StickerLayerInspector";
 
+// The layout effects of a render, run by a test that asks for them (`commit`).
+const layout = vi.hoisted(() => ({ effects: [] }));
 vi.mock("react", async (original) => ({
   ...(await original()), ...(await import("../../../testing/hookHost")).hooks, useEffectEvent: (fn) => fn,
+  useLayoutEffect: (effect) => { layout.effects.push(effect); },
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
@@ -96,13 +106,39 @@ describe("the inspector of a layer", () => {
   });
 });
 
+// A text the user hid is still one to edit (inspect/inspected.js), in the numbers the panel
+// shows.
+describe("the inspector of a hidden text", () => {
+  it("is a text's, and what is written there is of the text, which stays hidden", () => {
+    const view = shownView({ s1: { w: 3000, h: 2000 }, crop: { x: 0.5, y: 0, width: 0.5, height: 1 } });
+    let zoom = 1;
+    const edits = createEditHistory({ get: () => ({ zoom }), set: (next) => { zoom = next.zoom; } });
+    edits.setPhoto({ s1: { w: 3000, h: 2000 }, source: null });
+    edits.record(BASE_STATE);
+    edits.commitLayers([createDefaultLayer({ id: "a", text: "a", x: 0.3, y: 0.6, fontSize: 40 })]);
+    const [shown] = view.toDisplay(edits.layers);
+    edits.command((doc) => setShown(doc, ["a"], false));
+    const layerOf = () => view.toDisplay([inspectedOf(edits.live.doc, "a", edits.live.transition)])[0];
+    expect(layerOf()).toEqual(shown);
+    expect(sections(layerOf())).toEqual(sections(TEXT));
+    const onPatchCoalesced = (patches, signature) => edits.commandCoalesced(signature, (doc, head) => (
+      writeHiddenNode(doc, "a", patches.a, { view, head, transition: edits.live.transition })
+    ));
+    const [content] = opened({ layer: layerOf(), onPatchCoalesced }).filter((el) => el.type === Section);
+    content.props.children.props.onChange("Typed");
+    edits.flushLayerCommit();
+    expect(layerOf()).toEqual({ ...shown, text: "Typed" });
+    expect(edits.layers).toEqual([]);
+  });
+});
+
 // A template's element: over its inspector, Restore and Detach (docs/edit-document.md 3.9, U2).
 describe("the inspector of a template's element", () => {
   // keyboardFocused asks whether a button has the keyboard's focus: these are clicked.
   beforeEach(() => { vi.stubGlobal("Element", class {}); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  const element = (detach = { ok: true, reason: null }, restorable = true) => () => ({ restorable, detach });
+  const element = (detach = { ok: true, reason: null }, restorable = true) => () => ({ restorable, changed: [], detach });
   const row = (props) => {
     const elements = opened(props);
     return { restore: byTestId(elements, "instance-restore"), detach: byTestId(elements, "instance-detach"), elements };
@@ -143,6 +179,123 @@ describe("the inspector of a template's element", () => {
     restore.props.onClick({ currentTarget: {} });
     detach.props.onClick({ currentTarget: {} });
     expect([onRestoreElement.mock.calls, onDetachElement.mock.calls]).toEqual([[["a"]], [["a"]]]);
+  });
+});
+
+// Beside a control of a template's element, a dot where its field is changed, which puts it
+// back (doc/overrides.js RESTORE_GROUPS).
+describe("the dots of a template's element", () => {
+  const LOGO = { ...STICKER, id: "frame/logo" };
+  const TEXT_GROUPS = ["words", "font", "weight", "decoration", "size", "tracking", "lineHeight", "fill", "opacity", "stroke", "background", "shadow", "glow"];
+  const LOGO_GROUPS = ["logo", "height", "opacity", "outline", "shadow", "glow"];
+  const element = (changed) => () => ({ restorable: true, changed, detach: { ok: true, reason: null } });
+  // The dots in a tree, in a heading, a label or a row's end too.
+  const dotsIn = (node) => {
+    if (Array.isArray(node)) return node.flatMap(dotsIn);
+    if (!node?.props) return [];
+    return node.type === RestoreDot ? [node.props] : Object.values(node.props).flatMap(dotsIn);
+  };
+  const dotsOf = (props) => {
+    const { tree } = hookHost(LayerInspector, { onPatchCoalesced() {}, onRestoreField() {}, ...props });
+    const sticker = elementsOf(tree).find((el) => el.type === StickerLayerInspector);
+    return dotsIn(sticker ? hookHost(StickerLayerInspector, sticker.props).tree : tree);
+  };
+  const groups = (dots) => dots.map(({ group }) => group);
+  const drawn = (props) => hookHost(RestoreDot, { group: "size", field: "Size", isShown: true, onRestore() {}, ...props }).tree;
+
+  beforeEach(() => { layout.effects = []; });
+
+  it("has one for each group of its fields: a text's by its controls, a logo's by its", () => {
+    expect([...new Set([...TEXT_GROUPS, ...LOGO_GROUPS])].sort()).toEqual(Object.keys(RESTORE_GROUPS).sort());
+    for (const layer of [TEXT, { ...TEXT, fillEnabled: false }]) expect(groups(dotsOf({ layer, elementOf: element([]) }))).toEqual(TEXT_GROUPS);
+    expect(groups(dotsOf({ layer: LOGO, elementOf: element([]) }))).toEqual(LOGO_GROUPS);
+  });
+
+  it("shows those of what is changed, and says which field each puts back", () => {
+    const shown = (layer, changed) => dotsOf({ layer, elementOf: element(changed) }).filter(({ isShown }) => isShown).map(({ group, field }) => [group, field]);
+    expect(shown(TEXT, ["words", "size", "glow"])).toEqual([["words", "text.content"], ["size", "text.size"], ["glow", "text.glow"]]);
+    expect(shown(TEXT, ["weight", "decoration", "tracking", "lineHeight"])).toEqual([
+      ["weight", "text.weight"], ["decoration", "text.decoration"], ["tracking", "text.letterSpacing"], ["lineHeight", "text.lineHeight"],
+    ]);
+    expect(shown(LOGO, ["height", "logo"])).toEqual([["logo", "layers.names.logo"], ["height", "text.size"]]);
+    expect(shown(TEXT, [])).toEqual([]);
+  });
+
+  it("has none for any other layer, nor where no field can be restored alone", () => {
+    for (const layer of [TEXT, STICKER]) {
+      expect(dotsOf({ layer })).toEqual([]);
+      expect(dotsOf({ layer, elementOf: element(["size", "height"]), onRestoreField: undefined })).toEqual([]);
+    }
+  });
+
+  it("is a button only where it is shown, titled by the field, and gives its group and itself", () => {
+    const onRestore = vi.fn();
+    expect(drawn({ isShown: false })).toBeNull();
+    const button = drawn({ onRestore }).props;
+    expect([button["data-testid"], button.title]).toEqual(["restore-size", "instance.restoreField"]);
+    const currentTarget = {};
+    button.onClick({ currentTarget });
+    expect(onRestore.mock.calls).toEqual([["size", currentTarget]]);
+  });
+
+  // The page's: which control has the focus, and those there are in the inspector.
+  function page() {
+    class Control {
+      constructor(name) { Object.assign(this, { name, disabled: false, byPointer: false }); }
+      hasAttribute() { return this.byPointer; }
+      focus() { globalThis.document.activeElement = this; }
+    }
+    vi.stubGlobal("Element", Control);
+    vi.stubGlobal("document", { activeElement: null });
+    const root = {
+      controls: ["textarea", "dot", "disabled", "font", "size"].map((name) => new Control(name)),
+      contains: (control) => root.controls.includes(control),
+      querySelectorAll: () => root.controls.filter(({ disabled }) => !disabled),
+      querySelector: () => root.querySelectorAll()[0] ?? null,
+    };
+    return { root, of: (name) => root.controls.find((control) => control.name === name), focused: () => globalThis.document.activeElement?.name ?? null };
+  }
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  // The dot pressed, and what it did drawn: the dot is gone, and so is what `gone` names.
+  function press(on, gone = []) {
+    const { root, of, focused } = on;
+    const calls = [];
+    const host = hookHost(LayerInspector, {
+      layer: TEXT, onPatchCoalesced() {}, elementOf: element(["words", "size"]), onRestoreField: (...args) => calls.push(args),
+    });
+    host.tree.props.ref.current = root;
+    const dot = of("dot");
+    dotsIn(host.tree).find(({ group }) => group === "words").onRestore("words", dot);
+    root.controls = root.controls.filter((control) => control !== dot && !gone.includes(control.name));
+    if (globalThis.document.activeElement === dot) globalThis.document.activeElement = null;
+    layout.effects = [];
+    host.render();
+    layout.effects.forEach((effect) => effect());
+    return { calls, focused: focused() };
+  }
+
+  it("puts back its group of the element; pressed from the keys, the focus goes on to the control after it", () => {
+    const on = page();
+    on.of("dot").focus();
+    on.of("disabled").disabled = true;
+    expect(press(on)).toEqual({ calls: [["a", "words"]], focused: "font" });
+  });
+
+  it("goes on to the next one still there, and with none to the first of the inspector", () => {
+    const next = page();
+    next.of("dot").focus();
+    expect(press(next, ["disabled", "font"]).focused).toBe("size");
+    const none = page();
+    none.of("dot").focus();
+    expect(press(none, ["disabled", "font", "size"]).focused).toBe("textarea");
+  });
+
+  it("pressed with the pointer, leaves the focus where that puts it", () => {
+    const on = page();
+    on.of("dot").focus();
+    on.of("dot").byPointer = true;
+    expect(press(on)).toEqual({ calls: [["a", "words"]], focused: null });
   });
 });
 

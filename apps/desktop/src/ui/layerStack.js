@@ -13,8 +13,6 @@
 //                     through to the one below
 //   escapeFromFields  false: Escape typed in a text field is not the layer's
 //                     (the editor and the lightbox leave it to the field)
-//   blocksKeys        false: the views below keep their keys while it is
-//                     open (the sticker picker over the text panel)
 //   contains(target)  whether a DOM node is inside it (a modal's root, a
 //                     popover's panel and its button)
 //   z                 its z-index (ui/zIndex.js): where it paints
@@ -55,13 +53,10 @@ function isInside(layer, ancestor) {
   return false;
 }
 
-// The layer that owns the keyboard: the topmost one that blocks keys, or
-// null when none is open (the library's views have it).
+// The layer that owns the keyboard: the topmost one, or null when none is
+// open (the library's views have it).
 export function keyOwner(list) {
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].options?.blocksKeys !== false) return list[i];
-  }
-  return null;
+  return list.at(-1) ?? null;
 }
 
 // The layer an Escape closes: the topmost one that takes Escape. Typed in a

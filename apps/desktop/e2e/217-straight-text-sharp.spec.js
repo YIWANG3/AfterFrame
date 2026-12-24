@@ -61,7 +61,7 @@ test.beforeAll(async () => {
   await sharp({ create: { width: W, height: H, channels: 3, background: "#303840" } }).png().toFile(photo);
   ctx = await launchApp({ testName: "straight-text-sharp" });
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photo);
-  await openEditorOn(ctx.window, photo, "text");
+  await openEditorOn(ctx.window, photo, "inspect");
 });
 
 test.afterEach(async () => {

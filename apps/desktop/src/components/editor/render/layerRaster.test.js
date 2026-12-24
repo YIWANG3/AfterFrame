@@ -3,7 +3,7 @@ import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer, textFill } from "./layerRaster";
-import { GRADIENT_ANGLE, PRESETS, applyPreset, createDefaultLayer, createOverlayLayer } from "../textState";
+import { GRADIENT_ANGLE, PRESETS, createDefaultLayer, createOverlayLayer } from "../textState";
 import { parseCssColor } from "./canvasHelpers";
 import { recorder } from "./testing/recordingContext";
 
@@ -119,7 +119,7 @@ describe("a gradient that says no angle", () => {
 // there was a switch, is painted clear at any opacity, so textFill gives it none, or a typed
 // Ghost lost its stroke too.
 describe("textFill, a text's fill as rasterText paints it", () => {
-  const ghost = applyPreset(text({ text: "Ghost" }), PRESETS.find(({ name }) => name === "Ghost"));
+  const ghost = text({ text: "Ghost", ...PRESETS.find(({ name }) => name === "Ghost").style, preset: "Ghost" });
 
   it("gives the colour \"transparent\" an opacity of 0 whatever it is given, solid or a gradient's end; any other its own, 100 where it has none", () => {
     expect([ghost.fillEnabled, ghost.fillColor, ghost.fillOpacity]).toEqual([false, "#ffffff", 100]);

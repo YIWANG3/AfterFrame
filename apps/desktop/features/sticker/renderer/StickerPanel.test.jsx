@@ -9,7 +9,6 @@ import { drawOutlinePreview, loadImage } from "./bakeOutline";
 import StickerPanel from "./StickerPanel";
 
 const api = vi.hoisted(() => ({
-  stickerList: async () => [],
   stickerDetect: null,
   stickerCleanupScratch: null,
 }));
@@ -260,7 +259,7 @@ describe("putting a found subject on the photo", () => {
     await act(async () => fields.stickerName(" tabby "));
     await place();
     expect(cutout.cutoutPixels.mock.calls).toEqual([[{ ...LOOKED_AT, instance: TWO.instances[1], grade: "teal at 0.6" }]]);
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }]]);
     expect(api.stickerSave).not.toHaveBeenCalled();
   });
 
@@ -268,7 +267,7 @@ describe("putting a found subject on the photo", () => {
   it("is by what was found, before what the sticker of the library is made of", async () => {
     await show(props);
     await detect();
-    const order = ["detected", "placeOnPhoto", "saveAsSticker", "[stickerName]", "saveSticker", "library"].map((word) => shown().indexOf(word));
+    const order = ["detected", "placeOnPhoto", "saveAsSticker", "[stickerName]", "saveSticker"].map((word) => shown().indexOf(word));
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     const preview = all(container).findIndex((node) => "data-outline-preview" in node.attributes);
@@ -327,7 +326,7 @@ describe("putting a found subject on the photo", () => {
     expect(onPlace).not.toHaveBeenCalled();
     await act(async () => second.resolve(CUT));
     expect(cutout.cutoutPixels.mock.calls.map(([{ grade }]) => grade)).toEqual(["teal at 0.6", "teal at 1"]);
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cutoutName" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cutoutName" }]]);
   });
 
   it("has the name it was given meanwhile, and goes to the editor as it is by then", async () => {
@@ -341,7 +340,7 @@ describe("putting a found subject on the photo", () => {
     await show(props);
     await act(async () => cutting.resolve(CUT));
     expect(before).not.toHaveBeenCalled();
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }]]);
   });
 
   it("says that it could not, and can be asked again", async () => {
@@ -417,6 +416,14 @@ describe("saving a found subject", () => {
   beforeEach(() => {
     baking.bakeOutline = vi.fn(async () => BAKED);
     api.stickerSave = vi.fn(async () => ENTRY);
+  });
+
+  it("says that it is in the library, and is ready for the next", async () => {
+    await show();
+    await detect();
+    await save();
+    expect(toasts).toMatchObject([{ title: "savedTitle", message: "cat" }]);
+    expect([shown().includes("detectSubjects"), shown().includes("saveSticker")]).toEqual([true, false]);
   });
 
   it("goes on where the photo is turned back, or the tool left, meanwhile: its folder stays until it is over", async () => {

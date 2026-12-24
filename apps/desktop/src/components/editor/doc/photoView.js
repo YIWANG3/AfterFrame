@@ -1,4 +1,4 @@
-// The whole photo as the crop tool, the sticker tool, the AI tools and the window without a
+// The whole photo as Crop, the cut-out and repaint pages and the window without a
 // frame show it (R4's 丙 2): turned and mirrored, graded, and nothing else. A document of its
 // own, whose `view` plan (renderPlan.js) says how large that is and what tells one such
 // picture from another; the crop, the angle, the zoom and the pan are the view's (CSS), and

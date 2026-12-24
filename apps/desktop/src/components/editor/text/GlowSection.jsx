@@ -6,16 +6,17 @@ import { StrokeFieldRow } from "./PaintRow";
 
 /* Outer glow — shared by the text and sticker inspectors: stacked zero-offset
    colored blur; blur size rides the stroke-row width input, intensity = number
-   of stacked passes. */
-export default function GlowSection({ layer, update }) {
+   of stacked passes. `dot`: a RestoreDot, for a template's element. */
+export default function GlowSection({ layer, update, dot }) {
   const { t } = useTranslation("editor");
   return (
-    <Section label={t("text.glow")} right={
-      <Toggle on={layer.glow} onChange={() => update(layer.id, { glow: !layer.glow })} />
+    <Section label={t("text.glow")} dot={dot} right={
+      <Toggle on={layer.glow} label={t("text.glow")} onChange={() => update(layer.id, { glow: !layer.glow })} />
     }>
       {layer.glow && (
         <>
           <StrokeFieldRow
+            label={t("text.glow")}
             paint={{
               mode: "solid",
               color: layer.glowColor || "#ffd76a",

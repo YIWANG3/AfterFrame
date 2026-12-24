@@ -1,4 +1,4 @@
-// What a frame is made with, read while the Frame tool is open, as always, and while a
+// What a frame is made with, read while the frame's panels are at hand, and while a
 // frame is laid out without it; and the pictures of a document's frame, each had once.
 
 import { act, StrictMode } from "react";
@@ -91,7 +91,7 @@ describe("what is read", () => {
     expect(resources.logos).toBe(null);
   });
 
-  it("is the profile, the user's templates and the logos, once, when a frame is laid out without the tool", async () => {
+  it("is the profile, the user's templates and the logos, once, when a frame is laid out while no panel asks for them", async () => {
     strict = true;
     await show({ needed: true });
     await later();
@@ -101,7 +101,7 @@ describe("what is read", () => {
     expect(resources.logos).not.toBe(null);
   });
 
-  it("is the profile again on each visit to the tool, and the logos once", async () => {
+  it("is the profile again each time it is active anew, and the logos once", async () => {
     await show({ active: true });
     await later();
     await show({ active: false });
@@ -111,7 +111,7 @@ describe("what is read", () => {
     expect(["profile", "registry"].map(readsOf)).toEqual([2, 1]);
   });
 
-  // R2's N23: what the Frame tool's thumbnails are made again for is what these are.
+  // R2's N23: what the templates' thumbnails are made again for is what these are.
   it("is the same profile, templates and EXIF where they are read again unchanged", async () => {
     // The row has what the detail has.
     await show({ active: true, item: { asset_id: "a", image_metadata: { camera_model: "the camera of a" } } });

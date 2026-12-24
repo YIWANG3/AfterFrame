@@ -80,9 +80,10 @@ export const nodeLayerOf = (doc, id, transition) => revealedOf(doc, id, transiti
  *   view: the display basis, { toDisplay, fromDisplay }, of the last render
  *   head: the document of the history's current step, if there is one
  *   transition: createTransition's, which reads and writes the layers
+ *   keepsPins: transition.writeLayers's
  * @returns {object} the next document; the same one where nothing of it is changed
  */
-export function writeHiddenNode(doc, id, patch, { view, head = null, transition }) {
+export function writeHiddenNode(doc, id, patch, { view, head = null, transition, keepsPins = false }) {
   const it = revealedOf(doc, id, transition);
   if (!it) throw new RangeError(`Nothing to write of: ${id}`);
   if (!it.layer) throw new RangeError(`No layer of: ${id}`);
@@ -93,6 +94,6 @@ export function writeHiddenNode(doc, id, patch, { view, head = null, transition 
   const own = head && revealedOf(head, id, transition);
   const patched = patchLayers(layers, { [id]: patch }, view, own?.layer ? [own.layer] : null);
   if (patched === layers) return doc;
-  const out = transition.writeLayers(it.doc, patched, own ? own.doc : head);
+  const out = transition.writeLayers(it.doc, patched, own ? own.doc : head, { keepsPins });
   return out === it.doc ? doc : it.hide(out);
 }

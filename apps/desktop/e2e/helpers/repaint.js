@@ -82,7 +82,7 @@ function fakeRepaintProvider() {
 }
 
 /** Adds the provider to the app and makes it the one in use, with the calls the settings
- *  make. Before the AI panel is opened, which reads the providers as it opens. */
+ *  make. Before the AI Repaint page is opened, which reads the providers as it opens. */
 async function addRepaintProvider(window, { baseUrl }) {
   await window.evaluate(async (url) => {
     await window.mediaWorkspace.setAiProviderToken("p_fake", JSON.stringify({ token: "e2e", base_url: url }));
@@ -96,7 +96,7 @@ async function addRepaintProvider(window, { baseUrl }) {
 const latestRepaint = (window) => window.evaluate(() => window.mediaWorkspace.getAiRepaintStatus());
 const generateButton = (window) => window.getByRole("button", { name: "Generate", exact: true });
 
-/** Types the prompt in the AI panel, which is open, and presses Generate: back once the job
+/** Types the prompt in the AI Repaint page, which is open, and presses Generate: back once the job
  *  is there, which repaintEnd is about. */
 async function startRepaint(window, prompt) {
   const { jobId: before } = await latestRepaint(window);
@@ -118,7 +118,7 @@ async function repaintEnd(window) {
   return job;
 }
 
-/** A repaint from the prompt to its end, once the AI panel has heard of it too, which is up
+/** A repaint from the prompt to its end, once its page has heard of it too, which is up
  *  to 1.5 s later: repaintEnd's job. */
 async function repaint(window, prompt) {
   await startRepaint(window, prompt);

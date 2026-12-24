@@ -10,7 +10,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { keyboardFocused, useOwnsKeys } from "../../../ui/layers";
+import { keyboardFocused, pressedByKeys, useOwnsKeys } from "../../../ui/layers";
 import { canRename, deletesOf, hidesOf, kindOf, locksOf, stepSiblings } from "../doc/layerCommands";
 import { placeIn, toggled, topmost } from "../doc/nodeTree";
 import { LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH } from "../imageMath";
@@ -21,7 +21,7 @@ import { dropOf, zoneOf } from "./layerTree";
 import { onTreeKey } from "./treeKeys";
 import { useLayerTree } from "./useLayerTree";
 
-// The same material as the tool's card on the right (PanelChrome): the editor's skin
+// The same material as the card on the right (PanelChrome): the editor's skin
 // gives it --pop and no border (index.css, 8b).
 const CARD = "pointer-events-auto rounded-xl border border-border/60 bg-chrome/95 shadow-overlay backdrop-blur-xl";
 
@@ -106,9 +106,8 @@ function zoneUnder(row, event) {
  *   doc, layout: the edit's; selectedIds, onSelectionChange(next | (prev) => next): the
  *     editor's one selection (useLayerSelection)
  *   onPick(next | (prev) => next): what the user picks here (a row clicked, ⇧ or ⌘ clicked,
- *     its menu opened, the arrows in the tree), which the right card follows
- *     (inspect/usePanelFollow.js); onSelectionChange where there is none. What the panel
- *     selects of itself, the next row after a Delete, is onSelectionChange's
+ *     its menu opened, the arrows in the tree); onSelectionChange where there is none. What
+ *     the panel selects of itself, the next row after a Delete, is onSelectionChange's
  *   depth: whether the photo has a depth field; size: the artboard's export size
  *   photoThumb: the photo's row's picture (PhotoThumb's source, and onDrawn), or none
  *   frozen: every row locked, its buttons not to be pressed, nothing named, dragged or
@@ -129,7 +128,7 @@ function zoneUnder(row, event) {
  *     row has an item for that too. Null: it has none
  */
 export default function LayersPanel({
-  shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
+  shown, doc, layout, selectedIds, onSelectionChange, onPick, t, depth = false, size = null, photoThumb = null, frozen = false,
   onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf, newVersion = null,
 }) {
   const listRef = useRef(null);
@@ -206,7 +205,7 @@ export default function LayersPanel({
     (shown ? collapseRef : openRef).current?.focus();
   }, [shown]);
   const pressButton = (then) => (event) => {
-    keysButtonRef.current = keyboardFocused(event.currentTarget);
+    keysButtonRef.current = pressedByKeys(event.currentTarget);
     then?.();
   };
 

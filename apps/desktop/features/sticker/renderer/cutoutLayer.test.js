@@ -162,7 +162,7 @@ describe("the layer", () => {
     expect(photoOf(doc).children).toEqual([node]);
     expect(blobs.get(node.source.sha1)).toBe("data:image/png;base64,AAAA");
     expect(node).toMatchObject({ type: "image", name: "cat", natural: placed.natural, anchor: placed.anchor, scale: placed.scale, occlusion: null });
-    // Nothing but the place is its own: the look is that of one added in the Text tool.
+    // Nothing but the place is its own: the look is that of one of the library's put on the photo.
     const [plain] = view.fromDisplay([createStickerLayer({ stickerPath: "data:image/png;base64,AAAA", sourceLabel: "cat" })]);
     const sticker = attachedFromLegacy(plain, storedFramesOf(at.geometry, at.s1), { blobs });
     expect(node.id).not.toBe(sticker.id);

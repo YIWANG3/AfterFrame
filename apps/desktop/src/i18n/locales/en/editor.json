@@ -102,6 +102,8 @@
     "aspectFree": "Free",
     "aspectOriginal": "Original",
     "reset": "Reset",
+    "undo": "Undo",
+    "redo": "Redo",
     "done": "Done",
     "flipH": "Flip H",
     "flipV": "Flip V",
@@ -110,10 +112,7 @@
     "tools": {
       "crop": "Crop",
       "transform": "Transform",
-      "text": "Text",
-      "split": "Split",
-      "frame": "Frame",
-      "properties": "Properties"
+      "split": "Split"
     },
     "rawPreviewOnlyTitle": "Editing the RAW's preview",
     "rawPreviewOnly": "This RAW can't be decoded at full size here, so edits and saves use its {{width}}×{{height}} preview instead of {{rawWidth}}×{{rawHeight}}.",
@@ -148,8 +147,6 @@
   },
   "text": {
     "presets": "Presets",
-    "add": "Add",
-    "addOverlayLayer": "Add overlay layer",
     "overlayLayer": "Overlay",
     "overlaySettings": "Overlay fill",
     "coverage": "Coverage",
@@ -160,7 +157,6 @@
       "left": "From left",
       "right": "From right"
     },
-    "addTextLayer": "Add text layer",
     "content": "Content",
     "enterText": "Enter text…",
     "font": "Font",
@@ -188,12 +184,7 @@
     "depthPosition": "Depth Position",
     "reset": "Reset",
     "clear": "Clear",
-    "done": "Done",
-    "loading": "Loading…",
-    "search": "Search…",
-    "pickSticker": "Pick a sticker",
-    "noStickers": "No stickers in library — switch to the Sticker tool to make one.",
-    "noMatches": "No matches",
+    "noStickers": "No stickers yet. Select the photo and choose Cut Out Subject.",
     "linkTopBottom": "Link top/bottom",
     "unlinkTopBottom": "Unlink top/bottom",
     "linkLeftRight": "Link left/right",
@@ -219,12 +210,7 @@
       "customModel": "Custom",
       "selectModel": "Select a CoreML depth model",
       "modelBundled": "Built-in",
-      "modelCustom": "Custom file…",
-      "stateNone": "Not made",
-      "stateGenerating": "Generating",
-      "stateError": "Error",
-      "stateReady": "Ready",
-      "stateLocked": "Unavailable"
+      "modelCustom": "Custom file…"
     },
     "underline": "Underline",
     "strikethrough": "Strikethrough",
@@ -244,7 +230,10 @@
       "author": "Author",
       "missing": "This photo has no such info",
       "noAuthor": "Set your name in Settings › Watermark first"
-    }
+    },
+    "weight": "Weight",
+    "width": "Width",
+    "decoration": "Style and alignment"
   },
   "compare": {
     "sideBySide": "Side by side",
@@ -262,7 +251,10 @@
     "background": "Background",
     "bg": {
       "palette": "Photo colors",
-      "blur": "Blur"
+      "blur": "Blur",
+      "white": "White",
+      "black": "Black",
+      "lightGray": "Light gray"
     },
     "blur": "Blur",
     "radius": "Corners",
@@ -293,7 +285,7 @@
     "deleteTitle": "Delete template “{{name}}”?",
     "deleteMessage": "Photos already framed with it stay as they are.",
     "templateSaved": "Saved as template",
-    "templateSkipped": "{{count}} layer(s) exist only as pixels (a handwriting sticker) and were left out",
+    "templateSkipped": "{{count}} layer(s) exist only as pixels or as a file of yours and were left out",
     "templateOnPhoto": "{{count}} layer(s) on the photo were left out. Detach them from the photo to keep them in the template",
     "templateFailed": "Could not save the template",
     "placeLogo": "Put in the frame",
@@ -415,7 +407,8 @@
     "uploadCustom": "Upload",
     "uploadCustomHint": "Upload a signature, a studio mark… (SVG or PNG, several at once) to use on every photo",
     "uploadCamera": "Upload",
-    "uploadCameraHint": "Upload an SVG or PNG as this camera's logo"
+    "uploadCameraHint": "Upload an SVG or PNG as this camera's logo",
+    "yours": "Yours"
   },
   "artboard": {
     "rotate": "Swap orientation",
@@ -452,7 +445,9 @@
         "notInLibrary": "Not in library",
         "changed": "Changed"
       }
-    }
+    },
+    "styleNeedsFrame": "Needs a margin, a ratio or a camera around the photo",
+    "styleNeedsMargin": "Needs a margin around the photo"
   },
   "instance": {
     "changed": "Changed {{count}}",
@@ -464,7 +459,8 @@
     "detachScrim": "A scrim can’t be detached",
     "detachLogo": "A logo on the photo can’t be detached",
     "detachNotReady": "Not laid out yet",
-    "switch": "Change template"
+    "switch": "Change template",
+    "restoreField": "Restore {{field}}"
   },
   "layers": {
     "title": "Layers",
@@ -472,12 +468,12 @@
     "photo": "Photo",
     "names": {
       "empty": "Empty",
-      "sticker": "Sticker",
       "logo": "Logo",
       "overlay": "Overlay",
       "layer": "Layer",
       "frame": "Frame",
-      "group": "Group"
+      "group": "Group",
+      "image": "Image"
     },
     "collapse": "Hide Layers",
     "expand": "Show Layers",
@@ -521,5 +517,18 @@
         "deep": "Groups can’t nest any deeper"
       }
     }
+  },
+  "insert": {
+    "label": "Insert",
+    "text": "Text",
+    "frame": "Frame",
+    "sticker": "Sticker",
+    "image": "Image",
+    "shape": "Shape",
+    "imageFailed": "That picture could not be read",
+    "imageNotKept": "That picture could not be saved to the library"
+  },
+  "panel": {
+    "back": "Back"
   }
 }
