@@ -21,6 +21,7 @@ from .ai_repaint import (
     OPENAI_COMPATIBLE_PROVIDER,
     OPENAI_PROVIDER,
     jimeng_credentials,
+    require_writable,
     run_ark_repaint,
     run_ark_text_image,
     run_gemini_text_image,
@@ -1773,6 +1774,7 @@ def run_ai_repaint_job(
         # version of it that is. Before the provider is asked, and paid.
         if not output_path.parent.is_dir():
             raise FileNotFoundError(f"The photo's folder is not there: {output_path.parent}")
+        require_writable(output_path.parent)
         if provider == "mock":
             result = run_mock_repaint(
                 input_path=input_path,
