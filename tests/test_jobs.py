@@ -612,6 +612,20 @@ class AiRepaintFileTest(AiRepaintCase):
         recorded = (job["payload"]["output_path"], job["result"]["output_path"], version["output_path"])
         self.assertEqual({str(Path(name).resolve()) for name in recorded}, {str(self.output.resolve())})
 
+    def test_where_it_cannot_be_renamed_it_is_written_straight_to_its_name(self) -> None:
+        rename = os.replace
+
+        def refused(given: Path, name: Path) -> None:
+            if Path(name) == self.output:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(given))
+            rename(given, name)
+
+        with patch("os.replace", refused):
+            job = self._run()
+        self.assertEqual((job["status"], job["error"]), ("succeeded", None))
+        self.assertEqual(self.output.read_bytes(), self.answer)
+        self.assertEqual(self._names(), sorted(["demo.afcatalog", "shot.jpg", self.output.name]))
+
 
 class AiRepaintFolderTest(unittest.TestCase):
     """A repaint started from a folder, its "add to folder" box ticked, joins

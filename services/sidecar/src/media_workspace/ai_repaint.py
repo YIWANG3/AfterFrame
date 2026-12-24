@@ -264,13 +264,19 @@ def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Pat
     # Under its name only once it is whole.
     with _unfinished_in(resolved.parent) as file:
         file.write_bytes(image_bytes)
-        os.replace(file, resolved)
+        try:
+            os.replace(file, resolved)
+        except OSError:
+            # A folder can let files be written to it and none be renamed or
+            # deleted (a share, an ACL). The picture has been paid for.
+            resolved.write_bytes(image_bytes)
     return resolved
 
 
 def _said_in(body: str) -> str:
     """What a provider's error says: the message in the JSON it comes as, and
-    the whole of it where there is none."""
+    the whole of it where there is none. Beside a message, an error that is
+    text is no more than the name of the status ("Too Many Requests")."""
     try:
         answer = json.loads(body)
     except ValueError:
@@ -278,8 +284,8 @@ def _said_in(body: str) -> str:
     if isinstance(answer, list):  # Gemini, asked the way OpenAI is
         answer = answer[0] if answer else None
     error = answer.get("error", answer) if isinstance(answer, dict) else None
-    message = error.get("message") if isinstance(error, dict) else error
-    return message if message and isinstance(message, str) else body
+    said = (error.get("message"),) if isinstance(error, dict) else (answer.get("message"), error) if isinstance(answer, dict) else ()
+    return next((words for words in said if words and isinstance(words, str)), body)
 
 
 def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict[str, str]) -> dict:
