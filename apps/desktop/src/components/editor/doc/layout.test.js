@@ -1337,7 +1337,7 @@ describe("what has to be loaded", () => {
         createStickerLayer({ stickerPath: "data:", naturalWidth: 2, naturalHeight: 1 }, { logoRef: { variant: "symbol", kind: null, strict: false, color: null } }),
         createOverlayLayer({}),
       ],
-      geom: outputGeometry({ fullW: 3000, fullH: 2000 }), pad: {}, bg: null, measure,
+      geom: outputGeometry({ fullW: 3000, fullH: 2000 }), pad: {}, bg: null, measure, stickers: [{ id: "a", path: "/s/a.png" }],
     }).template;
     const needs = needsResources(framed({ s1: S1, component: componentFromUserTemplate(tpl), canvas: tpl.canvas }), env);
     expect(needs.fonts.map((layer) => [layer.fontFamily, layer.text])).toEqual([["Caveat", "Canon EOS R5"], ["Inter", "typed"]]);

@@ -137,7 +137,6 @@ export function textBox(layer, fontPx, measure) {
 // id is their sha1, is what it was made of.
 function lastingPath(stickerPath, stickers) {
   const { kind, sha1 } = refOfText(stickerPath);
-  if (!stickers) return kind === "asset" || String(stickerPath || "").startsWith("data:") ? null : stickerPath;
   return stickers.find(({ id, path }) => (kind === "asset" ? id === sha1 : path === stickerPath))?.path ?? null;
 }
 
@@ -156,11 +155,11 @@ function lastingLogo({ asset: _asset, tintable: _tintable, ...logoRef }) {
  * @param {object} args.bg       canvas background
  * @param {(text: string, font: object) => number} args.measure  rendered text width in px
  * @param {Array}  args.stickers the sticker library (api.stickerList): the pictures that are
- *   no logo and that a template can have; without it, any file is taken for one of its
+ *   no logo and that a template can have
  * @returns {{ template: object, skipped: number }} skipped: the pictures that cannot travel
  *   in a template, being none of the library's (a handwriting sticker, a picture from a file)
  */
-export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = null }) {
+export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = [] }) {
   const g = geom;
   const saved = [];
   let skipped = 0;

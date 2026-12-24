@@ -258,6 +258,10 @@ export function todaysBuiltin(tpl, { view, base, exif, luminance = null, logoIma
 const named = (layers, tpl) => layers.map((layer) => ({ ...layer, presetId: tpl.id }));
 
 const PAD_OF = { top: 0.05, right: 0.05, bottom: 0.25, left: 0.05 };
+/** The sticker library, as api.stickerList gives it. */
+export const LIBRARY = Object.freeze([
+  { id: "0123456789012345678901234567890123456789", path: "/s/0123456789012345678901234567890123456789.png" },
+]);
 /** A template of the user's with a bit of everything, saved of a 3:2 photo. */
 export const savedTemplate = (canvas = {}) => templateFromLayers({
   id: "user:1", name: "Mine",
@@ -271,7 +275,7 @@ export const savedTemplate = (canvas = {}) => templateFromLayers({
     createStickerLayer({ stickerPath: "/s/0123456789012345678901234567890123456789.png", naturalWidth: 200, naturalHeight: 400, sourceLabel: "Cat" }, { x: 0.3, y: 0.2, scale: 0.15, rotation: -8, shadow: true }),
     createStickerLayer({ stickerPath: "data:image/png;base64,AA", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Canon" }, { x: 0.5, y: -0.02, scale: 0.08, logoRef: { variant: "wordmark", kind: null, strict: false, color: null, scope: "brand" } }),
   ],
-  geom: outputGeometry({ fullW: 6000, fullH: 4000, pad: PAD_OF }), pad: PAD_OF, bg: { color: "#ffffff" }, measure, ...canvas,
+  geom: outputGeometry({ fullW: 6000, fullH: 4000, pad: PAD_OF }), pad: PAD_OF, bg: { color: "#ffffff" }, measure, stickers: LIBRARY, ...canvas,
 }).template;
 
 /** And one of the user's (its userTemplateLayers), placed. */
