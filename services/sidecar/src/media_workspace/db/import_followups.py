@@ -8,7 +8,8 @@ still running when the app quit gets its follow-ups too, and gets them once.
 folders and files it was given. An import's own count (newly_added) is lost
 when it is cancelled mid-way; the catalog still has the photos. A photo some
 other way wrote into those folders meanwhile (an export next to its
-original) counts too, which is fine for what these are for.
+original) counts too for legacy jobs. Authorized automatic annotation uses
+the exact inserts on the importing connection and never this estimate.
 
 Imports from before this module existed have nothing recorded and must stay
 that way (annotating them would spend the user's money on photos they never
@@ -54,7 +55,7 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def import_scope(connection: sqlite3.Connection, job_ids: list[str]) -> tuple[str, list[Any]]:
+def import_scope(connection: sqlite3.Connection, job_ids: list[str], *, for_annotation: bool = True) -> tuple[str, list[Any]]:
     """An SQL condition on `assets` for the photos these imports added, and
     its parameters. Never matches when none of them is an import."""
     clauses: list[str] = []
@@ -65,6 +66,12 @@ def import_scope(connection: sqlite3.Connection, job_ids: list[str]) -> tuple[st
             continue
         raw_payload = job.get("payload")
         payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+        if for_annotation and payload.get("annotation_grant"):
+            ids = payload.get("annotation_ids")
+            if isinstance(ids, list) and ids:
+                clauses.append("assets.asset_id IN (SELECT value FROM json_each(?))")
+                params.append(json.dumps(ids))
+            continue
         roots = [str(root) for root in [*(payload.get("image_dirs") or []), *(payload.get("raw_dirs") or [])] if root]
         if not roots:
             continue
@@ -80,7 +87,9 @@ def import_scope(connection: sqlite3.Connection, job_ids: list[str]) -> tuple[st
 
 
 def new_asset_count(connection: sqlite3.Connection, job_id: str) -> int:
-    condition, params = import_scope(connection, [job_id])
+    # A crash can lose the exact send list. Local people scans still see
+    # newly added photos under the import roots in that case.
+    condition, params = import_scope(connection, [job_id], for_annotation=False)
     return int(connection.execute(f"SELECT COUNT(*) FROM assets WHERE {condition}", params).fetchone()[0])
 
 
@@ -91,7 +100,8 @@ def pending_import_followups(connection: sqlite3.Connection) -> list[dict[str, A
     since = followups_since(connection)
     rows = connection.execute(
         """
-        SELECT job_id, status, created_at, updated_at, json_extract(result_json, '$.followups') AS followups
+        SELECT job_id, status, created_at, updated_at, json_extract(result_json, '$.followups') AS followups,
+               json_extract(payload_json, '$.annotation_grant') AS annotation_grant
         FROM jobs
         WHERE job_type = 'import'
           AND status IN ('succeeded', 'failed', 'cancelled')
@@ -111,6 +121,7 @@ def pending_import_followups(connection: sqlite3.Connection) -> list[dict[str, A
         pending.append({
             "job_id": str(row["job_id"]),
             "status": str(row["status"]),
+            **({"annotation_grant": row["annotation_grant"]} if row["annotation_grant"] else {}),
             "new_assets": new_asset_count(connection, str(row["job_id"])),
             "followups": followups if isinstance(followups, dict) else {},
             "created_at": row["created_at"],

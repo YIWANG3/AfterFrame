@@ -31,7 +31,7 @@
 //   commands          sidecar verbs (listActiveJobs, pauseJob, pendingImportFollowups, …)
 //   tasks             ./tasks.js starters
 //   people            ipc/people.js api: startPeopleIndex, resumePeopleIndexJob, canIndex
-//   annotation        ipc/annotation.js api: startAnnotationTask, hasProvider
+//   annotation        ipc/annotation.js api: startAnnotationTask, hasProvider, importGrant
 //   readAppSettings, getCatalogPath
 //   announce(jobId, jobType)  tells the windows a job started (catalog-changed "jobs")
 
@@ -133,8 +133,8 @@ function createImportPipeline({
     if (added) filed();
   }
 
-  async function tryStart(options, check) {
-    const status = await tasks.startImportTask(options, check);
+  async function tryStart(options, check, grant) {
+    const status = await tasks.startImportTask(options, check, grant);
     check();
     behind = status.jobId;
     if (!status.busy && options.fileInto?.length) filings.set(status.jobId, options.fileInto);
@@ -143,16 +143,18 @@ function createImportPipeline({
 
   function startImport(options, { fromWindow = false } = {}) {
     const owner = queue;
+    // Opting in during a long import must never include its queued folders.
+    const grant = annotation?.importGrant?.();
     return inOrder(async (check) => {
       if (fromWindow && options.catalogPath && options.catalogPath !== getCatalogPath()) return null;
       if (options.fileInto?.length) await fileArrivals(options.fileInto, check);
       // During the gap between a runner exiting and its sweep, don't
       // let a new arrival jump past folders that are already waiting.
-      const status = queue.length ? { jobId: behind, busy: true } : await tryStart(options, check);
+      const status = queue.length ? { jobId: behind, busy: true } : await tryStart(options, check, grant);
       if (!status.busy) return status;
       // Each request keeps its own roots, mode, folders and tombstone
       // policy. A watcher must never change a manual re-import into auto.
-      queue.push({ options, fromWindow });
+      queue.push({ options, fromWindow, grant });
       armTimer();
       return { ...status, queued: true, queuedImports: queue.length };
     }).catch((error) => {
@@ -192,7 +194,7 @@ function createImportPipeline({
     while (queue.length) {
       let status;
       try {
-        status = await tryStart(queue[0].options, check);
+        status = await tryStart(queue[0].options, check, queue[0].grant);
       } catch (error) {
         check();
         // A rejected request must not strand the ones behind it.
@@ -265,7 +267,13 @@ function createImportPipeline({
       disarmTimer();
       return;
     }
+    const owner = queue;
+    const catalogPath = getCatalogPath();
+    const check = () => {
+      if (owner !== queue || catalogPath !== getCatalogPath()) throw new Error("Catalog changed during follow-up");
+    };
     let active = await inOrder(advanceImports);
+    check();
     const importing = active.some(isActiveImport);
 
     if (importing) {
@@ -273,6 +281,7 @@ function createImportPipeline({
         if (job.job_type !== PEOPLE || job.cancel_requested || resumedByUser.has(job.job_id)) continue;
         if (job.status === "running" || job.status === "queued") {
           await commands.pauseJob(job.job_id, { forImport: true });
+          check();
         }
       }
     } else {
@@ -281,6 +290,7 @@ function createImportPipeline({
       for (const job of active) {
         if (job.job_type === PEOPLE && job.status === "paused" && job.paused_for_import && !job.cancel_requested) {
           const resumed = await people.resumePeopleIndexJob(job.job_id);
+          check();
           announce(resumed?.jobId || job.job_id, PEOPLE);
           startedAny = true;
         }
@@ -288,19 +298,24 @@ function createImportPipeline({
       for (const [type, options] of [...deferred]) {
         deferred.delete(type);
         const status = await startDeferred[type](options);
+        check();
         if (status?.jobId && status.running) announce(status.jobId, type);
         startedAny = true;
       }
       if (startedAny) active = await commands.listActiveJobs();
+      check();
     }
 
-    const pendingLeft = await followUp(active, importing);
+    const pendingLeft = await followUp(active, importing, catalogPath, check);
+    check();
     if (semantic && !importing && !queue.length && !active.some((job) =>
       ["import", "preview", "watched_scan", "semantic"].includes(job.job_type))) {
       try {
         const status = await semantic.catchUp();
+        check();
         if (status?.jobId) announce(status.jobId, "semantic");
       } catch (error) {
+        check();
         log.warn?.("[pipeline] semantic update failed:", error?.message || error);
       }
     }
@@ -313,8 +328,9 @@ function createImportPipeline({
   // is under way: a running one made its list when it started and won't see
   // these photos. One annotation job takes all their photos. What can't
   // start yet is left unrecorded and tried on the next sweep.
-  async function followUp(active, importing) {
+  async function followUp(active, importing, catalogPath, check) {
     const pending = await commands.pendingImportFollowups();
+    check();
     if (!pending.length) return false;
     const settings = readAppSettings() || {};
     const marks = new Map(pending.map((item) => [item.job_id, {}]));
@@ -334,9 +350,11 @@ function createImportPipeline({
       } else if (!importing && !active.some((job) => job.job_type === PEOPLE)) {
         try {
           const started = await people.startPeopleIndex({ auto: true });
+          check();
           announce(started?.jobId, PEOPLE);
           state = "started";
         } catch (error) {
+          check();
           log.warn?.("[pipeline] people scan after import failed to start:", error?.message || error);
           state = "failed";
         }
@@ -344,22 +362,38 @@ function createImportPipeline({
       if (state) for (const item of forPeople) marks.get(item.job_id).people = state;
     }
 
-    const forAnnotation = withPhotos.filter((item) => !item.followups.annotation);
+    check();
+    const annotationGrant = annotation?.importGrant?.();
+    const forAnnotation = withPhotos.filter((item) => {
+      if (item.followups.annotation) return false;
+      if (annotationGrant && item.annotation_grant === annotationGrant) return true;
+      marks.get(item.job_id).annotation = "off";
+      return false;
+    });
     if (forAnnotation.length) {
       let state = null;
-      if (!settings.aiAnnotation?.autoOnImport || !(await annotation?.hasProvider?.())) {
+      const available = await annotation.hasProvider();
+      check();
+      if (!available || annotation.importGrant() !== annotationGrant) {
         state = "off";
       } else if (!active.some((job) => job.job_type === "annotation")) {
         const importJobIds = forAnnotation.map((item) => item.job_id);
         const count = Number((await commands.annotationCount({ importJobIds }))?.count || 0);
+        check();
         if (count === 0) {
           state = "none";
         } else {
           try {
-            const started = await annotation.startAnnotationTask({ scope: "import", importJobIds, onlyMissing: true, auto: true });
-            announce(started?.jobId, "annotation");
-            state = "started";
+            const started = await annotation.startAnnotationTask({
+              scope: "import", importJobIds, onlyMissing: true, auto: true, catalogPath, annotationGrant,
+            });
+            check();
+            if (!started?.busy) {
+              announce(started?.jobId, "annotation");
+              state = "started";
+            }
           } catch (error) {
+            check();
             log.warn?.("[pipeline] annotation after import failed to start:", error?.message || error);
             state = "failed";
           }
@@ -368,6 +402,7 @@ function createImportPipeline({
       if (state) for (const item of forAnnotation) marks.get(item.job_id).annotation = state;
     }
 
+    check();
     let pendingLeft = false;
     for (const item of pending) {
       const mark = marks.get(item.job_id);
@@ -375,6 +410,7 @@ function createImportPipeline({
       if (!done) pendingLeft = true;
       if (!Object.keys(mark).length) continue;
       await commands.markImportFollowups(item.job_id, { ...mark, done });
+      check();
     }
     return pendingLeft;
   }

@@ -5,6 +5,7 @@
 // through the account in ../chatgptAccount.js, one per app.
 
 const jobArgv = require("../sidecar/jobArgv");
+const { createAnnotationImport } = require("../annotationImport");
 const { annotationRecipient } = require("../../shared/annotationRecipient.mjs");
 const { createChatgptAccount } = require("../chatgptAccount");
 const { withCatalog, catalogRequired, jobStatusHandler } = require("./guard");
@@ -18,6 +19,8 @@ function register({
   t,
   commands,
   catalog: { state: getCatalogState },
+  readCatalogSettings,
+  updateCatalogSettings,
   readAppSettings,
   updateAppSettings,
   tokens: {
@@ -158,9 +161,16 @@ function register({
     return { configured: false };
   });
 
+  const imports = createAnnotationImport({
+    getCatalogState, readCatalogSettings, updateCatalogSettings,
+    readAppSettings, updateAppSettings, resolveActiveProvider,
+  });
+  ipcMain.handle("workspace:annotation-import-policy", (_event, options) => imports.policy(options));
+
   // Only the desktop photo actions supply this review. Other callers
   // (including the import pipeline) use their own permission rules.
   function checkReview(opts, resolved) {
+    imports.check(opts, resolved);
     const approval = opts.approval;
     if (!approval) return;
     const settings = readAppSettings();
@@ -230,7 +240,10 @@ function register({
   // import pipeline's follow-up (../pipeline.js) when autoOnImport is on.
   // auto: the app started it, not the user (the job list's order).
   const startAnnotationTask = guarded(catalogRequired("Open a catalog before annotating assets."), async (options) => {
+    imports.check(options);
     const current = await latestJobStatus("annotation");
+    imports.check(options);
+    if (options?.auto && (current.active || current.running)) return { ...current, busy: true };
     if (options?.approval && (current.active || current.running)) throw new Error("Annotation in progress");
     if (current.running) return current;
 
@@ -277,7 +290,7 @@ function register({
       checkReview(opts, receiver);
     } catch (error) {
       // Never send cancellation to another library.
-      if (opts.approval && getCatalogState().currentCatalogPath === opts.approval.catalogPath) {
+      if ((opts.approval || opts.auto) && getCatalogState().currentCatalogPath === (opts.approval?.catalogPath || opts.catalogPath)) {
         await commands.cancelJob(job.job_id).catch(() => {});
       }
       throw error;
@@ -459,7 +472,7 @@ function register({
   });
   ipcMain.handle("workspace:chatgpt-sign-out", async () => ({ ok: true, ...(await chatgpt.signOut()) }));
 
-  return { startAnnotationTask, hasProvider };
+  return { startAnnotationTask, hasProvider, importGrant: imports.grant };
 }
 
 module.exports = { register };

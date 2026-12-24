@@ -190,7 +190,7 @@ function createTaskStarters({
 
   // The pipeline serializes this check and the launch, and keeps a busy
   // request in its queue until the current import ends.
-  async function startImportTask(options, checkCatalog = () => {}) {
+  async function startImportTask(options, checkCatalog = () => {}, annotationGrant) {
     const mode = String(options?.mode || "combined");
     const rawDirs = [...new Set((options?.rawDirs || []).filter(Boolean))];
     const imageDirs = [...new Set((options?.imageDirs || []).filter(Boolean))];
@@ -207,7 +207,10 @@ function createTaskStarters({
     if (current.running) {
       return { ...current, busy: true };
     }
-    const job = await createJob("import", { raw_dirs: rawDirs, image_dirs: imageDirs, mode },
+    const job = await createJob("import", {
+      raw_dirs: rawDirs, image_dirs: imageDirs, mode,
+      ...(annotationGrant ? { annotation_grant: annotationGrant } : {}),
+    },
       { priority: options?.auto === true ? PRIORITY.auto : PRIORITY.user });
     checkCatalog();
     launchSidecarJob(jobArgv.importJob({

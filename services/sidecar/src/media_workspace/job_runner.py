@@ -916,7 +916,11 @@ def run_import_job(
             error_text=None,
         )
         return result
+    # The app captured this receipt when the import was requested, possibly
+    # before it was queued. Later opt-ins never apply to an older request.
+    grant = _as_dict((get_job(connection, job_id) or {}).get("payload")).get("annotation_grant")
     payload = {
+        **({"annotation_grant": grant} if grant else {}),
         "raw_dirs": [_import_root_path(path) for path in raw_dirs],
         "image_dirs": [_import_root_path(path) for path in image_dirs],
         "mode": mode,
@@ -927,7 +931,27 @@ def run_import_job(
     }
     update_job(connection, job_id, status="running", payload=payload, progress=0.0)
 
+    # A second writer can create photos under the same root in the same
+    # second. For automatic sends, record only inserts on this connection.
+    # The temporary trigger leaves the catalog schema untouched. An
+    # interrupted job without a final ID list is never eligible to send.
+    tracking_inserts = False
+
+    def final_payload() -> dict[str, Any]:
+        if not tracking_inserts:
+            return payload
+        ids = [row[0] for row in connection.execute("SELECT asset_id FROM temp.annotation_import_ids")]
+        return {**payload, "annotation_ids": ids}
+
     try:
+        if grant:
+            connection.execute("CREATE TEMP TABLE annotation_import_ids (asset_id TEXT PRIMARY KEY)")
+            connection.execute("""
+                CREATE TEMP TRIGGER annotation_imported AFTER INSERT ON main.assets BEGIN
+                    INSERT OR IGNORE INTO annotation_import_ids VALUES (new.asset_id);
+                END
+            """)
+            tracking_inserts = True
         space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
         space.check_catalog()
         phase_cursor = 0
@@ -1275,7 +1299,7 @@ def run_import_job(
             job_id,
             status="succeeded",
             payload={
-                **payload,
+                **final_payload(),
                 "phase": None,
                 "phase_label": None,
                 "phase_index": len(phases),
@@ -1287,7 +1311,7 @@ def run_import_job(
         return result
     except JobCancelled:
         return _mark_cancelled(
-            connection, job_id, payload,
+            connection, job_id, final_payload(),
             result=summary(),
             progress=max(0.0, len(phase_results) / len(phases)),
         )
@@ -1296,12 +1320,16 @@ def run_import_job(
             connection,
             job_id,
             status="failed",
-            payload=payload,
+            payload=final_payload(),
             result=summary(),
             progress=max(0.0, len(phase_results) / len(phases)),
             error_text=str(error),
         )
         raise
+    finally:
+        if grant:
+            connection.execute("DROP TRIGGER IF EXISTS temp.annotation_imported")
+            connection.execute("DROP TABLE IF EXISTS temp.annotation_import_ids")
 
 
 ProgressCallback = Callable[[dict[str, Any]], None]

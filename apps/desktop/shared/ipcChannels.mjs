@@ -202,6 +202,7 @@ export const CORE_IPC_METHODS = [
   ["annotateAsset", "workspace:annotate-asset", 1],
   ["startAnnotationJob", "workspace:annotation-start", 1],
   ["getAnnotationJobStatus", "workspace:annotation-status", 0],
+  ["annotationImportPolicy", "workspace:annotation-import-policy", 1],
   ["countAnnotationTargets", "workspace:annotation-count", 1],
   ["getAnnotation", "workspace:get-annotation", 1],
   ["addAssetTag", "workspace:add-asset-tag", 3],
