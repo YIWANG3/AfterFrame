@@ -1,7 +1,8 @@
 // Crop / transform tool panel: aspect-ratio presets, quarter-turn + flip
 // buttons, the image-scale slider, and the reset/undo/redo/done footer.
 // Presentational — the parent (EditorOverlay) owns all state and passes the
-// commit handlers + current values. Extracted from EditorOverlay (Phase 4) so
+// commit handlers + current values, and says whether there is a picture (`ready`): without one
+// nothing of it does anything but undo and redo. Extracted from EditorOverlay (Phase 4) so
 // the crop tool matches the <TextPanel>/... shape.
 
 import { useTranslation } from "react-i18next";
@@ -64,89 +65,91 @@ export default function CropPanel({
   aspectKey, onCommitAspect,
   onTurn, onMirror,
   imageZoom, minZoom, onZoomChange, onZoomCommit,
-  onReset, canReset,
+  onReset,
   onUndo, canUndo,
   onRedo, canRedo,
-  onDone, canDone,
+  onDone,
+  ready,
 }) {
   return (
     <>
       <div className="max-h-[calc(100vh-10rem)] overflow-y-auto">
-        <div className="border-b border-border/60 px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.aspectRatio")}</div>
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
-            {ASPECT_PRESETS.map((preset) => (
-              <AspectButton
-                key={preset.key}
-                preset={preset}
-                active={aspectKey === preset.key}
-                onClick={() => onCommitAspect(preset.key)}
-              />
-            ))}
+        <fieldset disabled={!ready} className="min-w-0 disabled:pointer-events-none disabled:opacity-35">
+          <div className="border-b border-border/60 px-4 py-3">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.aspectRatio")}</div>
+            <div className="mt-3 grid grid-cols-2 gap-1.5">
+              {ASPECT_PRESETS.map((preset) => (
+                <AspectButton
+                  key={preset.key}
+                  preset={preset}
+                  active={aspectKey === preset.key}
+                  onClick={() => onCommitAspect(preset.key)}
+                />
+              ))}
+            </div>
           </div>
-        </div>
 
-        <div className="border-b border-border/60 px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.tools.transform")}</div>
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              className={ACTION_BUTTON}
-              onClick={() => onTurn(-1)}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {t("overlay.rotateLeft")}
-            </button>
-            <button
-              type="button"
-              className={ACTION_BUTTON}
-              onClick={() => onTurn(1)}
-            >
-              <RotateCw className="h-3.5 w-3.5" />
-              {t("overlay.rotateRight")}
-            </button>
-            <button
-              type="button"
-              className={ACTION_BUTTON}
-              onClick={() => onMirror("h")}
-            >
-              <FlipHorizontal2 className="h-3.5 w-3.5" />
-              {t("overlay.flipH")}
-            </button>
-            <button
-              type="button"
-              className={ACTION_BUTTON}
-              onClick={() => onMirror("v")}
-            >
-              <FlipVertical2 className="h-3.5 w-3.5" />
-              {t("overlay.flipV")}
-            </button>
+          <div className="border-b border-border/60 px-4 py-3">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.tools.transform")}</div>
+            <div className="mt-3 grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                className={ACTION_BUTTON}
+                onClick={() => onTurn(-1)}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t("overlay.rotateLeft")}
+              </button>
+              <button
+                type="button"
+                className={ACTION_BUTTON}
+                onClick={() => onTurn(1)}
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                {t("overlay.rotateRight")}
+              </button>
+              <button
+                type="button"
+                className={ACTION_BUTTON}
+                onClick={() => onMirror("h")}
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5" />
+                {t("overlay.flipH")}
+              </button>
+              <button
+                type="button"
+                className={ACTION_BUTTON}
+                onClick={() => onMirror("v")}
+              >
+                <FlipVertical2 className="h-3.5 w-3.5" />
+                {t("overlay.flipV")}
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div className="border-b border-border/60 px-4 py-3">
-          <div className="flex items-center justify-between">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.scale")}</div>
-            <div className="text-[11px] text-muted">{imageZoom.toFixed(2)}×</div>
+          <div className="border-b border-border/60 px-4 py-3">
+            <div className="flex items-center justify-between">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.scale")}</div>
+              <div className="text-[11px] text-muted">{imageZoom.toFixed(2)}×</div>
+            </div>
+            <SliderRow
+              compact valueMode="none" className="mt-3"
+              min={minZoom} max={MAX_IMAGE_ZOOM} step={0.01}
+              value={imageZoom}
+              onChange={onZoomChange}
+              onCommit={onZoomCommit}
+              ariaLabel={t("overlay.imageScale")}
+            />
           </div>
-          <SliderRow
-            compact valueMode="none" className="mt-3"
-            min={minZoom} max={MAX_IMAGE_ZOOM} step={0.01}
-            value={imageZoom}
-            onChange={onZoomChange}
-            onCommit={onZoomCommit}
-            ariaLabel={t("overlay.imageScale")}
-          />
-        </div>
-
+        </fieldset>
       </div>
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-        <FooterButton icon={RotateCcw} label={t("overlay.reset")} onClick={onReset} disabled={!canReset} />
+        <FooterButton icon={RotateCcw} label={t("overlay.reset")} onClick={onReset} disabled={!ready} />
         <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
         <div className="flex-1" />
-        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
+        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!ready} primary testId="crop-done" />
       </div>
     </>
   );

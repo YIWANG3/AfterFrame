@@ -183,6 +183,7 @@ export function usePhotoSources(o) {
       if (made === docNow()) return true; // it is not to be, or is there already
       const look = lookFor(made, picture);
       if (isLookReady(look, tools)) {
+        latest.current.pictures.dressed(picture.path);
         edits.changeSource(make);
         return true;
       }

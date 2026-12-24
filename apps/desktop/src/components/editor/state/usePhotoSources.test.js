@@ -28,6 +28,7 @@ let props; // what the hook is given besides
 let host;
 let reads; // path → { read(patch), fail(error) }: what is being read
 let made; // what was prepared: ["lut", path, id] …
+let waited; // of each picture put in place, whether the stage would wait for it yet
 let pictures;
 let said;
 
@@ -59,6 +60,7 @@ function useSources(given) {
       ...Object.fromEntries(["newSid", "knownSources"].map((name) => [name, edits[name]])),
       ...Object.fromEntries(["changeSource", "knowSource"].map((name) => [name, (...args) => {
         edits[name](...args);
+        if (name === "changeSource") waited.push(!pictures.stateOf(inUse())?.isDressed);
         host?.render();
       }])),
     },
@@ -78,6 +80,7 @@ beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   reads = {};
   made = [];
+  waited = [];
   said = [];
   ready.clear();
   files.askRendition.mockReset().mockImplementation(async (path) => ({ renditionKey: path, s1: null }));
@@ -204,6 +207,7 @@ describe("one the user picks", () => {
     expect([rowOf(a).state, rowOf(b).state, inUse(), at(), used.is]).toEqual(["preparing", "ready", "/b.png", [2, 3], "waiting"]);
     await read();
     expect([rowOf(a).state, rowOf(a).inUse, inUse(), at(), used.is]).toEqual(["ready", true, "/a.png", [3, 4], true]);
+    expect(waited.at(-1)).toBe(false); // all of its look is made: it is on the stage in that very step
     expect(host.result.rows.map(({ sid }) => sid)).toEqual(["s1", b, a]); // where they were
     does(() => edits.undo());
     expect(inUse()).toBe("/b.png");
@@ -517,6 +521,7 @@ describe("one that comes by itself", () => {
     reads["/a.png"].read({ w: 1000, h: 1000 });
     await tick();
     expect([inUse(), at(), answer.is]).toEqual(["/a.png", [1, 2], "taken"]);
+    expect(waited).toEqual([false]);
     expect(sourceEntry(doc())).toMatchObject({ assetId: "a", path: "/a.png", s1Aspect: 1 });
     expect(sourceRowsOf(doc())[1]).toMatchObject({ via: "repaint", job: "a" });
   });

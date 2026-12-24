@@ -88,6 +88,31 @@ describe("a picture that is held", () => {
   });
 });
 
+describe("a picture all of whose looks are made", () => {
+  it("is so until it is let go of, and that is told once it is there", async () => {
+    const pictures = store();
+    const told = vi.fn();
+    pictures.subscribe(told);
+    pictures.dressed("a"); // nobody asked for it
+    expect(pictures.stateOf("a")).toBe(null);
+    for (const isBefore of [true, false]) {
+      void pictures.hold("a");
+      expect(pictures.stateOf("a").isDressed).toBe(false);
+      if (isBefore) pictures.dressed("a");
+      expect(told).not.toHaveBeenCalled();
+      loads.a.read();
+      await settled();
+      expect(pictures.stateOf("a").isDressed).toBe(isBefore);
+      told.mockClear();
+      pictures.dressed("a");
+      pictures.dressed("a");
+      expect([pictures.stateOf("a").isDressed, told.mock.calls.length]).toEqual([true, isBefore ? 0 : 1]);
+      told.mockClear();
+      pictures.trim({ needed: [], known: [] });
+    }
+  });
+});
+
 describe("letting go", () => {
   const PATHS = ["a", "b", "c", "d", "e", "f"];
 

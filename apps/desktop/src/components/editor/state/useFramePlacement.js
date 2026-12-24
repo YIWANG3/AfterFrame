@@ -230,8 +230,8 @@ export function useFramePlacement({
   });
 
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
-  // while the layers are `locked` (Split, D3): the drag is not taken, so App's own handler
-  // has the pointer say nothing can be dropped, and the tool stays.
+  // while the layers are `locked` (Split, D3; no picture to place it on): the drag is not
+  // taken, so App's own handler has the pointer say nothing can be dropped, and the tool stays.
   const [logoDropActive, setLogoDropActive] = useState(false);
   const canImportLogo = api.has("importPersonalLogo") && !locked;
   async function handleLogoDrop(event) {
