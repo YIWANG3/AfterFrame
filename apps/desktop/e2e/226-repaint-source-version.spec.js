@@ -197,6 +197,7 @@ test("a repaint that runs is in the dock without a Cancel, never over the editor
   await activity.click();
   const { jobId } = await ctx.window.evaluate(() => window.mediaWorkspace.getAiRepaintStatus());
   await expect(callTool(ctx.mcpPort, "cancel_job", { job_id: jobId })).rejects.toThrow(/can't be cancelled/);
+  await expect(callTool(ctx.mcpPort, "pause_job", { job_id: jobId })).rejects.toThrow(/can't be paused/);
   const { jobs } = await callTool(ctx.mcpPort, "list_active_jobs");
   expect(jobs).toMatchObject([{ jobId, status: "running", cancel_requested: false }]);
 
@@ -579,16 +580,21 @@ test("repaints of the photo that only the library has are put in use from its li
   await ctx.window.waitForTimeout(1100); // the library has the time of each to the second
   await repainted(await repaintPicture({ width: 1536, height: 1024, ground: RED }), "the second");
   await closeEditor(ctx.window);
+  // The first one made a year ago.
+  const [, { job_id: first }] = await repaintsOf(photo);
+  sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `UPDATE jobs SET updated_at = datetime('now', '-1 year') WHERE job_id = '${first}';`);
   await openEditorOn(ctx.window, await detailOf(photo), "ai");
   expect(await sidsNow()).toEqual(["s1"]);
   const rows = aiPanel().getByTestId("repaint-version");
-  // Called by when they were made, each file's name by its row's title.
-  const made = await repaintsOf(photo);
-  const names = made.map(({ finished_at: at }) => `Repaint ${new Date(`${at.replace(" ", "T")}Z`).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`);
+  // Called by when they were made, one of another year by its day; in full by the row's title,
+  // with the file's name.
+  const made = (await repaintsOf(photo)).map(({ finished_at: at, output_path: file }) => ({ at: new Date(`${at.replace(" ", "T")}Z`), file: path.basename(file) }));
+  const day = { month: "short", day: "numeric" };
+  const names = [{ ...day, hour: "numeric", minute: "2-digit" }, { ...day, year: "numeric" }].map((format, i) => `Repaint ${made[i].at.toLocaleString("en", format)}`);
   await expect(rows).toHaveText(["OriginalIn use", ...names]);
-  expect(await rows.evaluateAll((all) => all.map((row) => row.title))).toEqual(["", ...made.map(({ output_path: file }) => path.basename(file))]);
-  // So are they over a comparison. Both may be of one minute.
-  await aiPanel().getByRole("button", { name: `Compare ${names[0]} side-by-side` }).first().click();
+  expect(await rows.evaluateAll((all) => all.map((row) => row.title))).toEqual(["", ...made.map(({ at, file }) => `${at.toLocaleString("en")}\n${file}`)]);
+  // So are they over a comparison.
+  await aiPanel().getByRole("button", { name: `Compare ${names[0]} side-by-side` }).click();
   await expect(ctx.window.getByTestId("compare-header")).toBeVisible();
   for (const name of ["Original", names[0]]) await expect(ctx.window.getByText(name, { exact: true }).last()).toBeVisible();
   await ctx.window.getByTestId("compare-close").click();
@@ -624,7 +630,7 @@ test("one of those whose file is gone says so once it is pressed, and nothing el
   await expect(ctx.window.getByTestId("toast-card").filter({ hasText: "That picture can’t be read. The photo stays as it is." })).toHaveCount(1);
   await expect(row).toContainText("Missing");
   await expect(row).toHaveAttribute("aria-disabled", "true");
-  await expect(aiPanel().getByRole("button", { name: /^Compare Repaint .* side-by-side$/ })).toHaveAttribute("aria-disabled", "true");
+  await expect(aiPanel().getByRole("button", { name: /^Compare Repaint / })).toHaveCount(0); // and its name has the room
   expect([await sidNow(), await stepsNow()]).toEqual(["s1", [0, 1]]);
   await dismissToasts(ctx.window);
 });
@@ -636,7 +642,8 @@ test("the AI panel lists what was made of this photo, and of a repaint of it; on
     await openTool(ctx.window, "ai");
     const rows = aiPanel().getByTestId("repaint-version");
     await expect(rows).toHaveCount(names.length + 1);
-    expect((await rows.evaluateAll((all) => all.slice(1).map((row) => row.title))).sort()).toEqual(names.map((file) => path.basename(file)).sort());
+    const files = await rows.evaluateAll((all) => all.slice(1).map((row) => row.title.split("\n").at(-1)));
+    expect(files.sort()).toEqual(names.map((file) => path.basename(file)).sort());
   };
   // The newest one of all that the library keeps with the photo.
   const newest = async () => (await repaintsOf(photo))[0].output_path;
@@ -666,6 +673,62 @@ test("the AI panel lists what was made of this photo, and of a repaint of it; on
   await ctx.window.evaluate((item) => window.__afterframeTest.openEditor(item, { from: "file" }), await detailOf(copy));
   await waitForEditor(ctx.window, { preview: true });
   await listed([ofCopy]);
+  await closeEditor(ctx.window);
+
+  // Whose it is stays so when the copy has left the library, and what was made of a repaint that has is the photo's.
+  for (const { asset_id: id } of [await detailOf(copy), await detailOf(first)]) await callTool(ctx.mcpPort, "delete_assets", { asset_ids: [id] });
+  await openEditorOn(ctx.window, await detailOf(photo));
+  await listed([again]);
+});
+
+test("an agent's repaint of the photo that is open is said in the AI panel, listed at its end and not put in use; its failure is said once", async () => {
+  test.setTimeout(120_000);
+  const photo = await photoFor("lagoon");
+  const { asset_id: id } = await detailOf(photo);
+  await openEdited(await detailOf(photo));
+  const before = await editNow();
+  const rows = aiPanel().getByTestId("repaint-version");
+  const running = aiPanel().getByText("This photo is being repainted");
+  const failed = ctx.window.getByTestId("toast-card").filter({ hasText: "AI Repaint failed" });
+  await expect(rows).toHaveCount(0);
+  const asks = async (answer) => {
+    provider.answer(answer);
+    provider.hold();
+    expect(await callTool(ctx.mcpPort, "repaint_asset", { asset_id: id, prompt: "make it dusk" })).toMatchObject({ already_running: false });
+  };
+
+  await asks(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  await expect(running).toBeVisible({ timeout: 15_000 });
+  await expect(aiPanel().getByRole("button", { name: "Generating…", exact: true })).toHaveAttribute("aria-disabled", "true");
+  provider.release();
+  await expect(rows).toHaveCount(2, { timeout: 30_000 });
+  await expect(rows.nth(0)).toHaveText("OriginalIn use");
+  await expect(running).toHaveCount(0);
+  await expect(ctx.window.getByRole("button", { name: "Generate", exact: true })).toBeVisible();
+  expect(await editNow()).toEqual(before);
+
+  // Two more, and what the user is told: in the panel where that is in front, else in a toast.
+  await asks({ status: 503, message: "not today" });
+  await expect(running).toBeVisible({ timeout: 15_000 });
+  provider.release();
+  await expect(aiPanel().getByRole("alert")).toContainText("not today", { timeout: 15_000 });
+  await ctx.window.waitForTimeout(2500); // the app asks every 1.2 s
+  await expect(failed).toHaveCount(0);
+
+  await asks({ status: 503, message: "nor tomorrow" });
+  await expect(running).toBeVisible({ timeout: 15_000 });
+  await openTool(ctx.window, "text");
+  await ctx.window.waitForTimeout(2000); // and the panel every 1.5 s
+  provider.release();
+  await expect(failed).toContainText("nor tomorrow", { timeout: 15_000 });
+  await ctx.window.waitForTimeout(2000);
+  await openTool(ctx.window, "ai");
+  await expect(ctx.window.getByRole("button", { name: "Generate", exact: true })).toBeVisible();
+  await expect(aiPanel().getByRole("alert")).toHaveCount(0);
+  await expect(failed).toHaveCount(1);
+  await expect(rows).toHaveCount(2);
+  expect(await editNow()).toEqual(before);
+  await dismissToasts(ctx.window);
 });
 
 test("a crop of a ratio keeps it on a picture of another shape, and is the one it was on the way back", async () => {

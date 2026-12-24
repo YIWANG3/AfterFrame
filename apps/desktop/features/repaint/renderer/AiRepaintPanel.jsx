@@ -250,7 +250,7 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
  *   versions, unreadable: what the edit has of the photo, the original first, and
  *     which of the library's could not be read (versionRows.js)
  *   onUse, compareState, onCompareChange: RepaintVersions's
- *   onStarted, onResult, followed: useRepaintJob's
+ *   repaintingAssetId, onStarted, onResult, followed: useRepaintJob's
  *   folder, addToFolder, onAddToFolderChange: the folder the editor was opened
  *     from and whether its box is ticked; targetCollectionId: the one the
  *     result should join. The job adds it there, not the panel: a repaint can
@@ -258,7 +258,7 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
  */
 export default function AiRepaintPanel({
   inputPath, outputBasePath, originAssetId, versions, unreadable, onUse, onCompareChange, compareState,
-  onStarted, onResult, followed, folder, addToFolder, onAddToFolderChange, targetCollectionId,
+  repaintingAssetId, onStarted, onResult, followed, folder, addToFolder, onAddToFolderChange, targetCollectionId,
 }) {
   const { t } = useTranslation("repaint");
   const providers = useRepaintPanelProviders();
@@ -289,7 +289,7 @@ export default function AiRepaintPanel({
   const [collapsedSections, setCollapsedSections] = useState(new Set());
   const [repaints, setRepaints] = useState([]);
   const [timesListed, listAgain] = useReducer((times) => times + 1, 0);
-  const job = useRepaintJob({ originAssetId, followed, onStarted, onResult, onEnd: listAgain });
+  const job = useRepaintJob({ originAssetId, repaintingAssetId, followed, onStarted, onResult, onEnd: listAgain });
   const selectedStyle = useMemo(
     () => styles?.find((entry) => entry.id === selectedStyleId) || null,
     [styles, selectedStyleId],

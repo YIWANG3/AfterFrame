@@ -30,9 +30,9 @@ describe("a version of the photo", () => {
     afterEach(() => vi.useRealTimers());
     const made = (...at) => ({ via: "repaint", path: "/p/shot_ai-repaint.png", at: at.length ? new Date(...at).toISOString() : null });
 
-    it("is called by the day and the time it was made, where the user is", () => {
+    it("is called by the day it was made, where the user is, and by the time one of this year", () => {
       expect(nameOf(made(2026, 11, 23, 15, 4))).toEqual(["Repaint Dec 23, 3:04 PM", "重绘 12月23日 15:04"]);
-      expect(nameOf(made(2025, 11, 23, 20, 30))).toEqual(["Repaint Dec 23, 2025, 8:30 PM", "重绘 2025年12月23日 20:30"]);
+      expect(nameOf(made(2025, 11, 23, 20, 30))).toEqual(["Repaint Dec 23, 2025", "重绘 2025年12月23日"]);
     });
 
     it("is called as its file where nobody knows when that was", () => {

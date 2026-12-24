@@ -2558,6 +2558,7 @@ export default function EditorOverlay({
                     inputPath={pixelPathOf(sid, sourcePath)}
                     outputBasePath={originPath}
                     originAssetId={source?.asset_id}
+                    repaintingAssetId={repaintingAssetId}
                     versions={versionRows.map((row) => ({
                       ...row,
                       ...(!row.via && { previewPath: source?.preview_path ?? source?.image_preview_path }),
