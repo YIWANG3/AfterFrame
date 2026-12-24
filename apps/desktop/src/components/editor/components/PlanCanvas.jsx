@@ -14,7 +14,7 @@
 // zoom only moves the box. The picture and its box change in the same layout effect.
 //
 // Each is drawn in a layout effect of its own, keyed by what it shows: a canvas mounted
-// anew (back from another tool) is drawn before it is seen. Panning moves the element.
+// anew (back from Crop or a page) is drawn before it is seen. Panning moves the element.
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
@@ -81,10 +81,10 @@ function useBackingReleased(canvasRef) {
  *                them; until they are read nothing new is drawn (what is drawn comes in
  *                one step), and data-frame-background does not say "palette" yet
  *   hit          { onPointerDown, onDoubleClick, cursor }: it is what the photo is taken
- *                hold of by (the crop, sticker and AI tools); without it the pointer goes
+ *                hold of by (Crop, the cut-out and repaint pages); without it the pointer goes
  *                through
- *   stage        it is the stage's picture (data-plan-canvas, data-plan-tier), not the split
- *                tool's stand-in, nor the one hidden in it
+ *   stage        it is the stage's picture (data-plan-canvas, data-plan-tier), not Split's
+ *                stand-in, nor the one hidden in it
  *   size         artboard: the stage's size (the parent's css px), with the density what the
  *                parent's corner is read again by (as LayerCanvas's): the canvas is put at it
  *                from the screen's px before it, as LayerCanvas is (parentCornerOf)
@@ -489,8 +489,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
 
 /**
  * The stage's layers, on one canvas over the whole stage (R5's plan 丙1, 4.1): the nodes
- * drawn by `compositor` (layerCompositor.js, the editor's own: kept from one tool to the
- * next) where the output's box is on the stage, at the screen's density. Under the hit
+ * drawn by `compositor` (layerCompositor.js, the editor's own: kept while it is not
+ * shown) where the output's box is on the stage, at the screen's density. Under the hit
  * boxes and the handles (TextCanvas), over the photo; the pointer goes through it.
  *
  * The canvas's corner is on a whole px of the screen (R5's plan 4.1). The output's box on it
@@ -791,7 +791,7 @@ export function LayerCanvas({
     latest.current = { draw, draft, settled };
   });
   // What was made before its face had loaded and whose face has come while it was not
-  // shown (another tool): let go of before it is first drawn, so that it is made again.
+  // shown (Crop, a page): let go of before it is first drawn, so that it is made again.
   // Fonts that come from then on: what was made before its face had is made again (only
   // that: a font menu's previews load fonts too). Listened for in the commit it is first
   // drawn in: from a passive effect, a face that came between that drawing and the effect
@@ -808,7 +808,7 @@ export function LayerCanvas({
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
   // The draft of a text no longer typed in let go of (one the document did not catch up
-  // with: Esc, another tool, the text taken out while it is typed in, an agent's, its editor
+  // with: Esc, Crop, the text taken out while it is typed in, an agent's, its editor
   // with it: R5's C7f), before it is drawn (the effect below).
   useLayoutEffect(() => () => {
     if (typed !== null) compositor.clearDraft(typed);

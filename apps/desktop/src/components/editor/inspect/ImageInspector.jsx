@@ -17,8 +17,8 @@ import VersionsSection from "./VersionsSection";
  *   canOpen: whether the rows can be pressed: once the edit has begun
  *   lut: the LUT on the photo ({ name, strength }) or null. With `onStrength(strength, { commit })`
  *     and `onRemove()` it is changed here too, `fault` why it can't be applied (LutRow)
- *   hasLut: whether this version has the LUT tool (without it, no row)
- *   onCrop(button), onLut(button): open that tool; given the button pressed
+ *   hasLut: whether this version has LUTs (without them, no row)
+ *   onCrop(button), onLut(button): open those; given the button pressed
  *   cutout: { onOpen(button), locked, hint }: locked where this version can't cut a subject
  *     out, hint what it takes, in words (DesktopOnly's LOCKED_HINT_KEY)
  *   repaint: { onOpen(button), busy }: busy while a repaint of this photo is being made

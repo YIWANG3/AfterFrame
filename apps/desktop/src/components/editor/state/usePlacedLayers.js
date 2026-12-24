@@ -11,7 +11,7 @@ import { drawablesOf } from "../render/drawables";
  * @param {object} o
  *   plan   the plan the layers are placed by, or null
  *   blobs  the document's pixels (blobStore)
- *   on     whether they are wanted (a tool that edits layers)
+ *   on     whether they are wanted (Properties, which has the layers on the stage)
  *   item   the photo the editor is on
  * @returns {{ placed: Map<string, object> | null, within: Map<string, object[]> | null, failed: boolean }}
  *   within: of each that is in groups that are seen through, those (drawablesOf's)

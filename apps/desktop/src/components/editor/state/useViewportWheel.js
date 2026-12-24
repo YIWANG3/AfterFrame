@@ -3,7 +3,7 @@ import { wheelZoomFactor } from "../../../utils/wheelZoom";
 import { editOf, panCrop, wheelZoom } from "./cropGestures";
 import { movesView } from "./editorView";
 
-// What a wheel event over the editor does, going by what the tool shows (`kind`,
+// What a wheel event over the editor does, going by what the stage shows (`kind`,
 // editorView.js), or null:
 //   zoom-crop   a vertical wheel or a pinch in the crop tool: its zoom, of the crop box
 //               and the photo with it
@@ -22,8 +22,8 @@ export function wheelAction(event, kind, pageHeight) {
 }
 
 // Wires native wheel events on the editor viewport (wheelAction). `view`: what the
-// tool shows and how to move it, { kind, pan(dx, dy), zoom(factor) }. Not `open` (the
-// split tool), the wheel does nothing: the event is only kept from the page.
+// stage shows and how to move it, { kind, pan(dx, dy), zoom(factor) }. Not `open` (in
+// Split), the wheel does nothing: the event is only kept from the page.
 //
 // Wheel events over a card on the stage (data-editor-wheel-scope: the panels, the
 // insert bar) are excluded: they scroll that card, or nothing.

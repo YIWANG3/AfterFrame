@@ -28,7 +28,7 @@ export function useStageWidth({ on, rect, dpr, scene }) {
   // nothing). None where that render had no lattice: until the render that turns it on is
   // committed, the width follows the box at once. That render can be rendered again before
   // it commits with the box fitted to the new view (useArtboardFit fits as it renders: the
-  // tool's change from crop), and the box it was first rendered with is not the one shown.
+  // way out of Crop), and the box it was first rendered with is not the one shown.
   const seen = useRef(null);
   const now = live !== null && (applied === null || !sameScene(seen.current, scene)) ? live : live === null ? null : applied;
   // Derived state (React's "storing information from previous renders"): set in the render

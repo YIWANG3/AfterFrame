@@ -57,8 +57,8 @@ export function useSplitTool({ active, doc, layout, board, box, history, pointFr
   const rectPx = useMemo(() => (region && box ? denormalizeSplitRect(asRect(region), box) : null), [region, box]);
   const regionAspect = panelAspectOf(slices) * (count ?? 1);
 
-  // The end of a drag does not get here once the editor is closed or another tool is
-  // picked: the viewport's pointer is the crop tool's then. What was held is let go of,
+  // The end of a drag does not get here once the editor is closed or Split is left: the
+  // viewport's pointer is the crop tool's then. What was held is let go of,
   // or the next photo's region would be moved by the mouse with no button down; where it
   // was moved to is a step (commitCutOff).
   useEffect(() => {
