@@ -39,7 +39,7 @@ export const newAssetId = () => `web-${nextId++}`;
 // ── BYOK provider keys ──
 // Persisted in localStorage at the user's request — the key never leaves
 // this browser except in requests straight to the provider.
-const TOKENS_KEY = "afterframe.aiTokens";
+export const TOKENS_KEY = "afterframe.aiTokens";
 export const sessionTokens = (() => {
   try { return new Map(Object.entries(JSON.parse(localStorage.getItem(TOKENS_KEY)) || {})); }
   catch { return new Map(); }

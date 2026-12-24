@@ -11,6 +11,10 @@
 //   }
 
 import api from "../../api";
+import {
+  ANNOTATION_KEY_REQUIRED, DEFAULT_HOST_URL, DEFAULT_MODEL, PROVIDER_TYPE_LABEL,
+  activeAnnotationProvider, annotationSettings, requiresAnnotationKey,
+} from "../../../shared/annotationProviders.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
@@ -21,9 +25,9 @@ import {
   Chip, SecondaryButton, Callout, ActiveRadio, IconActionButton,
 } from "./SettingsPrimitives";
 
-// Ollama has no dedicated entry — "Custom endpoint…" covers it (it is just an
-// OpenAI-compatible base URL). Existing ollama-typed providers keep working
-// via the lookup tables below. OpenAI is desktop-only: api.openai.com sends
+// Only legacy providers have a dedicated Ollama entry. New ones use
+// "Custom endpoint…" with its OpenAI-compatible base URL.
+// OpenAI is desktop-only: api.openai.com sends
 // no CORS headers, so the web build's direct fetch can never reach it.
 const PROVIDER_TYPES = [
   {
@@ -40,36 +44,10 @@ const PROVIDER_TYPES = [
     label: "Other (OpenAI-compatible)",
     options: [
       { value: "openai_compatible", label: "Custom endpoint…" },
+      { value: "ollama", label: "Ollama", legacyOnly: true },
     ],
   },
 ];
-
-const PROVIDER_TYPE_LABEL = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  chatgpt: "ChatGPT",
-  google: "Google",
-  ollama: "Ollama",
-  openai_compatible: "Custom",
-};
-
-const DEFAULT_MODEL = {
-  anthropic: "claude-sonnet-4-5",
-  openai: "gpt-4o",
-  // The account's own list decides (its visual model is preferred).
-  chatgpt: "",
-  google: "gemini-2.5-flash",
-  ollama: "llava:latest",
-  openai_compatible: "",
-};
-
-const DEFAULT_HOST_URL = {
-  // Gemini's OpenAI-compatible endpoint (CORS-enabled) — the google type is
-  // sent through the openai_compatible adapter and needs this base URL.
-  google: "https://generativelanguage.googleapis.com/v1beta/openai",
-  ollama: "http://localhost:11434/v1",
-  openai_compatible: "",
-};
 
 const IS_LOCAL_OR_CUSTOM = (t) => t === "ollama" || t === "openai_compatible";
 
@@ -92,118 +70,111 @@ function newProviderTemplate(type = "anthropic") {
   };
 }
 
-function defaultSettings() {
-  return {
-    providers: [],
-    activeProviderId: null,
-    languages: ["en", "zh"],
-    autoOnImport: false,
-    maxTags: 10,
-    maxCaptionChars: 200,
-    videoFrameInterval: 0,
-    maxWorkers: 3,
-    customInstructions: "",
-  };
-}
-
-function hydrate(stored) {
-  const next = { ...defaultSettings(), ...(stored || {}) };
-  next.providers = Array.isArray(stored?.providers) ? stored.providers : [];
-  next.languages = Array.isArray(stored?.languages) && stored.languages.length ? stored.languages : ["en", "zh"];
-
-  // One-time migration from the old single-provider shape. The stored API
-  // key was namespaced by provider TYPE, so we keep the id == type to
-  // preserve the key without forcing a re-paste.
-  if (next.providers.length === 0 && stored?.provider) {
-    const id = stored.provider;
-    next.providers = [
-      {
-        id,
-        name: PROVIDER_TYPE_LABEL[stored.provider] || stored.provider,
-        type: stored.provider,
-        baseUrl: stored.hostUrl || DEFAULT_HOST_URL[stored.provider] || "",
-        model: stored.model || DEFAULT_MODEL[stored.provider] || "",
-      },
-    ];
-    next.activeProviderId = id;
-  }
-
-  return next;
+function notifySettingsChanged(settings) {
+  const hasProvider = !!activeAnnotationProvider(settings);
+  window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }));
 }
 
 export default function AnnotationSettings() {
   const { t } = useTranslation("settings");
   const [settings, setSettings] = useState(null);
   const [editing, setEditing] = useState(null); // { provider, mode: "add" | "edit" }
-  // The settings as last changed here, read by persist: each change builds on
-  // the one before it even when several land before a render.
-  const settingsRef = useRef(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [writeError, setWriteError] = useState(null);
+  const saved = useRef(null);
+  const pending = useRef(new Set());
+  const writes = useRef(Promise.resolve());
 
   useEffect(() => {
+    if (loadFailed) return;
     let cancelled = false;
-    (async () => {
-      const stored = (await api.getAnnotationSettings()) || {};
+    void api.getAnnotationSettings().then((stored) => {
       if (cancelled) return;
-      settingsRef.current = hydrate(stored);
-      setSettings(settingsRef.current);
-    })();
+      saved.current = annotationSettings(stored);
+      setSettings(saved.current);
+    }, () => { if (!cancelled) setLoadFailed(true); });
     return () => { cancelled = true; };
-  }, []);
+  }, [loadFailed]);
 
-  // Resolves once the main process has written the change, so a caller that
-  // awaits it (Add Provider) is done only when an annotation started next
-  // would find the provider. The write happens here, not in a state updater,
-  // which React may run twice.
-  const persist = useCallback(async (patch) => {
-    const next = { ...settingsRef.current, ...patch };
-    settingsRef.current = next;
-    setSettings(next);
-    // Broadcast so live UI (e.g. AnnotationsSection's enabled state) updates
-    // without waiting for a remount or window focus.
-    const hasProvider = Array.isArray(next.providers) && next.providers.length > 0;
+  // Keep typing responsive without letting a failed write, or an older
+  // response, replace the provider list or discard newer keystrokes.
+  function showPending() {
+    setSettings(Object.assign({}, saved.current, ...pending.current));
+  }
+
+  // Apply bridge replies in the order of the user's changes. One failed
+  // request must not prevent the next one from running.
+  function write(operation) {
+    const result = writes.current.then(operation);
+    writes.current = result.catch(() => {});
+    return result;
+  }
+
+  async function persist(patch) {
+    pending.current.add(patch);
+    showPending();
     try {
-      await api.saveAnnotationSettings(next);
+      saved.current = annotationSettings(await write(() => api.saveAnnotationSettings(patch)));
+      setWriteError(null);
+      notifySettingsChanged(saved.current);
+    } catch {
+      setWriteError(t("annotation.settingsSaveFailed"));
     } finally {
-      window.dispatchEvent(
-        new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }),
-      );
+      pending.current.delete(patch);
+      showPending();
     }
-  }, []);
+  }
 
+  if (loadFailed) return (
+    <div role="alert" className="flex items-center gap-2 text-[12px] text-error">
+      {t("annotation.settingsReadFailed")}
+      <SecondaryButton onClick={() => setLoadFailed(false)}>{t("annotation.retry")}</SecondaryButton>
+    </div>
+  );
   if (!settings) return <div className="text-[12px] text-muted">{t("annotation.loading")}</div>;
+  const activeId = activeAnnotationProvider(settings)?.id;
 
   function startAdd() {
     setEditing({ provider: newProviderTemplate(), mode: "add" });
   }
   function startEdit(provider) {
-    setEditing({ provider: { ...provider }, mode: "edit" });
+    setEditing((current) => current || { provider: { ...provider }, mode: "edit" });
   }
   function cancelEdit() {
     setEditing(null);
   }
-  async function saveProvider(provider) {
-    const isFirst = settings.providers.length === 0;
-    const existingIdx = settings.providers.findIndex((p) => p.id === provider.id);
-    const nextProviders = existingIdx >= 0
-      ? settings.providers.map((p) => (p.id === provider.id ? provider : p))
-      : [...settings.providers, provider];
-    await persist({
-      providers: nextProviders,
-      activeProviderId: isFirst ? provider.id : (settings.activeProviderId || provider.id),
-    });
+  async function commitProvider(change) {
+    const next = await write(() => api.updateAnnotationProvider(change));
+    if (!Array.isArray(next?.providers)) throw new Error("Annotation provider was not saved.");
+    saved.current = next;
+    showPending();
+    setWriteError(null);
+    notifySettingsChanged(next);
+  }
+  async function saveProvider(provider, apiKey) {
+    await commitProvider({ kind: editing.mode, provider, apiKey });
     setEditing(null);
   }
   async function deleteProvider(provider) {
     if (!confirm(t("annotation.deleteConfirm", { name: provider.name || provider.type }))) return;
-    const next = settings.providers.filter((p) => p.id !== provider.id);
-    const nextActive = settings.activeProviderId === provider.id
-      ? (next[0]?.id || null)
-      : settings.activeProviderId;
-    await persist({ providers: next, activeProviderId: nextActive });
-    try { await api.deleteAnnotationKey(provider.id); } catch {}
+    setDeleting(true);
+    try {
+      await commitProvider({ kind: "remove", id: provider.id });
+    } catch {
+      setWriteError(t("annotation.deleteFailed"));
+    } finally {
+      setDeleting(false);
+    }
   }
   async function setActive(provider) {
-    await persist({ activeProviderId: provider.id });
+    try {
+      await commitProvider({ kind: "activate", id: provider.id });
+    } catch (error) {
+      // Older versions could leave an entry without its required key.
+      if (error?.message?.includes(ANNOTATION_KEY_REQUIRED)) return startEdit(provider);
+      setWriteError(t("annotation.settingsSaveFailed"));
+    }
   }
 
   return (
@@ -217,21 +188,22 @@ export default function AnnotationSettings() {
             {t("annotation.noProviders")}
           </div>
         ) : (
-          <div className="py-3">
+          <fieldset disabled={deleting} className="min-w-0 py-3">
             {settings.providers.map((p) => (
               <ProviderRow
                 key={p.id}
                 provider={p}
-                active={settings.activeProviderId === p.id}
-                onActivate={() => setActive(p)}
+                active={activeId === p.id}
+                onActivate={() => p.keyRemoved ? startEdit(p) : setActive(p)}
                 onEdit={() => startEdit(p)}
                 onDelete={() => deleteProvider(p)}
               />
             ))}
-          </div>
+          </fieldset>
         )}
+        {writeError && <div role="alert" className="text-[11px] text-error">{writeError}</div>}
         <div className="py-3">
-          <SecondaryButton onClick={startAdd}>
+          <SecondaryButton onClick={startAdd} disabled={deleting}>
             <span className="inline-flex items-center gap-1"><Plus className="h-3 w-3" /> {t("annotation.addNewProvider")}</span>
           </SecondaryButton>
         </div>
@@ -362,7 +334,7 @@ function ProviderRow({ provider, active, onActivate, onEdit, onDelete }) {
       <ActiveRadio
         active={active}
         onClick={onActivate}
-        title={active ? t("annotation.active") : t("annotation.setActive")}
+        title={provider.keyRemoved ? t("annotation.enterKey") : active ? t("annotation.active") : t("annotation.setActive")}
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -374,6 +346,7 @@ function ProviderRow({ provider, active, onActivate, onEdit, onDelete }) {
               {t("providers.active")}
             </span>
           )}
+          {provider.keyRemoved && <span className="text-[11px] text-muted">{t("annotation.needsKey")}</span>}
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted2">
           {PROVIDER_TYPE_LABEL[provider.type] || provider.type}
@@ -411,16 +384,21 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       : g.label,
     options: g.options
       .filter((o) => !o.desktopOnly || !api.capabilities.web)
+      .filter((o) => !o.legacyOnly || o.value === initial.type)
       .map((o) => (o.value === "openai_compatible"
         ? { ...o, label: t("annotation.typeCustomEndpoint") }
         : o.value === "chatgpt"
           ? { ...o, label: t("annotation.typeChatgpt") }
           : o)),
-  })), [t]);
+  })), [initial.type, t]);
   const [draft, setDraft] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
   const [keyValue, setKeyValue] = useState("");
-  const [keyConfigured, setKeyConfigured] = useState(false);
-  const [keySaving, setKeySaving] = useState(false);
+  const [clearKey, setClearKey] = useState(false);
+  const [keyStatus, setKeyStatus] = useState(mode === "edit" && initial.type !== "chatgpt" ? "checking" : "empty");
+  const testVersion = useRef(0);
+  const modelVersion = useRef(0);
   const [testState, setTestState] = useState(null);
   const [fetchedModels, setFetchedModels] = useState([]);
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -429,59 +407,74 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
   const [account, setAccount] = useState(null); // ChatGPT: { signedIn, email, planUsage, signingIn }
   const accountReady = isChatgpt && !!account?.signedIn && !!account?.planUsage;
 
-  // Load existing key for this provider id.
+  // The stored key never fills the input. A late status result cannot
+  // overwrite a draft the user has already started typing.
   useEffect(() => {
+    if (keyStatus !== "checking") return;
+    if (!api.has("hasAnnotationKey")) {
+      setKeyStatus("error");
+      return;
+    }
     let cancelled = false;
-    (async () => {
-      const cfg = (await api.getAnnotationKey(draft.id)) || {};
-      if (cancelled) return;
-      setKeyConfigured(!!cfg.token);
-      setKeyValue(cfg.token ? "•".repeat(20) : "");
-    })();
+    void api.hasAnnotationKey(initial.id).then(
+      (hasKey) => { if (!cancelled) setKeyStatus(hasKey ? "saved" : "empty"); },
+      () => { if (!cancelled) setKeyStatus("error"); },
+    );
     return () => { cancelled = true; };
-  }, [draft.id]);
+  }, [initial.id, keyStatus]);
 
   function update(patch) {
+    setSaveError(null);
     setDraft((d) => ({ ...d, ...patch }));
   }
 
   const isLocal = IS_LOCAL_OR_CUSTOM(draft.type);
   const showHostUrl = isLocal;
 
-  async function handleSaveKey() {
-    if (!keyValue || keyValue.startsWith("•")) return;
-    setKeySaving(true);
-    try {
-      await api.setAnnotationKey(draft.id, keyValue);
-      setKeyConfigured(true);
-      setKeyValue("•".repeat(20));
-    } finally {
-      setKeySaving(false);
-    }
+  function resetProbes() {
+    testVersion.current++;
+    modelVersion.current++;
+    setTestState(null);
+    setFetchedModels([]);
+    setFetchingModels(false);
+    setFetchModelsError(null);
   }
 
-  async function handleClearKey() {
-    await api.deleteAnnotationKey(draft.id);
-    setKeyConfigured(false);
-    setKeyValue("");
+  function changeKey(value, clear = false) {
+    // Clearing a previous API key while switching to ChatGPT has no
+    // bearing on the account's own, possibly still loading, model list.
+    if (!isChatgpt) resetProbes();
+    setSaveError(null);
+    setKeyValue(value);
+    setClearKey(clear);
   }
+
+  const hasKey = keyStatus === "saved";
+  const apiKey = clearKey ? "" : keyValue.trim() || null;
+  const deactivate = clearKey && requiresAnnotationKey(draft.type);
+  // A different destination must never receive the old key implicitly.
+  const changedEndpoint = draft.type !== initial.type || (draft.baseUrl || "") !== (initial.baseUrl || "");
+  const needsKeyChoice = hasKey && changedEndpoint && apiKey === null;
+  const probe = {
+    providerId: draft.id,
+    provider: SIDECAR_PROVIDER(draft.type),
+    apiKey: apiKey ?? (changedEndpoint ? "" : null),
+    baseUrl: draft.baseUrl || null,
+  };
 
   async function handleTest() {
     if (!api.has("testAnnotationConnection")) {
       setTestState({ ok: false, error: t("annotation.restartHandlers") });
       return;
     }
+    const version = ++testVersion.current;
     setTestState("running");
     try {
-      const result = await api.testAnnotationConnection({
-        providerId: draft.id,
-        provider: SIDECAR_PROVIDER(draft.type),
-        apiKey: keyValue && !keyValue.startsWith("•") ? keyValue : null,
-        baseUrl: draft.baseUrl || null,
-      });
+      const result = await api.testAnnotationConnection(probe);
+      if (version !== testVersion.current) return;
       setTestState(result || { ok: false, error: t("annotation.emptyResponse") });
-    } catch (e) {
-      setTestState({ ok: false, error: e?.message || t("annotation.testFailed") });
+    } catch {
+      if (version === testVersion.current) setTestState({ ok: false, error: t("annotation.testFailed") });
     }
   }
 
@@ -490,15 +483,12 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       setFetchModelsError(t("annotation.restartHandlers"));
       return;
     }
+    const version = ++modelVersion.current;
     setFetchingModels(true);
     setFetchModelsError(null);
     try {
-      const result = await api.listAnnotationModels({
-        providerId: draft.id,
-        provider: SIDECAR_PROVIDER(draft.type),
-        apiKey: keyValue && !keyValue.startsWith("•") ? keyValue : null,
-        baseUrl: draft.baseUrl || null,
-      });
+      const result = await api.listAnnotationModels(probe);
+      if (version !== modelVersion.current) return;
       if (result?.ok && Array.isArray(result.models)) {
         setFetchedModels(result.models);
         if (result.models.length > 0 && !result.models.some((m) => m.id === draft.model)) {
@@ -507,10 +497,10 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       } else {
         setFetchModelsError(chatgptErrorMessage(t, result?.code) || result?.error || t("annotation.fetchModelsFailed"));
       }
-    } catch (e) {
-      setFetchModelsError(e?.message || t("annotation.fetchModelsFailed"));
+    } catch {
+      if (version === modelVersion.current) setFetchModelsError(t("annotation.fetchModelsFailed"));
     } finally {
-      setFetchingModels(false);
+      if (version === modelVersion.current) setFetchingModels(false);
     }
   }
 
@@ -522,24 +512,49 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountReady]);
 
-  function handleSubmit() {
+  async function handleSubmit() {
+    if (saving) return;
+    if (!api.has("updateAnnotationProvider")) {
+      setSaveError(t("annotation.restartHandlers"));
+      return;
+    }
+    const hasEffectiveKey = apiKey === null ? hasKey && !changedEndpoint : !!apiKey;
+    if (requiresAnnotationKey(draft.type) && !deactivate && !hasEffectiveKey) {
+      setSaveError(t("annotation.keyRequired"));
+      return;
+    }
     const cleaned = {
       ...draft,
       name: (draft.name || "").trim() || PROVIDER_TYPE_LABEL[draft.type] || draft.type,
     };
-    onSave(cleaned);
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(cleaned, apiKey);
+    } catch {
+      setSaveError(t("annotation.saveFailed"));
+      setSaving(false);
+    }
   }
 
   const providerLabel = PROVIDER_TYPE_LABEL[draft.type] || draft.type;
+  const title = mode === "add" ? t("annotation.newProvider") : t("annotation.editProvider");
+  const keyReady = keyStatus === "saved" || keyStatus === "empty";
+  const canSave = keyReady && !needsKeyChoice && !fetchingModels && (!isChatgpt || accountReady);
 
   return (
-    <Modal onClose={onCancel} z="overlayTop" size="w-full max-w-[560px]">
-      <div className="max-h-[80vh] overflow-y-auto px-4 py-4">
+    <Modal
+      onClose={saving ? undefined : onCancel}
+      z="overlayTop"
+      size="w-full max-w-[560px]"
+      cardProps={{ role: "dialog", "aria-modal": true, "aria-label": title, "aria-busy": saving }}
+    >
+      <fieldset disabled={saving} className="max-h-[80vh] min-w-0 overflow-y-auto px-4 py-4">
         <div className="mb-3 flex items-center justify-between gap-3">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">
-            {mode === "add" ? t("annotation.newProvider") : t("annotation.editProvider")}
+            {title}
           </div>
-          <Button variant="icon" size="xs" className="text-muted2" onClick={onCancel}>
+          <Button variant="icon" size="xs" className="text-muted2" onClick={onCancel} aria-label={t("close")}>
             <X className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -547,6 +562,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       <FieldRow label={t("annotation.displayName")} hint={t("annotation.displayNameHint")}>
         <TextInput
           size="md"
+          aria-label={t("annotation.displayName")}
           value={draft.name}
           onChange={(v) => update({ name: v })}
           placeholder={providerLabel}
@@ -556,12 +572,18 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
 
       <FieldRow label={t("annotation.type")}>
         <Select
+          aria-label={t("annotation.type")}
           value={draft.type}
-          onChange={(nextType) => update({
-            type: nextType,
-            baseUrl: DEFAULT_HOST_URL[nextType] || "",
-            model: DEFAULT_MODEL[nextType] || "",
-          })}
+          onChange={(nextType) => {
+            resetProbes();
+            setKeyValue("");
+            setAccount(null);
+            update({
+              type: nextType,
+              baseUrl: DEFAULT_HOST_URL[nextType] || "",
+              model: DEFAULT_MODEL[nextType] || "",
+            });
+          }}
           options={localizedProviderTypes}
         />
       </FieldRow>
@@ -575,8 +597,9 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         >
           <TextInput
             size="md"
+            aria-label={t("annotation.hostUrl")}
             value={draft.baseUrl || ""}
-            onChange={(v) => update({ baseUrl: v })}
+            onChange={(v) => { resetProbes(); update({ baseUrl: v }); }}
             monospace
             className="w-[280px]"
             placeholder="https://openrouter.ai/api/v1"
@@ -590,36 +613,44 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         </FieldRow>
       )}
 
-      {!isChatgpt && (
+      {(!isChatgpt || hasKey) && (
       <FieldRow
         label={t("annotation.apiKey")}
-        hint={isLocal ? t("annotation.apiKeyHintLocal") : t("annotation.apiKeyHint")}
+        hint={isChatgpt ? null : isLocal ? t("annotation.apiKeyHintLocal") : !api.capabilities.web && t("annotation.apiKeyHint")}
         stack
       >
         <div className="flex items-center gap-1.5">
-          <TextInput
-            size="md"
-            type="password"
-            value={keyValue}
-            onChange={(v) => { setKeyValue(v); }}
-            monospace
-            className="flex-1 min-w-0"
-            placeholder={isLocal ? t("annotation.noneForLocal") : "sk-…"}
-          />
-          {keyConfigured && (keyValue.startsWith("•") || !keyValue) ? (
-            <SecondaryButton onClick={handleClearKey}>{t("annotation.clear")}</SecondaryButton>
-          ) : (
-            <SecondaryButton onClick={handleSaveKey} disabled={keySaving || !keyValue || keyValue.startsWith("•")}>
-              {keySaving ? t("annotation.saving") : t("annotation.saveKey")}
+          {!isChatgpt && (
+            <TextInput
+              size="md"
+              type="password"
+              autoComplete="new-password"
+              aria-label={t("annotation.apiKey")}
+              value={keyValue}
+              onChange={(v) => changeKey(v)}
+              monospace
+              className="flex-1 min-w-0"
+              placeholder={hasKey && !clearKey && !changedEndpoint
+                ? t("annotation.savedKey") : isLocal ? t("annotation.noneForLocal") : "sk-…"}
+            />
+          )}
+          {hasKey && (
+            <SecondaryButton onClick={() => changeKey("", !clearKey)}>
+              {clearKey ? t("annotation.undoClear") : t("annotation.clear")}
             </SecondaryButton>
           )}
         </div>
+        {(clearKey || needsKeyChoice) && (
+          <div role="status" className="mt-2 text-[11px] text-muted">
+            {deactivate ? t("annotation.willDeactivate") : clearKey ? t("annotation.willClear") : t("annotation.changedEndpoint")}
+          </div>
+        )}
         {api.capabilities.web && (
           <div className="mt-2 text-[11px] leading-snug text-muted2">
             {t("desktop.byokNotice", { ns: "common" })}
           </div>
         )}
-        <div className="mt-2 flex items-center gap-2">
+        {!isChatgpt && <div className="mt-2 flex items-center gap-2" role="status">
           <SecondaryButton onClick={handleTest} disabled={testState === "running"}>
             {testState === "running" ? t("annotation.testing") : t("annotation.testConnection")}
           </SecondaryButton>
@@ -635,7 +666,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
               </span>
             )
           )}
-        </div>
+        </div>}
       </FieldRow>
       )}
 
@@ -645,6 +676,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       >
         {fetchedModels.length > 0 ? (
           <Select
+            aria-label={t("annotation.model")}
             value={draft.model || ""}
             onChange={(v) => update({ model: v })}
             options={fetchedModels.map((m) => ({ value: m.id, label: m.label }))}
@@ -652,6 +684,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         ) : (
           <TextInput
             size="md"
+            aria-label={t("annotation.model")}
             value={draft.model || ""}
             onChange={(v) => update({ model: v })}
             monospace
@@ -679,13 +712,20 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         </Callout>
       </div>
 
-      </div>
+      </fieldset>
 
       <div className="flex items-center gap-2 border-t border-border/60 px-4 py-3">
-        <Button variant="primary" onClick={handleSubmit}>
-          {mode === "add" ? t("annotation.addProvider") : t("annotation.saveChanges")}
+        {keyStatus === "error" && (
+          <div className="mr-auto flex items-center gap-2">
+            <span role="alert" className="text-[11px] text-error">{t("annotation.keyReadFailed")}</span>
+            <SecondaryButton onClick={() => setKeyStatus("checking")}>{t("annotation.retry")}</SecondaryButton>
+          </div>
+        )}
+        {saveError && <span role="alert" className="mr-auto text-[11px] text-error">{saveError}</span>}
+        <Button variant="primary" onClick={handleSubmit} disabled={saving || !canSave}>
+          {saving ? t("annotation.saving") : deactivate ? t("annotation.saveAndDeactivate") : t("annotation.saveAndUse")}
         </Button>
-        <Button variant="secondary" onClick={onCancel}>{t("annotation.cancel")}</Button>
+        <Button variant="secondary" onClick={onCancel} disabled={saving}>{t("annotation.cancel")}</Button>
       </div>
     </Modal>
   );
