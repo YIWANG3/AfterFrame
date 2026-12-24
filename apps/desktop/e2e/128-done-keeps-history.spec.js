@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool, pickTool, insertText } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool, pickTool, insertText, wideStage, layersPanelAsLaunched } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 const { previewRaw } = require("./helpers/parity");
 const { stageBox } = require("./helpers/stage");
@@ -222,7 +222,10 @@ test.beforeAll(async () => {
   });
 });
 
-test.afterEach(() => expectSoundDocument(ctx.window));
+test.afterEach(async () => {
+  await expectSoundDocument(ctx.window);
+  await layersPanelAsLaunched(ctx.window);
+});
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
@@ -1235,6 +1238,7 @@ test.describe("Cut Out Subject", () => {
   }
 
   test("a drag draws the box to detect in; with Space it moves the view; a double click fits it", async () => {
+    await wideStage(ctx.window); // the box is drawn beside the middle of a photo that was moved
     await open(photos.columns);
     await cropTo(0.5);
     const before = await pickTool(ctx.window, "cutout");

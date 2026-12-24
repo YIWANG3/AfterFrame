@@ -729,13 +729,14 @@ test("what is typed in one version of a photo does not go on in another opened o
   await expect(overwriteButton()).toBeDisabled();
 
   // Nor is its name, in the layers panel.
-  await ctx.window.getByTestId("layers-panel-open").click();
+  const wasOpen = (await rendered()).layersPanel.shown;
+  if (!wasOpen) await ctx.window.getByTestId("layers-panel-open").click();
   const panel = ctx.window.getByTestId("layers-panel");
   await panel.locator(`[data-layer-row="${layer}"]`).dblclick();
   await expect(panel.locator("input")).toBeFocused();
   await show(first, ["first"]);
   await expect(panel.locator("input")).toHaveCount(0);
-  await panel.getByTestId("layers-panel-collapse").click();
+  if (!wasOpen) await panel.getByTestId("layers-panel-collapse").click();
   await closeEditor(ctx.window);
 });
 

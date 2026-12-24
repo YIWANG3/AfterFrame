@@ -15,6 +15,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const {
   launchApp, closeApp, closeEditor, dismissToasts, expectSoundDocument, lacks, onMacOS14, openEditorOn, openTool, waitForEditor,
+  wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
 const { standInForDetect } = require("./helpers/detection");
 const { crop, readRaw } = require("./helpers/pixels");
@@ -352,6 +353,7 @@ test.afterEach(async () => {
     await expectSoundDocument(page());
     await closeEditor(page());
   }
+  await layersPanelAsLaunched(page());
 });
 
 test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
@@ -495,6 +497,7 @@ test("on a straightened, cropped photo too, and it is there again, in its place,
 
 test("on a photo longer than the picture that is looked at it is as sharp as the photo", async () => {
   test.setTimeout(120_000);
+  await wideStage(page());
   await open("long.png");
   const { layer, lookedAt, ...seen } = await placedOverText();
   expect(lookedAt.width).toBe(4096);

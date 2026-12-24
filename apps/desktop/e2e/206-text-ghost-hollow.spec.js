@@ -116,7 +116,8 @@ test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-ghost-"));
   photo = path.join(tmp, "photo.jpg");
   await writePhoto(photo);
-  ctx = await launchApp({ testName: "text-ghost-hollow" });
+  // The letters large enough on the stage to count the px of their outline.
+  ctx = await launchApp({ testName: "text-ghost-hollow", layersPanel: "collapsed" });
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photo);
   await expect.poll(
     () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), photo),

@@ -36,7 +36,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, insert, openEditorOn, openTool, expectSoundDocument, sizeWindow } = require("./helpers/app");
+const {
+  launchApp, closeApp, closeEditor, insert, openEditorOn, openTool, expectSoundDocument, sizeWindow, wideStage, layersPanelAsLaunched,
+} = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
@@ -152,6 +154,7 @@ test.afterAll(async () => {
 
 test.afterEach(async () => {
   if (await backdoor("getEditorOpen")) await expectSoundDocument(ctx.window);
+  await layersPanelAsLaunched(ctx.window);
 });
 
 // ── Steps ────────────────────────────────────────────────────────────────────
@@ -1625,6 +1628,7 @@ function panAndRead(px) {
 for (const kind of ["glyphs", "effects"]) {
   test(`13 (${kind}): past the cap, a text is a piece of the view: sharp zoomed in, soft only where a pan has just uncovered, sharp again once still`, async () => {
     test.setTimeout(240_000);
+    await wideStage(ctx.window);
     const make = (k) => [(kind === "effects" ? effectsText : glyphsText)("past", k)];
     const { lc: start } = await pastTheCap(make);
     await expectPiece("past", "zoomed in");
@@ -1968,6 +1972,7 @@ async function framedZoom(what) {
 
 test("13b: in a frame past its caps, what is seen is drawn at the stage's density: the bar's edge sharp, a text a piece over it, a pan past its margin drawn once still", async () => {
   test.setTimeout(240_000);
+  await wideStage(ctx.window);
   let framed = null;
   const opened = async () => {
     await open(photos.midCamera, "artboard", { record: true });
@@ -2534,6 +2539,7 @@ function drawnAtEachStep(what, { before, during, atRelease, settled }) {
 
 test("13f: zoomed in past the caps (13b's zoom) a panel's slider dragged draws the window at each step, shown", async () => {
   test.setTimeout(240_000);
+  await wideStage(ctx.window);
   await openFramedPanel();
   const { zoom } = await framedZoom("13f");
   await zoomAt(await middleOfStage(), zoom);
@@ -3042,6 +3048,7 @@ const middleOfStage = async () => {
 
 test("17: in a frame, the stage is drawn on the file's lattice at the width it has: after a zoom, a pan, the layers panel and a window resize", async () => {
   test.setTimeout(300_000);
+  await wideStage(ctx.window);
   await open(photos.largeCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");

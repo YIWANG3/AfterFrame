@@ -371,6 +371,18 @@ function atCiWindow(ctx, check) {
   return atWindowSize(ctx, CI_WINDOW, check);
 }
 
+// The stage as wide as it gets, for a test that zooms far into it or counts its px: the open
+// layers panel leaves it 404 css px in CI's window. After the test, layersPanelAsLaunched.
+const wideStage = (window) => leaveLayersPanel(window, "collapsed");
+const layersPanelAsLaunched = (window) => leaveLayersPanel(window, DEFAULT_LAYERS_PANEL);
+// As the user left it: at once in an open editor (whose method it is), and for the next photo.
+async function leaveLayersPanel(window, state) {
+  await window.evaluate(([key, value]) => {
+    localStorage.setItem(key, JSON.stringify(value));
+    window.__afterframeTest.setLayersPanel?.(value === "open");
+  }, [LAYERS_PANEL_PREF, state]);
+}
+
 async function atWindowSize({ app, window }, size, check) {
   const win = await app.browserWindow(window);
   const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
@@ -738,6 +750,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, wideStage, layersPanelAsLaunched, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };
