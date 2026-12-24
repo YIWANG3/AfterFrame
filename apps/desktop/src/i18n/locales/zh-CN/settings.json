@@ -499,7 +499,7 @@
   },
   "watermark": {
     "profileTitle": "水印档案",
-    "profileSubtitle": "边框文字里自动填入的信息。在编辑器的「边框 › 加到边框里 › 照片信息 › 作者」里添加，或者用带作者名的模板。",
+    "profileSubtitle": "边框文字里自动填入的信息。在编辑器画板的「加到边框里 › 照片信息 › 作者」里添加，或者用带作者名的模板。",
     "author": "作者名",
     "authorHint": "你希望出现在照片上的名字或署名",
     "authorPlaceholder": "你的名字",
@@ -512,7 +512,7 @@
     "brandNone": "无",
     "brandChange": "换一个",
     "templatesTitle": "我的边框模板",
-    "templatesSubtitle": "在编辑器的「边框 › 模板 › 存为模板」里保存，改名和复制也在那里。",
+    "templatesSubtitle": "在编辑器画板的「模板 › 存为模板」里保存，改名和复制也在那里。",
     "templatesEmpty": "还没有。",
     "delete": "删除",
     "deleteTitle": "删除模板「{{name}}」？",

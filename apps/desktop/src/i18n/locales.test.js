@@ -55,6 +55,20 @@ describe("desktop translations", () => {
     });
   }
 
+  // Settings › Watermark sends the user into the editor by the names that stand there, all in
+  // the artboard's panel; the insert bar's Frame leads to none of them.
+  it.each(["en", "zh-CN"])("sends to the artboard's panel for the author and for templates (%s)", (lang) => {
+    const of = (file) => Object.fromEntries(pairs.get(`./locales/{language}/${file}.json`)[lang]);
+    const [settings, editor] = [of("settings"), of("editor")];
+    for (const [key, names] of [
+      ["watermark.profileSubtitle", ["frame.add", "frame.info", "text.tokens.author"]],
+      ["watermark.templatesSubtitle", ["frame.templates", "border.saveTemplate"]],
+    ]) {
+      for (const name of names) expect(settings[key]).toContain(editor[name]);
+      expect(settings[key]).not.toContain(`${editor["insert.frame"]} ›`);
+    }
+  });
+
   it("rejects incomplete plural forms and Chinese copy mistakes", () => {
     expect(() => comparableKeys([["files_other"]], "en")).toThrow();
     expect(() => comparableKeys([["files_one"]], "zh-CN")).toThrow();

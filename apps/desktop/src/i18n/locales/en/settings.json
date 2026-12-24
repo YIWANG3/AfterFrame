@@ -501,7 +501,7 @@
   },
   "watermark": {
     "profileTitle": "Watermark profile",
-    "profileSubtitle": "What frame text fills in for you. Add “Author” in the editor (Frame › Add to the frame › Photo info) or use a template that has it.",
+    "profileSubtitle": "What frame text fills in for you. Add “Author” under “Add to the frame” in the editor (Photo info), or use a template that has it.",
     "author": "Author",
     "authorHint": "Your name or handle, as it should appear on photos",
     "authorPlaceholder": "Your name",
@@ -514,7 +514,7 @@
     "brandNone": "None",
     "brandChange": "Change",
     "templatesTitle": "My frame templates",
-    "templatesSubtitle": "Saved from the editor: Frame › Templates › Save as template. Rename or duplicate them there.",
+    "templatesSubtitle": "Saved from the editor, with “Save as template” under Templates in the artboard's panel. Rename or duplicate them there.",
     "templatesEmpty": "None yet.",
     "delete": "Delete",
     "deleteTitle": "Delete template “{{name}}”?",
