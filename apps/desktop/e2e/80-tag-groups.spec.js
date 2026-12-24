@@ -243,8 +243,20 @@ test("the Tags facet lists tags by group, matches by group and by 'any tag of th
   await expect(option("street")).toHaveCount(0);
   await ctx.window.getByTestId("tag-facet-search").fill("");
 
+  const weather = popover.locator("[data-tag-group-option='weather']");
+  const sunny = option("sunny");
+  const cloudy = option("cloudy");
+  const state = (row, value) => expect(row).toHaveAttribute("aria-checked", value);
+  await expect(weather).toBeVisible();
+  const headingStyle = await weather.evaluate((el) => [parseFloat(getComputedStyle(el).fontSize), parseInt(getComputedStyle(el).fontWeight)]);
+  const itemStyle = await sunny.evaluate((el) => [parseFloat(getComputedStyle(el).fontSize), parseInt(getComputedStyle(el).fontWeight)]);
+  expect(headingStyle[0]).toBeGreaterThan(itemStyle[0]);
+  expect(headingStyle[1]).toBeGreaterThan(itemStyle[1]);
+  expect((await sunny.boundingBox()).x).toBeGreaterThan((await weather.boundingBox()).x);
   await option("sunny").click();
+  await state(weather, "mixed");
   await option("cloudy").click();
+  await state(weather, "true");
   await option("street").click();
   await expect(cards()).toHaveCount(await browseLength({ tag: ["sunny", "cloudy", "street"] }));
   // (sunny OR cloudy) AND street: A and B.
@@ -258,7 +270,57 @@ test("the Tags facet lists tags by group, matches by group and by 'any tag of th
 
   // The group's own tick: any weather tag at all.
   await bar().getByRole("button", { name: "Tag", exact: true }).click();
-  await ctx.window.locator("[data-tag-group-option='weather']").click();
+  await weather.click();
+  await state(weather, "true");
+  await state(sunny, "true");
+  await state(cloudy, "true");
+  await state(option("street"), "false");
+  await expect(cards()).toHaveCount(3);
+  // The search result must reflect the group rule. Removing one match keeps
+  // its siblings selected even though they are absent from the search.
+  const tagSearch = ctx.window.getByTestId("tag-facet-search");
+  await tagSearch.fill("晴");
+  await expect(cloudy).toHaveCount(0);
+  await state(sunny, "true");
+  await sunny.click();
+  await expect(cards()).toHaveCount(1);
+  await expect(card(photos[1])).toBeVisible();
+  await tagSearch.fill("");
+  await state(weather, "mixed");
+  await state(sunny, "false");
+  await state(cloudy, "true");
+  await weather.click();
+  await state(sunny, "true");
+  await state(cloudy, "true");
+  await expect(cards()).toHaveCount(3);
+  await weather.click();
+  await state(weather, "false");
+  await state(sunny, "false");
+  await state(cloudy, "false");
+  await weather.click();
+  await option("street").click();
+  await expect(cards()).toHaveCount(2);
+  await sunny.click();
+  await expect(cards()).toHaveCount(1);
+  await expect(card(photos[1])).toBeVisible();
+  await weather.click();
+  await expect(cards()).toHaveCount(2);
+  await popover.getByRole("button", { name: "Any Tag", exact: true }).click();
+  await state(weather, "false");
+  await state(option("street"), "false");
+  await expect(cards()).toHaveCount(await browseLength({}));
+  // Two whole groups are alternatives. Removing sunny should retain street
+  // photos from the other group, even when they have no weather tag.
+  await weather.click();
+  await popover.locator("[data-tag-group-option='subject']").click();
+  await expect(cards()).toHaveCount(await browseLength({ tag_group: ["weather", "subject"] }));
+  await sunny.click();
+  await expect(card(photos[3])).toBeVisible();
+  await expect(card(photos[2])).toHaveCount(0);
+  await state(weather, "mixed");
+  await state(option("street"), "true");
+  await popover.getByRole("button", { name: "Any Tag", exact: true }).click();
+  await weather.click();
   await expect(cards()).toHaveCount(3);
   await ctx.window.keyboard.press("Escape");
   await expect(bar().getByRole("button", { name: "Any Weather tag" })).toBeVisible();
@@ -404,4 +466,30 @@ test("a restart keeps the groups, aliases, pins and the merge", async () => {
   await allAssets();
   await show(photos[1]);
   await expect(ctx.window.getByTestId("inspector-tags").locator("[data-tag-group='weather'] [data-tag='sunny']")).toBeVisible();
+});
+
+test("unchecking a child of a collapsed group keeps tags beyond the first search page", async () => {
+  await bridge(async (ids) => {
+    const b = window.mediaWorkspace;
+    const names = Array.from({ length: 65 }, (_, i) => "lens-" + String(i).padStart(3, "0"));
+    await b.addAssetTags([ids[0]], names.slice(0, 1), "gear");
+    await b.addAssetTags([ids[1]], names.slice(1, 64), "gear");
+    await b.addAssetTags([ids[2]], names.slice(64), "gear");
+  }, photos);
+  await ctx.window.getByTitle("Refresh").click();
+  if (!await bar().isVisible()) await ctx.window.getByRole("button", { name: "Filters" }).click();
+  await bar().getByRole("button", { name: "Tag", exact: true }).click();
+  const group = ctx.window.locator("[data-tag-group-option='gear']");
+  await group.click();
+  await expect(cards()).toHaveCount(3);
+  await expect(option("lens-064")).toHaveCount(0);
+  await option("lens-000").click();
+  await expect(group).toHaveAttribute("aria-checked", "mixed");
+  await expect(cards()).toHaveCount(2);
+  await expect(card(photos[2])).toBeVisible();
+  await ctx.window.locator("[data-tag-facet-more='gear']").click();
+  await expect(option("lens-064")).toHaveAttribute("aria-checked", "true");
+  await ctx.window.getByTestId("tag-facet-search").fill("lens-064");
+  await expect(option("lens-000")).toHaveCount(0);
+  await expect(option("lens-064")).toHaveAttribute("aria-checked", "true");
 });

@@ -568,6 +568,7 @@
     "tagMore_other": "{{count}} more",
     "ungrouped": "Ungrouped",
     "anyInGroup": "Any tag of this group",
+    "tagGroupLoadFailed": "Couldn’t load all tags in this group. Please try again.",
     "clearFileNames": "Remove this list"
   },
   "ocr": {
