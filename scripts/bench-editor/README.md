@@ -23,7 +23,7 @@ STEMS=p24,p45,p12,p100 REPS=5 node scripts/bench-editor/open-save.js
 
 ## 右侧卡片的位置
 
-编辑器的右侧卡片有两种构建：一种是右边一排工具（`getState().tool`），一种是「模式 + 页」加选中什么就显示什么的属性（`getState().mode`）。同一个地方在两边的 `setTool` 名字不一样（抠图：`sticker` 和 `cutout`），所以脚本不直接写名字，都用 `places.js` 那一张表里的位置：`crop`、`split`、`lut`、`cutout`、`repaint`、`frames`、`stickers`、`layers`（改图层的地方：文字工具，或选中图层的属性）、`handwriting`、`frame`（画板的边框控件）、`photoStyle`（照片的圆角那几项）、`image`、`artboard`（选中照片、选中画板的属性）。是哪种构建由页面自己认。
+编辑器的右侧卡片有两种构建：一种是右边一排工具（`getState().tool`），一种是「模式 + 页」加选中什么就显示什么的属性（`getState().mode`）。同一个地方在两边的 `setTool` 名字不一样（抠图：`sticker` 和 `cutout`），所以脚本不直接写名字，都用 `places.js` 那一张表里的位置：`crop`、`split`、`lut`、`cutout`、`repaint`、`frames`、`stickers`、`layers`（改图层的地方：文字工具，或选中图层的属性）、`handwriting`、`frame`（画板的边框控件）、`photoStyle`（照片的圆角那几项）、`image`、`artboard`（选中照片、选中画板的属性）。是哪种构建由页面自己认。下面写的「裁剪工具」「文字工具」「边框工具」「LUT 工具」「拆图工具」，在新的构建里就是 `crop`、`layers`、`frame`、`lut`、`split` 这几个位置。
 
 `goTo(window, 名字)` 换过去，等到卡片上真的是那块面板（`data-editor-panel`），10 秒不到就报错，写明当时显示的是哪块；页面里计时的用 `window.__place` 的 `go`、`until`。名字在新构建里没有了、或者去了别处，是报错，不会算成「很慢的一次切换」。哪边的名字改了，只改这张表。
 
