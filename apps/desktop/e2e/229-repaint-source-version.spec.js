@@ -1066,16 +1066,18 @@ test("a picture that is read again is seen where the one there was is, zoomed an
   }
   await openTool(ctx.window, "crop");
   const crop = ctx.window.locator("[data-editor-panel='crop']");
-  const buttons = ["1:1", "90° L", "Flip H", "Reset", "Done"].map((name) => crop.getByRole("button", { name, exact: true }));
-  for (const button of buttons) await expect(button).toBeEnabled();
+  const buttons = ["1:1", "90° L", "Flip H", "Reset"].map((name) => crop.getByRole("button", { name, exact: true }));
+  const done = crop.getByRole("button", { name: "Done", exact: true });
+  for (const button of [...buttons, done]) await expect(button).toBeEnabled();
   await holdReads();
   await call("redo");
   await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading…");
   for (const button of buttons) await expect(button).toBeDisabled();
+  await expect(done, "the way out of Crop").toBeEnabled();
   await expect(crop.getByRole("slider")).toBeDisabled();
   await readOn();
   await isOn("s5");
-  for (const button of buttons) await expect(button).toBeEnabled();
+  for (const button of [...buttons, done]) await expect(button).toBeEnabled();
   await openTool(ctx.window, "inspect");
 
   // One whose file is gone since it was let go of: a redo is the one before again, where it was.

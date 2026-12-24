@@ -523,10 +523,10 @@ test("several selected have one box about them, with a handle at each corner and
   await expect(ownHandles()).toHaveCount(0);
   await expect(box().locator("[data-selection-box-handle]")).toHaveCount(5);
   expectBox(await box().boundingBox(), await boxRound(["a", "b", "t"]), "about all three");
-  // It is not in the way of what is in it.
+  // It is not in the way of what is in it: the photo, there.
   const { x, y, width, height } = await box().boundingBox();
   await window().mouse.click(x + width * 0.75, y + height * 0.9);
-  expect(await selected()).toEqual([]);
+  expect(await selected()).toEqual(["photo"]);
   await expect(box()).toHaveCount(0);
 
   await grouped("g", ["a", "b"]);

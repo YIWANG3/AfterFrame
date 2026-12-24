@@ -423,7 +423,8 @@ test("a group hidden is not on the stage nor in the file; locked, the canvas nei
   await nothing(async () => {
     const from = middleOf(await onCanvas("red").boundingBox());
     await window().mouse.click(from.x, from.y);
-    expect(await selected()).toEqual([]);
+    // It goes through to the photo under it.
+    expect(await selected()).toEqual(["photo"]);
     await drag(from, { x: from.x + 60, y: from.y + 40 });
     await select(group);
     await press("ArrowRight");

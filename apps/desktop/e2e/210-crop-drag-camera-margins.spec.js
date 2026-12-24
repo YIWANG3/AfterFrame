@@ -148,7 +148,7 @@ test("a margin typed and not entered is a step once the photo is clicked, and Cr
   expect((await rendered()).historyIndex).toBe(historyIndex);
   await expect(topField()).toBeFocused();
 
-  await window().locator("[data-frame-photo]").click();
+  await window().locator("[data-editor-photo-pan-hotspot]").click();
   await expect.poll(async () => (await state()).selectedIds).toEqual(["photo"]);
   expect((await rendered()).historyIndex).toBe(historyIndex + 1);
   await window().getByTestId("image-crop").click();

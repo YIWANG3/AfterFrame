@@ -669,10 +669,11 @@ test("4b: a text behind the subject dragged half off the artboard, then wholly, 
 test("5: a hidden layer has no pixels on the stage", async () => {
   await open(photos.paper);
   await putLayers([text("hidden", { text: "Hidden", fontSize: 140, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5 })]);
-  const view = { x: 0, y: 0, w: 0, h: 0 };
+  // Beside the card, whose colours have a magenta of their own.
+  const stage = await stageClear();
   const all = async () => {
     const shot = await viewShot();
-    return inkBox(shot, { ...view, w: shot.raw.width, h: shot.raw.height }, isMagenta)?.count ?? 0;
+    return inkBox(shot, onShot(shot, stage), isMagenta)?.count ?? 0;
   };
   const shown = await all();
   expect(shown, "seen before it is hidden").toBeGreaterThan(500);
