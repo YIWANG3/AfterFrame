@@ -214,3 +214,48 @@ test("strong search sends typed options on stdin and returns whether a match was
   for (const bad of [{ strongOnly: "true" }, { strong_only: true }, []]) await assert.rejects(search(bad), /Invalid/);
   assert.deepEqual(await search({ strongOnly: true }), { ids: [], hasIndex: true, scored: true });
 });
+
+test("visual search cancellation during preflight is scoped to one transfer", async () => {
+  let resolve;
+  const { call } = setup({ semanticStatus: () => new Promise((done) => { resolve = done; }) });
+  const start = call("semantic-action", { action: "download", catalogPath: "A", transferId: "current" });
+  await call("semantic-action", { action: "cancel", catalogPath: "A", transferId: "old" });
+  resolve({ available: false });
+  await assert.rejects(start, /Unavailable/);
+  const retry = call("semantic-action", { action: "download", catalogPath: "A", transferId: "retry" });
+  await call("semantic-action", { action: "cancel", catalogPath: "A", transferId: "retry" });
+  resolve({ available: false });
+  assert.equal(await retry, undefined);
+  const status = call("semantic-status", false);
+  resolve({ available: true });
+  assert.equal((await status).progress, null);
+  const next = call("semantic-action", { action: "download", catalogPath: "A", transferId: "new" });
+  resolve({ available: false });
+  await assert.rejects(next, /Unavailable/);
+});
+
+test("search preparation checks the library and approved count and joins an existing job", async () => {
+  const { call, state } = setup({
+    semanticStatus: async () => ({ installed: true, available: true, total: 10, indexed: 2 }),
+  }, { latestJobStatus: async () => ({ jobId: "existing", active: true }) });
+  const index = (expectedTotal) => call("semantic-action", { action: "index", catalogPath: "A", expectedTotal });
+  assert.deepEqual(await index(9), { changed: true });
+  assert.equal((await index(10)).jobId, "existing");
+  const starting = index(10);
+  state.currentCatalogPath = "B";
+  await assert.rejects(starting, /changed/);
+  await assert.rejects(index(10), /changed/);
+});
+
+test("stopping preparation never cancels another job or follows a catalog switch", async () => {
+  const stopped = [];
+  const { call, state } = setup({ cancelJob: (id) => stopped.push(id) },
+    { latestJobStatus: async () => ({ active: true, jobId: "current" }) });
+  const stop = (jobId) => call("semantic-action", { action: "stop", jobId, catalogPath: "A" });
+  await stop("previous");
+  await stop("current");
+  const pending = stop("current");
+  state.currentCatalogPath = "B";
+  await assert.rejects(pending, /changed/);
+  assert.deepEqual(stopped, ["current"]);
+});

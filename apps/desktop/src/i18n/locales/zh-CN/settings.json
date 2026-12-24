@@ -35,7 +35,7 @@
     "subtitle": "用中文或英文描述画面，安装后为当前图库建立索引。",
     "model": "Chinese-CLIP ViT-B/16 · 191 MB",
     "installed": "Chinese-CLIP ViT-B/16 · 已安装",
-    "installedHint": "建立索引后，点搜索框旁的「按含义找图」。",
+    "installedHint": "建立索引后，点搜索框旁的「按画面找」。",
     "sourceHint": "来源为 Hugging Face 上的 Xenova。离线导入时会校验指定版本的 model_uint8.onnx 和 tokenizer.json。",
     "source": "查看模型文件 ↗",
     "unavailable": "此版本未安装本地推理组件，仍可使用关键词搜索。",

@@ -102,20 +102,36 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
       if (active.get(sender)?.controller === controller) active.delete(sender);
     }
   });
-  ipcMain.handle("workspace:semantic-action", async (_event, { action, catalogPath }) => {
+  ipcMain.handle("workspace:semantic-action", async (_event, { action, catalogPath, transferId, expectedTotal, jobId }) => {
     const check = () => {
       if (current() !== catalogPath) throw new Error("Catalog changed");
     };
+    if (action === "cancel" && transferId) {
+      if (transfer?.id === transferId && transfer.catalogPath === catalogPath) transfer.controller.abort();
+      return;
+    }
     check();
     if (action === "cancel") {
       transfer?.controller.abort();
       return;
     }
+    if (action === "stop") {
+      const job = await tasks.latestJobStatus("semantic");
+      check();
+      if (job.active && job.jobId === jobId) await commands.cancelJob(jobId);
+      return;
+    }
     if (changing) throw new Error("Busy");
     changing = true;
     try {
-      const manifest = await commands.semanticStatus();
+      // Reserve before the first await. Closing the search while the manifest
+      // loads must stop its own download, never a later one started in Settings.
+      if (action === "download" || action === "import") {
+        transfer = { id: transferId, catalogPath, controller: new AbortController(), progress: 0 };
+      }
+      const manifest = await commands.semanticStatus(action === "index" && expectedTotal != null);
       check();
+      if (transfer?.controller.signal.aborted) return;
       if (action === "source") {
         return await shell.openExternal(model.source(manifest.revision).replace("/resolve/", "/tree/"));
       }
@@ -137,8 +153,18 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
         if (preference(catalogPath)?.enabled) await setAuto(false, catalogPath);
         return result;
       }
-      if (action === "index" && manifest.installed && manifest.available) return await tasks.startSemanticTask(check);
-      if (action === "remove") {
+      if (action === "index" && manifest.installed && manifest.available) {
+        if (expectedTotal != null && expectedTotal !== manifest.total) return { changed: true };
+        if (expectedTotal != null && manifest.indexed >= manifest.total) return { ready: true };
+        if (expectedTotal != null) {
+          const job = await tasks.latestJobStatus("semantic");
+          check();
+          if (job.active) return job;
+        }
+        return await tasks.startSemanticTask(check);
+      }
+      if (action === "remove" || action === "remove-incomplete") {
+        if (action === "remove-incomplete" && (manifest.installed || !manifest.present)) return;
         if ((await tasks.latestJobStatus("semantic")).active) throw new Error("Index in use");
         check();
         if (tasks.semanticInUse() || commands.semanticSearchActive()) throw new Error("Model in use");
@@ -148,17 +174,17 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
       let folder;
       if (action === "import") {
         const picked = await dialog.showOpenDialog(getMainWindow(), { properties: ["openDirectory"] });
-        if (picked.canceled || !picked.filePaths[0]) return;
+        if (picked.canceled || !picked.filePaths[0] || transfer.controller.signal.aborted) return;
         folder = picked.filePaths[0];
         check();
       }
-      const controller = new AbortController();
-      transfer = { controller, progress: 0 };
+      const { controller } = transfer;
       try {
         await model.install({
           target, folder, manifest, fetchFile, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]),
           progress: (value) => { transfer.progress = value; },
         });
+        return { installed: true };
       } catch (error) {
         if (!controller.signal.aborted) throw error;
       }
