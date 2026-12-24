@@ -15,6 +15,7 @@
 // over everything in that overlay; the popovers portaled to document.body
 // (`popover`, `overlayPopover`) are compared with the overlays themselves.
 export const Z = {
+  tour: 75, //             sample gallery spotlight and tips, above the toolbar and below menus
   dropdown: 100, //        toolbar menus, sort dropdown, a collage cell's menu
   drawer: 200, //          the sidebar on a small screen (index.css, .compact-menu and around), over the gallery's toolbar
   designSystem: 9000, //   the dev-only design system panel (its launcher sits one rung below)

@@ -4,7 +4,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards, sizeWindow, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, showContactSheet, sizeWindow, waitForEditor } = require("./helpers/app");
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const radio = (page, name) => page.getByRole("radio", { name, exact: true });
@@ -198,16 +198,24 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     await w.mouse.move(10, 10);
     await expect(button(tour, "Next")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(w.locator(".sample-catalog-banner svg:not(button svg)")).toHaveCount(0);
+    const spot = w.locator("[data-tour-spotlight]");
+    await expect(spot).toHaveAttribute("data-tour-spotlight", "view");
+    await expect(spot).toHaveCSS("pointer-events", "none");
     await galleryCards(w).first().dblclick();
     await expect(w.locator("[data-layer='lightbox']")).toBeVisible();
+    await expect(spot).toBeHidden();
     await w.keyboard.press("Escape");
     await expect(w.locator("[data-layer='lightbox']")).toHaveCount(0);
     await expect(tour).toContainText("press 5");
+    await expect(spot).toHaveAttribute("data-target", "rating");
     await w.keyboard.press("5");
     await expect(w.getByTestId("inspector-rating")).toHaveAttribute("data-value", "5", { timeout: 15_000 });
     await expect(tour).toContainText("press E");
+    await expect(spot).toHaveAttribute("data-tour-spotlight", "edit");
+    await expect(spot).toHaveAttribute("data-target", "photo");
     await w.keyboard.press("e");
     await waitForEditor(w, { preview: true, timeout: 30_000, previewTimeout: 30_000 });
+    await expect(spot).toHaveCount(0);
     await w.keyboard.press("Escape");
     await expect(w.locator("[data-layer='editor']")).toHaveCount(0);
     await expect(tour).toHaveCount(0);
@@ -225,6 +233,7 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     await expect(tour).toContainText("View a photo");
     await button(tour, "Skip tour").click();
     await expect(tour).toHaveCount(0);
+    await expect(spot).toHaveCount(0);
     await closeApp(app);
     ({ app, window: w } = await launchApp({ withCatalog: false, reuseUserDataDir: userDataDir }));
     await expect(button(w, "Quick tour")).toBeVisible({ timeout: 30_000 });
@@ -238,7 +247,74 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     await expect(w.getByText("My Photos.afcatalog", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(w.getByRole("region", { name: "Quick tour" })).toHaveCount(0);
     await expect(button(w, "Quick tour")).toHaveCount(0);
+    await expect(w.locator("[data-tour-spotlight]")).toHaveCount(0);
     await expect(galleryCards(w)).toHaveCount(0);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("the sample spotlight follows the visible photo and lets clicks through to the real controls", async () => {
+  test.setTimeout(180_000);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "tour-spotlight", noCatalog: true });
+  try {
+    await w.emulateMedia({ reducedMotion: "reduce" });
+    await sizeWindow(app, w, [1280, 800]);
+    await button(w, "Browse Sample Library").click();
+    const spot = w.locator("[data-tour-spotlight]");
+    const scroll = w.getByTestId("gallery-scroll");
+    await expect(spot).toBeVisible({ timeout: 120_000 });
+    const litPhoto = () => spot.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2)?.closest("[data-gallery-item]")?.dataset.assetId;
+    });
+    const cards = galleryCards(w);
+    await expect.poll(litPhoto).toBe(await cards.first().getAttribute("data-asset-id"));
+    const second = await cards.nth(1).getAttribute("data-asset-id");
+    await cards.nth(1).click();
+    await expect.poll(litPhoto).toBe(second);
+    await sizeWindow(app, w, [1024, 684]);
+    await expect.poll(litPhoto).toBe(second);
+    await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(async () => {
+      const photo = await litPhoto();
+      return !!photo && photo !== second;
+    }).toBe(true);
+    await expect(scroll).toHaveAttribute("data-primary", second);
+    await scroll.evaluate((el) => { el.scrollTop = 0; });
+    await expect.poll(litPhoto).toBe(second);
+
+    await button(w, "Next").click();
+    await expect(spot).toHaveAttribute("data-target", "rating");
+    const stars = w.getByTestId("inspector-rating");
+    await expect.poll(() => stars.evaluate((el) => {
+      const frame = document.querySelector("[data-tour-spotlight]").getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return rect.top >= frame.top && rect.bottom <= frame.bottom && rect.left >= frame.left && rect.right <= frame.right;
+    })).toBe(true);
+    // Clicking the current rating would clear it on a pre-rated sample.
+    const rating = (await stars.getAttribute("data-value")) === "4" ? 3 : 4;
+    await stars.getByRole("button").nth(rating - 1).click();
+    await expect(stars).toHaveAttribute("data-value", String(rating));
+    await expect(spot).toHaveAttribute("data-tour-spotlight", "edit");
+    await expect.poll(litPhoto).toBe(second);
+    await cards.nth(1).click({ button: "right" });
+    const edit = w.locator('[data-gallery-action="edit"]');
+    await w.mouse.move(5, 5);
+    await expect(edit).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await edit.click();
+    await waitForEditor(w, { preview: true, timeout: 30_000, previewTimeout: 30_000 });
+    await w.keyboard.press("Escape");
+    await expect(spot).toHaveCount(0);
+
+    await button(w, "Quick tour").click();
+    await showContactSheet(w);
+    await expect(spot).toBeVisible();
+    await expect.poll(async () => (await spot.boundingBox())?.width).toBeLessThan(130);
+    const box = await spot.boundingBox();
+    await w.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(w.locator("[data-layer='lightbox']")).toBeVisible();
+    await expect(spot).toBeHidden();
   } finally {
     await closeApp(app, userDataDir);
   }
