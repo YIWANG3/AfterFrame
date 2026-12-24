@@ -6,21 +6,23 @@
 // throughout: CI collapses it, and a row that is not drawn cannot be clicked.
 //
 // The reference the rest starts from: a row clicked in Crop is selected and Crop stays; the
-// header says the photo's size there. Then the artboard: the header,
-// the artboard's row and the file are one size; the artboard turned the other way round;
-// the size it is exported at, never past the photo's own, and Overwrite only at that size.
+// header says the photo's size there. Then the artboard: the header, the artboard's row
+// and the file are one size; the artboard turned the other way round; the size it is
+// exported at, never past the photo's own, and Overwrite only at that size.
 // Properties: its panel is the one of what is selected, the card one size whichever it is; a
 // template put on there lands though another panel is opened meanwhile; the photo's panel
 // opens Crop and has the scene depth, and where a text on the photo is in that depth is in
-// the text's own inspector. A row picked in the layers panel leaves Crop open, and closes a
-// page that is not of it; what else selects does as well. A text hidden is inspected and edited all the same, and stays hidden. The
-// photo's row has a picture of it, made again once it is turned, none read back on the
-// main thread, none made for words typed. A template put on leaves the artboard's panel open,
-// Change template opens its panel, two texts are aligned by their edges, Split opens from the
-// artboard's panel; several layers have one opacity between them; from the keys, Undo and Escape that take a panel away hand the focus on in the
-// card, and a field's Enter, from the mouse or the keys, gives it to the page, which keeps
-// it. In Chinese the ratio's cells are one line each. A photo the editor could not decode
-// whole is saved at the size of the picture it has where a long edge is held to that.
+// the text's own inspector. A row picked in the layers panel leaves Crop open, and closes
+// a page that is not of it; what else selects does as well. A text hidden is inspected and
+// edited all the same, and stays hidden. The photo's row has a picture of it, made again
+// once it is turned, none read back on the main thread, none made for words typed. A
+// template put on leaves the artboard's panel open, Change template opens its page, two
+// texts are aligned by their edges, Split opens from the artboard's panel; several layers
+// have one opacity between them; from the keys, Undo and Escape that take a panel away hand
+// the focus on in the card, and a field's Enter, from the mouse or the keys, gives it to the
+// page, which keeps it. In Chinese the ratio's cells are one line each. A photo the editor
+// could not decode whole is saved at the size of the picture it has where a long edge is
+// held to that.
 
 const fs = require("node:fs");
 const os = require("node:os");

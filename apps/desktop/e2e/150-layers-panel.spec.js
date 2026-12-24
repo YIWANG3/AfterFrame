@@ -6,9 +6,10 @@
 // the user put there is drawn over the template's lines; a row dragged turns each round.
 // Then the panel: its rows; hiding, locking, naming, ordering, deleting, copying and
 // pasting a row, and which of those is something to overwrite; the artboard fitted to the
-// stage with a camera's template hidden or shown; the outlines on the stage;
-// what a row picked does to the right card (Crop and Split stay, a page closes); Escape; beside the stage in CI's window, collapsed and remembered, the wheel,
-// ⌘ click and ⇧ click, the keys and where their focus goes.
+// stage with a camera's template hidden or shown; the outlines on the stage; what a row
+// picked does to the right card (Crop and Split stay, a page closes); Escape; beside the
+// stage in CI's window, collapsed and remembered, the wheel, ⌘ click and ⇧ click, the
+// keys and where their focus goes.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -369,10 +370,8 @@ test("a template is a row, closed; open, its elements, which can't be dragged; o
   await expect(rowOf(modelId)).toHaveAttribute("aria-selected", "true");
   expect((await rendered()).historyIndex, "a click is no edit").toBe(before.historyIndex);
 
-  // Its inspector says nothing of what is in the margin: the panel lists it.
-  const card = window().locator('[data-editor-panel="layer"]');
-  await expect(card.getByRole("button").first()).toBeVisible();
-  await expect(card).not.toContainText(/in the margin|Frame tool/i);
+  // The card is its own inspector: what else is in the margin the panel lists.
+  await expect(window().locator(`[data-editor-panel="layer"] [data-layer-inspector="${modelId}"]`)).toBeVisible();
 });
 
 test("a group is a row, closed; open, what is in it, a level in; its keys open and close it, what is selected in it opens it", async () => {
