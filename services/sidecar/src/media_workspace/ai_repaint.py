@@ -268,6 +268,20 @@ def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Pat
     return resolved
 
 
+def _said_in(body: str) -> str:
+    """What a provider's error says: the message in the JSON it comes as, and
+    the whole of it where there is none."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return body
+    if isinstance(answer, list):  # Gemini, asked the way OpenAI is
+        answer = answer[0] if answer else None
+    error = answer.get("error", answer) if isinstance(answer, dict) else None
+    message = error.get("message") if isinstance(error, dict) else error
+    return message if message and isinstance(message, str) else body
+
+
 def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict[str, str]) -> dict:
     """POST to a provider image endpoint, wrapping transport errors uniformly."""
     request = Request(url=url, data=data, headers=headers, method="POST")
@@ -275,8 +289,8 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
         with urlopen(request, timeout=300) as response:
             body = response.read().decode("utf-8")
     except HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {detail}") from error
+        said = _said_in(error.read().decode("utf-8", errors="replace"))
+        raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {said}") from error
     except URLError as error:
         raise RuntimeError(f"{provider_label} request failed: {error.reason}") from error
     return json.loads(body)

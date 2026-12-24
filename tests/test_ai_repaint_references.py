@@ -9,8 +9,10 @@ import io
 import json
 import tempfile
 import unittest
+from email.message import Message
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 from PIL import Image, ImageCms
 
@@ -309,6 +311,29 @@ class AnswerTest(unittest.TestCase):
 
             repaint(whole.getvalue())
             self.assertEqual(out.read_bytes(), whole.getvalue())
+
+    def test_an_error_says_what_the_provider_says_and_not_the_json_it_is_in(self) -> None:
+        said = "Rate limit reached for gpt-image-1. Please try again in 12s."
+        for body, words in {
+            # OpenAI, Gemini and Ark; Gemini's door for OpenAI's clients puts it in a list.
+            json.dumps({"error": {"message": said, "type": "requests", "code": "rate_limit_exceeded"}}, indent=2): said,
+            json.dumps([{"error": {"code": 429, "message": said, "status": "RESOURCE_EXHAUSTED"}}]): said,
+            # Servers that are compatible with OpenAI's.
+            json.dumps({"error": said}): said,
+            json.dumps({"message": said}): said,
+            # None in it: all there is.
+            '{"error": {"code": 429}}': '{"error": {"code": 429}}',
+            '{"error": {"message": ""}}': '{"error": {"message": ""}}',
+            "[]": "[]",
+            "null": "null",
+            "<html>Bad gateway</html>": "<html>Bad gateway</html>",
+        }.items():
+            with self.subTest(body):
+                error = HTTPError("https://provider", 429, "Too Many Requests", Message(), io.BytesIO(body.encode()))
+                self.addCleanup(error.close)
+                with mock.patch.object(ai_repaint, "urlopen", side_effect=error), self.assertRaises(RuntimeError) as raised:
+                    ai_repaint._post_image_api("OpenAI", "https://provider", data=b"", headers={})
+                self.assertEqual(str(raised.exception), f"OpenAI request failed: HTTP 429: {words}")
 
 
 if __name__ == "__main__":

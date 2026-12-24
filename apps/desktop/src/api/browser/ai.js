@@ -19,6 +19,13 @@ const repaintJobs = new Map();
 // What each repaint of this session is of and was made with, the oldest first.
 const repaintHistory = [];
 
+/** What an error of Gemini's says: the message in its JSON, or the start of what else it is. */
+function saidIn(body) {
+  let message;
+  try { message = JSON.parse(body).error.message; } catch { /* not Gemini's own */ }
+  return message || body.slice(0, 500);
+}
+
 async function geminiGenerateImage({ apiKey, model, prompt, sourceBlob, aspectRatio, imageSize }) {
   const generationConfig = { responseModalities: ["TEXT", "IMAGE"] };
   const imageConfig = {};
@@ -38,7 +45,7 @@ async function geminiGenerateImage({ apiKey, model, prompt, sourceBlob, aspectRa
       generationConfig,
     }),
   });
-  if (!res.ok) throw new Error(`Gemini request failed: HTTP ${res.status}: ${(await res.text()).slice(0, 500)}`);
+  if (!res.ok) throw new Error(`Gemini request failed: HTTP ${res.status}: ${saidIn(await res.text())}`);
   const payload = await res.json();
   const parts = payload?.candidates?.[0]?.content?.parts || [];
   for (const part of parts) {
