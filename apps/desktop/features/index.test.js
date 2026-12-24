@@ -25,7 +25,11 @@ describe("features/index.js", () => {
     expect(sidebarViews.map((r) => r.id)).toEqual(by("sidebarView").map((m) => m.contributes.sidebarView.id));
     expect(layerSources.map((r) => r.id)).toEqual(by("layerSource").map((m) => m.contributes.layerSource.id));
     for (const row of editorToolFeatures) expect(typeof row.Overlay === "function" || row.Overlay === null).toBe(true);
-    for (const row of layerSources) expect(typeof row.list).toBe("function");
+    for (const row of layerSources) {
+      expect(typeof row.list).toBe("function");
+      // A page is a chunk of its own: someone who only crops never loads it.
+      expect(row.Page.$$typeof, row.id).toBe(Symbol.for("react.lazy"));
+    }
   });
 });
 

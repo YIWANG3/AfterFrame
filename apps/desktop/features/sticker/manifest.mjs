@@ -23,8 +23,9 @@ export default {
     // rows (Sidebar.jsx places it; App.jsx hosts it); the agent's show_in_app
     // reaches it by the same id.
     sidebarView: { id: "stickers", labelKey: "sticker:sidebar", unavailable: "locked" },
-    // Where the Text tool's "add sticker" picker gets its images
-    // (renderer/index.js `layerSource`: { icon, list, thumbUrl }).
+    // The library's stickers as layers: a page of the editor's right card, and the
+    // images of the Text tool's "add sticker" picker (renderer/index.js
+    // `layerSource`: { Page, icon, list, thumbUrl }).
     layerSource: { id: "stickers", labelKey: "sticker:addLayer", hideLabelKey: "sticker:hideLayerPicker" },
     // The bridge methods this feature adds to shared/ipcChannels.mjs,
     // answered by the electron entry below.

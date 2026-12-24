@@ -419,6 +419,15 @@ describe("saving a found subject", () => {
     api.stickerSave = vi.fn(async () => ENTRY);
   });
 
+  it("puts it in the library under it at once", async () => {
+    await show();
+    await detect();
+    expect(shown()).toContain("emptyHint");
+    await save();
+    expect(shown()).not.toContain("emptyHint");
+    expect(all(container).filter((node) => node.attributes.title === "cat")).toHaveLength(1);
+  });
+
   it("goes on where the photo is turned back, or the tool left, meanwhile: its folder stays until it is over", async () => {
     for (const end of [() => show({ picture: 2 }), hide]) {
       const reading = waiting();

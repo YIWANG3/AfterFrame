@@ -51,9 +51,10 @@ export const sidebarViews = manifests
     Inspector: FEATURES[id].Inspector,
   }));
 
-// Where the Text tool's layer picker gets its images (TextPanel.jsx shows a
-// button per source, StickerPickerModal lists the chosen one): each row is the
-// feature's { icon, list, thumbUrl } plus the manifest's id and labels.
+// Where layers come from beside the editor's own: `Page` is the source's page of the right
+// card (lazy), and the Text tool's layer picker lists its images (TextPanel.jsx shows a
+// button per source, StickerPickerModal lists the chosen one). Each row is the
+// feature's { Page, icon, list, thumbUrl } plus the manifest's id and labels.
 export const layerSources = manifests
   .filter((manifest) => manifest.contributes?.layerSource)
   .map(({ id, capability, contributes: { layerSource } }) => ({

@@ -19,9 +19,11 @@ export const icon = Cannabis;
 export { View, Inspector, useView } from "./StickerView.jsx";
 export const sidebarIcon = Cannabis;
 
-// The Text tool's "add sticker" picker (manifest `layerSource`): the
-// library's entries, a thumbnail URL for one, and the picker button's icon.
+// Stickers as layers (manifest `layerSource`): the page of the editor's right card they are
+// put on the photo from, a lazy chunk as the tool's panel is; and for the Text tool's "add
+// sticker" picker the library's entries, a thumbnail URL for one, and its button's icon.
 export const layerSource = {
+  Page: lazy(() => import("./StickersPage.jsx")),
   icon: Cannabis,
   list: () => api.stickerList(),
   thumbUrl: (sticker) => localFileUrl(sticker.thumbPath || sticker.path),
