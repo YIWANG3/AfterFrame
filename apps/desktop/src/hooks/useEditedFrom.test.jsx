@@ -19,10 +19,10 @@ doc.sources.s1.fingerprint = FINGERPRINT;
 const recipe = createRecipe({ doc, file: { format: "jpeg", quality: 92, width: 4, height: 6, fingerprint: FINGERPRINT } });
 const answer = ({ source = {}, output = {} } = {}) => ({
   recipe, readOnly: null, missing: [], lut: null,
-  output: { version: "v1", changed: false, ...output }, source: { state: "present", changed: false, ...source },
+  output: { version: "v1", changed: false, ...output }, source: { assetId: "s", state: "present", changed: false, ...source },
 });
 const photo = (id, more) => ({ asset_id: id, exists_on_disk: true, edit_source: { asset_id: "s", name: "s.jpg", slice: null }, ...more });
-const UNASKED = { word: null, primary: "original", canEditOriginal: true };
+const UNASKED = { word: null, via: null, primary: "original", canEditOriginal: true, relinks: null };
 
 let root;
 let shown; // what the hook answered, one for each time it was drawn
@@ -67,7 +67,7 @@ it("is there at once, and has its word when the disk has answered", async () => 
   expect(api.getEditRecipe).not.toHaveBeenCalled();
   await pass(1);
   expect(api.getEditRecipe.mock.calls).toEqual([["a"]]);
-  expect(shown.at(-1)).toEqual({ assetId: "a", word: "sourceChanged", primary: "file", canEditOriginal: true });
+  expect(shown.at(-1)).toEqual({ assetId: "a", ...UNASKED, word: "sourceChanged", primary: "file" });
 });
 
 it("has no word of the photo before, whichever answer comes last, and asks of none that was passed by", async () => {
@@ -82,7 +82,7 @@ it("has no word of the photo before, whichever answer comes last, and asks of no
   expect(Object.keys(answers)).toEqual(["a", "c"]);
   await act(async () => answers.c(answer({ output: { changed: true } })));
   await act(async () => answers.a(answer({ source: { state: "missing" } })));
-  expect(shown.at(-1)).toEqual({ assetId: "c", word: "changed", primary: "file", canEditOriginal: true });
+  expect(shown.at(-1)).toEqual({ assetId: "c", ...UNASKED, word: "changed", primary: "file" });
   show(photo("d"));
   expect(shown.at(-1)).toEqual({ assetId: "d", ...UNASKED });
   expect(shown.map((row) => [row.assetId, row.word]).filter(([, word]) => word)).toEqual([["c", "changed"]]);
@@ -93,7 +93,7 @@ it("asks again when the details were read again, keeps its word until then, and 
   const detail = photo("a");
   show(detail);
   await pass(150);
-  const missing = { assetId: "a", word: "missing", primary: "relink", canEditOriginal: false };
+  const missing = { assetId: "a", word: "missing", via: null, primary: "relink", canEditOriginal: false, relinks: "s" };
   expect(shown.at(-1)).toEqual(missing);
   show({ ...detail, app_rating: 3 });
   await pass(1000);
@@ -120,7 +120,7 @@ it("has no buttons for a file that is not there, until it is", async () => {
 });
 
 it("says so where the recipe can't be read, here or by this computer", async () => {
-  const unreadable = { assetId: "a", word: "unreadable", primary: "original", canEditOriginal: false };
+  const unreadable = { assetId: "a", ...UNASKED, word: "unreadable", canEditOriginal: false };
   api.getEditRecipe.mockRejectedValue(new Error("busy"));
   show(photo("a"));
   await pass(150);

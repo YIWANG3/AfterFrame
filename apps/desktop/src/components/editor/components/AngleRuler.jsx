@@ -1,6 +1,6 @@
 // The free-angle ruler under the crop stage: a strip of degree ticks the
 // user drags sideways to turn the photo by tenths of a degree; a double
-// click puts it back to 0.
+// click puts it back to 0. `disabled`: there is no picture to turn.
 
 import { useEffect, useRef } from "react";
 import { clamp } from "../../../utils/math";
@@ -10,7 +10,7 @@ const RULER_W = 600;
 const TICK_RANGE = 45;
 const PX_PER_DEG = RULER_W / (TICK_RANGE * 2);
 
-export default function AngleRuler({ value, viewportWidth, viewportHeight, centerX, onChangeStart, onChange, onChangeEnd }) {
+export default function AngleRuler({ value, viewportWidth, viewportHeight, centerX, disabled, onChangeStart, onChange, onChangeEnd }) {
   const trackRef = useRef(null);
   const draggingRef = useRef(false);
 
@@ -117,7 +117,7 @@ export default function AngleRuler({ value, viewportWidth, viewportHeight, cente
 
   return (
     <div
-      className="pointer-events-auto absolute select-none"
+      className={`absolute select-none ${disabled ? "pointer-events-none opacity-35" : "pointer-events-auto"}`}
       // Over the photo and the crop's box (10), under the cards on either side (20): in a
       // narrow stage its ends go under them, its middle is what is dragged.
       style={{ left: `${left}px`, top: `${top}px`, width: `${RULER_W}px`, zIndex: 19 }}

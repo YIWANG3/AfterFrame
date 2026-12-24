@@ -68,6 +68,13 @@ export const SOURCE_KINDS = /* @__PURE__ */ Object.freeze([
   "blob", "library", "file", "personal-logo",
 ]);
 
+/** The photo itself among a document's `sources`, whatever else is there: every other one is a
+ *  picture made of it, and is named in the photo's `sourceVersions`, which this one is not. */
+export const SOURCE_ID = "s1";
+/** How such a picture was made: by a repaint, or of the photo with what was on it (a new
+ *  version of it that is edited on). */
+export const SOURCE_VIAS = /* @__PURE__ */ Object.freeze(["repaint", "flatten"]);
+
 export const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
 export const USER_FRAME_FORMAT = "frame-user@1";
 const COLLAGE_FORMAT = "collage@1";
@@ -399,11 +406,17 @@ function* unsupportedIn(doc, capabilities = null) {
   }
 }
 
+// Whether one of a photo's versions is another of the document's sources. (One of a sticker's
+// is a file, or pixels.)
+const isMadePicture = (layer, version) => layer.source?.kind === "source" && version?.source?.kind === "source";
+
 function* unsupportedInImage(layer, path, capabilities) {
   const lacks = lacksIn(capabilities);
   if (!SOURCE_KINDS.includes(layer.source?.kind)) yield { reason: "unknown-source", at: `${path}.source` };
   for (const [i, version] of list(layer.sourceVersions).entries()) {
-    if (!SOURCE_KINDS.includes(version?.source?.kind)) yield { reason: "unknown-source", at: `${path}.sourceVersions[${i}]` };
+    const at = `${path}.sourceVersions[${i}]`;
+    if (!SOURCE_KINDS.includes(version?.source?.kind)) yield { reason: "unknown-source", at };
+    else if (isMadePicture(layer, version) && typeof version.via === "string" && !SOURCE_VIAS.includes(version.via)) yield { reason: "unknown-source", at: `${at}.via` };
   }
   if (!FITS.includes(layer.fit)) yield { reason: "unsupported", at: `${path}.fit` };
   if (layer.matte != null && !MATTE_KINDS.includes(layer.matte.kind)) yield { reason: "unsupported", at: `${path}.matte.kind` };
@@ -832,6 +845,7 @@ function checkImage(layer, path, { doc, add }) {
   checkNumbers(layer.natural, ["w", "h"], `${path}.natural`, add);
   checkPhotoStyle(layer.style, `${path}.style`, add);
   checkLists(layer, ["adjustments", "masks", "sourceVersions"], `${path}.`, add);
+  checkSourceVersions(layer, path, doc, add);
   checkItems(layer.adjustments, `${path}.adjustments`, "adjustment", add);
   checkItems(layer.masks, `${path}.masks`, "mask", add);
   list(layer.adjustments).forEach((item, i) => checkMaskRef(item?.mask, layer.masks, `${path}.adjustments[${i}].mask`, add));
@@ -846,6 +860,21 @@ function checkImage(layer, path, { doc, add }) {
     ? cropFits(layer.geometry, d4Dims(layer.geometry.orient, aspect, 1))
     : cropFits(leastExtent(layer.geometry), { w: 1, h: 1 });
   if (!layer.geometry.overflow && !fits) add(`${path}.geometry.crop`, "crop-fits");
+}
+
+// The pictures made of the photo that it can be drawn from, each once: the photo itself is
+// none of them. A `via` nobody knows is a later version's (unsupportedInImage).
+function checkSourceVersions(layer, path, doc, add) {
+  const listed = new Set([SOURCE_ID]);
+  list(layer.sourceVersions).forEach((version, i) => {
+    if (!isMadePicture(layer, version)) return;
+    const at = `${path}.sourceVersions[${i}]`;
+    const { sid } = version.source;
+    if (!own(doc.sources, sid)) add(`${at}.source`, "source");
+    else if (listed.has(sid)) add(`${at}.source`, "source-version");
+    listed.add(sid);
+    if (typeof version.via !== "string") add(`${at}.via`, "via");
+  });
 }
 
 // The least of the photo a crop takes up, whatever the photo's shape: turned, its

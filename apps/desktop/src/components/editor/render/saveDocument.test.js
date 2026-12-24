@@ -33,6 +33,7 @@ const { createEditHistory } = await import("../doc/editHistory");
 const { resolveArtboard } = await import("../doc/layout");
 const { setExportScale } = await import("../doc/artboardCommands");
 const { photoDoc } = await import("../doc/photoDoc");
+const { takeSource } = await import("../doc/photoSources");
 const { EXIF, envOf: frameEnvOf } = await import("../doc/testing/todaysFrame");
 const { turnEdit } = await import("../state/cropGestures");
 const { BASE_STATE } = await import("../state/editorStateModel");
@@ -81,7 +82,7 @@ const AS = { savePath: "/out/photo_edited.png" };
 const CROP = { x: expect.closeTo(0.1, 12), y: expect.closeTo(0.05, 12), width: expect.closeTo(0.7, 12), height: expect.closeTo(0.8, 12) };
 // The whole pixels the plan cuts of its 1200 × 800, which the main process holds the file's to.
 const LATTICE = { expected: { extract: { left: 120, top: 40, width: 840, height: 640 }, bounds: { width: 1200, height: 800 } } };
-const OVER = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+const OVER = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false }, tooLargeLabel: "too large" };
 
 describe("a document that is the photo turned and cut", () => {
   it("is cut by the main process out of the photo's own file, at the quality of the document", async () => {
@@ -459,6 +460,56 @@ describe("a document saved at a size in px", () => {
   });
 });
 
+// The photo's own file is written over with its own pixels alone. A file that was saved is not
+// it (saveRecipe.test.js).
+describe("an edit on a picture that was made of the photo", () => {
+  const onRepaint = (entry) => ({
+    ...entry,
+    doc: takeSource(entry.doc, { sid: "s2", source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: entry.s1.w / entry.s1.h }, via: "repaint", at: "2026-12-23T09:00:00.000Z" }),
+  });
+
+  it.each([["the main process could cut", bare], ["is drawn on a canvas", text]])("that %s is not written over the photo", async (_, entry) => {
+    const made = onRepaint(entry);
+    for (const restore of [false, true]) {
+      const over = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore }, tooLargeLabel: "too large" };
+      await expect(saveDocument(made.doc, envOf(made), over)).rejects.toMatchObject({ reason: "version" });
+      expect(await saveDocument(entry.doc, envOf(entry), over)).toMatchObject({ assetId: "photo" }); // the photo's own is
+    }
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(2);
+  });
+
+  it("is a new file, of its pixels", async () => {
+    const made = onRepaint(bare);
+    expect(await saveDocument(made.doc, envOf(made), { ...AS, metadataPath: "/photos/original.jpg" })).toMatchObject({ route: "sharp" });
+    expect(api.processAndSave.mock.calls[0][0]).toMatchObject({ sourcePath: "/photos/photo.jpg", metadataPath: "/photos/original.jpg" });
+  });
+});
+
+// A new version of the photo, which the edit would go on from.
+describe("a new file that is to be as large as the photo", () => {
+  const WHOLE = { ...AS, tooLargeLabel: "not smaller" };
+
+  it("is not written where it would be smaller, and is where the main process cuts it whole", async () => {
+    const picture = Object.assign(r.picture("photo", text.s1.w, text.s1.h), { downsampled: true });
+    await expect(saveDocument(text.doc, envOf(text, { picture }), WHOLE)).rejects.toThrow("not smaller");
+    hooks().setCanvasAreaLimit(1000);
+    await expect(saveDocument(text.doc, envOf(text), WHOLE)).rejects.toThrow("not smaller");
+    expect(api.saveImage).not.toHaveBeenCalled();
+    expect(await saveDocument(text.doc, envOf(text), WHOLE)).toMatchObject({ route: "canvas", smaller: null });
+    expect(await saveDocument(bare.doc, envOf(bare, { picture }), WHOLE)).toMatchObject({ route: "sharp" });
+  });
+
+  // Nothing is too large then, and a smaller edit would not be written there either.
+  it("says that it can't be written there, where that is why the main process did not", async () => {
+    const picture = Object.assign(r.picture("photo", bare.s1.w, bare.s1.h), { downsampled: true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const [said, expected] of [["EROFS: read-only file system, open '/out/x.tmp'", /EROFS/], ["Input file has corrupt header", "not smaller"]]) {
+      api.processAndSave.mockRejectedValueOnce(new Error(`Error invoking remote method 'workspace:process-and-save': Error: ${said}`));
+      await expect(saveDocument(bare.doc, envOf(bare, { picture }), WHOLE), said).rejects.toThrow(expected);
+    }
+  });
+});
+
 describe("the steps of a save", () => {
   it("are said of the next save, the cut among them, and of no other", async () => {
     const steps = [];
@@ -654,7 +705,7 @@ describe("a layer behind part of the photo", () => {
   });
 
   it("is drawn the same over the photo itself, and no other file is written", async () => {
-    const target = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+    const target = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false }, tooLargeLabel: "too large" };
     expect(await save({ quarterTurns: 1, target })).toMatchObject({ assetId: "photo" });
     const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "overwrite");
     expect(Math.min(...seen)).toBeGreaterThan(100);
@@ -992,9 +1043,9 @@ describe("the artboard's slices", () => {
     expect(api.processAndSavePanels.mock.calls[1][0]).not.toHaveProperty("metadataPath");
   });
 
-  // A smaller picture of the photo (useEditorImage's, where the whole of it was not
-  // decoded): the main process cuts the file's own size, which the plan does not know, and
-  // what is handed back is of that, not of the plan's (D5's exception).
+  // A smaller picture of the photo (where the whole of it was not decoded): the main process
+  // cuts the file's own size, which the plan does not know, and what is handed back is of
+  // that, not of the plan's.
   it("of a smaller picture of the photo are the file's own size, as the main process cuts it", async () => {
     const picture = Object.assign(r.picture("photo", 600, 400), { downsampled: true });
     const { doc, env } = slicedOf(bare, 3, { picture });

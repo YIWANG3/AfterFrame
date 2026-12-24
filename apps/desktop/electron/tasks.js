@@ -73,6 +73,7 @@ function createTaskStarters({
         error: null,
         status: null,
         jobId: null,
+        origin: null,
         createdAt: null,
         updatedAt: null,
       };
@@ -103,6 +104,8 @@ function createTaskStarters({
       error: job.error || null,
       status,
       jobId: job.job_id,
+      // A repaint: the photo it was asked for (startAiRepaintTask).
+      origin: payload.origin_path ? { assetId: payload.origin_asset_id || null, path: payload.origin_path } : null,
       createdAt: job.created_at || null,
       updatedAt: job.updated_at || null,
     };
@@ -414,6 +417,10 @@ function createTaskStarters({
     return path.join(parsed.dir, `${parsed.name}_ai-repaint_${shortId}${ext}`);
   }
 
+  // One repaint at a time, whoever asks for it (the editor, an agent). A second
+  // start waits until the first has its row, and then finds it running.
+  let repaintStart = Promise.resolve();
+
   async function startAiRepaintTask(options) {
     const sourcePath = String(options?.sourcePath || "");
     const prompt = String(options?.prompt || "");
@@ -436,17 +443,23 @@ function createTaskStarters({
     const referencePaths = (Array.isArray(options?.referencePaths) ? options.referencePaths : [])
       .map((p) => String(p || "").trim())
       .filter(Boolean);
+    const started = repaintStart.then(() => createAiRepaintJob({ ...options, sourcePath, prompt, providerId, providerType, model, referencePaths }));
+    repaintStart = started.catch(() => {});
+    return started;
+  }
+
+  async function createAiRepaintJob({ sourcePath, prompt, providerId, providerType, model, referencePaths, ...options }) {
     const current = await latestJobStatus("ai_repaint");
-    if (current.running) {
-      return current;
-    }
+    if (current.running) return { ...current, alreadyRunning: true };
     const { apiKey, baseUrl } = await resolveProviderCredentials(providerId, providerType);
     if (!apiKey) {
       throw new Error(`No API token configured for provider.`);
     }
-    // Output lands next to the original file. For RAW the editor's sourcePath is
-    // the (catalog) preview, so callers pass outputBasePath = the original path.
-    const outputPath = options?.outputPath || deriveAiRepaintOutputPath(options?.outputBasePath || sourcePath);
+    // The version is of the original and lands next to it. The editor's
+    // sourcePath is not always it: the (catalog) preview of a RAW, the version
+    // in use. So callers pass outputBasePath = the original's path.
+    const originPath = options.outputBasePath || sourcePath;
+    const outputPath = options.outputPath || deriveAiRepaintOutputPath(originPath);
     // The sidecar writes the result next to the source; allow the renderer to
     // load it back via media:// (same as editor saves / crops / video proxies).
     // Repaint outputs aren't registered as catalog roots, so without this the
@@ -456,14 +469,18 @@ function createTaskStarters({
       provider: providerType,
       source_path: sourcePath,
       output_path: outputPath,
+      // Whose repaint it is, as the renderer knows the photo: a window that
+      // did not start the job (or was closed since) tells by it.
+      origin_path: originPath,
+      origin_asset_id: options.originAssetId || null,
       prompt,
-      aspect_ratio: options?.aspectRatio || null,
-      image_size: options?.resolution ? String(options.resolution).toUpperCase() : null,
-      temperature: typeof options?.temperature === "number" ? options.temperature : null,
+      aspect_ratio: options.aspectRatio || null,
+      image_size: options.resolution ? String(options.resolution).toUpperCase() : null,
+      temperature: typeof options.temperature === "number" ? options.temperature : null,
       model,
       // The folder the editor was opened from, when its box is ticked: the
       // job puts the result there (it may finish after the editor closes).
-      collection_id: options?.collectionId ? String(options.collectionId) : null,
+      collection_id: options.collectionId ? String(options.collectionId) : null,
       reference_paths: referencePaths,
     };
     const job = await createJob("ai_repaint", payload);
@@ -472,8 +489,7 @@ function createTaskStarters({
       provider: providerType,
       inputPath: sourcePath,
       outputPath,
-      // The version is of the original: for a RAW, the RAW, not its preview.
-      originPath: options?.outputBasePath || sourcePath,
+      originPath,
       prompt,
       aspectRatio: payload.aspect_ratio,
       imageSize: payload.image_size,

@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createDialogs } = require("../../../electron/ipc/dialogs");
 const { register } = require("./repaint");
+const mcpTools = require("./mcpTools");
 
 // Every folder these tests make goes when the file is done (review
 // 2026-11-27: each run left its folders in the temp dir).
@@ -20,7 +21,7 @@ const DEFAULT_DIR = os.tmpdir();
 const BrowserWindow = { fromWebContents: (sender) => ({ id: sender.id }) };
 const event = { sender: { id: 7 } };
 
-function registered(pick, { settings = {}, userData = tempDir("af-repaint-") } = {}) {
+function registered(pick, { settings = {}, userData = tempDir("af-repaint-"), jobs = {}, catalogPath = "/c.afcatalog" } = {}) {
   const calls = [];
   const dialog = { showOpenDialog: async (...args) => { calls.push(args); return pick; } };
   const handlers = new Map();
@@ -30,18 +31,21 @@ function registered(pick, { settings = {}, userData = tempDir("af-repaint-") } =
   register({
     app: { getPath: () => userData },
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
-    commands: { listRepaintHistory: async (assetPath) => [{ for: assetPath }] },
+    commands: {
+      listRepaintHistory: async (assetPath) => [{ for: assetPath }],
+      getJob: async (id) => jobs[id]?.() ?? null,
+    },
     dialogs: createDialogs({
       dialog, BrowserWindow, platform: "darwin",
       readAppSettings: () => stored,
       updateAppSettings: async (mutate) => { stored = await mutate(stored); return stored; },
     }),
-    catalog: { state: () => ({ currentCatalogPath: "/c.afcatalog" }) },
+    catalog: { state: () => ({ currentCatalogPath: catalogPath, catalogHasDb: () => true }) },
     media: { addAllowedMediaDir: (dir) => allowed.push(dir) },
     tasks: {
       startAiRepaintTask: async (options) => { started.push(options); return { jobId: "j1", status: "queued" }; },
-      latestJobStatus: async () => null,
-      formatJobStatus: (s) => s,
+      latestJobStatus: async (type) => jobs.latest(type),
+      formatJobStatus: (job) => ({ jobId: job?.id ?? null }),
     },
   });
   return { handlers, calls, allowed, started, settings: () => stored, userData };
@@ -59,6 +63,18 @@ test("start forwards to the host's task starter; history asks the sidecar, [] wi
   assert.deepEqual(started, [{ sourcePath: "/p.jpg", prompt: "x" }]);
   assert.deepEqual(await handlers.get("workspace:list-repaint-history")(event, "/p.jpg"), [{ for: "/p.jpg" }]);
   assert.deepEqual(await handlers.get("workspace:list-repaint-history")(event, ""), []);
+});
+
+test("status: the job asked for, or the latest; the sidecar failing is not known, which is not over", async () => {
+  const fails = () => { throw new Error("sidecar gone"); };
+  const status = (options, over) => registered({ canceled: true }, over).handlers.get("workspace:ai-repaint-status")(event, options);
+  const jobs = { latest: (type) => ({ jobId: `latest ${type}` }), r1: () => ({ id: "r1" }), r2: fails };
+  assert.deepEqual(await status({ jobId: "r1" }, { jobs }), { jobId: "r1" });
+  assert.deepEqual(await status(undefined, { jobs }), { jobId: "latest ai_repaint" });
+  await assert.rejects(status({ jobId: "r2" }, { jobs }), /sidecar gone/);
+  // No such job (another catalog was opened), and no catalog: an empty status.
+  assert.deepEqual(await status({ jobId: "r3" }, { jobs }), { jobId: null });
+  assert.deepEqual(await status({ jobId: "r1" }, { jobs, catalogPath: null }), { jobId: null });
 });
 
 test("styles: null until saved, then the saved JSON under userData/afterframe/", async () => {
@@ -95,4 +111,51 @@ test("the picker opens in the folder it was last used in, and remembers the new 
   const gone = registered({ canceled: true }, { settings: { pickerDirs: { repaintReference: path.join(DEFAULT_DIR, "no-such-folder-af") } } });
   await gone.handlers.get("workspace:pick-repaint-refs")(event);
   assert.equal(gone.calls[0][0].defaultPath, undefined);
+});
+
+// The tool on a host whose starter gives `answer`: what it starts is put in `started`.
+function repaintAsset({ answer = { jobId: "r1", status: "queued", origin: { assetId: "a.jpg", path: "/photos/a.jpg" } }, started = [], said = [] } = {}) {
+  const [tool] = mcpTools({
+    requireCatalog: () => {},
+    commands: { assetDetail: async ({ assetId }) => ({ asset_id: assetId, image_path: `/photos/${assetId}` }) },
+    // A RAW's is a render of it: what opens as a picture in the RAW itself can be its thumbnail.
+    editSourceFor: async ({ image_path: file }) => ({ path: file.endsWith(".dng") ? `/renders/${path.basename(file)}.jpg` : file }),
+    deps: {
+      activeRepaintProvider: () => ({ provider: { id: "p", type: "openai", name: "Mine" }, model: "m" }),
+      startAiRepaintTask: async (options) => { started.push(options); return answer; },
+      broadcastCatalogChanged: (...args) => said.push(args),
+    },
+  });
+  return tool;
+}
+
+test("repaint_asset: made from the picture the editor edits the photo from, of the photo that was named", async () => {
+  const started = [];
+  const said = [];
+  const tool = repaintAsset({ started, said });
+  const answer = await tool.handler({ asset_id: "a.jpg", prompt: "warmer" });
+  assert.deepEqual({ ...answer, note: null }, { job_id: "r1", already_running: false, status: "queued", provider: "Mine", note: null });
+  assert.deepEqual(said, [["jobs", { jobId: "r1", jobType: "ai_repaint" }]]);
+  await tool.handler({ asset_id: "b.dng", prompt: "warmer", reference_asset_ids: ["a.jpg", "c.dng"], reference_paths: ["/refs/d.jpg"] });
+  assert.deepEqual(started.map(({ sourcePath, outputBasePath, originAssetId, referencePaths }) => [sourcePath, outputBasePath, originAssetId, referencePaths]), [
+    ["/photos/a.jpg", "/photos/a.jpg", "a.jpg", []],
+    ["/renders/b.dng.jpg", "/photos/b.dng", "b.dng", ["/photos/a.jpg", "/renders/c.dng.jpg", "/refs/d.jpg"]],
+  ]);
+});
+
+// One repaint at a time: the answer is the job that is running, whatever was asked for.
+test("repaint_asset: with a repaint running it says that none was started, and of which photo the one is", async () => {
+  const running = (origin) => ({ jobId: "r0", status: "running", running: true, alreadyRunning: true, origin });
+  const ask = (origin) => repaintAsset({ answer: running(origin) }).handler({ asset_id: "a.jpg", prompt: "warmer" });
+
+  const other = await ask({ assetId: "b.jpg", path: "/photos/trip/b.jpg" });
+  assert.match(other.note, /^Nothing was started.*\/photos\/trip\/b\.jpg \(asset_id b\.jpg\) is running already/);
+  // Whose provider it goes to is not known: the one in use can be another by now.
+  assert.deepEqual({ ...other, note: null }, { job_id: "r0", already_running: true, status: "running", note: null });
+  assert.match((await ask({ assetId: "a.jpg", path: "/photos/a.jpg" })).note, /^Nothing was started.*, and one of this photo is running already/);
+  // One of a photo that is not in the library, and one that does not say, as an older version's.
+  const unlisted = await ask({ assetId: null, path: "/desk/c.jpg" });
+  assert.match(unlisted.note, /\/desk\/c\.jpg/);
+  assert.doesNotMatch(unlisted.note, /asset_id/);
+  assert.match((await ask(null)).note, /^Nothing was started.*, and one is running already\./);
 });

@@ -15,6 +15,7 @@ vi.mock("../../../api", () => ({ default: {} }));
 
 const { createBlobStore } = await import("../doc/blobStore");
 const { addAttached, photoOf, setNodeFields } = await import("../doc/commands");
+const { takeSource } = await import("../doc/photoSources");
 const { attachedFromLegacy } = await import("../doc/legacyLayers");
 const { createTransition } = await import("../doc/transition");
 const { setSliceCount } = await import("../doc/slices");
@@ -32,7 +33,9 @@ const [behind] = layerGroups().depth();
 
 const ORIGIN = "/photos/photo.jpg";
 const AS = { savePath: "/out/photo_edited.jpg", originPath: ORIGIN };
-const RECIPE = { source: { assetId: "a", path: ORIGIN, rendition: "original", version: "as loaded" }, provenance: { via: "editor" } };
+const RECIPE = {
+  sources: { s1: { assetId: "a", path: ORIGIN, rendition: "original", version: "as loaded", pixelPath: ORIGIN } }, provenance: { via: "editor" },
+};
 const printOf = (file) => ({ size: file.length, mtimeMs: 1, quick: "0".repeat(40) });
 const sha1 = (data) => [...data].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(40, "0");
 
@@ -46,9 +49,9 @@ beforeEach(() => {
     has: vi.fn(() => true),
     fileVersion: vi.fn(async () => "as loaded"),
     // The main process's (electron/ipc/editAssets.js), its files left out.
-    prepareEditRecipe: vi.fn(async ({ doc, blobs, source: { version, pixelPath, ...source } }) => {
+    prepareEditRecipe: vi.fn(async ({ doc, blobs, sources: { s1: { version, pixelPath, ...source } } }) => {
       const stored = storedDoc(doc, {
-        source: { ...source, fingerprint: printOf(version) },
+        sources: { s1: { ...source, fingerprint: printOf(version) } },
         keep: (ref) => (ref.kind === "blob" ? { kind: "asset", sha1: sha1(blobs[ref.sha1]), ext: "png" } : undefined),
       });
       const problem = checkStoredDoc(stored);
@@ -87,6 +90,10 @@ const envOf = (entry, more = {}) => {
 const save = (entry, target = {}, env = {}) => saveDocument(entry.doc, envOf(entry, env), { ...AS, recipe: RECIPE, ...target });
 const registered = () => bridge.quickRegister.mock.calls;
 const recipes = () => registered().map(([, , given]) => given.editRecipe);
+// A document whose photo is drawn from a picture that was made of it, the photo's own shape.
+const onRepaint = ({ doc, s1 }) => takeSource(doc, {
+  sid: "s2", source: { assetId: "r", path: "/photos/repaint.png", s1Aspect: s1.w / s1.h }, via: "repaint", at: "2026-12-23T09:00:00.000Z",
+});
 const preparedDoc = async () => (await bridge.prepareEditRecipe.mock.results[0].value).doc;
 
 // Sound, and the document it was made with again once it is read back.
@@ -109,8 +116,7 @@ describe("a new file's recipe", () => {
     expect(recipe.render).toEqual({ route: "sharp", app: APP_VERSION, maskKeys: null });
     expect(recipe.provenance).toEqual({ via: "editor", batchId: null, derivedFrom: null, at: expect.any(String) });
     expect(recipe.doc.sources.s1).toMatchObject({ assetId: "a", path: ORIGIN, rendition: "original", fingerprint: printOf("as loaded") });
-    // What the main process is told of the photo: what was read, besides what is known of it.
-    expect(bridge.prepareEditRecipe.mock.calls[0][0].source).toEqual({ ...RECIPE.source, pixelPath: ORIGIN });
+    expect(bridge.prepareEditRecipe.mock.calls[0][0].sources).toEqual(RECIPE.sources);
   });
 
   it("is prepared with the hash of the LUT it is graded by, where the grade knows it", async () => {
@@ -238,7 +244,7 @@ describe("a save without a recipe", () => {
     bridge.has.mockReturnValue(true);
     expect(await save(bare, { recipe: null })).not.toHaveProperty("recipe");
     expect(registered()[1]).toEqual([AS.savePath, ORIGIN]);
-    await save(bare, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "" } });
+    await save(bare, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false } });
     expect(registered()).toHaveLength(2);
     expect(bridge.prepareEditRecipe).not.toHaveBeenCalled();
   });
@@ -257,7 +263,7 @@ describe("a file that was saved, written over from its photo", () => {
     const { sourcePath, savePath, quality, ...transform } = bridge.processAndSave.mock.calls[0][0];
     const saved = await over(bare, { quality: 70 });
     const [[id, { recipe, ...edit }]] = written();
-    expect([id, edit]).toEqual(["1", { transform, quality, from: { path: sourcePath, metadataPath: null, version: "of its own file" } }]);
+    expect([id, edit]).toEqual(["1", { transform, quality, from: { path: sourcePath, version: "of its own file", metadataPath: null, metadataVersion: null } }]);
     expect(saved).toMatchObject({ assetId: "post", path: "/out/post.jpg", route: "sharp", recipe: { stored: true } });
     // But for what only the file says, which the main process puts in it.
     const [{ file, provenance, ...copys }] = recipes();
@@ -271,19 +277,28 @@ describe("a file that was saved, written over from its photo", () => {
     const [[, bytes]] = bridge.saveImage.mock.calls;
     expect(await over(text, { quality: 70 })).toMatchObject({ route: "canvas", assetId: "post", recipe: { stored: true } });
     const [[id, { recipe, ...edit }]] = written();
-    expect([id, edit]).toEqual(["1", { bytes, quality: 70, from: { path: ORIGIN, metadataPath: null, version: "of its own file" } }]);
+    expect([id, edit]).toEqual(["1", { bytes, quality: 70, from: { path: ORIGIN, version: "of its own file", metadataPath: null, metadataVersion: null } }]);
     expect(recipe).toMatchObject({ render: { route: "canvas" }, doc: recipes()[0].doc });
     expect(encodeCanvas.mock.calls[1].slice(1)).toEqual(encodeCanvas.mock.calls[0].slice(1));
   });
 
-  it("has a RAW's EXIF from the RAW, not the picture it is cut of", async () => {
-    await over(bare, { metadataPath: "/raws/photo.cr3" });
-    expect(written()[0][1].from).toEqual({ path: ORIGIN, metadataPath: "/raws/photo.cr3", version: "of its own file" });
+  it("has a RAW's EXIF from the RAW, not the picture it is cut of, each held to its own version", async () => {
+    await over(bare, { metadataPath: "/raws/photo.cr3", overwrite: { id: "1", from: { version: null, metadataVersion: "of the RAW" } } });
+    expect(written()[0][1].from).toEqual({ path: ORIGIN, version: null, metadataPath: "/raws/photo.cr3", metadataVersion: "of the RAW" });
+  });
+
+  // What was made of the photo is no photo's only copy to be written over with: a file that
+  // was saved is, the photo itself never (saveDocument.test.js).
+  it("is drawn from the version of the photo that is in use, with the photo's own EXIF", async () => {
+    const { picture } = envOf(bare).sources.s1;
+    const sources = { s2: { picture, pixelPath: "/photos/repaint.png", version: "as loaded" } };
+    await over({ ...bare, doc: onRepaint(bare) }, { metadataPath: ORIGIN, overwrite: { id: "1", from: { version: "of the repaint", metadataVersion: "of the photo" } } }, { sources });
+    expect(written()[0][1].from).toEqual({ path: "/photos/repaint.png", version: "of the repaint", metadataPath: ORIGIN, metadataVersion: "of the photo" });
   });
 
   it("is of any size, as a new file is: the photo itself is not there to be made smaller", async () => {
     const half = setExportScale(bare.doc, { mode: "long-edge", px: 420 });
-    const photo = { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+    const photo = { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false }, tooLargeLabel: "too large" };
     await expect(save({ ...bare, doc: half }, photo)).rejects.toThrow(OverwriteRefused);
     expect(await over({ ...bare, doc: half })).toMatchObject({ width: 420, height: 320 });
     const { picture, ...source } = envOf(text).sources.s1;
@@ -322,7 +337,7 @@ describe("what a save says it is without", () => {
   it("is the stickers that were not drawn, in one file, in slices and over the photo", async () => {
     const missing = { drawLayersToCtx: () => {}, missing: () => ({ stickers: ["a", "b"] }) };
     expect(await save(text, {}, { pictures: missing })).toMatchObject({ missing: 2 });
-    expect(await save(text, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "" } }, { pictures: missing })).toMatchObject({ missing: 2 });
+    expect(await save(text, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false } }, { pictures: missing })).toMatchObject({ missing: 2 });
     const env = envOf(text, { pictures: missing });
     expect(await saveDocument(setSliceCount(text.doc, 2, env.layout), env, { slices: { savePaths: ["/out/1.jpg", "/out/2.jpg"] } })).toMatchObject({ missing: 2 });
     expect(await save(text)).not.toHaveProperty("missing");

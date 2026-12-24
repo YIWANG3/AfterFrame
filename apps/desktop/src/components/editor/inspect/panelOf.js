@@ -66,14 +66,15 @@ export const followTool = (tool, kinds) => (canEdit(tool, kinds) ? tool : "inspe
  *   camera: the template has a camera the photo plays back on
  *   element: the layer is a template's element
  *   lut: this version has the LUT tool
+ *   versions: the photo has some, or can be saved as one
  *   align: there are two or more that can be aligned, layers and groups
  *   opacity: there are two or more that have an opacity
  */
-export function sectionsOf(panel, { camera = false, element = false, lut = false, align = false, opacity = false } = {}) {
+export function sectionsOf(panel, { camera = false, element = false, lut = false, versions = false, align = false, opacity = false } = {}) {
   switch (panel) {
     case "artboard": return ["templates", "artboard", ...(camera ? ["camera"] : []), "add"];
     case "instance": return ["templates", ...(camera ? ["camera"] : [])];
-    case "image": return ["crop", ...(lut ? ["lut"] : []), "depth"];
+    case "image": return ["crop", ...(lut ? ["lut"] : []), "cutout", "repaint", ...(versions ? ["versions"] : []), "depth"];
     case "layer": return [...(element ? ["template", "element"] : []), "inspector"];
     case "group": return ["opacity"];
     case "multi": return [...(align ? ["align"] : []), ...(opacity ? ["opacity"] : [])];

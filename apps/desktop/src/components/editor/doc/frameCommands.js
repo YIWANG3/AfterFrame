@@ -19,6 +19,7 @@ import { keepColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
 import { leavesOn, placeIn, topmost, withChildren } from "./nodeTree";
+import { sourceEntry } from "./photoSources";
 import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
@@ -50,10 +51,11 @@ function frameIn(doc) {
   return frame;
 }
 
+const shapeOf = (doc) => sourceEntry(doc).s1Aspect;
+
 // The photo's content, its short edge one R.
 function contentOf(doc) {
-  const { geometry, source: { sid } } = photoOf(doc);
-  const { s3 } = makeFrames(geometry, { s1: { w: doc.sources[sid].s1Aspect, h: 1 } });
+  const { s3 } = makeFrames(photoOf(doc).geometry, { s1: { w: shapeOf(doc), h: 1 } });
   const short = Math.min(s3.w, s3.h);
   return { w: s3.w / short, h: s3.h / short };
 }
@@ -227,11 +229,11 @@ function withPad(doc, pad) {
 }
 
 /**
- * The margins of a frame around a camera, once the photo's geometry is another: how big
- * the camera is, and a built-in template's unit with it, goes by the shape of what it is
- * around, and so do its margins, as the user left them. Otherwise a narrow crop's words,
- * which grow with the unit, are on the photo.
- * @param {object} out   the document with its new geometry
+ * The margins of a frame around a camera, once the photo's geometry is another, or the
+ * picture it is drawn from: how big the camera is, and a built-in template's unit with it,
+ * goes by the shape of what it is around, and so do its margins, as the user left them.
+ * Otherwise a narrow crop's words, which grow with the unit, are on the photo.
+ * @param {object} out   the document with its new geometry, or its new source
  * @param {object} doc   it, before
  * @param {object} options
  *   head: the document of the history's current step. Margins that are that one's, seen
@@ -242,7 +244,8 @@ function withPad(doc, pad) {
 export function withCameraPad(out, doc, { head = null, exif } = {}) {
   const frame = frameOf(out);
   const mockup = frame?.params.mockup;
-  if (!mockup || photoOf(out).geometry === photoOf(doc).geometry) return out;
+  // An uncropped photo has the very same geometry on a picture of another shape.
+  if (!mockup || (photoOf(out).geometry === photoOf(doc).geometry && shapeOf(out) === shapeOf(doc))) return out;
   const unitIn = (at) => unitOf(at, componentOf(out, frame), settledMockup(at, mockup, exif) ?? mockup);
   const padOf = (at) => boardOf(at).size.pad;
   const padFrom = (from, to) => scaledBy(padOf(from), unitIn(to) / unitIn(from));

@@ -21,14 +21,14 @@ describe("the history over long edits with groups", () => {
 
   it.each(Array.from({ length: EDITS }, (_, i) => [i + 1]))("edit %i", (n) => {
     const before = report.steps;
-    ({ ops } = runEdit(((SEED - 1) * EDITS + n) * 15485863, report, { groups: true }));
+    ({ ops } = runEdit(((SEED - 1) * EDITS + n) * 15485863, report, { groups: true, pictures: n % 2 === 0 }));
     expect(report.steps - before).toBe(STEPS);
   });
 
   it("did everything there is, with groups on both sides and one in another", ({ skip }) => {
     skip(report.steps < EDITS * STEPS, "not all the edits ran");
     expect([...report.done].sort()).toEqual(ops.sort());
-    const counts = ["off", "on", "hidden", "stale", "groupedOnPhoto", "groupedOnBoard", "nested", "pasted"].map((name) => [name, report[name]]);
+    const counts = ["off", "on", "hidden", "stale", "groupedOnPhoto", "groupedOnBoard", "nested", "pasted", "home"].map((name) => [name, report[name]]);
     expect(counts.filter(([, count]) => !(count > 0))).toEqual([]);
   });
 });

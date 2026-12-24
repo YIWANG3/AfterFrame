@@ -16,6 +16,7 @@ import {
 import { resolveArtboard } from "./layout";
 import { gathered, placeIn } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { takeSource } from "./photoSources";
 import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
 
@@ -390,6 +391,21 @@ describe("a frame around a camera", () => {
     const doc = make();
     const cut = setGeometry(doc, { ...photoOf(doc).geometry, crop: CROPS[1] });
     expect(withCameraPad(cut, doc, CANON)).toBe(cut);
+  });
+
+  // An uncropped photo's geometry is the same one: what it is around is not.
+  it("on a picture of another shape has its margins in the camera's units there, and in one of the same shape keeps them", () => {
+    const doc = of("camera-screen");
+    const drawnFrom = (s1Aspect) => {
+      const at = "2026-12-23T09:00:00.000Z";
+      return takeSource(doc, { sid: "s2", source: { assetId: 2, path: "/r.png", s1Aspect }, via: "repaint", at });
+    };
+    const square = withCameraPad(drawnFrom(1), doc, CANON);
+    expect(photoOf(square).geometry).toBe(photoOf(doc).geometry);
+    expect(padOf(square).bottom).toBeCloseTo((padOf(doc).bottom * unitIn(square)) / unitIn(doc), 9);
+    expect(padOf(square).bottom).not.toBeCloseTo(padOf(doc).bottom, 2);
+    const same = drawnFrom(doc.sources.s1.s1Aspect);
+    expect(withCameraPad(same, doc, CANON)).toBe(same);
   });
 
   it("margins that are others on the same geometry are the user's", () => {

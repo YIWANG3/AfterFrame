@@ -77,6 +77,19 @@ describe("the layers menu", () => {
     }
   });
 
+  it("has Save as New Version where it is given it, before Copy, greyed while it can't be saved, its title why", () => {
+    const NEW = { disabled: false, reason: null, busy: false };
+    const groups = menuItems({ can: ALL, actions: ACTIONS, newVersion: NEW }, t).map((group) => group.map(({ key }) => key));
+    expect(groups.slice(4)).toEqual([["attach"], ["newVersion"], ["copy", "paste"], ["delete"]]);
+    const said = (newVersion) => {
+      const { label, keys, enabled, title } = byKey({ newVersion: { ...NEW, ...newVersion } }).newVersion;
+      return [label, keys, enabled, title];
+    };
+    expect(said()).toEqual(["layers.menu.newVersion", "", true, undefined]);
+    expect(said({ busy: true })).toEqual(["layers.menu.newVersion", "", false, undefined]);
+    expect(said({ disabled: true, reason: "Nothing to save" })).toEqual(["layers.menu.newVersion", "", false, "Nothing to save"]);
+  });
+
   it("says Show and Unlock where that is what they do", () => {
     expect([byKey({ hides: true, locks: true }).toggleVisible.label, byKey({ hides: true, locks: true }).toggleLock.label])
       .toEqual(["layers.menu.hide", "layers.menu.lock"]);

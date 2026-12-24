@@ -1,6 +1,7 @@
 // A part of the photo as a picture of its own: the crop box, or a `region` in
 // its place, turned, mirrored and straightened as it is on screen. No LUT, no
-// layers, no border. What the sticker tool hands to the segmentation tool.
+// layers, no border. What the sticker tool hands to the segmentation tool, and what it
+// cuts a subject that goes on the photo out of (cutoutLayer.js).
 //
 // It is the photo's layer at the plan's `geometry` stage (renderPlan.js, R4's 丙 13),
 // drawn by the canvas executor's paint() from the photo's own pixels: a document of
@@ -19,12 +20,13 @@ export { MIN_REGION_EDGE, REGION_MAX_EDGE, planRegion };
 /**
  * The plan of a part of the photo: the layer of a document of the photo alone, of
  * `geometry`, at its geometry stage, cut to `region` where there is one. `s1` is the
- * photo's size { w, h }. Its image op says the size and the matrix (planRegion's), and
+ * photo's size { w, h }, `maxEdge` how long the picture is at most (REGION_MAX_EDGE where
+ * it is not given). Its image op says the size and the matrix (planRegion's), and
  * whether a side is too short (`tooSmall`).
  */
-export function regionPlanOf({ geometry, region = null, s1 }) {
+export function regionPlanOf({ geometry, region = null, s1, maxEdge }) {
   const doc = photoDoc({ s1, photo: { geometry } });
-  return planDocument(doc, null, { kind: "layer", stage: "geometry", region }, { sources: { s1: { w: s1.w, h: s1.h } } });
+  return planDocument(doc, null, { kind: "layer", stage: "geometry", region, maxEdge }, { sources: { s1: { w: s1.w, h: s1.h } } });
 }
 
 // The plan's picture, on a canvas that keeps the photo's transparency: the photo of its
@@ -37,9 +39,10 @@ export function renderPhotoRegion(source, plan) {
   return canvas;
 }
 
-// The same as the bytes of a PNG: { pngBytes, width, height }, or
-// { tooSmall: true }. `source` is the decoded photo: an <img>, or the canvas
-// that stands in for one too large to decode (useEditorImage).
+// The same as the bytes of a PNG, and the plan it was drawn by, which says where in the
+// photo each of its pixels is: { pngBytes, width, height, plan }, or { tooSmall: true }.
+// `source` is the decoded photo: an <img>, or the canvas that stands in for one too large
+// to decode (loadPicture).
 export async function photoRegionPng(source, { geometry, region = null }) {
   const { width, height } = getSourceDimensions(source);
   const plan = regionPlanOf({ geometry, region, s1: { w: width, h: height } });
@@ -49,7 +52,7 @@ export async function photoRegionPng(source, { geometry, region = null }) {
   const canvas = renderPhotoRegion(source, plan);
   try {
     const pngBytes = await encodeCanvas(canvas, "image/png", undefined, null, { by: "sticker" });
-    return { pngBytes, width: plan.size.w, height: plan.size.h };
+    return { pngBytes, width: plan.size.w, height: plan.size.h, plan };
   } finally {
     releaseCanvasImage(canvas);
   }

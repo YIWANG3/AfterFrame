@@ -29,7 +29,7 @@ import { collectionMethods } from "./collections";
 import { fileMethods, activeImportJob } from "./files";
 import { settingsMethods } from "./settings";
 import { editorMethods } from "./editor";
-import { aiMethods } from "./ai";
+import { activeRepaintJob, aiMethods } from "./ai";
 import { annotationMethods, activeAnnotationJob } from "./annotation";
 
 // The flag the e2e-web specs start the page with (playwright.web.config.js).
@@ -68,7 +68,7 @@ export const browserBridge = {
   getPeopleSettings: async () => ({}),
 
   // ── jobs: the two the browser runs itself ──
-  getActiveJobs: async () => [activeImportJob(), activeAnnotationJob()].filter(Boolean),
+  getActiveJobs: async () => [activeImportJob(), activeAnnotationJob(), activeRepaintJob()].filter(Boolean),
 
   // ── subscriptions (synchronous; return unsubscribe) ──
   onCatalogChanged: subscribe(listeners.catalogChanged),

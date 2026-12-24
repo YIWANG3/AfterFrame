@@ -1,6 +1,6 @@
 // Unified background-activity popover: every running job (import, previews,
-// enrichment, AI annotation, AI repaint) with live progress and a cancel
-// button, plus the most recent finished job for context. Driven entirely by
+// enrichment, AI annotation, AI repaint) with live progress and, where that
+// stops it, a cancel button, plus the most recent finished job for context. Driven entirely by
 // the workspace's unified job poller (workspace.jobs / lastFinishedJob).
 
 import { useRef, useState } from "react";
@@ -14,6 +14,8 @@ import {
   CheckCircle2, TriangleAlert, XCircle, CircleSlash, RectangleVertical,
   Copy, FileCheck, FolderSync,
 } from "lucide-react";
+import api from "../api";
+import { UNSTOPPABLE_JOBS } from "../../shared/jobs.mjs";
 
 export const JOB_META = {
   import: { label: "Import", icon: FolderInput },
@@ -30,6 +32,9 @@ export const JOB_META = {
   watched_scan: { label: "Synced folder check", icon: FolderSync },
   verify: { label: "Verify Files", icon: FileCheck },
 };
+
+/** Whether a job has a Cancel: nothing does on the web, where the bridge can't. */
+export const isCancellable = (job) => api.has("cancelJob") && !UNSTOPPABLE_JOBS.has(job.jobType);
 
 // The sidecar names a job's phase in English ("Match with RAW"); its key is
 // what gets translated, with that name as the fallback for a phase this
@@ -136,7 +141,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                 const pausable = ["people_index", "local_ocr", "semantic"].includes(job.jobType) && !cancelling;
                 const paused = job.status === "paused";
                 return (
-                  <div key={job.jobId} className="px-2.5 py-2">
+                  <div key={job.jobId} data-testid="activity-job" className="px-2.5 py-2">
                     <div className="flex items-center gap-2">
                       <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
                       <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-text">{t(`activity.jobs.${job.jobType}`, meta.label)}</span>
@@ -153,18 +158,20 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                           {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        title={cancelling ? t("activity.cancelling") : t("activity.cancel")}
-                        disabled={cancelling}
-                        onClick={() => onCancel?.(job.jobId)}
-                        className={cx(
-                          "shrink-0 rounded p-0.5 transition-colors",
-                          cancelling ? "cursor-default text-muted2 opacity-50" : "text-muted2 hover:bg-hover hover:text-red-400",
-                        )}
-                      >
-                        <Ban className="h-3 w-3" />
-                      </button>
+                      {isCancellable(job) && (
+                        <button
+                          type="button"
+                          title={cancelling ? t("activity.cancelling") : t("activity.cancel")}
+                          disabled={cancelling}
+                          onClick={() => onCancel?.(job.jobId)}
+                          className={cx(
+                            "shrink-0 rounded p-0.5 transition-colors",
+                            cancelling ? "cursor-default text-muted2 opacity-50" : "text-muted2 hover:bg-hover hover:text-red-400",
+                          )}
+                        >
+                          <Ban className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
                     <div title={job.result?.space_wait?.path} className="mt-1 pl-[22px] text-[10px] text-muted2">
                       {cancelling ? t("activity.cancelling") : jobLine(job, t)}

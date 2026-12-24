@@ -32,6 +32,13 @@ const text = (patch) => createTextLayer({ id: "x", place: { h: { edge: "left", d
 const logo = (source, patch) => createImageLayer({ id: "x", source, height: 0.1, place: place(), ...patch });
 const NO_WORD = { toString: 1, valueOf: 1 }; // not a string, and none can be made of it
 const attached = (patch) => createTextLayer({ id: "x", anchor: { u: 0.5, v: 0.5 }, ...patch });
+// The photo's sources with a repaint of it, `sid`, which it is drawn from; `version` is what
+// is otherwise in the photo's list of them.
+function repaint(doc, { sid = "s2", ...version } = {}) {
+  doc.sources[sid] ??= { ...copy(doc.sources.s1), assetId: 9, path: "/photos/a_repaint.png" };
+  photo(doc).source = { kind: "source", sid };
+  photo(doc).sourceVersions.push({ source: { kind: "source", sid }, via: "repaint", at: "2026-12-23T09:00:00.000Z", job: "job-1", ...version });
+}
 const wash = (patch) => createShapeLayer({ id: "w", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1, ...patch });
 
 // ── The examples ─────────────────────────────────────────────────────────────
@@ -53,6 +60,11 @@ const BROKEN = [
   ["no artboard", (d) => { d.artboards = []; }, "artboards", "artboard-count"],
   ["two artboards", (d) => { d.artboards.push({ ...copy(board(d)), id: "ab2", children: [] }); }, "artboards", "artboard-count", "driver"],
   ["an artboard that is not one", (d) => { d.artboards = [null]; }, "artboards[0]", "bad-node"],
+  ["a picture made of the photo that is not there", (d) => { repaint(d); photo(d).source.sid = "s1"; delete d.sources.s2; }, "artboards[0].children[0].sourceVersions[0].source", "source"],
+  ["a picture made of the photo by a name every object has", (d) => { repaint(d, { source: { kind: "source", sid: "constructor" } }); }, "artboards[0].children[0].sourceVersions[0].source", "source"],
+  ["the photo itself among the pictures made of it", (d) => { repaint(d, { source: { kind: "source", sid: "s1" } }); }, "artboards[0].children[0].sourceVersions[0].source", "source-version"],
+  ["a picture made of the photo that is there twice", (d) => { repaint(d); repaint(d, { via: "flatten" }); }, "artboards[0].children[0].sourceVersions[1].source", "source-version"],
+  ["a picture made of the photo nobody says how", (d) => { repaint(d, { via: undefined }); }, "artboards[0].children[0].sourceVersions[0].via", "via"],
   ["a source without a shape", (d) => { d.sources.s1.s1Aspect = 0; }, 'sources["s1"].s1Aspect', "s1-aspect"],
   ["a source that is not there", (d) => { photo(d).source.sid = "s9"; }, "artboards[0].children[0].source", "source"],
   ["something that is not a node", (d) => { board(d).children.push(null); }, "artboards[0].children[3]", "bad-node"],
@@ -385,6 +397,19 @@ test("sound: what looks like one of those and is not", () => {
   for (const [what, change] of SOUND) assert.deepEqual(validateDoc(changed(change)), [], what);
 });
 
+test("a photo that is drawn from a repaint of it, or itself with some there, is sound", () => {
+  const doc = changed((d) => { repaint(d); repaint(d, { sid: "s3", via: "flatten", job: null }); });
+  for (const sid of ["s1", "s2", "s3"]) {
+    photo(doc).source.sid = sid;
+    assert.deepEqual([validateDoc(doc, { forWrite: true }), normalizeDoc(copy(doc))], [[], { doc, readOnly: null }]);
+  }
+  // It is told by the picture's own kind: what a sticker was before says nothing of a photo.
+  const sticker = changed((d) => { node(d, "k1").sourceVersions = [{ source: { kind: "source", sid: "s1" } }, { source: { kind: "file", path: "/a.png" } }]; });
+  assert.deepEqual(validateDoc(sticker), []);
+  const others = changed((d) => { photo(d).sourceVersions = [{ source: { kind: "file", path: "/a.png" } }, { source: { kind: "blob", sha1: "b1" }, at: 1 }]; });
+  assert.deepEqual(validateDoc(others), []);
+});
+
 test("an instance has detached elements only where it is given them, and only a frame's are looked at", () => {
   assert.equal("detached" in createInstance({ id: "i", component: BAR }), false);
   assert.deepEqual(createInstance({ id: "i", component: BAR, detached: ["model"] }).detached, ["model"]);
@@ -447,6 +472,7 @@ const READ_ONLY = [
   ["a group of another kind", (d) => { board(d).children.push(createGroup({ id: "g", kind: "boolean" })); }, "unknown-group", "artboards[0].children[3]"],
   ["a source of another kind", (d) => { node(d, "k1").source = { kind: "cloud", id: "x" }; }, "unknown-source", "artboards[0].children[0].children[1].source"],
   ["an earlier source of another kind", (d) => { photo(d).sourceVersions = [{ source: { kind: "cloud" }, via: "repaint", at: "2026-12-01" }]; }, "unknown-source", "artboards[0].children[0].sourceVersions[0]"],
+  ["a picture made of the photo in a way nobody knows", (d) => { repaint(d, { via: "upscale" }); }, "unknown-source", "artboards[0].children[0].sourceVersions[0].via"],
   ["a template of a newer format", (d) => { d.components["builtin:bar-id@1"].format = "frame-builtin@2"; }, "unknown-format", 'components["builtin:bar-id@1"].format'],
   ["a binding to a token of another name", (d) => { node(d, "sig").bind = { content: "{camera_model} {weather}", from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],
   ["a binding to another EXIF field", (d) => { node(d, "sig").bind = { exif: { fields: ["iso", "flash"], labeled: false }, from: "driver", resolved: "" }; }, "unknown-token", "artboards[0].children[2].bind"],

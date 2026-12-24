@@ -24,13 +24,14 @@ const MIN_SELECTION = 0.02;
 // reopened) and a turn, a mirror or another angle each end it and the drag
 // under way. The crop box does not: what is in the selection stays the same. It is
 // compared while rendering, so that no frame shows the old box on the new picture.
-// An undo does not bring it back.
+// An undo does not bring it back. `picture` is another number for each: what was
+// found in one is not in the next (StickerPanel).
 export function useStickerTool({ itemKey = null, source = null, previewSource = null, geometry = null }) {
   const turned = useMemo(() => geometry && selectionKey(geometry), [geometry]);
-  const [held, setHeld] = useState({ itemKey, source, turned, region: null, drag: null });
+  const [held, setHeld] = useState({ itemKey, source, turned, region: null, drag: null, picture: 0 });
   let now = held;
   if (held.itemKey !== itemKey || held.source !== source || held.turned !== turned) {
-    now = { itemKey, source, turned, region: null, drag: null };
+    now = { itemKey, source, turned, region: null, drag: null, picture: held.picture + 1 };
     setHeld(now);
   }
   const { region, drag } = now;
@@ -51,9 +52,10 @@ export function useStickerTool({ itemKey = null, source = null, previewSource = 
     ? makeFrames(geometry, { s1: { w: previewSource.width, h: previewSource.height } })
     : null;
 
-  // The picture to detect in, drawn from the photo as it is now.
-  function renderInput() {
-    return photoRegionPng(source, { geometry, region });
+  // The picture to detect in, drawn from the photo as it is now, and what it is of: where
+  // in the photo what is found there is (cutoutLayer.placementOf).
+  async function renderInput() {
+    return { ...await photoRegionPng(source, { geometry, region }), source, geometry };
   }
 
   return {
@@ -61,6 +63,7 @@ export function useStickerTool({ itemKey = null, source = null, previewSource = 
     region, drag, setDrag, commit, clear,
     cropped: !!geometry && isCropped(geometry),
     ready: !!geometry && !!source,
+    picture: now.picture,
     renderInput,
   };
 }

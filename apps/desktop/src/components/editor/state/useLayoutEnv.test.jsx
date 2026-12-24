@@ -191,6 +191,17 @@ describe("what is laid out", () => {
     expect(Object.isFrozen(laidWith)).toBe(true);
   });
 
+  it("has a sticker's size of the picture its layer is drawn from", async () => {
+    const pictures = { ready: vi.fn(async () => ({ naturalWidth: 300, naturalHeight: 200 })) };
+    const cat = { kind: "file", path: "/stickers/cat.png" };
+    const sizes = [];
+    layouts.asks = (laidWith) => sizes.push(laidWith.pictureSize(cat));
+    await show({ doc: docOf([TEXT]), pictures });
+    await later();
+    expect([sizes[0], sizes.at(-1)]).toEqual([null, { w: 300, h: 200 }]);
+    expect(pictures.ready.mock.calls).toEqual([["/stickers/cat.png"]]);
+  });
+
   // apply_frame's (frameEnv.js): the same parts, of the same photo.
   it("is the env envFor makes of the photo", async () => {
     await show({ doc: docOf([TEXT]) });
@@ -202,6 +213,26 @@ describe("what is laid out", () => {
     expect(Object.keys(made).sort()).toEqual(Object.keys(laidWith).sort());
     expect(data(made)).toEqual(data(laidWith));
     expect(made.hasGlyph).toBe(laidWith.hasGlyph);
+  });
+
+  it("is laid out with the photo's data for every version of it there may be, each of its own size", async () => {
+    const sized = { s1: { w: 5000, h: 3000 }, s2: { w: 1536, h: 1024 } };
+    const known = () => ({ sids: ["s1", "s2", "s3"], sizes: { ...sized } }); // new ones each render
+    await show({ doc: docOf([TEXT]), ...known() });
+    await later();
+    const { env: laidWith } = layouts.made.at(-1);
+    const exif = { camera_model: "Canon EOS R5", camera_label: "R5" };
+    expect(laidWith).toMatchObject({ exif: { s1: exif, s2: exif, s3: exif }, label: { s1: "Canon", s2: "Canon", s3: "Canon" } });
+    expect(laidWith.renditions).toEqual(sized); // the third's is not known
+    // The document goes to another of them, which is no news for the env.
+    const onS2 = deepFreeze({ artboards: [{ driver: "photo", children: [{ id: "photo", source: { kind: "source", sid: "s2" } }, TEXT] }] });
+    await show({ doc: onS2, sourceImage: { naturalWidth: 1536, naturalHeight: 1024 }, ...known() });
+    expect(layouts.made.at(-1)).toMatchObject({ doc: onS2, env: laidWith });
+    expect(env.env).toBe(laidWith);
+    // Without a size of its own, the one there is has the picture's.
+    await show({ sids: ["s1"], sizes: { s1: sized.s1 } });
+    expect(env.env.renditions).toEqual(sized);
+    expect(Object.keys(env.env.exif)).toEqual(["s1", "s2"]);
   });
 
   it("is what a test tries on in place of the edit's, until another photo is opened", async () => {

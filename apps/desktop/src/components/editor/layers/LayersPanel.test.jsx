@@ -589,6 +589,23 @@ describe("the menu on a row", () => {
     expect(actionsOf.mock.lastCall).toEqual([["s", "a"]]);
   });
 
+  it("saves a new version from the photo's row, as its panel says that can be done; not where nothing is saved", () => {
+    const onAction = vi.fn();
+    const stateOn = (id, props) => {
+      const host = panel({ onAction, ...props });
+      rowProps(host, id).onMenu(rightClick());
+      host.render();
+      return { state: menuOf(host).props.state, choose: menuOf(host).props.onAction };
+    };
+    const newVersion = { onSave() {}, disabled: true, reason: "Nothing to save", busy: false };
+    const { state, choose } = stateOn("photo", { newVersion });
+    expect(state.newVersion).toBe(newVersion);
+    choose("newVersion");
+    expect(onAction.mock.calls).toEqual([["newVersion", ["photo"]]]);
+    for (const id of ["artboard", "frame", "a"]) expect(stateOn(id, { newVersion }).state, id).not.toHaveProperty("newVersion");
+    expect(stateOn("photo").state).not.toHaveProperty("newVersion");
+  });
+
   // One rule, the history's (editHistory.copiesOf): what a Copy would copy nothing of is
   // not offered.
   it("offers Copy where the edit's history copies something: not of an element hidden, nor of the template", () => {

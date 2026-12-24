@@ -4,10 +4,11 @@ const api = vi.hoisted(() => ({ has: vi.fn(), can: vi.fn(), computeDepth: vi.fn(
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
 
+import { useEffect, useState } from "react";
 import { effectHost } from "../../../testing/effectHost";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
+import { askRendition } from "./loadPicture";
 import { useDepthModel } from "./useDepthModel";
-import { useRendition } from "./useRendition";
 import { useSceneDepth } from "./useSceneDepth";
 import { adoptDepthField } from "./testing/adoptDepthField";
 
@@ -19,7 +20,7 @@ const CHANGED = "The photo changed on disk.";
 const S1 = { w: 6000, h: 4000 };
 
 // What is on screen: a photo, the picture of it and what is known of that one.
-const picture = (itemKey, name, s1 = S1) => ({ itemKey, sourcePath: `/photos/${name}`, rendition: { renditionKey: `key of ${name}`, s1 } });
+const picture = (itemKey, name, s1 = S1) => ({ itemKey, sid: "s1", sourcePath: `/photos/${name}`, rendition: { renditionKey: `key of ${name}`, s1 } });
 const A = picture("a", "a.jpg");
 const B = picture("b", "b.jpg");
 const RAW = picture("raw", "raw_hd.jpg");
@@ -475,6 +476,167 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(shown(host)).toBe(null);
   });
 
+  describe("the versions of a photo", () => {
+    const version = (sid, name) => ({ ...picture("a", name), sid });
+    const ORIGINAL = version("s1", "a.jpg");
+    const REPAINT = version("s2", "a repaint.png");
+    const FLAT = version("s3", "a flat.png");
+    // What is asked about one that is not on screen: its file is a copy that is kept.
+    const about = ({ sid, rendition, sourcePath }) => ({ sid, rendition, pixelPath: sourcePath });
+    const seen = []; // the field of each render
+    function useSeen(props) {
+      const depth = useSceneDepth(props);
+      seen.push(depth.field?.canvas.url ?? null);
+      return depth;
+    }
+    // On the original, whose field is in the cache, or is not (null).
+    async function onOriginal(found = "original.png") {
+      const host = effectHost(useSeen, { open: true, photoChangedLabel: CHANGED, ...ORIGINAL }, { strict });
+      await answer("lookup", { outputPath: found && `/maps/${found}` });
+      if (found) await decode();
+      return host;
+    }
+    // Goes to a version: the field of the first render that shows it.
+    function first(host, to) {
+      seen.length = 0;
+      host.render(to);
+      return seen[0];
+    }
+    const readyFor = (host, ...versions) => versions.map((one) => host.result.isReady(about(one)));
+
+    it("have one each, and have it at once when they come back", async () => {
+      const host = await onOriginal();
+      expect(first(host, REPAINT)).toBe(null); // not the original's, whose shape it has
+      await answer("lookup");
+      expect(shown(host)).toBe(null);
+      void host.result.compute();
+      await generated("repaint.png");
+      for (const [to, map] of [[ORIGINAL, "original.png"], [REPAINT, "repaint.png"], [ORIGINAL, "original.png"]]) {
+        expect(first(host, to)).toBe(url(map));
+        await answer("lookup", { outputPath: `/maps/${map}` });
+      }
+      expect(images).toEqual([]); // decoded once
+    });
+
+    it("an inference is that of the version it was asked for, whichever is on screen when it ends", async () => {
+      const host = await onOriginal(null);
+      void host.result.compute();
+      await answer("lookup");
+      const slow = nextAsk("inference");
+      host.render(REPAINT);
+      await answer("lookup");
+      slow.resolve(answerTo(ORIGINAL.sourcePath, { outputPath: "/maps/original.png" }));
+      await settled();
+      await decode();
+      expect(shown(host)).toBe(null);
+      expect(first(host, ORIGINAL)).toBe(url("original.png"));
+      // Of its other picture too, as it is the original's.
+      expect(first(host, version("s1", "a neutral.jpg"))).toBe(url("original.png"));
+    });
+
+    it("so is one found in the cache", async () => {
+      const host = await onOriginal();
+      host.render(REPAINT);
+      const slow = nextAsk("lookup");
+      host.render(ORIGINAL);
+      await answer("lookup", { outputPath: "/maps/original.png" });
+      slow.resolve(answerTo(REPAINT.sourcePath, { outputPath: "/maps/repaint.png" }));
+      await settled();
+      await decode();
+      expect(shown(host)).toBe(url("original.png"));
+      expect(first(host, REPAINT)).toBe(url("repaint.png"));
+    });
+
+    it("one about to be shown is prepared, of the file it is given, and has its field as it comes", async () => {
+      const host = await onOriginal();
+      expect(readyFor(host, ORIGINAL, REPAINT)).toEqual([true, false]);
+      seen.length = 0;
+      const prepared = host.result.prepare(about(REPAINT));
+      await answer("lookup");
+      expect(host.result.generating).toBe(false); // nothing of what is on screen
+      const { sourcePath } = await answer("inference", { outputPath: "/maps/repaint.png" });
+      expect(sourcePath).toBe(REPAINT.sourcePath);
+      expect(readyFor(host, REPAINT)).toEqual([false]);
+      await decode();
+      await prepared;
+      expect(readyFor(host, REPAINT, FLAT)).toEqual([true, false]);
+      expect(new Set(seen)).toEqual(new Set([url("original.png")]));
+      expect(first(host, { ...REPAINT, rendition: null })).toBe(url("repaint.png")); // which picture it is comes a render later
+      expect(first(host, REPAINT)).toBe(url("repaint.png"));
+    });
+
+    it.each(["made", "failed"])("is ready as soon as that is over (%s), by a model that was heard of only then", async (outcome) => {
+      const host = await onOriginal(null);
+      const { prepare, isReady } = host.result; // of the render before
+      const prepared = prepare(about(REPAINT));
+      await answer("lookup", { modelKey: CUSTOM });
+      expect(isReady(about(REPAINT))).toBe(false);
+      if (outcome === "made") {
+        await answer("inference", { modelKey: CUSTOM, outputPath: "/maps/repaint.png" });
+        await decode();
+      } else {
+        nextAsk("inference").reject(new Error("exit 1"));
+      }
+      await prepared;
+      expect(isReady(about(REPAINT))).toBe(true);
+    });
+
+    it("is not ready with the field of a model that is not in use any more, nor waited for where the new one fails", async () => {
+      const host = await onOriginal();
+      host.render(REPAINT);
+      await answer("lookup", { outputPath: "/maps/repaint.png" });
+      await decode();
+      expect(readyFor(host, ORIGINAL, REPAINT)).toEqual([true, true]);
+      void host.result.compute({ force: true }); // another model was picked
+      await generated("by the other.png", { modelKey: CUSTOM });
+      expect(readyFor(host, ORIGINAL, REPAINT)).toEqual([false, true]);
+      const prepared = host.result.prepare(about(ORIGINAL));
+      await answer("lookup", { modelKey: CUSTOM });
+      nextAsk("inference").reject(new Error("exit 1"));
+      await prepared;
+      expect(readyFor(host, ORIGINAL)).toEqual([true]);
+      expect(first(host, ORIGINAL)).toBe(url("original.png")); // better than none
+    });
+
+    it("one whose depth can't be worked out is not waited for, and says so once it is on screen", async () => {
+      const host = await onOriginal();
+      const prepared = host.result.prepare(about(REPAINT));
+      await answer("lookup");
+      nextAsk("inference").reject(new Error("exit 1"));
+      await prepared;
+      expect(host.result.error).toBe(null);
+      expect(readyFor(host, REPAINT)).toEqual([true]);
+      expect(first(host, REPAINT)).toBe(null);
+      expect(host.result.error).toBe("exit 1");
+    });
+
+    it("nothing is prepared without a depth engine, a known picture or a photo, nor once the depth was cleared", async () => {
+      const host = await onOriginal();
+      const unknown = { ...REPAINT, rendition: null };
+      expect(readyFor(host, unknown)).toEqual([true]);
+      await host.result.prepare(about(unknown));
+      host.result.clear();
+      expect(readyFor(host, REPAINT)).toEqual([true]);
+      api.can.mockReturnValue(false);
+      await host.result.prepare(about(REPAINT));
+      api.can.mockReturnValue(true);
+      host.render({ open: false });
+      expect(readyFor(host, REPAINT)).toEqual([true]);
+      await host.result.prepare(about(REPAINT));
+      expect(asked).toEqual([]);
+    });
+
+    it("one still being prepared when the editor closes is dropped", async () => {
+      const host = await onOriginal();
+      const prepared = host.result.prepare(about(REPAINT));
+      const question = nextAsk("lookup");
+      host.render({ open: false });
+      question.resolve(answerTo(REPAINT.sourcePath));
+      await prepared;
+      expect(asked).toEqual([]);
+    });
+  });
+
   it("keeps an error of the model's picker on its photo", async () => {
     const host = await opened();
     host.result.setError("Path not found");
@@ -835,10 +997,20 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
 });
 
 // As the editor has the two, over a main process with a cache.
-describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and useRendition%s", (_, strict) => {
+describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and what is known of the picture%s", (_, strict) => {
   function useBoth({ open, itemKey, sourcePath }) {
-    const rendition = useRendition({ open, sourcePath });
-    return useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel: CHANGED });
+    const [known, setKnown] = useState(null);
+    useEffect(() => {
+      if (!open) return undefined;
+      let isThere = true;
+      void askRendition(sourcePath).then((rendition) => { if (isThere) setKnown({ sourcePath, rendition }); });
+      return () => {
+        isThere = false;
+        setKnown(null);
+      };
+    }, [open, sourcePath]);
+    const rendition = known?.sourcePath === sourcePath ? known.rendition : null;
+    return useSceneDepth({ open, itemKey, sid: "s1", sourcePath, rendition, photoChangedLabel: CHANGED });
   }
 
   let version; // of the files

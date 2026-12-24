@@ -203,9 +203,9 @@ function documentSave(entry, transition, { blobs = entry.blobs, env: given = cor
       grade: photo.grader,
       measure: given.measure,
     };
-    const overwrite = held && { id: held.id, restore: held.restore, tooLargeLabel: held.label };
+    const overwrite = held && { id: held.id, restore: held.restore };
     if (entry.canvasArea) hooks().setCanvasAreaLimit(entry.canvasArea);
-    return saveDocument(entry.doc, env, { savePath: paths.savePath, originPath: paths.saveBasePath, register: "best-effort", overwrite });
+    return saveDocument(entry.doc, env, { savePath: paths.savePath, originPath: paths.saveBasePath, register: "best-effort", overwrite, tooLargeLabel: held?.label });
   };
 }
 
@@ -986,7 +986,7 @@ describe("the frozen save and the document's, over the corpus", () => {
 
   // Two ways of today's save no test held before R2: a file the main process cannot read,
   // saved on a canvas instead, and a text on a smaller picture of the photo, saved at that
-  // picture's size (useEditorImage).
+  // picture's size.
   it("save on a canvas where the main process fails, and a smaller picture at its size", async () => {
     const named = (group, name) => GROUPS[group]().find((entry) => entry.name === name);
     const fails = await holdEditor(named("sources/read", "source/sharp-fails"));

@@ -1,8 +1,19 @@
 // Background jobs: starting annotation, and watching / steering any job.
 // Shape and ctx: see tools/index.js.
 
+const { UNSTOPPABLE_JOBS } = require("../../../shared/jobs.mjs");
+
 module.exports = (ctx) => {
   const { deps, commands, getCatalogState, formatJobStatus, requireCatalog } = ctx;
+
+  /** Throws where nothing stops the job; `stopped` is what the tool would have done to it. */
+  async function requireStoppable(id, stopped) {
+    const job = await commands.getJob(id);
+    if (UNSTOPPABLE_JOBS.has(job?.job_type) && ["queued", "running"].includes(job.status)) {
+      throw new Error(`Job ${id} (${job.job_type}) can't be ${stopped}: its provider has been asked for the picture, and it goes on to its end. Poll get_job_status for that.`);
+    }
+  }
+
   return [
     {
       name: "annotate_assets",
@@ -69,7 +80,9 @@ module.exports = (ctx) => {
     {
       name: "cancel_job",
       effect: "modify",
-      description: "Request cooperative cancellation of a running job. The runner stops at its next checkpoint.",
+      description:
+        "Request cooperative cancellation of a running job. The runner stops at its next checkpoint. " +
+        "An error for a repaint (ai_repaint, text_image) that isn't over: the provider has been asked, and it goes on to its end.",
       inputSchema: {
         type: "object",
         properties: { job_id: { type: "string" } },
@@ -77,7 +90,9 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        const result = await commands.cancelJob(String(args.job_id));
+        const id = String(args.job_id);
+        await requireStoppable(id, "cancelled");
+        const result = await commands.cancelJob(id);
         deps.broadcastCatalogChanged?.("jobs");
         return result;
       },
@@ -85,7 +100,9 @@ module.exports = (ctx) => {
     {
       name: "pause_job",
       effect: "modify",
-      description: "Pause a running job at its next checkpoint (resumable later with resume_job).",
+      description:
+        "Pause a running job at its next checkpoint (resumable later with resume_job). " +
+        "An error for a repaint that isn't over, as with cancel_job.",
       inputSchema: {
         type: "object",
         properties: { job_id: { type: "string" } },
@@ -93,7 +110,9 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        const result = await commands.pauseJob(String(args.job_id));
+        const id = String(args.job_id);
+        await requireStoppable(id, "paused");
+        const result = await commands.pauseJob(id);
         deps.broadcastCatalogChanged?.("jobs");
         return result;
       },

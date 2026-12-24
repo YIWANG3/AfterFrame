@@ -5,17 +5,21 @@
 // The preview is graded once at full strength; the strength slider only
 // changes how much of it is mixed with the photo (the two added, each in
 // proportion: renderContent.mixInto), the same mix the save computes, so
-// dragging it costs nothing.
+// dragging it costs nothing. The grade is kept with the preview it is of
+// (lut/gradedPreviews.js), so another picture of the photo that is there
+// again is under the LUT at once; one that is about to be shown for the
+// first time is graded before it is (`prepare`).
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
 import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
-import { IN_MEMORY, buildTransformedCanvas, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
+import { IN_MEMORY, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
 import { paint } from "../../../src/components/editor/render/executors/canvas2d";
 import { inMemoryCopy } from "../../../src/components/editor/render/inMemoryCopy";
 import { roiGradeKey } from "../../../src/components/editor/render/roiRaster";
+import { createGradedPreviews } from "./lut/gradedPreviews";
 import {
   forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, hashOfGrade, isLutFault, LutError, onLutReplaced,
   releaseLutWorkers, thumbnailConcurrency,
@@ -79,9 +83,9 @@ export function useLutTool({
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [errors, setErrors] = useState({}); // id → code
-  const [graded, setGraded] = useState(null); // { key, revision, source, canvas, at }
+  const [grades] = useState(() => createGradedPreviews((preview, { id, revision }) => gradeCanvas(preview, id, 1, { revision })));
+  const [, gradeLanded] = useReducer((count) => count + 1, 0);
   const [failed, setFailed] = useState(null); // { key, revision, source }: the grade that could not be made
-  const [grading, setGrading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [thumbVersion, setThumbVersion] = useState(0);
   const thumbsRef = useRef(new Map()); // id → JPEG data URL (null: the LUT is broken), for thumbBase
@@ -133,13 +137,14 @@ export function useLutTool({
       setCursor(null);
       // Closed: the workers' parsed tables and the text caches go too.
       releaseLutWorkers();
+      grades.clear();
       return;
     }
     if (active && !scannedRef.current) {
       scannedRef.current = true;
       void refresh();
     }
-  }, [open, active, refresh]);
+  }, [open, active, refresh, grades]);
   const lutId = lut?.id || null;
   const follows = open && (active || !!lutId);
   useEffect(() => {
@@ -217,33 +222,40 @@ export function useLutTool({
   // one's stands in, as another LUT's does.
   const gradeKey = open && lutId && previewSource ? lutId : null;
   const gradeRevision = (gradeKey && library?.revisions?.get(gradeKey)) ?? null;
+  const made = gradeKey ? grades.get(previewSource, { id: gradeKey, revision: gradeRevision }) : null;
+  const isFailed = failed?.key === gradeKey && failed?.revision === gradeRevision && failed?.source === previewSource;
   useEffect(() => {
     setFailed(null);
-    if (!gradeKey) {
-      setGraded(null);
+    if (!gradeKey) return undefined;
+    const chosen = { id: gradeKey, revision: gradeRevision };
+    const isGood = () => setErrors((e) => (e[gradeKey] ? { ...e, [gradeKey]: undefined } : e));
+    if (grades.get(previewSource, chosen)) { // from before
+      isGood();
       return undefined;
     }
     let cancelled = false;
-    setGrading(true);
-    gradeCanvas(previewSource, gradeKey, 1, { revision: gradeRevision })
-      .then((canvas) => {
+    grades.make(previewSource, chosen)
+      .then(() => {
         if (cancelled) return;
-        setGraded({ key: gradeKey, revision: gradeRevision, source: previewSource, canvas, at: performance.now() });
-        setErrors((e) => (e[gradeKey] ? { ...e, [gradeKey]: undefined } : e));
-      })
-      .catch((error) => {
+        gradeLanded();
+        isGood();
+      }, (error) => {
         if (cancelled) return;
-        setGraded(null);
         setFailed({ key: gradeKey, revision: gradeRevision, source: previewSource });
         setErrors((e) => ({ ...e, [gradeKey]: errorCode(error) }));
-      })
-      .finally(() => { if (!cancelled) setGrading(false); });
+      });
     return () => { cancelled = true; };
-  }, [gradeKey, gradeRevision, previewSource]);
+  }, [grades, gradeKey, gradeRevision, previewSource]);
+  const grading = !!gradeKey && !made && !isFailed;
   // Switching from one LUT to another keeps showing the previous grade until
   // the new one is ready (~0.1 s), rather than flashing the ungraded photo in
   // between. Only clearing the LUT, a new picture or a LUT that fails drops it.
-  const current = gradeKey && graded && graded.source === previewSource ? graded : null;
+  // A picture that is back may have been graded by an earlier version of the LUT's
+  // file only, or before the library was read and that was known: by that, then.
+  const lastShownRef = useRef(null);
+  const lastShown = lastShownRef.current?.source === previewSource ? lastShownRef.current : null;
+  const current = made ?? (grading ? lastShown ?? grades.standIn(previewSource, gradeKey) : null);
+  useLayoutEffect(() => { lastShownRef.current = current; }, [current]);
   const gradedPreview = current?.canvas || null;
   const gradedId = current?.key || null;
   const gradedRevision = current?.revision ?? null;
@@ -252,18 +264,14 @@ export function useLutTool({
   // The preview graded at full strength, turned like the photo, for the
   // editor to mix with it at the chosen strength — the same mix the save
   // computes, so the slider costs a redraw, not a regrade.
-  const gradedTransformed = useMemo(() => {
-    if (!gradedPreview) return null;
-    return buildTransformedCanvas(gradedPreview, gradedPreview.width, gradedPreview.height, discreteRotationDeg, flipX, flipY);
-  }, [gradedPreview, discreteRotationDeg, flipX, flipY]);
+  const gradedTransformed = current && grades.turned(current, { discreteRotationDeg, flipX, flipY });
   const strength = lut?.strength ?? 1;
   const shown = !!(lut && gradedTransformed && !comparing && strength > 0);
 
   // Is the preview under the LUT that is chosen, if any: not while that one's grade
   // is made and the last one's, or none, stands in. One that can't be made leaves the
   // photo as it is, and there is nothing to wait for.
-  const isAsked = (grade) => grade?.key === gradeKey && grade.revision === gradeRevision && grade.source === previewSource;
-  const gradeCurrent = !gradeKey || strength === 0 || isAsked(graded) || isAsked(failed);
+  const gradeCurrent = strength === 0 || !grading;
   // Waits until it is (or the editor closes), for what is worked out from the photo
   // as it is seen: a frame's colours. By then it is the last LUT chosen meanwhile.
   const gradeWaitersRef = useRef(null); // resolvers; null when there is nothing to wait for
@@ -281,25 +289,49 @@ export function useLutTool({
     else resolve();
   }), []);
 
+  // ── pictures that are about to be shown ─────────────────────────────────
+  // Of a preview that is not on screen yet, or not any more. `chosen`: the document's LUT,
+  // { id, strength }, or null for none.
+  //   prepare(preview, chosen) → Promise: until it is graded, or can't be: it is shown as it
+  //     is then, as one on screen is. Never rejects
+  //   isReady(preview, chosen): whether there is nothing to prepare, or it was tried in vain,
+  //     or the editor is closed
+  //   gradeOf(preview, chosen, { discreteRotationDeg, flipX, flipY }): that grade turned
+  //     and mirrored, { canvas, id, revision }, null where there is none
+  //   forget(preview): the picture is let go of, and its grades with it
+  const openRef = useRef(open);
+  openRef.current = open;
+  const prepare = useCallback(async (preview, chosen) => {
+    if (!openRef.current || !chosen || chosen.strength === 0) return;
+    await grades.make(preview, { id: chosen.id, revision: revisionOf(chosen.id) }).catch(() => {});
+  }, [grades]);
+  const isReady = useCallback((preview, chosen) => (
+    !openRef.current || !chosen || chosen.strength === 0 || grades.isSettled(preview, { id: chosen.id, revision: revisionOf(chosen.id) })
+  ), [grades]);
+  const gradeOf = useCallback((preview, chosen, turn) => {
+    const grade = chosen && grades.get(preview, { id: chosen.id, revision: revisionOf(chosen.id) });
+    return grade ? { canvas: grades.turned(grade, turn), id: grade.key, revision: grade.revision } : null;
+  }, [grades]);
+
   // ── the sharp raster ────────────────────────────────────────────────────
   // The raster over the preview, graded by the LUT the preview shows, from the
   // same file: `gradedRoi` is null until there is one, and the editor then leaves
   // the raster out. It is made after the preview's own grade, so a LUT is seen as
   // soon as before, one at a time, and not while anything moves, as the raster is
-  // read back on the main thread. It is kept with the raster (its store), so coming
-  // back to a LUT costs the preview's grade only.
+  // read back on the main thread. It is kept with the raster (its store), as the
+  // preview's is with the preview.
   const [roiGrade, setRoiGrade] = useState(null); // { key, id, canvas }
   const [roiGrading, setRoiGrading] = useState(null); // the key of the raster one is being made from
   const roiFailedRef = useRef(null); // a key not to try again
   const roiWanted = roi && current ? roiGradeKey(roi.key, { id: current.key, revision: current.revision }) : null;
   const gradedRoi = roiWanted && roiGrade?.key === roiWanted ? roiGrade : null;
-  const movedAtRef = useRef(0);
+  const stillSinceRef = useRef(0); // since when the same grade is seen, in the same view
   useLayoutEffect(() => {
-    movedAtRef.current = performance.now();
-  }, [viewTransform, normalizedCrop, strength]);
+    stillSinceRef.current = performance.now();
+  }, [current, viewTransform, normalizedCrop, strength]);
   useLayoutEffect(() => {
     if (!roiWanted) return undefined;
-    const { key: id, revision, at } = current;
+    const { key: id, revision } = current;
     const { store } = roi;
     const kept = store.get(roiWanted);
     if (kept) {
@@ -323,8 +355,7 @@ export function useLutTool({
         setRoiGrading(null); // and this effect finds it in the store
       }
     };
-    const stillSince = Math.max(at, movedAtRef.current);
-    const timer = setTimeout(grade, Math.max(0, stillSince + ROI_SETTLE_MS - performance.now()));
+    const timer = setTimeout(grade, Math.max(0, stillSinceRef.current + ROI_SETTLE_MS - performance.now()));
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roiWanted, gradeKey, roiGrading, library, roiBusy, viewTransform, normalizedCrop, strength]);
@@ -572,9 +603,10 @@ export function useLutTool({
       return;
     }
     forgetLut(entry.id);
+    grades.forgetLut(entry.id);
     if (editorStateRef.current.lut?.id === entry.id) select(null);
     await refresh();
-  }, [editorStateRef, refresh, select, pushToast, t]);
+  }, [editorStateRef, grades, refresh, select, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);
@@ -634,6 +666,7 @@ export function useLutTool({
     gradedPreview, gradedId, gradedRevision, grading, comparing, setComparing,
     gradedTransformed, shown, strength, base, grader, versionOf,
     gradedRoi, gradeCurrent, whenGraded,
+    prepare, isReady, gradeOf, forget: grades.forget,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,
   };
 }

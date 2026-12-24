@@ -16,7 +16,7 @@ from .collection_scope import members_subquery, scope_collection_ids
 from .core import RESOLVER_VERSION, _file_id, _json, _preview_cache_key
 from .locations import upsert_asset_location_from_metadata
 from .raw_pairs import HIDDEN_RAW_CLAUSE
-from .resource_sets import get_resource_set_for_asset, link_assets
+from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 
 
 class _AssetFile(NamedTuple):
@@ -837,69 +837,73 @@ def list_catalog_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, catalog_root: Path | None = None) -> list[dict]:
-    """Return all AI repaint records for the resource set that contains *asset_path*.
+    """Every AI repaint of the photo at *asset_path*, the newest first: those
+    their jobs say were made of it, and those in its resource set. The set
+    also has the copies saved of the photo and what was made of those, so
+    `parent_asset_id` says what each was made of (repaint_origin): that may
+    have left the library. None where it is not known.
 
     With *catalog_root*, each record carries `preview_path`: the version's
     512 px catalog preview, so a list of versions can show what each one
     looks like without opening the full file."""
-    # 1. Find asset_id from path
-    row = connection.execute(
-        "SELECT asset_id FROM asset_files WHERE path = ?",
+    photo = connection.execute(
+        """
+        SELECT asset_id FROM asset_files WHERE path = ?
+        """,
         (asset_path,),
     ).fetchone()
-    if not row:
+    if not photo:
         return []
-    asset_id = row["asset_id"]
 
-    # 2. Find its resource set
-    rs = get_resource_set_for_asset(connection, asset_id)
-    if not rs:
-        return []
-    set_id = rs["set_id"]
-
-    # 3. Get all ai_repaint members in this set
-    repaint_members = connection.execute(
+    # A photo that was removed and added again may not be in the set of its
+    # repaints, and a RAW is in none: of that, those of the RAW itself.
+    photo_id = photo["asset_id"]
+    resource_set = get_resource_set_for_asset(connection, photo_id)
+    set_id = resource_set["set_id"] if resource_set else None
+    jobs = repaint_jobs(connection)
+    of_photo = {photo_id}
+    asked_for = []
+    for asset_id, asked in jobs.items():
+        if asked["origin_asset_id"] in of_photo or asked["origin_path"] == asset_path:
+            asked_for.append(asset_id)
+            if set_id:
+                of_photo.add(asset_id)
+    repaints = connection.execute(
         """
-        SELECT rsi.asset_id, assets.canonical_path, rsi.parent_asset_id,
+        SELECT assets.asset_id, assets.canonical_path, rsi.set_id, rsi.parent_asset_id,
                pe.relative_path AS preview_relative_path
-        FROM resource_set_items rsi
-        JOIN assets ON assets.asset_id = rsi.asset_id
-        LEFT JOIN preview_entries pe ON pe.asset_id = rsi.asset_id AND pe.kind = 'preview'
-        WHERE rsi.set_id = ? AND rsi.version_kind = 'ai_repaint'
-        ORDER BY rsi.sort_order
+        FROM assets
+        LEFT JOIN resource_set_items rsi ON rsi.asset_id = assets.asset_id
+        LEFT JOIN preview_entries pe ON pe.asset_id = assets.asset_id AND pe.kind = 'preview'
+        WHERE assets.asset_id IN (
+            SELECT asset_id FROM resource_set_items WHERE set_id = ? AND version_kind = 'ai_repaint'
+            UNION SELECT value FROM json_each(?)
+        )
+        ORDER BY assets.created_at, assets.rowid
         """,
-        (set_id,),
+        (set_id, json.dumps(asked_for)),
     ).fetchall()
 
-    if not repaint_members:
-        return []
-
-    # 4. For each repaint member, find the matching succeeded job
     results = []
-    for member in repaint_members:
-        output_path = member["canonical_path"]
-        preview_relative = member["preview_relative_path"]
-        preview_path = str((catalog_root / preview_relative).resolve()) if catalog_root and preview_relative else None
-        job = connection.execute(
-            """
-            SELECT job_id, payload_json, result_json, created_at
-            FROM jobs
-            WHERE job_type = 'ai_repaint' AND status = 'succeeded'
-              AND json_extract(result_json, '$.output_path') = ?
-            ORDER BY created_at DESC LIMIT 1
-            """,
-            (output_path,),
-        ).fetchone()
+    listed = {photo_id}
+    for repaint in repaints:
+        made_of = repaint_origin(connection, jobs, repaint["asset_id"], repaint["parent_asset_id"])
+        if made_of not in listed and (set_id is None or repaint["set_id"] != set_id):
+            continue
+        listed.add(repaint["asset_id"])
+        preview_relative = repaint["preview_relative_path"]
         entry: dict = {
-            "asset_id": member["asset_id"],
-            "output_path": output_path,
-            "preview_path": preview_path,
-            "parent_asset_id": member["parent_asset_id"],
+            "asset_id": repaint["asset_id"],
+            "output_path": repaint["canonical_path"],
+            "preview_path": str((catalog_root / preview_relative).resolve()) if catalog_root and preview_relative else None,
+            "parent_asset_id": made_of,
         }
-        if job:
+        job = jobs.get(repaint["asset_id"])
+        if job:  # what it was made with
             payload = json.loads(job["payload_json"])
             result = json.loads(job["result_json"])
             entry.update({
+                "job_id": job["job_id"],
                 "input_path": payload.get("input_path"),
                 "prompt": result.get("prompt") or payload.get("prompt", ""),
                 "provider": result.get("provider") or payload.get("provider"),
@@ -908,9 +912,10 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
                 "aspect_ratio": payload.get("aspect_ratio"),
                 "resolution": payload.get("image_size"),
                 "created_at": job["created_at"],
+                "finished_at": job["updated_at"],  # nothing writes a job that is done
             })
         results.append(entry)
-    return results
+    return results[::-1]
 
 
 # The user's "this RAW is not where the photo came from" (reject_match):

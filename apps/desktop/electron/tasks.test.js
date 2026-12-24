@@ -107,6 +107,58 @@ test("a repaint keeps the copy it reads, and its result goes beside the original
   assert.equal(path.dirname(created[0].output_path), path.dirname(original));
 });
 
+test("a repaint's job says whose it is, by the photo's id and its path as it was given", async () => {
+  const rows = [];
+  const launched = [];
+  const tasks = starters({
+    commands: {
+      latestJob: async () => null,
+      createJob: async (type, payload) => { rows.push({ job_id: "r1", job_type: type, status: "queued", payload }); return rows[0]; },
+      listActiveJobs: async () => rows,
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+    providerCredentials: async () => ({ apiKey: "test", baseUrl: null }),
+  });
+  // Made from the version in use, of the photo.
+  const started = await tasks.startAiRepaintTask({
+    sourcePath: "/photos/trip/../v2.png", outputBasePath: "/photos/trip/../photo.jpg", originAssetId: "image_1", prompt: "brighter",
+  });
+  const origin = { assetId: "image_1", path: "/photos/trip/../photo.jpg" };
+  assert.deepEqual([started.jobId, started.origin, started.alreadyRunning], ["r1", origin, undefined]);
+  assert.equal(launched[0][launched[0].indexOf("--origin-path") + 1], origin.path);
+  // And in the list the app follows its jobs by.
+  assert.deepEqual((await tasks.listActiveJobsFormatted()).map((job) => job.origin), [origin]);
+  assert.equal(tasks.formatJobStatus(null).origin, null);
+  assert.equal(tasks.formatJobStatus({ job_id: "i1", status: "running", payload: {} }).origin, null);
+});
+
+test("two repaints started at once make one job: the second start is answered with the first's", async () => {
+  const keys = [null, "test", "test"]; // The first of all fails, and is in no one's way.
+  let latest = null;
+  const created = [];
+  const launched = [];
+  const tasks = starters({
+    commands: {
+      latestJob: async () => latest,
+      createJob: async (type, payload) => {
+        latest = { job_id: `r${created.push(payload)}`, status: "queued", payload };
+        return latest;
+      },
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+    providerCredentials: async () => ({ apiKey: keys.shift(), baseUrl: null }),
+  });
+  const start = (name) => tasks.startAiRepaintTask({ sourcePath: `/photos/${name}.jpg`, originAssetId: name, prompt: "p" });
+  const [failed, first, second] = await Promise.allSettled([start("a"), start("b"), start("c")]);
+  assert.match(failed.reason.message, /No API token/);
+  assert.deepEqual([first.value.jobId, first.value.alreadyRunning, first.value.origin.assetId], ["r1", undefined, "b"]);
+  assert.deepEqual([second.value.jobId, second.value.alreadyRunning, second.value.origin.assetId], ["r1", true, "b"]);
+  assert.deepEqual([created.length, launched.length], [1, 1]);
+
+  latest = { ...latest, status: "succeeded" };
+  assert.equal((await start("c")).jobId, "r2");
+});
+
 test("the watched-folder catch-up runs as a job of its own, listed below the user's work, one at a time", async () => {
   const created = [];
   const launched = [];

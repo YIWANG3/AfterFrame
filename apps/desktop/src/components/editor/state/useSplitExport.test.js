@@ -2,17 +2,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   has: vi.fn(() => true), revealPath: vi.fn(), holdOriginal: vi.fn(), releaseOriginal: vi.fn(), exportSetTargets: vi.fn(),
+  isSameFile: vi.fn(async () => false), fileVersion: vi.fn(async () => "now"),
 }));
 const dialog = vi.hoisted(() => ({ choose: vi.fn() }));
+const { saveDocument } = vi.hoisted(() => ({ saveDocument: vi.fn() }));
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
 vi.mock("../../../components/confirm", () => dialog);
+vi.mock("../render/saveDocument", () => ({ saveDocument }));
 // The document's count of panels: what the edit says (doc/slices.test.js has the rest).
 vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
 
 import { effectHost } from "../../../testing/effectHost";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { LayerTooLarge } from "../render/layerCut";
+import { useEditorSave } from "./useEditorSave";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { useSplitExport } from "./useSplitExport";
 
@@ -60,7 +64,7 @@ function mount(patch = {}) {
     return {
       original,
       ...useSplitExport({
-        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, writeSlices: (...args) => writeSlices(...args),
         buildSave: () => {
           edits.push(edit);
           return edit;
@@ -81,6 +85,68 @@ describe("a split export", () => {
     const files = await mount({ keepsBoth: true }).result.exportSplit({ outputDir: "/out", subfolder: true });
     expect(files.map(({ path }) => path)).toEqual(["/out/a_split 2/a_split_01.jpg", "/out/a_split 2/a_split_02.jpg"]);
     expect(dialog.choose).not.toHaveBeenCalled();
+  });
+
+  // A photo is drawn from its panels where one was opened, or made a version of it.
+  it("does not replace a file that the photo is drawn from, and writes none of the set", async () => {
+    const used = "/out/a_split_02.jpg";
+    api.exportSetTargets.mockImplementation(async ({ dir, names }) => {
+      const paths = names.map((name) => `${dir}/${name}`);
+      return { paths, existing: paths, unreplaceable: [], home: dir };
+    });
+    dialog.choose.mockResolvedValue("replace");
+    const whyNotTo = vi.fn(async (path) => (path === used ? "in use" : null));
+    expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    expect([toasts, writeSlices.mock.calls]).toEqual([[expect.objectContaining({ title: "split.failed", message: "in use" })], []]);
+    whyNotTo.mockResolvedValue(null);
+    expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
+  });
+
+  // With the editor's own save around it, which knows of the photo that is open.
+  describe("while another photo is opened before the Replace is answered", () => {
+    const TAKEN = "/out/a_split_02.jpg";
+    // The Replace of photo a's panels, answered with photo b open. `files`: what each is drawn from.
+    async function replaced(files) {
+      const host = effectHost(({ owner }) => {
+        const original = useHeldOriginal(owner);
+        const originPath = `/photos/${owner}.jpg`;
+        const save = useEditorSave({
+          output: { asset_id: owner, asset_type: "image", image_path: originPath }, outputPath: originPath, outputVersion: "as loaded",
+          source: { asset_id: owner, asset_type: "image" }, originPath, original, shownEdit: {}, savedEdit: () => ({}), canSave: () => true,
+          buildSave: () => ({
+            doc: { count: 2, sources: { s1: { path: originPath } } }, env: { layout: {} },
+            photo: { sid: "s1", picture: owner, pixelPath: originPath, rendition: "original", version: "as loaded" },
+          }),
+          pushToast: (toast) => toasts.push(toast), t, shownSid: "s1", pathOf: (sid, doc) => doc.sources[sid].path, using: () => {}, knownSources: () => ({}),
+          sourceFiles: () => files[host.props.owner], // the history's, which goes on with the next photo
+        });
+        return useSplitExport({
+          originPath, original, ready: save.ready, whyNotTo: save.whyNotTo, usingPicture: save.usingPicture, writeSlices: save.writeSlices,
+          buildSave: save.takeEdit, getWindows: () => WINDOWS, t, pushToast: (toast) => toasts.push(toast),
+        });
+      }, { owner: "a" });
+      api.exportSetTargets.mockImplementation(async ({ dir, names }) => {
+        const paths = names.map((name) => `${dir}/${name}`);
+        return { paths, existing: paths, unreplaceable: [], home: dir };
+      });
+      saveDocument.mockImplementation(async (doc, env, { slices }) => madeOf(slices));
+      dialog.choose.mockImplementation(async () => {
+        host.render({ owner: "b" });
+        return "replace";
+      });
+      return host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    }
+
+    it("does not replace a file of the photo it was pressed on, which the other one has nothing of", async () => {
+      expect(await replaced({ a: [PHOTO, TAKEN], b: ["/photos/b.jpg"] })).toBe(null);
+      expect(toasts).toEqual([expect.objectContaining({ title: "split.failed", message: "overlay.pickedVersion" })]);
+      expect(saveDocument).not.toHaveBeenCalled();
+    });
+
+    it("replaces one that only the other photo is drawn from, as it does with that closed", async () => {
+      expect(await replaced({ a: [PHOTO], b: ["/photos/b.jpg", TAKEN] })).toHaveLength(2);
+      expect(saveDocument.mock.calls[0][2].slices.savePaths).toEqual(["/out/a_split_01.jpg", TAKEN]);
+    });
   });
 
   it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
@@ -136,7 +202,7 @@ describe("a split export", () => {
     const host = effectHost(({ owner, buildSave }) => {
       const original = useHeldOriginal(owner);
       return useSplitExport({
-        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, writeSlices: (...args) => writeSlices(...args),
         buildSave, getWindows: () => WINDOWS, t,
       });
     }, { owner: "a", buildSave: () => preview });
@@ -161,6 +227,26 @@ describe("a split export", () => {
     expect(edits).toEqual([pressed]);
   });
 
+  it("keeps the picture it is drawn from, from the press until the panels are written", async () => {
+    let [go, finish] = [];
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    writeSlices = vi.fn((save, slices) => new Promise((resolve) => { finish = () => resolve(madeOf(slices)); }));
+    const kept = [];
+    const usingPicture = vi.fn((save, work) => {
+      kept.push(save);
+      void work.then(() => kept.pop());
+      return work;
+    });
+    const exporting = mount({ usingPicture }).result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(kept).toEqual([edit]);
+    go(true);
+    await settled();
+    expect(kept).toEqual([edit]);
+    finish();
+    expect(await exporting).toHaveLength(2);
+    expect(kept).toEqual([]);
+  });
+
   it("is not where what the edit is drawn with took too long (ready says so)", async () => {
     ready = vi.fn(async () => false);
     const host = mount();
@@ -171,7 +257,7 @@ describe("a split export", () => {
   });
 
   it("is not where it may not be", async () => {
-    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { originPath: null }]) {
+    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { originPath: null }, { isMakingVersion: true }]) {
       expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
     }
     expect(ready).not.toHaveBeenCalled();

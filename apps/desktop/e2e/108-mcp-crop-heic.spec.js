@@ -6,7 +6,7 @@
 // that render. So the tool cuts from the render, and what it writes must be
 // what the editor shows: the same size, the same way up, the same pixels. The
 // checks against the editor load the media:// URL in the window exactly as the
-// editor does (useEditorImage.js).
+// editor does (loadPicture.js).
 
 const fs = require("node:fs");
 const os = require("node:os");

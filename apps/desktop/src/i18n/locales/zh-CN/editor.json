@@ -4,6 +4,7 @@
     "renderingRaw": "正在渲染 RAW…",
     "renderingRawHint": "高像素 RAW（比如 1 亿像素）第一次打开要渲染全尺寸，需要几秒；再打开就快了。",
     "decodeError": "无法解码源图像。",
+    "missingFile": "这张图的文件缺失。",
     "noSource": "没有可用于编辑的预览。",
     "close": "关闭编辑器 (Esc)",
     "save": "保存图像",
@@ -23,35 +24,58 @@
       "cmyk": "这是一张 CMYK 图片，覆盖后颜色会转成 RGB。请用另存为。",
       "size": "这次导出比原图小，覆盖会把照片变小。请用另存为。",
       "outputChanged": "这个文件后来又改过，请用另存为。",
-      "sourceChanged": "原图后来换过，请用另存为。",
+      "sourceChanged": "这次编辑用的图后来换过，请用另存为。",
+      "version": "照片现在用的是另一个版本，请用另存为。",
       "missing": "有图片找不到了，请用另存为。",
       "slice": "这是切图里的一张，请重新导出，或者用另存为。"
     },
     "overwriteNotInLibrary": "照片已覆盖",
     "overwriteNotInLibraryMsg": "图库暂时没能更新，可能还会显示原来的样子。",
     "pickedOriginal": "这是原图，请换个名字。",
+    "pickedVersion": "这张照片正在用那个文件，请换个名字。",
     "pickedOutput": "这个文件不能覆盖，请换个名字。",
     "reedit": {
       "outputChanged": "这个文件后来的改动不在这次编辑里，只能另存为。",
       "sourceChanged": "原图后来换过，这次编辑画在现在的原图上，只能另存为。",
+      "sourceChanged_repaint": "重绘后来换过，这次编辑画在现在的重绘上，只能另存为。",
+      "sourceChanged_flatten": "新版本后来换过，这次编辑画在现在的版本上，只能另存为。",
       "cropReset": "原图的比例变了，裁剪已重置。",
+      "cropReset_repaint": "重绘的比例变了，裁剪已重置。",
+      "cropReset_flatten": "新版本的比例变了，裁剪已重置。",
       "pictures_other": "有 {{count}} 张图片找不到了。",
       "lutMissing": "这个 LUT 找不到了。",
       "lutChanged": "这个 LUT 的文件换过。",
       "depth": "这次编辑的景深算不出来，清除景深以后才能保存。",
       "fonts": "这台电脑没有字体 {{names}}。"
     },
+    "version": {
+      "unreadable": "这张图读不出来，照片保持原样。",
+      "repaintReady": "重绘好了",
+      "repaintReadyMsg": "照片已经换成后来存的新版本。",
+      "useRepaint": "用这张重绘"
+    },
     "openedFile": {
       "missing": "原图缺失，已打开这个文件。",
+      "missing_repaint": "所用的重绘缺失，已打开这个文件。",
+      "missing_flatten": "所用的新版本缺失，已打开这个文件。",
       "sourceChanged": "原图后来换过，已打开这个文件。",
+      "sourceChanged_repaint": "所用的重绘后来换过，已打开这个文件。",
+      "sourceChanged_flatten": "所用的新版本后来换过，已打开这个文件。",
       "notInLibrary": "原图不在图库里，已打开这个文件。",
+      "notInLibrary_repaint": "所用的重绘不在图库里，已打开这个文件。",
+      "notInLibrary_flatten": "所用的新版本不在图库里，已打开这个文件。",
       "offline": "原图没有连接，已打开这个文件。",
+      "offline_repaint": "所用的重绘未连接，已打开这个文件。",
+      "offline_flatten": "所用的新版本未连接，已打开这个文件。",
       "newer": "由更新的 AfterFrame 保存，已打开这个文件。",
       "unsupported": "这台电脑不支持其中的效果，已打开这个文件。",
       "unreadable": "编辑记录读不出来，已打开这个文件。"
     },
     "savedSmaller": "已存为 {{w}} × {{h}}",
     "savedSmallerMsg": "照片太大，带这些编辑时没法按原尺寸画。",
+    "savedNotUsed": "已存为 {{name}}，当前编辑没有改用它。",
+    "savedWithoutCameraData": "已保存，但没有相机信息",
+    "savedWithoutCameraDataMsg": "找不到原图的文件，读不到相机信息。",
     "savedWithoutRecipe": "已保存，但以后不能从原图再次编辑。",
     "notStored": {
       "too_large": "编辑内容太多，存不下。",
@@ -221,8 +245,6 @@
     }
   },
   "compare": {
-    "before": "之前",
-    "after": "之后",
     "sideBySide": "并排",
     "topBottom": "上 / 下",
     "close": "关闭 (Esc)",
@@ -402,9 +424,33 @@
     "exportCustom": "自定义",
     "exportLarger": "比照片大"
   },
+  "newVersion": {
+    "nothing": "照片上没有可存的改动",
+    "tooLarge": "照片太大，没法按原尺寸保存",
+    "notWritable": "这个文件夹不能写入，请用另存为换个地方。"
+  },
   "image": {
     "lut": "LUT",
-    "lutNone": "无"
+    "lutNone": "无",
+    "cutOut": "抠出主体",
+    "unavailable": "不可用",
+    "repainting": "重绘中…",
+    "newVersion": "存为新版本",
+    "versions": {
+      "title": "版本",
+      "original": "原图",
+      "repaint": "重绘 {{number}}",
+      "repaintAt": "重绘 {{at, datetime}}",
+      "saved": "新版本 {{number}}",
+      "compare": "和原图对比：{{name}}",
+      "state": {
+        "preparing": "加载中…",
+        "missing": "缺失",
+        "offline": "未连接",
+        "notInLibrary": "不在图库",
+        "changed": "换过"
+      }
+    }
   },
   "instance": {
     "changed": "改过 {{count}} 项",
@@ -459,6 +505,7 @@
       "attach": "附着到照片",
       "detach": "从照片分离",
       "detachFrame": "分离边框",
+      "newVersion": "存为新版本",
       "copy": "拷贝",
       "paste": "粘贴",
       "delete": "删除",

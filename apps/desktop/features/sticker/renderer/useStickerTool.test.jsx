@@ -43,7 +43,7 @@ function Host(props) {
 // Rendered only with what Host settled on.
 function Screen({ tool: settled }) {
   tool = settled;
-  drawn.push({ region: settled.region, drag: settled.drag });
+  drawn.push({ region: settled.region, drag: settled.drag, picture: settled.picture });
   return null;
 }
 const show = (props) => act(async () => root.render(strict ? <StrictMode><Host {...props} /></StrictMode> : <Host {...props} />));
@@ -80,16 +80,18 @@ describe("a selection lasts as long as the picture it is on", () => {
       await select();
       await act(async () => tool.setDrag(DRAG));
       expect(tool).toMatchObject({ region: REGION, drag: DRAG });
+      const { picture } = tool;
       drawn = [];
       await show({ ...CAT, ...change });
       expect(tool).toMatchObject({ region: null, drag: null });
-      // Not for one frame on the new picture.
-      expect(drawn.every(({ region, drag }) => region === null && drag === null)).toBe(true);
+      // Not for one frame on the new picture, nor what was found in the old one.
+      expect(drawn.every((on) => on.region === null && on.drag === null && on.picture !== picture)).toBe(true);
     });
   }
 
   it("stays through another crop box, however little another, and another ratio", async () => {
     await show(CAT);
+    const { picture } = tool;
     await select();
     for (let i = 0; i < 12; i += 1) {
       const k = 1 - i * 1e-3;
@@ -102,6 +104,7 @@ describe("a selection lasts as long as the picture it is on", () => {
     // The same geometry again as a new object, and the same photo's preview made again.
     await show({ ...CAT, geometry: geometry({ freeAngle: 2.5 }), previewSource: { ...PREVIEW } });
     expect(tool.region).toEqual(REGION);
+    expect(tool.picture).toBe(picture);
   });
 
   it("does not come back when the turn is undone", async () => {
@@ -110,6 +113,7 @@ describe("a selection lasts as long as the picture it is on", () => {
     await show({ ...CAT, geometry: turnGeometry(CAT.geometry, 1) });
     await show(CAT);
     expect(tool.region).toBeNull();
+    expect(new Set(drawn.map(({ picture }) => picture)).size).toBe(3); // each another picture
   });
 
   it("is told apart by the picture for a photo the catalog does not know (no asset id)", async () => {
@@ -183,7 +187,8 @@ describe("what detection is given", () => {
     await select();
     const cropped = { ...CAT, geometry: { ...CAT.geometry, crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.3 } } };
     await show(cropped);
-    await expect(tool.renderInput()).resolves.toMatchObject({ width: 10, height: 10 });
+    // With what it is of: where what is found in it is on the photo goes by that.
+    await expect(tool.renderInput()).resolves.toMatchObject({ width: 10, height: 10, source: PHOTO, geometry: cropped.geometry });
     expect(render.photoRegionPng).toHaveBeenLastCalledWith(PHOTO, { geometry: cropped.geometry, region: REGION });
   });
 

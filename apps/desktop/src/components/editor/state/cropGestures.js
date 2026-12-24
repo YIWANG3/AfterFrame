@@ -15,7 +15,7 @@ import {
 } from "../../../../shared/editGeometry.mjs";
 import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_FREE_ANGLE, symmetricResize } from "../cropMath";
-import { scaledNodeSizes } from "../doc/nodeSizes";
+import { scaledCrop, scaledOnPhoto, shapeChange } from "../doc/carriedCrop";
 import { getBasePlacement, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import { cropEquals } from "./editorStateModel";
 
@@ -112,7 +112,7 @@ function land(start, px, preview, from = start) {
 }
 
 // A crop made without a gesture, held inside the photo.
-const settle = (edit, preview) => land(edit, screenCrop(edit, preview, HOME), preview);
+export const settle = (edit, preview) => land(edit, screenCrop(edit, preview, HOME), preview);
 
 // ── Gestures ─────────────────────────────────────────────────────────────────
 
@@ -218,21 +218,7 @@ export function turnEdit({ geometry, zoom }, turned, source, viewport) {
   return { geometry: to.crop === turned.crop ? turned : { ...turned, crop: to.crop }, zoom: to.zoom };
 }
 
-// ── Another rendition of the photo ───────────────────────────────────────────
-
-// How the fractions of one picture, as [x, y] factors from its middle, are another's, the
-// middle of one on the middle of the other; null where they are as good as the same shape,
-// and the fractions are the same ones. `first`: `from` is the rendition the photo was
-// opened with, all of which is in the others; that makes the way back the same way.
-function shapeChange(from, to, first) {
-  const shape = (from.width / from.height) / (to.width / to.height);
-  if (Math.max(shape, 1 / shape) < 1.005) return null;
-  // Px of `to` to a px of `from`.
-  const scale = first
-    ? Math.min(to.width / from.width, to.height / from.height)
-    : 1 / Math.min(from.width / to.width, from.height / to.height);
-  return [(from.width * scale) / to.width, (from.height * scale) / to.height];
-}
+// ── Another rendition of the photo (doc/carriedCrop.js) ──────────────────────
 
 // The state with its crop over the same of the picture in another rendition of it,
 // whose preview is `to` and not `from` (neither turned): a RAW's own render can be of
@@ -242,13 +228,9 @@ function shapeChange(from, to, first) {
 export function carryCrop(state, from, to, first) {
   const was = turnedSize(state, from);
   const preview = turnedSize(state, to);
-  const { cx, cy, w, h } = state.crop;
   const change = shapeChange(was, preview, first);
   let { crop } = state;
-  if (change) {
-    const [x, y] = change;
-    crop = { cx: 0.5 + (cx - 0.5) * x, cy: 0.5 + (cy - 0.5) * y, w: w * x, h: h * y };
-  }
+  if (change) crop = scaledCrop(crop, change);
   // Of the same shape too: at an angle it can still reach past the edge.
   if (!state.overflow) crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
   return crop === state.crop ? state : { ...state, crop };
@@ -259,15 +241,10 @@ export function carryCrop(state, from, to, first) {
 export function carriedNodes(from, to, first) {
   const change = shapeChange(from, to, first);
   if (!change) return (node) => node;
-  const [x, y] = change;
   const made = new WeakMap();
   return (node) => {
     if (!node.anchor) return node; // a wash covers the photo, whatever its shape
-    if (!made.has(node)) {
-      const { u, v } = node.anchor;
-      const anchor = { u: 0.5 + (u - 0.5) * x, v: 0.5 + (v - 0.5) * y };
-      made.set(node, { ...node, ...scaledNodeSizes(node, x), anchor });
-    }
+    if (!made.has(node)) made.set(node, { ...node, ...scaledOnPhoto(node, change) });
     return made.get(node);
   };
 }

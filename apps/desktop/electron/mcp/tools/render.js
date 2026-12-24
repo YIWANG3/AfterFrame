@@ -63,12 +63,15 @@ module.exports = (ctx) => {
   // crop_assets says of its own: "transcode". The main process's save reads the file.
   // `neutral`: a RAW's neutral render (server.js), for an edit made on it.
   const pixelsOf = async (detail, { neutral = false } = {}) => (editSourceFor ? editSourceFor(detail, { neutral }) : { path: detail.image_path, source: "original" });
-  // What the renderer is told of the photo it draws on, and of what is read of it.
-  const photoFor = (detail, assetId, edit) => ({
+  // What the renderer is told of the photo it draws on, and of what is read of it: `edit`,
+  // pixelsOf's, of that photo or of a picture made of it (editAgain.js photosOf).
+  // `metadataPath`: where its EXIF is, where that is not in its own file.
+  const photoFor = (detail, assetId, edit, metadataPath = null) => ({
     pixelPath: edit.path,
     source: edit.source,
     version: edit.version ?? null,
     originPath: detail.image_path,
+    ...(metadataPath ? { metadataPath } : null),
     assetId: detail.asset_id ?? assetId,
     ...(edit.neutral ? { neutral: true } : null),
   });
@@ -77,19 +80,19 @@ module.exports = (ctx) => {
     ...(edit.error ? { source_error: edit.error } : null),
   });
 
-  // `detail`: the asset's, where it is known.
-  async function renderEdit(assetId, recipe, { format, detail: known = null, neutral = false } = {}) {
+  // `detail`: the asset's, where it is known; picture, metadataPath: editAgain.js photosOf's.
+  async function renderEdit(assetId, recipe, { format, detail: known = null, picture = null, metadataPath = null, neutral = false } = {}) {
     const detail = known ?? await commands.assetDetail({ assetId });
     if (!detail?.image_path) throw new Error(`No file path for asset ${assetId}.`);
     // Resolve the pixels before the renderer's timeout starts: a RAW's
     // first render takes seconds. Register against the asset's own file.
-    const edit = await pixelsOf(detail, { neutral });
+    const edit = await pixelsOf(picture ?? detail, { neutral });
     const stem = path.parse(detail.image_path).name;
     const name = recipe.textOverlay
       ? `${stem}_text_${randomUUID().slice(0, 8)}.${exportExtension(detail.image_path)}`
       : `${stem}_edit_${nameSuffix()}.${["png", "webp"].includes(format) ? format : "jpg"}`;
     const savePath = path.join(derivedOutputDir(), name);
-    const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", { ...photoFor(detail, assetId, edit), savePath, ...recipe }));
+    const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", { ...photoFor(detail, assetId, edit, metadataPath), savePath, ...recipe }));
     // add_text has always returned the catalog's canonical path, even
     // when its derived directory is reached through a symlink.
     const file = recipe.textOverlay ? out.asset?.image_path ?? out.saved_path : out.saved_path;
@@ -117,16 +120,16 @@ module.exports = (ctx) => {
     const assetId = String(args.asset_id);
     const given = await readGivenRecipe(args.recipe);
     const { format, quality } = encodeOf(args, given.encode);
-    const { detail, isRebased, isNeutral, note, madeOn } = await photoOfRecipe(assetId, given);
+    const { document, detail, picture, metadataPath, isRebased, isNeutral, note, madeOn } = await photoOfRecipe(assetId, given);
     const photoId = isRebased ? String(detail.asset_id) : assetId;
     const made = await renderEdit(photoId, {
-      document: given.doc,
+      document,
       needsDepth: given.needsDepth,
       exifItem: exifItemOf(detail),
       ...(madeOn ? { madeOnExif: exifItemOf(madeOn) } : null),
       ...(isRebased ? { derivedFrom: assetId } : null),
       quality,
-    }, { format, detail, neutral: isNeutral });
+    }, { format, detail, picture, metadataPath, neutral: isNeutral });
     return {
       ...made,
       ...(isRebased ? { source_asset_id: assetId, original_asset_id: photoId, rebased: true } : null),
@@ -136,11 +139,11 @@ module.exports = (ctx) => {
 
   // apply_frame on one photo: { edit, out }, the pixels it was drawn of and the renderer's
   // answer. `again`: what that is told of an edit it draws anew (editAgain.js toReframe).
-  async function renderFrame(assetId, detail, edit, asked, again = null) {
+  async function renderFrame(assetId, detail, edit, asked, { metadataPath = null, ...again } = {}) {
     const stem = path.basename(detail.image_path).replace(/\.[^.]+$/, "");
     const savePath = path.join(derivedOutputDir(), `${stem}_frame_${nameSuffix()}.jpg`);
     return inCatalogOrRemoved(savePath, () => deps.askRenderer("frame", {
-      ...photoFor(detail, assetId, edit), exifItem: exifItemOf(detail), savePath, ...asked, ...again,
+      ...photoFor(detail, assetId, edit, metadataPath), exifItem: exifItemOf(detail), savePath, ...asked, ...again,
     }));
   }
 
@@ -149,15 +152,15 @@ module.exports = (ctx) => {
   async function replaceFrame(assetId, again, asked) {
     const asItIs = (why) => ({ said: { rebased: false, reason: `Framed as the picture it is, with all that is on it: ${why.replace(/\.?( Nothing was saved\.)?$/, "")}.` } });
     if (again.reason) return asItIs(again.reason);
-    const { original, edit: { neutral, ...document } } = again;
+    const { original, picture, metadataPath, neutral } = again;
     let edit;
     try {
-      edit = await pixelsOf(original, { neutral });
+      edit = await pixelsOf(picture ?? original, { neutral });
     } catch (error) {
       return asItIs(error.message);
     }
     const originalId = String(original.asset_id);
-    const out = await renderFrame(originalId, original, edit, asked, document);
+    const out = await renderFrame(originalId, original, edit, asked, { ...again.edit, metadataPath });
     return out.cannot ? asItIs(out.cannot) : { edit, out, said: { original_asset_id: originalId, rebased: true } };
   }
 
@@ -335,8 +338,12 @@ module.exports = (ctx) => {
         "another in the recipe you got, and pass that. Which asset_id goes with it: the file you read the recipe of (it " +
         "is drawn again on that file's original, and the result says rebased: true and original_asset_id), or the original " +
         "itself; both come out the same. With another photo's asset_id the edit is put on that photo, which must be of the " +
-        "same shape. What can't be drawn as the recipe says is an error that says where in it, and nothing is saved; what of " +
-        "it is not to be seen on the file (words outside the picture, a camera without a logo) is in note. " +
+        "same shape. A recipe with pictures made of its photo in sources (an AI repaint, a new version: get_edit_recipe " +
+        "sources with a via) goes with the file you read it of only: it is drawn on the one the photo's source names, may " +
+        "name another of them there (the crop and what is on the photo are then fractions of that one, whose shape may be " +
+        "another), and can have none added; the result is a version of the photo and has its EXIF. What can't be drawn as " +
+        "the recipe says is an error that says where in it, and nothing is saved; what of it is not to be seen on the file " +
+        "(words outside the picture, a camera without a logo) is in note. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for a single text block use add_text (size relative to height).",
       inputSchema: {
         type: "object",
@@ -462,10 +469,10 @@ module.exports = (ctx) => {
         "Non-destructive: each result is a new derived version (a RAW's is paired with the RAW, with its EXIF); a file " +
         "that could not be registered in the catalog is an error, and removed. " +
         "On a file that was saved with its edit (get_asset edit_source), pass that file: the frame goes in place of the " +
-        "one it has, drawn again on the original with the edit's own text and stickers, and the result, filed with the " +
-        "original, says rebased: true and original_asset_id. Options not given are the new template's, not the old " +
-        "frame's. Where that can't be, or the margins are no template's, the picture is framed as it is, around " +
-        "whatever frame it has: rebased: false, and reason. One panel of a split photo is an error that names the " +
+        "one it has, drawn again on the original, or on the AI repaint or new version of it that the edit is on, with the " +
+        "edit's own text and stickers, and the result, filed with the original, says rebased: true and original_asset_id. " +
+        "Options not given are the new template's, not the old frame's. Where that can't be, or the margins are no " +
+        "template's, the picture is framed as it is, around whatever frame it has: rebased: false, and reason. One panel of a split photo is an error that names the " +
         "original to frame. The edit is stored with each result (get_edit_recipe; recipe_error says why where it could " +
         "not be). Requires the app window to be open.",
       inputSchema: {

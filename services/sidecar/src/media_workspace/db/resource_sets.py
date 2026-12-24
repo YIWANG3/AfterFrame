@@ -4,6 +4,7 @@ Split from the monolithic db.py (review P3-5); one module per domain.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from functools import wraps
 from hashlib import sha1
@@ -11,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .core import _file_id, _json, _preview_cache_key
-from .edit_recipes import known_originals
+from .edit_recipes import _named, known_originals
 
 
 def _link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
@@ -213,6 +214,14 @@ def list_singleton_primary_resource_sets(connection: sqlite3.Connection) -> list
     ).fetchall()
 
 
+def _is_independent(member: sqlite3.Row | dict) -> bool:
+    """Whether a member of a stack was made of no other one, as far as is
+    known. An AI repaint always was of one: where it has none, that one has
+    left the library since."""
+    made_of_one = member["role"] == "version" and member["version_kind"] == "ai_repaint"
+    return not member["parent_asset_id"] and not made_of_one
+
+
 def list_incorrectly_merged_resource_sets(connection: sqlite3.Connection) -> list[dict]:
     """Find resource sets containing multiple independent exports from different directories.
 
@@ -246,7 +255,7 @@ def list_incorrectly_merged_resource_sets(connection: sqlite3.Connection) -> lis
 
         # Check: are there members WITHOUT a parent_asset_id (independent imports)
         # from DIFFERENT directories?
-        independent_members = [m for m in members if not m["parent_asset_id"]]
+        independent_members = [m for m in members if _is_independent(m)]
         if len(independent_members) < 2:
             continue
 
@@ -494,7 +503,7 @@ def split_incorrectly_merged_sets(connection: sqlite3.Connection, commit: bool =
     split_count = 0
     for merged in list_incorrectly_merged_resource_sets(connection):
         set_id = merged["set_id"]
-        independent = [m for m in merged["members"] if not m["parent_asset_id"]]
+        independent = [m for m in merged["members"] if _is_independent(m)]
         for member in independent[1:]:
             connection.execute(
                 "DELETE FROM resource_set_items WHERE set_id = ? AND asset_id = ?",
@@ -510,6 +519,56 @@ def split_incorrectly_merged_sets(connection: sqlite3.Connection, commit: bool =
     if split_count and commit:
         connection.commit()
     return split_count
+
+
+def repaint_jobs(connection: sqlite3.Connection) -> dict[str, sqlite3.Row]:
+    """The job each AI repaint is from, by the repaint's asset and not its
+    file: the user may have renamed or moved that since."""
+    rows = connection.execute(
+        """
+        SELECT json_extract(result_json, '$.asset_id') AS asset_id,
+               json_extract(payload_json, '$.origin_asset_id') AS origin_asset_id,
+               json_extract(payload_json, '$.origin_path') AS origin_path,
+               job_id, payload_json, result_json, created_at, updated_at
+        FROM jobs
+        WHERE job_type = 'ai_repaint' AND status = 'succeeded'
+        ORDER BY created_at, rowid
+        """
+    )
+    return {row["asset_id"]: row for row in rows}
+
+
+def repaint_origin(
+    connection: sqlite3.Connection, jobs: dict[str, sqlite3.Row], asset_id: str, stacked_under: str | None = None
+) -> str | None:
+    """The photo an AI repaint was made of. Its job says so (`jobs`,
+    repaint_jobs): the photo of the id it was asked for by, or the one at its
+    path, as a photo that was written over and then removed comes back with
+    another id.
+
+    A job of an older version of the app has the path alone, where another
+    photo may be by now. So `stacked_under`, the photo the repaint's stack has
+    it under, comes before that; but not before a RAW, which is in no stack:
+    what one says there was read off a name.
+
+    Of a photo that has left the library: what that was made of, where it was
+    a repaint itself, else the id it had. None: nobody knows."""
+    job = jobs.get(asset_id)
+    if job is None:
+        return stacked_under
+    asked = job["origin_asset_id"]
+    photo = next(iter(_named(connection, {"assetId": asked, "path": job["origin_path"]})), None)
+    if photo and (asked or connection.execute("SELECT 1 FROM assets WHERE asset_id = ? AND asset_type = 'raw'", (photo,)).fetchone()):
+        return photo
+    known = stacked_under or photo
+    if known or not asked:
+        return known
+    return repaint_origin(connection, jobs, asked) if asked in jobs else asked
+
+
+# As the editor calls a new version (copyName.js), to the letter: people call photos "version"
+# something themselves.
+_NEW_VERSION = re.compile(r"_version(?: \d+)?$")
 
 
 def _infer_origin_stem(stem: str) -> tuple[str | None, str]:
@@ -532,6 +591,10 @@ def _infer_origin_stem(stem: str) -> tuple[str | None, str]:
             next_value = current.split("_crop", 1)[0]
             if inferred_kind == "import":
                 inferred_kind = "crop"
+        elif not changed and _NEW_VERSION.search(current):  # else it was made of the new version
+            next_value = _NEW_VERSION.sub("", current)
+            if inferred_kind == "import":
+                inferred_kind = "derived"
         if next_value == current:
             break
         current = next_value
@@ -540,18 +603,22 @@ def _infer_origin_stem(stem: str) -> tuple[str | None, str]:
 
 
 def _origin_for(
-    connection: sqlite3.Connection, stem: str, asset_id: str, originals: dict[str, str | None]
+    connection: sqlite3.Connection, stem: str, asset_id: str, originals: dict[str, str | None], repaints: dict[str, sqlite3.Row]
 ) -> tuple[str | None, str]:
     """(origin asset, version kind) of a file, when that origin is in the
     catalog: what its recipe says it was made from (`originals`,
-    known_originals), else what its name points at. A name is no guide where
-    the original is known: IMG_1_edited.jpg made of IMG_1.CR3 is no version of
-    another IMG_1.jpg. A RAW's output heads a stack of its own (register_image_file)."""
-    if asset_id in originals:
+    known_originals), or the job of an AI repaint (`repaints`, repaint_jobs),
+    else what its name points at. A name is no guide where the original is
+    known: IMG_1_edited.jpg made of IMG_1.CR3 is no version of another
+    IMG_1.jpg. A RAW's output heads a stack of its own (register_image_file)."""
+    if asset_id in originals or asset_id in repaints:
+        known, version_kind = (
+            (originals[asset_id], "derived") if asset_id in originals else (repaint_origin(connection, repaints, asset_id), "ai_repaint")
+        )
         photo = connection.execute(
-            "SELECT asset_id FROM assets WHERE asset_id = ? AND asset_type = 'image'", (originals[asset_id],)
+            "SELECT asset_id FROM assets WHERE asset_id = ? AND asset_type = 'image'", (known,)
         ).fetchone()
-        return (str(photo["asset_id"]) if photo else None), "derived"
+        return (str(photo["asset_id"]) if photo else None), version_kind
     origin_stem, version_kind = _infer_origin_stem(stem)
     if not origin_stem:
         return None, version_kind
@@ -587,10 +654,11 @@ def repair_resource_sets(connection: sqlite3.Connection) -> dict[str, int]:
     split_count = split_incorrectly_merged_sets(connection)
 
     originals = known_originals(connection)
+    repaints = repaint_jobs(connection)
     repaired = primaries_created = versions_attached = 0
     for row in list_image_assets_missing_resource_set(connection):
         asset_id = str(row["asset_id"])
-        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), asset_id, originals)
+        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), asset_id, originals, repaints)
         if origin_asset_id:
             attach_asset_to_resource_set(connection, asset_id, origin_asset_id=origin_asset_id, version_kind=version_kind, commit=False)
             versions_attached += 1
@@ -603,7 +671,7 @@ def repair_resource_sets(connection: sqlite3.Connection) -> dict[str, int]:
     origins: dict[str, tuple[str, str]] = {}
     for row in list_singleton_primary_resource_sets(connection):
         primary_asset_id = str(row["primary_asset_id"])
-        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), primary_asset_id, originals)
+        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), primary_asset_id, originals, repaints)
         if origin_asset_id:
             origins[primary_asset_id] = (origin_asset_id, version_kind)
     for primary_asset_id in _origins_first({asset_id: origin for asset_id, (origin, _) in origins.items()}):

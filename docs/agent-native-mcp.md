@@ -26,7 +26,7 @@
 一次编辑和成品一起存在图库里（docs/edit-document.md 第 9 节）。`get_edit_recipe` 读，`edit_asset` 的 `recipe` 交回来。
 
 - **`get_edit_recipe(asset_id)`**：成品的 id，不是原片的。返回 `{ asset_id, sources, recipe, read_only, output_changed, slice }`。
-  - `sources`：`[{ asset_id, missing, changed }]`，现在只有一个。`missing` 是原片现在读不到（不见了，或所在的盘没连上）；`changed` 是它和编辑时不是同一个文件了，读不到时为 `null`。
+  - `sources`：`[{ sid, asset_id, via, in_use, missing, changed }]`，第一个总是原片，后面是用它做出来的图：AI 重绘，或者存为新版本的那张。`sid` 是它在配方里的名字（原片是 `s1`）；`via` 是怎么做的，`repaint` 或 `flatten`（新版本），原片是 `null`；`in_use` 是这次编辑现在画在哪一张上。`missing` 是它现在读不到（不见了、所在的盘没连上，或不在图库里）；`changed` 是它和编辑时不是同一个文件了，读不到时为 `null`。配方读不懂时 `via` 和 `in_use` 都是 `null`。
   - `recipe`：存着的整个信封，原样；只多一处：跟着照片信息走的文字（`bind`），`bind.resolved` 里写上它当时显示的字，好让 `edit_asset` 看出字是不是被改过。`read_only`：`null`，或 `{ reason, at }`，新版 App 存的、这台电脑画不了的、读不懂的；`at` 是配方里的位置。
   - `output_changed`：成品后来被别的软件改过，配方就不是它的全部了。`slice`：切图里的哪一片 `{ index, count }`，配方是整张的。
   - 没有配方时 `recipe: null`，`note` 说为什么，不报错；图库里没有这个 id 才报错。
@@ -34,18 +34,19 @@
   - `asset_id` 是成品、配方是它原片的：从原片重画，`rebased: true`，加 `original_asset_id`。画在成品上，同一次编辑就叠了两遍。
   - `asset_id` 就是原片：直接画，出来的一样。
   - 别的照片：把这次编辑套到那张上。长宽比差出 0.5% 就报错，写明两边的比例。
+  - 配方的 `sources` 里有做出来的图（`via` 不是 `null` 的）：只能和读出它的那个成品的 `asset_id` 一起交回来，每一个都要是那个成品存着的，路径和指纹以图库的为准。可以换用其中另一个（改照片节点的 `source.sid`；形状不同时，裁剪和照片上的图层还是那些分数，按换上的那张算），可以去掉不用的（`sources` 和照片的 `sourceVersions` 一起去掉），不能加。像素从在用的那一张读，结果还是原片的一个版本，EXIF、边框里的相机信息都是原片的，`source` 说的是在用的那张；原片只要还在图库里，文件不在也能画（EXIF 从成品读；成品也不在时照样画，`note` 说新文件里没有相机、日期和地点）。要套到别的照片上，先改回只有 `s1` 一个来源。
   - 改字就改 `text`：带 `bind` 的文字，`text` 和 `bind.resolved` 不一样就是 Agent 自己写了字，解除绑定，和编辑器里打字一样；没改就继续跟着照片信息走，套到别的照片上也是。边框里的字改边框实例的 `overrides[元素的 key].text`，不改 `components` 里的模板。
   - 相机 logo（`brand-logo`）总是拍这张照片的相机的，套到别的相机拍的照片上也是。照片旁边的，排版时按照片去找；照片上的，存的是当时那台相机的 logo 图，画的时候换成这张照片的相机的，大小和旁边的一样按 logo 的形状算（看起来一样重），中点、颜色照旧。这台相机没有 logo，就和旁边的一样什么都不画（图层隐藏），`note` 会说。相机相同，或者照片没写是哪台相机拍的，原样画。
   - 文字和图片可以在组里：`{ id, type: "group", kind: "group", name, opacity, children }`，照片上（照片的 `children`）和画板上都行，组里可以再有组。组只有名字、显示、锁和 `opacity`（整组先画好再乘，0 到 100），没有自己的位置、大小、角度：每个孩子还是用自己那一侧的 `anchor` 或 `place`。把图层或整个组搬到另一侧，里面的每一个都要换成那一侧的，原来的删掉。边框和蒙层不能放进组里；空的组、会裁切的组（`kind: "clip"`）放在哪都不收。
   - `format`、`quality` 不给时用配方自己的。切图那一片的配方画的是整张，`note` 会说。
   - `note` 也会说成品上看不见的东西：没有字的文字（绑定的信息这张照片没有）、整个在画面外的图层、没有 logo 可画的相机，按图层 id 列出来；还有写文件时画不出来的图片有几张（`apply_frame` 的每一行也是）。
-- **`apply_frame` 用在有配方的成品上**：从原片重画，拿掉旧边框换上新的，保留用户加的文字和贴纸，`rebased: true`；没给的选项按新模板的。画不成时照以前那样给整张图加框，`rebased: false` 加 `reason`：原片不见了或改过、成品改过、有图或 LUT 找不到、边距和边上的字不是模板的（Agent 自己加的白边和说明就是）、它的原片自己就带边框。切图里的一片报错，给出原片的 id。没有配方的照片，调用、结果和像素都和以前一样。
-- **`show_in_app` 的 `editor`**：返回 `opened`（`editor`，什么都没打开时为 `null`）、`editing`（`original` 或 `file`）、`reason`（为什么打开的不是原片，一句话）。
+- **`apply_frame` 用在有配方的成品上**：从原片（或编辑画在上面的那张重绘、新版本）重画，拿掉旧边框换上新的，保留用户加的文字和贴纸，`rebased: true`；没给的选项按新模板的。画不成时照以前那样给整张图加框，`rebased: false` 加 `reason`：在用的那张不见了或改过（说清是原片、重绘还是新版本）、原片不在图库里、成品改过、有图或 LUT 找不到、边距和边上的字不是模板的（Agent 自己加的白边和说明就是）、它的原片自己就带边框。切图里的一片报错，给出原片的 id。没有配方的照片，调用、结果和像素都和以前一样。
+- **`show_in_app` 的 `editor`**：返回 `opened`（`editor`，什么都没打开时为 `null`）、`editing`（`original` 或 `file`）、`reason`（为什么打开的不是原片，一句话；编辑画在重绘或新版本上时，说的是那一张）。
 - `edit_asset`、`add_text`、`crop_assets`、`apply_frame` 都存配方；存不下时文件照常保存，结果里有 `recipe_error`。
 
 Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片之前先查，不对就报错，写明在配方的哪个位置（如 `recipe.doc.artboards[0].children[0].adjustments[0]`），什么都不写：
 
-- 大小（256 KiB）和嵌套深度；结构按 `shared/editRecipe.mjs` 的 `readRecipe`；重复的 id。照片、来源、边框实例的 id 改成 App 用的 `photo`、`s1`、`frame`，引用它们的地方一起改。
+- 大小（256 KiB）和嵌套深度；结构按 `shared/editRecipe.mjs` 的 `readRecipe`；重复的 id。照片、来源、边框实例的 id 改成 App 用的 `photo`、`s1`、`frame`，引用它们的地方一起改；来源不止一个时，来源的 id 要和读出来的一样。
 - 图片只收 `{ kind: "file", path }`（绝对路径，图库允许显示的文件夹里的）和 `{ kind: "asset", sha1, ext }`（图库里留着的那份，内容核对过哈希）；`blob`、相对路径、不是 40 位十六进制的 `sha1` 都拒绝。`asset` 自带的 `path` 不看。
 - 配方里说的原片路径、方向一律不用，问图库要。指纹只用来说一句：原片已经不是编辑时那个文件了，写在 `note` 里，用成品的 id 或原片的 id 都会说。
 - 画不出来的不会悄悄少画：还没做的调整（`exposure` 等）、第二个 LUT、贴纸上的 LUT、用户没有的 LUT 或 logo、没写大小的图片（照片上的只看 `scale`，边距里的看 `width`、`scale`、`height`），都报错。文字缺字体、字号、颜色时按编辑器新建文字的默认值。
@@ -56,6 +57,8 @@ Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片
 - 同一条路径的贴纸被别的软件重写过，画的是现在的文件：每次保存各读一遍，不用 Chromium 记着的那份。
 
 渲染端在 `src/agent/layerDocument.js`（把一份文档配齐要用的东西再存）和 `src/agent/reframe.js`（能不能换边框、怎么换），能不能打开的判断和编辑器共用 `openRecipe`。
+
+> 状态：2026-12-23 U4（#744，docs/edit-document.md 8.10、9.5、第 11 节 U4）：工具没有增减，还是 41 个。一次编辑可以画在照片的 AI 重绘或者新版本上：`get_edit_recipe` 的 `sources` 列出每一张，`edit_asset`、`apply_frame` 从在用的那张画，`show_in_app` 的 `reason` 说清是哪一张；细节见上面「已保存的编辑，读回来再改」。【行为变】`repaint_asset` 对 RAW 送的是编辑器编辑它用的那张图（第一次可能要渲染几秒），参考图里的 RAW 也是，以前把 RAW 文件原样送给服务商；结果和这张 RAW 配对，自己开一个版本栈。它用在编辑过的成品上，重绘的还是那个成品，不动它的配方。【行为变】`get_asset` 的 `repaint_history` 最新的在前，以前最旧的在前；每条多了 `job_id` 和 `finished_at`（做出来的时间；`created_at` 是起任务的时间，都是 UTC），RAW 也有了，文件改过名的也认得出是用什么提示词做的；`parent_asset_id` 是照着哪张做的，听做它的那个任务，不看文件名：可能是图库里已经没有的一张，不知道时是 `null`。【行为变】RAW 的重绘不再归到另一张同名的照片名下（旧版本已经归过去的还在那一栈里，`parent_asset_id` 写的是那张 RAW）；照片移出图库又加回来，以前做的重绘还在。`get_job_status`、`list_active_jobs` 的重绘任务多了 `origin`：`{ assetId, path }`，是给哪张照片做的，别的任务是 `null`。同时只有一个重绘在跑，正在跑时再调，不起新的，返回的是正在跑的那个任务：`already_running: true`，`job_id` 是它的，`note` 说没有起新的、那一个是哪张照片的（路径和 `asset_id`；就是这张照片的也说），等它完了再调一次。【行为变】以前这时的返回和起了新的一样。起了新的，`already_running` 是 `false`。送出去的图先转正，HEIC、TIFF 一类转成 JPEG，长边不超过 4096、不超过 2.5 MB，色彩配置文件留着；服务商答的不是能读的图，任务失败，不留文件，以前会存成打不开的版本；照片的文件夹不在或者写不进时，不请求服务商就报错；服务商答的错误是 JSON 时，任务的 `error` 只留里面的那句话。Agent 重绘的是编辑器里开着的照片时，AI 重绘面板里看得到它在跑，做完列出来，不会自己用上。【行为变】`cancel_job` 对还没做完的重绘报错，说停不下来、会做到底，不动那个任务：以前答 `cancel_requested: true`，其实照样做完、照样收费。`pause_job` 也一样报错。改了主进程和 sidecar，拉下来后要重启 dev。
 
 > 状态：2026-12-23 U3（#721，docs/edit-document.md 9.5、第 11 节 U3）：工具没有增减。`edit_asset` 的 `recipe` 和 `get_edit_recipe` 给的配方里可以有组，照片上和旁边都行；以前有组的配方报错。【行为变】图层留着另一侧的位置、照片以外的图片里放了图层，`edit_asset` 报错，以前不报。改了主进程，拉下来后要重启 dev。
 

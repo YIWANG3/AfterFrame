@@ -9,6 +9,7 @@ import { findNode } from "../../../../shared/editDocument.mjs";
 import { createRecipe } from "../../../../shared/editRecipe.mjs";
 import { effectHost } from "../../../testing/effectHost";
 import { overwriting } from "../../../utils/replacedFiles";
+import { takeSource } from "../doc/photoSources";
 import { useEditorOpening } from "./useEditorOpening";
 
 const FINGERPRINT = { size: 8123456, mtimeMs: 1766361600000, quick: "b".repeat(40) };
@@ -60,17 +61,17 @@ it("goes on with the edit there is of a file, where nothing says how it is to be
     return [await open({ ...POST }, { onOpen: (is) => { told = is; } }), told];
   };
   await open(POST, { from: "file" });
-  expect(await again()).toEqual([{ opened: true, editing: "file", reason: null }, false]);
+  expect(await again()).toEqual([{ opened: true, editing: "file", reason: null, via: null }, false]);
   expect(host.result.editing).toMatchObject({ source: undefined, recipe: undefined });
   // Nor is it given up for the file where its original was written over meanwhile.
   await open(POST, { from: "original" });
   api.getEditRecipe.mockResolvedValue({ ...ANSWER, source: { ...SOURCE, changed: true } });
-  expect(await again()).toEqual([{ opened: true, editing: "original", reason: null }, false]);
+  expect(await again()).toEqual([{ opened: true, editing: "original", reason: null, via: null }, false]);
   expect(host.result.editing).toMatchObject({ source: S, recipe: ANSWER });
 });
 
 describe("a photo with no recipe", () => {
-  const AS_FILE = { opened: true, editing: "file", reason: null };
+  const AS_FILE = { opened: true, editing: "file", reason: null, via: null };
 
   // In the click's own turn, and without a command of the sidecar's.
   it.each([
@@ -110,7 +111,7 @@ describe("a file with a recipe", () => {
   it("opens as its original with what it was saved with, known before it opens", async () => {
     const opening = open(POST, { shownDetail: { ...POST, edit_source: { recipe: true } } });
     expect(host.result.editing).toBe(null);
-    expect(await opening).toEqual({ opened: true, editing: "original", reason: null });
+    expect(await opening).toEqual({ opened: true, editing: "original", reason: null, via: null });
     expect(host.result.editing).toEqual({ item: POST, source: S, recipe: ANSWER });
     expect([api.getEditRecipe.mock.calls, api.getAssetDetailById.mock.calls, told]).toEqual([[["post"]], [["s"]], ["open"]]);
   });
@@ -122,17 +123,17 @@ describe("a file with a recipe", () => {
     await new Promise((resolve) => { setTimeout(resolve, 5); });
     expect(asked()).toEqual([0, 0]);
     written();
-    expect(await opening).toEqual({ opened: true, editing: "original", reason: null });
+    expect(await opening).toEqual({ opened: true, editing: "original", reason: null, via: null });
     expect(asked()).toEqual([1, 1]);
   });
 
   it("opens as the file it is where that is asked for, with nothing asked", async () => {
-    expect(await open(POST, { from: "file" })).toEqual({ opened: true, editing: "file", reason: null });
+    expect(await open(POST, { from: "file" })).toEqual({ opened: true, editing: "file", reason: null, via: null });
     expect([asked(), told]).toEqual([[0, 0], ["open"]]);
   });
 
   it("says why it opens as the file, to its caller and to the user", async () => {
-    const as = (reason) => ({ opened: true, editing: "file", reason });
+    const as = (reason, via = null) => ({ opened: true, editing: "file", reason, via });
     api.getEditRecipe.mockResolvedValueOnce({ ...ANSWER, source: { ...SOURCE, state: "missing", version: null, changed: null } });
     expect(await open(POST, { from: "original" })).toEqual(as("missing"));
     api.getEditRecipe.mockRejectedValueOnce(new Error("busy"));
@@ -145,17 +146,33 @@ describe("a file with a recipe", () => {
     expect(told.filter((word) => word !== "open")).toEqual(["missing", "unreadable", "unreadable", "notInLibrary"].map((word) => `overlay.openedFile.${word}`));
   });
 
+  // An edit on a repaint does without its original, and not without the repaint.
+  it("says which of the photo's pictures that is about", async () => {
+    const onRepaint = takeSource(RECIPE.doc, {
+      sid: "s2", source: { assetId: "r", path: "/photos/r.jpg", s1Aspect: 1.5 }, via: "repaint", at: "2026-12-23T00:00:00.000Z", job: "j",
+    });
+    const answered = (state) => ({
+      ...ANSWER, doc: onRepaint, recipe: { ...RECIPE, doc: onRepaint }, source: { ...SOURCE, state: "missing", version: null, changed: null },
+      sources: { s1: { ...SOURCE, state: "missing" }, s2: { ...SOURCE, assetId: "r", path: "/photos/r.jpg", state } },
+    });
+    api.getEditRecipe.mockResolvedValueOnce(answered("missing"));
+    expect(await open(POST, { from: "original" })).toEqual({ opened: true, editing: "file", reason: "missing", via: "repaint" });
+    api.getEditRecipe.mockResolvedValueOnce(answered("present"));
+    api.getAssetDetailById.mockResolvedValueOnce({ ...S, exists_on_disk: false });
+    expect(await open(POST, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
+  });
+
   it("changed by itself since opens as the file, which only its caller is told, or as its original where that is asked for", async () => {
     api.getEditRecipe.mockResolvedValue({ ...ANSWER, output: { ...OUTPUT, changed: true } });
-    expect(await open(POST)).toEqual({ opened: true, editing: "file", reason: "outputChanged" });
+    expect(await open(POST)).toEqual({ opened: true, editing: "file", reason: "outputChanged", via: null });
     expect(told).toEqual(["open"]);
-    expect(await open(POST, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+    expect(await open(POST, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
     expect(told).toEqual(["open", "open"]); // what there is to say then is the editor's
   });
 });
 
 describe("what does not open", () => {
-  const not = (reason) => ({ opened: false, editing: null, reason });
+  const not = (reason) => ({ opened: false, editing: null, reason, via: null });
 
   it("is no photo, or one whose file is gone", async () => {
     expect(await open(undefined)).toEqual(not("notFound"));

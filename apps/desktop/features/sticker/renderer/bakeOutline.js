@@ -1,4 +1,4 @@
-import { localFileUrl } from "../../../src/utils/format";
+import { fileName, localFileUrl } from "../../../src/utils/format";
 import { drawOutlined, outlinePad, outlinePxAt } from "../../../src/components/editor/render/stickerOutline";
 
 /* ─── Bake outline → PNG bytes ───────────────────────────────── */
@@ -51,7 +51,7 @@ export function loadImage(src) {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
-    img.onerror = (e) => reject(e);
+    img.onerror = () => reject(new Error(`The picture could not be read: ${fileName(src)}`));
     img.src = src;
   });
 }

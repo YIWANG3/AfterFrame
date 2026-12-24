@@ -4,6 +4,7 @@
     "renderingRaw": "Rendering the RAW…",
     "renderingRawHint": "A high-resolution RAW (100 MP, say) is rendered at full size the first time it's opened, which takes a few seconds; it's quick after that.",
     "decodeError": "The source image cannot be decoded.",
+    "missingFile": "This picture’s file is missing.",
     "noSource": "No preview is available to edit.",
     "close": "Close editor (Esc)",
     "save": "Save image",
@@ -23,18 +24,24 @@
       "cmyk": "This is a CMYK picture, and overwriting it would turn its colors into RGB. Use Save As instead.",
       "size": "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.",
       "outputChanged": "This file was changed later. Use Save As.",
-      "sourceChanged": "The original changed since. Use Save As.",
+      "sourceChanged": "The picture this edit is on changed since. Use Save As.",
+      "version": "The photo is on another version now. Use Save As.",
       "missing": "Some pictures are missing. Use Save As.",
       "slice": "This is one panel of a split. Export the panels again, or use Save As."
     },
     "overwriteNotInLibrary": "The photo was overwritten",
     "overwriteNotInLibraryMsg": "The library couldn’t be updated yet and may still show the photo as it was.",
     "pickedOriginal": "That’s the original. Choose another name.",
+    "pickedVersion": "This photo uses that file. Choose another name.",
     "pickedOutput": "This file can’t be overwritten. Choose another name.",
     "reedit": {
       "outputChanged": "Later changes to this file aren’t in this edit. You can only use Save As.",
       "sourceChanged": "The original changed since. This edit is on the current one; you can only use Save As.",
+      "sourceChanged_repaint": "The repaint changed since. This edit is on the current one; you can only use Save As.",
+      "sourceChanged_flatten": "The new version changed since. This edit is on the current one; you can only use Save As.",
       "cropReset": "The original has another shape. The crop was reset.",
+      "cropReset_repaint": "The repaint has another shape. The crop was reset.",
+      "cropReset_flatten": "The new version has another shape. The crop was reset.",
       "pictures_one": "{{count}} picture is missing.",
       "pictures_other": "{{count}} pictures are missing.",
       "lutMissing": "This LUT is missing.",
@@ -42,17 +49,34 @@
       "depth": "This edit’s depth can’t be computed. Clear it to save.",
       "fonts": "Missing fonts: {{names}}."
     },
+    "version": {
+      "unreadable": "That picture can’t be read. The photo stays as it is.",
+      "repaintReady": "The repaint is ready",
+      "repaintReadyMsg": "The photo now uses the new version you saved.",
+      "useRepaint": "Use This Repaint"
+    },
     "openedFile": {
       "missing": "Opened this file: the original is missing.",
+      "missing_repaint": "Opened this file: the repaint it uses is missing.",
+      "missing_flatten": "Opened this file: the new version it uses is missing.",
       "sourceChanged": "Opened this file: the original changed since.",
+      "sourceChanged_repaint": "Opened this file: the repaint it uses changed since.",
+      "sourceChanged_flatten": "Opened this file: the new version it uses changed since.",
       "notInLibrary": "Opened this file: the original isn’t in the library.",
+      "notInLibrary_repaint": "Opened this file: the repaint it uses isn’t in the library.",
+      "notInLibrary_flatten": "Opened this file: the new version it uses isn’t in the library.",
       "offline": "Opened this file: the original is offline.",
+      "offline_repaint": "Opened this file: the repaint it uses isn’t connected.",
+      "offline_flatten": "Opened this file: the new version it uses isn’t connected.",
       "newer": "Opened this file: it was saved by a newer AfterFrame.",
       "unsupported": "Opened this file: this computer can’t show its effects.",
       "unreadable": "Opened this file: its edit can’t be read."
     },
     "savedSmaller": "Saved at {{w}} × {{h}}",
     "savedSmallerMsg": "The photo is too large to draw at full size with these edits.",
+    "savedNotUsed": "Saved as {{name}}. This edit doesn’t use it.",
+    "savedWithoutCameraData": "Saved without the camera’s data",
+    "savedWithoutCameraDataMsg": "The original’s file isn’t there to read it from.",
     "savedWithoutRecipe": "Saved, but it can’t be edited from the original later.",
     "notStored": {
       "too_large": "The edit is too large to keep.",
@@ -223,8 +247,6 @@
     }
   },
   "compare": {
-    "before": "Before",
-    "after": "After",
     "sideBySide": "Side by side",
     "topBottom": "Top / Bottom",
     "close": "Close (Esc)",
@@ -404,9 +426,33 @@
     "exportCustom": "Custom",
     "exportLarger": "Larger than the photo"
   },
+  "newVersion": {
+    "nothing": "No changes on the photo to save",
+    "tooLarge": "The photo is too large to save at full size",
+    "notWritable": "This folder can’t be written to. Use Save As to choose another."
+  },
   "image": {
     "lut": "LUT",
-    "lutNone": "None"
+    "lutNone": "None",
+    "cutOut": "Cut Out Subject",
+    "unavailable": "Unavailable",
+    "repainting": "Repainting…",
+    "newVersion": "Save as New Version",
+    "versions": {
+      "title": "Versions",
+      "original": "Original",
+      "repaint": "Repaint {{number}}",
+      "repaintAt": "Repaint {{at, datetime}}",
+      "saved": "New version {{number}}",
+      "compare": "Compare {{name}} with the original",
+      "state": {
+        "preparing": "Loading…",
+        "missing": "Missing",
+        "offline": "Not connected",
+        "notInLibrary": "Not in library",
+        "changed": "Changed"
+      }
+    }
   },
   "instance": {
     "changed": "Changed {{count}}",
@@ -461,6 +507,7 @@
       "attach": "Attach to Photo",
       "detach": "Detach from Photo",
       "detachFrame": "Detach Frame",
+      "newVersion": "Save as New Version",
       "copy": "Copy",
       "paste": "Paste",
       "delete": "Delete",

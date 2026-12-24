@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import base64
+import errno
+import io
 import json
+import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +14,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from media_workspace.ai_repaint import _write_output_bytes
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import (
     connect,
@@ -27,7 +33,10 @@ from media_workspace.db.collections import create_collection, delete_collection
 from media_workspace.db.jobs import STALL_MINUTES_BY_JOB_TYPE, STALL_MINUTES_DEFAULT
 from media_workspace.derived import register_image_file
 from media_workspace.job_runner import run_ai_repaint_job, run_enrichment_job, run_import_job
+from media_workspace.reverse_lookup import iter_image_files
 from media_workspace.scanner import scan_raw_directory
+
+RAW_FIXTURE = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures" / "raw" / "luna-morning.dng"
 
 
 class JobsTest(unittest.TestCase):
@@ -409,6 +418,221 @@ class AiRepaintReferencesTest(unittest.TestCase):
             self.assertEqual(failed["status"], "failed")
             self.assertIn("gone.jpg", json.dumps(failed))
             connection.close()
+
+
+class AiRepaintCase(unittest.TestCase):
+    """A catalog, and a photo to repaint."""
+
+    def setUp(self) -> None:
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.catalog = ensure_catalog(self.root / "demo.afcatalog")
+        self.connection = connect(self.catalog.db_path)
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+        set_catalog_path(self.connection, self.catalog.root)
+        self.source = self.root / "shot.jpg"
+        Image.new("RGB", (64, 48), (120, 90, 200)).save(self.source, quality=90)
+
+
+class AiRepaintOriginTest(AiRepaintCase):
+    """Whose repaint a job is, and the list of a photo's repaints."""
+
+    def _repaint(self, name: str, *, origin: Path, origin_asset_id: str | None, prompt: str = "p") -> tuple[str, str]:
+        """The job's id and the version's."""
+        queued = {"origin_path": str(origin), "origin_asset_id": origin_asset_id}
+        job = create_job(self.connection, "ai_repaint", queued)
+        result = run_ai_repaint_job(
+            self.connection, self.catalog.root, job["job_id"], provider="mock",
+            input_path=self.source, output_path=self.root / name, prompt=prompt, origin_path=origin,
+        )
+        return job["job_id"], result["asset_id"]
+
+    def test_the_job_keeps_the_photo_it_was_asked_for(self) -> None:
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        # Not what it resolves to: the app compares it with the paths it has.
+        asked = self.root / "trip" / ".." / "shot.jpg"
+        (self.root / "trip").mkdir()
+        done, _version = self._repaint("a.jpg", origin=asked, origin_asset_id=photo)
+        failed = create_job(self.connection, "ai_repaint", {"origin_path": str(asked), "origin_asset_id": photo})["job_id"]
+        with self.assertRaises(FileNotFoundError):
+            run_ai_repaint_job(
+                self.connection, self.catalog.root, failed, provider="mock", input_path=self.source,
+                output_path=self.root / "b.jpg", prompt="p", origin_path=asked, reference_paths=[self.root / "gone.jpg"],
+            )
+        for job_id in (done, failed):
+            payload = get_job(self.connection, job_id)["payload"]
+            self.assertEqual((payload["origin_path"], payload["origin_asset_id"]), (str(asked), photo))
+
+    def test_a_photo_whose_folder_is_gone_is_not_sent_to_the_provider(self) -> None:
+        # Edited on a repaint that is kept elsewhere: the answer would have no
+        # place to go, and it is paid for.
+        gone = self.root / "ejected" / "trip"
+        job = create_job(self.connection, "ai_repaint")["job_id"]
+        with patch("media_workspace.job_runner.run_openai_repaint") as provider:
+            with self.assertRaisesRegex(FileNotFoundError, "ejected"):
+                run_ai_repaint_job(
+                    self.connection, self.catalog.root, job, provider="openai", input_path=self.source, api_key="k",
+                    output_path=gone / "shot_ai-repaint.png", prompt="p", origin_path=gone / "shot.jpg",
+                )
+        provider.assert_not_called()
+        self.assertFalse(gone.parent.exists())
+        self.assertEqual(get_job(self.connection, job)["status"], "failed")
+
+    def test_the_newest_repaint_is_first_and_a_renamed_file_keeps_what_made_it(self) -> None:
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        first_job, first = self._repaint("a.jpg", origin=self.source, origin_asset_id=photo, prompt="warm")
+        second_job, second = self._repaint("b.jpg", origin=self.source, origin_asset_id=photo, prompt="cold")
+        self.connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (str(self.root / "renamed.jpg"), first))
+        history = list_repaint_history(self.connection, str(self.source.resolve()))
+        self.assertEqual(
+            [(entry["asset_id"], entry["job_id"], entry["prompt"]) for entry in history],
+            [(second, second_job, "cold"), (first, first_job, "warm")],
+        )
+
+    def test_a_repaint_says_when_it_was_asked_for_and_when_it_was_there(self) -> None:
+        # The app lists it among the photo's other versions by when it was made: one that was
+        # asked for before a new version was saved, and came after it, is the newer.
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        job, _version = self._repaint("a.jpg", origin=self.source, origin_asset_id=photo)
+        times = ("2026-12-23 08:00:00", "2026-12-23 08:03:20")
+        self.connection.execute("UPDATE jobs SET created_at = ?, updated_at = ? WHERE job_id = ?", (*times, job))
+        [entry] = list_repaint_history(self.connection, str(self.source.resolve()))
+        self.assertEqual((entry["created_at"], entry["finished_at"]), times)
+
+    def test_a_raw_lists_the_repaints_made_from_it(self) -> None:
+        from media_workspace.reverse_lookup import index_raw_file
+
+        raw = self.root / "luna-morning.dng"
+        shutil.copyfile(RAW_FIXTURE, raw)
+        raw_id = index_raw_file(self.connection, raw).image_asset_id
+        _job, version = self._repaint("a.jpg", origin=raw, origin_asset_id=raw_id)
+        # Asked for by a version that did not keep the photo's id.
+        _job, older = self._repaint("b.jpg", origin=raw.resolve(), origin_asset_id=None)
+        # Another photo's, and an edit of the RAW, which is no repaint.
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        self._repaint("c.jpg", origin=self.source, origin_asset_id=photo)
+        edit = self.root / "luna-morning_edited.jpg"
+        shutil.copyfile(self.source, edit)
+        register_image_file(self.connection, self.catalog, edit, origin_path=raw)
+
+        # A JPG of the RAW's name takes what is called after it into its set: it is
+        # the RAW's repaint all the same.
+        self.connection.execute(
+            "UPDATE resource_set_items SET parent_asset_id = ? WHERE asset_id = ?", (photo, version)
+        )
+
+        history = list_repaint_history(self.connection, str(raw.resolve()), catalog_root=self.catalog.root)
+        self.assertEqual([(entry["asset_id"], entry["parent_asset_id"]) for entry in history], [(older, raw_id), (version, raw_id)])
+        self.assertTrue(all(entry["preview_path"] for entry in history))
+
+
+class AiRepaintFileTest(AiRepaintCase):
+    """The file a repaint is written to, beside its photo. The provider's answer is paid for."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.output = self.root / "shot_ai-repaint_1a2b3c4d.png"
+        picture = io.BytesIO()
+        Image.new("RGB", (64, 48), (20, 40, 120)).save(picture, "PNG")
+        self.answer = picture.getvalue()
+        answer = {"data": [{"b64_json": base64.b64encode(self.answer).decode()}]}
+        provider = patch("media_workspace.ai_repaint._post_image_api", return_value=answer)
+        self.provider = provider.start()
+        self.addCleanup(provider.stop)
+
+    def _run(self) -> dict:
+        """The job of a repaint, once it is over."""
+        job_id = create_job(self.connection, "ai_repaint")["job_id"]
+        try:
+            run_ai_repaint_job(
+                self.connection, self.catalog.root, job_id, provider="openai", api_key="k",
+                input_path=self.source, output_path=self.output, prompt="p", origin_path=self.source,
+            )
+        except (OSError, RuntimeError):
+            pass
+        return get_job(self.connection, job_id)
+
+    def _names(self) -> list[str]:
+        return sorted(path.name for path in self.root.iterdir())
+
+    def test_a_disk_that_is_full_leaves_nothing_of_it(self) -> None:
+        write, room = Path.write_bytes, 40
+
+        def fills_up(path: Path, data: bytes) -> int:
+            if len(data) <= room:
+                return write(path, data)
+            write(path, data[:room])
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        before = self._names()
+        with patch.object(Path, "write_bytes", fills_up):
+            job = self._run()
+        self.provider.assert_called_once()
+        self.assertEqual((job["status"], self._names()), ("failed", before))
+        self.assertIn(os.strerror(errno.ENOSPC), job["error"])
+
+    def _assert_not_asked(self, job: dict, before: list[str]) -> None:
+        self.provider.assert_not_called()
+        self.assertEqual((job["status"], self._names()), ("failed", before))
+        self.assertIn(f"The photo's folder can't be written to: {self.root}", job["error"])
+
+    def test_a_folder_nothing_can_be_written_to_is_found_out_before_the_provider_is_asked(self) -> None:
+        def refuses(path: Path, _data: bytes) -> int:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+
+        before = self._names()
+        with patch.object(Path, "write_bytes", refuses):
+            job = self._run()
+        self._assert_not_asked(job, before)
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "permissions")
+    def test_a_read_only_folder_is_one(self) -> None:
+        before = self._names()
+        self.root.chmod(0o555)
+        self.addCleanup(self.root.chmod, 0o755)
+        self._assert_not_asked(self._run(), before)
+
+    def test_it_has_its_name_once_it_is_whole_and_until_then_one_no_import_takes(self) -> None:
+        register_image_file(self.connection, self.catalog, self.source)
+        at_the_rename: list[tuple[bytes, list[str]]] = []
+        rename = os.replace
+
+        def watched(given: Path, name: Path) -> None:
+            if Path(name) == self.output:  # and not a thumbnail's
+                at_the_rename.append((Path(given).read_bytes(), [path.name for path in iter_image_files([self.root])]))
+            rename(given, name)
+
+        with patch("os.replace", watched):
+            job = self._run()
+        self.assertEqual(at_the_rename, [(self.answer, ["shot.jpg"])])
+        self.assertEqual(self._names(), sorted(["demo.afcatalog", "shot.jpg", self.output.name]))
+        self.assertEqual(self.output.read_bytes(), self.answer)
+        [version] = list_repaint_history(self.connection, str(self.source.resolve()))
+        recorded = (job["payload"]["output_path"], job["result"]["output_path"], version["output_path"])
+        self.assertEqual({str(Path(name).resolve()) for name in recorded}, {str(self.output.resolve())})
+
+    def test_where_it_cannot_be_renamed_it_is_written_straight_to_its_name(self) -> None:
+        rename = os.replace
+
+        def refused(given: Path, name: Path) -> None:
+            if Path(name) == self.output:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(given))
+            rename(given, name)
+
+        with patch("os.replace", refused):
+            job = self._run()
+        self.assertEqual((job["status"], job["error"]), ("succeeded", None))
+        self.assertEqual(self.output.read_bytes(), self.answer)
+        self.assertEqual(self._names(), sorted(["demo.afcatalog", "shot.jpg", self.output.name]))
+
+    def test_nor_does_a_second_copy_of_it_stay_where_nothing_can_be_deleted_either(self) -> None:
+        refusal = PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        with patch("os.replace", side_effect=refusal), patch.object(Path, "unlink", side_effect=refusal):
+            _write_output_bytes(self.output, self.answer, "image/png")
+        self.assertEqual(self.output.read_bytes(), self.answer)
+        self.assertEqual([path.stat().st_size for path in self.root.glob(".afterframe-*")], [0])
 
 
 class AiRepaintFolderTest(unittest.TestCase):

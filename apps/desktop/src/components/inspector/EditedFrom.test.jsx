@@ -12,7 +12,7 @@ beforeAll(() => i18n.use(initReactI18next).init({
 }));
 
 const ORIGINAL = { asset_id: "s1", name: "IMG_1234.CR3", slice: null };
-const EDITS = { word: null, primary: "original", canEditOriginal: true };
+const EDITS = { word: null, via: null, primary: "original", canEditOriginal: true, relinks: null };
 const html = (props) => renderToStaticMarkup(<I18nextProvider i18n={i18n}><EditedFrom source={ORIGINAL} state={EDITS} {...props} /></I18nextProvider>);
 // A row as it reads, and its buttons: *the one that stands out*, (one that can't be pressed).
 const read = (props) => {
@@ -47,6 +47,15 @@ it("has the two buttons in one place whatever the word, and Relink in the origin
   // As wide as the button it stands for.
   expect(html({ state: missing })).toMatch(/<span class="invisible[^"]*">Edit from Original<\/span>/);
   expect(read({ state: { word: null, primary: null, canEditOriginal: false } })).toEqual([from.slice(0, -1)]);
+});
+
+it("has the word of the picture the edit is on, where that is one made of the original", async () => {
+  const word = (via) => read({ state: { ...EDITS, word: "missing", via, primary: "relink" } })[0].split("|").at(-1);
+  const words = () => [null, "repaint", "flatten"].map(word);
+  expect(words()).toEqual(["Original missing", "Repaint missing", "New version missing"]);
+  await i18n.changeLanguage("zh-CN");
+  expect(words()).toEqual(["原图缺失", "重绘缺失", "新版本缺失"]);
+  await i18n.changeLanguage("en");
 });
 
 it("names the original only as a link where the library has it", () => {

@@ -316,6 +316,8 @@
   "deleteDetailMade_other": "Original files aren't deleted. The {{count}} AfterFrame made in the catalog (edits, collages, frames) go to the Trash.",
   "deleteDetailEdited_one": "{{count}} edited version can't be edited from its original until that is back in the library.",
   "deleteDetailEdited_other": "{{count}} edited versions can't be edited from their original until that is back in the library.",
+  "deleteDetailOnVersion_one": "{{count}} edited version uses what you remove, and can't be edited again until that is back in the library.",
+  "deleteDetailOnVersion_other": "{{count}} edited versions use what you remove, and can't be edited again until that is back in the library.",
   "remove": "Remove",
   "cancel": "Cancel",
   "diskDeleteTitle": "Delete from disk",

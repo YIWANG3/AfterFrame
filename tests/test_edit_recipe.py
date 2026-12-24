@@ -545,6 +545,109 @@ class OriginalGoneTest(EditRecipeCase):
                 self.assertIsNone(get_edit_recipe(self.connection, output_id))
 
 
+class MadeSourcesTest(EditRecipeCase):
+    """An edit on a picture that was made of its original: a repaint, or the edit flattened."""
+
+    def on_versions(self, output: Path, source_id: str, versions: dict[str, tuple[str | None, str | Path]], in_use: str) -> dict:
+        """A recipe whose original has these versions, by their names in the document: (id, path)."""
+        recipe = self.recipe(output, source_id)
+        recipe["doc"]["sources"] |= {sid: {"assetId": asset_id, "path": str(path)} for sid, (asset_id, path) in versions.items()}
+        photo = {"id": "photo", "source": {"kind": "source", "sid": in_use}}
+        recipe["doc"]["artboards"] = [{"children": [{"id": "sky"}, photo, {"id": "frame"}]}]
+        return recipe
+
+    def outputs(self, *asset_ids: str) -> list[tuple[str, str]]:
+        argv = [word for asset_id in asset_ids for word in ("--asset-id", asset_id)]
+        return [(row["name"], row["made_from"]) for row in self.command("list-edit-outputs", *argv)]
+
+    def test_each_is_the_photo_of_its_id_else_the_one_at_its_path(self) -> None:
+        source_id, repaint_id, moved_id = (self.original(name) for name in ("shot.jpg", "repaint.jpg", "moved.jpg"))
+        output = self.photo("shot_edited.jpg", GREEN)
+        recipe = self.on_versions(output, source_id, {
+            "s2": (repaint_id, "/Volumes/CARD/repaint.jpg"), "s3": ("image_before", self.root / "moved.jpg"),
+            "s4": (repaint_id, self.root / "moved.jpg"), "s5": ("image_gone", "/Volumes/CARD/gone.jpg"),
+        }, "s2")
+        answer = self.saved(output, self.root / "shot.jpg", recipe)
+        self.assertEqual(answer["edit_recipe"], {"stored": True})
+        # The row is to the original, whichever the edit is on.
+        self.assertEqual(self.rows(), [(answer["asset_id"], source_id)])
+        stored = get_edit_recipe(self.connection, answer["asset_id"])
+        photo = {
+            asset_id: {"asset_id": asset_id, "asset_type": "image", "path": str(self.root / name)}
+            for asset_id, name in ((source_id, "shot.jpg"), (repaint_id, "repaint.jpg"), (moved_id, "moved.jpg"))
+        }
+        self.assertEqual(stored["source"], photo[source_id])
+        self.assertEqual(
+            stored["sources"], {"s1": photo[source_id], "s2": photo[repaint_id], "s3": photo[moved_id], "s4": photo[repaint_id], "s5": None}
+        )
+        # The output, put where one was, is not that.
+        self.connection.execute(
+            "UPDATE asset_links SET recipe_json = replace(recipe_json, ?, ?)", (json.dumps("/Volumes/CARD/gone.jpg"), json.dumps(str(output)))
+        )
+        (recipe_json,) = self.connection.execute("SELECT recipe_json FROM asset_links WHERE recipe_json IS NOT NULL").fetchone()
+        self.assertEqual(json.loads(recipe_json)["doc"]["sources"]["s5"]["path"], str(output))
+        self.assertIsNone(get_edit_recipe(self.connection, answer["asset_id"])["sources"]["s5"])
+
+    def test_a_file_written_over_one_has_no_recipe(self) -> None:
+        source_id, repaint_id = self.original("shot.jpg"), self.original("repaint.jpg")
+        path = self.photo("repaint.jpg", BLUE)
+        for named in ((repaint_id, "/Volumes/CARD/repaint.jpg"), (None, path)):
+            for in_use in ("s1", "s2"):
+                with self.subTest(named, in_use=in_use):
+                    answer = self.saved(path, self.root / "shot.jpg", self.on_versions(path, source_id, {"s2": named}, in_use))
+                    self.assertEqual((answer["asset_id"], answer["edit_recipe"]), (repaint_id, {"stored": False, "reason": "invalid"}))
+                    self.assertEqual(self.rows(), [])
+
+    def test_an_edit_is_an_output_of_its_original_and_of_the_version_it_is_on(self) -> None:
+        source_id, repaint_id, flat_id, other_id = (self.original(name) for name in ("shot.jpg", "repaint.jpg", "flat.jpg", "other.jpg"))
+        versions = {"s2": (repaint_id, "/x.jpg"), "s3": ("image_before", self.root / "flat.jpg")}
+        for name, in_use in (("on-shot.jpg", "s1"), ("on-repaint.jpg", "s2"), ("on-flat.jpg", "s3")):
+            output = self.photo(name, GREEN)
+            self.saved(output, self.root / "shot.jpg", self.on_versions(output, source_id, versions, in_use))
+        self.assertEqual(self.outputs(repaint_id), [("on-repaint.jpg", "version")])
+        self.assertEqual(self.outputs(flat_id), [("on-flat.jpg", "version")])
+        self.assertEqual(self.outputs(other_id), [])
+        everything = [(name, "original") for name in ("on-shot.jpg", "on-repaint.jpg", "on-flat.jpg")]
+        self.assertCountEqual(self.outputs(source_id), everything)
+        self.assertCountEqual(self.outputs(repaint_id, source_id), everything)
+        # One that waits for its original is still an output of what it is on, and one nobody can read is of nothing.
+        delete_image_asset_from_catalog(self.connection, self.catalog.root, source_id)
+        self.assertEqual(self.outputs(repaint_id), [("on-repaint.jpg", "version")])
+        self.connection.execute("UPDATE asset_links SET recipe_json = '{\"doc\"'")
+        for child in ("parent_asset_id", f"'{other_id}'"):
+            self.connection.execute(f"UPDATE asset_links SET child_asset_id = {child}")
+            self.connection.commit()
+            self.assertEqual(self.outputs(repaint_id), [])
+
+    def test_only_the_recipes_that_name_one_of_the_photos_are_opened(self) -> None:
+        # The question before photos are removed waits for it, in a library with any number of edits.
+        source_id, repaint_id, flat_id, other_id = (self.original(name) for name in ("shot.jpg", "repaint.jpg", "长安街.jpg", "other.jpg"))
+        for name, version, in_use in (
+            ("on-repaint.jpg", (repaint_id, "/x.jpg"), "s2"), ("on-flat.jpg", ("image_before", self.root / "长安街.jpg"), "s2"),
+            ("on-other.jpg", (other_id, "/y.jpg"), "s2"), ("on-shot.jpg", (other_id, "/y.jpg"), "s1"),
+        ):
+            output = self.photo(name, GREEN)
+            self.saved(output, self.root / "shot.jpg", self.on_versions(output, source_id, {"s2": version}, in_use))
+        broken = self.saved(self.photo("broken.jpg", GREEN), self.root / "shot.jpg", self.recipe(self.root / "broken.jpg", source_id))["asset_id"]
+        sources = {"s1": "assetId", "s2": 7, "s3": {"assetId": [repaint_id], "path": None}, "s4": {"assetId": "image_gone"}}
+        self.connection.execute(
+            "UPDATE asset_links SET recipe_json = ? WHERE parent_asset_id = ?", (json.dumps({"doc": {"sources": sources}}, separators=(",", ":")), broken),
+        )
+        self.connection.commit()
+        everything = ["on-repaint.jpg", "on-flat.jpg", "on-other.jpg", "on-shot.jpg"]
+        for asked, made_on, opened in ((repaint_id, "on-repaint.jpg", 1), (flat_id, "on-flat.jpg", 1), (other_id, "on-other.jpg", 2)):
+            with self.subTest(made_on), mock.patch.object(recipes, "_parsed", wraps=recipes._parsed) as parsed:
+                self.assertEqual([row["name"] for row in recipes.list_edit_outputs(self.connection, {asked})], [made_on])
+                self.assertEqual(parsed.call_count, opened)
+        # Whose original is gone is found by what the document says of it, and is opened for that alone too.
+        self.connection.execute("UPDATE asset_links SET child_asset_id = parent_asset_id")
+        self.connection.commit()
+        self.assertCountEqual([row["name"] for row in recipes.list_edit_outputs(self.connection, {source_id})], everything)
+        with mock.patch.object(recipes, "_parsed", wraps=recipes._parsed) as parsed:
+            self.assertEqual([row["name"] for row in recipes.list_edit_outputs(self.connection, {flat_id})], ["on-flat.jpg"])
+            self.assertLessEqual(parsed.call_count, 2)  # one recipe, for its original and for what it is on
+
+
 class MovedAndCopiedTest(EditRecipeCase):
     def test_it_stays_when_either_file_is_moved(self) -> None:
         source_id, output_id, output = self.edited()
@@ -639,6 +742,7 @@ class CommandTest(EditRecipeCase):
             "recipe_text": text,
             "source": {"asset_id": source_id, "asset_type": "image", "path": str(self.root / "shot.jpg")},
         }
+        stored["sources"] = {"s1": stored["source"]}
         self.assertEqual(self.command("get-edit-recipe", "--asset-id", output_id), stored)
         self.assertNotIn("edit_recipe", self.command(*register))
 
@@ -653,7 +757,7 @@ class CommandTest(EditRecipeCase):
         self.assertEqual(self.command(*register, "--drop-edit-recipe")["edit_recipe"], {"dropped": True})
         self.assertEqual(
             self.command("get-edit-recipe", "--asset-id", output_id),
-            {"asset_id": output_id, "path": str(output), "recipe_text": None, "source": None},
+            {"asset_id": output_id, "path": str(output), "recipe_text": None, "source": None, "sources": {}},
         )
         self.assertIsNone(self.command("get-edit-recipe", "--asset-id", "image_gone"))
 
@@ -676,7 +780,9 @@ class CommandTest(EditRecipeCase):
             recipe = self.recipe(output, source_id)
             recipe["file"]["slice"] = {"index": index, "count": 2}
             asset_id = self.saved(output, self.root / "shot.jpg", recipe)["asset_id"]
-            expected.append({"asset_id": asset_id, "path": str(output), "name": output.name, "slice": {"index": index, "count": 2}})
+            expected.append({
+                "asset_id": asset_id, "path": str(output), "name": output.name, "slice": {"index": index, "count": 2}, "made_from": "original",
+            })
         self.assertEqual(self.command("list-edit-outputs", "--asset-id", source_id), expected)
         self.assertEqual(self.command("asset-detail", "--asset-id", expected[1]["asset_id"])["edit_source"]["slice"], {"index": 1, "count": 2})
         self.assertEqual(self.command("list-edit-outputs", "--asset-id", "image_gone"), [])

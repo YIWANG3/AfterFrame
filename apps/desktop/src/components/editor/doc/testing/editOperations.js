@@ -4,7 +4,7 @@
 // is worked out anew of the document. Only tests import this.
 
 import { DEFAULT_FEATHER, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
+import { cropFits, d4Dims, geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { MOCKUPS } from "../../mockups";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
@@ -14,6 +14,7 @@ import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
 import { boardOf, isTaken, patchBoard, photoOf, setOcclusion } from "../commands";
+import { shapeChange } from "../carriedCrop";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { regroupOf } from "../copiedTrees";
 import { createEditHistory } from "../editHistory";
@@ -22,6 +23,7 @@ import { componentOf, detachableOf, detachElement, frameOf, restoreAll, restoreE
 import { resolveArtboard } from "../layout";
 import { legacyFromDoc } from "../legacy";
 import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOn, placeIn, withChildren } from "../nodeTree";
+import { ORIGINAL, isOnOriginal, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
 import { elementKeys } from "../resolveInstance";
 import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
@@ -52,6 +54,11 @@ const groupsOf = (doc) => [...treeOf(photoOf(doc).children), ...treeOf(boardOf(d
 const S1 = { w: 6048, h: 4024 };
 // Other renditions of it: of its shape, nearly, and not at all.
 const RENDITIONS = [S1, { w: 3024, h: 2012 }, { w: 1620, h: 1078 }, { w: 6000, h: 4000 }, { w: 4024, h: 6048 }];
+// The shapes of the pictures that are made of it: another ratio, and the photo's own to half a
+// percent, which 3:2 is too.
+const PICTURES = [3 / 2, 4 / 3, 1, 2 / 3, (S1.w / S1.h) * 1.004];
+// The size a document's photo is read at: of a picture made of it only the shape is known.
+const readSize = (doc, { s1 }) => (isOnOriginal(doc) ? s1 : { w: sourceEntry(doc).s1Aspect, h: 1 });
 const pixels = (what) => `data:image/png;base64,${what}`;
 
 // Numbers from a seed (a linear congruential generator), and choices by them.
@@ -224,8 +231,9 @@ const artboardOf = ({ size }) => ({ x: 0, y: 0, ...size });
  *   photo: { s1 }, which the photo is at the time
  *   clip: { layers, nodes, keys }, what was copied last; no nodes once they are not those
  *     any more. `keys`: the blobs of the copied nodes, which the history keeps for them
- * @returns { usual, unusual, rare }, and `ofGroups`: what makes groups, for the edits with
- *   some (runEdit's `groups`)
+ *   files: Map, the name of each picture there ever was → its file
+ * @returns { usual, unusual, rare }, and what only some edits have (runEdit's options):
+ *   `ofGroups`, what makes groups, and `ofPictures`, what the photo is drawn from
  */
 function operations(chance, sides) {
   const { history, view, photo, clip, env, moved } = sides;
@@ -260,14 +268,25 @@ function operations(chance, sides) {
     const first = random() < 0.5;
     const carry = (state) => carryCrop(state, from, to, first);
     const live = carry(history.state);
-    history.mapHistory(carry, carriedNodes(from, to, first));
+    const were = [history.live, ...history.steps];
+    history.mapHistory(carry, carriedNodes(from, to, first), shapeChange(from, to, first) ?? [1, 1]);
     apply(live, { carried: true });
     clip.nodes = null;
+    [history.live, ...history.steps].forEach(({ doc }, i) => {
+      if (!isOnOriginal(were[i].doc) && doc !== were[i].doc) throw new Error("another rendition of the photo is another edit on a picture made of it");
+    });
   };
   const showRendition = (s1) => {
     photo.s1 = s1;
+    sides.files.set(ORIGINAL, `/p${s1.w}.jpg`);
+    const were = [history.live, ...history.steps];
     history.setPhoto({ s1, source: { path: `/p${s1.w}.jpg` } });
+    [history.live, ...history.steps].forEach(({ doc }, i) => {
+      if (!isOnOriginal(were[i].doc) && photoOf(doc) !== photoOf(were[i].doc)) throw new Error("another rendition of the photo is another edit on a picture made of it");
+    });
   };
+  // The photo's EXIF is that of every picture made of it, and there before one is.
+  const knowExif = (exif) => Object.assign(env, { exif: Object.fromEntries([...sides.files.keys()].map((sid) => [sid, exif])), version: env.version + 1 });
 
   // ── Between the photo and a margin (docs/edit-document.md, 13.3 item 8) ──
   const isAttached = (id) => placeIn(history.live.doc, id)?.side === "photo";
@@ -276,7 +295,7 @@ function operations(chance, sides) {
   // and a shift (legacyLayers.centreOnBoard), whatever the photo's angle.
   const onBoard = () => {
     const { doc } = history.live;
-    const frames = makeFrames(photoOf(doc).geometry, { s1: photo.s1 });
+    const frames = makeFrames(photoOf(doc).geometry, { s1: readSize(doc, photo) });
     const layout = history.layoutOf(doc);
     const board = boardBox(layout);
     const [o, one] = [{ x: 0, y: 0 }, { x: 1, y: 1 }].map((at) => centreOnBoard(at, frames, board));
@@ -506,7 +525,10 @@ function operations(chance, sides) {
       const { index, live: { doc } } = history;
       const version = env.version + 1;
       Object.assign(env, pick([
-        () => ({ exif: { s1: pick(Object.values(EXIF)) } }),
+        () => {
+          knowExif(pick(Object.values(EXIF)));
+          return null;
+        },
         () => { const k = pick([1, 1.07]); return { measure: (...args) => measure(...args) * k }; },
         () => ({ logoImage: pick([logoOfNeed, () => null, (need) => (need.brandId ? { src: "data:mine", naturalWidth: 1200, naturalHeight: 200 } : logoOfNeed(need))]) }),
         () => ({ registry: pick([newEnv().registry, undefined]) }),
@@ -968,6 +990,7 @@ function operations(chance, sides) {
     open() {
       const base = { ...BASE_STATE };
       photo.s1 = S1;
+      sides.files = new Map([[ORIGINAL, null]]);
       history.end();
       moved.fromPhoto.clear();
       clip.nodes = null;
@@ -1038,12 +1061,104 @@ function operations(chance, sides) {
       moved.pasted += regroup.length;
     },
   };
-  return { usual, unusual, rare, ofGroups };
+
+  // What the photo is drawn from: a repaint that has come, a version with what was on it, and
+  // back to those there are.
+  const newPicture = (s1Aspect) => {
+    const sid = history.newSid();
+    if (sides.files.has(sid)) throw new Error(`${sid} is another picture's name`);
+    sides.files.set(sid, `/made/${sid}.png`);
+    knowExif(env.exif[ORIGINAL]);
+    return { sid, source: { assetId: null, path: sides.files.get(sid), s1Aspect }, via: pick(["repaint", "flatten"]), at: "2026-12-23T09:00:00.000Z", job: null };
+  };
+  const anotherSid = () => pick(sourceRowsOf(history.live.doc).filter(({ inUse }) => !inUse))?.sid;
+  // Whether the crop is all in the photo: those here are at random. And as it is on another.
+  const isInside = (doc) => {
+    const { geometry } = photoOf(doc);
+    const { w, h } = readSize(doc, photo);
+    const s2 = d4Dims(geometry.orient, w, h);
+    return cropFits(geometry, s2, 1e-9 * Math.min(s2.w, s2.h));
+  };
+  const change = (make) => {
+    history.changeSource(make);
+    if (!docEquals(history.live.doc, history.steps[history.index].doc)) throw new Error("another picture that is no step");
+  };
+  const take = (picture) => {
+    change((doc) => takeSource(doc, picture));
+    if (sourceIdOf(history.live.doc) !== picture.sid) throw new Error(`${picture.sid} is not taken`);
+  };
+  const ofPictures = {
+    tookPicture: () => take(newPicture(pick(PICTURES))),
+    // Taken, undone and another one taken: that is another picture's name.
+    tookAnother() {
+      commit(); // what the undo is to come back to
+      ofPictures.tookPicture();
+      history.undo();
+      ofPictures.tookPicture();
+    },
+    usedPicture() {
+      const { sid } = pick(sourceRowsOf(history.live.doc));
+      change((doc) => switchSource(doc, sid));
+      if (sourceIdOf(history.live.doc) !== sid) throw new Error(`${sid} is not used`);
+    },
+    // Its file is another by now, of another shape.
+    usedReplaced() {
+      const sid = anotherSid();
+      if (!sid) return;
+      const w = 1200 * pick(PICTURES);
+      change((doc) => switchSource(doc, sid, { size: { w, h: 1200 } }));
+      if (sid !== ORIGINAL && Math.abs(sourceEntry(history.live.doc).s1Aspect / (w / 1200) - 1) > 0.00501) throw new Error(`${sid} has the shape it had`);
+    },
+    // Another picture and home again: every number that is there.
+    pictureAndBack() {
+      commit();
+      const { doc } = history.live;
+      const [own, other] = [sourceIdOf(doc), anotherSid()];
+      if (!other) return;
+      change((now) => switchSource(now, other));
+      change((now) => switchSource(now, own));
+      const [was, is] = [doc, history.live.doc].map(photoOf);
+      const nodes = difference(is.children, was.children);
+      if (nodes) throw new Error(`on ${other} and back on ${own}, what is attached is elsewhere: ${nodes}`);
+      const crop = isInside(doc) && difference(is.geometry, was.geometry);
+      if (crop) throw new Error(`on ${other} and back, the crop is another: ${crop}`);
+      moved.home += 1;
+    },
+    // What EditorOverlay does once the new picture is shown, and an undo and a redo after it.
+    // (The photo's own rendition is the one there was: a picture made of it is none.)
+    pictureUndone() {
+      commit();
+      // The same edit as the step, as another object: an undo gives the step's.
+      if (history.live.doc !== history.steps[history.index].doc) return;
+      const picture = newPicture(pick(PICTURES));
+      const seen = () => [history.live.doc, history.state, history.layers, history.layoutOf(history.live.doc)];
+      // On one basis after another of the same picture (this crop is at random, and is held
+      // inside) the layers are read anew, as after any crop: then only what they say is the same.
+      const { transition } = history.live;
+      const expectSeen = (were, when) => seen().forEach((part, i) => {
+        const isSame = part === were[i] || (i === 2 && isShared && valueEquals(part, were[i]));
+        if (!isSame) throw new Error(`${when}, the ${["document", "state", "layers", "layout"][i]} is another`);
+      });
+      const before = seen();
+      const { index } = history;
+      take(picture);
+      history.setPhoto({ s1: photo.s1, source: { path: sides.files.get(ORIGINAL) } });
+      const after = seen();
+      const isShared = history.live.transition === transition;
+      if (history.index !== Math.min(index + 1, 79)) throw new Error("a picture taken is not one step");
+      history.undo();
+      expectSeen(before, "undone");
+      history.redo();
+      expectSeen(after, "done again");
+    },
+  };
+  return { usual, unusual, rare, ofGroups, ofPictures };
 }
 
 // What leaves what is attached to the photo alone, whichever way up it is, and what leaves
 // the tools the same array of layers, and the same state.
 const SLICE_OPS = ["sliceAspect", "sliceCount", "sliceReset", "sliceDragged"];
+const PICTURE_OPS = ["tookPicture", "tookAnother", "usedPicture", "usedReplaced", "pictureAndBack", "pictureUndone"];
 const SAME_NODES = new Set([
   "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst",
   "restoredElement", "restoredAll", "exportScaled", "turnedArtboard", ...SLICE_OPS,
@@ -1056,16 +1171,17 @@ const SAME_STATE = new Set([
 // What leaves one's own on the artboard alone, and what is changed of the template.
 const SAME_OWN = new Set([
   "template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag",
-  "reset", "burst", "state", "liveState", "softened", "restoredElement", "restoredAll", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS,
+  "reset", "burst", "state", "liveState", "softened", "restoredElement", "restoredAll", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS, ...PICTURE_OPS,
 ]);
 const SAME_CHANGES = new Set([
   "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "burst",
-  "state", "liveState", "softened", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS,
+  "state", "liveState", "softened", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS, ...PICTURE_OPS,
 ]);
-// What changes the photo's geometry and nothing else: a frame around a camera has as many
-// of its units of margin after it (9.2 #2). And what carries the crop over to another
-// rendition, which cuts the same of the picture: the very margins there were.
-const UNITS_KEPT = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "burst", "reset"]);
+// What changes the photo's geometry and nothing else, or the picture it is drawn from: a
+// frame around a camera has as many of its units of margin after it (9.2 #2). And what
+// carries the crop over to another rendition, which cuts the same of the picture: the very
+// margins there were.
+const UNITS_KEPT = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "burst", "reset", ...PICTURE_OPS]);
 const PAD_KEPT = new Set(["carried", "rendition"]);
 // What is no step, where nothing was waiting to be one.
 const NO_STEP = new Set([
@@ -1077,19 +1193,19 @@ const NO_STEP = new Set([
 // crop, a turn or other margins are not a move.
 const NEVER_MOVES = new Set([
   ...SAME_NODES, ...SAME_LAYERS, "template", "noTemplate", "camera", "surroundings", "carried", "rendition", "waited",
-  "shown", "locked", "renamed", "orderedNodes", "stepped", "deletedNodes", "occluded", "detached",
+  "shown", "locked", "renamed", "orderedNodes", "stepped", "deletedNodes", "occluded", "detached", ...PICTURE_OPS,
 ]);
 // What a hidden node, of the photo's or on the artboard, is there after (it is not drawn, and
 // no write of the layers sees it): all but going back and forth in the steps, the text
 // panel's Reset, a photo opened, and what the panel does to those it names (`touched`).
-// What it is: all but those, and a crop carried over to another rendition.
+// What it is: all but those, and a crop carried over to another rendition or picture.
 const LOSES_HIDDEN = new Set(["ungrouped", "undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoLayersReset", "open"]);
 const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes", "occluded", "detached"]);
 // What puts another template on, takes it away or changes its camera: the template's and
 // its elements' hidden ones go with it.
 const CHANGES_FRAME = new Set(["template", "noTemplate", "camera"]);
 // Restored, an element hidden by its own eye stays hidden, with nothing else changed of it.
-const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softenedInARun", "carriedInARun", "restoredElement", "restoredAll"]);
+const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softenedInARun", "carriedInARun", "restoredElement", "restoredAll", ...PICTURE_OPS]);
 
 // ── What holds of a history, whatever was done to it ─────────────────────────
 
@@ -1183,7 +1299,7 @@ function ungrouped(doc) {
 }
 
 /** @param {object} report  furthest, blobs: the most there was of it, kept up to date */
-function expectSound({ history, photo, clip, env }, report, fail) {
+function expectSound({ history, photo, clip, env, files }, report, fail) {
   const same = (what, actual, expected) => {
     const found = difference(actual, expected);
     if (found) fail(`${what}${found}`);
@@ -1200,7 +1316,8 @@ function expectSound({ history, photo, clip, env }, report, fail) {
   // a group, as it would be out of it.
   const flat = ungrouped(live.doc);
   const layout = layOutColoured(flat, env);
-  const whole = legacyFromDoc(flat, { s1: photo.s1, blobs: history.blobs, layout });
+  const s1 = readSize(live.doc, photo);
+  const whole = legacyFromDoc(flat, { s1, blobs: history.blobs, layout });
   same("order", layers.map(({ id }) => id), whole.layers.map(({ id }) => id));
   const attached = new Set(attachedOf(live.doc).map(({ id }) => id));
   layers.forEach((layer, i) => {
@@ -1215,7 +1332,7 @@ function expectSound({ history, photo, clip, env }, report, fail) {
     if (!!fromPreset !== !attached.has(layer.id) || presetKey !== key) fail(`${layer.id} is the frame's ${!attached.has(layer.id)}, converted ${fromPreset} ${presetKey}`);
   });
   // What a tool gave is read as it was given; read anew it is that but for the last digits.
-  const anew = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
+  const anew = createTransition({ s1, blobs: history.blobs, env: () => env });
   const far = farApart(anew.layers(live.doc), layers);
   if (far) fail(`read anew${far}`);
   // An artboard around a camera is around one.
@@ -1233,8 +1350,17 @@ function expectSound({ history, photo, clip, env }, report, fail) {
     }
   });
 
-  // A copy is what it was. On the photo it was copied on it is where its node is, as long
-  // as that is the same one, hidden or not.
+  // Every step has the photo there is, and each of the pictures made of it by the name it
+  // was given: a name is one file's, whatever was undone since.
+  for (const { doc } of [live, ...history.steps, history.baseline, history.untouched]) {
+    const named = [ORIGINAL, ...photoOf(doc).sourceVersions.map(({ source }) => source.sid)];
+    same("the pictures there are", Object.keys(doc.sources), named);
+    if (doc.sources[ORIGINAL].s1Aspect !== photo.s1.w / photo.s1.h) fail("a step on a photo of another shape");
+    for (const sid of named) if (doc.sources[sid].path !== files.get(sid)) fail(`${sid} is ${doc.sources[sid].path}, not ${files.get(sid)}`);
+  }
+
+  // A copy is what it was. On the photo it was copied on, whatever that is drawn from, it is
+  // where its node is, as long as that is the same one, hidden or not.
   const { copiedLayers } = history;
   same("copied", copiedLayers.map(({ id }) => id), clip.layers.map(({ id }) => id));
   for (const node of attachedOf(live.doc)) {
@@ -1328,13 +1454,15 @@ function expectGroups(name, was, now, touched, fail) {
 
 // What a write of `given` leaves of the order on a side: what it read as it is given, and
 // all of it, with what it did not read (groups, what is hidden, the template), as it was
-// where it is given as it was. What changed sides is where the head had it.
-function expectOrders(was, given, now, fail) {
+// where it is given as it was. What changed sides is where the head had it. `seen`: the ids
+// there were to read, which a logo has none of while the photo's camera has no such one: a
+// tool can give it as it read it with another camera.
+function expectOrders(was, given, now, seen, fail) {
   const read = given.map(({ id }) => id);
   for (const parentOf of [photoOf, boardOf]) {
     const [before, after] = [was, now].map((doc) => parentOf(doc).children.map(({ id }) => id));
     const kept = (order) => order.filter((id) => before.includes(id) && after.includes(id));
-    const isRead = (id) => read.includes(id) && isShownIn(was, id) && !isGroup(placeIn(was, id).node);
+    const isRead = (id) => read.includes(id) && seen.has(id);
     const [a, b] = [kept(before), kept(after)];
     const [readBefore, readAfter] = [a, b].map((order) => order.filter(isRead));
     const asGiven = read.filter((id) => readAfter.includes(id));
@@ -1374,7 +1502,7 @@ export const STEPS = 200;
 /** What the edits of a run came to, for a run to see that it did what it is for. */
 export const newReport = () => ({
   steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, hidden: 0, stale: 0,
-  regionsBack: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0,
+  regionsBack: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0,
 });
 
 // What goes back and forth in the steps, sets the slices, or makes the steps anew: the
@@ -1411,11 +1539,13 @@ function expectSlices(name, before, { history }, report, fail) {
 const NOT_WITH_GROUPS = ["clearedAndBack", "clearedAndBackTurned"];
 
 /**
- * @param {{ groups: boolean }} options  whether some of the operations make groups, on the
- *   photo and on the artboard (`ofGroups`). Without, an edit has none
+ * @param {{ groups: boolean, pictures: boolean }} options  whether some of the operations make
+ *   groups, on the photo and on the artboard (`ofGroups`), and whether some draw the photo
+ *   from pictures made of it (`ofPictures`). Without, an edit has none, and is the same one
+ *   of the same seed whatever those are
  * @returns {object} its sides (operations), the names of all operations as `ops`, and `fail`
  */
-export function runEdit(seed, report, { groups = false } = {}) {
+export function runEdit(seed, report, { groups = false, pictures = false } = {}) {
   const chance = randomFrom(seed);
   const view = { zoom: 1 };
   const env = newEnv();
@@ -1427,16 +1557,18 @@ export function runEdit(seed, report, { groups = false } = {}) {
   // all past the artboard's edge and stayed whose it was.
   // `stale`: how often one was hidden after a tool read the layers that wrote them then.
   // `groupedOnPhoto` …: how many groups were made there, with one in them, and pasted.
-  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0 };
+  // `home`: how often the photo was drawn from another picture and again from its own.
+  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0 };
   // `touched`: the ids the layers panel's last operation named.
   // `detachedIds`: how many ids detached elements have been given.
-  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, env, moved, touched: new Set(), detachedIds: 0 };
-  const { usual, unusual, rare, ofGroups } = operations(chance, sides);
+  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, files: new Map(), env, moved, touched: new Set(), detachedIds: 0 };
+  const { usual, unusual, rare, ofGroups, ofPictures } = operations(chance, sides);
   for (const name of groups ? NOT_WITH_GROUPS : []) delete unusual[name];
-  const ops = { ...usual, ...unusual, ...rare, ...(groups ? ofGroups : null) };
+  const ops = { ...usual, ...unusual, ...rare, ...(groups ? ofGroups : null), ...(pictures ? ofPictures : null) };
   const often = [
     ...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual),
     ...(groups ? [...Object.keys(ofGroups), ...Array(4).fill("grouped")] : []),
+    ...(pictures ? [...Object.keys(ofPictures), ...Array(2).fill("usedPicture")] : []),
   ];
   const trail = [];
   const fail = (what) => { throw new Error(`seed ${seed}, step ${trail.length}, ${trail.slice(-6).join(" > ")}: ${what}`); };
@@ -1447,7 +1579,7 @@ export function runEdit(seed, report, { groups = false } = {}) {
     const layout = history.layoutOf(doc);
     const layer = history.layers.find((one) => one.id === id);
     if (!layout.photo || !layer) return null;
-    const frames = makeFrames(photoOf(doc).geometry, { s1: sides.photo.s1 });
+    const frames = makeFrames(photoOf(doc).geometry, { s1: readSize(doc, sides.photo) });
     return { ...roundOf(layer, { frames, layout, measure: env.measure }), photo: layout.photo.box, artboard: artboardOf(layout) };
   };
   for (const write of ["applyLayers", "commitLayers", "commitLayersCoalesced"]) {
@@ -1457,9 +1589,10 @@ export function runEdit(seed, report, { groups = false } = {}) {
       // The step before the write. A commit makes a run of edits waiting a step first, but the
       // checks of expectMoves that go by this hold of either.
       const head = history.steps[history.index]?.doc ?? null;
+      const seen = new Set(history.layers.map(({ id }) => id));
       own(...args);
       expectMoves(doc, history.live.doc, moved, report, fail, { head, drawn: drawnNow });
-      if (groups) expectOrders(doc, args[0], history.live.doc, fail);
+      if (groups) expectOrders(doc, args[0], history.live.doc, seen, fail);
     };
   }
 
@@ -1507,5 +1640,6 @@ export function runEdit(seed, report, { groups = false } = {}) {
   report.groupedOnBoard += moved.groupedOnBoard;
   report.nested += moved.nested;
   report.pasted += moved.pasted;
+  report.home += moved.home;
   return { ...sides, ops: Object.keys(ops), fail };
 }

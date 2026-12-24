@@ -64,8 +64,8 @@ function stubDocument() {
 let root, editor, begins;
 function Editor({ output, source = output, sourcePath, picture }) {
   const edits = useEditDocument(useEditorView());
-  const { editorStateRef, apply, mapHistory, baseSnapshotRef, end, seed, setPhoto } = edits;
-  const carried = useCarriedCrop({ previewSource: picture, editorStateRef, apply, mapHistory });
+  const { editRef, apply, mapHistory, baseSnapshotRef, end, seed, setPhoto } = edits;
+  const carried = useCarriedCrop({ previewSource: picture, editRef, apply, mapHistory });
   const begun = useOpening({
     open: !!output, opening: openingOf({ output, source }), sourcePath,
     begin() {

@@ -22,8 +22,9 @@ const TOKEN_SOURCES = {
  *   cameraLogo: this photo's camera logo (useFrameTool.cameraLogo), placed by
  *     onPlaceCameraLogo, or the brand given one of my logos by onChooseCameraLogo (null:
  *     its own back). Shown first among the logos.
+ *   ready: there is a picture to place them on
  */
-export default function AddToFrame({ onAddFrameInfo, onAddFrameText, onPlaceLogo, cameraLogo, onPlaceCameraLogo, onChooseCameraLogo }) {
+export default function AddToFrame({ onAddFrameInfo, onAddFrameText, onPlaceLogo, cameraLogo, onPlaceCameraLogo, onChooseCameraLogo, ready }) {
   const { t } = useTranslation("editor");
   // Photo info in the frame: a text layer that knows it is the camera model
   // (or the lens, the EXIF row, the date, the author), so a saved template
@@ -35,7 +36,7 @@ export default function AddToFrame({ onAddFrameInfo, onAddFrameText, onPlaceLogo
   };
 
   return (
-    <>
+    <fieldset disabled={!ready} className="min-w-0 disabled:pointer-events-none disabled:opacity-35">
       <div className="mb-1.5 text-[10px] text-muted2">{t("frame.info")}</div>
       <div className="flex flex-wrap gap-1" data-token-menu="true">
         {Object.keys(TOKEN_SOURCES).map((key) => (
@@ -76,6 +77,6 @@ export default function AddToFrame({ onAddFrameInfo, onAddFrameText, onPlaceLogo
           <MyLogosRow onPlace={onPlaceLogo} />
         </div>
       )}
-    </>
+    </fieldset>
   );
 }

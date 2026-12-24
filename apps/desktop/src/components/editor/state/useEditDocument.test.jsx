@@ -13,6 +13,7 @@ import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
 import { gathered, placeIn } from "../doc/nodeTree";
+import { takeSource } from "../doc/photoSources";
 import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
 import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
@@ -655,6 +656,68 @@ for (const strict of [false, true]) {
       });
       expect(editor.editorState).toMatchObject({ quarterTurns: 0, crop: BASE_STATE.crop });
       expect(editor.layers).toHaveLength(1);
+    });
+
+    // Each is read by the picture it is on: what it was opened as by the photo's shape, though
+    // another is live.
+    it("on another picture of the photo is one step, and what it was opened as is read as it was", () => {
+      const HALF_SQUARE = { ...HALF, aspectKey: "1:1", crop: { cx: 0.5, cy: 0.5, w: S1.h / S1.w / 2, h: 0.5 } };
+      const doc = (() => {
+        run((h) => {
+          h.record(HALF_SQUARE);
+          h.commitLayers(() => TEXT);
+        });
+        return structuredClone(editor.edit.doc);
+      })();
+      run((h) => {
+        h.end();
+        h.reopen(doc, photo(S1));
+      });
+      const asOpened = editor.partsNow();
+      const sid = editor.newSid();
+      const source = { assetId: 2, path: "/r.png", s1Aspect: 1 };
+      run((h) => h.changeSource((now) => takeSource(now, { sid, source, via: "repaint", at: "2026-12-23T09:00:00.000Z" })));
+      expect([editor.historyIndex, editor.history.length, editor.edited]).toEqual([1, 2, true]);
+      expect(editor.editorState.crop).toEqual({ cx: 0.5, cy: 0.5, w: expect.closeTo(S1.h / S1.w / 2, 9), h: expect.closeTo(S1.h / S1.w / 2, 9) });
+      const now = editor.partsNow();
+      expect([now.state, now.layers, now.layout, now.offBoard]).toEqual([editor.editorState, editor.layers, editor.layout, editor.offBoard]);
+      expect(editor.offBoardRef.current).toBe(editor.offBoard);
+      const parts = editor.partsNow({ asOpened: true });
+      for (const key of Object.keys(asOpened)) expect(parts[key], key).toBe(asOpened[key]);
+      expect(editor.sourceFiles().sort()).toEqual(["/a.jpg", "/r.png"]);
+      run((h) => h.undo());
+      expect(editor.editorState).toBe(asOpened.state);
+      expect(editor.newSid()).not.toBe(sid);
+    });
+
+    // A RAW opened on its embedded JPEG begins with the crop of that, and has it on any
+    // picture of the photo.
+    it("is reset to what the photo began as, on the picture it is drawn from by now", () => {
+      const s1 = { w: S1.w, h: S1.w / 1.6 };
+      const began = { ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.9 } };
+      run((h) => {
+        h.end();
+        h.seed(BASE_STATE, photo(s1));
+        h.mapHistory(() => began);
+        h.apply(began, { carried: true });
+        h.record({ ...began, aspectKey: "1:1", crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.8 } });
+      });
+      expect(editor.untouchedRef.current.crop).toEqual(began.crop);
+      const source = { assetId: 2, path: "/r.png", s1Aspect: 1 };
+      run((h) => h.changeSource((now) => takeSource(now, { sid: h.newSid(), source, via: "repaint", at: "2026-12-23T09:00:00.000Z" })));
+      const { crop } = editor.untouchedRef.current;
+      expect(crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: expect.closeTo(0.9 / 1.6, 9) });
+      run((h) => h.record(withGeometryOf(h.editorStateRef.current, h.untouchedRef.current)));
+      expect(editor.editorState).toMatchObject({ aspectKey: "free", crop });
+    });
+
+    it("renders again for what is known of a picture's file, which is no step", () => {
+      const [before, { edit, historyIndex }] = [rendered, editor];
+      const facts = { w: 1536, h: 1024, version: "v1", rendition: "original" };
+      run((h) => h.knowSource("s2", facts));
+      expect(rendered).toBeGreaterThan(before);
+      expect(editor.knownSources()).toEqual({ s2: facts });
+      expect([editor.edit, editor.historyIndex]).toEqual([edit, historyIndex]);
     });
 
     it("says how what is copied is grouped, and groups what is pasted so, in one step", () => {

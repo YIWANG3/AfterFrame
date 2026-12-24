@@ -121,8 +121,9 @@ export function reshapeRegion(region, ratio, aspect) {
  */
 export const resolveSlices = (doc, layout) => resolveSlicesOf(slicesOf(boardOf(doc)), sliceInputsOf(doc, layout));
 
-/** resolveSlices', of the slices and what sliceInputsOf gives. For the tests: whoever has a
- *  document reads resolveSlices, so that no two work out another count. */
+/** resolveSlices', of the slices and what sliceInputsOf gives. For the tests, and for a shape no
+ *  document has yet (flattened.js): whoever has a document reads resolveSlices, so that no two
+ *  work out another count. */
 export function resolveSlicesOf(slices, { aspect, cropped }) {
   const p = panelAspectOf(slices);
   if (!(aspect > 0)) return { region: null, count: resolveSplitCount(0, 0, p, slices.count) };

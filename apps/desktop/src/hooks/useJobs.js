@@ -12,6 +12,14 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
 
+/**
+ * The running jobs the dock has a card for: no repaint while the editor is open, as
+ * the card would lie over its panel. The photo's own, whoever asked for it, is said in the
+ * AI Repaint panel and in Properties with the photo selected, another photo's where Generate
+ * finds it in the way, and neither in the other tools.
+ */
+export const dockedJobs = (jobs, isEditing) => (isEditing ? jobs.filter((job) => job.jobType !== "ai_repaint") : jobs);
+
 export default function useJobs(bridgeRef) {
   const [activeJobs, setActiveJobs] = useState([]);
   // Several jobs can finish in one poll. React can batch their updates, so
@@ -37,7 +45,7 @@ export default function useJobs(bridgeRef) {
       else if (meta.jobType === "preview") final = await api.getPreviewStatus();
       else if (meta.jobType === "enrichment") final = await api.getEnrichmentStatus();
       else if (meta.jobType === "annotation") final = await api.getAnnotationJobStatus();
-      else if (meta.jobType === "ai_repaint") final = await api.getAiRepaintStatus();
+      else if (meta.jobType === "ai_repaint") final = await api.getAiRepaintStatus({ jobId: meta.jobId });
       else if (meta.jobType === "people_index") final = await api.getPeopleIndexStatus();
       else if (meta.jobType === "colors") final = await api.getColorsStatus();
       else if (meta.jobType === "semantic") final = await api.getSemanticJob(meta.jobId);

@@ -6,6 +6,7 @@ const { BIND_EXIF_FIELDS, BIND_TOKENS, MAX_GLOWS } = require("../../shared/editD
 
 const WHAT_ONE_IS = "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone";
 const PHOTO = "the artboard hugs one photo, its driver, whose source is { kind: \"source\", sid }";
+const VERSIONS = "the photo's sourceVersions are the pictures made of it, each once and as it was read; s1, the photo itself, is none of them";
 const LAYER = "a layer is a text, an image (a sticker is one) or a group of them; on the photo, a wash too";
 const NESTED = "only the photo and a group have layers in them";
 const GROUP = "a group's kind is \"group\": it is as large as what is in it, and cuts nothing off";
@@ -41,8 +42,10 @@ const WORDS = {
   "too-deep": "it is nested too deep",
 
   // The photo, and the artboard around it.
-  sources: "it is of one photo, so it has one source",
+  sources: "it is of one photo: its source s1, and beside that each picture made of it that the photo has in its sourceVersions, and no other",
   source: PHOTO,
+  "source-version": VERSIONS,
+  via: VERSIONS,
   photo: PHOTO,
   driver: PHOTO,
   "driver-order": "the photo is the first of the artboard's children: everything else is over it",

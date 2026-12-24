@@ -16,7 +16,7 @@ import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import {
   baseViewFor, clampViewPan, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, placeEdit, screenViewFor,
-  shownTransformFor, showsFrame, splitBoxOf, splitPhotoRectOf, viewAfterStep, viewKind, zoomFor, zoomViewBy,
+  shownTransformFor, showsFrame, splitBoxOf, splitPhotoRectOf, viewAfterStep, viewKind, viewOnPicture, zoomFor, zoomViewBy,
 } from "./editorView";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -537,5 +537,37 @@ describe("the photo on the split tool's stage (its placeholder's)", () => {
     expect(splitPhotoRectOf({ size: { w: 1, h: 1 }, photo: null }, box)).toBe(box);
     expect(splitPhotoRectOf(null, box)).toBe(box);
     expect(splitPhotoRectOf({ size: { w: 1, h: 1 }, photo: { box: { x: 0, y: 0, w: 1, h: 1 } } }, null)).toBeNull();
+  });
+});
+
+describe("the view on another of the photo's pictures", () => {
+  const on = (picture, state, view) => transformOutputView(
+    placeEdit(laidOut(state, picture), 1, picture, getBasePlacement(viewportSize, picture)).outputView, view,
+  ).rect;
+  const SQUARE = { width: 1600, height: 1600 };
+  const FITTED = { scale: 9, x: 1, y: 2 };
+  const base = (picture, state) => on(picture, state, IDENTITY_VIEW_TRANSFORM);
+
+  // A square of a 16:10 photo, and as much of the scene of one that is square.
+  it("leaves what is seen where it is on the stage, though it is another part of the picture", () => {
+    const [before, after] = [cropped({ x: 0.1875, y: 0, width: 0.625, height: 1 }), cropped({ x: 0, y: 0, width: 0.8, height: 0.8 })];
+    const view = { scale: 3, x: 40, y: -90 };
+    const [was, is] = [base(transformedPreview, before), base(SQUARE, after)];
+    expect(is.width).not.toBeCloseTo(was.width, 0);
+    const next = viewOnPicture(view, was, is, FITTED);
+    const [seen, seenBefore] = [on(SQUARE, after, next), on(transformedPreview, before, view)];
+    for (const side of ["x", "y", "width", "height"]) expect(seen[side]).toBeCloseTo(seenBefore[side], 6);
+    // The same place again on the way back.
+    const back = viewOnPicture(next, is, was, FITTED);
+    for (const key of ["scale", "x", "y"]) expect(back[key]).toBeCloseTo(view[key], 6);
+  });
+
+  it("is the one that fits for another shape, and the one there was within half a percent of it", () => {
+    const view = { scale: 3, x: 40, y: -90 };
+    const whole = base(transformedPreview, cropped(WHOLE));
+    expect(viewOnPicture(view, whole, base(SQUARE, cropped(WHOLE)), FITTED)).toBe(FITTED);
+    expect(viewOnPicture(view, whole, whole, FITTED)).toEqual(view);
+    const nearly = base({ width: 1600, height: 1004 }, cropped(WHOLE));
+    expect(viewOnPicture(view, whole, nearly, FITTED).scale).toBeCloseTo(3, 1);
   });
 });

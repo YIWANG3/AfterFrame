@@ -75,6 +75,7 @@ export default function ArtboardInspector({
   cameraLogo,
   onPlaceCameraLogo,
   onChooseCameraLogo,
+  canAdd,
   canvasPad,
   onCanvasPad,
   onCanvasPadCommit,
@@ -168,6 +169,7 @@ export default function ArtboardInspector({
               cameraLogo={cameraLogo}
               onPlaceCameraLogo={onPlaceCameraLogo}
               onChooseCameraLogo={onChooseCameraLogo}
+              ready={canAdd}
             />
           </Section>
           <SelectionSection t={t} align={align} opacity={opacity} />

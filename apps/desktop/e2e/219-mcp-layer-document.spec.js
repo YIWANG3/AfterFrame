@@ -110,7 +110,7 @@ test("an edit is read back, one thing in it changed, and drawn again with that t
 
   // It is an edit of the original like the first, made from it.
   const second = await tool("get_edit_recipe", { asset_id: changed.new_asset_id });
-  expect(second.sources).toEqual([{ asset_id: photo, missing: false, changed: false }]);
+  expect(second.sources).toEqual([{ sid: "s1", asset_id: photo, via: null, in_use: true, missing: false, changed: false }]);
   expect(second.recipe.provenance).toMatchObject({ via: "agent", derivedFrom: first.new_asset_id });
   expect(textOf(second.recipe, "PIER")).toBeTruthy();
   expect(textOf(second.recipe, "HARBOUR")).toBeUndefined();

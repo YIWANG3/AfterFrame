@@ -237,7 +237,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     }
   }
 
-  // The photo shown, or the original it was made from.
+  // The photo shown, or the picture its edit is on.
   async function handleRelink(assetId) {
     if (!assetId || relinking) return;
     setRelinking(true);
@@ -662,7 +662,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
               relinking={relinking}
               onSelect={onSelectAsset}
               onEdit={(options) => onEdit(detail, options)}
-              onRelink={() => void handleRelink(detail.edit_source.asset_id)}
+              onRelink={handleRelink}
             />
           ) : null}
 

@@ -16,9 +16,17 @@
     "file": "编辑这个文件",
     "changed": "之后又改过",
     "sourceChanged": "原图换过",
+    "sourceChanged_repaint": "重绘换过",
+    "sourceChanged_flatten": "新版本换过",
     "notInLibrary": "原图不在图库",
+    "notInLibrary_repaint": "重绘不在图库",
+    "notInLibrary_flatten": "新版本不在图库",
     "missing": "原图缺失",
+    "missing_repaint": "重绘缺失",
+    "missing_flatten": "新版本缺失",
     "offline": "原图没有连接",
+    "offline_repaint": "重绘未连接",
+    "offline_flatten": "新版本未连接",
     "unreadable": "编辑记录打不开"
   },
   "colors": {

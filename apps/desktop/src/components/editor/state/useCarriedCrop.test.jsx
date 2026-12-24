@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
 import { featherOf, photoOf as photoNodeOf } from "../doc/commands";
 import { placedOf } from "../doc/frameCommands";
+import { sourceIdOf, switchSource, takeSource } from "../doc/photoSources";
 import { shownBasisOf } from "../doc/shownBasis";
 import { carryCrop } from "./cropGestures";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -63,9 +64,9 @@ const photoOf = (preview) => ({ s1: { w: preview.width * 3, h: preview.height * 
 
 function Editor({ previewSource }) {
   const edits = useEditDocument(useEditorView());
-  const { editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
+  const { editRef, apply, mapHistory, baseSnapshotRef, setPhoto } = edits;
   const carried = useCarriedCrop({
-    previewSource, editorStateRef,
+    previewSource, editRef,
     apply: (...args) => {
       applied.push(args);
       apply(...args);
@@ -316,5 +317,108 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     act(() => result.redo());
     expect([at(), result.editorState]).toEqual([[2, 3], carryCrop(SMALL, EMBEDDED, RENDER, true)]);
     expect(result.layers).toBe(layers);
+  });
+
+  // A square picture made of the photo (doc/photoSources.js), in its place.
+  describe("while the photo is drawn from a picture made of it", () => {
+    const take = () => act(() => {
+      const sid = result.newSid();
+      const source = { assetId: 2, path: `/${sid}.png`, s1Aspect: 1 };
+      result.changeSource((doc) => takeSource(doc, { sid, source, via: "repaint", at: "2026-12-23T09:00:00.000Z" }));
+    });
+    const use = (sid) => act(() => result.changeSource((doc) => switchSource(doc, sid)));
+    const nodes = () => result.history.map(({ doc }) => photoNodeOf(doc));
+    const cropOf = ({ doc }) => photoNodeOf(doc).geometry.crop;
+    const [whole, cropped] = [BASE_STATE, SQUARE].map((state) => carryCrop(state, EMBEDDED, RENDER, true).crop);
+
+    // Whether the caller hears of the photo's own next picture at once or on the way back.
+    it.each([["at once", true], ["once it is shown again", false]])("the photo's own rendition that comes late changes the steps on the photo alone: %s", (_, atOnce) => {
+      open(EMBEDDED, [SQUARE]);
+      act(() => result.commitLayers(() => LAYERS, ON_BOARD));
+      take();
+      show(null);
+      act(() => result.applyLayers((now) => now.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer))));
+      act(() => result.commitCurrent());
+      const [before, layers, state] = [nodes(), result.layers, result.editorState];
+      if (atOnce) {
+        show(RENDER);
+        expect(result.layers).toBe(layers);
+        expect(result.editorState).toBe(state);
+      }
+      act(() => result.undo());
+      act(() => result.undo());
+      expect(sourceIdOf(result.edit.doc)).toBe("s1");
+      show(RENDER);
+      expect(result.history.slice(0, 3).map(cropOf)).toEqual([whole, cropped, cropped]);
+      expect(result.editorState.crop).toEqual(cropped);
+      expect(mapped).toBe(1);
+      act(() => result.redo());
+      act(() => result.redo());
+      nodes().slice(3).forEach((node, i) => expect(node).toBe(before[i + 3]));
+      expect(result.layers).toBe(layers);
+      expect(at()).toEqual([4, 5]);
+    });
+
+    // The new picture is on the stage where the photo was: that is no rendition of the photo.
+    it("nothing is carried by its coming and going, nor by the photo that is shown again", () => {
+      open(EMBEDDED, [SQUARE]);
+      const before = result.history[1].doc;
+      for (let i = 0; i < 2; i += 1) {
+        take();
+        show(null);
+        use("s1");
+        show({ ...EMBEDDED });
+      }
+      expect([mapped, applied]).toEqual([0, []]);
+      expect(photoNodeOf(result.history[1].doc)).toBe(photoNodeOf(before));
+      expect(result.editorState.crop).toBe(cropOf(result.history[1]));
+    });
+
+    // The photo is another file by now, or is shown by another rendition than it was saved by.
+    describe.each([["the photo's own picture is not known yet", null], ["it is the one of the edit", EMBEDDED]])("in an edit that begins on it, where %s", (_name, first) => {
+      it.each([["in the commit that shows it", false], ["before there is a step on the photo", true]])("the crop is over the same of another, heard of %s", (_when, before) => {
+        open(EMBEDDED, [SQUARE]);
+        take();
+        const saved = JSON.parse(JSON.stringify(result.edit.doc));
+        act(() => {
+          result.carried.end();
+          result.end();
+        });
+        show(null);
+        act(() => {
+          result.reopen(saved, photoOf(EMBEDDED));
+          result.carried.begin(first);
+        });
+        if (before) act(() => result.setPhoto(photoOf(RENDER)));
+        use("s1");
+        show(RENDER);
+        const { crop } = result.editorState;
+        expect(crop).toEqual({ cx: 0.4, cy: 0.5, w: expect.closeTo(cropped.w, 6), h: expect.closeTo(cropped.h, 3) });
+        expect((crop.w * RENDER.width) / (crop.h * RENDER.height)).toBeCloseTo(1, 3);
+        expect(applied.length).toBe(before ? 0 : 1);
+      });
+    });
+
+    it("an edit that begins on it has the photo's first own picture as the one its steps are on", () => {
+      open(EMBEDDED, [SQUARE]);
+      take();
+      const saved = JSON.parse(JSON.stringify(result.edit.doc));
+      act(() => {
+        result.carried.end();
+        result.end();
+        result.reopen(saved, photoOf(EMBEDDED));
+        result.carried.begin(null);
+      });
+      show(null);
+      use("s1");
+      show({ ...EMBEDDED });
+      expect(mapped).toBe(0);
+      expect(result.editorState.crop).toEqual({ ...SQUARE.crop, w: expect.closeTo(SQUARE.crop.w, 9) });
+      show(RENDER);
+      expect(mapped).toBe(1);
+      expect(result.editorState.crop.h).toBeCloseTo(cropped.h, 9);
+      expect(sourceIdOf(result.history[0].doc)).toBe("s2");
+      expect(cropOf(result.history[0])).toEqual(photoNodeOf(saved).geometry.crop);
+    });
   });
 });
