@@ -32,7 +32,7 @@ function whenIdle(run) {
  *   onText, onFrame, onSticker, onImage, onShape: the insert bar's, given the button pressed
  *   placeSticker(sticker), placeHandwriting(result): one of the library's, and what
  *     HandwritingModal makes, on the photo
- *   handwriting: { isOpen, open(), close() }, whether that is open
+ *   handwriting: { isOpen, open(button), close() }, whether that is open
  *   typeIn, onTypeInTaken, onTypingEnded: TextCanvas's, of a text the bar put there
  */
 export function useInsert({ owner, card, canInsert, canSwitch, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t }) {
@@ -97,12 +97,29 @@ export function useInsert({ owner, card, canInsert, canSwitch, addLayer, addShow
     if (!comesOut()) return;
     addLayer(createStickerLayer(sticker, { handwriting }));
     patch({ isWriting: false });
+    if (pressedByKeys(document.activeElement)) hand({ panel: "layer" }, { byKeys: true });
+  }
+
+  // Handwriting's dialog lies over the card, not in it: the keys' focus goes with it, and the
+  // card's own rule knows nothing of that. Asked for by the keys and closed by them, back to its
+  // row, also where nothing had the focus (Generate gives it up); one left in the panel behind
+  // the dialog stays there.
+  const isWritingOfKeysRef = useRef(false);
+  function openWriting(button) {
+    isWritingOfKeysRef.current = pressedByKeys(button);
+    patch({ isWriting: true });
+  }
+  function closeWriting() {
+    patch({ isWriting: false });
+    const focused = document.activeElement;
+    if (!isWritingOfKeysRef.current || !pressedByKeys(focused) || focused.closest("[data-editor-panel]")) return;
+    hand({ testId: "sticker-handwriting" }, { byKeys: true });
   }
 
   return {
     onText, onFrame: togglePage("frames"), onSticker: togglePage("stickers"), onImage, onShape,
     placeSticker, placeHandwriting,
-    handwriting: { isOpen: now.isWriting, open: () => patch({ isWriting: true }), close: () => patch({ isWriting: false }) },
+    handwriting: { isOpen: now.isWriting, open: openWriting, close: closeWriting },
     typeIn: now.typeIn,
     onTypeInTaken: () => patch({ typeIn: null }),
     // Asked for by the keys and done with by them: back to the button. (Its words had the focus.)

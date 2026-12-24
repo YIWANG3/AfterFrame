@@ -17,11 +17,13 @@ import { useRightCard } from "./useRightCard";
 const CROP = { mode: "crop", selected: new Set() };
 const PROPERTIES = { mode: "properties", selected: new Set(["photo"]) };
 class Button {
-  constructor(testid) { this.dataset = { testid }; }
+  constructor(testid, isInPanel = false) { Object.assign(this, { dataset: { testid }, isInPanel }); }
   hasAttribute() { return false; }
+  closest(selector) { return selector === "[data-editor-panel]" && this.isInPanel ? this : null; }
 }
 const TEXT = new Button("insert-text");
 const FRAME = new Button("insert-frame");
+const ROW = new Button("sticker-handwriting", true);
 const LEAF = { path: "/stickers/leaf.png", width: 300, height: 200, name: "Leaf" };
 const WRITTEN = { stickerPath: "data:image/png;base64,AA", naturalWidth: 90, naturalHeight: 40, sourceLabel: "hi", handwriting: { rawPath: "/h/raw.png" } };
 
@@ -56,7 +58,7 @@ function Host({ owner, opensIn, canInsert }) {
   useLayer(owner !== null, { kind: "surface" }); // as the editor: with it, what was pressed last is known
   const [ids, setIds] = useState(new Set());
   selectedIds = ids;
-  const hand = (target, press) => log.push(["hand", target.testId, press]);
+  const hand = (target, press) => log.push(["hand", target.testId ?? target.panel, press]);
   card = useRightCard({
     owner, opensIn, photoId: "photo", selectedIds: ids, setSelectedIds: setIds, hand: () => {},
     switchRef: { current: { canSwitch: !isDragging, land: () => log.push("landed") } },
@@ -233,6 +235,39 @@ describe("handwriting's dialog", () => {
     expect([insert.handwriting.isOpen, added()]).toEqual([true, []]);
     does(({ handwriting }) => handwriting.close());
     expect(insert.handwriting.isOpen).toBe(false);
+  });
+
+  const KEYS = "keydown";
+  const POINTER = "pointerdown";
+  const [WORDS, BODY, SEARCH] = [new Button("handwriting-text-input"), new Button("body"), new Button("search", true)];
+  const BACK = [["hand", "sticker-handwriting", { byKeys: true }]];
+  it.each([
+    ["asked for and closed by the keys gives them back to its row", KEYS, WORDS, KEYS, BACK],
+    ["does too where nothing has them", KEYS, BODY, KEYS, BACK],
+    ["leaves them in the panel behind it", KEYS, SEARCH, KEYS, []],
+    ["asked for by the pointer has none to give", POINTER, BODY, KEYS, []],
+    ["closed by the pointer gives none", KEYS, WORDS, POINTER, []],
+  ])("%s", (_name, openedBy, focused, closedBy, handed) => {
+    show();
+    document.activeElement = ROW;
+    pressed(openedBy);
+    does(({ handwriting }) => handwriting.open(ROW));
+    document.activeElement = focused;
+    pressed(closedBy);
+    does(({ handwriting }) => handwriting.close());
+    expect([insert.handwriting.isOpen, log]).toEqual([false, handed]);
+  });
+
+  it.each([
+    ["the keys go on to its sticker's panel", KEYS, [["hand", "layer", { byKeys: true }]]],
+    ["the pointer's focus does not", POINTER, []],
+  ])("what it made is put in: %s", (_name, pressedBy, handed) => {
+    show();
+    does(({ handwriting }) => handwriting.open(ROW));
+    document.activeElement = new Button("handwriting-add");
+    pressed(pressedBy);
+    does(({ placeHandwriting }) => placeHandwriting(WRITTEN));
+    expect(log).toEqual(["landed", expect.objectContaining({ type: "sticker" }), ...handed]);
   });
 });
 

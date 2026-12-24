@@ -355,16 +355,37 @@ test("Escape held down is one press: it closes the page, not the editor with the
   expect(await editorIsOpen()).toBe(true);
 });
 
-test("Escape with the handwriting's dialog open closes that, also from the search behind it", async () => {
+test("Escape with the handwriting's dialog open closes that, also from the search behind it; its own focus goes back to where it was opened", async () => {
   await openWithText("stickers");
-  await button("sticker-handwriting").focus();
-  await ctx.window.keyboard.press("Enter");
   const dialog = button("handwriting-text-input");
-  await expect(dialog).toBeVisible();
-  await ctx.window.locator('[data-editor-panel="stickers"] input').focus();
+  const search = ctx.window.locator('[data-editor-panel="stickers"] input');
+  const openIt = async () => {
+    await button("sticker-handwriting").focus();
+    await ctx.window.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+  };
+  const isClosed = async () => {
+    await expect(dialog).toHaveCount(0);
+    expect((await state()).page).toBe("stickers");
+  };
+  await openIt();
+  await search.focus();
   await ctx.window.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-  expect((await state()).page).toBe("stickers");
+  await isClosed();
+  await expect(search).toBeFocused();
+
+  await openIt();
+  await dialog.focus();
+  await ctx.window.keyboard.press("Escape");
+  await isClosed();
+  expect(await focusedOn()).toBe("sticker-handwriting");
+  // Its close button is the control before the words.
+  await openIt();
+  await dialog.focus();
+  await ctx.window.keyboard.press("Shift+Tab");
+  await ctx.window.keyboard.press("Enter");
+  await isClosed();
+  expect(await focusedOn()).toBe("sticker-handwriting");
 });
 
 test("the insert bar's Text has the keys' focus back from a text they asked for, not from one the mouse did on the same button", async () => {

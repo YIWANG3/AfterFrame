@@ -219,6 +219,35 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     expect(layer.naturalHeight).toBeGreaterThan(0);
   });
 
+  test("by the keys: closed once it has made something, the focus is on its row again; added, in the sticker's panel", async () => {
+    const pressOn = async (testId) => {
+      await window.getByTestId(testId).focus();
+      await window.keyboard.press("Enter");
+    };
+    const make = async () => {
+      await pressOn("sticker-handwriting");
+      await window.getByTestId("handwriting-text-input").focus();
+      await window.keyboard.type("by key");
+      await pressOn("handwriting-generate");
+      await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
+    };
+    const before = await layerCount(window);
+    await pressOn("insert-sticker");
+    await make();
+    // Generate was off meanwhile, and has given the focus up.
+    expect(await window.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("handwriting-text-input")).toHaveCount(0);
+    await expect(window.getByTestId("sticker-handwriting")).toBeFocused();
+
+    await make();
+    await pressOn("handwriting-add");
+    await expect.poll(() => layerCount(window)).toBe(before + 1);
+    await expect(window.locator('[data-editor-panel="layer"] :focus')).toHaveCount(1);
+    await undo(window);
+    await expect.poll(() => layerCount(window)).toBe(before);
+  });
+
   test("a layer moved while a new colour waits for the generation stays where it was put", async () => {
     const note = await window.evaluate(() => window.__afterframeTest.addTextLayer("Note").id);
     await dragLayer(window, note, -0.3, -0.3); // clear of the sticker, which comes in the middle
