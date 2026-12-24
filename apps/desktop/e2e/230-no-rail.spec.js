@@ -721,7 +721,9 @@ test.describe("what is put in with something waiting", () => {
       await openCanon();
       await call("setAspect", "1:1");
       await openTool(ctx.window, "inspect");
-      await call("addTextLayer", "copied");
+      const { id: copied } = await call("addTextLayer", "copied");
+      await call("waitForRender"); // the keys go by what is on screen
+      expect((await state()).selectedIds).toEqual([copied]);
       await ctx.window.keyboard.press("ControlOrMeta+c");
       const toPanel = async () => {
         await openTool(ctx.window, panel);
