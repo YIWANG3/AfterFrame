@@ -30,6 +30,12 @@ import { featureResources, featureNamespaces } from "../../features/i18n.js";
 
 export { SUPPORTED_LOCALES };
 
+// An explicit choice, even of the detected locale, turns off OS detection.
+export async function chooseLanguage(locale) {
+  const applied = await api.setLocale(locale);
+  await i18n.changeLanguage(applied);
+}
+
 // The host's namespaces, then one per feature module (features/i18n.js),
 // named by the manifest id.
 const resources = {

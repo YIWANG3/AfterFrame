@@ -36,7 +36,9 @@ app settings are the default and do not need a repeated label:
 On each desktop launch, an explicit language choice takes priority. Otherwise,
 AfterFrame uses the system's first preferred language. Chinese variants use
 Simplified Chinese. English and unsupported languages use English. Selecting
-the detected language in setup also saves it as a preference.
+the detected language in setup or on the welcome page also saves it as a
+preference. On the welcome page, **Language** changes the interface and
+native menus in place. **First-time setup** reopens the setup screen.
 
 The setup screen uses the same language, appearance and HD preview preferences
 as Settings. Opening a catalog or skipping setup completes it. Closing the app
