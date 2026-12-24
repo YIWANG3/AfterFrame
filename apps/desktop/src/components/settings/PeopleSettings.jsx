@@ -190,9 +190,9 @@ export default function PeopleSettings({ onModels }) {
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between gap-4">
+      <div className="settings-actions mb-3 flex items-center justify-between gap-4">
         <span className="text-[11px] text-muted">{t("people.privacy")}</span>
-        <SecondaryButton className="shrink-0" onClick={onModels}>{t("models.manage")}</SecondaryButton>
+        <SecondaryButton icon={Cpu} className="shrink-0" onClick={onModels}>{t("models.manage")}</SecondaryButton>
       </div>
       <Group title={t("people.modelTitle")}>
         <ModelStatus settings={settings} />

@@ -15,7 +15,7 @@ test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
 });
 
-test("defaults to English; menu is English", async () => {
+test("an English system starts with an English interface and native menu", async () => {
   await ctx.window.keyboard.press("ControlOrMeta+,");
   await ctx.window.getByRole("button", { name: "General" }).click();
   await expect(ctx.window.getByText("Interface language. Takes effect immediately.")).toBeVisible({ timeout: 5_000 });

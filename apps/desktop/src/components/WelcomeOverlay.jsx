@@ -1,16 +1,11 @@
 import { useTranslation } from "react-i18next";
-import { FolderPlus, FolderOpen, Images, Loader2 } from "lucide-react";
+import { FolderPlus, FolderOpen, Images, Languages, Loader2 } from "lucide-react";
 import logo from "../assets/logo.png";
 import Button from "../ui/Button";
 
-/* First-run / no-catalog state. In packaged mode there is no default catalog,
-   so a fresh install has none open — browsing is silently empty and importing
-   would fail against a null catalog. This fills the gallery pane (sidebar +
-   menu stay reachable) and makes the next step explicit: create a catalog,
-   open an existing one, or browse the bundled sample library (created on
-   first click — see openSampleCatalog in main). App renders it when
-   info.catalogPath is empty. */
-export default function WelcomeOverlay({ onCreate, onOpen, onHistory, onSample, sampleBusy = false, web = false }) {
+// After setup, a closed or unavailable catalog still leaves the usual
+// gallery welcome, with the sidebar and menu reachable.
+export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, onSample, sampleBusy = false, web = false }) {
   const { t } = useTranslation("app");
 
   return (
@@ -53,7 +48,17 @@ export default function WelcomeOverlay({ onCreate, onOpen, onHistory, onSample, 
           </Button>
         </div>
 
-        {!web && <Button variant="ghost" className="mt-2" onClick={onHistory}>{t("history.title")}</Button>}
+        {!web && (
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            <Button variant="ghost" onClick={onHistory}>{t("history.title")}</Button>
+            {onSetup && (
+              <Button variant="ghost" className="gap-1.5" onClick={onSetup} disabled={sampleBusy}>
+                <Languages className="h-4 w-4" />
+                {t("setup.language")}
+              </Button>
+            )}
+          </div>
+        )}
         <p className="mt-6 text-[11px] leading-relaxed text-muted2">{t(web ? "welcome.webExplainer" : "welcome.explainer")}</p>
       </div>
     </div>

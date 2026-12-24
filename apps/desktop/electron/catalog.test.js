@@ -39,6 +39,21 @@ test("resolveInitialCatalogPath: precedence is no-default > env override > last-
   );
 });
 
+test("setup starts on a fresh profile and a missing last catalog does not bring it back", () => {
+  let settings = {};
+  const start = () => createCatalogState({
+    rootDir: ROOT, isPackaged: true, env: {}, readAppSettings: () => settings,
+    getUserDataDir: () => ROOT,
+  });
+  const fresh = start();
+  assert.equal(fresh.info().firstRun, true);
+  settings = { locale: "zh-CN" };
+  assert.equal(fresh.info().firstRun, true, "refreshing the workspace after choosing a language");
+  assert.equal(start().info().firstRun, false, "existing settings from a previous version");
+  settings = { lastCatalogPath: path.join(ROOT, "unplugged.afcatalog") };
+  assert.equal(start().info().firstRun, false);
+});
+
 test("createCatalogState: current path, db detection, sample identity, deps shapes", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-catalog-state-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -55,6 +70,7 @@ test("createCatalogState: current path, db detection, sample identity, deps shap
   });
 
   assert.equal(catalog.path(), withDb);
+  assert.equal(catalog.info().firstRun, false);
   assert.equal(catalog.scratchCatalogPath, null, "packaged: no scratch catalog");
   assert.equal(catalog.hasDb(), true);
   assert.equal(catalog.hasDbAt(empty), false);

@@ -77,6 +77,7 @@
     "allBack_other": "原文件已经回到磁盘上，没有要移除的照片"
   },
   "toolbar": {
+    "addMenu": "导入与图库操作",
     "closeSearch": "关闭搜索",
     "search": "搜索",
     "searchHint": "用空格隔开多个关键词，照片需匹配所有关键词。用双引号搜索完整短语。",

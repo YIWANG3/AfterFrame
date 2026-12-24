@@ -3,6 +3,7 @@
 // every expected number asked of the catalog rather than hard-coded.
 
 const { test, expect } = require("@playwright/test");
+const { expectActiveOnHover, settledFill } = require("./helpers/controls");
 const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
 
 let ctx;
@@ -54,6 +55,15 @@ test("ticking two cameras shows photos from either, and the chip says how many a
   expect(either).toBe((await browseLength({ camera: CANON })) + (await browseLength({ camera: HASSELBLAD })));
   await expect(cards()).toHaveCount(either);
   await expect(bar().getByRole("button", { name: `${CANON} +1` })).toBeVisible();
+  const camera = bar().locator('[data-facet-chip="camera"] button');
+  await ctx.window.mouse.move(4, 4);
+  await expect(camera.locator("svg.lucide-check")).toBeVisible();
+  const active = await expectActiveOnHover(camera);
+  await camera.click();
+  await ctx.window.mouse.move(4, 4);
+  await expect(camera).toHaveAttribute("aria-expanded", "true");
+  expect(await settledFill(camera)).toBe(active);
+  await ctx.window.keyboard.press("Escape");
   // One facet, however many values, is one active filter.
   await expect(ctx.window.getByRole("button", { name: /^Clear 1$/ })).toBeVisible();
 });
@@ -76,6 +86,7 @@ test("other facets still narrow it, and their counts are taken inside the picked
   await expect(cards()).toHaveCount(await browseLength({ camera: CANON }));
   await expect(bar().getByRole("button", { name: CANON, exact: true })).toBeVisible();
   await ctx.window.getByRole("button", { name: /^Clear/ }).click();
+  await expect(bar().getByRole("button", { name: "Camera", exact: true }).locator("svg.lucide-check")).toHaveCount(0);
 });
 
 test("tags: any of the picked ones by default, all of them on request", async () => {

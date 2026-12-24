@@ -86,6 +86,28 @@
     "subtitle": "Files and folders will be added to the catalog",
     "subtitleWeb": "Photos will be added to the catalog"
   },
+  "setup": {
+    "language": "Language / 语言",
+    "languages": {
+      "en": "English",
+      "zh-CN": "简体中文"
+    },
+    "skip": "Skip for now",
+    "hint": "You can change these choices later in Settings.",
+    "hd": "HD previews on import",
+    "hdHint": "Offline previews up to 2000 px, about 0.5–1\u00a0MB each.",
+    "photos": {
+      "title": "Sample photos",
+      "previous": "Previous photo",
+      "next": "Next photo",
+      "pause": "Pause slideshow",
+      "play": "Play slideshow"
+    },
+    "sampleHint": "Take a quick tour to try viewing, rating and editing sample photos.",
+    "readFailed": "Couldn’t load the preview setting. You can check it in Settings.",
+    "saveFailed": "Couldn’t save that change. Please try again.",
+    "catalogFailed": "Couldn’t open the catalog. Check the folder and try again."
+  },
   "welcome": {
     "title": "Welcome to AfterFrame",
     "subtitle": "Create a catalog to start organizing your photos, or open one you already have.",
@@ -96,6 +118,28 @@
     "sampleLoading": "Preparing sample library…",
     "webSubtitle": "Explore AfterFrame with a sample photo library. No download needed.",
     "webExplainer": "Try up to 30 of your own photos (200 MB). Originals are read from the files you select, without saving a library copy. Photos and edits reset when you refresh; download anything you want to keep."
+  },
+  "tour": {
+    "title": "Quick tour",
+    "sample": "You’re browsing the sample library.",
+    "view": {
+      "title": "View a photo",
+      "hint": "Double-click a photo. Use the arrow keys to browse and Esc to return."
+    },
+    "rate": {
+      "title": "Rate a favorite",
+      "hint": "Select a photo and click a star in the details panel on the right.",
+      "withKey": "Select a photo and press {{key}} to give it five stars."
+    },
+    "edit": {
+      "title": "Try an edit",
+      "hint": "Right-click a photo and choose Edit. Use Save As to keep a copy.",
+      "withKey": "Select a photo and press {{key}} to edit it. Use Save As to keep a copy."
+    },
+    "skip": "Skip tour",
+    "back": "Previous tip",
+    "next": "Next",
+    "done": "Done"
   },
   "sample": {
     "banner": "You're browsing the sample library. Feel free to rate, edit, and create collections.",

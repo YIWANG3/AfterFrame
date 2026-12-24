@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, X } from "lucide-react";
+import { Download, KeyRound, Upload, X } from "lucide-react";
 import api from "../../api";
 import { writePref } from "../../utils/prefs";
 import { Button, cx, Modal, TextInput } from "../../ui";
-import { FieldRow, Group, Toggle } from "./SettingsPrimitives";
+import { FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 // Settings ▸ General ▸ Backup & transfer. Export/import of global settings and
 // (passphrase-sealed) API keys as a .afsettings file — see
@@ -331,14 +331,14 @@ export default function SettingsTransfer({ theme }) {
   return (
     <Group title={t("transfer.title")} subtitle={t("transfer.subtitle")}>
       <FieldRow label={t("transfer.exportLabel")} hint={t("transfer.exportHint")}>
-        <Button variant="secondary" size="sm" onClick={() => setExporting(true)}>
+        <SecondaryButton icon={Download} onClick={() => setExporting(true)}>
           {t("transfer.exportButton")}
-        </Button>
+        </SecondaryButton>
       </FieldRow>
       <FieldRow label={t("transfer.importLabel")} hint={t("transfer.importHint")}>
-        <Button variant="secondary" size="sm" onClick={startImport}>
+        <SecondaryButton icon={Upload} onClick={startImport}>
           {t("transfer.importButton")}
-        </Button>
+        </SecondaryButton>
       </FieldRow>
       {inspectError && <div className="pb-3"><ErrorLine error={inspectError} /></div>}
       {exporting && <ExportDialog theme={theme} onClose={() => setExporting(false)} />}

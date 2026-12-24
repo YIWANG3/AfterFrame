@@ -145,14 +145,14 @@ function HueSlider({ hue, onChange, onEnd }) {
 
 // ── Opacity Slider ───────────────────────────────────────
 
-function OpacitySlider({ hue, sat, val, opacity, onChange }) {
+function OpacitySlider({ hue, sat, val, opacity, onChange, onEnd }) {
   const ref = useRef(null);
 
   const scrub = usePointerScrub(ref, (e) => {
     const rect = ref.current.getBoundingClientRect();
     const a = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     onChange(Math.round(a * 100) / 100);
-  });
+  }, onEnd);
 
   const { r, g, b } = hsvToRgb(hue, sat, val);
 
@@ -181,9 +181,10 @@ function OpacitySlider({ hue, sat, val, opacity, onChange }) {
 
 export default function ColorPickerPopover({
   color, onChange, onClose, anchorEl,
-  // onChange comes with every move of a drag; onCommit once a colour is chosen: the pointer
-  // let go of, a hex typed in, a swatch pressed, one picked off the screen. For a colour
-  // that is shown as it changes and is one step to undo. Solid colours only.
+  // onChange, onOpacityChange and onGradientChange come with every move of a drag; onCommit
+  // once what it changes is chosen: the pointer let go of, a number or a hex typed in, a
+  // swatch pressed, a stop added, one picked off the screen. For a colour or a gradient that
+  // is shown as it changes and is one step to undo. Not after onModeChange.
   onCommit,
   opacity: opacityProp, onOpacityChange, presets,
   // Gradient-paint extension. When availableModes includes "gradient",
@@ -256,12 +257,14 @@ export default function ColorPickerPopover({
     const next = [...stops, { pos: p, ...gradientColorAt(stops, p) }].sort((a, b) => a.pos - b.pos);
     setActiveStop(next.findIndex((st) => st.pos === p));
     emitStops(next);
+    commit();
   }
   function removeActiveStop() {
     if (!stops || !multiStop || stops.length <= 2) return;
     const next = stops.filter((_, i) => i !== activeStop);
     setActiveStop(Math.max(0, activeStop - 1));
     emitStops(next);
+    commit();
   }
   function moveStop(index, pos) {
     if (!stops || !multiStop) return;
@@ -483,6 +486,7 @@ export default function ColorPickerPopover({
                 onSelectStop={setActiveStop}
                 onAddStop={multiStop ? addStopAt : null}
                 onMoveStop={multiStop ? moveStop : null}
+                onMoveEnd={commit}
                 addHint={multiStop ? t("addStopHint") : undefined}
               />
               {multiStop && (
@@ -499,7 +503,7 @@ export default function ColorPickerPopover({
               <button
                 type="button"
                 title={t("reverseStops")}
-                onClick={() => emitStops(stops.map((st) => ({ ...st, pos: 1 - st.pos })).reverse())}
+                onClick={() => { emitStops(stops.map((st) => ({ ...st, pos: 1 - st.pos })).reverse()); commit(); }}
                 className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded border border-border/60 bg-app text-muted hover:bg-hover hover:text-text"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
@@ -514,6 +518,7 @@ export default function ColorPickerPopover({
                   max={100}
                   value={Math.round((stops[activeStop]?.pos ?? 0) * 100)}
                   onChange={(v) => moveStop(activeStop, v / 100)}
+                  onCommit={commit}
                   className="w-12"
                   suffix="%"
                 />
@@ -524,6 +529,7 @@ export default function ColorPickerPopover({
               min={0} max={360} step={1}
               value={Math.round(gradient.angle ?? 0)}
               onChange={(angle) => onGradientChange?.({ angle })}
+              onCommit={commit}
               inputClassName="w-12" suffix="°"
             />
           </>
@@ -532,7 +538,7 @@ export default function ColorPickerPopover({
         <SatBrightArea hue={hsv.h} sat={hsv.s} val={hsv.v} onChange={onSBChange} onEnd={commit} />
         <HueSlider hue={hsv.h} onChange={onHueChange} onEnd={commit} />
         {showOpacity && (
-          <OpacitySlider hue={hsv.h} sat={hsv.s} val={hsv.v} opacity={opacity} onChange={setOpacity} />
+          <OpacitySlider hue={hsv.h} sat={hsv.s} val={hsv.v} opacity={opacity} onChange={setOpacity} onEnd={commit} />
         )}
 
         {/* Hex (+ opacity) input row */}
@@ -560,6 +566,7 @@ export default function ColorPickerPopover({
               min={0} max={100}
               value={Math.round(opacity * 100)}
               onChange={(v) => setOpacity(v / 100)}
+              onCommit={commit}
               className="w-11"
               suffix="%"
               testId="color-picker-opacity"
@@ -610,7 +617,7 @@ export default function ColorPickerPopover({
 
 // ── Gradient sub-components ─────────────────────────────────
 
-function GradientStopsBar({ stops, activeStop, onSelectStop, onAddStop, onMoveStop, addHint }) {
+function GradientStopsBar({ stops, activeStop, onSelectStop, onAddStop, onMoveStop, onMoveEnd, addHint }) {
   const barRef = useRef(null);
   const dragRef = useRef(null); // { index, moved }
   const css = stops.map((st) => `${hexToRgba(st.color, st.opacity)} ${Math.round(st.pos * 1000) / 10}%`).join(", ");
@@ -641,7 +648,9 @@ function GradientStopsBar({ stops, activeStop, onSelectStop, onAddStop, onMoveSt
   const onHandleUp = (e) => {
     if (!dragRef.current) return;
     e.currentTarget.releasePointerCapture?.(e.pointerId);
+    const { moved } = dragRef.current;
     dragRef.current = null;
+    if (moved) onMoveEnd?.();
   };
   // Click on the bar itself (not a handle) inserts a stop there — the way
   // Figma/Sketch gradient bars work.

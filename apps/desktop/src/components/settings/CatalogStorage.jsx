@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { HardDrive, RotateCw } from "lucide-react";
 import api from "../../api";
 import { formatBytes } from "../../utils/format";
 import { SecondaryButton } from "./SettingsPrimitives";
@@ -46,12 +47,12 @@ export default function CatalogStorage({ catalogPath }) {
 
   return (
     <div className="border-b border-border/50 py-3" data-testid="catalog-storage" aria-busy={busy}>
-      <div className="flex items-center justify-between gap-3">
+      <div className="settings-actions flex items-center justify-between gap-3">
         <div className="min-w-0 text-[12px] text-text">
           {t("title")}
           {snapshot && <span className="ml-2 font-semibold tabular-nums" data-testid="catalog-size">{bytes(total)}</span>}
         </div>
-        <SecondaryButton onClick={calculate} disabled={busy}>
+        <SecondaryButton icon={snapshot ? RotateCw : HardDrive} onClick={calculate} disabled={busy}>
           {busy ? t("busy") : snapshot ? t("refresh") : t("calculate")}
         </SecondaryButton>
       </div>

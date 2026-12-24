@@ -2,7 +2,7 @@ import { formatLabel } from "../../shared/formats.mjs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { X, Map as MapIcon, Split, ListChecks, FileX } from "lucide-react";
+import { X, Map as MapIcon, Split, CircleMinus, ListChecks, FileX } from "lucide-react";
 import { activeFilterCount, isEmptyValue } from "../hooks/workspaceLogic";
 import { usePref } from "../hooks/usePref";
 import { ACTION_CHIP } from "./filters/Popover";
@@ -133,6 +133,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
 
   // `exclude` flips the facets it names (db/facets.py); the values stay put.
   const excludedFacets = toList(f.exclude);
+  const NamesIcon = excludedFacets.includes("name_contains") ? CircleMinus : ListChecks;
   const withExcluded = (next, facet, on) => {
     const rest = toList(next.exclude).filter((name) => name !== facet);
     return setOrDelete(next, "exclude", fromList(on ? [...rest, facet] : rest));
@@ -226,6 +227,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           type="button"
           data-testid="filter-missing"
           aria-pressed={!!missingAsked}
+          data-filter-active={missingAsked ? "true" : undefined}
           onClick={() => onChange(setFacet("missing", "missing", missingAsked || !isEmptyValue(f.missing) ? undefined : true))}
           className={[
             "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
@@ -411,6 +413,14 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         // last facet.
         data-more={moreRight ? "true" : undefined}
         onScroll={measureMore}
+        onFocus={(event) => {
+          // Tab can stop on a partly visible label under the edge fade. Leave
+          // pointer clicks and focus in portaled dropdowns where they are.
+          const target = event.target;
+          if (!embedded && event.currentTarget.contains(target) && target.matches(":focus-visible")) {
+            target.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
+        }}
         className={`${embedded ? "" : "filter-bar-scroll "}flex min-w-0 flex-1 flex-wrap items-center gap-1.5`}
         // The skin lays the facets out as one sideways-scrolling row. Trackpads
         // scroll it natively; a mouse wheel only has a vertical axis, so map
@@ -432,6 +442,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         <span
           className="flex h-6 shrink-0 items-center rounded-md border border-accent/50 bg-accent/10 text-[11px] text-text"
           data-testid="name-filter-chip"
+          data-filter-active="true"
           data-excluded={excludedFacets.includes("name_contains") ? "true" : undefined}
         >
           <button
@@ -441,7 +452,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
             title={names.join(", ")}
             className="flex h-full items-center gap-1 pl-2 pr-1 disabled:cursor-default"
           >
-            <ListChecks className="h-3 w-3 shrink-0" />
+            <NamesIcon aria-hidden="true" className="h-3 w-3 shrink-0" />
             <span className="max-w-[160px] truncate tabular-nums">
               {names.length > 1 ? t("filter.pickedMore", { first: names[0], count: names.length - 1 }) : names[0]}
             </span>
@@ -483,6 +494,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         <button
           type="button"
           data-testid="geo-filter-chip"
+          data-filter-active="true"
           onClick={() => onChange(setOrDelete(f, "geo", undefined))}
           className="flex h-6 items-center gap-1 rounded-md border border-accent/50 bg-accent/10 px-2 text-[11px] text-text transition-colors hover:border-accent"
           title={t("filter.mapAreaRemove")}
@@ -498,6 +510,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         <button
           type="button"
           data-filter-groups="true"
+          data-filter-active="true"
           onClick={() => onEditGroups?.()}
           className="flex h-6 items-center gap-1 rounded-md border border-accent/50 bg-accent/10 px-2 text-[11px] text-text transition-colors hover:border-accent"
         >

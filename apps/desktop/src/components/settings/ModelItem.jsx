@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Download } from "lucide-react";
-import { PrimaryButton, SecondaryButton } from "./SettingsPrimitives";
+import { ChevronRight, Download, Trash2 } from "lucide-react";
+import { Button } from "../../ui";
+import { SecondaryButton } from "./SettingsPrimitives";
 
 // The name opens the technical details. Keep the main action next to it,
 // outside the disclosure so it is always reachable, including by keyboard.
@@ -26,7 +27,7 @@ export function ModelItem({ id, icon: Icon, title, hint, action, children }) {
             <span className="mt-0.5 block break-words text-[11px] leading-snug text-muted2">{hint}</span>
           </span>
         </Header>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+        {action && <div className="settings-actions flex shrink-0 items-center gap-2">{action}</div>}
       </div>
       {children && <div hidden={!open} className="pb-2 pl-11">{children}</div>}
     </div>
@@ -44,11 +45,11 @@ export function TransferButton({ progress, present, disabled, onAction }) {
       </>
     );
   }
-  if (present) return <SecondaryButton disabled={disabled} onClick={() => onAction("remove")}>{t("remove")}</SecondaryButton>;
+  if (present) return <SecondaryButton icon={Trash2} disabled={disabled} onClick={() => onAction("remove")}>{t("remove")}</SecondaryButton>;
   return (
-    <PrimaryButton disabled={disabled} onClick={() => onAction("download")}>
-      <Download aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />{t("download")}
-    </PrimaryButton>
+    <SecondaryButton icon={Download} disabled={disabled} onClick={() => onAction("download")}>
+      {t("download")}
+    </SecondaryButton>
   );
 }
 
@@ -58,7 +59,7 @@ export function ConfirmAction({ message, disabled, onCancel, onConfirm }) {
     <div className="flex flex-wrap items-center gap-2 py-2 text-xs text-text">
       <span className="min-w-40 flex-1">{message}</span>
       <SecondaryButton onClick={onCancel}>{t("cancel")}</SecondaryButton>
-      <SecondaryButton disabled={disabled} onClick={onConfirm}>{t("confirm")}</SecondaryButton>
+      <Button variant="secondary" size="sm" className="disabled:opacity-50" disabled={disabled} onClick={onConfirm}>{t("confirm")}</Button>
     </div>
   );
 }

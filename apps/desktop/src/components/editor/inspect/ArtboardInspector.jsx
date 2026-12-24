@@ -80,6 +80,7 @@ export default function ArtboardInspector({
   onCanvasPadCommit,
   canvasBg,
   onCanvasBg,
+  onCanvasBgCommit,
   // The canvas ratio (null = the photo's), the photo's corners and shadow,
   // and the two colours the photo-colour background would use.
   canvasAspect,
@@ -144,7 +145,7 @@ export default function ArtboardInspector({
           </Section>
           <Section label={t("frame.canvas")}>
             <ArtboardSection
-              pad={canvasPad} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} bg={canvasBg} onBg={onCanvasBg}
+              pad={canvasPad} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} bg={canvasBg} onBg={onCanvasBg} onBgCommit={onCanvasBgCommit}
               aspect={canvasAspect} onAspect={onCanvasAspect}
               orientation={canvasOrientation} landscape={canvasLandscape} onRotate={onCanvasRotate} rotateLocked={canvasRotateLocked}
               exportScale={exportScale} exportSize={exportSize} exportEdge={exportEdge} exportLimit={exportLimit} onExportScale={onExportScale}
