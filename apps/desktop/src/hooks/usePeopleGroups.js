@@ -27,6 +27,7 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
   useEffect(() => {
     generationRef.current += 1;
     setGroups([]);
+    setLoading(false);
     setLoaded(false);
     setFailed(false);
     setSelectedId(null);
@@ -35,18 +36,23 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
   }, [catalogKey]);
 
   const load = useCallback(async () => {
+    const generation = generationRef.current;
     setLoading(true);
     setFailed(false);
     try {
       const rows = await api.listPeopleGroups();
+      if (generation !== generationRef.current) return;
       setGroups(Array.isArray(rows) ? rows : []);
     } catch (error) {
+      if (generation !== generationRef.current) return;
       console.warn("[usePeopleGroups] list failed", error);
       setGroups([]);
       setFailed(true);
     } finally {
-      setLoading(false);
-      setLoaded(true);
+      if (generation === generationRef.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
   }, []);
 
@@ -167,20 +173,28 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
     pushToast?.({ title: t("people.deletedCount", { count: ids.length }), ttl: 3500 });
   }, t("people.deleteFailed")), [pushToast, removeMany, run, t]);
 
-  const startScan = useCallback(() => run(async () => {
-    const status = await api.startPeopleIndex();
+  const launchScan = useCallback(async (includePetsOnce) => {
+    const generation = generationRef.current;
+    const status = await api.startPeopleIndex({ catalogPath: catalogKey, includePetsOnce });
+    if (generation !== generationRef.current || status?.busy) return status;
     if (status) {
       const active = !!status.active;
+      if (status.jobId) window.dispatchEvent(new CustomEvent("people-index:started", { detail: status }));
       scanWasActive.current = active;
       setScan({ active, progress: Number(status.progress) || 0, result: status.result || null });
       if (!active && status.status === "succeeded") void load();
     }
-  }, t("people.scanFailed")), [load, run, t]);
+    return status;
+  }, [catalogKey, load]);
 
+  const startScan = useCallback(() => run(() => launchScan(false), t("people.scanFailed")), [launchScan, run, t]);
+  const startPetScan = useCallback(() => launchScan(true), [launchScan]);
+  const latestSettings = useRef(0);
   const refreshModelState = useCallback(async () => {
+    const request = ++latestSettings.current;
     try {
       const next = await api.getPeopleSettings();
-      setModelState(next || null);
+      if (request === latestSettings.current) setModelState(next || null);
       return next || null;
     } catch {
       return null;
@@ -191,7 +205,7 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
   // it closes, or the wall keeps showing the state from before.
   useEffect(() => {
     if (enabled && !settingsOpen) void refreshModelState();
-  }, [enabled, settingsOpen, refreshModelState]);
+  }, [enabled, catalogKey, settingsOpen, refreshModelState]);
 
   // Single scan entry: re-checks the live model state (a model may have been
   // chosen in Settings since we last looked). The scan buttons are disabled
@@ -199,8 +213,9 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
   // through to startScan when the state can't be read — its own error toast
   // explains the failure.
   const requestScan = useCallback(async () => {
+    const generation = generationRef.current;
     const state = await refreshModelState();
-    if (state && !state.activeModelKey) return;
+    if (generation !== generationRef.current || (state && !state.activeModelKey)) return;
     await startScan().catch(() => {});
   }, [refreshModelState, startScan]);
 
@@ -220,7 +235,10 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
     deleteGroup,
     deleteGroups,
     scan,
+    modelState,
+    refreshModelState,
     startScan,
+    startPetScan,
     requestScan,
     modelMissing: !!modelState && !modelState.activeModelKey,
     // The macOS the built-in model needs, when this Mac is older; else null.

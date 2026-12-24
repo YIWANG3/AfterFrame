@@ -27,7 +27,7 @@ function fakeModel(dir) {
 }
 
 // register() with in-memory settings and a fake ipcMain, as main.js wires it.
-function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, child, catalog = null, osRelease = "24.6.0" } = {}) {
+function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, tasks = {}, dialog = {}, child, catalog = null, osRelease = "24.6.0" } = {}) {
   const root = tempDir(t);
   const userData = path.join(root, "userData");
   fs.mkdirSync(userData);
@@ -52,7 +52,7 @@ function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, 
   const api = peopleIpc.register({
     app: { getPath: () => userData, getVersion: () => "1.0.0" },
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
-    dialog: {},
+    dialog,
     isPackaged: true,
     resourcesPath: path.join(root, "app"),
     readAppSettings: () => stored,
@@ -63,6 +63,7 @@ function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, 
       createJob: async () => null,
       latestJobStatus: async () => ({ active: false }),
       formatJobStatus: (job) => job,
+      ...tasks,
     },
     commands: {
       getJob: async (id) => jobs[id] || null,
@@ -358,4 +359,88 @@ test("a pet worker from another catalog protects the download until the worker e
   assert.equal(people.state().pets.download.inUse, false);
   await remove();
   assert.equal(fs.existsSync(pkg), false);
+});
+
+test("a one-off pet scan uses the chosen model but leaves automatic scans and preferences alone", async (t) => {
+  const catalog = { currentCatalogPath: "A", catalogHasDb: () => true };
+  const custom = fakeModel(path.join(tempDir(t), "Pet.mlpackage"));
+  const settings = {
+    peopleRecognition: { autoIndexOnImport: true },
+    petRecognition: { enabled: false, activeModelKey: "custom", models: {
+      custom: { id: "pet-test", modelPath: custom, version: "1", manifestHash: "test" },
+    } },
+  };
+  const jobs = [];
+  const people = registerPeople(t, {
+    catalog, settings, child: {},
+    tasks: { createJob: async (type, payload) => {
+      jobs.push(payload);
+      return { job_type: type, job_id: "job" + jobs.length, payload, status: "queued" };
+    } },
+  });
+  await people.api.startPeopleIndex({ includePetsOnce: true, catalogPath: "A" });
+  assert.equal(jobs[0].pet_model_id, "pet-test");
+  assert.deepEqual(people.settings(), settings);
+  catalog.currentCatalogPath = "B";
+  await assert.rejects(people.api.startPeopleIndex({ includePetsOnce: true, catalogPath: "A" }), /Catalog changed/);
+  await people.api.startPeopleIndex({ auto: true });
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[1].pet_model_id, undefined);
+});
+
+test("a switch during preflight and overlapping requests cannot launch another library's scan", async (t) => {
+  const catalog = { currentCatalogPath: "A", catalogHasDb: () => true };
+  let release;
+  const people = registerPeople(t, { catalog, tasks: {
+    latestJobStatus: () => new Promise((resolve) => { release = resolve; }),
+    createJob: () => assert.fail("must not create a job"),
+  } });
+  const start = () => people.api.startPeopleIndex({ includePetsOnce: true, catalogPath: "A" });
+  const first = start();
+  await assert.rejects(start(), /scan is starting/);
+  catalog.currentCatalogPath = "B";
+  release({ active: false });
+  await assert.rejects(first, /Catalog changed/);
+  assert.equal(people.launched.length, 0);
+});
+
+test("cancelling or switching while choosing an offline pet file releases the transfer", async (t) => {
+  const catalog = { currentCatalogPath: "A", catalogHasDb: () => true };
+  let pick;
+  const people = registerPeople(t, { catalog, child: {}, dialog: {
+    showOpenDialog: () => new Promise((resolve) => { pick = resolve; }),
+  } });
+  const act = (action, transferId) => people.invoke("workspace:pet-model-action", { action, transferId, catalogPath: "A" });
+  const progress = () => people.state().pets.download.progress;
+  const cancelled = act("import", "first");
+  assert.equal(progress(), 0);
+  pick({ canceled: true });
+  await cancelled;
+  assert.equal(progress(), null);
+  const again = act("import", "next");
+  await act("cancel", "first");
+  catalog.currentCatalogPath = "B";
+  pick({ filePaths: ["unused"] });
+  await assert.rejects(again, /Catalog changed/);
+  assert.equal(progress(), null);
+  catalog.currentCatalogPath = "A";
+  const last = act("import", "last");
+  catalog.currentCatalogPath = "B";
+  await act("cancel", "last");
+  pick({ filePaths: ["unused"] });
+  await last;
+  assert.equal(progress(), null);
+  assert.deepEqual(people.launched, []);
+});
+
+test("repair refuses to remove active or already complete pet files", async (t) => {
+  const download = require("./petDownload");
+  const catalog = { currentCatalogPath: "A", catalogHasDb: () => true };
+  const people = registerPeople(t, { catalog, child: {}, tasks: { latestJobStatus: async () => ({ active: true }) } });
+  const pkg = fakeModel(download.directory(people.userData));
+  const repair = () => people.invoke("workspace:pet-model-action", { catalogPath: "A", action: "remove-incomplete" });
+  await assert.rejects(repair(), /in use/);
+  t.mock.method(download, "complete", () => true);
+  await repair();
+  assert.ok(fs.existsSync(pkg));
 });

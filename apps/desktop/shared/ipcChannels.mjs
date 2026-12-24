@@ -91,6 +91,7 @@ export const CORE_IPC_METHODS = [
   // Windows title strip (WindowTitleBar.jsx); answer false on macOS.
   ["popupAppMenu", "window:popup-app-menu", 2],
   ["setTitleBarTheme", "window:set-titlebar-theme", 1],
+  ["settingsExportKeyScope", "settings:export-key-scope", 0],
   ["exportSettings", "settings:export", 1],
   ["inspectSettingsImport", "settings:import-inspect", 0],
   ["applySettingsImport", "settings:import-apply", 1],
@@ -202,6 +203,7 @@ export const CORE_IPC_METHODS = [
   ["annotateAsset", "workspace:annotate-asset", 1],
   ["startAnnotationJob", "workspace:annotation-start", 1],
   ["getAnnotationJobStatus", "workspace:annotation-status", 0],
+  ["annotationImportPolicy", "workspace:annotation-import-policy", 1],
   ["countAnnotationTargets", "workspace:annotation-count", 1],
   ["getAnnotation", "workspace:get-annotation", 1],
   ["addAssetTag", "workspace:add-asset-tag", 3],
