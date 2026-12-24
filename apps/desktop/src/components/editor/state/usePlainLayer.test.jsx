@@ -311,7 +311,7 @@ describe("the colours of pictures that come and go", () => {
     await act(async () => {
       for (let n = 0; n < 25; n += 1) {
         const under = { ...turnedOf(two), grade: { ...turnedOf(two).grade, revision: `lut ${n}` } };
-        expect(await plain.prepare(under, edit())).toBe(true);
+        await plain.prepare(under, edit());
         expect(plain.isReady(under, edit())).toBe(true);
       }
     });
@@ -322,9 +322,8 @@ describe("the colours of pictures that come and go", () => {
     const [one, two] = three({ lut: true });
     await first(one, { strength: 0.5 });
     expect([plain.isReady(turnedOf(one), edit()), plain.isReady(turnedOf(two), edit())]).toEqual([true, false]);
-    let read;
-    await act(async () => { read = await plain.prepare(turnedOf(two), edit()); });
-    expect([read, copies.asked]).toEqual([true, 4]);
+    await act(async () => { await plain.prepare(turnedOf(two), edit()); });
+    expect(copies.asked).toBe(4);
     expect(plain.isReady(turnedOf(two), edit())).toBe(true);
     expect(plain.isReady(turnedOf(two), cut(0.3))).toBe(false); // another cut of it is another
     expect(await first(two)).toBe(true);
@@ -341,7 +340,7 @@ describe("the colours of pictures that come and go", () => {
     await first(one);
     const { prepare, isReady } = plain;
     await act(async () => {
-      expect(await prepare(turnedOf(two), edit())).toBe(true);
+      await prepare(turnedOf(two), edit());
       expect(isReady(turnedOf(two), edit())).toBe(true);
     });
   });
@@ -362,11 +361,11 @@ describe("the colours of pictures that come and go", () => {
     const [one, two] = three();
     await first(one);
     copies.fails = true;
-    let read;
-    await act(async () => { read = await plain.prepare(turnedOf(two), edit()); });
-    expect([read, plain.isReady(turnedOf(two), edit())]).toEqual([false, true]);
+    await act(async () => { await plain.prepare(turnedOf(two), edit()); });
+    expect(plain.isReady(turnedOf(two), edit())).toBe(true);
     const none = { base: { width: 0, height: 0 }, s1: S1, grade: null }; // let go of
-    expect([await plain.prepare(none, edit()), plain.isReady(none, edit())]).toEqual([false, true]);
+    await plain.prepare(none, edit());
+    expect(plain.isReady(none, edit())).toBe(true);
     vi.restoreAllMocks();
   });
 });

@@ -39,7 +39,7 @@ import {
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
-import { ORIGINAL, isOnOriginal, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
+import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, patchLayers } from "./editor/layerEdits";
@@ -54,6 +54,7 @@ import { entered, escaped, press } from "./editor/layers/picking";
 import { hoveredOf, movedOf, stageSelectionOf } from "./editor/layers/stageSelection";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
+import HeldStage from "./editor/components/HeldStage";
 import ToolRail from "./editor/components/ToolRail";
 import { editsLayers, locksLayers } from "./editor/editorTools";
 import PanelChrome from "./editor/components/PanelChrome";
@@ -78,6 +79,7 @@ import { useEditorView } from "./editor/state/useEditorView";
 import { useOriginalPicture } from "./editor/state/useOriginalPicture";
 import { usePhotoPictures, useShownPicture } from "./editor/state/usePhotoPictures";
 import { usePhotoSources, sourcePathOf } from "./editor/state/usePhotoSources";
+import { useRepaintResults } from "./editor/state/useRepaintResults";
 import { usePointerHeld } from "./editor/state/usePointerHeld";
 import { lookOf, prepareLook } from "./editor/state/photoLook";
 import { turnedPreview } from "./editor/state/photoPictures";
@@ -204,13 +206,6 @@ function sizeOfSource(source) {
   const { width, height } = getSourceDimensions(source);
   return width > 0 && height > 0 ? { w: width, h: height } : null;
 }
-
-// How many times a photo was made into a new file it goes on as.
-const flattensOf = (doc) => sourceRowsOf(doc).filter(({ via }) => via === "flatten").length;
-
-// The document with the photo drawn from a repaint, by the job that made it (usePhotoSources,
-// `make`).
-const withRepaint = (job) => (doc, made) => takeSource(doc, { ...made, via: "repaint", job });
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited. The crop panel's Reset goes back to its geometry, and so does that of an
@@ -422,6 +417,12 @@ export default function EditorOverlay({
     decodeErrorLabel: t("overlay.decodeError"),
     missingSourceLabel: t("overlay.noSource"),
   });
+  // One that was let go of is read again for an undo or a redo to it. How large it is is known
+  // all the while.
+  const isReadAgain = isInHistory && !onOriginal && loadState === "loading";
+  const known = knownSources();
+  const sizeReadAgain = isReadAgain ? known[sid] : null;
+  const s1 = useMemo(() => sizeOfSource(sourceImage) ?? sizeReadAgain, [sourceImage, sizeReadAgain]);
   // Scene depth: how near each part of the photo is, for layers that go behind
   // something. One field per picture, worked out by a model (Depth Anything V2).
   const depth = useSceneDepth({
@@ -741,7 +742,7 @@ export default function EditorOverlay({
   // the edit is written to, and the full size of the rendition that is edited. An edit opened
   // again on a picture made of the photo has all that was saved of the photo, its shape too,
   // until it is gone back to: a save says it again.
-  function editedPhoto(size = onOriginal ? sizeOfSource(sourceImage) : null) {
+  function editedPhoto(size = onOriginal ? s1 : null) {
     const saved = size ? null : recipe.doc.sources[ORIGINAL];
     return { s1: size ?? { w: saved.s1Aspect, h: 1 }, source: { ...saved, assetId: source?.asset_id ?? null, path: originPath } };
   }
@@ -761,10 +762,9 @@ export default function EditorOverlay({
 
   // The edit that was saved, on the photo as it is by now, and the picture of it it is on.
   function reopen(photo) {
-    const size = sizeOfSource(sourceImage);
-    const { says, resetsCrop } = openRecipe(recipe, { capabilities: api.capabilities, from: "original", size });
+    const { says, resetsCrop } = openRecipe(recipe, { capabilities: api.capabilities, from: "original", size: s1 });
     skipIdsOf(recipe.doc);
-    reopenEdit(recipe.doc, photo, { resetsCrop, size });
+    reopenEdit(recipe.doc, photo, { resetsCrop, size: s1 });
     resetViewToFit(); // the view was fitted to the photo with nothing done to it
     const isOnItsPicture = !onOriginal || recipe.doc.sources[ORIGINAL].rendition === originalPicture.rendition;
     reopened.begin({ isAsSaved: !resetsCrop && recipe.lut?.state !== "changed" && isOnItsPicture });
@@ -882,8 +882,8 @@ export default function EditorOverlay({
   // still, on the stage: its box, and the panels in whole pixels at the photo's own
   // size, which the files are cut on (D5).
   const splitBoard = useMemo(
-    () => (editLayout?.size ? exportPixelsOf(edit.doc, editLayout, sizeOfSource(sourceImage), { native: true }) : null),
-    [edit.doc, editLayout, sourceImage],
+    () => (editLayout?.size ? exportPixelsOf(edit.doc, editLayout, s1, { native: true }) : null),
+    [edit.doc, editLayout, s1],
   );
   const splitBox = useMemo(
     () => (editLayout?.size ? splitBoxOf(editLayout.size, viewportSize, placement) : null),
@@ -955,7 +955,6 @@ export default function EditorOverlay({
   // What the stage's picture of the photo is drawn of (PlanCanvas): in a frame the document's
   // view plan around the draft (useStageDraft), without one the whole photo turned, from the
   // picture there is (pickPicture).
-  const s1 = useMemo(() => sizeOfSource(sourceImage), [sourceImage]);
   const pictures = {
     preview: previewSource, gradedPreview: lutTool.gradedPreview, gradedId: lutTool.gradedId,
     transformedPreview, gradedTransformed: lutTool.gradedTransformed,
@@ -1166,7 +1165,7 @@ export default function EditorOverlay({
   };
   // The size it is saved at as it is saved (renderPlan.savedScaleOf), of the picture of the
   // photo the save draws: one asked as large as the photo's own size, or larger, is that size.
-  const savedScale = savedScaleOf(edit.doc, editLayout, sizeOfSource(sourceImage));
+  const savedScale = savedScaleOf(edit.doc, editLayout, s1);
   // Which picture of the photo a file is of, for savedOutput: of the photo itself, in an edit
   // that is made again from it, which rendition.
   const savedPictureOf = (doc) => (isOnOriginal(doc) ? recipe && originalPicture.rendition : sourceIdOf(doc));
@@ -1271,7 +1270,6 @@ export default function EditorOverlay({
   // edit out with it (layoutEnvRef, set as soon as it is known), once: that layout is the
   // one waited for and read pixels for. It knows of every picture the photo can be drawn from,
   // before it is: a step to one is laid out in its own turn.
-  const known = knownSources();
   const layoutEnv = useLayoutEnv({
     open, item: source, itemKey: openingKey, active: frameAtHand, doc: edit.doc, sourceImage, blobs, pictures: stickerImageCache,
     sids: [...new Set([...Object.keys(edit.doc.sources), ...Object.keys(known)])],
@@ -1318,40 +1316,9 @@ export default function EditorOverlay({
     busy: isMakingVersion, // until the edit is on the new file: that is after the save
   } : null;
 
-  // What the AI Repaint panel's list is pressed on: one of them, or a repaint of the photo that
-  // only the library has.
-  const pickVersion = ({ sid: of, jobId, assetId, path, at }) => photoSources.use(of ?? { path, assetId, at, make: withRepaint(jobId) });
-  // A repaint asked for there is what the photo is drawn from once it is done. Where the edit
-  // was made into a new file meanwhile, that is what it goes on as: the repaint has none of it.
-  // Then the edit stays as it is, it is said that the repaint is ready, and it can be used from
-  // there or from the panel, which has it from the library.
-  const flattenedRef = useRef(new Map()); // jobId → how many times it had been as that was asked for
-  function repaintStarted({ jobId }) {
-    flattenedRef.current.set(jobId, flattensOf(editRef.current.doc));
-    onRepaintStarted({ jobId });
-  }
-  async function takeRepaint({ jobId, assetId, path }) {
-    onSaveComplete?.(path);
-    const { stay } = original;
-    const repaint = { path, assetId, at: new Date().toISOString(), make: withRepaint(jobId) };
-    const before = flattenedRef.current.get(jobId);
-    const became = await photoSources.take({
-      ...repaint, make: (doc, made) => (flattensOf(doc) > before ? doc : repaint.make(doc, made)),
-    });
-    if (became !== "offered") return;
-    pushToast?.({
-      title: t("overlay.version.repaintReady"),
-      message: t("overlay.version.repaintReadyMsg"),
-      ttl: 20_000,
-      actions: [{
-        label: t("overlay.version.useRepaint"),
-        primary: true,
-        onClick: () => {
-          if (original.isOpen(stay)) void photoSources.use(repaint);
-        },
-      }],
-    });
-  }
+  const { pickVersion, repaintStarted, takeRepaint } = useRepaintResults({
+    photoSources, editRef, original, onStarted: onRepaintStarted, onSaved: onSaveComplete, pushToast, t,
+  });
 
   layoutSettleRef.current = layoutEnv.settle;
   layoutMeasureRef.current = layoutEnv.measure;
@@ -1587,7 +1554,7 @@ export default function EditorOverlay({
     addTextLayer, commitLayers, depthAdopting, layers, tool, setTool, panel, t, layersLocked,
     // As the rail switches tools (declared further down, called later).
     selectTool: (key) => selectTool(key),
-    edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
+    edit, editRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
@@ -1898,10 +1865,11 @@ export default function EditorOverlay({
   // Until this photo's edit begins (a RAW waits seconds for its picture) it is still the
   // one of the photo before.
   const edited = editIsEdited && editBegun;
-  const sourceSize = getSourceDimensions(sourceImage);
-  const exportSize = exportSizeOf(edit.doc, editLayout, { w: sourceSize.width, h: sourceSize.height });
-  const exportPixels = exportPixelsOf(edit.doc, editLayout, sizeOfSource(sourceImage));
-  const exportLimit = exportLimitOf(edit.doc, editLayout, sizeOfSource(sourceImage));
+  const exportSize = exportSizeOf(edit.doc, editLayout, s1);
+  const exportPixels = exportPixelsOf(edit.doc, editLayout, s1);
+  const exportLimit = exportLimitOf(edit.doc, editLayout, s1);
+  // The photo as the crop tool turns it.
+  const turnedSize = s1 && (quarterTurns % 2 ? { width: s1.h, height: s1.w } : { width: s1.w, height: s1.h });
   // Which ratio cell the artboard is, the other way round or not; none where it does not
   // hug the photo, and has no ratio to turn.
   const orientation = boardOf(edit.doc).size.mode === "hug" && editLayout?.photo ? orientationOf(edit.doc, editLayout) : null;
@@ -1909,6 +1877,7 @@ export default function EditorOverlay({
   // it goes there: the whole photo as it is turned, and its depth map, by the one map from
   // where the layout has the photo to where the plan has it.
   const photoWindow = windowView ? planPhotoRect ?? windowView.contentRect : null;
+  const waitedOver = (windowView && planPhotoRect) || screenImageRect; // where a wait is said
   const inPhotoWindow = (rect) => {
     const from = windowView.contentRect;
     const sx = from.width > 0 ? photoWindow.width / from.width : 1;
@@ -1925,16 +1894,8 @@ export default function EditorOverlay({
     return how && rect ? [{ kind, how, rect }] : [];
   });
   const dimsLabel = (() => {
-    if (!sourceImage || !imageRect) return null;
-    // Scale between screen and source pixels: quarter turns only — the free
-    // angle is a rotation about the crop centre and does not change scale.
-    const radians = (discreteRotationDeg * Math.PI) / 180;
-    const absCos = Math.abs(Math.cos(radians));
-    const absSin = Math.abs(Math.sin(radians));
-    const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
-    const nativeWidth = sourceWidth * absCos + sourceHeight * absSin;
-    const scale = nativeWidth / imageRect.width;
-    const dims = `${sourceWidth} × ${sourceHeight}`;
+    if (!s1 || !(imageRect || isReadAgain)) return null;
+    const dims = `${s1.w} × ${s1.h}`;
     // Split: the artboard at the photo's own size, which the panels are cut at whatever
     // the export's size (D5), and each panel in its whole pixels.
     if (tool === "split") {
@@ -1945,11 +1906,11 @@ export default function EditorOverlay({
     }
     // Crop and Split are of the photo; the other tools of what is saved: the artboard's
     // row says the same (8.1).
-    if (tool !== "split" && !showCropUi) return `· ${exportSize ?? dims}`;
-    if (!showCropUi || !cropRect) return `· ${dims}`;
-    const cropW = Math.round(cropRect.width * scale);
-    const cropH = Math.round(cropRect.height * scale);
-    return `· ${dims} · ${t("overlay.tools.crop")} ${cropW} × ${cropH}`;
+    if (!showCropUi) return `· ${exportSize ?? dims}`;
+    // The free angle is a rotation about the crop's centre and does not change the scale.
+    const scale = imageRect && turnedSize.width / imageRect.width;
+    const box = scale ? [cropRect.width * scale, cropRect.height * scale] : [crop.w * turnedSize.width, crop.h * turnedSize.height];
+    return `· ${dims} · ${t("overlay.tools.crop")} ${box.map(Math.round).join(" × ")}`;
   })();
 
   // What a version is compared with: the photo itself, also where the edit is on another picture
@@ -2103,12 +2064,11 @@ export default function EditorOverlay({
         onPointerCancel={viewportPointerEnd}
       >
         {/* Nothing drawn yet: the catalog's preview stands in, dimmed. */}
-        {loadState === "loading" || lutSource.rendering ? (
+        {(loadState === "loading" && !isReadAgain) || lutSource.rendering ? (
           <EditorLoading
-            // Not for a picture of the photo that is read again, which it is none of.
-            previewPath={imageRect || (isInHistory && !onOriginal) ? null : output?.preview_hd_path || output?.image_preview_hd_path || output?.image_preview_path || output?.preview_path || null}
+            previewPath={imageRect ? null : output?.preview_hd_path || output?.image_preview_hd_path || output?.image_preview_path || output?.preview_path || null}
             viewportSize={viewportSize}
-            over={(windowView && planPhotoRect) || screenImageRect}
+            over={waitedOver}
             label={isRaw && awaitingSource ? t("overlay.renderingRaw")
               : lutSource.rendering || lutSource.sourceOverride ? t("lut:base.rendering")
               : t("overlay.loading")}
@@ -2117,241 +2077,242 @@ export default function EditorOverlay({
         ) : null}
         {loadState === "error" ? <div className="absolute inset-0 grid place-items-center text-[13px] text-muted">{loadError || t("overlay.decodeError")}</div> : null}
 
-        {imageRect ? (
-          <>
-            {windowView ? (
-              <>
-                {/* The output (Text, Frame, LUT). In a frame the artboard, drawn as
-                    saveImage renders it, and over it a window as large as the
-                    photo, to take hold of it by; without one, the CROPPED photo
-                    in that window, which clips it. */}
-                {framed && (
+        <HeldStage held={isReadAgain} over={waitedOver} label={t("image.versions.state.preparing")}>
+          {imageRect ? (
+            <>
+              {windowView ? (
+                <>
+                  {/* The output (Text, Frame, LUT). In a frame the artboard, drawn as
+                      saveImage renders it, and over it a window as large as the
+                      photo, to take hold of it by; without one, the CROPPED photo
+                      in that window, which clips it. */}
+                  {framed && (
+                    <PlanCanvas
+                      mode="artboard"
+                      ref={planCanvasRef}
+                      rect={stageRect}
+                      contentRect={windowView.contentRect}
+                      view={stageView}
+                      palette={plain.palette}
+                      stage
+                      size={viewportSize}
+                      settled={latticeOn ? stageSettled : undefined}
+                      onItsWay={onItsWay}
+                      onDraw={countPlanDraw}
+                    />
+                  )}
+                  <div
+                    className="absolute overflow-hidden"
+                    data-frame-photo={framed ? "true" : undefined}
+                    style={{
+                      left: `${photoWindow.x}px`, top: `${photoWindow.y}px`,
+                      width: `${photoWindow.width}px`, height: `${photoWindow.height}px`,
+                      // What the depth map is clipped to.
+                      borderRadius: framed
+                        ? `${photoRadiusPx(editorState.canvas?.photo, Math.min(photoWindow.width, photoWindow.height))}px`
+                        : undefined,
+                      cursor: photoCursor,
+                    }}
+                    // In Text and Frame the layers' canvas is over it, with its own.
+                    onPointerDown={beginPan}
+                    onDoubleClick={onPhotoDoubleClick}
+                  >
+                    <div
+                      className="absolute inset-0"
+                      style={freeAngle ? { transform: `rotate(${freeAngle}deg)` } : undefined}
+                    >
+                      {/* The whole photo, turned, in this window: the preview, or the sharp
+                          raster of the crop where it serves, each in its own part of it. */}
+                      {!framed && (
+                        <PlanCanvas
+                          mode="photo"
+                          ref={planCanvasRef}
+                          rect={inPhotoWindow(windowView.photoRect)}
+                          view={stageView}
+                          stage
+                          onDraw={countPlanDraw}
+                        />
+                      )}
+                      {depthMapVisible && depthField && (
+                        <PlanDepthMap
+                          field={depthField}
+                          preview={previewSize}
+                          turn={photoTurn}
+                          style={{
+                            left: `${inPhotoWindow(windowView.photoRect).x}px`,
+                            top: `${inPhotoWindow(windowView.photoRect).y}px`,
+                            width: `${inPhotoWindow(windowView.photoRect).width}px`,
+                            height: `${inPhotoWindow(windowView.photoRect).height}px`,
+                            opacity: 0.7,
+                            // On a camera's "screen" the photo is not there to lie over.
+                            visibility: mockupAsset && mockupHidesPhoto(camera) ? "hidden" : undefined,
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                /* Rotating image layer — only the image rotates. Kept, hidden, in Split, which
+                   shows the artboard drawn (SplitPicture), and drawn there too: a canvas
+                   mounted anew is drawn before it is seen all the same (PlanCanvas). */
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    ...(cropCenter ? { transform: `rotate(${freeAngle}deg)`, transformOrigin: `${cropCenter.x}px ${cropCenter.y}px` } : null),
+                    ...(tool === "split" ? { visibility: "hidden" } : null),
+                  }}
+                >
+                  {/* The whole photo, turned: what the crop, sticker and AI tools take hold of. */}
                   <PlanCanvas
-                    mode="artboard"
+                    mode="photo"
                     ref={planCanvasRef}
-                    rect={stageRect}
-                    contentRect={windowView.contentRect}
+                    rect={screenImageRect}
                     view={stageView}
-                    palette={plain.palette}
-                    stage
-                    size={viewportSize}
-                    settled={latticeOn ? stageSettled : undefined}
-                    onItsWay={onItsWay}
+                    hit={tool === "split" ? null : photoHit}
+                    stage={tool !== "split"}
                     onDraw={countPlanDraw}
                   />
-                )}
-                <div
-                  className="absolute overflow-hidden"
-                  data-frame-photo={framed ? "true" : undefined}
-                  style={{
-                    left: `${photoWindow.x}px`, top: `${photoWindow.y}px`,
-                    width: `${photoWindow.width}px`, height: `${photoWindow.height}px`,
-                    // What the depth map is clipped to.
-                    borderRadius: framed
-                      ? `${photoRadiusPx(editorState.canvas?.photo, Math.min(photoWindow.width, photoWindow.height))}px`
-                      : undefined,
-                    cursor: photoCursor,
-                  }}
-                  // In Text and Frame the layers' canvas is over it, with its own.
-                  onPointerDown={beginPan}
-                  onDoubleClick={onPhotoDoubleClick}
-                >
-                  <div
-                    className="absolute inset-0"
-                    style={freeAngle ? { transform: `rotate(${freeAngle}deg)` } : undefined}
-                  >
-                    {/* The whole photo, turned, in this window: the preview, or the sharp
-                        raster of the crop where it serves, each in its own part of it. */}
-                    {!framed && (
-                      <PlanCanvas
-                        mode="photo"
-                        ref={planCanvasRef}
-                        rect={inPhotoWindow(windowView.photoRect)}
-                        view={stageView}
-                        stage
-                        onDraw={countPlanDraw}
-                      />
-                    )}
-                    {depthMapVisible && depthField && (
-                      <PlanDepthMap
-                        field={depthField}
-                        preview={previewSize}
-                        turn={photoTurn}
-                        style={{
-                          left: `${inPhotoWindow(windowView.photoRect).x}px`,
-                          top: `${inPhotoWindow(windowView.photoRect).y}px`,
-                          width: `${inPhotoWindow(windowView.photoRect).width}px`,
-                          height: `${inPhotoWindow(windowView.photoRect).height}px`,
-                          opacity: 0.7,
-                          // On a camera's "screen" the photo is not there to lie over.
-                          visibility: mockupAsset && mockupHidesPhoto(camera) ? "hidden" : undefined,
-                        }}
-                      />
-                    )}
-                  </div>
+
+                  {/* Show depth map (debug overlay), in the photo's box, under the same
+                      turn: pixel-aligned with it at any zoom. */}
+                  {depthMapVisible && depthField && tool !== "split" && (
+                    <PlanDepthMap
+                      field={depthField}
+                      preview={previewSize}
+                      turn={photoTurn}
+                      style={{
+                        left: `${screenImageRect.x}px`,
+                        top: `${screenImageRect.y}px`,
+                        width: `${screenImageRect.width}px`,
+                        height: `${screenImageRect.height}px`,
+                        opacity: 0.7,
+                      }}
+                    />
+                  )}
                 </div>
-              </>
-            ) : (
-              /* Rotating image layer — only the image rotates. Kept, hidden, in Split, which
-                 shows the artboard drawn (SplitPicture), and drawn there too: a canvas
-                 mounted anew is drawn before it is seen all the same (PlanCanvas). */
-              <div
-                className="absolute inset-0"
-                style={{
-                  ...(cropCenter ? { transform: `rotate(${freeAngle}deg)`, transformOrigin: `${cropCenter.x}px ${cropCenter.y}px` } : null),
-                  ...(tool === "split" ? { visibility: "hidden" } : null),
-                }}
-              >
-                {/* The whole photo, turned: what the crop, sticker and AI tools take hold of. */}
-                <PlanCanvas
-                  mode="photo"
-                  ref={planCanvasRef}
-                  rect={screenImageRect}
-                  view={stageView}
-                  hit={tool === "split" ? null : photoHit}
-                  stage={tool !== "split"}
-                  onDraw={countPlanDraw}
-                />
+              )}
 
-                {/* Show depth map (debug overlay), in the photo's box, under the same
-                    turn: pixel-aligned with it at any zoom. */}
-                {depthMapVisible && depthField && tool !== "split" && (
-                  <PlanDepthMap
-                    field={depthField}
-                    preview={previewSize}
-                    turn={photoTurn}
-                    style={{
-                      left: `${screenImageRect.x}px`,
-                      top: `${screenImageRect.y}px`,
-                      width: `${screenImageRect.width}px`,
-                      height: `${screenImageRect.height}px`,
-                      opacity: 0.7,
-                    }}
-                  />
-                )}
-              </div>
-            )}
-
-            {/* Layer stack — text groups + depth layers, in user-defined order.
-                Wrappers use zIndex: auto so DOM order = paint order; later siblings paint on top.
-                The side panel (z=20) and crop overlay (z=10) stay above the entire stack
-                regardless of how many layers the user adds. */}
-            {layerTool && (
-              <div className="absolute inset-0 isolate">
-                {/* The layers, drawn (R5's 丙1): over the photo and its depth map, under
-                    the hit boxes and handles and the outlines. */}
-                <LayerCanvas
-                  ref={layerCanvasRef}
-                  compositor={layerCompositor}
-                  nodes={layerNodes}
-                  rect={stageRect || screenImageRect}
-                  size={viewportSize}
-                  depth={layerDepth}
-                  wholePx={framed}
-                  settled={latticeOn ? stageSettled : undefined}
-                  typed={typedLayerId}
-                  typedBox={typedBoxRef}
-                  resizing={resizedLayers}
-                  pictures={stickerImageCache}
-                />
-                {/* Of one opening: the same id is another text in the next one's document. */}
-                <TextCanvas
-                  key={openingKey}
-                  layers={displayLayers}
-                  selection={stageSelection}
-                  imageRect={stageRect || screenImageRect}
-                  placed={placed}
-                  onPick={pressOnStage}
-                  onSelect={setSelectedIds}
-                  onOpen={openOnStage}
-                  onPatch={patchLayersLive}
-                  onLayersCommit={commitCurrent}
-                  onGestureStart={layerGestures.start}
-                  onGesture={layerGestures.move}
-                  onGestureEnd={layerGestures.end}
-                  onEditingChange={setTypedLayerId}
-                  onDraft={draftTyped}
-                  editBoxRef={typedBoxRef}
-                  onResizingChange={setResizedLayers}
-                  pinnedSide={pinnedSide}
-                  tool={tool}
-                  backgroundPanRect={planPhotoRect || screenImageRect}
-                  onBackgroundPointerDown={beginOutputViewPan}
-                  onBackgroundDoubleClick={onPhotoDoubleClick}
-                  lockedIds={lockedLayerIds}
-                  hovered={hoveredOf(edit.doc, selectedIds, hover, boxedIds)}
-                  onHover={hoverOnStage}
-                  stickerPicture={stickerPicture}
-                />
-                {stageOutlines.map(({ kind, how, rect }) => (
-                  <div
-                    key={kind}
-                    data-stage-outline={kind}
-                    className="pointer-events-none absolute"
-                    style={{
-                      left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: 16,
-                      outline: `1px solid rgba(210, 160, 90, ${how === "selected" ? 1 : 0.5})`,
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* The active feature tool's canvas overlay (manifest
-                `editorTool.overlay`): today the Sticker tool's drag-to-draw
-                marquee that limits subject detection to a part of the photo when
-                VisionKit can't find the subject in all of it. With Space held it
-                lets the pointer through to the photo (pointer-events is
-                inherited), which moves the view. */}
-            {ActiveOverlay && imageRect && (
-              <div className={spacePressed ? "pointer-events-none" : undefined} onDoubleClick={onPhotoDoubleClick}>
-                <ActiveOverlay imageRect={screenImageRect} tool={featureTools[tool]} />
-              </div>
-            )}
-
-            {showCropUi && (
-              <CropOverlay
-                cropRect={cropRect}
-                viewportSize={viewportSize}
-                onBeginResize={beginCropResize}
-              />
-            )}
-
-            {/* Until the picture of the artboard is drawn (a font on its way, a picture of
-                another shape): the photo where the layout puts it, on the artboard's
-                background and camera, as Properties draws them. The picture covers it. */}
-            {tool === "split" && splitBox && !splitPicture.canvas && contentDims && (
-              <div data-split-placeholder="true">
-                {splitPicture.soft ? (
-                  <SplitSoft soft={splitPicture.soft} box={splitBox} />
-                ) : (
-                  <PlanCanvas
-                    mode="artboard"
-                    rect={splitBox}
-                    contentRect={splitPhotoRectOf(editLayout, splitBox)}
-                    view={splitView}
-                    palette={plain.palette}
+              {/* Layer stack — text groups + depth layers, in user-defined order.
+                  Wrappers use zIndex: auto so DOM order = paint order; later siblings paint on top.
+                  The side panel (z=20) and crop overlay (z=10) stay above the entire stack
+                  regardless of how many layers the user adds. */}
+              {layerTool && (
+                <div className="absolute inset-0 isolate">
+                  {/* The layers, drawn (R5's 丙1): over the photo and its depth map, under
+                      the hit boxes and handles and the outlines. */}
+                  <LayerCanvas
+                    ref={layerCanvasRef}
+                    compositor={layerCompositor}
+                    nodes={layerNodes}
+                    rect={stageRect || screenImageRect}
                     size={viewportSize}
+                    depth={layerDepth}
+                    wholePx={framed}
+                    settled={latticeOn ? stageSettled : undefined}
+                    typed={typedLayerId}
+                    typedBox={typedBoxRef}
+                    resizing={resizedLayers}
+                    pictures={stickerImageCache}
                   />
-                )}
-              </div>
-            )}
-            {tool === "split" && splitBox && <SplitPicture picture={splitPicture} box={splitBox} />}
-            {tool === "split" && splitTool.rectPx && (
-              <SplitOverlay
-                rect={splitTool.rectPx}
-                count={splitTool.count}
-                windows={splitTool.windows}
-                board={splitTool.board}
-                box={splitBox}
-                viewportSize={viewportSize}
-                onBeginResize={splitTool.beginResize}
-                onBeginMove={splitTool.beginMove}
-              />
-            )}
-          </>
-        ) : null}
+                  {/* Of one opening: the same id is another text in the next one's document. */}
+                  <TextCanvas
+                    key={openingKey}
+                    layers={displayLayers}
+                    selection={stageSelection}
+                    imageRect={stageRect || screenImageRect}
+                    placed={placed}
+                    onPick={pressOnStage}
+                    onSelect={setSelectedIds}
+                    onOpen={openOnStage}
+                    onPatch={patchLayersLive}
+                    onLayersCommit={commitCurrent}
+                    onGestureStart={layerGestures.start}
+                    onGesture={layerGestures.move}
+                    onGestureEnd={layerGestures.end}
+                    onEditingChange={setTypedLayerId}
+                    onDraft={draftTyped}
+                    editBoxRef={typedBoxRef}
+                    onResizingChange={setResizedLayers}
+                    pinnedSide={pinnedSide}
+                    tool={tool}
+                    backgroundPanRect={planPhotoRect || screenImageRect}
+                    onBackgroundPointerDown={beginOutputViewPan}
+                    onBackgroundDoubleClick={onPhotoDoubleClick}
+                    lockedIds={lockedLayerIds}
+                    hovered={hoveredOf(edit.doc, selectedIds, hover, boxedIds)}
+                    onHover={hoverOnStage}
+                    stickerPicture={stickerPicture}
+                  />
+                  {stageOutlines.map(({ kind, how, rect }) => (
+                    <div
+                      key={kind}
+                      data-stage-outline={kind}
+                      className="pointer-events-none absolute"
+                      style={{
+                        left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: 16,
+                        outline: `1px solid rgba(210, 160, 90, ${how === "selected" ? 1 : 0.5})`,
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
 
+              {/* The active feature tool's canvas overlay (manifest
+                  `editorTool.overlay`): today the Sticker tool's drag-to-draw
+                  marquee that limits subject detection to a part of the photo when
+                  VisionKit can't find the subject in all of it. With Space held it
+                  lets the pointer through to the photo (pointer-events is
+                  inherited), which moves the view. */}
+              {ActiveOverlay && imageRect && (
+                <div className={spacePressed ? "pointer-events-none" : undefined} onDoubleClick={onPhotoDoubleClick}>
+                  <ActiveOverlay imageRect={screenImageRect} tool={featureTools[tool]} />
+                </div>
+              )}
+
+              {showCropUi && (
+                <CropOverlay
+                  cropRect={cropRect}
+                  viewportSize={viewportSize}
+                  onBeginResize={beginCropResize}
+                />
+              )}
+
+              {/* Until the picture of the artboard is drawn (a font on its way, a picture of
+                  another shape): the photo where the layout puts it, on the artboard's
+                  background and camera, as Properties draws them. The picture covers it. */}
+              {tool === "split" && splitBox && !splitPicture.canvas && contentDims && (
+                <div data-split-placeholder="true">
+                  {splitPicture.soft ? (
+                    <SplitSoft soft={splitPicture.soft} box={splitBox} />
+                  ) : (
+                    <PlanCanvas
+                      mode="artboard"
+                      rect={splitBox}
+                      contentRect={splitPhotoRectOf(editLayout, splitBox)}
+                      view={splitView}
+                      palette={plain.palette}
+                      size={viewportSize}
+                    />
+                  )}
+                </div>
+              )}
+              {tool === "split" && splitBox && <SplitPicture picture={splitPicture} box={splitBox} />}
+              {tool === "split" && splitTool.rectPx && (
+                <SplitOverlay
+                  rect={splitTool.rectPx}
+                  count={splitTool.count}
+                  windows={splitTool.windows}
+                  board={splitTool.board}
+                  box={splitBox}
+                  viewportSize={viewportSize}
+                  onBeginResize={splitTool.beginResize}
+                  onBeginMove={splitTool.beginMove}
+                />
+              )}
+            </>
+          ) : null}
+        </HeldStage>
 
         <LayersPanel
           shown={layersShown}
@@ -2393,7 +2354,7 @@ export default function EditorOverlay({
                   onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
                   onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
                   imageZoom={cropView.zoom}
-                  minZoom={placement ? minZoomOf(editOf(editorState, cropView), transformedPreview) : 0}
+                  minZoom={turnedSize ? minZoomOf(editOf(editorState, cropView), transformedPreview ?? turnedSize) : 0}
                   // Live while the slider drags, one undo step when it is let
                   // go (or a key press ends): recording every step filled the
                   // 80-step history in one drag.

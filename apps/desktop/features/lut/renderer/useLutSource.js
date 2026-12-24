@@ -31,7 +31,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNeutralRawRender } from "../../../src/hooks/useRawEditSource";
 
-export function useLutSource({ open, opening, active, item, isRaw, available, neutral = false, onOriginal = true }) {
+export function useLutSource({ open, opening, active, item, isRaw, available, neutral, onOriginal }) {
   // Per opening (keyed, so the first render of the next one is already clean).
   const [neutralOf, setNeutralOf] = useState(null);
   const applies = isRaw && available;

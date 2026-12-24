@@ -7,7 +7,7 @@ import enEditor from "../../i18n/locales/en/editor.json";
 import enInspector from "../../i18n/locales/en/inspector.json";
 import zhEditor from "../../i18n/locales/zh-CN/editor.json";
 import zhInspector from "../../i18n/locales/zh-CN/inspector.json";
-import { OPENING_TOASTS, UNREAD, editedFromRow, isLacking, openRecipe, overwriteReasonOf, toastOf, withCameraMissing } from "./openRecipe";
+import { OPENING_TOASTS, UNREAD, editedFromRow, openRecipe, overwriteReasonOf, toastOf, withCameraMissing } from "./openRecipe";
 
 // ── An answer of api.getEditRecipe's ─────────────────────────────────────────
 
@@ -317,18 +317,18 @@ describe("what is missing of an edit", () => {
 
   it("is so for as long as it is in the document", () => {
     const { doc } = answerOf();
-    expect(isLacking(doc, [])).toBe(false);
-    expect(isLacking(doc, [INK_GONE])).toBe(true);
+    // Overwrite is kept back by it for as long.
+    const keptBack = (now, missing) => overwriteReasonOf(answerOf({ missing }), now);
+    expect(keptBack(doc, [])).toBe(null);
+    expect(keptBack(doc, [INK_GONE])).toBe("missing");
     const deleted = structuredClone(doc);
     const { parent, node } = findNode(deleted, "k1");
     parent.children = parent.children.filter((child) => child !== node);
-    expect(isLacking(deleted, [INK_GONE])).toBe(false);
-    // Overwrite is kept back by it for as long.
-    expect([doc, deleted].map((now) => overwriteReasonOf(answerOf({ missing: [INK_GONE] }), now))).toEqual(["missing", null]);
+    expect(keptBack(deleted, [INK_GONE])).toBe(null);
     const camera = answerOf(withCamera("another-camera"));
     const [gone] = withCameraMissing(camera, () => false).missing;
-    expect(isLacking(camera.doc, [gone])).toBe(true);
-    expect(isLacking(doc, [gone])).toBe(false);
+    expect(keptBack(camera.doc, [gone])).toBe("missing");
+    expect(keptBack(doc, [gone])).toBe(null);
   });
 });
 

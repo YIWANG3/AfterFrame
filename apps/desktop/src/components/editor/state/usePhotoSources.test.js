@@ -87,7 +87,7 @@ beforeEach(async () => {
       fail: (error) => reject(error),
     };
   }));
-  pictures = createPhotoPictures({ describes: true });
+  pictures = createPhotoPictures({ describes: true, onLetGo: () => {} });
   let zoom = { zoom: 1 };
   edits = createEditHistory({ get: () => zoom, set: (next) => { zoom = next; } }, { env: () => null });
   edits.setPhoto({ s1: S1, source: { assetId: "photo", path: PHOTO } });
@@ -348,7 +348,7 @@ describe("one the user picks", () => {
     reads["/a.png"].fail(Object.assign(new Error("HTTP 404"), { isGone: true }));
     await tick();
     expect([used.is, said, rowOf(a)]).toMatchObject([false, ["unreadable"], { state: "missing", canUse: false }]);
-    pictures = createPhotoPictures({ describes: true }); // an opening knows nothing of the one before
+    pictures = createPhotoPictures({ describes: true, onLetGo: () => {} }); // an opening knows nothing of the one before
     host.render({ stay: {} });
     expect(rowOf(a).state).toBe("ready");
   });

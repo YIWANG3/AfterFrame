@@ -8,10 +8,7 @@ import { d4Dims, d4FromExif } from "../../../../shared/editGeometry.mjs";
 import { testHooks } from "../../../testHooks";
 import { localFileUrl } from "../../../utils/format";
 import { whenOverwritten } from "../../../utils/replacedFiles";
-import { buildPreviewSource, getSourceDimensions } from "../render/canvasHelpers";
-
-// Editing happens on a preview capped at this long edge (perf).
-const PREVIEW_MAX_EDGE = 2200;
+import { PREVIEW_MAX_EDGE, buildPreviewSource, getSourceDimensions } from "../render/canvasHelpers";
 
 /** What is thrown for a picture nobody wants any more. */
 export class NotWanted extends Error {}

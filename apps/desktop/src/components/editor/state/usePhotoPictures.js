@@ -15,7 +15,7 @@ import { createPhotoPictures } from "./photoPictures";
 export function usePhotoPictures({ stay, describes, onLetGo }) {
   const latest = useRef(onLetGo);
   latest.current = onLetGo;
-  const make = () => ({ stay, pictures: createPhotoPictures({ describes, onLetGo: (preview) => latest.current?.(preview) }) });
+  const make = () => ({ stay, pictures: createPhotoPictures({ describes, onLetGo: (preview) => latest.current(preview) }) });
   const [last, setLast] = useState(make);
   let now = last;
   if (last.stay !== stay) {

@@ -895,6 +895,9 @@ export function createEditorTestApi(latest, hooks) {
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
     getDocument: (h) => structuredClone(h.editRef.current.doc),
+    // The pictures of the photo that were read since it was opened, by their names in the
+    // document. One that comes while something keeps it from being used is among them first.
+    getPicturesRead: (h) => Object.keys(h.knownSources()),
     // A whole document as one step, once rendered: for what no other backdoor sets to the
     // decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). It is
     // of the photo that is open: its sources are the live ones (getDocument's), and it is

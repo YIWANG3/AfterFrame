@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const api = vi.hoisted(() => ({ has: vi.fn(), fileVersion: vi.fn(), renditionInfo: vi.fn() }));
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
-vi.mock("../render/canvasHelpers", () => ({
+vi.mock("../render/canvasHelpers", async (original) => ({
+  ...(await original()),
   buildPreviewSource: (image) => ({ of: image }), releaseCanvasImage: () => {}, buildTransformedCanvas: () => ({}),
   getSourceDimensions: ({ naturalWidth, naturalHeight }) => ({ width: naturalWidth, height: naturalHeight }),
 }));
@@ -44,7 +45,7 @@ afterEach(() => vi.unstubAllGlobals());
 function mount(props, { strict = false } = {}) {
   const seen = [];
   const host = effectHost(({ open, stay, path, ...rest }) => {
-    const pictures = usePhotoPictures({ stay, describes: true });
+    const pictures = usePhotoPictures({ stay, describes: true, onLetGo: () => {} });
     const shown = useShownPicture({ pictures, open, path, ...rest });
     seen.push([path, shown.sourceImage, shown.loadState, shown.rendition?.renditionKey ?? null]);
     return { pictures, version: pictures.heldOf(path)?.version, ...shown };

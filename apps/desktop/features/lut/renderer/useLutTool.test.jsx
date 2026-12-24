@@ -890,7 +890,7 @@ describe("pictures of the photo that come and go", () => {
     seen.length = 0;
     const prepared = tool.prepare(p2, lut("a"));
     await done();
-    expect(await prepared).toBe(true);
+    await prepared;
     expect(tool.isReady(p2, lut("a"))).toBe(true);
     expect(seen).toEqual([]); // nothing of it is on screen
     expect(await first(p2)).toMatchObject(under("a", p2));
@@ -901,7 +901,7 @@ describe("pictures of the photo that come and go", () => {
     await first(p1, null);
     for (const none of [null, lut("a", 0)]) {
       expect(tool.isReady(p2, none)).toBe(true);
-      expect(await tool.prepare(p2, none)).toBe(true);
+      await tool.prepare(p2, none);
     }
     expect(graded()).toEqual([]);
   });
@@ -910,7 +910,8 @@ describe("pictures of the photo that come and go", () => {
     await first(p1);
     const both = [tool.prepare(p1, lut("a")), tool.prepare(p1, lut("a"))];
     await done();
-    expect(await Promise.all(both)).toEqual([true, true]);
+    await Promise.all(both);
+    expect(tool.isReady(p1, lut("a"))).toBe(true);
     expect(graded()).toEqual(["a of 1"]);
   });
 
@@ -993,7 +994,7 @@ describe("pictures of the photo that come and go", () => {
     await done();
     const prepared = tool.prepare(p2, lut("a"));
     await act(async () => gradings.splice(0)[0].fail());
-    expect(await prepared).toBe(false);
+    await prepared;
     expect(tool.isReady(p2, lut("a"))).toBe(true);
     expect(tool.errors).toEqual({}); // said of the picture on screen only
     expect(await first(p2)).toMatchObject({ shown: false, grading: true });
@@ -1023,7 +1024,7 @@ describe("pictures of the photo that come and go", () => {
     tool.forget(p3);
     const late = gradings.find(({ of }) => of === 3).canvas;
     await done();
-    expect(await prepared).toBe(false);
+    await prepared;
     expect(late.width).toBe(0);
     const kept = tool.gradeOf(p1, lut("a"), { discreteRotationDeg: 0, flipX: false, flipY: false }).canvas;
     tool.forget(p1);
@@ -1068,7 +1069,8 @@ describe("pictures of the photo that come and go", () => {
     const [{ canvas }] = gradings;
     await first(p1, "a", { open: false });
     await done();
-    expect([await prepared, canvas.width]).toEqual([false, 0]);
+    await prepared;
+    expect(canvas.width).toBe(0);
     // Whoever was about to show one has nothing to wait for.
     expect(tool.isReady(p3, lut("a"))).toBe(true);
     void tool.prepare(p3, lut("a"));

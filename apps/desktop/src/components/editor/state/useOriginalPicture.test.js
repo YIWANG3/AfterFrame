@@ -43,7 +43,7 @@ beforeEach(() => {
   Object.assign(makes, { hd: undefined, full: undefined, neutral: undefined, asked: new Set() });
   files.askRendition.mockReset().mockResolvedValue({ renditionKey: "k", s1: null });
   files.loadPicture.mockReset().mockImplementation(async (path) => ({ path, image: {}, preview: { path }, size: { w: 3, h: 2 }, version: `v of ${path}`, downsampled: false }));
-  pictures = createPhotoPictures({ describes: true });
+  pictures = createPhotoPictures({ describes: true, onLetGo: () => {} });
   dress = vi.fn(async () => {});
 });
 

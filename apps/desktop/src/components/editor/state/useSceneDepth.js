@@ -6,7 +6,6 @@
 
 import api from "../../../api";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SOURCE_ID } from "../../../../shared/editRecipe.mjs";
 import { testHooks } from "../../../testHooks";
 import { localFileUrl } from "../../../utils/format";
 import { createDerivedStore } from "../derived/derivedStore";
@@ -56,7 +55,7 @@ export async function decodeField(fieldPath) {
  * @param o.rendition  what is known of that picture's file (loadPicture.renditionOf), null until it is
  * @param o.photoChangedLabel  the error about a picture that is another file now
  */
-export function useSceneDepth({ open, itemKey, sid = SOURCE_ID, sourcePath, rendition, photoChangedLabel }) {
+export function useSceneDepth({ open, itemKey, sid, sourcePath, rendition, photoChangedLabel }) {
   const [store] = useState(() => createDerivedStore(KEPT));
   const [, setChanges] = useState(0);
   useEffect(() => store.subscribe(() => setChanges((n) => n + 1)), [store]);
@@ -190,11 +189,11 @@ export function useSceneDepth({ open, itemKey, sid = SOURCE_ID, sourcePath, rend
 
   // The field of a version of the photo that is about to be shown, so that no frame of
   // it is without: of `pixelPath`, the file its pixels are read from, and `rendition`,
-  // what is known of that file. Whether it has one then; never rejects.
+  // what is known of that file. Never rejects.
   async function prepare({ sid: version, rendition: shown, pixelPath }) {
     const { visit: here } = latest.current;
-    if (here == null || !shown || !depthAvailable()) return false;
-    return workOut({ visit: here, sid: version, sourcePath: pixelPath, rendition: shown });
+    if (here == null || !shown || !depthAvailable()) return;
+    await workOut({ visit: here, sid: version, sourcePath: pixelPath, rendition: shown });
   }
 
   // Is there nothing to prepare for that one ({ sid, rendition })? Its field is there, or
