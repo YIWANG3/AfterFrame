@@ -813,6 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
     annotation_count_p.add_argument("--asset-type", choices=["raw", "image"], default="image")
     annotation_count_p.add_argument("--reannotate", action="store_true")
     annotation_count_p.add_argument("--asset-ids")
+    annotation_count_p.add_argument("--review", action="store_true")
     annotation_count_p.add_argument("--collection-id")
     annotation_count_p.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
     annotation_count_p.add_argument("--import-job-id", dest="import_job_ids", action="append")
@@ -1297,9 +1298,9 @@ def _cmd_run_annotation_job(args, connection, catalog, parser):
 
 
 def _cmd_annotation_count(args, connection, catalog, parser):
-    from .db import count_assets_for_annotation
+    from .db.assets import annotation_scope, list_assets_for_annotation
     asset_ids = [s.strip() for s in (args.asset_ids or "").split(",") if s.strip()] or None
-    count = count_assets_for_annotation(
+    rows = list_assets_for_annotation(
         connection,
         asset_type=args.asset_type,
         only_missing=not args.reannotate,
@@ -1308,7 +1309,10 @@ def _cmd_annotation_count(args, connection, catalog, parser):
         include_descendants=bool(args.include_descendants),
         import_job_ids=args.import_job_ids,
     )
-    print(json.dumps({"count": count}, ensure_ascii=False))
+    result: dict[str, object] = {"count": len(rows)}
+    if args.review and rows:
+        result.update(scope=annotation_scope(rows), firstId=rows[0]["asset_id"], firstScope=annotation_scope(rows[:1]))
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

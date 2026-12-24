@@ -75,10 +75,16 @@ function notifySettingsChanged(settings) {
   window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }));
 }
 
-export default function AnnotationSettings() {
+export default function AnnotationSettings({ initialConnection, onReturn }) {
   const { t } = useTranslation("settings");
   const [settings, setSettings] = useState(null);
-  const [editing, setEditing] = useState(null); // { provider, mode: "add" | "edit" }
+  const [editing, setEditing] = useState(() => initialConnection
+    ? { provider: newProviderTemplate(initialConnection), mode: "add" } : null);
+  // When opened from a photo, finishing or cancelling the existing editor
+  // returns to the preview decision. Opening Settings directly is unchanged.
+  useEffect(() => {
+    if (initialConnection && !editing) onReturn();
+  }, [editing, initialConnection, onReturn]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [writeError, setWriteError] = useState(null);

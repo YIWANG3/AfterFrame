@@ -16,7 +16,9 @@ from PIL import Image
 
 from media_workspace import annotation, raw_decode
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, init_db, list_assets_for_annotation, raw_pairs, set_catalog_path
+from media_workspace.db import connect, create_job, init_db, list_assets_for_annotation, raw_pairs, set_catalog_path
+from media_workspace.db.assets import annotation_scope
+from media_workspace.job_runner import run_annotation_job
 from media_workspace.reverse_lookup import resolve_image_batch
 
 FIXTURES = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures"
@@ -53,6 +55,19 @@ class RawPhotosToAnnotateTest(unittest.TestCase):
         self.assertEqual(self.names(), ["DSC_0001.JPG", "lone.dng"])
         raw_pairs.set_mode(self.connection, "separate")
         self.assertEqual(self.names(), ["DSC_0001.JPG", "DSC_0001.dng", "lone.dng"])
+
+    def test_replacing_a_photo_without_changing_the_count_invalidates_approval(self):
+        self.place(DNG, "first.dng")
+        self.place(JPG, "second.jpg")
+        resolve_image_batch(self.connection, [self.root / "Shoot"])
+        first, second = list_assets_for_annotation(self.connection)
+        job = create_job(self.connection, "annotation", payload={"approved_scope": annotation_scope([first])})
+        with patch.object(annotation, "annotate_batch") as send, self.assertRaisesRegex(ValueError, "selection changed"):
+            run_annotation_job(
+                self.connection, self.root / "demo.afcatalog", job["job_id"], provider="openai_compatible",
+                api_key=None, model="fixture", asset_ids=[second["asset_id"]],
+            )
+        send.assert_not_called()
 
     def test_a_raw_that_is_only_a_source_is_not_a_photo_to_annotate(self):
         # "Add RAW Sources" keeps the RAW as an asset with no registry row of its own.

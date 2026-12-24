@@ -93,6 +93,7 @@ function formatDay(value) {
 export default function AnnotationsSection({
   assetId,
   imagePath,
+  onRequestAnnotation,
   onJumpToLocation,
   onLocationChanged,
   onAnnotated,
@@ -126,7 +127,7 @@ export default function AnnotationsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assetId, known]);
 
-  const run = useCallback(async (options = {}) => {
+  const send = useCallback(async (approval, options) => {
     if (!assetId || !imagePath) return;
     const hint = typeof options.hint === "string" && options.hint.trim() ? options.hint.trim() : null;
     setRunning(true);
@@ -142,6 +143,7 @@ export default function AnnotationsSection({
       // (URL inferred at the sidecar).
       const sidecarProvider = active.type === "anthropic" || active.type === "chatgpt" ? active.type : "openai_compatible";
       const result = await api.annotateAsset({
+        approval,
         assetId,
         imagePath,
         providerId: active.id,
@@ -154,6 +156,7 @@ export default function AnnotationsSection({
         customInstructions: settings.customInstructions || null,
         hint,
       });
+      if ((await api.getInfo())?.catalogPath !== approval.catalogPath) return;
       setCachedAnnotation(assetId, result || null);
       // The run's tags join the photo's (TagsSection shows the one list).
       setCachedTags(assetId, result?.tags || []);
@@ -162,13 +165,19 @@ export default function AnnotationsSection({
       onLocationChanged?.();
       pushToast?.({ title: t("toast.annotatedTitle"), message: t("toast.annotatedMsg"), ttl: 3500 });
     } catch (e) {
-      const msg = chatgptErrorMessage(t, e?.message) || t("toast.failedMsg");
+      if ((await api.getInfo().catch(() => null))?.catalogPath !== approval.catalogPath) return;
+      const msg = /Annotation recipient changed/.test(e?.message) ? t("consent.failed")
+        : chatgptErrorMessage(t, e?.message) || t("toast.failedMsg");
       setError(msg);
       pushToast?.({ title: t("toast.failedTitle"), message: msg, ttl: 6000, tone: "error" });
     } finally {
       setRunning(false);
     }
   }, [assetId, imagePath, onAnnotated, onLocationChanged, pushToast, t]);
+
+  function run(options = {}) {
+    onRequestAnnotation([assetId], { onlyMissing: !annotation, single: (approval) => send(approval, options) });
+  }
 
   // User veto: null the annotation's location + drop the resolved map point.
   const clearLocation = useCallback(async () => {
@@ -225,7 +234,7 @@ export default function AnnotationsSection({
         </Section>
       );
     }
-    const enabled = providerKnown && hasProvider && !running && !!imagePath;
+    const enabled = providerKnown && !running && !!imagePath && !!onRequestAnnotation;
     return (
       <Section title={t("section.ai")}>
         <button
@@ -236,9 +245,7 @@ export default function AnnotationsSection({
           className={[
             "flex w-full items-center justify-center gap-1.5 rounded-md border px-3 py-1.5",
             "text-[11px] font-medium transition-colors",
-            !enabled && providerKnown && !hasProvider
-              ? "cursor-not-allowed border-border/40 bg-app text-muted2"
-              : running
+            running
                 ? "cursor-not-allowed border-accent/40 bg-accent/10 text-accent opacity-60"
                 : enabled
                   ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
@@ -274,7 +281,7 @@ export default function AnnotationsSection({
           <button
             type="button"
             onClick={() => run()}
-            disabled={running || !hasProvider}
+            disabled={running || !imagePath || !onRequestAnnotation || !api.can("annotation")}
             title={!hasProvider ? t("configureTip") : t("reanalyzeTip")}
             className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-medium text-muted2 transition-colors hover:bg-hover hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
           >

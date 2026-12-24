@@ -782,8 +782,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
 
     // How many assets a batch annotation would touch, before starting it.
     // importJobIds: the photos those imports added (annotating on import).
-    annotationCount({ onlyMissing = true, assetIds, collectionId, includeDescendants, importJobIds } = {}) {
+    annotationCount({ onlyMissing = true, assetIds, collectionId, includeDescendants, importJobIds, review } = {}) {
       const argv = ["annotation-count"];
+      if (review) argv.push("--review");
       if (onlyMissing === false) argv.push("--reannotate");
       const ids = Array.isArray(assetIds) ? assetIds.filter(Boolean) : [];
       if (ids.length) argv.push("--asset-ids", ids.join(","));
