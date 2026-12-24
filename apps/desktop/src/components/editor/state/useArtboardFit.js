@@ -16,7 +16,8 @@ import { useLayoutEffect, useRef, useState } from "react";
  *     these are that rect on each: the view is made right for it (editorView.viewOnPicture)
  */
 export function useArtboardFit({ stay, kind, picture: { sid, preview }, rect, viewportSize, turned, fit, onPicture }) {
-  // What the view there is is right for. Null: it is fitted as soon as there is a picture.
+  // What the view there is is right for. Null: it is fitted as soon as there is a picture. No
+  // `sid`: another picture was waited for, so whichever comes takes the place of the last.
   const [rightFor, setRightFor] = useState(preview ? { stay, kind, sid } : null);
   // Another picture of the photo is on its way in the place of the one it is right for (it is
   // read again): it is left as it is until that is there, as the stage is (HeldStage).
@@ -33,6 +34,8 @@ export function useArtboardFit({ stay, kind, picture: { sid, preview }, rect, vi
     // Another picture of the photo, in the commit that shows it, for the same reason.
     setRightFor({ stay, kind, sid });
     if (rectRef.current && rect) onPicture(rectRef.current, rect);
+  } else if (isLeft && rightFor.sid) {
+    setRightFor({ stay, kind: rightFor.kind, sid: null });
   }
   useLayoutEffect(() => { if (rect) rectRef.current = rect; });
 

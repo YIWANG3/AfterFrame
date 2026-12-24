@@ -321,6 +321,15 @@ describe("the artboard's view", () => {
         expect(editor.artboardView).toEqual(MOVED);
       });
 
+      it("is fitted by the way back to an output of another shape, where that one never came", async () => {
+        await gone();
+        const whole = { ...CROPPED, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } };
+        editor.apply(whole);
+        show(EMBEDDED);
+        await rest();
+        expect(commits.at(-1).rect).toEqual(fitted(whole, EMBEDDED, LARGE));
+      });
+
       it("is fitted once it is there to a stage made another size meanwhile", async () => {
         await gone();
         measure(SMALL);
