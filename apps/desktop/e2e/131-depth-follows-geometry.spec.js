@@ -418,7 +418,7 @@ for (const [name, frame] of FRAMES) {
     const { s, file } = await check(name);
 
     expect(file.info).toMatchObject({ width: uncovered.info.width, height: uncovered.info.height });
-    const o = s.outputRect, c = s.outputContentRect;
+    const o = s.stageRect, c = s.outputContentRect; // both where they are drawn
     const x0 = Math.floor(((c.x - o.x) / o.width) * file.info.width) - 1;
     const y0 = Math.floor(((c.y - o.y) / o.height) * file.info.height) - 1;
     const x1 = Math.ceil(((c.x + c.width - o.x) / o.width) * file.info.width) + 1;

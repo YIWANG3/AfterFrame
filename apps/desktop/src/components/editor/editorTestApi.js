@@ -896,7 +896,8 @@ export function createEditorTestApi(latest, hooks) {
         // On screen, unlike imageRect and cropRect: what the stage shows (the whole photo
         // on the cut-out and repaint pages, the output in the rest of Properties).
         outputRect: h.screenOutputRect,
-        outputContentRect: h.screenOutputView?.contentRect || null,
+        // The photo in it (what the crop keeps), where it is drawn: in a frame by the plan.
+        outputContentRect: h.photoBox,
         // Where the output is drawn on the stage (R5's C5b): in a frame on the export's lattice
         // `exact`, { x, y, width, height, W, H, exact: true }, W × H the screen's px of the
         // plan, its corner on the parent's px grid, and `windowed: true` past the canvas's caps

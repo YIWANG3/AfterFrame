@@ -1449,7 +1449,8 @@ for (const [name, size] of [["marker", [1000, 1000]], ["large", [2801, 2800]]]) 
     await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
     const s = await expectFitted();
-    for (const key of ["x", "y", "width", "height"]) expect(s.outputRect[key]).toBeCloseTo(s.outputContentRect[key], 2);
+    // Where the output is drawn: the photo fills it.
+    for (const key of ["x", "y", "width", "height"]) expect(s.outputContentRect[key]).toBeCloseTo(s.stageRect[key], 6);
     const at = await captureComposed(ctx.app, ctx.window);
     const { width, height, at: inFile } = await save(`square-${name}.jpg`);
     expect([width, height]).toEqual(size);

@@ -70,11 +70,12 @@ test.describe("Camera mockup frame", () => {
 
   const state = () => window.evaluate(() => window.__afterframeTest.getState());
   // The canvas fields are the state as set; the rectangles are the view as last
-  // drawn, at times a render behind them: the state once the view shows `check`.
+  // drawn, at times a render behind them: the state once the view shows `check` of
+  // the output and the photo in it, both where they are drawn.
   const viewWhere = async (check) => {
     await expect.poll(async () => {
       const s = await state();
-      return !!(s.outputRect && s.outputContentRect && check(s.outputRect, s.outputContentRect));
+      return !!(s.stageRect && s.outputContentRect && check(s.stageRect, s.outputContentRect));
     }).toBe(true);
     return state();
   };
