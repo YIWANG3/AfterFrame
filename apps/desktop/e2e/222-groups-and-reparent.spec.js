@@ -210,9 +210,18 @@ async function drag(from, to) {
   await window().mouse.up();
 }
 
-// What the page has now is on the screen: a picture of the window taken right after nothing is
-// selected any more can still have the outline.
-const onScreen = () => window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+// What the page has now is on the screen, and nothing of what it had: a picture of the window
+// taken right after nothing is selected any more can still have the outline, and on a screen of
+// one px to the css px a handle at a part of a px leaves the px at its corner (8 levels off,
+// where both of the stage's canvases have none of it) until the stage is painted anew. So it
+// is, hidden for a frame.
+async function onScreen() {
+  const drawn = () => window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+  await viewport().evaluate((stage) => { stage.style.visibility = "hidden"; });
+  await drawn();
+  await viewport().evaluate((stage) => { stage.style.visibility = ""; });
+  await drawn();
+}
 // The artboard as it is on the stage, with nothing selected over it and the pointer nowhere on
 // it, and as it is saved.
 async function pictures() {
