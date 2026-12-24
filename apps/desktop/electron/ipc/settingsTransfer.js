@@ -70,6 +70,18 @@ function register({
     return path.join(app.getPath("documents"), `AfterFrame Settings ${date}.afsettings`);
   }
 
+  // List service names without decrypting anything. Use the same selection
+  // as collectExport, so removing a section removes its keys as well.
+  function keyScope(settings, sections) {
+    const selected = transfer.collectExport({ settings, sections, includeSecrets: false }).sections;
+    return ["repaint", "annotation"].flatMap((section) =>
+      (selected[section]?.providers || [])
+        .filter((p) => settings.aiProviders?.[section === "annotation" ? "annotation:" + p.id : p.id]?.token)
+        .map((p) => ({ section, id: p.id, name: p.name || p.id })));
+  }
+
+  ipcMain.handle("settings:export-key-scope", () => keyScope(readAppSettings(), ["repaint", "annotation"]));
+
   ipcMain.handle("settings:export", async (_event, options = {}) => {
     try {
       const sections = Array.isArray(options.sections) ? options.sections : [];
@@ -78,8 +90,13 @@ function register({
       if (includeSecrets && String(options.passphrase || "").length < transfer.MIN_PASSPHRASE_LENGTH) {
         return { error: "weak_passphrase" };
       }
+      const settings = readAppSettings();
+      if (includeSecrets && options.keyScope &&
+          JSON.stringify(options.keyScope) !== JSON.stringify(keyScope(settings, sections))) {
+        return { error: "scope_changed" };
+      }
       const { bundle, secretCount, unreadable } = await transfer.buildBundle({
-        settings: readAppSettings(),
+        settings,
         styles: readStyles(),
         frameTemplates: readFrameTemplates(),
         theme: typeof options.theme === "string" ? options.theme : undefined,
@@ -166,7 +183,25 @@ function register({
       pendingImport = null;
       const warnings = [];
       if (tokenCount && !isEncryptionAvailable()) warnings.push("plaintext_storage");
-      return { sections, tokenCount, theme: plan.theme, locale: plan.locale, warnings };
+      // Account sessions never travel in an export. Existing local sessions
+      // and keys stay in place where the transfer didn't replace them.
+      const current = readAppSettings();
+      const imported = transfer.summarizeBundle(bundle).sections;
+      const reconnect = [];
+      for (const section of ["repaint", "annotation"]) {
+        if (!sections.includes(section)) continue;
+        for (const provider of imported[section]?.providers || []) {
+          const ns = section === "annotation" ? "annotation:" + provider.id : provider.id;
+          if (provider.type === "chatgpt" ? current.chatgptAccount?.subject :
+              current.aiProviders?.[ns]?.token || provider.type === "ollama") continue;
+          // Compatible services can be local or hosted, with or without a
+          // key. Ask the user to check, without guessing based on the URL.
+          reconnect.push({
+            section, name: provider.name || provider.id, optional: provider.type === "openai_compatible",
+          });
+        }
+      }
+      return { sections, tokenCount, theme: plan.theme, locale: plan.locale, warnings, reconnect };
     } catch (error) {
       return toResult(error);
     }
