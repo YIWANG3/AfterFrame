@@ -640,9 +640,9 @@ export default function TextCanvas({
     const edge = half === null ? null : pinned === "left" ? x - half : pinned === "right" ? x + half : null;
     setEditingId(layerId);
     setEditFrom({ pinned, edge });
-    // One given is so still when a word of it is double-clicked.
-    setGivenId((was) => (was === layerId ? was : null));
-  }, [onOpen, pinnedSide, layers, shownOf, imageRect]);
+    // One given is so still when a word of it is double-clicked as it is typed in, and no longer.
+    setGivenId((was) => (was === layerId && editingId === layerId ? was : null));
+  }, [onOpen, pinnedSide, layers, shownOf, imageRect, editingId]);
 
   const handleEditBlur = useCallback((layerId, newText, { byKey = false } = {}) => {
     setEditingId(null);

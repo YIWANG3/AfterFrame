@@ -377,6 +377,14 @@ describe.each([false, true])("a text given to be typed in (StrictMode %s)", (str
     expect([seen.steps, seen.ended]).toEqual([0, []]);
   });
 
+  it("grows from its middle, wherever the text typed in before it grew from", async () => {
+    const seen = await stage([layer(), NEW], { strict, pinned: "left" });
+    await startTyping();
+    expect(boxOf("t").style.transform).toBe("translate(0, -50%)");
+    await act(async () => seen.setTypeIn("new"));
+    expect([boxOf("new").style.left, boxOf("new").style.transform]).toEqual(["480px", "translate(-50%, -50%) rotate(0deg)"]);
+  });
+
   it("is so when it is there as the stage is put up", async () => {
     const seen = await stage([layer(), NEW], { strict, given: "new" });
     expect([editorOf()?.textContent, seen.typeIn]).toEqual(["New text", null]);
@@ -416,6 +424,20 @@ describe.each([false, true])("a text given to be typed in (StrictMode %s)", (str
     await type(editor, "Gone");
     await press(editor, "Escape");
     expect([editorOf(), seen.steps, textOf("new"), seen.ended]).toEqual([null, 1, "Night boats", [{ byKey: true }]]);
+  });
+
+  // An agent's edit can take it out while it is typed in, and bring it back.
+  it("taken out while it is typed in and let go of, it is as any other once it is back: double-clicked, Escape takes the words back", async () => {
+    const seen = await stage([NEW], { strict, given: "new" });
+    await act(async () => seen.setLayers([]));
+    const canvas = all(container).find((node) => propsOf(node)?.onPointerDownCapture);
+    await fire(canvas, "onPointerDown", { target: canvas });
+    await act(async () => seen.setLayers([NEW]));
+    expect(editorOf()).toBeNull();
+    const editor = await startTyping("new");
+    await type(editor, "Gone");
+    await press(editor, "Escape");
+    expect([editorOf(), seen.steps, textOf("new"), seen.ended]).toEqual([null, 0, "New text", []]);
   });
 
   it("leaves Escape to an IME that composes", async () => {
