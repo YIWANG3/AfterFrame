@@ -1,4 +1,4 @@
-// Seamless split tool panel: panel aspect presets, panel count stepper,
+// Seamless split's panel: panel aspect presets, panel count stepper,
 // coverage readout, the N-panel carousel preview, the output folder, and the
 // export button. Presentational — EditorOverlay owns the state and passes the
 // commit handlers (mirrors CropPanel). The readouts are of the panels' whole
@@ -138,7 +138,7 @@ export default function SplitPanel({
 
   return (
     <>
-      <div className="max-h-[calc(100vh-10rem)] overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-border/60 px-4 py-3">
           {/* Same heading and tile style as the crop tool's Aspect Ratio; the
               ratios here are PER PANEL and vertical-only, plus a Custom tile. */}

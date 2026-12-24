@@ -1,10 +1,10 @@
-// The Frame panel's artboard: its ratio (null: the photo's) and a button that turns it the
+// The artboard, in its own panel: its ratio (null: the photo's) and a button that turns it the
 // other way round, the margins around the photo (four scrub inputs with a link: linked moves
 // all four together, an asymmetric margin unlinks them), the background (a colour, a
-// gradient, or made from the photo: its colours or a blur of it), the photo's corners, shadow
-// and inner border, the size it is exported at, and Split, which opens that tool. Margins are fractions
-// of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
-// and one step when it is let go of.
+// gradient, or made from the photo: its colours or a blur of it), the size it is exported at,
+// and Split, which has the stage to itself. Margins are fractions of the photo's short edge; a
+// scrub, or a drag of a slider or in the colour picker, is live, and one step when it is let
+// go of.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,7 +16,6 @@ import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
-import PhotoStyleSection from "../../inspect/PhotoStyleSection";
 import ToolRow from "../../inspect/ToolRow";
 import { EDGES } from "./edges";
 
@@ -39,7 +38,7 @@ export function exportChoiceOf(scale) {
 }
 
 export default function ArtboardSection({
-  pad, onPad, onPadCommit, bg, onBg, onBgCommit, aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
+  pad, onPad, onPadCommit, bg, onBg, onBgCommit, aspect = null, onAspect, palette = null, paletteNow,
   // Which ratio cell the artboard is, and whether the other way round (orientationOf); null:
   // by `aspect` alone. `landscape`: wider than tall, which the button turns upright.
   // `rotateLocked`: a camera is around the photo, which its own Holding turns.
@@ -226,22 +225,16 @@ export default function ArtboardSection({
         </div>
       </div>
 
-      {/* One slider stack, so blur → corners → shadow → border sit evenly apart. */}
-      {(photoBg === "blur" || onPhoto) && (
-        <div className="flex flex-col gap-1.5" data-frame-sliders="true">
-          {photoBg === "blur" && (
-            <SliderRow
-              compact
-              label={t("border.blur")}
-              min={0} max={100}
-              value={bg.blur ?? DEFAULT_BG_BLUR}
-              onChange={(v) => onBg({ ...bg, blur: v }, { live: true })}
-              onCommit={(v) => onBg({ ...bg, blur: v })}
-              testId="frame-bg-blur"
-            />
-          )}
-          {onPhoto && <PhotoStyleSection photo={photo} onPhoto={onPhoto} onPhotoCommit={onPhotoCommit} />}
-        </div>
+      {photoBg === "blur" && (
+        <SliderRow
+          compact
+          label={t("border.blur")}
+          min={0} max={100}
+          value={bg.blur ?? DEFAULT_BG_BLUR}
+          onChange={(v) => onBg({ ...bg, blur: v }, { live: true })}
+          onCommit={(v) => onBg({ ...bg, blur: v })}
+          testId="frame-bg-blur"
+        />
       )}
 
       {onExportScale && (

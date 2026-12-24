@@ -7,7 +7,6 @@ import { elementsOf, hookHost } from "../../../../testing/hookHost";
 import { Chip, NumberInput, SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { SegGroup } from "../../text/controls";
-import PhotoStyleSection from "../../inspect/PhotoStyleSection";
 import ToolRow from "../../inspect/ToolRow";
 import ArtboardSection, { exportChoiceOf } from "./ArtboardSection";
 
@@ -118,15 +117,17 @@ describe("the background's colour picker", () => {
   });
 });
 
-describe("the photo's style", () => {
-  it("is in the stack under the background's blur, where the photo has one here", () => {
-    const given = { photo: { radius: 15, shadow: 45 }, onPhoto() {}, onPhotoCommit() {} };
-    const stack = (props) => elementsOf(section(props).host.tree).find((el) => el.props?.["data-frame-sliders"]);
-    const rows = (props) => stack(props).props.children.filter(Boolean).map((el) => el.type);
-    expect(rows({ ...given, bg: { mode: "blur" } })).toEqual([SliderRow, PhotoStyleSection]);
-    expect(rows({ bg: { mode: "blur" } })).toEqual([SliderRow]);
-    expect(elementsOf(stack(given)).find((el) => el.type === PhotoStyleSection).props).toEqual(given);
-    expect(stack({ photo: given.photo })).toBeUndefined();
+describe("the background's blur", () => {
+  const blurOf = (bg, props) => elementsOf(section({ bg, ...props }).host.tree).find((el) => el.type === SliderRow)?.props;
+
+  it("is a slider while the background is a blur of the photo", () => {
+    expect([blurOf(null), blurOf({ mode: "palette" })]).toEqual([undefined, undefined]);
+    const onBg = vi.fn();
+    const blur = blurOf({ mode: "blur", blur: 30 }, { onBg });
+    expect(blur).toMatchObject({ value: 30, testId: "frame-bg-blur" });
+    blur.onChange(40);
+    blur.onCommit(45);
+    expect(onBg.mock.calls).toEqual([[{ mode: "blur", blur: 40 }, { live: true }], [{ mode: "blur", blur: 45 }]]);
   });
 });
 

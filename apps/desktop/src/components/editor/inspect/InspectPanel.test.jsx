@@ -33,7 +33,7 @@ const one = (props, type) => all(props).filter((el) => el.type === type);
 const footer = (props) => one(props, FooterButton).map((el) => el.props.label ?? "icon");
 
 describe("Properties' panels", () => {
-  it("with nothing selected is the artboard's, the Frame tool's, with this card's footer", () => {
+  it("with nothing selected is the artboard's, with this card's footer", () => {
     const tree = opened({ panel: "artboard" });
     expect(tree.type).toBe(ArtboardInspector);
     expect(tree.props).toMatchObject({ ...ARTBOARD, onReset: HISTORY.onReset, onUndo: HISTORY.onUndo, canUndo: true, canRedo: false });
@@ -125,10 +125,12 @@ describe("Properties' panels", () => {
     expect(footer({ panel: "multi" })).toEqual(["icon", "icon"]);
   });
 
-  it("is a body of the same height in each, the footer under it", () => {
+  it("is one body that scrolls in each, as high as the card leaves it, the footer under it", () => {
     for (const panel of ["instance", "image", "layer", "group", "multi"]) {
-      const bodies = all({ panel, layer: TEXT }).filter((el) => el.props.className?.includes("h-[calc(100vh-10rem)]"));
-      expect(bodies, panel).toHaveLength(1);
+      const [body, footerRow, ...more] = elementsOf(opened({ panel, layer: TEXT }).props.children).filter((el) => el.type === "div");
+      expect(body.props.className, panel).toMatch(/\bmin-h-0 flex-1 overflow-y-auto\b/);
+      expect(elementsOf(footerRow.props.children).some((el) => el.type === FooterButton), panel).toBe(true);
+      expect(more, panel).toEqual([]);
     }
   });
 });

@@ -1,9 +1,8 @@
-// Crop / transform tool panel: aspect-ratio presets, quarter-turn + flip
-// buttons, the image-scale slider, and the reset/undo/redo/done footer.
-// Presentational — the parent (EditorOverlay) owns all state and passes the
-// commit handlers + current values, and says whether there is a picture (`ready`): without one
-// nothing of it does anything but undo and redo. Extracted from EditorOverlay (Phase 4) so
-// the crop tool matches the <TextPanel>/... shape.
+// Crop's panel: aspect-ratio presets, quarter-turn + flip buttons, the image-scale slider,
+// and the reset/undo/redo/done footer. Presentational — the parent (EditorOverlay) owns all
+// state and passes the commit handlers + current values, and says whether there is a picture
+// (`ready`): without one nothing of it does anything but undo, redo and Done, the way out,
+// which is there once the edit has begun (`canDone`), whatever became of the picture.
 
 import { useTranslation } from "react-i18next";
 import {
@@ -69,11 +68,11 @@ export default function CropPanel({
   onUndo, canUndo,
   onRedo, canRedo,
   onDone,
-  ready,
+  ready, canDone,
 }) {
   return (
     <>
-      <div className="max-h-[calc(100vh-10rem)] overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <fieldset disabled={!ready} className="min-w-0 disabled:pointer-events-none disabled:opacity-35">
           <div className="border-b border-border/60 px-4 py-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.aspectRatio")}</div>
@@ -149,7 +148,7 @@ export default function CropPanel({
         <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
         <div className="flex-1" />
-        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!ready} primary testId="crop-done" />
+        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
       </div>
     </>
   );
