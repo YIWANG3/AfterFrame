@@ -1,4 +1,4 @@
-// What the editor shows of the edit in each tool, and how it is put on the
+// What the editor shows of the edit by what the right card is at, and how it is put on the
 // stage. The view is never part of the edit: nothing here is saved or undone.
 
 import {
@@ -8,15 +8,10 @@ import {
 import { clamp } from "../../../utils/math";
 import { screenCrop } from "./cropGestures";
 
-//   workspace  the whole photo under the crop box (Crop)
-//   split      the whole artboard, still, under the split region (splitBoxOf)
-//   browse     the whole photo, to pick from (Sticker, AI)
-//   artboard   the output: the cropped photo in its margins, if it has any
-//              (Properties, Text, Frame, LUT)
 /**
  * Where the split tool shows the artboard: all of it, as the artboard view fits it (the
  * stage's 94%, about the placement's centre, fitViewTransformToStage), so that one comes
- * from Text with the view fitted sees it where it was. Null without a size or a stage.
+ * from Properties with the view fitted sees it where it was. Null without a size or a stage.
  * @param {object} board  the artboard's { w, h }, in any unit
  */
 export function splitBoxOf(board, viewportSize, placement) {
@@ -43,11 +38,19 @@ export function splitPhotoRectOf(layout, box) {
   return { x: box.x + photo.x * kx, y: box.y + photo.y * ky, width: photo.w * kx, height: photo.h * ky };
 }
 
-export function viewKind(tool) {
-  if (tool === "crop") return "workspace";
-  if (tool === "split") return "split";
-  if (tool === "inspect" || tool === "text" || tool === "frame" || tool === "lut") return "artboard";
-  return "browse";
+/**
+ * What the stage shows, for the right card's `mode` and the `page` open in Properties
+ * (state/useRightCard.js):
+ *   workspace  the whole photo under the crop box (Crop)
+ *   split      the whole artboard, still, under the split region (splitBoxOf)
+ *   browse     the whole photo, to pick from (Cut Out Subject, AI Repaint)
+ *   artboard   the output: the cropped photo in its margins, if it has any (Properties, and
+ *              the rest of its pages)
+ */
+export function viewKind({ mode, page }) {
+  if (mode === "crop") return "workspace";
+  if (mode === "split") return "split";
+  return page === "cutout" || page === "repaint" ? "browse" : "artboard";
 }
 
 // The kind that shows what is saved, the photo through a window as large as the
@@ -135,11 +138,11 @@ const PAN_MIN_VISIBLE = 80;
 export function clampViewPan(transform, rect, viewport) {
   if (!rect || !viewport?.width) return transform;
   const { scale } = transform;
-  // Where the stage begins, right of the layers panel while it is open (imageMath's
-  // getStageBounds), and where the panel and, in the stage's right padding, the tools
-  // begin: they lie over the picture, and it cannot be taken hold of there.
+  // Between the layers panel, while it is open, and the panel on the right, the stage with its
+  // padding (imageMath's getStageBounds): those lie over the picture, and it cannot be taken
+  // hold of there.
   const left = viewport.left ?? 0;
-  const right = left + CANVAS_SIDE_PADDING + getStageBounds(viewport).width;
+  const right = left + 2 * CANVAS_SIDE_PADDING + getStageBounds(viewport).width;
   return {
     scale,
     x: clamp(transform.x, left + PAN_MIN_VISIBLE - (rect.x + rect.width) * scale, right - PAN_MIN_VISIBLE - rect.x * scale),

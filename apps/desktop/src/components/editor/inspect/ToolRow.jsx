@@ -1,21 +1,22 @@
-// A row of a panel that opens a tool (Properties' Crop, LUT, Cut Out Subject and AI Repaint,
-// the artboard's Split): its name, what the tool has on now where it says, and a chevron.
-// `onOpen` is given the button, for the editor to tell a press of the keys from a click (focus
-// goes on to the tool's button on the rail, docs/focus-design.md).
+// A row of a panel that opens a page over it, or Crop or Split (Properties' Crop, LUT, Cut Out
+// Subject and AI Repaint, the artboard's Split, the stickers page's handwriting): its name,
+// what is on now where it says, and a chevron. `onOpen` is given the button, for the editor to
+// tell a press of the keys from a click and to give it the focus back (docs/focus-design.md).
 //
-// `locked`: this build lacks the tool. As on the rail (ToolRail's LockedTab) the row stays in
-// its place, greyed, its title what the tool needs (`hint`), and has no test id: it is not a
-// tool the tests can open.
+// `locked`: it can't be opened, and stays in its place, greyed. Without a `hint` it can't yet:
+// the edit has not begun. With one this build lacks it: the hint, what it takes, is the row's
+// title, and there is no test id, as it is not one the tests can open.
 
 import { ChevronRight } from "lucide-react";
 
 export default function ToolRow({ icon: Icon = null, label, value = null, testId, onOpen, locked = false, hint }) {
+  const lacks = locked ? hint : undefined;
   return (
     <button
       type="button"
-      data-testid={locked ? undefined : testId}
+      data-testid={lacks ? undefined : testId}
       aria-disabled={locked || undefined}
-      title={locked ? hint : undefined}
+      title={lacks}
       onClick={(event) => {
         if (!locked) onOpen?.(event.currentTarget);
       }}

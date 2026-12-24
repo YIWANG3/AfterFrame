@@ -9,7 +9,7 @@ import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
 import {
   fitViewTransformToStage, getBasePlacement, getImageRect, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  transformOutputView,
+  LAYERS_PANEL_EDGE, PANEL_WIDTH, transformOutputView,
 } from "../imageMath";
 import { laidOut } from "../render/testing/legacyCuts";
 import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
@@ -53,32 +53,36 @@ describe("the edit on the stage", () => {
   });
 });
 
-describe("what each tool shows", () => {
-  it("crop, split, sticker and AI show the whole photo", () => {
-    expect(["crop", "split", "sticker", "ai"].map(viewKind)).toEqual(["workspace", "split", "browse", "browse"]);
+describe("what each mode and page of the right card shows", () => {
+  const PROPERTIES = [null, "lut", "frames", "stickers"].map((page) => ({ mode: "properties", page }));
+  const PICKING = ["cutout", "repaint"].map((page) => ({ mode: "properties", page }));
+  const [CROP, SPLIT] = ["crop", "split"].map((mode) => ({ mode, page: null }));
+
+  it("Crop, Split, Cut Out Subject and AI Repaint show the whole photo", () => {
+    expect([CROP, SPLIT, ...PICKING].map(viewKind)).toEqual(["workspace", "split", "browse", "browse"]);
   });
 
-  it("properties, text, frame and LUT show the output", () => {
-    for (const tool of ["inspect", "text", "frame", "lut"]) expect(viewKind(tool)).toBe("artboard");
+  it("Properties and the LUT, template and sticker pages show the output", () => {
+    for (const card of PROPERTIES) expect(viewKind(card), card.page).toBe("artboard");
   });
 
   it("the output is shown through a window", () => {
     expect(["workspace", "split", "browse", "artboard"].filter(isWindowView)).toEqual(["artboard"]);
   });
 
-  it("the view is moved by hand in every tool but Crop, which moves the photo, and Split", () => {
-    const moved = ["inspect", "crop", "split", "text", "frame", "lut", "sticker", "ai"].filter((tool) => movesView(viewKind(tool)));
-    expect(moved).toEqual(["inspect", "text", "frame", "lut", "sticker", "ai"]);
+  it("the view is moved by hand in all but Crop, which moves the photo, and Split", () => {
+    const moved = [...PROPERTIES, CROP, SPLIT, ...PICKING].filter((card) => movesView(viewKind(card)));
+    expect(moved).toEqual([...PROPERTIES, ...PICKING]);
   });
 
   it("the frame is drawn around the output only, and only when there is one", () => {
     const styled = { ...PLAIN, bg: { mode: "blur", blur: 40 }, photo: { radius: 15, shadow: 45 } };
-    // A camera's display that stands in for the photo is a frame as any other, in the LUT tool too.
+    // A camera's display that stands in for the photo is a frame as any other, on the LUTs' page too.
     const FRAMES = [
       FRAMED, { ...PLAIN, aspect: "1:1" }, camera("stack"), camera("screen"), camera(undefined), { ...FRAMED, ...styled, pad: FRAMED.pad },
     ];
     for (const canvas of FRAMES) {
-      for (const tool of ["inspect", "text", "frame", "lut"]) expect(showsFrame(viewKind(tool), canvas)).toBe(true);
+      for (const card of PROPERTIES) expect(showsFrame(viewKind(card), canvas)).toBe(true);
       for (const kind of ["workspace", "split", "browse"]) expect(showsFrame(kind, canvas)).toBe(false);
     }
     // A background and a photo style left from when there were margins are not
@@ -95,7 +99,7 @@ describe("what each tool shows", () => {
     expect(baseViewFor("artboard", null)).toBe(null);
   });
 
-  it("Sticker and AI show the whole photo, moved with the view; in Crop and Split it is where it is", () => {
+  it("to pick from, it is the whole photo, moved with the view; in Crop and Split it is where it is", () => {
     const view = outputOf(cropped(LEFT_HALF, FRAMED));
     const transform = { scale: 1, x: 60, y: -40 };
     const base = baseViewFor("browse", view);
@@ -113,7 +117,7 @@ describe("what each tool shows", () => {
   });
 });
 
-describe("the crop tool's zoom, in each tool", () => {
+describe("the crop tool's zoom, in each view", () => {
   const state = { ...cropped({ x: 0.2, y: 0.1, width: 0.4, height: 0.6 }, FRAMED), freeAngle: 3 };
 
   it("the output goes by none of it, the whole photo by all", () => {
@@ -260,22 +264,24 @@ describe("a camera's template hidden", () => {
   });
 });
 
-// On the right the panel (320 px) and the tools (48), 12 px apart and from the edge.
-const PANEL = 320 + 48 + 2 * 12;
+// What the panel on the right lies over, to the window's edge.
+const PANEL = PANEL_WIDTH + LAYERS_PANEL_EDGE;
 
 describe("panning the view", () => {
   const rect = { x: 100, y: 50, width: 400, height: 300 };
   const viewport = { width: 1000, height: 800 };
   const at = (transform) => clampViewPan({ scale: 1, x: 0, y: 0, ...transform }, rect, viewport);
+  // As far right as it goes: 80 px of it left of the panel.
+  const farRight = viewport.width - PANEL - 80 - rect.x;
 
-  it("moves it freely while 80 px of it stay in the stage, left of the panel", () => {
+  it("moves it freely while 80 px of it stay in sight, left of the panel", () => {
     expect(at({ x: 120, y: -60 })).toEqual({ scale: 1, x: 120, y: -60 });
-    expect(at({ x: 428, y: 670 })).toEqual({ scale: 1, x: 428, y: 670 });
+    expect(at({ x: farRight, y: 670 })).toEqual({ scale: 1, x: farRight, y: 670 });
     expect(at({ x: -420, y: -270 })).toEqual({ scale: 1, x: -420, y: -270 });
   });
 
   it("stops there, each axis on its own", () => {
-    expect(at({ x: 2000, y: 10 })).toEqual({ scale: 1, x: 428, y: 10 });
+    expect(at({ x: 2000, y: 10 })).toEqual({ scale: 1, x: farRight, y: 10 });
     expect(at({ x: 10, y: 2000 })).toEqual({ scale: 1, x: 10, y: 670 });
     expect(at({ x: -2000, y: -2000 })).toEqual({ scale: 1, x: -420, y: -270 });
   });
@@ -306,7 +312,7 @@ describe("panning the view", () => {
     const wide = { width: 1440, height: 800 };
     const held = (transform, size) => clampViewPan({ scale: 1, x: 0, y: 0, ...transform }, rect, size);
     // At 0, to the bit as without a left.
-    for (const x of [-2000, -420, 0, 428, 2000]) expect(held({ x, y: 5 }, { ...viewport, left: 0 })).toEqual(at({ x, y: 5 }));
+    for (const x of [-2000, -420, 0, farRight, 2000]) expect(held({ x, y: 5 }, { ...viewport, left: 0 })).toEqual(at({ x, y: 5 }));
     for (const x of [-2000, 0, 2000]) expect(held({ x, y: 5 }, { ...wide, left: 0 })).toEqual(held({ x, y: 5 }, wide));
     const opened = { ...wide, left: 264 };
     // The left bound: 80 px of the picture stay in sight right of the panel, 264 px

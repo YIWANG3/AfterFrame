@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, fitViewTransformToStage,
-  getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  layersInset, layersInsetFor, LAYERS_MIN_STAGE, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX,
+  CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, outputShapeEquals, padEquals,
+  PANEL_WIDTH, resolveCanvasPad, stageCenterX,
   transformOutputView,
 } from "./imageMath";
 import { getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
@@ -19,12 +20,12 @@ describe("the crop box as fractions of the photo", () => {
   const placement = getBasePlacement({ width: 1440, height: 900 }, photo);
 
   // What the crop tool makes of a box `width` × `height` (shares of the photo's
-  // height), the photo turned by `freeAngle`, pushed by (dx, dy) screen pixels
+  // height), the photo turned by `freeAngle`, pushed by (dx, dy) of its pixels
   // and its scale slider at the minimum, or at `zoom`.
   function boxOf({ width, height, freeAngle, dx = 0, dy = 0, zoom = 0 }, of = photo) {
     const short = Math.min(of.width, of.height);
     const upright = { crop: { cx: 0.5, cy: 0.5, w: (width * short) / of.width, h: (height * short) / of.height }, zoom: 1, angle: 0 };
-    const { crop } = panCrop(zoomCrop(straighten(upright, freeAngle, of), zoom, of), dx, dy, of, placement);
+    const { crop } = panCrop(zoomCrop(straighten(upright, freeAngle, of), zoom, of), dx * placement.fitScale, dy * placement.fitScale, of, placement);
     const state = { crop, freeAngle };
     return { ...placeEdit(state, 1, of, placement), box: getNormalizedCrop(state) };
   }
@@ -36,7 +37,7 @@ describe("the crop box as fractions of the photo", () => {
   it("a straightened photo's narrow box keeps its whole length", () => {
     // Full height × 1:5 at 45°: 235 × 1175 pixels of a photo 1000 high.
     // electron/ipc/saveFile.test.js saves this very box.
-    const { box } = boxOf({ width: 0.2, height: 1, freeAngle: 45, dx: 150 });
+    const { box } = boxOf({ width: 0.2, height: 1, freeAngle: 45, dx: 478.7234 });
     expectBox(box, { x: 0.273338, y: -0.087488, width: 0.078332, height: 1.174976 });
     expect(box.y + box.height / 2).toBeCloseTo(0.5, 9); // as much past the top as past the bottom
   });
@@ -52,7 +53,7 @@ describe("the crop box as fractions of the photo", () => {
   it("a straightened box past one edge of the photo stays where it is", () => {
     // Shorter than the photo, the photo pushed down until the turned box
     // touches its top: the upright box starts above it.
-    const { box, cropRect, imageRect } = boxOf({ width: 0.1, height: 0.8, freeAngle: 45, dy: 400, zoom: 1 });
+    const { box, cropRect, imageRect } = boxOf({ width: 0.1, height: 0.8, freeAngle: 45, dy: 1300, zoom: 1 });
     expect(box.y).toBeLessThan(-0.05);
     expect(box.height).toBeCloseTo(0.8, 9);
     expect(imageRect.y + box.y * imageRect.height).toBeCloseTo(cropRect.y, 9);
@@ -86,7 +87,7 @@ describe("the crop box as fractions of the photo", () => {
   });
 });
 
-// What Text, Frame and LUT show, and what a save with margins is.
+// What Properties shows, and what a save with margins is.
 describe("the output", () => {
   const photo = { width: 1600, height: 1000 };
   const VIEWPORTS = [{ width: 1440, height: 860 }, { width: 1024, height: 700 }, { width: 1728, height: 1060 }, { width: 900, height: 1200 }];
@@ -249,26 +250,38 @@ describe("outputs of one shape", () => {
   });
 });
 
-// The layers panel open on the stage's left: the stage is laid out as in a window that
-// much narrower, moved right by as much.
+// The stage is between the two cards: the panel on the right, and the layers panel on the
+// left while that is open.
 describe("the stage, with what it gives up on its left", () => {
   const WINDOWS = [{ width: 1440, height: 889 }, { width: 1024, height: 684 }, { width: 1080, height: 720 }, { width: 1440.5, height: 900.25 }];
   const preview = { width: 2200, height: 1467 };
 
-  it("gives up 264 px to the panel while it is open, none while it is closed", () => {
+  // Where the cards end, as they are put on the window (EditorOverlay's, LayersPanel's).
+  const panelLeft = (size) => size.width - LAYERS_PANEL_EDGE - PANEL_WIDTH;
+  const layersRight = LAYERS_PANEL_EDGE + LAYERS_PANEL_WIDTH;
+
+  it("gives up 264 px to the layers panel while it is open, none while it is closed", () => {
     expect([layersInset(true), layersInset(false)]).toEqual([264, 0]);
+    expect(layersInset(true)).toBe(layersRight);
   });
 
-  it("is to the bit what it was without a left, at 0", () => {
+  it("is as wide in the window sizes there are, the layers panel closed and open", () => {
+    const widths = (width) => [false, true].map((open) => getStageBounds({ width, height: 800, left: layersInset(open) }).width);
+    expect([1440, 1280, 1080, 1024].map(widths)).toEqual([[1084, 820], [924, 660], [724, 460], [668, 404]]);
+  });
+
+  it("is in the middle of what the cards leave, with the same padding on either side", () => {
     for (const size of WINDOWS) {
-      const at0 = { ...size, left: 0 };
-      // As it was worked out before there was a left.
-      const width = Math.max(200, size.width - 320 - 24 - 48 * 2);
-      expect(getStageBounds(at0)).toEqual(getStageBounds(size));
-      expect(getStageBounds(size).width).toBe(width);
-      expect(getBasePlacement(at0, preview)).toEqual(getBasePlacement(size, preview));
-      expect(getBasePlacement(size, preview).centerX).toBe(48 + width / 2 - 26);
-      expect(stageCenterX(size)).toBe(getBasePlacement(size, preview).centerX);
+      for (const left of [0, layersInset(true)]) {
+        const at = { ...size, left };
+        const middle = stageCenterX(at);
+        const half = getStageBounds(at).width / 2;
+        expect(middle - half).toBeCloseTo(left + CANVAS_SIDE_PADDING, 9);
+        expect(middle + half).toBeCloseTo(panelLeft(size) - CANVAS_SIDE_PADDING, 9);
+        expect(getBasePlacement(at, preview).centerX).toBe(middle);
+      }
+      expect(getStageBounds({ ...size, left: 0 })).toEqual(getStageBounds(size));
+      expect(getBasePlacement({ ...size, left: 0 }, preview)).toEqual(getBasePlacement(size, preview));
     }
   });
 
@@ -289,17 +302,17 @@ describe("the stage, with what it gives up on its left", () => {
 
   it("is no narrower than 200 px however much it gives up, and begins where it is given up", () => {
     const narrow = { width: 700, height: 500 };
-    expect(getStageBounds({ ...narrow, left: 0 }).width).toBe(260);
+    expect(getStageBounds({ ...narrow, left: 0 }).width).toBe(344);
     expect(getStageBounds({ ...narrow, left: 264 }).width).toBe(200);
-    expect(stageCenterX({ ...narrow, left: 264 })).toBe(264 + 48 + 100 - 26);
+    expect(stageCenterX({ ...narrow, left: 264 })).toBe(264 + CANVAS_SIDE_PADDING + 100);
   });
 
   it("gives the panel its room where that leaves the stage 280 px, and none in a narrower window unless forced", () => {
-    // CI's window keeps 320; 1080 pt at a UI scale of 1.25 is 864 px, which would keep 160.
+    // CI's window keeps 404; 1080 pt at a UI scale of 1.25 is 864 px, which would keep 244.
     expect(LAYERS_MIN_STAGE).toBe(280);
     expect(layersInsetFor({ width: 1024, height: 684 }, { open: true })).toBe(264);
-    expect(layersInsetFor({ width: 984, height: 684 }, { open: true })).toBe(264);
-    expect(layersInsetFor({ width: 983.5, height: 684 }, { open: true })).toBe(0);
+    expect(layersInsetFor({ width: 900, height: 684 }, { open: true })).toBe(264);
+    expect(layersInsetFor({ width: 899.5, height: 684 }, { open: true })).toBe(0);
     expect(layersInsetFor({ width: 864, height: 576 }, { open: true })).toBe(0);
     expect(layersInsetFor({ width: 864, height: 576 }, { open: true, forced: true })).toBe(264);
     // Collapsed is collapsed in any window; before it is measured, open is open.
