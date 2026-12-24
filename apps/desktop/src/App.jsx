@@ -49,6 +49,7 @@ import CatalogHistory, { showCatalogHistory } from "./components/CatalogHistory"
 import FirstRunSetup from "./components/FirstRunSetup";
 import WelcomeOverlay from "./components/WelcomeOverlay";
 import SampleCatalogBanner from "./components/SampleCatalogBanner";
+import SampleTourSpotlight from "./components/SampleTourSpotlight";
 import MissingFilesBar from "./components/MissingFilesBar";
 import useMissingFiles from "./hooks/useMissingFiles";
 import GalleryCompare from "./components/GalleryCompare";
@@ -506,6 +507,7 @@ export default function App() {
   // Dragged from the right edge, so the value grows leftwards.
   const resizeInspector = usePaneResize((value) => workspace.setInspectorWidth(-value), -INSPECTOR_WIDTH_RANGE[1], -INSPECTOR_WIDTH_RANGE[0]);
   const currentItems = workspace.filteredItems;
+  const galleryReady = viewMode === "assets" && currentItems.length > 0;
   const orderedIds = useMemo(() => currentItems.map((item) => item.asset_id), [currentItems]);
   const itemById = useMemo(
     () => new Map(currentItems.map((item) => [item.asset_id, item])),
@@ -2109,12 +2111,15 @@ export default function App() {
               <Menu className="h-4 w-4 stroke-[1.8]" />
             </button>
           ) : null}
+          {isSampleCatalog && galleryReady && tourStep && !lightboxOpen && !editorItem && !settingsOpen && (
+            <SampleTourSpotlight step={tourStep} layout={layoutItems} />
+          )}
           {!noCatalog && isSampleCatalog ? (
             <SampleCatalogBanner
               onCreateOwn={handleCreateCatalog}
               onReset={handleResetSampleCatalog}
               busy={sampleBusy}
-              galleryReady={viewMode === "assets" && currentItems.length > 0}
+              galleryReady={galleryReady}
               step={tourStep}
               setStep={setTourStep}
             />

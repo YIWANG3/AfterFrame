@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, FolderPlus, RotateCcw, Play } from "lucide-react";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
-import { Button, cx } from "../ui";
+import { Button, cx, Z } from "../ui";
 
 const steps = [
   { id: "view" },
@@ -48,7 +48,7 @@ export default function SampleCatalogBanner({ onCreateOwn, onReset, busy = false
   const touring = galleryReady && !!step;
 
   return (
-    <div className={cx("sample-catalog-dock pointer-events-none flex justify-center px-4",
+    <div style={touring ? { zIndex: Z.tour } : undefined} className={cx("sample-catalog-dock pointer-events-none flex justify-center px-4",
       touring ? "order-last my-3 shrink-0" : "absolute inset-x-0 bottom-4 z-20")}>
       <div className={cx("floating-status-card sample-catalog-banner pointer-events-auto max-w-full p-2.5", touring && "w-[780px]")}>
         {touring && <SampleTour step={step} setStep={setStep} />}

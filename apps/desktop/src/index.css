@@ -1082,6 +1082,28 @@ html.electron:not(.fs):not(.platform-win32) .first-run::before {
 .catalog-actions .catalog-action:disabled { cursor: default; opacity: 0.6; }
 /* The sample notice shares the bottom status surface; only layout is local. */
 .sample-catalog-dock { container: sample-banner / inline-size; }
+.sample-tour-spotlight {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 20px;
+  box-shadow: 0 0 0 150vmax rgb(8 9 14 / .52);
+}
+.sample-tour-spotlight[data-target="rating"] {
+  border-radius: 999px;
+  outline: 1.5px solid rgb(255 255 255 / .65);
+}
+@supports (corner-shape: squircle) {
+  .sample-tour-spotlight[data-target="photo"] { corner-shape: squircle; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sample-tour-spotlight { transition: opacity 160ms ease-out; }
+  @starting-style { .sample-tour-spotlight { opacity: 0; } }
+}
+.noise-overlay:has([data-layer]) .sample-tour-spotlight { display: none; }
+body:has([data-tour-spotlight="edit"]) [data-gallery-action="edit"] {
+  color: rgb(var(--text-color));
+  background: var(--fill-3);
+}
 @container sample-banner (max-width: 760px) {
   .sample-catalog-controls { flex-direction: column; align-items: stretch; gap: 8px; width: 100%; }
 }

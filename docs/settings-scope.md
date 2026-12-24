@@ -44,9 +44,10 @@ partway through resumes setup on next launch.
 The completion flag applies across app versions. Profiles with settings from
 an earlier version skip setup even if their last catalog is offline.
 
-Choosing the sample library during setup starts a short tour. The tour can be
-replayed from the sample banner and ends when the user leaves that library.
-Tour progress stays in memory.
+Choosing the sample library during setup starts a short tour. It highlights
+a photo, the rating stars and the Edit action as the user tries them.
+The tour can be replayed from the sample banner and ends when the user
+leaves that library. Tour progress stays in memory.
 
 [Setup in English, dark theme](review/assets/first-run/setup-dark.jpg) ·
 [Setup in Simplified Chinese, light theme](review/assets/first-run/setup-light.jpg) ·

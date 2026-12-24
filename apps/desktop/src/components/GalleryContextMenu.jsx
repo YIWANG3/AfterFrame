@@ -15,7 +15,7 @@ import { formatKeys, shortcutLabel } from "../shortcuts/store";
 import { flattenForPicker } from "./folderTree";
 import { submenuPlacement } from "./submenuPlacement";
 
-function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, disabled = false, children }) {
+function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, disabled = false, children, action }) {
   const { t: tc } = useTranslation("common");
   const [subOpen, setSubOpen] = useState(false);
   // Where the open submenu sits, once measured (submenuPlacement).
@@ -84,6 +84,7 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, disabl
         locked || disabled ? "cursor-default text-muted2" : "cursor-pointer text-muted hover:bg-hover hover:text-text",
       ].join(" ")}
       title={locked ? tc(LOCKED_HINT_KEY) : undefined}
+      data-gallery-action={action}
       disabled={disabled}
       onClick={locked || disabled ? undefined : onClick}
     >
@@ -162,7 +163,7 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
       className="motion-popover fixed min-w-[200px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
       style={{ left: `${pos.x}px`, top: `${pos.y}px`, transformOrigin: menuOrigin(x, y, pos.x, pos.y), zIndex: Z.popover }}
     >
-      {item.asset_type !== "audio" && <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />}
+      {item.asset_type !== "audio" && <MenuItem action="edit" icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />}
       {onManageEditors && (
         <MenuItem icon={ExternalLink} label={assetIds.length > 1 ? t("gallery.menu.openWithMany", { count: assetIds.length }) : t("gallery.menu.openWith")}>
           {editors?.length > 0 && (

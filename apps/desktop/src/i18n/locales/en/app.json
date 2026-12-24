@@ -129,12 +129,12 @@
     "rate": {
       "title": "Rate a favorite",
       "hint": "Select a photo and click a star in the details panel on the right.",
-      "withKey": "Select a photo and press {{key}} to give it five stars."
+      "withKey": "Select a photo. Click a star or press {{key}} to give it five stars."
     },
     "edit": {
       "title": "Try an edit",
       "hint": "Right-click a photo and choose Edit. Use Save As to keep a copy.",
-      "withKey": "Select a photo and press {{key}} to edit it. Use Save As to keep a copy."
+      "withKey": "Right-click a photo and choose Edit, or press {{key}}. Use Save As to keep a copy."
     },
     "skip": "Skip tour",
     "back": "Previous tip",
