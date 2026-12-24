@@ -83,6 +83,11 @@ don't. GitHub has enough of those, so the PC takes no overflow: with `auto`
 and no job on it within 24 hours, the suite goes to GitHub. Run one with
 `pc` to bring it back after it was off for a day.
 
+The PC is a development machine too, and its runner works in the signed-in
+desktop. A spec run by hand while CI is on it shares the screen, the focus
+and port 42100 with it. Stop the task "AfterFrame CI runner" first, or unset
+the variable, and start it again afterwards.
+
 To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
 for that command. The prefix picks the timing estimates. Playwright still
 uses the local OS for platform checks. Omit the variable to run everything.

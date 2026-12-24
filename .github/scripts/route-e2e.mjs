@@ -7,8 +7,8 @@
 // GitHub runs five of the account's macOS jobs at once and makes the rest
 // wait (Free, Pro and Team alike), and one run's four shards take four of
 // them. Its Windows machines have no such limit in practice: the PC is there
-// for its real graphics and for being about a quarter faster than the three
-// shards. The repository variables MAC_E2E_RUNNER and WINDOWS_E2E_RUNNER say
+// for its real graphics and takes as long alone as the three shards together
+// (25 minutes). The repository variables MAC_E2E_RUNNER and WINDOWS_E2E_RUNNER say
 // what to do:
 //
 //   auto       Prefer our machine when it is idle. Check its status when

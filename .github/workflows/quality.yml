@@ -431,9 +431,12 @@ jobs:
         shard: ${{ fromJSON(needs.route-windows.outputs.shards) }}
     env:
       PYTHONUTF8: "1"
+      # Keep LF line endings. As variables, not `git config --global`: that
+      # would stay behind on the PC, where people work too.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
     steps:
-      - name: Keep LF line endings
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - if: runner.environment == 'github-hosted'
         uses: actions/setup-python@v5
