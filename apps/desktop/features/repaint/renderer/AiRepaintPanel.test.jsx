@@ -382,6 +382,18 @@ describe("a repaint started elsewhere", () => {
       expect(shown()).not.toContain("HTTP 503");
     });
 
+    it("is not left said when the app has said that of the next one", async () => {
+      await hears();
+      jobs.r1 = failed("r1", "HTTP 503: overloaded");
+      jobs.latest = jobs.r2 = running("r2");
+      await poll();
+      await show({ repaintingAssetId: "shot", followed: null });
+      jobs.r2 = jobs.latest = failed("r2", "HTTP 401: no such key");
+      await poll();
+      await show({ repaintingAssetId: "shot" });
+      expect(shown()).not.toContain("HTTP");
+    });
+
     it("is the app's to say where another tool is, though the panel is opened before it does", async () => {
       await hears({ followed: null });
       await fails();

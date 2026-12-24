@@ -96,7 +96,7 @@ export function useRepaintJob({ originAssetId, repaintingAssetId, followed, onSt
     // What was not asked for here is not said a second time when the panel is opened again.
     const isAppsToSay = whose === "photo" && !followed;
     if (isAppsToSay) setOfPhoto(null);
-    else setError(status === "failed" ? reason || "" : null);
+    setError(status === "failed" && !isAppsToSay ? reason || "" : null);
     onEnd();
     if (whose === "here" && status === "succeeded") onResult({ jobId, assetId: result.asset_id, path: result.output_path });
   }
