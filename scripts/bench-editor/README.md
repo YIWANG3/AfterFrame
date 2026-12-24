@@ -101,7 +101,7 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 - `reentry`：反复进出边框和 LUT 工具；LUT 库默认 400 个（`NLUT=1200` 可改）；LUT 强度滑块和方向键切换。
 - `close`：关掉编辑器后渲染进程的内存（噪声大，只作参考）。
 - `drags`（不在缺省里）：`STEM`（缺省 `p45`）上的指针拖动，每段 `REPS` 次加中位：`pad-drag`（拖留白的数字框，四边连着）、`pad-scrub-blur-card`（`setPad` 每帧改一次，和 `extra-layers-frame.js` 的同名段一样，作已有的基线一起报）、`radius-drag`、`bg-blur-drag`（`blur-card`）、`mockup-exposure-drag`（`camera-screen-plain`）、`lut-strength-drag`（没边框、`-blur-card`、`-palette-card`，先往 userData 写 400 个 LUT；每种拖完停下后报一次内存 `mem-at-rest…-lut`）、`text-drag`（画板上 `bar-id` 模板的字；照片上的字是 `cost` 的 `textDrag`。抓的是命中框 `[data-editor-layer-wrapper=<id>] > div` 的中间：模板字的包装元素和画板一样大，它的中间在照片上，在那里拖是平移；开头打一行命中框和 DOM 里那串字的框，R5 起 DOM 的字是透明的、只定框的大小，字由图层画布画。计时的几次之后不计时地往右拖 40 px，打出那个字拖之前和之后的 `x`、`y`（只打出来，什么都不判），再撤销）、`sticker-outline-*`（三张 600 × 600、描边 64 的贴纸：拖、拖角改大小、滚轮每次从适配放大到 5 倍和 20 倍，每事件 ms 按真滚了几下算，放大停下后报内存 `sticker-outline-mem-…`，再缩回适配）。每段报每事件的主线程毫秒（`perEventMs`）、帧、`draws`、`readbacks`，以及这段里图层画布做的图（`rasters`）、摆的次数（`layerDraws`）、做的挡过的图（`occlusionBuilds`）（`getLayerCanvas()` 的差，R5 的 C4 之前是 null）；内存是渲染进程和 GPU 进程的 `workingSetSize`，`sticker-outline-mem-…` 另报图层画布的图占的字节（`bytes`）和它的 backing（`backingBytes`，宽 × 高 × 4）。
-- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从进边框工具到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
+- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从照片的面板进画板的面板（以前是边框工具）到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
 
 `reentry` 的进工具和强度拖动也报 `readbacks`。
 

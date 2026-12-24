@@ -8,7 +8,7 @@
 //  close  : memory held after closing the editor
 //  drags  : main-thread time per event of the frame's and the layers' pointer drags (R4's I1,
 //           I4 to I6, ST), with the stage's draws and the readbacks; STEM (p45), REPS (1)
-//  thumbs : the Frame tool's template thumbnails with the depth on and a text behind (V6);
+//  thumbs : the templates' thumbnails with the depth on and a text behind (V6);
 //           a rep after the first is of thumbnails made already: one rep a launch
 // Not in the default SECTIONS: drags, thumbs.
 const fs = require("node:fs");
@@ -456,11 +456,11 @@ async function drags({ app, window, cdp, row, userDataDir }) {
 
 // ── thumbs (R4's V6) ──────────────────────────────────────────────────────────
 
-// Into the Frame tool on p24 with a depth field and a text behind the subject on the
-// photo: from the click to the set of template thumbnails made and shown
-// (getFrameThumbsMade() one more: it counts sets, not thumbnails), when each template's
-// came (its <img>, as e2e/125-frame-thumbs-main-thread counts them), the longest task
-// and the long animation frames in between, REPS times.
+// From the photo's panel to the artboard's (the Frame tool, before) on p24 with a depth
+// field and a text behind the subject on the photo: from the click to the set of template
+// thumbnails made and shown (getFrameThumbsMade() one more: it counts sets, not
+// thumbnails), when each template's came (its <img>, as e2e/125-frame-thumbs-main-thread
+// counts them), the longest task and the long animation frames in between, REPS times.
 async function thumbs({ window, row }) {
   const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
   // The right half near (as e2e/131-depth-follows-geometry's): a field of 64 × 64.
@@ -470,7 +470,9 @@ async function thumbs({ window, row }) {
   const runs = [];
   for (let rep = 0; rep < REPS; rep++) {
     await openRow(window, row);
-    await goTo(window, "layers");
+    // Not "layers", with nothing selected: the artboard's panel shows the templates, and they
+    // would be made before they are timed.
+    await goTo(window, "image");
     await pause(400);
     await api("loadTestDepth", depth);
     // Behind the near half (as 131's text): the depth's occlusion is drawn on every thumbnail.
