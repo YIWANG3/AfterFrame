@@ -228,6 +228,13 @@ function operations(chance, plain) {
       plain.setFeather(feather);
       timed = false;
     },
+    // The arrow keys in the list of LUTs, which no timer of the hook's ends.
+    browsed() {
+      const next = { ...plain.state, lut: pick([null, { id: "L", name: "L", strength: 0.5 }, { id: "M", name: "M", strength: 1 }]) };
+      both((h) => h.browse(next));
+      timed = false;
+    },
+    browseEnds: () => both((h) => h.endBrowse()),
     commitCurrent: () => both((h) => h.commitCurrent()),
     undo: () => both((h) => h.undo()),
     redo: () => both((h) => h.redo()),
@@ -305,6 +312,7 @@ function operations(chance, plain) {
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "softened", "live", "liveLayers", "recordStale",
   "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "photoLayersReset",
+  "browsed", "browsed", "browseEnds",
 ];
 
 function expectSame(plain, at) {
@@ -1147,6 +1155,37 @@ for (const strict of [false, true]) {
       run(nudged);
       expect(at()).toEqual([index, index + 1]);
       run(letGo);
+      expect(at()).toEqual([index + 1, index + 2]);
+    });
+  });
+
+  describe(`the LUTs the arrow keys pass${strict ? " (StrictMode)" : ""}`, () => {
+    const passed = (id) => (h) => h.browse({ ...h.editorStateRef.current, lut: { id, name: id, strength: 1 } });
+    beforeEach(() => {
+      mount(strict);
+      open();
+      run((h) => h.commitLayers(() => TEXT));
+    });
+
+    it("are no step however long they rest, until it is said that they have stopped", () => {
+      run(passed("x"));
+      run(passed("y"));
+      wait(5000);
+      expect([at(), editor.editorState.lut.id]).toEqual([[1, 2], "y"]);
+      run((h) => h.endBrowse());
+      expect(at()).toEqual([2, 3]);
+      run((h) => h.undo());
+      expect(editor.editorState.lut).toBe(null);
+    });
+
+    it("are not ended by the timer of a run of a layer's before them", () => {
+      run(movedTo(0.1));
+      run(passed("x"));
+      const [index] = at();
+      wait(1000);
+      run(passed("y"));
+      expect(at()).toEqual([index, index + 1]);
+      run((h) => h.endBrowse());
       expect(at()).toEqual([index + 1, index + 2]);
     });
   });

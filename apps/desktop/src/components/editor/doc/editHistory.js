@@ -26,6 +26,8 @@ const MAX_PROBLEMS = 20;
 
 // What a run of the arrow keys' moves is called (nudge): no panel's field is.
 const NUDGE = "nudge:";
+// And a run of LUTs passed with the arrow keys (browse).
+const BROWSE = "browse:";
 
 // As long as nothing is turned or straightened, nothing depends on the photo's size.
 const NO_PHOTO = { s1: { w: 1, h: 1 }, source: null };
@@ -236,6 +238,17 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     pending = signature;
   }
 
+  // The LUTs passed so far are a step: the one stopped on. Before whatever is done next, also
+  // where that is live and makes no step itself: who drags something then knows nothing of
+  // the LUTs.
+  function endBrowse() {
+    if (pending === BROWSE) flushLayerCommit();
+  }
+  const afterBrowse = (write) => (...args) => {
+    endBrowse();
+    write(...args);
+  };
+
   function commitCurrent() {
     flushLayerCommit();
     push();
@@ -441,14 +454,18 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       push();
     },
 
-    apply,
+    // Another rendition is no edit (carried): the LUTs go on being passed over it.
+    apply(state, view) {
+      if (!view?.carried) endBrowse();
+      apply(state, view);
+    },
     /** What a command of the document's makes of it, live: no step (what a drag shows on
      *  its way, as apply's of a state). Its release is one, by commitCurrent. */
-    applyDoc(make) {
+    applyDoc: afterBrowse((make) => {
       stashView();
       setLive(make(live.doc));
-    },
-    applyLayers,
+    }),
+    applyLayers: afterBrowse(applyLayers),
     record(state, view) {
       flushLayerCommit();
       apply(state, view);
@@ -522,6 +539,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
         command(make);
         return;
       }
+      endBrowse();
       stashView();
       setLive(make(live.doc));
     },
@@ -558,6 +576,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     endNudge() {
       if (pending?.startsWith(NUDGE)) flushLayerCommit();
     },
+    /** The state with the LUT the arrow keys are on, of those they pass in the list: all they
+     *  pass is one step. Who browses says when they have stopped (endBrowse); whatever is done
+     *  before that makes the step first, so that it never goes into another one. */
+    browse: (state) => coalesce(BROWSE, () => apply(state)),
+    endBrowse,
     /** What a command makes of the document, in a run of those of one `signature` that is
      *  one step, as commitLayersCoalesced's: the inspector's writes of a node its eye hides
      *  (hiddenLayers.writeHiddenNode). `make(doc, head)`: `head` the current step's

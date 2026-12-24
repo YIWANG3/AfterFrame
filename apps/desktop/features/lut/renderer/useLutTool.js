@@ -25,6 +25,7 @@ import {
   releaseLutWorkers, thumbnailConcurrency,
 } from "./lut/lutPool";
 import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
+import { createThumbStore } from "./lut/thumbStore";
 
 // A crop or an angle still moving under the open tool (an undo or redo, held down)
 // has the thumbnails made again once it has been still this long.
@@ -34,6 +35,8 @@ const THUMB_SETTLE_MS = 200;
 // the view, the crop and the strength have been still for as long.
 const ROI_SETTLE_MS = 150;
 const ROI_ONE_WORKER_PX = 4e6; // a larger one is graded by as many as a save
+// The arrow keys have stopped on a LUT once none was pressed for this long.
+const BROWSE_REST_MS = 700;
 
 // One scan shared by every editor session: rescanning on each open is cheap
 // (the main process caches headers) but there is no need to.
@@ -65,30 +68,59 @@ function errorCode(error) {
   return error instanceof LutError ? error.code : error?.code || "failed";
 }
 
-// `base` and `baseReady` come from useLutSource (what the LUT grades, and
+// The list as it is left, for as long as the same photo is open (`stay`): what is searched
+// for, the groups that are shut, how far it is scrolled ({ current }, the panel's to write), and
+// the cell the keyboard moves from, { groupKey, id }: a LUT can sit in Favourites or Recent as
+// well as in its own group, so the id alone is not a place.
+const listOf = (stay) => ({ stay, query: "", collapsed: new Set(), scrollTop: { current: 0 }, cursor: null });
+
+// `opening`: which opening of the editor it is (useOpening's openingOf): what is left of the
+// photo before is not this one's. `apply` shows a state, `record` makes it a step; `browse`
+// and `endBrowse` are useEditDocument's, for the arrow keys. `prepareSource`: useLutSource's
+// prepare. `base` and `baseReady` come from useLutSource (what the LUT grades, and
 // whether that picture is on screen yet); `discreteRotationDeg`, `flipX`
 // and `flipY` turn the graded preview like the photo, and with `freeAngle` and
 // `normalizedCrop` the thumbnails too; `roi` is the sharp raster laid over the
 // preview, if there is one (useRoiRaster), and is not graded while the pointer
 // holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`).
 export function useLutTool({
-  open, active, previewSource, editorStateRef, lut,
+  open, opening, active, previewSource, editorStateRef, lut,
   base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
   freeAngle = 0, normalizedCrop = null, roi = null, roiBusy = false, viewTransform = null,
-  apply, record, pushToast,
+  apply, record, browse = apply, endBrowse = () => record(editorStateRef.current), prepareSource, pushToast,
 }) {
   const { t } = useTranslation("lut");
   const [library, setLibrary] = useState(cachedLibrary);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [query, setQuery] = useState("");
   const [errors, setErrors] = useState({}); // id → code
   const [grades] = useState(() => createGradedPreviews((preview, { id, revision }) => gradeCanvas(preview, id, 1, { revision })));
   const [, gradeLanded] = useReducer((count) => count + 1, 0);
   const [failed, setFailed] = useState(null); // { key, revision, source }: the grade that could not be made
   const [comparing, setComparing] = useState(false);
-  const [thumbVersion, setThumbVersion] = useState(0);
-  const thumbsRef = useRef(new Map()); // id → JPEG data URL (null: the LUT is broken), for thumbBase
+  const stopComparing = useCallback(() => setComparing(false), []);
+  const [thumbs] = useState(createThumbStore);
+
+  const stay = open ? opening : null;
+  const [list, setList] = useState(() => listOf(stay));
+  if (list.stay !== stay) setList(listOf(stay));
+  const { query, collapsed, scrollTop, cursor } = list;
+  const setQuery = useCallback((next) => setList((l) => ({ ...l, query: next })), []);
+  const setCursor = useCallback((next) => setList((l) => ({ ...l, cursor: next })), []);
+
+  // What the callbacks below act on, as it is by then: they stay the same ones, or every cell
+  // of the list would be drawn again with each render of the editor.
+  const latestRef = useRef(null);
+  latestRef.current = { stay, base, editorStateRef, apply, record, browse, endBrowse, prepareSource };
+  const stateNow = useCallback(() => latestRef.current.editorStateRef.current, []);
+
+  // An error said again, or none where none was, renders nothing.
+  const errorsRef = useRef(errors);
+  const setError = useCallback((id, code) => {
+    if (errorsRef.current[id] === code) return;
+    errorsRef.current = { ...errorsRef.current, [id]: code };
+    setErrors(errorsRef.current);
+  }, []);
 
   const refreshingRef = useRef(null);
   const refresh = useCallback(() => {
@@ -105,7 +137,7 @@ export function useLutTool({
         // for the new one; one still waiting for it doesn't, so it is queued here.
         for (const [id, revision] of next.revisions) {
           if (!before?.has(id) || before.get(id) === revision) continue;
-          thumbsRef.current.delete(id);
+          thumbs.drop(id);
           retriesRef.current.delete(id);
           if (wantedRef.current.has(id) && !queueRef.current.includes(id)) queueRef.current.push(id);
         }
@@ -121,7 +153,7 @@ export function useLutTool({
       }
     })();
     return refreshingRef.current;
-  }, []);
+  }, [thumbs]);
 
   // Scan when the tool is first shown in a session, and again whenever the
   // window comes back to the front while it's open: LUTs dropped into (or
@@ -133,8 +165,6 @@ export function useLutTool({
   useEffect(() => {
     if (!open) {
       scannedRef.current = false;
-      clearTimeout(stepCommitRef.current);
-      setCursor(null);
       // Closed: the workers' parsed tables and the text caches go too.
       releaseLutWorkers();
       grades.clear();
@@ -168,20 +198,53 @@ export function useLutTool({
     const rank = new Map(res.recent.map((rid, i) => [rid, i]));
     setLibrary((lib) => {
       if (!lib) return lib;
-      const next = { ...lib, luts: lib.luts.map((l) => ({ ...l, recent: rank.has(l.id) ? rank.get(l.id) : -1 })) };
+      const next = {
+        ...lib,
+        luts: lib.luts.map((l) => {
+          const recent = rank.get(l.id) ?? -1;
+          return l.recent === recent ? l : { ...l, recent };
+        }),
+      };
       cachedLibrary = next;
       return next;
     });
   }, []);
 
-  // Which cell the keyboard moves from: a LUT can sit in Favourites or Recent
-  // as well as in its own group, so the id alone is not a place.
-  const [cursor, setCursor] = useState(null); // { groupKey, id }
-  const stepCommitRef = useRef(null);
+  // The LUT the arrow keys are on, before they have stopped: { id, groupKey, timer }.
+  const browsedRef = useRef(null);
+  // They have: it becomes a step, and a recent one, if it is still on (an undo made it a step
+  // and took it off).
+  const flushBrowse = useCallback(() => {
+    const browsed = browsedRef.current;
+    if (!browsed) return;
+    clearTimeout(browsed.timer);
+    browsedRef.current = null;
+    latestRef.current.endBrowse();
+    if (stateNow().lut?.id === browsed.id) void noteUsed(browsed.id, browsed.groupKey);
+  }, [stateNow, noteUsed]);
+  // The list is left: what it had on its way ends. By another photo, or as the editor closes,
+  // it is dropped: the edit there is by then is not the one it was of.
+  useLayoutEffect(() => {
+    if (!active) return undefined;
+    return () => {
+      stopComparing();
+      if (latestRef.current.stay === stay) {
+        flushBrowse();
+        return;
+      }
+      clearTimeout(browsedRef.current?.timer);
+      browsedRef.current = null;
+    };
+  }, [active, stay, flushBrowse, stopComparing]);
+  // The button that is held for it goes with the LUT.
+  useLayoutEffect(() => {
+    if (!lutId) stopComparing();
+  }, [lutId, stopComparing]);
 
   const select = useCallback((entry, groupKey = null) => {
-    clearTimeout(stepCommitRef.current);
-    const s = editorStateRef.current;
+    flushBrowse();
+    const s = stateNow();
+    const { record } = latestRef.current;
     if (!entry || s.lut?.id === entry.id) {
       record({ ...s, lut: null });
       return;
@@ -189,33 +252,35 @@ export function useLutTool({
     setCursor({ groupKey, id: entry.id });
     record({ ...s, lut: { id: entry.id, name: entry.name, strength: startStrength(s.lut) } });
     void noteUsed(entry.id, groupKey);
-  }, [editorStateRef, record, noteUsed]);
+  }, [stateNow, flushBrowse, noteUsed, setCursor]);
 
   // The arrow keys browse: each press shows the next LUT at once, but only
   // the one the user stops on becomes an undo step (and a recent one), so
-  // flicking through fifty LUTs isn't fifty undos.
+  // flicking through fifty LUTs isn't fifty undos. Whatever is done before
+  // that ends the run in the history, a step of its own (editHistory.browse).
   const browseTo = useCallback((entry, groupKey) => {
-    const s = editorStateRef.current;
+    const s = stateNow();
     setCursor({ groupKey, id: entry.id });
-    apply({ ...s, lut: { id: entry.id, name: entry.name, strength: startStrength(s.lut) } });
-    clearTimeout(stepCommitRef.current);
-    stepCommitRef.current = setTimeout(() => {
-      record(editorStateRef.current);
-      void noteUsed(entry.id, groupKey);
-    }, 700);
-  }, [editorStateRef, apply, record, noteUsed]);
-  useEffect(() => () => clearTimeout(stepCommitRef.current), []);
+    latestRef.current.browse({ ...s, lut: { id: entry.id, name: entry.name, strength: startStrength(s.lut) } });
+    clearTimeout(browsedRef.current?.timer);
+    browsedRef.current = { id: entry.id, groupKey, timer: setTimeout(flushBrowse, BROWSE_REST_MS) };
+  }, [stateNow, flushBrowse, setCursor]);
 
-  // Live while dragging (no history entry), recorded once on release.
+  // Live while dragging (no history entry), recorded once on release. A LUT that begins to
+  // show on a RAW that is still the camera's JPEG asks for the render it is graded on, as
+  // opening the list does.
   const setStrength = useCallback((value, { commit = false } = {}) => {
-    const s = editorStateRef.current;
+    flushBrowse();
+    const s = stateNow();
     if (!s.lut) return;
+    const { base: gradedOn, apply, record, prepareSource: ask } = latestRef.current;
     const next = { ...s, lut: { ...s.lut, strength: Math.min(1, Math.max(0, value)) } };
+    if (gradedOn === "embedded" && s.lut.strength === 0 && next.lut.strength > 0) void ask?.();
     if (commit) {
       record(next);
       writePref(STRENGTH_PREF, next.lut.strength);
     } else apply(next);
-  }, [editorStateRef, apply, record]);
+  }, [stateNow, flushBrowse]);
 
   // ── graded preview ──────────────────────────────────────────────────────
   // Again for another version of the LUT's file, too: until that grade is there, the old
@@ -228,7 +293,7 @@ export function useLutTool({
     setFailed(null);
     if (!gradeKey) return undefined;
     const chosen = { id: gradeKey, revision: gradeRevision };
-    const isGood = () => setErrors((e) => (e[gradeKey] ? { ...e, [gradeKey]: undefined } : e));
+    const isGood = () => setError(gradeKey, undefined);
     if (grades.get(previewSource, chosen)) { // from before
       isGood();
       return undefined;
@@ -242,10 +307,10 @@ export function useLutTool({
       }, (error) => {
         if (cancelled) return;
         setFailed({ key: gradeKey, revision: gradeRevision, source: previewSource });
-        setErrors((e) => ({ ...e, [gradeKey]: errorCode(error) }));
+        setError(gradeKey, errorCode(error));
       });
     return () => { cancelled = true; };
-  }, [grades, gradeKey, gradeRevision, previewSource]);
+  }, [grades, gradeKey, gradeRevision, previewSource, setError]);
   const grading = !!gradeKey && !made && !isFailed;
   // Switching from one LUT to another keeps showing the previous grade until
   // the new one is ready (~0.1 s), rather than flashing the ungraded photo in
@@ -385,7 +450,8 @@ export function useLutTool({
   // The photo as the crop leaves it, ungraded, small: its layer before the LUT
   // (lutThumb.js), drawn from the preview and read back in a worker
   // (inMemoryCopy), so nothing here waits for the GPU; each LUT is applied to a
-  // copy of its pixels. Cached per photo state, made only for the
+  // copy of its pixels. Kept as long as the photo is as it was, the list left
+  // and opened again too (thumbStore.js), made only while it is open, for the
   // cells on screen (the panel asks through requestThumb), a few at a time.
   // None while the picture is about to be replaced (a RAW's Apple render on
   // its way): they'd be of the camera's JPEG, and thrown away in a moment.
@@ -415,8 +481,10 @@ export function useLutTool({
   }, [thumbPicture]);
   // Its pixels, { key, width, height, pixels }, once read: none of another picture's.
   const [thumbRead, setThumbRead] = useState(null);
+  const thumbBase = thumbRead && thumbRead.key === thumbPlan?.key ? thumbRead : null;
+  const isRead = !!thumbBase;
   useEffect(() => {
-    if (!thumbPlan) return undefined;
+    if (!thumbPlan || isRead) return undefined;
     const { key, source, plan } = thumbPlan;
     let alive = true;
     const canvas = document.createElement("canvas");
@@ -432,8 +500,15 @@ export function useLutTool({
       }, (error) => console.warn("[useLutTool] the thumbnails' picture could not be read:", error?.message || error))
       .finally(() => releaseCanvasImage(canvas));
     return () => { alive = false; };
-  }, [thumbPlan]);
-  const thumbBase = thumbRead && thumbRead.key === thumbPlan?.key ? thumbRead : null;
+  }, [thumbPlan, isRead]);
+  // Those of another picture go, at once. The list left keeps them; another photo doesn't.
+  useEffect(() => {
+    if (active) thumbs.begin(thumbPlan?.key ?? null);
+  }, [active, thumbPlan, thumbs]);
+  useEffect(() => () => {
+    thumbs.begin(null);
+    setThumbRead(null);
+  }, [stay, thumbs]);
 
   const queueRef = useRef([]);
   const inFlightRef = useRef(new Set()); // { id, base, revision }
@@ -448,13 +523,11 @@ export function useLutTool({
   const thumbBaseRef = useRef(thumbBase);
   thumbBaseRef.current = thumbBase;
   useEffect(() => {
-    thumbsRef.current = new Map();
     // A cell that had its thumbnail asks for the new one. One still waiting
     // doesn't (its observer has nothing new to say), so whatever was queued,
     // under way or asked for before there was a picture is queued here.
     queueRef.current = thumbBase ? [...wantedRef.current.keys()] : [];
     retriesRef.current = new Map();
-    setThumbVersion((v) => v + 1);
     pumpRef.current();
   }, [thumbBase]);
 
@@ -464,12 +537,12 @@ export function useLutTool({
     while (inFlightRef.current.size < limit && queueRef.current.length) {
       const id = queueRef.current.shift();
       const base = thumbBaseRef.current;
-      if (!base || thumbsRef.current.has(id)) continue;
+      if (!base || thumbs.has(id)) continue;
       // Under way for the picture before, or by the file before, is no reason to skip it.
       const revision = revisionOf(id);
       if ([...inFlightRef.current].some((job) => job.id === id && job.base === base && job.revision === revision)) continue;
       const job = { id, base, revision };
-      const isPast = () => base !== thumbBaseRef.current || revision !== revisionOf(id);
+      const isPast = () => base.key !== thumbs.key || revision !== revisionOf(id);
       inFlightRef.current.add(job);
       gradePixels(id, base.pixels.slice(), 1, { revision })
         .then((pixels) => {
@@ -479,9 +552,9 @@ export function useLutTool({
           canvas.width = base.width;
           canvas.height = base.height;
           canvas.getContext("2d", IN_MEMORY).putImageData(new ImageData(pixels, base.width, base.height), 0, 0);
-          thumbsRef.current.set(id, canvas.toDataURL("image/jpeg", 0.85));
+          thumbs.set(id, canvas.toDataURL("image/jpeg", 0.85));
           releaseCanvasImage(canvas);
-          setErrors((e) => (e[id] ? { ...e, [id]: undefined } : e));
+          setError(id, undefined);
         })
         .catch((error) => {
           if (isPast()) return;
@@ -489,15 +562,14 @@ export function useLutTool({
           retriesRef.current.set(id, tries);
           if (isLutFault(error) || tries >= 3) {
             // The file itself is at fault (or it keeps failing): say so.
-            thumbsRef.current.set(id, null);
-            setErrors((e) => ({ ...e, [id]: errorCode(error) }));
+            thumbs.set(id, null);
+            setError(id, errorCode(error));
           } else {
             queueRef.current.push(id); // a hiccup: try again
           }
         })
         .finally(() => {
           inFlightRef.current.delete(job);
-          setThumbVersion((v) => v + 1);
           pumpRef.current();
         });
     }
@@ -505,10 +577,10 @@ export function useLutTool({
 
   const requestThumb = useCallback((id) => {
     wantedRef.current.set(id, (wantedRef.current.get(id) || 0) + 1);
-    if (!thumbBaseRef.current || thumbsRef.current.has(id) || queueRef.current.includes(id)) return;
+    if (!thumbBaseRef.current || thumbs.has(id) || queueRef.current.includes(id)) return;
     queueRef.current.push(id);
     pumpRef.current();
-  }, []);
+  }, [thumbs]);
   const cancelThumb = useCallback((id) => {
     const left = Math.max(0, (wantedRef.current.get(id) || 0) - 1);
     if (left) {
@@ -518,7 +590,6 @@ export function useLutTool({
     wantedRef.current.delete(id);
     queueRef.current = queueRef.current.filter((x) => x !== id);
   }, []);
-  const thumbFor = useCallback((id) => thumbsRef.current.get(id), []);
 
   // ── library actions ─────────────────────────────────────────────────────
   const afterImport = useCallback(async (res) => {
@@ -604,9 +675,9 @@ export function useLutTool({
     }
     forgetLut(entry.id);
     grades.forgetLut(entry.id);
-    if (editorStateRef.current.lut?.id === entry.id) select(null);
+    if (stateNow().lut?.id === entry.id) select(null);
     await refresh();
-  }, [editorStateRef, grades, refresh, select, pushToast, t]);
+  }, [stateNow, grades, refresh, select, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);
@@ -658,16 +729,33 @@ export function useLutTool({
     }
     return out;
   }, [library, query, view.filter, view.hideLog]);
+  // One group opened or shut; without a key all of them: opened where every one is shut.
+  const toggleCollapsed = useCallback((key = null) => setList((l) => {
+    const next = new Set(l.collapsed);
+    if (key !== null) {
+      if (!next.delete(key)) next.add(key);
+      return { ...l, collapsed: next };
+    }
+    const keys = groups.map((g) => g.key);
+    return { ...l, collapsed: new Set(keys.every((k) => next.has(k)) ? [] : keys) };
+  }), [groups]);
+
+  // Why the LUT that is on can't be applied: a code of the errors', "missing" also where it was
+  // moved or deleted in Finder since (the library is read again as the window comes back); null
+  // where it can. Said before a save fails.
+  const entry = lutId ? library?.luts.find((l) => l.id === lutId) : null;
+  const isGone = !!lutId && !!library && !loading && !entry;
+  const fault = lutId ? (isGone ? "missing" : errors[lutId] || entry?.error || null) : null;
 
   return {
-    library, loading, importing, query, setQuery, groups, errors,
-    refresh, select, browseTo, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
+    library, loading, importing, query, setQuery, groups, collapsed, toggleCollapsed, scrollTop, errors, fault,
+    refresh, select, browseTo, flushBrowse, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
     setLogMark, toggleFavorite, trash, view, setView,
-    gradedPreview, gradedId, gradedRevision, grading, comparing, setComparing,
+    gradedPreview, gradedId, gradedRevision, grading, comparing, setComparing, stopComparing,
     gradedTransformed, shown, strength, base, grader, versionOf,
     gradedRoi, gradeCurrent, whenGraded,
     prepare, isReady, gradeOf, forget: grades.forget,
-    requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,
+    requestThumb, cancelThumb, thumbs, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,
   };
 }
 

@@ -23,6 +23,8 @@ export const lutTestApi = {
     errors,
     pool: lutPoolInfo(),
   }),
+  // How many LUTs' thumbnails there are, the list open or left (thumbStore.js).
+  getLutThumbCount: ({ lutTool }) => lutTool.thumbs.size,
   refreshLuts: async ({ lutTool }) => {
     const next = await lutTool.refresh();
     return next?.luts?.length ?? 0;

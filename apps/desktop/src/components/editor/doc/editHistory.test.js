@@ -642,6 +642,95 @@ describe("what the arrow keys move", () => {
   });
 });
 
+// The arrow keys in the list of LUTs (useLutTool's browseTo): only the one they stop on is a step.
+describe("the LUTs the arrow keys pass", () => {
+  const pass = (...ids) => ids.forEach((id) => h.browse({ ...h.state, lut: { id, name: id, strength: 1 } }));
+  const lutOn = () => h.state.lut?.id ?? null;
+  const [frame, moved] = [builtin("bar-id"), (doc) => setNodeFields(doc, "a", { opacity: 0.5 })];
+  beforeEach(() => h.commitLayers([text("a")]));
+
+  it("are one step however many, once it is said that they have stopped; one undo takes it back", () => {
+    pass("x", "y", "z");
+    expect([h.index, h.steps.length, lutOn(), h.isOnItsWay(h.live)]).toEqual([1, 2, "z", true]);
+    h.endBrowse();
+    h.endBrowse();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+    h.undo();
+    expect(lutOn()).toBe(null);
+  });
+
+  it("back at the one they began on are no step", () => {
+    pass("x");
+    h.endBrowse();
+    pass("y", "x");
+    h.endBrowse();
+    expect([h.index, h.steps.length]).toEqual([2, 3]);
+  });
+
+  // Each: what is done, what is seen of it, and what is then let go of.
+  it.each([
+    ["a command", () => h.command(moved), () => h.layers[0].opacity === 0.5],
+    ["a template", () => h.applyTemplate(frame), () => !!frameOf(h.live.doc)],
+    ["a commit", () => h.record({ ...h.state, quarterTurns: 1 }), () => h.state.quarterTurns === 1],
+    ["a turn", () => h.recordGeometry(turnGeometry(geometryOf(h.live), 1)), () => h.state.quarterTurns === 1],
+    ["layers put in", () => h.commitLayers([...h.layers, text("b")]), () => h.layers.length === 2],
+    ["typing in a panel", () => h.commitLayersCoalesced(withLayer(h.layers, "a", { text: "ab" }), "a:text"), () => h.layers[0].text === "ab"],
+    ["a key that moves a layer", () => h.nudge(["a"], moved), () => h.layers[0].opacity === 0.5],
+    ["the softness", () => h.setFeather(0.3), () => h.feather === 0.3],
+    ["a layer dragged", () => { h.applyDoc(moved); h.applyDoc(moved); }, () => h.layers[0].opacity === 0.5],
+    ["layers changed live", () => h.applyLayers(withLayer(h.layers, "a", { x: 0.9 })), () => h.layers[0].x === 0.9],
+    ["the crop dragged", () => { h.apply(ANGLED); h.apply({ ...ANGLED, freeAngle: 8 }, { stash: false }); }, () => h.state.freeAngle === 8],
+  ])("become a step before %s, which is another, and is taken back alone", (_what, act, isDone) => {
+    pass("x", "y");
+    act();
+    h.commitCurrent();
+    expect([h.index, h.steps.length, isDone()]).toEqual([3, 4, true]);
+    h.undo();
+    expect([lutOn(), isDone()]).toEqual(["y", false]);
+    h.undo();
+    expect([lutOn(), h.layers.map(({ id }) => id)]).toEqual([null, ["a"]]);
+  });
+
+  it("become a step before a slider of the camera's is dragged", () => {
+    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    const { index } = h;
+    const radius = () => frameOf(h.live.doc).params.mockup.radius;
+    const was = radius();
+    pass("x");
+    for (const to of [4, 9]) h.setMockup({ radius: to }, { live: true });
+    h.setMockup({ radius: 9 });
+    expect([h.index, lutOn(), radius()]).toEqual([index + 2, "x", 9]);
+    h.undo();
+    expect([lutOn(), radius()]).toEqual(["x", was]);
+  });
+
+  it("are what an undo takes back, and nothing before them; a redo has them again", () => {
+    pass("x", "y");
+    h.undo();
+    expect([lutOn(), h.layers.length]).toEqual([null, 1]);
+    h.redo();
+    expect(lutOn()).toBe("y");
+  });
+
+  it("go on over another rendition of the photo, which is no edit", () => {
+    pass("x");
+    carryTo(OTHER_SHAPE);
+    h.setPhoto({ s1: OTHER_SHAPE, source: { assetId: 1, path: "/a.jpg" } });
+    expect(h.index).toBe(1);
+    pass("y");
+    h.endBrowse();
+    expect([h.index, h.steps.length, lutOn()]).toEqual([2, 3, "y"]);
+  });
+
+  it("are nothing of the next photo", () => {
+    pass("x");
+    h.end();
+    open(OTHER_SHAPE, "/b.jpg");
+    h.endBrowse();
+    expect([h.index, h.steps.length, lutOn()]).toEqual([0, 1, null]);
+  });
+});
+
 describe("a frame's text that says what the photo's data say", () => {
   it("keeps its source while it is moved, and the words once it is retyped", () => {
     const tokenSource = { content: "{camera_model}" };

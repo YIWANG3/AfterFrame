@@ -177,6 +177,13 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       edits.nudge(ids, make);
     }),
     endNudge: rendering(edits.endNudge),
+    /** The LUTs the arrow keys pass (editHistory.browse): one step once they have stopped, which
+     *  is for the LUT tool to say (endBrowse), or before the next thing that is done. */
+    browse: rendering((state) => {
+      clearTimeout(session.layerCommitTimer);
+      edits.browse(state);
+    }),
+    endBrowse: rendering(edits.endBrowse),
     flushLayerCommit: rendering(edits.flushLayerCommit),
     commitCurrent: rendering(edits.commitCurrent),
     recordGeometry: rendering(edits.recordGeometry),
