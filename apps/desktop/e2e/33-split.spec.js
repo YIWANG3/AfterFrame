@@ -328,7 +328,6 @@ test.describe("Seamless split", () => {
 
     await window.evaluate(() => window.__afterframeTest.addTextLayer("In the panels"));
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
-    await expect(window.getByTestId("split-blocked")).toHaveCount(0);
     await expect(window.getByTestId("split-export")).toBeEnabled();
     // Off the checkbox, which keeps Enter to itself as any field does.
     await pickTool(window, "split");

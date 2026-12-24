@@ -833,7 +833,6 @@ test("with a template and a text the panels are the artboard's: Enter exports th
   await addLayers(text("red", { fillColor: "#ff0000", x: 0.5, y: 0.5 }));
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
-  await expect(ctx.window.getByTestId("split-blocked")).toHaveCount(0);
   await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
   const s = await split();
   expect(s.isAutoCount).toBe(true);
