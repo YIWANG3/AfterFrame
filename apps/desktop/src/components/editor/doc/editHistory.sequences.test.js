@@ -41,15 +41,22 @@ const FAILED = {
   "a ratio that is the photo's own turned on the way only (artboardCommands.followTurn)": [8692507, 69121140, 84516303, 151123947, 177410926, 203488447],
   "the same layers after a layout that was kept for longer than its layers (boardTransition.read)": [10368171, 173431224, 300572230],
 };
+// And those on pictures made of the photo (photoSources.test.js has the tests).
+const FAILED_ON_PICTURES = {
+  "what is attached to a photo seen whole, once it is cropped on the other picture (photoSources.carriedOver)": [2339470526],
+  "a crop that is a part of one picture and all of another (photoSources.carriedOver)": [3523955516, 4014296694, 4201761604],
+};
 
 describe("the history over the edits that failed once", () => {
-  for (const [why, seeds] of Object.entries(FAILED)) {
-    it.each(seeds)(`${why}: seed %i`, (seed) => {
-      const report = newReport();
-      const edit = runEdit(seed, report);
-      walk(edit, edit.fail);
-      expect(report.steps).toBe(STEPS);
-    });
+  for (const [failed, options] of [[FAILED], [FAILED_ON_PICTURES, { pictures: true }]]) {
+    for (const [why, seeds] of Object.entries(failed)) {
+      it.each(seeds)(`${why}: seed %i`, (seed) => {
+        const report = newReport();
+        const edit = runEdit(seed, report, options);
+        walk(edit, edit.fail);
+        expect(report.steps).toBe(STEPS);
+      });
+    }
   }
 });
 

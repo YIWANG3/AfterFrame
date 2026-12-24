@@ -12,7 +12,7 @@ import { photoOf, setGeometry } from "./commands";
 import { docFromLegacy } from "./legacy";
 import { gathered } from "./nodeTree";
 import {
-  ORIGINAL, addSource, carriedOver, isOnOriginal, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource,
+  ORIGINAL, addSource, carriedOver, isOnOriginal, onNextRendition, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource,
 } from "./photoSources";
 
 const PHOTO = 3 / 2;
@@ -291,6 +291,73 @@ describe("from picture to picture and home again", () => {
     doc = deepFreeze(setGeometry(doc, { ...geometryOf(doc), crop }));
     expect(geometryOf(used(doc, "s1")).crop).toEqual(closeTo(held));
   });
+});
+
+// A RAW of 3:2 whose camera's JPEG is 16:9, all of which is 27/32 of the height of its own render.
+describe("where the photo has another rendition than a picture was made of", () => {
+  const JPEG = 16 / 9;
+  const IN_RAW = PHOTO / JPEG;
+  const patched = (doc, patch) => deepFreeze(setGeometry(doc, { ...geometryOf(doc), ...patch }));
+  // The photo on the other one, and its pictures of the same of it; a crop is the caller's.
+  function rendered(doc, s1Aspect) {
+    const { s1, ...others } = doc.sources;
+    const next = { ...s1, s1Aspect };
+    for (const entry of Object.values(others)) onNextRendition(entry, { from: s1, to: next, by: [1, s1Aspect / s1.s1Aspect] });
+    return deepFreeze({ ...doc, sources: { ...others, s1: next } });
+  }
+  // The render, seen whole, with s2, a repaint of the JPEG.
+  const repainted = (aspect = "free") => patched(rendered(used(taken(docOf(null, JPEG), "s2", JPEG), "s1"), PHOTO), { aspect });
+
+  // The box is all there is either way: choosing the ratio leaves it.
+  it.each([["original", "16:9"], ["free", "original"]])("a ratio chosen on the picture is of that: %s, then %s", (before, after) => {
+    const doc = patched(used(repainted(before), "s2"), { aspect: after });
+    expect(geometryOf(doc).crop).toEqual(WHOLE);
+    const home = used(doc, "s1");
+    expect(geometryOf(home)).toMatchObject({ aspect: after, crop: closeTo({ ...WHOLE, h: IN_RAW }) });
+    expect(geometryOf(used(home, "s2"))).toEqual(geometryOf(doc));
+  });
+
+  it("the photo whole is that again where nothing was chosen on the picture", () => {
+    const doc = repainted("original");
+    const home = used(used(doc, "s2"), "s1");
+    expect(geometryOf(home)).toEqual(geometryOf(doc));
+    expect(photoOf(home).children).toEqual(photoOf(doc).children);
+  });
+
+  // Seen whole, it is at the same fractions of either; in a crop, over the same of the scene.
+  it("what is attached is where it is in the crop that was made on the picture", () => {
+    const whole = used(repainted(), "s2");
+    expect(nodeOf(whole, "t").anchor).toEqual({ u: 0.2, v: 0.4 });
+    const doc = patched(whole, { aspect: "1:1", crop: { cx: 0.7, cy: 0.35, w: 0.3375, h: 0.6 } });
+    const home = used(doc, "s1");
+    expect(geometryOf(home).crop).toEqual(closeTo({ cx: 0.7, cy: 0.5 - 0.15 * IN_RAW, w: 0.3375, h: 0.6 * IN_RAW }));
+    expect(nodeOf(home, "t").anchor).toEqual(closeTo({ u: 0.2, v: 0.5 - 0.1 * IN_RAW }));
+    const back = used(home, "s2");
+    expect([geometryOf(back), photoOf(back).children]).toEqual([geometryOf(doc), photoOf(doc).children]);
+  });
+
+  // s2 is of the JPEG in the render's shape, s3 of the render: over the same of the scene all of
+  // the one is all of the other, and more than the JPEG that is the photo again.
+  it("all of one picture, that is all of another as a part, is on the photo the same by way of that", () => {
+    const doc = rendered(taken(rendered(used(taken(docOf(null, JPEG), "s2", PHOTO), "s1"), PHOTO), "s3", 4 / 3), JPEG);
+    const [home, round] = [used(doc, "s1"), used(used(doc, "s2"), "s1")];
+    expect(geometryOf(home).crop).toEqual(closeTo({ cx: 0.5, cy: 0.5, w: IN_RAW, h: 1 }));
+    expect([geometryOf(round), photoOf(round).children]).toEqual([geometryOf(home), photoOf(home).children]);
+  });
+});
+
+// Two thirds of the height of an upright picture, which is all of a square one.
+it("a crop that is a part of one picture and all of another is that part on the way back", () => {
+  let doc = taken(docOf(), "s2", 2 / 3);
+  doc = deepFreeze(setGeometry(doc, { ...geometryOf(doc), crop: { ...WHOLE, h: 2 / 3 } }));
+  const { geometry, children } = photoOf(doc);
+  doc = taken(doc, "s3", 1);
+  expect(geometryOf(doc).crop).toEqual(WHOLE);
+  const onSquare = photoOf(doc).children;
+  doc = used(doc, "s2");
+  expect(geometryOf(doc).crop).toBe(geometry.crop);
+  photoOf(doc).children.forEach((node, i) => expect(node).toBe(children[i]));
+  expect(photoOf(used(doc, "s3")).children).toEqual(onSquare);
 });
 
 describe("a picture whose file is another by now", () => {

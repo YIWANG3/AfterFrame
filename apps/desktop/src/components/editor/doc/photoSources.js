@@ -106,30 +106,24 @@ const allSettled = (part) => Object.fromEntries(Object.entries(part).map(([key, 
 const cropBy = (crop, by) => allSettled(scaledCrop(crop, by));
 const nodeBy = (node, by) => ({ ...node, ...allSettled(scaledOnPhoto(node, by)) });
 
-// What was carried → { from, at, on }: what it was before it was carried at all, and how the
-// photo lies in the picture that was on, and in the one this is on. Carried on it is worked
-// out from that again, and where it comes back it is that very thing: from picture to picture
-// and home again, by whatever way, no digit is lost.
+// What was carried, the photo's geometry or a node → { from, at, on }: what it was before it
+// was carried at all, and how the photo lies in the picture that was on, and in the one this
+// is on. Carried on it is worked out from that again, and where it comes back it is that very
+// thing: from picture to picture and home again, by whatever way, no digit is lost, and a crop
+// that had to be held inside a picture is as large as it was. Whatever is done to either makes
+// another object of it, of which nothing is known: it was made where it is.
 const carriedFrom = new WeakMap();
-function originOf(item, was) {
-  const known = carriedFrom.get(item);
-  return known && isSame(known.on, was) ? known : { from: item, at: was };
-}
 
-// `seen`: how the photo is seen to lie in the picture it goes to, where that is not how it
-// does (carriedOver).
-function carried(item, was, is, make, seen = is) {
-  if (isSame(was, is)) return item;
-  const { from, at } = originOf(item, was);
+function carriedNode(node, was, is) {
+  // A wash has no point: it covers the photo, whatever its shape.
+  if (!node.anchor || isSame(was, is)) return node;
+  const known = carriedFrom.get(node);
+  const { from, at } = known && isSame(known.on, was) ? known : { from: node, at: was };
   if (isSame(is, at)) return from;
-  const made = make(from, over(seen, at));
+  const made = nodeBy(from, over(is, at));
   carriedFrom.set(made, { from, at, on: is });
   return made;
 }
-
-// A geometry whose crop had to be held inside the picture it is on → what it was before: from
-// there on to a picture that has the room, it is as large as it was.
-const heldFrom = new WeakMap();
 
 // The geometry with its crop inside the photo, `px` large. One that is inside is left alone,
 // to the edge itself; one that is not is held in as the crop tool holds one. A crop that may
@@ -138,9 +132,7 @@ function heldInside(geometry, px) {
   const { w, h } = d4Dims(geometry.orient, px.w, px.h);
   if (geometry.overflow || cropFits(geometry, { w, h }, 1e-9 * Math.min(w, h))) return geometry;
   const { crop } = settle({ crop: geometry.crop, zoom: 1, angle: geometry.angle }, { width: w, height: h });
-  const held = { ...geometry, crop };
-  heldFrom.set(held, geometry);
-  return held;
+  return { ...geometry, crop };
 }
 
 /**
@@ -161,8 +153,8 @@ function heldInside(geometry, px) {
  * of the photo is in a picture made of it, as the photo was then: where it has another
  * rendition by now, that is held against the one there was (onNextRendition), and "whole" is
  * all of that one, or of the one there is. A crop comes back to the picture it was made on to
- * the bit; one of what only that picture has is moved into the photo, smaller where it is too
- * large.
+ * the bit, and one that is changed on another, if only its ratio is, was made on that; one of
+ * what only that picture has is moved into the photo, smaller where it is too large.
  * @param {string} sid  the picture it goes to, and by default what the document says of it
  * @returns {{ geometry, mapNode, mapBack }}  mapNode: for mapAttached, of one attached node;
  *   mapBack: of one that is on the other picture, where it is on this one
@@ -172,41 +164,52 @@ export function carriedOver(doc, sid, entry = sourceEntry(doc, sid)) {
   const original = sourceEntry(doc, ORIGINAL);
   // The crop is of the picture as it is turned.
   const turned = ([x, y]) => (d4SwapsAxes(geometry.orient) ? [y, x] : [x, y]);
-  // Whether a crop is a part of whatever picture there is, not of what is in it.
+  // Whether a crop, by such factors, is a part of whatever picture there is, not of what is in it.
   const isOriginal = geometry.aspect === "original";
-  const isAll = (crop) => (isOriginal || geometry.aspect === "free") && isWholeCrop(crop);
+  const isAll = (crop, by = SAME) => (isOriginal || geometry.aspect === "free") && isWholeCrop(cropBy(crop, turned(by)));
+  // The two ways the photo there is can lie in a picture: with all of the rendition that was made
+  // of seen as all of it, or everything over the same of the scene.
+  const waysIn = (picture) => {
+    const { of, by } = madeOnOf(picture, original);
+    return { whole: over(SAME, by), part: over(lyingIn(of, picture.s1Aspect), by) };
+  };
 
-  // How the photo there is lies in each, for this crop.
-  const wished = heldFrom.get(geometry) ?? geometry;
-  let was = SAME;
-  if (!isOnOriginal(doc)) {
-    const { of, by } = madeOnOf(sourceEntry(doc), original);
-    was = over(isOriginal || isAll(wished.crop) ? SAME : lyingIn(of, sourceEntry(doc).s1Aspect), by);
-  }
-  let is = SAME;
-  let seen = SAME;
-  if (sid !== ORIGINAL) {
-    const { of, by } = madeOnOf(entry, original);
-    const { from, at } = originOf(wished.crop, turned(was));
-    const onPhoto = cropBy(from, over(SAME, at));
-    // Whether it is all of the photo there is, or of the one that picture was made of, and
-    // was made as that: one of a part of another picture, that is all the photo has of it, is
-    // that part.
-    const isAsked = isAll(from) || isSame(at, SAME);
-    const isAllThereIs = isAsked && isAll(onPhoto);
-    const isAny = isOriginal || isAllThereIs || (isAsked && isAll(cropBy(onPhoto, turned(over(SAME, by)))));
-    is = over(isAny ? SAME : lyingIn(of, entry.s1Aspect), by);
-    seen = isAllThereIs ? SAME : is;
-  }
+  // Which it is goes by what the crop was made as (carriedFrom): one of a part of a picture is
+  // that part, though it is all the photo has of it, or all of the next picture.
+  const isWholeBy = ({ from, at }, way) => (isAll(from.crop) || isSame(at, SAME)) && isAll(from.crop, over(way, at));
+  const isAllThereIs = (made) => isWholeBy(made, SAME);
+  const wayOf = (made, picture) => {
+    const { whole, part } = waysIn(picture);
+    return isOriginal || isAllThereIs(made) || isWholeBy(made, whole) ? whole : part;
+  };
+  // What one that is on a picture was made as: what is known of it, as long as the photo lies in
+  // that as it did, or else as it is, on that.
+  const madeAs = (one, picture) => {
+    const known = carriedFrom.get(one);
+    if (known && isSame(known.on, wayOf(known, picture))) return known;
+    const { whole, part } = waysIn(picture);
+    const on = isOriginal || isAll(one.crop) ? whole : part;
+    return { from: one, at: on, on };
+  };
 
-  const crop = carried(wished.crop, turned(was), turned(is), cropBy, turned(seen));
-  const held = heldInside(crop === wished.crop ? wished : { ...wished, crop }, previewSize(entry.s1Aspect));
-  // A wash has no point: it covers the photo, whatever its shape.
-  const mapBy = (from, to, as) => (node) => (node.anchor ? carried(node, from, to, nodeBy, as) : node);
+  const made = madeAs(geometry, sourceEntry(doc));
+  const { from, at, on: was } = made;
+  const is = wayOf(made, entry);
+  // All of the photo there is is seen as all of any picture.
+  const seen = (way) => (isAllThereIs(made) ? SAME : way);
+
+  const crop = isSame(is, at) ? from.crop : cropBy(from.crop, turned(over(seen(is), seen(at))));
+  const held = heldInside({ ...from, crop }, previewSize(entry.s1Aspect));
+  // The very object it was made as, or it is, where that is read on the picture as this one is.
+  const same = [from, geometry].find((one) => {
+    const known = madeAs(one, entry);
+    return cropEquals(one.crop, held.crop) && isSame(known.at, at) && isSame(known.on, is);
+  });
+  if (!same) carriedFrom.set(held, { from, at, on: is });
   return {
-    geometry: crop === wished.crop && cropEquals(held.crop, geometry.crop) ? geometry : held,
-    mapNode: mapBy(was, is, seen),
-    mapBack: mapBy(is, was),
+    geometry: same ?? held,
+    mapNode: (node) => carriedNode(node, seen(was), seen(is)),
+    mapBack: (node) => carriedNode(node, seen(is), seen(was)),
   };
 }
 
