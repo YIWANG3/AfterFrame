@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import json
 import mimetypes
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_API_BASE = "https://api.openai.com/v1"
@@ -227,6 +229,30 @@ def _require_picture(image_bytes: bytes) -> None:
         raise RuntimeError("The provider's answer is not a picture that can be read.") from error
 
 
+@contextlib.contextmanager
+def _unfinished_in(folder: Path) -> Iterator[Path]:
+    """A file to write to in `folder` that is gone after, whatever became of it.
+    Its name starts with a dot and is no picture's, as the app's own have it
+    (atomicReplace.js): where the process is stopped in between, no import and
+    no watched folder takes what is left of it for a photo."""
+    file = folder / f".afterframe-{uuid4()}.tmp"
+    try:
+        yield file
+    finally:
+        with contextlib.suppress(OSError):
+            file.unlink(missing_ok=True)
+
+
+def require_writable(folder: Path) -> None:
+    """Tried, not asked: what a folder's permissions say is not all of it (a
+    drive mounted read-only, a share, Windows)."""
+    try:
+        with _unfinished_in(folder) as file:
+            file.write_bytes(b"\0")
+    except OSError as error:
+        raise OSError(f"The photo's folder can't be written to: {folder} ({error.strerror or error})") from error
+
+
 def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Path:
     _require_picture(image_bytes)
     resolved = target
@@ -235,8 +261,25 @@ def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Pat
     elif not target.suffix:
         resolved = target.with_suffix(_image_ext_from_mime(mime_type))
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_bytes(image_bytes)
+    # Under its name only once it is whole.
+    with _unfinished_in(resolved.parent) as file:
+        file.write_bytes(image_bytes)
+        os.replace(file, resolved)
     return resolved
+
+
+def _said_in(body: str) -> str:
+    """What a provider's error says: the message in the JSON it comes as, and
+    the whole of it where there is none."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return body
+    if isinstance(answer, list):  # Gemini, asked the way OpenAI is
+        answer = answer[0] if answer else None
+    error = answer.get("error", answer) if isinstance(answer, dict) else None
+    message = error.get("message") if isinstance(error, dict) else error
+    return message if message and isinstance(message, str) else body
 
 
 def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict[str, str]) -> dict:
@@ -246,8 +289,8 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
         with urlopen(request, timeout=300) as response:
             body = response.read().decode("utf-8")
     except HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {detail}") from error
+        said = _said_in(error.read().decode("utf-8", errors="replace"))
+        raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {said}") from error
     except URLError as error:
         raise RuntimeError(f"{provider_label} request failed: {error.reason}") from error
     return json.loads(body)

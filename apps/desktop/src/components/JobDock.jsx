@@ -4,7 +4,7 @@
 // Detailed history / management lives in the Toolbar's ActivityCenter.
 
 import { useTranslation } from "react-i18next";
-import { JOB_META, jobLine } from "./ActivityCenter";
+import { JOB_META, isCancellable, jobLine } from "./ActivityCenter";
 import { Activity, Pause, Play } from "lucide-react";
 import { Z } from "../ui";
 
@@ -51,17 +51,19 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
                   {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
                 </button>
               )}
-              <button
-                type="button"
-                disabled={cancelling}
-                onClick={() => onCancel?.(job.jobId)}
-                className={[
-                  "shrink-0 rounded px-1 text-[10px] transition-colors",
-                  cancelling ? "cursor-default text-muted2 opacity-50" : "text-muted hover:bg-hover hover:text-red-400",
-                ].join(" ")}
-              >
-                {cancelling ? t("activity.cancelling") : t("activity.cancel")}
-              </button>
+              {isCancellable(job) && (
+                <button
+                  type="button"
+                  disabled={cancelling}
+                  onClick={() => onCancel?.(job.jobId)}
+                  className={[
+                    "shrink-0 rounded px-1 text-[10px] transition-colors",
+                    cancelling ? "cursor-default text-muted2 opacity-50" : "text-muted hover:bg-hover hover:text-red-400",
+                  ].join(" ")}
+                >
+                  {cancelling ? t("activity.cancelling") : t("activity.cancel")}
+                </button>
+              )}
             </div>
             {job.result?.space_wait ? (
               <div role="status" className="mt-1 pl-[22px] text-[11px] text-text">

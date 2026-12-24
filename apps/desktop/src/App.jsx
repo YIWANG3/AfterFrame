@@ -2454,7 +2454,7 @@ export default function App() {
       {/* Single bottom-right surface: running-job cards stacked above
           transient toasts — no overlap between the two. */}
       <div className="fixed bottom-4 right-4 flex flex-col items-end gap-2" style={{ zIndex: Z.toast }}>
-        <JobDock inline jobs={dockedJobs(workspace.jobs, (editorOpening.editing?.source ?? editorItem)?.asset_id)} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
+        <JobDock inline jobs={dockedJobs(workspace.jobs, !!editorItem)} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
         <ToastStack inline toasts={toasts} onDismiss={dismissToast} />
         {!api.isPackaged && <DevStaleNotice />}
       </div>

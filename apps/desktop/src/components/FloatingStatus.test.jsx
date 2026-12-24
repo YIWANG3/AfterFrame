@@ -1,13 +1,33 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { installBridge } from "../api/client";
 import ToastStack from "./Toast";
 import JobDock from "./JobDock";
 import SampleCatalogBanner from "./SampleCatalogBanner";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
+afterEach(() => installBridge(null));
+
+describe("the Cancel of a job's card", () => {
+  const cancellable = (...jobTypes) => jobTypes.filter((jobType) => (
+    renderToStaticMarkup(<JobDock jobs={[{ jobType, jobId: jobType }]} />).includes("activity.cancel")
+  ));
+
+  it("is there but where nothing would stop the job: a provider is making its picture", () => {
+    installBridge({ cancelJob() {} });
+    expect(cancellable("import", "annotation", "people_index", "ai_repaint", "text_image")).toEqual(["import", "annotation", "people_index"]);
+  });
+
+  it("is nowhere in an app that can't cancel, as on the web", () => {
+    installBridge({});
+    expect(cancellable("import", "annotation", "ai_repaint")).toEqual([]);
+  });
+});
+
 describe("shared bottom floating surfaces", () => {
   it("uses the same surface for every job kind, including future kinds", () => {
+    installBridge({});
     const jobs = ["import", "preview", "enrichment", "annotation", "ai_repaint", "people_index", "people_model_download", "text_image"];
     const html = renderToStaticMarkup(<JobDock jobs={jobs.map((jobType) => ({ jobType, jobId: jobType }))} />);
     expect(html.match(/floating-status-card/g)).toHaveLength(jobs.length);

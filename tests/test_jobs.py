@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import base64
+import errno
+import io
 import json
+import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +32,7 @@ from media_workspace.db.collections import create_collection, delete_collection
 from media_workspace.db.jobs import STALL_MINUTES_BY_JOB_TYPE, STALL_MINUTES_DEFAULT
 from media_workspace.derived import register_image_file
 from media_workspace.job_runner import run_ai_repaint_job, run_enrichment_job, run_import_job
+from media_workspace.reverse_lookup import iter_image_files
 from media_workspace.scanner import scan_raw_directory
 
 RAW_FIXTURE = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures" / "raw" / "luna-morning.dng"
@@ -413,8 +419,8 @@ class AiRepaintReferencesTest(unittest.TestCase):
             connection.close()
 
 
-class AiRepaintOriginTest(unittest.TestCase):
-    """Whose repaint a job is, and the list of a photo's repaints."""
+class AiRepaintCase(unittest.TestCase):
+    """A catalog, and a photo to repaint."""
 
     def setUp(self) -> None:
         temp_dir = tempfile.TemporaryDirectory()
@@ -427,6 +433,10 @@ class AiRepaintOriginTest(unittest.TestCase):
         set_catalog_path(self.connection, self.catalog.root)
         self.source = self.root / "shot.jpg"
         Image.new("RGB", (64, 48), (120, 90, 200)).save(self.source, quality=90)
+
+
+class AiRepaintOriginTest(AiRepaintCase):
+    """Whose repaint a job is, and the list of a photo's repaints."""
 
     def _repaint(self, name: str, *, origin: Path, origin_asset_id: str | None, prompt: str = "p") -> tuple[str, str]:
         """The job's id and the version's."""
@@ -509,6 +519,92 @@ class AiRepaintOriginTest(unittest.TestCase):
         history = list_repaint_history(self.connection, str(raw.resolve()), catalog_root=self.catalog.root)
         self.assertEqual([entry["asset_id"] for entry in history], [older, version])
         self.assertTrue(all(entry["preview_path"] for entry in history))
+
+
+class AiRepaintFileTest(AiRepaintCase):
+    """The file a repaint is written to, beside its photo. The provider's answer is paid for."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.output = self.root / "shot_ai-repaint_1a2b3c4d.png"
+        picture = io.BytesIO()
+        Image.new("RGB", (64, 48), (20, 40, 120)).save(picture, "PNG")
+        self.answer = picture.getvalue()
+        answer = {"data": [{"b64_json": base64.b64encode(self.answer).decode()}]}
+        provider = patch("media_workspace.ai_repaint._post_image_api", return_value=answer)
+        self.provider = provider.start()
+        self.addCleanup(provider.stop)
+
+    def _run(self) -> dict:
+        """The job of a repaint, once it is over."""
+        job_id = create_job(self.connection, "ai_repaint")["job_id"]
+        try:
+            run_ai_repaint_job(
+                self.connection, self.catalog.root, job_id, provider="openai", api_key="k",
+                input_path=self.source, output_path=self.output, prompt="p", origin_path=self.source,
+            )
+        except (OSError, RuntimeError):
+            pass
+        return get_job(self.connection, job_id)
+
+    def _names(self) -> list[str]:
+        return sorted(path.name for path in self.root.iterdir())
+
+    def test_a_disk_that_is_full_leaves_nothing_of_it(self) -> None:
+        write, room = Path.write_bytes, 40
+
+        def fills_up(path: Path, data: bytes) -> int:
+            if len(data) <= room:
+                return write(path, data)
+            write(path, data[:room])
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        before = self._names()
+        with patch.object(Path, "write_bytes", fills_up):
+            job = self._run()
+        self.provider.assert_called_once()
+        self.assertEqual((job["status"], self._names()), ("failed", before))
+        self.assertIn(os.strerror(errno.ENOSPC), job["error"])
+
+    def _assert_not_asked(self, job: dict, before: list[str]) -> None:
+        self.provider.assert_not_called()
+        self.assertEqual((job["status"], self._names()), ("failed", before))
+        self.assertIn(f"The photo's folder can't be written to: {self.root}", job["error"])
+
+    def test_a_folder_nothing_can_be_written_to_is_found_out_before_the_provider_is_asked(self) -> None:
+        def refuses(path: Path, _data: bytes) -> int:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+
+        before = self._names()
+        with patch.object(Path, "write_bytes", refuses):
+            job = self._run()
+        self._assert_not_asked(job, before)
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "permissions")
+    def test_a_read_only_folder_is_one(self) -> None:
+        before = self._names()
+        self.root.chmod(0o555)
+        self.addCleanup(self.root.chmod, 0o755)
+        self._assert_not_asked(self._run(), before)
+
+    def test_it_has_its_name_once_it_is_whole_and_until_then_one_no_import_takes(self) -> None:
+        register_image_file(self.connection, self.catalog, self.source)
+        at_the_rename: list[tuple[bytes, list[str]]] = []
+        rename = os.replace
+
+        def watched(given: Path, name: Path) -> None:
+            if Path(name) == self.output:  # and not a thumbnail's
+                at_the_rename.append((Path(given).read_bytes(), [path.name for path in iter_image_files([self.root])]))
+            rename(given, name)
+
+        with patch("os.replace", watched):
+            job = self._run()
+        self.assertEqual(at_the_rename, [(self.answer, ["shot.jpg"])])
+        self.assertEqual(self._names(), sorted(["demo.afcatalog", "shot.jpg", self.output.name]))
+        self.assertEqual(self.output.read_bytes(), self.answer)
+        [version] = list_repaint_history(self.connection, str(self.source.resolve()))
+        recorded = (job["payload"]["output_path"], job["result"]["output_path"], version["output_path"])
+        self.assertEqual({str(Path(name).resolve()) for name in recorded}, {str(self.output.resolve())})
 
 
 class AiRepaintFolderTest(unittest.TestCase):

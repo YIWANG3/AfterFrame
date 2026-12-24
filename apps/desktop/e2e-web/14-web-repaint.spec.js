@@ -27,19 +27,17 @@ async function dropPhoto(page, name) {
   }, { name, ...PHOTO });
 }
 
-test("a repaint is what the photo is drawn from, in one step, and the photo is there again for an undo and in its list", async ({ page }) => {
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  const picture = await repaintPicture({ width: 1536, height: 1024, ground: BLUE });
-  await page.route("https://generativelanguage.googleapis.com/**", (route) => route.fulfill({
-    json: route.request().method() === "POST"
-      ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: picture.toString("base64") } }] } }] }
-      : { models: [{ name: "models/image-first", displayName: "First", supportedGenerationMethods: ["generateContent"] }] },
-  }));
-  const call = (name, ...args) => page.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
-  const sidNow = async () => (await call("getDocument")).artboards[0].children.find(({ id }) => id === "photo").source.sid;
-  const isSeen = (rgb) => expect.poll(async () => near(await call("sampleDisplayPixel", 0.5, 0.5), rgb)).toBe(true);
-
+// The AI panel open on a photo, with a provider that answers with `picture`, once `held` is over.
+async function openRepaint(page, picture, held = null) {
+  await page.route("https://generativelanguage.googleapis.com/**", async (route) => {
+    const isRepaint = route.request().method() === "POST";
+    if (isRepaint) await held;
+    await route.fulfill({
+      json: isRepaint
+        ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: picture.toString("base64") } }] } }] }
+        : { models: [{ name: "models/image-first", displayName: "First", supportedGenerationMethods: ["generateContent"] }] },
+    });
+  });
   await page.goto("/web.html");
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+,");
@@ -56,6 +54,19 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   await page.locator('img[alt="field"]').first().click();
   await page.keyboard.press("e");
   await page.getByTestId("tool-ai-repaint").click();
+}
+
+const callIn = (page) => (name, ...args) => page.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+
+test("a repaint is what the photo is drawn from, in one step, and the photo is there again for an undo and in its list", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const picture = await repaintPicture({ width: 1536, height: 1024, ground: BLUE });
+  const call = callIn(page);
+  const sidNow = async () => (await call("getDocument")).artboards[0].children.find(({ id }) => id === "photo").source.sid;
+  const isSeen = (rgb) => expect.poll(async () => near(await call("sampleDisplayPixel", 0.5, 0.5), rgb)).toBe(true);
+
+  await openRepaint(page, picture);
   await isSeen(RED);
   await page.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
@@ -80,4 +91,23 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   await rows.nth(1).click();
   await isSeen(BLUE);
   expect(errors).toEqual([]);
+});
+
+test("a repaint that runs on after the editor was closed has a card and a row in Activity, and no Cancel, which nothing here does", async ({ page }) => {
+  const { promise: held, resolve: answer } = Promise.withResolvers();
+  await openRepaint(page, await repaintPicture({ width: 1536, height: 1024, ground: BLUE }), held);
+  const card = page.getByTestId("job-dock-card");
+  await page.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect(page.locator("[data-editor-panel='ai']").getByText("Generating")).toBeVisible();
+  await callIn(page)("closeEditor");
+  await expect(card).toContainText("AI Repaint");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await page.getByTitle("Background activity", { exact: true }).click();
+  const row = page.getByTestId("activity-job");
+  await expect(row).toContainText("AI Repaint");
+  await expect(row.getByRole("button")).toHaveCount(0);
+  answer();
+  await expect(card).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator("[data-gallery-item='true']")).toHaveCount(2);
 });

@@ -336,17 +336,31 @@ def edit_source_summary(connection: sqlite3.Connection, asset_id: str) -> dict[s
 def list_edit_outputs(connection: sqlite3.Connection, asset_ids: Collection[str]) -> list[dict[str, Any]]:
     """The files that can be edited again only while these photos are there, in
     the order they were saved: `made_from` says whether one is the file's
-    "original", or the "version" of it the edit is on."""
+    "original", or the "version" of it the edit is on.
+
+    The user waits for it, about to remove photos, in a library with any number
+    of edits: the row says which photo is the original, and only a recipe that
+    names one of the photos is opened. Whether it does is asked of those whose
+    original has left the library and of those with more than one source, which
+    are told by their text, as that is quicker than reading the JSON."""
     rows = connection.execute(
         """
+        WITH asked AS (SELECT value AS asset_id FROM json_each(?)),
+             places AS (SELECT path FROM asset_files WHERE asset_id IN asked)
         SELECT a.asset_id, a.canonical_path, al.child_asset_id, al.recipe_json
         FROM asset_links al JOIN assets a ON a.asset_id = al.parent_asset_id
         WHERE al.relation_type = ?
-          AND (al.child_asset_id = al.parent_asset_id OR al.child_asset_id IN (SELECT value FROM json_each(?))
-               OR CASE WHEN json_valid(al.recipe_json) THEN (SELECT COUNT(*) FROM json_each(al.recipe_json, '$.doc.sources')) END > 1)
+          AND (al.child_asset_id IN asked
+               OR CASE WHEN (al.child_asset_id = al.parent_asset_id OR al.recipe_json LIKE '%"assetId":%"assetId":%')
+                            AND json_valid(al.recipe_json)
+                  THEN EXISTS (
+                    SELECT 1 FROM json_each(al.recipe_json, '$.doc.sources') AS source
+                    WHERE CASE source.type WHEN 'object'
+                          THEN json_extract(source.value, '$.assetId') IN asked OR json_extract(source.value, '$.path') IN places END
+                  ) END)
         ORDER BY al.created_at, a.canonical_path
         """,
-        (RELATION, json.dumps(list(asset_ids))),
+        (json.dumps(list(asset_ids)), RELATION),
     ).fetchall()
     outputs = []
     for row in rows:

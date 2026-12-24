@@ -87,3 +87,16 @@ it("a start while another photo's repaint runs is answered with that one, and ea
   // An unknown id: no such job, as on the desktop.
   expect(await aiMethods.getAiRepaintStatus({ jobId: "gone" })).toMatchObject({ jobId: null, status: null });
 });
+
+it("a repaint Gemini refuses fails with what it says, not with the JSON that is in", async () => {
+  const shot = await photo("refused.jpg");
+  const refused = async (body) => {
+    gemini = async () => new Response(body, { status: 429 });
+    return (await ended(await start(shot))).error;
+  };
+  expect(await refused(JSON.stringify({ error: { code: 429, message: "Quota exceeded. Please retry in 12s.", status: "RESOURCE_EXHAUSTED" } }, null, 2)))
+    .toBe("Gemini request failed: HTTP 429: Quota exceeded. Please retry in 12s.");
+  for (const body of ["<html>Bad gateway</html>", "null", '{"error":{"code":429}}']) {
+    expect(await refused(body)).toBe(`Gemini request failed: HTTP 429: ${body}`);
+  }
+});
