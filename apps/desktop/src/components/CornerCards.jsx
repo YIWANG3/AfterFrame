@@ -13,6 +13,7 @@ const BOTTOM = "--editor-toast-bottom";
 export default function CornerCards({ children }) {
   return (
     <div
+      data-testid="corner-cards"
       className="fixed flex flex-col items-end gap-2"
       style={{ right: `var(${RIGHT}, 16px)`, bottom: `var(${BOTTOM}, 16px)`, zIndex: Z.toast }}
     >
