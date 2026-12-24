@@ -20,7 +20,7 @@ const CHANGED = "The photo changed on disk.";
 const S1 = { w: 6000, h: 4000 };
 
 // What is on screen: a photo, the picture of it and what is known of that one.
-const picture = (itemKey, name, s1 = S1) => ({ itemKey, sourcePath: `/photos/${name}`, rendition: { renditionKey: `key of ${name}`, s1 } });
+const picture = (itemKey, name, s1 = S1) => ({ itemKey, sid: "s1", sourcePath: `/photos/${name}`, rendition: { renditionKey: `key of ${name}`, s1 } });
 const A = picture("a", "a.jpg");
 const B = picture("b", "b.jpg");
 const RAW = picture("raw", "raw_hd.jpg");
@@ -558,7 +558,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       expect(sourcePath).toBe(REPAINT.sourcePath);
       expect(readyFor(host, REPAINT)).toEqual([false]);
       await decode();
-      expect(await prepared).toBe(true);
+      await prepared;
       expect(readyFor(host, REPAINT, FLAT)).toEqual([true, false]);
       expect(new Set(seen)).toEqual(new Set([url("original.png")]));
       expect(first(host, { ...REPAINT, rendition: null })).toBe(url("repaint.png")); // which picture it is comes a render later
@@ -577,7 +577,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       } else {
         nextAsk("inference").reject(new Error("exit 1"));
       }
-      expect(await prepared).toBe(outcome === "made");
+      await prepared;
       expect(isReady(about(REPAINT))).toBe(true);
     });
 
@@ -593,7 +593,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       const prepared = host.result.prepare(about(ORIGINAL));
       await answer("lookup", { modelKey: CUSTOM });
       nextAsk("inference").reject(new Error("exit 1"));
-      expect(await prepared).toBe(false);
+      await prepared;
       expect(readyFor(host, ORIGINAL)).toEqual([true]);
       expect(first(host, ORIGINAL)).toBe(url("original.png")); // better than none
     });
@@ -603,7 +603,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       const prepared = host.result.prepare(about(REPAINT));
       await answer("lookup");
       nextAsk("inference").reject(new Error("exit 1"));
-      expect(await prepared).toBe(false);
+      await prepared;
       expect(host.result.error).toBe(null);
       expect(readyFor(host, REPAINT)).toEqual([true]);
       expect(first(host, REPAINT)).toBe(null);
@@ -614,15 +614,15 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       const host = await onOriginal();
       const unknown = { ...REPAINT, rendition: null };
       expect(readyFor(host, unknown)).toEqual([true]);
-      expect(await host.result.prepare(about(unknown))).toBe(false);
+      await host.result.prepare(about(unknown));
       host.result.clear();
       expect(readyFor(host, REPAINT)).toEqual([true]);
       api.can.mockReturnValue(false);
-      expect(await host.result.prepare(about(REPAINT))).toBe(false);
+      await host.result.prepare(about(REPAINT));
       api.can.mockReturnValue(true);
       host.render({ open: false });
       expect(readyFor(host, REPAINT)).toEqual([true]);
-      expect(await host.result.prepare(about(REPAINT))).toBe(false);
+      await host.result.prepare(about(REPAINT));
       expect(asked).toEqual([]);
     });
 
@@ -632,7 +632,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       const question = nextAsk("lookup");
       host.render({ open: false });
       question.resolve(answerTo(REPAINT.sourcePath));
-      expect(await prepared).toBe(false);
+      await prepared;
       expect(asked).toEqual([]);
     });
   });
@@ -1010,7 +1010,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and what i
       };
     }, [open, sourcePath]);
     const rendition = known?.sourcePath === sourcePath ? known.rendition : null;
-    return useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel: CHANGED });
+    return useSceneDepth({ open, itemKey, sid: "s1", sourcePath, rendition, photoChangedLabel: CHANGED });
   }
 
   let version; // of the files

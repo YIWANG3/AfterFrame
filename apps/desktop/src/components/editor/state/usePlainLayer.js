@@ -73,11 +73,10 @@ function samplesOf({ base, s1, grade = null }, edit) {
  *   ready: there is one, graded by the LUT chosen
  *   draw(): it as it is now, on a canvas the caller releases; null without a picture
  *   palette: { key, ready, get() } its colours ({ top, bottom }), null until they are read
- *   prepare(turned, edit) → Promise<boolean>: reads the colours of a picture that is about
- *     to be shown, with that edit. `turned`: { base, s1, grade }, it turned and mirrored,
- *     the size of the photo it is of, and the turned copy under the LUT, useLutTool's
- *     gradeOf(): { canvas, id, revision }, null without one. Whether they could be read;
- *     never rejects
+ *   prepare(turned, edit) → Promise: reads the colours of a picture that is about to be
+ *     shown, with that edit. `turned`: { base, s1, grade }, it turned and mirrored, the size
+ *     of the photo it is of, and the turned copy under the LUT, useLutTool's gradeOf():
+ *     { canvas, id, revision }, null without one. Never rejects
  *   isReady(turned, edit): whether there is nothing of them left to read
  */
 export function usePlainLayer({
@@ -177,10 +176,8 @@ export function usePlainLayer({
 
   const isReady = useCallback((turned, e) => samplesOf(turned, e).every((sample) => samples.get(sample) !== undefined), [samples]);
   const prepare = useCallback(async (turned, e) => {
-    const all = samplesOf(turned, e);
-    const missing = all.filter((sample) => samples.get(sample) === undefined);
+    const missing = samplesOf(turned, e).filter((sample) => samples.get(sample) === undefined);
     if (missing.length) await read(missing, { s1: turned.s1, edit: e });
-    return all.length > 0 && all.every((sample) => !!samples.get(sample));
   }, [samples, read]);
 
   return { key, ready: !!picture && !!s1 && gradeCurrent, draw, palette, prepare, isReady };

@@ -8,6 +8,7 @@
 import { SOURCE_ID } from "../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, d4SwapsAxes } from "../../../../shared/editGeometry.mjs";
 import { sourceIdOf, versionsOf } from "../../../../shared/editRecipe.mjs";
+import { PREVIEW_MAX_EDGE } from "../render/canvasHelpers";
 import { settle } from "../state/cropGestures";
 import { cropEquals } from "../state/editorStateModel";
 import { scaledCrop, scaledOnPhoto, shapeChange } from "./carriedCrop";
@@ -55,11 +56,10 @@ export function sourceRowsOf(doc) {
 
 // ── The same edit on a picture of another shape ──────────────────────────────
 
-// As long as the editor's previews are (render/canvasHelpers.js).
-const PREVIEW_EDGE = 2200;
-
 /** The size, { w, h }, a picture of this shape (its width over its height) is edited at. */
-export const previewSize = (aspect) => (aspect >= 1 ? { w: PREVIEW_EDGE, h: PREVIEW_EDGE / aspect } : { w: PREVIEW_EDGE * aspect, h: PREVIEW_EDGE });
+export const previewSize = (aspect) => (
+  aspect >= 1 ? { w: PREVIEW_MAX_EDGE, h: PREVIEW_MAX_EDGE / aspect } : { w: PREVIEW_MAX_EDGE * aspect, h: PREVIEW_MAX_EDGE }
+);
 
 // Below, [x, y] is how the fractions of one picture, from its middle, are another's.
 const SAME = [1, 1];
@@ -76,7 +76,7 @@ const lyingIn = (from, to) => shapeChange(pxOf(previewSize(from)), pxOf(previewS
 // is in it; `now`: of the one there is; `by`: how the fractions of the one are the other's. No
 // document has it: opened again, a picture counts as made of the rendition the photo has then.
 const madeOn = new WeakMap();
-const renditionOf = (entry, { s1Aspect }) => {
+const madeOnOf = (entry, { s1Aspect }) => {
   const known = madeOn.get(entry);
   return known?.now === s1Aspect ? known : { of: s1Aspect, by: SAME, now: s1Aspect };
 };
@@ -90,7 +90,7 @@ const renditionOf = (entry, { s1Aspect }) => {
  *     factors; by default as all of the one in the other
  */
 export function onNextRendition(entry, { from, to, by = lyingIn(from.s1Aspect, to.s1Aspect) }) {
-  const { of, by: before } = renditionOf(entry, from);
+  const { of, by: before } = madeOnOf(entry, from);
   const now = to.s1Aspect;
   madeOn.set(entry, { of, now, by: now === of ? SAME : times(before, by) });
 }
@@ -180,13 +180,13 @@ export function carriedOver(doc, sid, entry = sourceEntry(doc, sid)) {
   const wished = heldFrom.get(geometry) ?? geometry;
   let was = SAME;
   if (!isOnOriginal(doc)) {
-    const { of, by } = renditionOf(sourceEntry(doc), original);
+    const { of, by } = madeOnOf(sourceEntry(doc), original);
     was = over(isOriginal || isAll(wished.crop) ? SAME : lyingIn(of, sourceEntry(doc).s1Aspect), by);
   }
   let is = SAME;
   let seen = SAME;
   if (sid !== ORIGINAL) {
-    const { of, by } = renditionOf(entry, original);
+    const { of, by } = madeOnOf(entry, original);
     const { from, at } = originOf(wished.crop, turned(was));
     const onPhoto = cropBy(from, over(SAME, at));
     // Whether it is all of the photo there is, or of the one that picture was made of, and

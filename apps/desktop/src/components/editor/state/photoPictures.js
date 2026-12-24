@@ -17,7 +17,7 @@ const HELD = 4;
  *   describes: whether it is asked what the main process says of a file (its `rendition`)
  *   onLetGo(preview): one was let go of
  */
-export function createPhotoPictures({ describes, onLetGo = () => {} }) {
+export function createPhotoPictures({ describes, onLetGo }) {
   // path → { status, picture, rendition, error, whole }, the one shown last at the end
   const entries = new Map();
   const readers = new Map(); // path → what reads that one, promises

@@ -12,7 +12,7 @@ const NEUTRAL = { path: "/renders/neutral.jpg", renderer: "apple", version: "v" 
 beforeEach(() => {
   useNeutralRawRender.mockReset().mockImplementation(({ enabled }) => (enabled ? NEUTRAL : null));
 });
-const mount = (props) => effectHost(useLutSource, { open: true, opening: "one", active: false, item: RAW, isRaw: true, available: true, ...props });
+const mount = (props) => effectHost(useLutSource, { open: true, opening: "one", active: false, item: RAW, isRaw: true, available: true, neutral: false, onOriginal: true, ...props });
 const pathOf = (host) => host.result.sourceOverride;
 const isAsked = () => useNeutralRawRender.mock.lastCall[0].enabled;
 

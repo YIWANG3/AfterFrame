@@ -6,7 +6,9 @@ import { affine, d4FromLegacy, d4Matrix, rotatedBounds } from "../../../../share
 import { exportExtension, mimeForExport } from "../../../../shared/formats.mjs";
 import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 
-const PREVIEW_MAX_EDGE = 2200;
+// The longest edge of the picture the editor works on (perf): the photo itself is read for what
+// is saved, and for the sharp raster of a tight crop.
+export const PREVIEW_MAX_EDGE = 2200;
 
 // The most a canvas the editor keeps for a while is given, on a side and in all (R5's C4b,
 // audit R5D-16): the artboard's backing on screen (artboardBacking.js) and each layer's

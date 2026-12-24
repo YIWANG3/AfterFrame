@@ -18,8 +18,8 @@ import { missingFonts } from "../render/drawLayers";
 import { needsResources } from "../doc/layout";
 import { isBehindSubject } from "../doc/legacyLayers";
 import { outputOf } from "./savedOutput";
+import { until } from "./until";
 
-const POLL_MS = 50; // how soon a save that waits sees that what it waits for has come
 const AS_LONG_AS_IT_TAKES = { limit: 3_600_000 };
 
 const hasBehind = ({ layers, offBoard }) => layers.some((layer) => isBehindSubject(layer) && !offBoard.includes(layer.id));
@@ -122,13 +122,10 @@ export function useReopenedEdit({
     overwriteReason: recipe && overwriteReasonOf(recipe, doc),
     /** useLayoutEnv's settle, and until it is known what the file holds. */
     async settle({ limit, isWanted }) {
-      const until = performance.now() + limit;
+      const end = performance.now() + limit;
       if (!(await latest.current.settle({ limit, isWanted }))) return false;
-      while (latest.current.waits) {
-        if (!isWanted() || performance.now() > until) return false;
-        await new Promise((resolve) => { setTimeout(resolve, POLL_MS); });
-      }
-      return true;
+      await until(() => !latest.current.waits || !isWanted() || performance.now() > end);
+      return !latest.current.waits;
     },
   };
 }

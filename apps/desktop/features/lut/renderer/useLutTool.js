@@ -292,9 +292,8 @@ export function useLutTool({
   // ── pictures that are about to be shown ─────────────────────────────────
   // Of a preview that is not on screen yet, or not any more. `chosen`: the document's LUT,
   // { id, strength }, or null for none.
-  //   prepare(preview, chosen) → Promise<boolean>: until it is graded, or false where it
-  //     can't be: it is shown as it is then, as one on screen is. False too once the editor
-  //     is closed. Never rejects
+  //   prepare(preview, chosen) → Promise: until it is graded, or can't be: it is shown as it
+  //     is then, as one on screen is. Never rejects
   //   isReady(preview, chosen): whether there is nothing to prepare, or it was tried in vain,
   //     or the editor is closed
   //   gradeOf(preview, chosen, { discreteRotationDeg, flipX, flipY }): that grade turned
@@ -303,11 +302,8 @@ export function useLutTool({
   const openRef = useRef(open);
   openRef.current = open;
   const prepare = useCallback(async (preview, chosen) => {
-    if (!openRef.current) return false;
-    if (!chosen || chosen.strength === 0) return true;
-    const asked = { id: chosen.id, revision: revisionOf(chosen.id) };
-    await grades.make(preview, asked).catch(() => {});
-    return !!grades.get(preview, asked);
+    if (!openRef.current || !chosen || chosen.strength === 0) return;
+    await grades.make(preview, { id: chosen.id, revision: revisionOf(chosen.id) }).catch(() => {});
   }, [grades]);
   const isReady = useCallback((preview, chosen) => (
     !openRef.current || !chosen || chosen.strength === 0 || grades.isSettled(preview, { id: chosen.id, revision: revisionOf(chosen.id) })

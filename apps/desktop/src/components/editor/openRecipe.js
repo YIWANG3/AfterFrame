@@ -167,9 +167,9 @@ export function withCameraMissing(answer, hasCamera) {
 
 const keyOf = ({ kind, key, sha1 }) => `${kind}|${key ?? sha1}`;
 
-/** Whether any of what was missing (the answer's `missing`) is in the document by now: not
- *  once the last layer drawn of it was deleted, or drawn of another picture. */
-export function isLacking(doc, missing) {
+// Whether any of what was missing (the answer's `missing`) is in the document by now: not once
+// the last layer drawn of it was deleted, or drawn of another picture.
+function isLacking(doc, missing) {
   if (!missing.length) return false;
   const camera = cameraIn(doc);
   const there = new Set([...picturesToKeep(doc).map(({ ref }) => keyOf(ref)), ...(camera ? [keyOf({ kind: "camera", key: camera })] : [])]);
