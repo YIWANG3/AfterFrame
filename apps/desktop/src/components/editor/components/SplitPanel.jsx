@@ -17,13 +17,9 @@ import api from "../../../api";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
 
-// Long paths keep their head and tail (the folder name is what matters).
-function middleEllipsis(text, max = 40) {
-  if (!text || text.length <= max) return text || "";
-  const tail = Math.floor(max * 0.55);
-  const head = max - tail - 1;
-  return `${text.slice(0, head)}…${text.slice(-tail)}`;
-}
+// The characters at the end of a path that are always shown (the folder name is what
+// matters): in a line too narrow for the whole of it, what is before them is cut.
+const PATH_END = 16;
 
 // "Custom" tile — the sixth cell of the ratio grid: dashed preview box (like
 // the crop tool's Free) plus two inline W:H inputs, styled like the collage
@@ -134,6 +130,7 @@ export default function SplitPanel({
     : { x: 0, y: 0, width, height }));
   const coverage = region ? `${Math.round(region.w * 100)}% × ${Math.round(region.h * 100)}%` : "–";
   const panelSize = panelSizeLabel(windows) ?? "–";
+  const folderPath = outputDir || "–";
   // The web bridge has no file system: panels arrive as browser downloads.
   const hasFileSystem = api.can("fileSystem");
 
@@ -229,12 +226,13 @@ export default function SplitPanel({
                 <>
                   <div className="mt-2 flex items-center gap-1.5">
                     <div
-                      className="min-w-0 flex-1 whitespace-nowrap rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
+                      className="flex min-w-0 flex-1 overflow-hidden whitespace-pre rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
                       title={outputDir || ""}
                       data-testid="split-output-dir"
                       data-path={outputDir || ""}
                     >
-                      {middleEllipsis(outputDir, 36) || "–"}
+                      <span className="min-w-0 overflow-hidden text-ellipsis">{folderPath.slice(0, -PATH_END)}</span>
+                      <span className="flex-none">{folderPath.slice(-PATH_END)}</span>
                     </div>
                     <Button
                       variant="icon"

@@ -25,8 +25,8 @@ export function wheelAction(event, kind, pageHeight) {
 // tool shows and how to move it, { kind, pan(dx, dy), zoom(factor) }. Not `open` (the
 // split tool), the wheel does nothing: the event is only kept from the page.
 //
-// Wheel events from the side panel and tool rail are excluded (they handle
-// their own scrolling).
+// Wheel events over a card on the stage (data-editor-wheel-scope: the panels, the
+// insert bar) are excluded: they scroll that card, or nothing.
 export function useViewportWheel({
   viewportRef,
   open,
@@ -77,7 +77,7 @@ export function useViewportWheel({
     function onWheel(event) {
       if (
         event.target instanceof Element &&
-        event.target.closest("[data-editor-wheel-scope='panel'], [data-editor-wheel-scope='toolbar'], [data-editor-wheel-scope='layers']")
+        event.target.closest("[data-editor-wheel-scope]")
       ) {
         return;
       }

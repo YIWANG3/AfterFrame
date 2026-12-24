@@ -330,9 +330,11 @@ describe("the wheel on the editor", () => {
     expect([...drawn]).toHaveLength(1);
   });
 
-  it("over the panel or the tools it is theirs", () => {
+  it.each(["panel", "layers", "insert"])("over a card on the stage it is the card's: %s", (scope) => {
     openOn("artboard", cropped(300, 200));
-    const event = turn({ deltaX: 40, target: new Element({}) });
+    const card = new Element({});
+    card.closest = (selector) => (selector.split(",").some((one) => [`[data-editor-wheel-scope='${scope}']`, "[data-editor-wheel-scope]"].includes(one.trim())) ? {} : null);
+    const event = turn({ deltaX: 40, target: card });
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.pan).not.toHaveBeenCalled();
     turn({ deltaX: 40, target: new Element(null) });
