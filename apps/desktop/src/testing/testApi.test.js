@@ -28,13 +28,13 @@ describe("the editor's methods", () => {
     expect(open).toEqual({ image_path: "/photos/a.jpg", stem: "a.jpg" });
     const apps = Object.keys(page()).sort();
 
-    let bag = { tool: "crop" };
+    let bag = { previewSource: null };
     const close = testHooks().installEditor(() => bag);
-    const { getTool } = page();
-    expect(getTool()).toBe("crop");
-    bag = { tool: "frame" };
+    const { getPreviewReady } = page();
+    expect(getPreviewReady()).toBe(false);
+    bag = { previewSource: {} };
     // The one taken before says it too: made once.
-    expect([getTool(), page().getTool]).toEqual(["frame", getTool]);
+    expect([getPreviewReady(), page().getPreviewReady]).toEqual([true, getPreviewReady]);
     close();
     expect(Object.keys(page()).sort()).toEqual(apps);
   });

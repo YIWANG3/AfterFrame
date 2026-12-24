@@ -192,7 +192,7 @@ function EditableDiv({ initialText, style, line, escapeKeeps = false, onDraft, o
     // The text changed while it composes (its fill, its opacity: an agent's): the line's colour.
     if (composing.current && ref.current) composingIn(ref.current, line);
   });
-  // Taken down while an IME composes (another tool, the text taken out by an agent): no
+  // Taken down while an IME composes (Crop opened, the text taken out by an agent): no
   // highlight left. A layout effect's cleanup, in the commit that takes the editor out: a
   // passive one left the highlight set for a frame after (C7d's verify).
   useLayoutEffect(() => () => composedOut(null), []);
@@ -377,7 +377,6 @@ export default function TextCanvas({
   onGestureStart = null,
   onGesture = null,
   onGestureEnd = null,
-  tool,
   // Told the id of the text typed in, null once none is: the one whose editor is up (none
   // while that text is not among `layers`, taken out or hidden while it is typed in; its
   // editor is up again, with the document's words, once it is back, as on `main`).
@@ -400,8 +399,11 @@ export default function TextCanvas({
   // meanwhile the layer canvas stretches a text with effects, and each text of several, and
   // makes it at its size once the pointer rests.
   onResizingChange = null,
+  // The photo, where no layer is over it: what a press takes hold of the view by, and what one
+  // that goes nowhere is (the main button's, with no modifier). Null for the latter: nothing.
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
+  onBackgroundClick = null,
   onBackgroundDoubleClick = null,
   // The edge a layer on the artboard is pinned to across, by id ("left", "right",
   // "center"); null for one on the photo. What its box grows from as it is edited.
@@ -457,8 +459,8 @@ export default function TextCanvas({
     setGivenId(typeIn);
     onTypeInTaken?.();
   }, [typeIn, layers, onTypeInTaken]);
-  // A drag still held as it is taken down moves nothing more: the layer of that id can be
-  // another document's by then.
+  // A drag still held as it is taken down moves nothing more, and a press is no click: the
+  // layer of that id, and the photo, can be another document's by then.
   useEffect(() => () => {
     dragRef.current = null;
   }, []);
@@ -470,12 +472,26 @@ export default function TextCanvas({
     }
   }, [onSelect]);
 
+  // What is selected stays while the view is moved: it is let go of beside the photo.
   const handleBackgroundPanPointerDown = useCallback((e) => {
-    if (!onBackgroundPointerDown) return;
-    onSelect(new Set());
     setEditingId(null);
     onBackgroundPointerDown(e);
-  }, [onSelect, onBackgroundPointerDown]);
+    if (e.button || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    const press = {};
+    dragRef.current = press;
+    const end = () => {
+      for (const [name, listener] of listeners) window.removeEventListener(name, listener);
+    };
+    const listeners = [
+      ["pointermove", (me) => { if (me.clientX !== e.clientX || me.clientY !== e.clientY) end(); }],
+      ["pointerup", () => {
+        end();
+        if (dragRef.current === press) onBackgroundClick?.();
+      }],
+      ["pointercancel", end],
+    ];
+    for (const [name, listener] of listeners) window.addEventListener(name, listener);
+  }, [onBackgroundPointerDown, onBackgroundClick]);
 
   // The pointer followed from a press on until it is let go of: `go(e)` at each place it comes to
   // since, which moves `ids`, then `done(isClick)`, whether it was let go of where it was.
@@ -654,9 +670,7 @@ export default function TextCanvas({
     if (givenId === layerId) onTypingEnded?.({ byKey });
   }, [onPatch, onLayersCommit, givenId, onTypingEnded]);
 
-
-  // The tools that edit layers on the canvas: Properties, Text and Frame.
-  if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
+  if (!imageRect) return null;
 
   const scale = imageRect.width / 1920;
   const { moved, hasHandles, outlined } = selection;

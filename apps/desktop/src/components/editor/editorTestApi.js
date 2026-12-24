@@ -1,5 +1,5 @@
 // Test backdoor — lets the e2e specs drive the editor (save to a known path,
-// switch tools, read state …) without the native dialogs. The methods are
+// open a panel, read state …) without the native dialogs. The methods are
 // merged into window.__afterframeTest beside App's (openEditor, closeEditor,
 // getEditorOpen …) while the editor is open (src/testing/testApi.js, whose
 // chunk this is in: loaded with the launchers' flag only).
@@ -11,6 +11,7 @@
 import api from "../../api";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
+import { editorToolFeatures } from "../../../features/index.js";
 import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
@@ -22,7 +23,6 @@ import { resolveArtboard } from "./doc/layout";
 import { FRAME_ID, fillFromLegacy, fillToLegacy, legacyFromDoc } from "./doc/legacy";
 import { childrenOf, isShownIn, leavesOf, leavesOn, placeIn } from "./doc/nodeTree";
 import { photoDoc } from "./doc/photoDoc";
-import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
 import { mockupImageIfLoaded } from "./mockups";
 import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
@@ -650,46 +650,61 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
   }
 }
 
-// The row of the tool `key` (editorTools.js). A key that is no tool's, a label among them,
-// throws, naming those `caller` takes: the tools' and `others`.
-function toolOf(key, caller, others = []) {
-  const row = EDITOR_TOOLS.find((tool) => tool.key === key);
-  if (row) return row;
-  const keys = [...EDITOR_TOOLS.map((tool) => tool.key), ...others];
-  throw new Error(`${caller}: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${keys.join(", ")}), not its label`);
-}
-
-// Properties on a panel of its own: what is selected for it, by the document. The artboard's
-// is there with nothing selected; the artboard selected has an outline on the stage as well.
-const PANEL_INTENTS = {
+// What the right card can be opened at, by key (state/useRightCard.js): its modes; Properties'
+// pages; and Properties with the panel of what is selected, that being left as it is, the
+// photo, or nothing. (The artboard selected has an outline on the stage as well.)
+const MODES = ["crop", "split"];
+const PAGES = ["lut", "cutout", "repaint", "frames", "stickers"];
+const PANELS = {
+  inspect: null,
   image: (doc) => [photoOf(doc).id],
   artboard: () => [],
 };
+// The keys of the tools there were, and what does it now.
+const GONE = {
+  text: "inspect, or insert-text", frame: "artboard or frames", sticker: "cutout or stickers", ai: "repaint",
+};
 
-// A tool opened as the rail opens it (`key`: editorTools.js's, which is not its label),
-// once the panel it shows is on the page: { tool, panel }. One this version lacks (the
-// rail hides or locks it, ToolRail.jsx) is not opened: no user gets to it. `image` and
-// `artboard` are Properties with the photo, with nothing selected (PANEL_INTENTS).
-async function openTool(h, latest, key, timeoutMs = 5000) {
-  const intent = PANEL_INTENTS[key];
-  const { key: toolKey, cap } = toolOf(intent ? "inspect" : key, "openTool", Object.keys(PANEL_INTENTS));
-  if (cap && !api.can(cap)) throw new Error(`openTool: this version has no ${key} tool (it needs ${cap})`);
-  const wanted = intent?.(h.editRef.current.doc);
-  if (wanted) h.selectLayers(wanted);
-  h.selectTool(toolKey);
-  const isWanted = ({ panel, selectedIds }) => panel === key && String([...selectedIds]) === String(wanted);
-  const shown = (now) => now.tool === toolKey && (!wanted || isWanted(now))
-    && !!document.querySelector(`[data-editor-panel="${now.panel}"]`);
+// The right card at `key`, as the user's own buttons switch it. A key that is none throws, and
+// so does a page this version lacks: no user gets to it. And where nothing can be switched yet,
+// as the buttons do nothing there.
+function switchTo(h, key, caller) {
+  if (Object.hasOwn(GONE, key)) throw new Error(`${caller}: there is no tool "${key}" any more: use ${GONE[key]}`);
+  const keys = [...MODES, ...PAGES, ...Object.keys(PANELS)];
+  if (!keys.includes(key)) throw new Error(`${caller}: there is nothing called ${JSON.stringify(key)} to open: it is opened by its key (${keys.join(", ")})`);
+  const { cap } = editorToolFeatures.find((row) => row.key === key) ?? {};
+  if (cap && !api.can(cap)) throw new Error(`${caller}: this version has no ${key} (it needs ${cap})`);
+  const { card } = h;
+  const isDone = MODES.includes(key) ? card.openMode(key) : PAGES.includes(key) ? card.openPage(key) : card.toProperties();
+  if (!isDone) throw new Error(`${caller}: ${key} can't be opened now: the edit has not begun, or something is dragged`);
+  const ids = PANELS[key]?.(h.editRef.current.doc);
+  if (ids) h.selectLayers(ids);
+}
+
+// Whether the right card is at `key` by now, and its panel on the page.
+function isAt({ card: { mode, page }, panel, editRef, selectedIds }, key) {
+  if (!document.querySelector(`[data-editor-panel="${panel}"]`)) return false;
+  if (MODES.includes(key)) return mode === key;
+  if (PAGES.includes(key)) return page === key;
+  const ids = PANELS[key]?.(editRef.current.doc);
+  return mode === "properties" && !page && (!ids || String([...selectedIds]) === String(ids));
+}
+
+// The right card opened at `key` once the edit has begun, and its panel there:
+// { mode, page, panel }.
+async function openTool(latest, key, timeoutMs = 5000) {
+  await until(latest, (h) => h.editBegun, "openTool, waiting for the edit to begin", timeoutMs);
+  switchTo(latest(), key, "openTool");
   const deadline = performance.now() + timeoutMs;
-  while (!shown(latest())) {
+  while (!isAt(latest(), key)) {
     if (performance.now() > deadline) {
-      const { tool, panel } = latest();
-      throw new Error(`openTool: the ${key} tool's panel was not there after ${timeoutMs} ms (the tool is ${tool}, its panel ${panel})`);
+      const { card: { mode, page }, panel } = latest();
+      throw new Error(`openTool: ${key} was not there after ${timeoutMs} ms (the mode is ${mode}, the page ${page}, the panel ${panel})`);
     }
     await nextTask();
   }
-  const { tool, panel } = latest();
-  return { tool, panel };
+  const { card: { mode, page }, panel } = latest();
+  return { mode, page, panel };
 }
 
 // A whole document as one step, once rendered (the backdoor's loadDocument).
@@ -778,7 +793,7 @@ export function createEditorTestApi(latest, hooks) {
     // none of which fell on the output (wholly past its edge). The same url for the same
     // depth, the photo where it is, the output as large, wherever it is panned to. Null for
     // a layer the layer canvas did not compose behind the subject (in front, none on the
-    // stage, the tool not one of the layers').
+    // stage, the stage without its layers).
     getLayerMask: async (h, id) => {
       const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
       const hid = shown?.occluded ? h.layerCompositor?.occlusionOf(id) : null;
@@ -791,15 +806,13 @@ export function createEditorTestApi(latest, hooks) {
       return { url, width, height };
     },
     getLayerCount: (h) => h.layers.length,
-    getTool: (h) => h.tool,
-    // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool): a
-    // run of layer edits still waiting is not made a step on the way into Split. openTool
-    // goes as the rail does. A key that is no tool's, or a label, throws in both.
-    setTool: (h, key) => h.setTool(toolOf(key, "setTool").key),
-    // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
-    // there: { tool, panel }; "image", "artboard": Properties with the photo, with nothing
-    // selected. A tool this version lacks throws too.
-    openTool: (h, key) => openTool(h, latest, key),
+    // The right card at `key`: crop, split; lut, cutout, repaint, frames, stickers, the pages;
+    // inspect, image, artboard, Properties with what is selected as it is, with the photo, with
+    // nothing. As the user's own buttons switch it, so what waits is a step first. Any other
+    // key throws, and one this version lacks. setTool does not wait for it: openTool gives
+    // { mode, page, panel } once its panel is on the page.
+    setTool: (h, key) => switchTo(h, key, "setTool"),
+    openTool: (_h, key) => openTool(latest, key),
     // Characterization backdoor for the refactor safety-net (Phase 0).
     getState: (h) => {
       const s = h.editorStateRef.current;
@@ -809,13 +822,17 @@ export function createEditorTestApi(latest, hooks) {
       const layout = h.layoutRef?.current;
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
       return {
-        tool: h.tool,
-        // Whether the layers are locked in this tool (editorTools.locksLayers: Split).
-        layersLocked: !!h.layersLocked,
-        // What the right card shows (its data-editor-panel): the tool's own panel; in
-        // Properties the one of what is selected ("artboard", "image", "instance", "layer",
-        // "group", "multi").
+        // What the right card is at (state/useRightCard.js): "properties", "crop" or "split",
+        // and whether that was gone into from a panel, not what the photo was opened in; the
+        // page open in Properties, or null; and what it shows (its data-editor-panel): the
+        // mode, the page, or the panel of what is selected ("artboard", "image", "instance",
+        // "layer", "group", "multi").
+        mode: h.card?.mode,
+        isEntered: !!h.card?.isEntered,
+        page: h.card?.page ?? null,
         panel: h.panel,
+        // Whether the layers are locked (useRightCard.locksLayers: in Split).
+        layersLocked: !!h.layersLocked,
         aspectKey: s.aspectKey,
         quarterTurns: s.quarterTurns,
         freeAngle: s.freeAngle,
@@ -828,8 +845,8 @@ export function createEditorTestApi(latest, hooks) {
         // The crop as of the latest committed render, where it is on the stage
         // before the view transform. `cropRect` above is of the ref, updated
         // synchronously by record(); polling it can pass a frame before the render
-        // that shows it. And it is the crop tool's: in Text, Frame and LUT this
-        // one, and imageRect, are at zoom 1.
+        // that shows it. And it is Crop's: in Properties this one, and imageRect, are
+        // at zoom 1.
         cropRectRendered: h.cropRect,
         // `layers` is the STORED (full-photo) basis, in the order they are drawn; a
         // template's elements are of the frame (fromPreset) and say which they are
@@ -874,8 +891,8 @@ export function createEditorTestApi(latest, hooks) {
         canvasPhoto: s.canvas?.photo ?? null,
         canvasMockup: s.canvas?.mockup ?? null,
         imageRect: h.imageRect,
-        // On screen, unlike imageRect and cropRect: what the tool shows (the whole
-        // photo in Sticker and AI, the output in the others).
+        // On screen, unlike imageRect and cropRect: what the stage shows (the whole photo
+        // on the cut-out and repaint pages, the output in the rest of Properties).
         outputRect: h.screenOutputRect,
         outputContentRect: h.screenOutputView?.contentRect || null,
         // Where the output is drawn on the stage (R5's C5b): in a frame on the export's lattice
@@ -947,7 +964,8 @@ export function createEditorTestApi(latest, hooks) {
     getView: (h) => {
       const { cx, cy } = h.editorStateRef.current.crop;
       return {
-        tool: h.tool,
+        mode: h.card.mode,
+        page: h.card.page,
         selection: [...h.selectedIds],
         viewport: { w: h.viewportSize.width, h: h.viewportSize.height },
         cropView: { zoom: h.cropViewRef.current.zoom, center: { x: cx, y: cy } },
@@ -969,7 +987,7 @@ export function createEditorTestApi(latest, hooks) {
       h.applyCanvasPad({ top: 0, right: 0, bottom: 0, left: 0, ...pad }, { record: true });
     },
     clearFramePreset: (h) => h.clearFramePreset(),
-    // How many sets of the Frame panel's thumbnails were made: one more each time they
+    // How many sets of the templates' thumbnails were made: one more each time they
     // are all made again and shown in the panel (useFrameTool).
     getFrameThumbsMade: () => hooks.thumbs().frame,
     // How many pictures the photo's row in the layers panel was drawn with (PhotoThumb):
@@ -980,7 +998,7 @@ export function createEditorTestApi(latest, hooks) {
       return tpl ? h.applyFramePreset(tpl) : undefined;
     },
     deleteLayer: (h, id) => h.deleteLayer(id),
-    // In the v1 array (the Text tool's order of old).
+    // In the v1 array (the order the layers were listed in of old).
     moveLayer: (h, id, dir) => h.moveLayer(id, dir),
     // Any of the rows of the layers panel (getLayerTree's ids).
     selectLayers: (h, ids) => h.selectLayers(ids),
@@ -1093,7 +1111,8 @@ export function createEditorTestApi(latest, hooks) {
     // covered (one covers what is seen at its density), standIn ("made", "drawn" or null)
     // and fits (no cap at its density); and
     // `failed`, whether the plan's nodes could not be had of it (drawablesOf threw: the
-    // layers go by the layout). Null while there is none (a tool that does not edit layers).
+    // layers go by the layout). Null while there is none (Crop, Split, a page the
+    // whole photo is shown on).
     getLayerCanvas: (h) => {
       const stats = h.layerCanvasRef?.current?.stats() ?? null;
       return stats && { ...stats, failed: !!h.layersFailed };
@@ -1143,9 +1162,9 @@ export function createEditorTestApi(latest, hooks) {
     // those `by` asked for: "frame-thumbs", "layer-thumb", "layout-samples" (what is under a
     // frame's text), "palette" (the photo's colours), "other"; all of them without.
     getWorkerReads: (_h, by) => hooks.workerReads(by),
-    // LUT tool (docs/lut-plan.md): getLutState, refreshLuts.
+    // The LUT (docs/lut-plan.md): getLutState, refreshLuts, getLutThumbCount.
     ...lutTestApi,
-    // Sticker tool: the part of the photo selected for detection ({ cx, cy, w, h } of the
+    // Cut Out Subject: the part of the photo selected for detection ({ cx, cy, w, h } of the
     // photo as it is turned), or null.
     getStickerSelection: (h) => h.stickerTool.region,
     // The stage's picture of the whole photo as drawn (graded at the current strength),

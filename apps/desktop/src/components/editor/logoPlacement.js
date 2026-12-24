@@ -1,4 +1,4 @@
-// Where something added from the Frame tool goes: into the frame, not the
+// Where something added to the frame goes: into the frame, not the
 // middle of the photo. A logo (placeLogo) starts at a bar's right end, a line
 // of text (placeText: photo info, free text) at its left end, as built-in bars
 // have them, and slides along the bar to the first gap that holds it clear of

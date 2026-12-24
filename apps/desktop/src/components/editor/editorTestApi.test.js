@@ -227,7 +227,7 @@ describe("the crop", () => {
     expect(opened().getState().stageBounds).toEqual({ ...getStageBounds(SIZE), left: 0 });
     const setLayersPanel = vi.fn();
     const api = opened({ viewportSize: { ...SIZE, left: 264 }, layersPanel: { open: true, shown: true }, setLayersPanel });
-    expect(api.getState().stageBounds).toEqual({ width: 1440 - 264 - 440, height: 860 - 140, left: 264 });
+    expect(api.getState().stageBounds).toEqual({ width: 1440 - 264 - 356, height: 860 - 140, left: 264 });
     expect(api.getState().layersPanel).toEqual({ open: true, shown: true });
     api.setLayersPanel(false);
     expect(setLayersPanel).toHaveBeenCalledWith(false);
@@ -302,85 +302,122 @@ describe("the crop", () => {
   });
 });
 
-describe("a tool opened as the rail opens it", () => {
-  // The editor in the crop tool, on a page that shows a tool's panel a task after the
-  // tool is switched to (selectTool, as the rail's click does), or never. Properties' panel
-  // is the photo's with the photo selected, the artboard's with anything else (panelOf).
-  function editor({ capabilities = {}, shows = true } = {}) {
+describe("the right card opened by a key", () => {
+  // The editor in Crop, on a page that shows a panel a task after the card is switched to it, or
+  // never. Properties' panel is the photo's with the photo selected, the artboard's with
+  // anything else (panelOf).
+  function editor({ capabilities = {}, shows = true, canSwitch = true, editBegun = true } = {}) {
     vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
     let onPage = "crop";
     vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
     const edit = openBoard();
+    const calls = [];
     const handles = {
-      lutTool: {}, stickerTool: {}, tool: "crop", panel: "crop", switched: [], selected: [],
+      lutTool: {}, stickerTool: {}, panel: "crop", editBegun,
       editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
-      layers: [], displayLayers: [], selectedIds: [], historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+      layers: [], displayLayers: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
       editRef: ref({ doc: edit.doc }),
     };
-    const panelOf = (key) => (key !== "inspect" ? key : handles.selectedIds.includes(photoOf(edit.doc).id) ? "image" : "artboard");
-    handles.selectLayers = (ids) => {
-      handles.selected.push(ids);
-      handles.selectedIds = ids;
-    };
-    handles.selectTool = (key) => {
-      handles.switched.push(key);
-      Object.assign(handles, { tool: key, panel: panelOf(key) });
+    const show = () => {
+      const { mode, page } = handles.card;
+      const ofSelection = handles.selectedIds.has(photoOf(edit.doc).id) ? "image" : "artboard";
+      handles.panel = mode !== "properties" ? mode : page ?? ofSelection;
       if (shows) setTimeout(() => { onPage = handles.panel; }, 0);
     };
-    return { api: buildEditorTestApi(handles, () => handles), handles, doc: edit.doc };
+    const way = (name, next) => (key) => {
+      calls.push(key ? [name, key] : [name]);
+      if (!canSwitch) return false;
+      Object.assign(handles.card, next(key));
+      show();
+      return true;
+    };
+    handles.card = {
+      mode: "crop", page: null, isEntered: false,
+      openMode: way("openMode", (mode) => ({ mode, page: null, isEntered: true })),
+      openPage: way("openPage", (page) => ({ mode: "properties", page, isEntered: false })),
+      toProperties: way("toProperties", () => ({ mode: "properties", page: null, isEntered: false })),
+    };
+    handles.selectLayers = (ids) => {
+      calls.push(["select", ...ids]);
+      handles.selectedIds = new Set(ids);
+      show();
+    };
+    return { api: buildEditorTestApi(handles, () => handles), handles, calls, photoId: photoOf(edit.doc).id };
   }
 
-  it("is opened by its key, the way the rail switches, and is there once its panel is on the page", async () => {
-    const { api, handles } = editor();
-    expect(api.getState().panel).toBe("crop");
-    await expect(api.openTool("text")).resolves.toEqual({ tool: "text", panel: "text" });
-    expect(handles.switched).toEqual(["text"]);
-    expect(api.getState()).toMatchObject({ tool: "text", panel: "text" });
-  });
-
-  it("is not opened by its label, nor by a key no tool has", async () => {
-    const { api, handles } = editor();
-    for (const key of ["Text", "tool-text", "properties", undefined]) {
-      await expect(api.openTool(key)).rejects.toThrow(/openTool: there is no tool .*inspect, crop, lut, split, text, frame, sticker, ai, image, artboard/);
+  it("goes the way the user's own buttons go, and is there once its panel is on the page", async () => {
+    const { api, calls } = editor();
+    expect(api.getState()).toMatchObject({ mode: "crop", page: null, panel: "crop", isEntered: false });
+    await expect(api.openTool("split")).resolves.toEqual({ mode: "split", page: null, panel: "split" });
+    expect(api.getState()).toMatchObject({ mode: "split", isEntered: true });
+    for (const page of ["lut", "cutout", "repaint", "frames", "stickers"]) {
+      await expect(api.openTool(page)).resolves.toEqual({ mode: "properties", page, panel: page });
+      expect(api.getState()).toMatchObject({ mode: "properties", page, panel: page });
     }
-    expect(handles.switched).toEqual([]);
+    expect(calls).toEqual([["openMode", "split"], ...["lut", "cutout", "repaint", "frames", "stickers"].map((page) => ["openPage", page])]);
   });
 
-  it("is set by its key alone as well, and by nothing else", () => {
-    const { api, handles } = editor();
-    const set = [];
-    handles.setTool = (key) => set.push(key);
-    api.setTool("text");
-    // Properties' panels are openTool's.
-    for (const key of ["Text", "tool-text", "properties", "image", "artboard", undefined]) {
-      expect(() => api.setTool(key)).toThrow(/setTool: there is no tool .*\(inspect, crop, lut, split, text, frame, sticker, ai\)/);
+  it("opens Properties with what is selected as it is, with the photo, and with nothing", async () => {
+    const { api, calls, photoId } = editor();
+    await expect(api.openTool("image")).resolves.toEqual({ mode: "properties", page: null, panel: "image" });
+    await expect(api.openTool("inspect")).resolves.toMatchObject({ panel: "image" });
+    await expect(api.openTool("artboard")).resolves.toMatchObject({ panel: "artboard" });
+    await expect(api.openTool("inspect")).resolves.toMatchObject({ panel: "artboard" });
+    expect(calls).toEqual([["toProperties"], ["select", photoId], ["toProperties"], ["toProperties"], ["select"], ["toProperties"]]);
+  });
+
+  it("switches at once with setTool, which waits for nothing", () => {
+    const { api, handles, calls, photoId } = editor({ shows: false });
+    api.setTool("frames");
+    expect(handles.card.page).toBe("frames");
+    api.setTool("image");
+    expect(calls).toEqual([["openPage", "frames"], ["toProperties"], ["select", photoId]]);
+  });
+
+  it("says what a key of a tool that is gone is now, and takes no label", async () => {
+    const { api, calls } = editor();
+    const gone = { text: "inspect, or insert-text", frame: "artboard or frames", sticker: "cutout or stickers", ai: "repaint" };
+    for (const [key, now] of Object.entries(gone)) {
+      expect(() => api.setTool(key)).toThrow(`setTool: there is no tool "${key}" any more: use ${now}`);
+      await expect(api.openTool(key)).rejects.toThrow(`openTool: there is no tool "${key}" any more: use ${now}`);
     }
-    expect(set).toEqual(["text"]);
-    expect(handles.switched).toEqual([]);
+    for (const key of ["Crop", "tool-crop", "properties", "toString", undefined]) {
+      expect(() => api.setTool(key)).toThrow(/setTool: there is nothing called .*\(crop, split, lut, cutout, repaint, frames, stickers, inspect, image, artboard\)/);
+    }
+    expect(calls).toEqual([]);
   });
 
-  it("opens Properties on the photo's panel, selecting it first, and on the artboard's, selecting nothing", async () => {
-    const { api, handles, doc } = editor();
-    await expect(api.openTool("image")).resolves.toEqual({ tool: "inspect", panel: "image" });
-    await expect(api.openTool("artboard")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
-    await expect(api.openTool("inspect")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
-    expect(handles.selected).toEqual([[photoOf(doc).id], []]);
-    expect(handles.switched).toEqual(["inspect", "inspect", "inspect"]);
+  it("does not open a page this version lacks", async () => {
+    const { api, calls } = editor({ capabilities: { lut: false, stickerExtract: false, aiRepaint: false } });
+    await expect(api.openTool("lut")).rejects.toThrow("openTool: this version has no lut (it needs lut)");
+    await expect(api.openTool("cutout")).rejects.toThrow("openTool: this version has no cutout (it needs stickerExtract)");
+    expect(() => api.setTool("repaint")).toThrow("setTool: this version has no repaint (it needs aiRepaint)");
+    expect(calls).toEqual([]);
+    await expect(api.openTool("stickers")).resolves.toMatchObject({ page: "stickers" });
   });
 
-  it("is not opened when this version lacks it, as the rail hides or locks it", async () => {
-    const { api, handles } = editor({ capabilities: { lut: false, aiRepaint: false } });
-    await expect(api.openTool("lut")).rejects.toThrow("openTool: this version has no lut tool (it needs lut)");
-    await expect(api.openTool("ai")).rejects.toThrow("openTool: this version has no ai tool (it needs aiRepaint)");
-    expect(handles.switched).toEqual([]);
-    await expect(api.openTool("sticker")).resolves.toEqual({ tool: "sticker", panel: "sticker" });
+  it("waits for the edit to begin, and says so where nothing can be switched", async () => {
+    const waiting = editor({ editBegun: false });
+    let isOpen = false;
+    const opened = waiting.api.openTool("split").then(() => { isOpen = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect([isOpen, waiting.calls]).toEqual([false, []]);
+    waiting.handles.editBegun = true;
+    await opened;
+    expect(waiting.calls).toEqual([["openMode", "split"]]);
+
+    const dragged = editor({ canSwitch: false });
+    await expect(dragged.api.openTool("image")).rejects.toThrow("openTool: image can't be opened now");
+    expect(dragged.calls).toEqual([["toProperties"]]); // and nothing is selected
   });
 
-  it("says which tool and which panel there were when its panel does not come", async () => {
+  it("says what there was when its panel does not come", async () => {
     const { api } = editor({ shows: false });
-    const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(6000);
+    const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(6000);
     try {
-      await expect(api.openTool("frame")).rejects.toThrow("openTool: the frame tool's panel was not there after 5000 ms (the tool is frame, its panel frame)");
+      await expect(api.openTool("frames")).rejects.toThrow(
+        "openTool: frames was not there after 5000 ms (the mode is properties, the page frames, the panel frames)",
+      );
     } finally {
       now.mockRestore();
     }
@@ -404,7 +441,7 @@ describe("the edit", () => {
       editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } },
       cropViewRef: { get current() { return view; } }, getDocumentProblems: () => edits.problems,
       sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
-      tool: "text", selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
+      card: { mode: "properties", page: null }, selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
     });
     return { edits, api };
   }
@@ -479,7 +516,7 @@ describe("the edit", () => {
     const { edits, api } = opened();
     edits.apply(STATE, { zoom: 1.5 });
     expect(api.getView()).toEqual({
-      tool: "text", selection: ["a"], viewport: { w: 1440, h: 860 },
+      mode: "properties", page: null, selection: ["a"], viewport: { w: 1440, h: 860 },
       cropView: { zoom: 1.5, center: { x: 0.4, y: 0.55 } }, artboardView: { scale: 2, x: 3, y: 4 },
     });
   });

@@ -1,6 +1,4 @@
-// Which panel Properties shows for what is selected, whether an open tool can edit a
-// selection or the right card goes to Properties for it (U2's question 1), and each panel's
-// sections in order.
+// Which panel Properties shows for what is selected, and each panel's sections in order.
 
 import { describe, expect, it } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
@@ -11,7 +9,7 @@ import { FRAME_ID } from "../doc/legacy";
 import { elementKeys } from "../doc/resolveInstance";
 import { openBoard, ownText } from "../doc/testing/boardEdit";
 import { createDefaultLayer } from "../textState";
-import { canEdit, followTool, kindsOf, panelFor, panelOf, sectionsOf } from "./panelOf";
+import { kindsOf, panelFor, panelOf, sectionsOf } from "./panelOf";
 
 const edit = openBoard()
   .template(componentFromBuiltin({ id: "bar-id" }))
@@ -49,44 +47,6 @@ describe("Properties' panel", () => {
   });
 });
 
-describe("what an open tool can edit (question 1)", () => {
-  // Each tool, each kind alone: whether the tool stays open (✓) or the card goes to
-  // Properties (→).
-  const TABLE = {
-    //        artboard photo attached placed group instance element
-    inspect: [1, 1, 1, 1, 1, 1, 1],
-    crop: [1, 1, 1, 1, 1, 1, 1],
-    split: [1, 1, 1, 1, 1, 1, 1],
-    text: [0, 0, 1, 1, 1, 0, 1],
-    frame: [1, 1, 1, 1, 1, 1, 1],
-    lut: [0, 1, 0, 0, 0, 0, 0],
-    sticker: [0, 1, 0, 0, 0, 0, 0],
-    ai: [0, 1, 0, 0, 0, 0, 0],
-  };
-
-  it("is the table's, kind by kind", () => {
-    for (const [tool, row] of Object.entries(TABLE)) {
-      expect(KINDS.map((kind) => (canEdit(tool, [kind]) ? 1 : 0)), tool).toEqual(row);
-      expect(KINDS.map((kind) => followTool(tool, [kind])), tool).toEqual(row.map((can) => (can ? tool : "inspect")));
-    }
-  });
-
-  it("is any tool's with nothing selected", () => {
-    for (const tool of Object.keys(TABLE)) expect(followTool(tool, []), tool).toBe(tool);
-  });
-
-  it("of two or more is each one's, and Frame's only of layers and groups alone", () => {
-    expect(canEdit("text", ["attached", "element", "group"])).toBe(true);
-    expect(canEdit("text", ["attached", "photo"])).toBe(false);
-    expect(canEdit("frame", ["attached", "placed", "element", "group"])).toBe(true);
-    expect(canEdit("frame", ["group", "instance"])).toBe(false);
-    expect(canEdit("frame", ["attached", "photo"])).toBe(false);
-    expect(canEdit("frame", ["artboard", "instance"])).toBe(false);
-    expect(canEdit("crop", ["photo", "artboard"])).toBe(true);
-    expect(followTool("lut", ["photo", "attached"])).toBe("inspect");
-  });
-});
-
 describe("each panel's sections", () => {
   it("are in the panel's order, with what there is", () => {
     expect(sectionsOf("artboard")).toEqual(["templates", "artboard", "add"]);
@@ -95,6 +55,8 @@ describe("each panel's sections", () => {
     expect(sectionsOf("instance", { camera: true })).toEqual(["templates", "camera"]);
     expect(sectionsOf("image")).toEqual(["crop", "cutout", "repaint", "depth"]);
     expect(sectionsOf("image", { lut: true, versions: true })).toEqual(["crop", "lut", "cutout", "repaint", "versions", "depth"]);
+    expect(sectionsOf("image", { style: true })).toEqual(["crop", "cutout", "repaint", "style", "depth"]);
+    expect(sectionsOf("image", { versions: true, style: true })).toEqual(["crop", "cutout", "repaint", "versions", "style", "depth"]);
     expect(sectionsOf("layer")).toEqual(["inspector"]);
     expect(sectionsOf("layer", { element: true })).toEqual(["template", "element", "inspector"]);
     expect(sectionsOf("multi")).toEqual([]);

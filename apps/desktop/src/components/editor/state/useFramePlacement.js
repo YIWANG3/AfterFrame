@@ -73,18 +73,17 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
 // sticker's picture's size. `s1`: the photo's own pixels, { w, h }, for a picture from a
 // file. `command`: a step of the document's (useEditDocument). `onLogoDropped()`: a logo
 // that was dropped in is one of mine now and about to be placed; false where the edit can't
-// take it yet (a drag of the crop), and it is asked again. Without it, the Frame tool opens.
+// take it yet (a drag of the crop), and it is asked again.
 // `owner`: what tells this opening of a photo from the next (useImageInsert's): a logo is
 // placed in the one it was dropped in alone.
 export function useFramePlacement({
   transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
-  blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, onLogoDropped = null, pushToast, t,
+  blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, setSelectedIds, onLogoDropped, pushToast, t,
   inTurn, locked = false, owner = null,
 }) {
   const geometryRef = useRef(null);
   geometryRef.current = { transformedPreview, normalizedCrop, palette };
-  // A palette background's colours, once they are read (from when the Frame tool is open):
-  // waited for a moment, not guessed.
+  // A palette background's colours, once they are read: waited for a moment, not guessed.
   async function paletteColors(limit = PALETTE_WAIT_MS) {
     const until = performance.now() + limit;
     for (;;) {
@@ -258,14 +257,14 @@ export function useFramePlacement({
 
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
   // while the layers are `locked` (Split, D3; no picture to place it on): the drag is not
-  // taken, so App's own handler has the pointer say nothing can be dropped, and the tool stays.
+  // taken, so App's own handler has the pointer say nothing can be dropped.
   const [logoDropActive, setLogoDropActive] = useState(false);
   const canImportLogo = api.has("importPersonalLogo") && !locked;
   // By the time it is one of mine the edit may be elsewhere than when it was dropped: in
   // Split, or another photo's, it stays in the library. (Its turn is taken only then: that is
   // not dropped with the photo that was left.)
   const nowRef = useRef(null);
-  nowRef.current = { locked, takesLogo: onLogoDropped ?? (() => { setTool("frame"); return true; }) };
+  nowRef.current = { locked, takesLogo: onLogoDropped };
   // The same photo opened again is another opening.
   const openingRef = useRef({ owner });
   if (openingRef.current.owner !== owner) openingRef.current = { owner };

@@ -152,7 +152,7 @@ beforeEach(async () => {
     stickerImageCache: new Map(),
     frameToolRef: { current: null },
     setSelectedIds: (next) => { selected = typeof next === "function" ? next(selected) : next; },
-    setTool: () => {}, pushToast: () => {}, t: (key) => key,
+    onLogoDropped: () => true, pushToast: () => {}, t: (key) => key,
     inTurn: (task) => task(() => false),
   };
   await open();
@@ -162,7 +162,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-// The Frame tool's camera logo, and the colours it was asked for in.
+// The camera's logo (useFrameTool), and the colours it was asked for in.
 function cameraLogo() {
   const asked = [];
   props.frameToolRef.current = {
@@ -700,10 +700,8 @@ describe("Save as template", () => {
 describe("a logo dropped in from Finder", () => {
   const was = { ...api };
   let imported;
-  let tools;
   beforeEach(() => {
     imported = [];
-    tools = [];
     Object.assign(api, {
       has: (name) => name === "importPersonalLogo",
       getPathForFile: (file) => `/logos/${file.name}`,
@@ -712,7 +710,6 @@ describe("a logo dropped in from Finder", () => {
         return { error: "unreadable" };
       },
     });
-    props.setTool = (tool) => tools.push(tool);
   });
   afterEach(() => {
     for (const key of Object.keys(api)) delete api[key];
@@ -733,14 +730,14 @@ describe("a logo dropped in from Finder", () => {
     expect([event.preventDefault.mock.calls.length, imported, hook.logoDropActive]).toEqual([1, ["/logos/mine.png"], false]);
   });
 
-  it("is not while they are locked: nothing is taken, imported or opened", async () => {
+  it("is not while they are locked: nothing is taken or imported", async () => {
     await show({ locked: true });
     const over = dragOver();
     await act(async () => hook.handleLogoDragOver(over));
     expect([over.preventDefault.mock.calls.length, over.dataTransfer.dropEffect, hook.logoDropActive]).toEqual([0, "none", false]);
     const event = drop();
     await act(() => hook.handleLogoDrop(event));
-    expect([event.preventDefault.mock.calls.length, imported, tools]).toEqual([0, [], []]);
+    expect([event.preventDefault.mock.calls.length, imported]).toEqual([0, []]);
   });
 
   // What the edit is when the logo is one of mine may not be what it was when it was dropped.
@@ -763,13 +760,13 @@ describe("a logo dropped in from Finder", () => {
     afterEach(() => vi.useRealTimers());
     const dropped = () => ({ dropping: hook.handleLogoDrop(drop()) });
 
-    it("is placed at once where the edit can take it, and closes nothing itself", async () => {
+    it("is placed at once where the edit can take it", async () => {
       const { dropping } = dropped();
       await flush();
       expect(asked).toEqual([]);
       arrive();
       await act(() => dropping);
-      expect([asked, own().length, tools, toasts]).toEqual([[true], 1, [], ["border.logoImported"]]);
+      expect([asked, own().length, toasts]).toEqual([[true], 1, ["border.logoImported"]]);
     });
 
     it("waits for the end of a drag of the crop", async () => {
@@ -820,14 +817,6 @@ describe("a logo dropped in from Finder", () => {
         await act(() => dropping);
       }
       expect([asked, own(), toasts]).toEqual([[], [], ["border.logoImported", "border.logoImported"]]);
-    });
-
-    it("opens the Frame tool where nothing else is to be done", async () => {
-      await show({ onLogoDropped: null });
-      const { dropping } = dropped();
-      arrive();
-      await act(() => dropping);
-      expect([tools, own().length]).toEqual([["frame"], 1]);
     });
   });
 });

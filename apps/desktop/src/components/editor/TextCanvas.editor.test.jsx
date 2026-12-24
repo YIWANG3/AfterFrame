@@ -137,7 +137,7 @@ function Stage({ initial, pinned = null, given = null, seen }) {
     <div>
       <LayerCanvas ref={canvasRef} compositor={compositor} nodes={nodes} rect={image} size={STAGE} typed={typed} typedBox={boxRef} pictures={new Map()} />
       <TextCanvas
-        tool="text" layers={layers} selection={NOTHING} imageRect={image} onPick={() => {}} onSelect={() => {}} onOpen={() => true} pinnedSide={() => pinned}
+        layers={layers} selection={NOTHING} imageRect={image} onPick={() => {}} onSelect={() => {}} onOpen={() => true} pinnedSide={() => pinned}
         onPatch={(patch) => setLayers((was) => was.map((one) => ({ ...one, ...patch[one.id] })))}
         onLayersCommit={() => { seen.steps += 1; }}
         typeIn={typeIn} onTypeInTaken={() => setTypeIn(null)} onTypingEnded={(how) => seen.ended.push(how)}
