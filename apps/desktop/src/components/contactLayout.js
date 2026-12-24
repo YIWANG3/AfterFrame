@@ -1,3 +1,5 @@
+import { VIEW_PADDING } from "./galleryLayout";
+
 const MONTH_GAP = 4;
 
 export const LABEL_HEIGHT = 16;
@@ -49,8 +51,13 @@ function groupKind(sort) {
 export function contactLayout(items, width, height, size, sort, runs) {
   const kind = groupKind(sort);
   const gutter = sort === "similar" ? 0 : LABEL_WIDTH;
+  const available = Math.max(1, width - gutter - 2 * VIEW_PADDING);
   function measure(pitch) {
-    const columns = Math.max(1, Math.floor((width - gutter - 16) / pitch));
+    // Keep the zoom step and column count, but share the leftover pixels
+    // across the row. Only the spaces between photos need a gap.
+    const columns = Math.max(1, Math.floor(available / pitch));
+    const gap = pitch <= 12 ? 0 : pitch < 40 ? 1 : 2;
+    const stride = (available + gap) / columns;
     const bands = [];
     const years = [];
     let y = 0;
@@ -65,13 +72,13 @@ export function contactLayout(items, width, height, size, sort, runs) {
       }
       const rows = Math.ceil(run.count / columns);
       const label = first && run.month ? 2 * LABEL_HEIGHT : LABEL_HEIGHT;
-      const band = { ...run, top: y, height: Math.max(rows * pitch, label) };
+      const band = { ...run, top: y, height: Math.max(Math.round(rows * stride), label) };
       group.bands.push(band);
       bands.push(band);
       y += band.height;
       group.height = y - group.top;
     }
-    return { pitch, columns, bands, years, height: y };
+    return { pitch, columns, gap, stride, bands, years, height: y };
   }
   // One scale throughout the timeline. Fit the busiest dated year, even
   // if the library spans decades or has a large undated tail.
@@ -83,14 +90,20 @@ export function contactLayout(items, width, height, size, sort, runs) {
     if (years.some((g) => (g.year !== "" || years.length === 1) && g.height > height)) high = mid - 1;
     else fit = mid;
   }
-  const { pitch, columns, bands, years, height: totalHeight } = measure(Math.max(fit, size));
-  const edge = pitch - (pitch <= 12 ? 0 : pitch < 40 ? 1 : 2);
+  const { pitch, columns, gap, stride, bands, years, height: totalHeight } = measure(Math.max(fit, size));
+  // Round boundaries, not the stride, so the last column lands on the edge
+  // and drawing, selection and pointer hit tests share whole-pixel bounds.
+  const boundary = (index) => Math.round(index * stride);
   const positions = [];
   for (const band of bands) {
     for (let i = 0; i < band.count; i++) {
+      const col = i % columns;
+      const row = Math.floor(i / columns);
+      const x = boundary(col);
+      const y = boundary(row);
       positions.push({
-        item: items[band.start + i], left: gutter + (i % columns) * pitch,
-        top: band.top + Math.floor(i / columns) * pitch, width: edge, imgHeight: edge, captionHeight: 0,
+        item: items[band.start + i], left: gutter + x, top: band.top + y,
+        width: boundary(col + 1) - x - gap, imgHeight: boundary(row + 1) - y - gap, captionHeight: 0,
       });
     }
   }

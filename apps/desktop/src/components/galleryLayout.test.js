@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { contactLayout, groupRuns, LABEL_WIDTH } from "./contactLayout";
 import {
   CAPTION_HEIGHT, GAP, VIEW_PADDING,
   buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout,
@@ -7,6 +8,38 @@ import {
 const photo = (id, width, height, shape) => ({ asset_id: id, image_metadata: { width, height }, display_shape: shape });
 const landscape = (id) => photo(id, 4000, 3000);
 const portrait = (id) => photo(id, 3000, 4000);
+
+describe("dense gallery rows", () => {
+  it.each([["name-asc", 40, 2], ["similar", 96, 2], ["rating-desc", 24, 1], ["similar", 8, 0]])(
+    "fills the available width at %s and %i px, with the same columns on a partial row",
+    (sort, size, gap) => {
+      const start = sort === "similar" ? 0 : LABEL_WIDTH;
+      const width = 637;
+      const columns = Math.floor((width - start - 2 * VIEW_PADDING) / size);
+      const items = Array.from({ length: columns + 2 }, (_, i) => landscape(i));
+      const { positions } = contactLayout(items, width, 0, size, sort, groupRuns(items, sort));
+      const row = positions.slice(0, columns);
+      expect(row[0].left).toBe(start);
+      expect(row.at(-1).left + row.at(-1).width).toBe(width - 2 * VIEW_PADDING);
+      row.forEach((cell, i) => {
+        expect(Math.abs(cell.width - cell.imgHeight)).toBeLessThanOrEqual(1);
+        if (i) expect(cell.left - row[i - 1].left - row[i - 1].width).toBe(gap);
+      });
+      expect(positions[columns].top).toBe(row[0].imgHeight + gap);
+      expect(positions[columns + 1]).toMatchObject({ left: row[1].left, width: row[1].width });
+    },
+  );
+
+  it("measures the fitted year with the same spacing as the drawn rows", () => {
+    const items = Array.from({ length: 400 }, (_, i) => landscape(i));
+    const runs = [{ year: "2026", month: 1, start: 0, count: 400 }];
+    const { positions, totalHeight } = contactLayout(items, 708, 512, 0, "captured-desc", runs);
+    const last = positions.at(-1);
+    expect(totalHeight).toBeLessThanOrEqual(512);
+    expect(last.top + last.imgHeight).toBeLessThanOrEqual(totalHeight);
+    expect(totalHeight - last.top - last.imgHeight).toBeLessThanOrEqual(2);
+  });
+});
 
 describe("buildGridLayout", () => {
   it("is null without a width", () => {
