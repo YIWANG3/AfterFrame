@@ -5,6 +5,7 @@
 //   - revisiting an already-loaded asset is synchronous (no flicker)
 
 import api from "../api";
+import { activeAnnotationProvider } from "../../shared/annotationProviders.mjs";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkles, RotateCcw, ChevronRight, Wand2, MapPinOff, LoaderCircle } from "lucide-react";
@@ -132,8 +133,7 @@ export default function AnnotationsSection({
     setError(null);
     try {
       const settings = (await api.getAnnotationSettings()) || {};
-      const providers = Array.isArray(settings.providers) ? settings.providers : [];
-      const active = providers.find((p) => p.id === settings.activeProviderId) || providers[0];
+      const active = activeAnnotationProvider(settings);
       if (!active) {
         throw new Error(t("noProviderError"));
       }

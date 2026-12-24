@@ -1,7 +1,8 @@
 // AI annotation (Anthropic / OpenAI-compatible direct fetch, sidecar
 // annotation.py semantics), the photos' tags, and the batch annotation job.
 
-import { assets, emitCatalogChanged, folderAssetIds, jobStatus, normalizeTag, persistTokens, sessionTokens, showDescription } from "./state";
+import { activeAnnotationProvider, applyAnnotationProvider } from "../../../shared/annotationProviders.mjs";
+import { assets, emitCatalogChanged, folderAssetIds, jobStatus, normalizeTag, sessionTokens, showDescription, TOKENS_KEY } from "./state";
 import { buildAnnotationSystemPrompt, encodeImageForLlm, parseLlmJson, parseTags } from "./llm";
 import { gearCheck } from "./annotationGear";
 import { ensureTag, groups as tagGroups, resolveTag, reuseHints, tagEntry, tagMethods } from "./tags";
@@ -9,8 +10,52 @@ import { ensureTag, groups as tagGroups, resolveTag, reuseHints, tagEntry, tagMe
 const ANNOTATION_SETTINGS_KEY = "afterframe.annotationSettings";
 let annotationJob = null; // batch job singleton
 
+// Only a missing entry is empty. Never replace unreadable settings or
+// credentials with a new object (or silently write properties to an array).
+function storedObject(raw) {
+  if (raw === null) return {};
+  let value;
+  try { value = JSON.parse(raw); } catch { /* reject below without echoing the input */ }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid saved annotation data.");
+  return value;
+}
+
 function readAnnotationSettings() {
-  try { return JSON.parse(localStorage.getItem(ANNOTATION_SETTINGS_KEY)) || {}; } catch { return {}; }
+  return storedObject(localStorage.getItem(ANNOTATION_SETTINGS_KEY));
+}
+
+function storedKey(id) {
+  return storedObject(localStorage.getItem(TOKENS_KEY))[`annotation:${id}`] || null;
+}
+
+function writeKey(id, token) {
+  const namespace = `annotation:${id}`;
+  const tokens = storedObject(localStorage.getItem(TOKENS_KEY));
+  if (token) tokens[namespace] = { ...tokens[namespace], token };
+  else delete tokens[namespace];
+  localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+  // Repaint persists this shared map. Keep it in sync after a successful write.
+  if (token) sessionTokens.set(namespace, tokens[namespace]);
+  else sessionTokens.delete(namespace);
+}
+
+// Keep the two existing localStorage entries. Both writes are synchronous.
+// Restore the exact prior settings if the key write fails, and change the
+// live key only after both succeed. A session-only key isn't a saved key.
+function updateAnnotationProvider(change) {
+  const previous = localStorage.getItem(ANNOTATION_SETTINGS_KEY);
+  const { settings, id, apiKey } = applyAnnotationProvider(storedObject(previous), change, (key) => !!storedKey(key)?.token);
+  localStorage.setItem(ANNOTATION_SETTINGS_KEY, JSON.stringify(settings));
+  if (apiKey !== null) {
+    try {
+      writeKey(id, apiKey);
+    } catch (error) {
+      if (previous === null) localStorage.removeItem(ANNOTATION_SETTINGS_KEY);
+      else localStorage.setItem(ANNOTATION_SETTINGS_KEY, previous);
+      throw error;
+    }
+  }
+  return settings;
 }
 
 async function setAssetAnnotation(assetId, annotation) {
@@ -79,7 +124,7 @@ async function annotateOne(opts) {
   const asset = assets.find((a) => a.asset_id === opts.assetId)
     || assets.find((a) => a.image_path === opts.imagePath);
   if (!asset) throw new Error("Asset not found.");
-  const apiKey = opts.apiKey || sessionTokens.get(`annotation:${opts.providerId}`)?.token || null;
+  const apiKey = opts.apiKey || storedKey(opts.providerId)?.token || null;
   const blob = await (await fetch(asset.image_path)).blob();
   const imageB64 = await encodeImageForLlm(blob);
   const systemPrompt = buildAnnotationSystemPrompt({
@@ -139,11 +184,11 @@ async function annotateOne(opts) {
 
 // GET the provider's model list — cheapest possible connectivity/CORS probe.
 async function probeAnnotationEndpoint({ providerId, provider, apiKey, baseUrl } = {}) {
-  const key = apiKey || sessionTokens.get(`annotation:${providerId}`)?.token || null;
+  const key = apiKey ?? storedKey(providerId)?.token ?? null;
   if (provider === "anthropic") {
     const res = await fetch("https://api.anthropic.com/v1/models?limit=100", {
       headers: {
-        "x-api-key": key || "",
+        ...(key ? { "x-api-key": key } : {}),
         "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true",
       },
@@ -178,8 +223,7 @@ function corsFriendlyError(e) {
 // Payload fields AnnotationsSection sends for a single asset — the batch job
 // derives the same from stored settings.
 function annotationOptsFromSettings(settings) {
-  const providers = Array.isArray(settings.providers) ? settings.providers : [];
-  const active = providers.find((p) => p.id === settings.activeProviderId) || providers[0];
+  const active = activeAnnotationProvider(settings);
   if (!active) throw new Error("No annotation provider configured.");
   return {
     providerId: active.id,
@@ -253,9 +297,11 @@ export const annotationMethods = {
     localStorage.setItem(ANNOTATION_SETTINGS_KEY, JSON.stringify(merged));
     return merged;
   },
-  getAnnotationKey: async (id) => sessionTokens.get(`annotation:${id}`) || null,
-  setAnnotationKey: async (id, token) => { sessionTokens.set(`annotation:${id}`, { token }); persistTokens(); return { token }; },
-  deleteAnnotationKey: async (id) => { sessionTokens.delete(`annotation:${id}`); persistTokens(); },
+  updateAnnotationProvider: async (change) => updateAnnotationProvider(change),
+  hasAnnotationKey: async (id) => !!storedKey(id)?.token,
+  getAnnotationKey: async (id) => storedKey(id),
+  setAnnotationKey: async (id, token) => { writeKey(id, token); return { token }; },
+  deleteAnnotationKey: async (id) => { writeKey(id, null); },
   annotateAsset: async (opts = {}) => {
     return await annotateOne(opts);
   },

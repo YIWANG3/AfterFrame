@@ -8,6 +8,7 @@ const jobArgv = require("../sidecar/jobArgv");
 const { createChatgptAccount } = require("../chatgptAccount");
 const { withCatalog, catalogRequired, jobStatusHandler } = require("./guard");
 const { PRIORITY } = require("../tasks");
+const { activeAnnotationProvider, applyAnnotationProvider } = require("../../shared/annotationProviders.mjs");
 
 function register({
   ipcMain,
@@ -18,7 +19,10 @@ function register({
   catalog: { state: getCatalogState },
   readAppSettings,
   updateAppSettings,
-  tokens: { getStoredProviderConfigWithMigration, providerCredentials, setStoredProviderConfig, deleteStoredProviderConfig },
+  tokens: {
+    encryptProviderConfig, decryptToken, getStoredProviderConfigWithMigration,
+    providerCredentials, setStoredProviderConfig, deleteStoredProviderConfig,
+  },
   launchSidecarJob,
   tasks: { createJob, latestJobStatus, formatJobStatus },
 }) {
@@ -59,13 +63,25 @@ function register({
     return stored.token;
   }
 
+  // Reading a draft must not migrate a legacy token. An explicit empty
+  // string tests without credentials, even before Clear is committed.
+  function probeKey(opts) {
+    if (opts.apiKey != null) return opts.apiKey;
+    const raw = readAppSettings()?.aiProviders?.[tokenNamespace(opts.providerId || opts.provider)]?.token;
+    if (!raw) return "";
+    try {
+      const key = decryptToken(raw);
+      if (key) return key;
+    } catch { /* never expose the keychain error */ }
+    throw new Error("Could not read the saved annotation key.");
+  }
+
   // Resolve the active annotation provider + its API key from saved settings.
   // Mirrors the single-asset resolution in AnnotationsSection: anthropic stays
   // anthropic; every other type routes through the openai_compatible adapter.
   async function resolveActiveProvider() {
     const settings = readAppSettings()?.aiAnnotation || {};
-    const providers = Array.isArray(settings.providers) ? settings.providers : [];
-    const active = providers.find((p) => p.id === settings.activeProviderId) || providers[0];
+    const active = activeAnnotationProvider(settings);
     if (!active) throw new Error("No AI provider configured. Open Settings → AI to add one.");
 
     if (active.type === "chatgpt") {
@@ -99,7 +115,35 @@ function register({
     return settings?.aiAnnotation ?? {};
   });
 
+  ipcMain.handle("workspace:update-annotation-provider", async (_event, change) => {
+    const next = await updateAppSettings((current) => {
+      const { settings, id, apiKey } = applyAnnotationProvider(current.aiAnnotation, change,
+        (key) => !!current.aiProviders?.[tokenNamespace(key)]?.token);
+      if (apiKey === null) return { ...current, aiAnnotation: settings };
+      const aiProviders = { ...current.aiProviders };
+      const namespace = tokenNamespace(id);
+      if (apiKey) {
+        try {
+          aiProviders[namespace] = encryptProviderConfig({ ...aiProviders[namespace], token: apiKey });
+        } catch {
+          // Settings write failures are logged. Never forward a keychain
+          // error that may include the input.
+          throw new Error("Could not protect the annotation key.");
+        }
+      } else {
+        delete aiProviders[namespace];
+      }
+      return { ...current, aiAnnotation: settings, aiProviders };
+    });
+    return next.aiAnnotation;
+  });
+
   // ── Provider key (namespaced; reuses repaint token store) ────────────────
+  // An edit needs only presence. Don't access the keychain, or mistake
+  // temporarily inaccessible credentials for an empty slot.
+  ipcMain.handle("workspace:has-annotation-key", (_event, providerKey) =>
+    !!readAppSettings()?.aiProviders?.[tokenNamespace(providerKey)]?.token);
+
   ipcMain.handle("workspace:get-annotation-key", async (_event, providerKey) => {
     return await getStoredProviderConfigWithMigration(tokenNamespace(providerKey)) || {};
   });
@@ -324,9 +368,8 @@ function register({
       }
     }
 
-    const apiKey = opts.apiKey || await storedToken(opts) || "";
-
     try {
+      const apiKey = probeKey(opts);
       return await commands.annotationTestConnection({ provider: opts.provider, apiKey, baseUrl: opts.baseUrl });
     } catch (err) {
       return { ok: false, error: err?.message || String(err) };
@@ -344,9 +387,8 @@ function register({
       }
     }
 
-    const apiKey = opts.apiKey || await storedToken(opts) || "";
-
     try {
+      const apiKey = probeKey(opts);
       const result = await commands.annotationListModels({ provider: opts.provider, apiKey, baseUrl: opts.baseUrl });
       return result || { ok: false, error: "no result", models: [] };
     } catch (err) {
