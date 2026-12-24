@@ -615,6 +615,34 @@ class MadeSourcesTest(EditRecipeCase):
             self.connection.commit()
             self.assertEqual(self.outputs(repaint_id), [])
 
+    def test_only_the_recipes_that_name_one_of_the_photos_are_opened(self) -> None:
+        # The question before photos are removed waits for it, in a library with any number of edits.
+        source_id, repaint_id, flat_id, other_id = (self.original(name) for name in ("shot.jpg", "repaint.jpg", "长安街.jpg", "other.jpg"))
+        for name, version, in_use in (
+            ("on-repaint.jpg", (repaint_id, "/x.jpg"), "s2"), ("on-flat.jpg", ("image_before", self.root / "长安街.jpg"), "s2"),
+            ("on-other.jpg", (other_id, "/y.jpg"), "s2"), ("on-shot.jpg", (other_id, "/y.jpg"), "s1"),
+        ):
+            output = self.photo(name, GREEN)
+            self.saved(output, self.root / "shot.jpg", self.on_versions(output, source_id, {"s2": version}, in_use))
+        broken = self.saved(self.photo("broken.jpg", GREEN), self.root / "shot.jpg", self.recipe(self.root / "broken.jpg", source_id))["asset_id"]
+        sources = {"s1": "assetId", "s2": 7, "s3": {"assetId": [repaint_id], "path": None}, "s4": {"assetId": "image_gone"}}
+        self.connection.execute(
+            "UPDATE asset_links SET recipe_json = ? WHERE parent_asset_id = ?", (json.dumps({"doc": {"sources": sources}}, separators=(",", ":")), broken),
+        )
+        self.connection.commit()
+        everything = ["on-repaint.jpg", "on-flat.jpg", "on-other.jpg", "on-shot.jpg"]
+        for asked, made_on, opened in ((repaint_id, "on-repaint.jpg", 1), (flat_id, "on-flat.jpg", 1), (other_id, "on-other.jpg", 2)):
+            with self.subTest(made_on), mock.patch.object(recipes, "_parsed", wraps=recipes._parsed) as parsed:
+                self.assertEqual([row["name"] for row in recipes.list_edit_outputs(self.connection, {asked})], [made_on])
+                self.assertEqual(parsed.call_count, opened)
+        # Whose original is gone is found by what the document says of it, and is opened for that alone too.
+        self.connection.execute("UPDATE asset_links SET child_asset_id = parent_asset_id")
+        self.connection.commit()
+        self.assertCountEqual([row["name"] for row in recipes.list_edit_outputs(self.connection, {source_id})], everything)
+        with mock.patch.object(recipes, "_parsed", wraps=recipes._parsed) as parsed:
+            self.assertEqual([row["name"] for row in recipes.list_edit_outputs(self.connection, {flat_id})], ["on-flat.jpg"])
+            self.assertLessEqual(parsed.call_count, 2)  # one recipe, for its original and for what it is on
+
 
 class MovedAndCopiedTest(EditRecipeCase):
     def test_it_stays_when_either_file_is_moved(self) -> None:
