@@ -198,6 +198,7 @@ describe("a big library", () => {
     const lut = { id: "l7", name: "l7", strength: 1 };
     await show({}, { lut });
     expect([drawn.length, observers.length, observers[0].cells.size]).toEqual([300, 1, 300]);
+    expect(all(container).filter((node) => /\banimate-/.test(node.attributes.class)), "of 300 that wait, none moves").toEqual([]);
     drawn = [];
     for (const strength of [0.8, 0.5]) await show({}, { lut: { ...lut, strength } });
     await show({ grading: true, query: "l" }, { canUndo: true, onUndo: () => {} });

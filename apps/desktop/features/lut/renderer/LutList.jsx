@@ -103,7 +103,9 @@ const LutCell = memo(function LutCell({ entry, groupKey, isSelected, isCurrent, 
         ) : thumb ? (
           <img src={thumb} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
         ) : (
-          <div className="absolute inset-0 animate-pulse bg-hover/60" />
+          // Still: most of a big library waits out of view, and a thousand pulses there cost
+          // each frame more than all else the list does.
+          <div className="absolute inset-0 bg-hover/60" />
         )}
         {entry.log ? <div className="absolute left-1 top-1"><LogBadge t={t} /></div> : null}
         {entry.favorite ? (

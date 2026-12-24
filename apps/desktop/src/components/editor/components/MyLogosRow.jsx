@@ -29,7 +29,7 @@ export default function MyLogosRow({ onPlace }) {
   // Reload on any change, wherever it was made (Settings, a drop on the editor).
   useEffect(() => {
     let alive = true;
-    const load = () => loadPersonalLogos({ fresh: true }).then((list) => { if (alive) setLogos(list); });
+    const load = () => loadPersonalLogos().then((list) => { if (alive) setLogos(list); });
     load();
     const unsubscribe = subscribePersonalLogos(load);
     return () => { alive = false; unsubscribe(); };

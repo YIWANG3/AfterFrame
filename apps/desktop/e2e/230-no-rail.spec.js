@@ -108,6 +108,14 @@ test("a photo opened, cropped, done and saved asks for nothing but itself, and o
   await openTool(ctx.window, "artboard");
   await expect.poll(async () => Object.values(await made()).every((n) => n > 0), { timeout: 30_000 }).toBe(true);
   expect(await asked()).toEqual(expect.arrayContaining(["listFrameTemplates", "getFrameLogos", "getWatermarkProfile"]));
+  // The logos of the user's are read once for all who show or draw them, and looked at again
+  // the panel asks for nothing.
+  expect((await asked()).filter((method) => method === "listPersonalLogos")).toHaveLength(1);
+  await forgetAsked();
+  await openTool(ctx.window, "image");
+  await openTool(ctx.window, "artboard");
+  await expect(ctx.window.locator("[data-my-logos='true']")).toBeVisible();
+  await expectAsked("the artboard again", []);
   if (!lacks("lut")) {
     await openTool(ctx.window, "lut");
     await expect.poll(() => scripts.some((name) => name.startsWith("LutPanel"))).toBe(true);
