@@ -650,29 +650,35 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
   }
 }
 
-// Properties on a panel of its own, as a click on that row of the layers panel and on the
-// rail's Properties open it: what is selected for it, by the document.
+// The row of the tool `key` (editorTools.js). A key that is no tool's, a label among them,
+// throws, naming those `caller` takes: the tools' and `others`.
+function toolOf(key, caller, others = []) {
+  const row = EDITOR_TOOLS.find((tool) => tool.key === key);
+  if (row) return row;
+  const keys = [...EDITOR_TOOLS.map((tool) => tool.key), ...others];
+  throw new Error(`${caller}: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${keys.join(", ")}), not its label`);
+}
+
+// Properties on a panel of its own: what is selected for it, by the document. The artboard's
+// is there with nothing selected; the artboard selected has an outline on the stage as well.
 const PANEL_INTENTS = {
-  image: (doc) => photoOf(doc).id,
-  artboard: (doc) => boardOf(doc).id,
+  image: (doc) => [photoOf(doc).id],
+  artboard: () => [],
 };
 
 // A tool opened as the rail opens it (`key`: editorTools.js's, which is not its label),
 // once the panel it shows is on the page: { tool, panel }. One this version lacks (the
 // rail hides or locks it, ToolRail.jsx) is not opened: no user gets to it. `image` and
-// `artboard` are Properties with the photo, the artboard selected (PANEL_INTENTS).
+// `artboard` are Properties with the photo, with nothing selected (PANEL_INTENTS).
 async function openTool(h, latest, key, timeoutMs = 5000) {
   const intent = PANEL_INTENTS[key];
-  const toolKey = intent ? "inspect" : key;
-  const row = EDITOR_TOOLS.find((tool) => tool.key === toolKey);
-  if (!row) {
-    const keys = [...EDITOR_TOOLS.map((tool) => tool.key), ...Object.keys(PANEL_INTENTS)];
-    throw new Error(`openTool: there is no tool ${JSON.stringify(key)}: a tool is opened by its key (${keys.join(", ")}), not its label`);
-  }
-  if (row.cap && !api.can(row.cap)) throw new Error(`openTool: this version has no ${key} tool (it needs ${row.cap})`);
-  if (intent) h.selectLayers([intent(h.editRef.current.doc)]);
+  const { key: toolKey, cap } = toolOf(intent ? "inspect" : key, "openTool", Object.keys(PANEL_INTENTS));
+  if (cap && !api.can(cap)) throw new Error(`openTool: this version has no ${key} tool (it needs ${cap})`);
+  const wanted = intent?.(h.editRef.current.doc);
+  if (wanted) h.selectLayers(wanted);
   h.selectTool(toolKey);
-  const shown = (now) => now.tool === toolKey && (!intent || now.panel === key)
+  const isWanted = ({ panel, selectedIds }) => panel === key && String([...selectedIds]) === String(wanted);
+  const shown = (now) => now.tool === toolKey && (!wanted || isWanted(now))
     && !!document.querySelector(`[data-editor-panel="${now.panel}"]`);
   const deadline = performance.now() + timeoutMs;
   while (!shown(latest())) {
@@ -788,11 +794,11 @@ export function createEditorTestApi(latest, hooks) {
     getTool: (h) => h.tool,
     // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool): a
     // run of layer edits still waiting is not made a step on the way into Split. openTool
-    // goes as the rail does.
-    setTool: (h, t) => h.setTool(t),
+    // goes as the rail does. A key that is no tool's, or a label, throws in both.
+    setTool: (h, key) => h.setTool(toolOf(key, "setTool").key),
     // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
-    // there: { tool, panel }; "image", "artboard": Properties with the photo, the artboard
-    // selected. A key that is no tool's, a label, and a tool this version lacks throw.
+    // there: { tool, panel }; "image", "artboard": Properties with the photo, with nothing
+    // selected. A tool this version lacks throws too.
     openTool: (h, key) => openTool(h, latest, key),
     // Characterization backdoor for the refactor safety-net (Phase 0).
     getState: (h) => {

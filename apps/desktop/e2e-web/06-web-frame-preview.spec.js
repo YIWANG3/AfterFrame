@@ -2,6 +2,7 @@
 // StrictMode, it is drawn, its camera too, and drawn again after another tool. And
 // the templates' thumbnails are of the photo.
 const { test, expect } = require("@playwright/test");
+const { pickTool } = require("../e2e/helpers/app");
 
 // Its sides are whole pixels in the 2200 px preview as well. Red on the left, blue
 // on the right.
@@ -69,7 +70,7 @@ test("a frame's artboard is drawn, its camera too, and drawn again after another
   }, { timeout: 10_000 }).toBe(true);
   const template = (id) => page.locator(`[data-frame-template="${id}"]`);
 
-  await page.getByTestId("tool-frame").click();
+  await pickTool(page, "frame");
   // The photo is in the thumbnails: on the left and on the right of a bar's.
   const thumb = template("bar-id").locator("img");
   await expect(thumb).toBeVisible({ timeout: 30_000 });
@@ -99,9 +100,9 @@ test("a frame's artboard is drawn, its camera too, and drawn again after another
   await expect(camera).toBeVisible({ timeout: 15_000 });
   await photoIsThere();
 
-  await page.getByTestId("tool-crop").click();
+  await pickTool(page, "crop");
   await expect(page.locator("canvas[data-frame-background]")).toHaveCount(0);
-  await page.getByTestId("tool-frame").click();
+  await pickTool(page, "frame");
   await expect(camera).toBeVisible({ timeout: 15_000 });
   await photoIsThere();
 });

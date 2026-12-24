@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, dismissToasts } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, dismissToasts, pickTool } = require("./helpers/app");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-repaint-ref-"));
 const photoPath = path.join(tmp, "harbour.jpg");
@@ -120,7 +120,7 @@ test("after a crop and Done the repaint is of the photo's own file, whole", asyn
   const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
   const results = () => fs.readdirSync(tmp).filter((f) => f.startsWith("harbour_ai-repaint_"));
   const before = results();
-  await ctx.window.getByTestId("tool-crop").click();
+  await pickTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
   await expect.poll(async () => {
     const s = await state();

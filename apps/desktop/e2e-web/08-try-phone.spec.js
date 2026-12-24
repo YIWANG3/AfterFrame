@@ -267,9 +267,10 @@ test.describe("a tablet held sideways", () => {
     await openSamples(page);
     await openPhoto(page);
     await lightbox(page).getByRole("button", { name: /^Edit/ }).tap();
-    await expect(page.getByRole("button", { name: "Crop" }).first()).toBeVisible();
+    const editor = page.locator("[data-layer='editor']");
+    await expect(editor).toBeVisible();
     await goBack(page, 2);
-    await expect(page.getByRole("button", { name: "Crop" })).toHaveCount(0);
+    await expect(editor).toHaveCount(0);
     await expect(lightbox(page)).toBeVisible();
     await goBack(page, 1);
     await expect(lightbox(page)).toHaveCount(0);

@@ -16,7 +16,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openTool } = require("./helpers/app");
 const { readRaw, difference } = require("./helpers/pixels");
 
 // libvips keeps the files it read open; Windows can't delete an open file.
@@ -109,7 +109,7 @@ for (const [name, format] of [["CUA 导出.png", "png"], ["CUA 导出.webp", "we
 }
 
 test("with a text layer (the canvas pipeline) the picked format is still the one written", async () => {
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(ctx.window, "text");
   await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("外接盘"));
   const out = path.join(outDir, "CUA 文字.png");
   await saveThroughPanel({ canceled: false, filePath: out });

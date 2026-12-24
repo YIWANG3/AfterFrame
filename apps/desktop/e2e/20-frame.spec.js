@@ -12,7 +12,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, openTool } = require("./helpers/app");
 
 const SRC_W = 3000, SRC_H = 2000; // deliberately > PREVIEW_MAX_EDGE (2200)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-unified-frame-"));
@@ -43,7 +43,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "text");
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);

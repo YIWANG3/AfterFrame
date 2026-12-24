@@ -12,7 +12,7 @@ const zlib = require("node:zlib");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks,
+  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks, pickTool,
 } = require("./helpers/app");
 const { readRaw, difference, markCentroid, meanOf, pixelAt } = require("./helpers/pixels");
 const { resizedRaw } = require("./helpers/parity");
@@ -672,7 +672,7 @@ test("a region dragged on a RAW stays as the LUT tool renders it anew, and its p
   expect(dragged.auto).toBe(false);
   const boardBefore = (await split()).board;
 
-  await ctx.window.getByTestId("tool-lut").click();
+  await pickTool(ctx.window, "lut");
   await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
   await openTool(ctx.window, "split");
@@ -850,7 +850,7 @@ test("with a template and a text the panels are the artboard's: Enter exports th
   expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
   await clearToasts();
   // Off any field, which would keep Enter to itself.
-  await ctx.window.getByTestId("tool-split").click();
+  await pickTool(ctx.window, "split");
   await ctx.window.keyboard.press("Enter");
   await expect(toasts().filter({ hasText: `Exported ${s.count} panels` })).toHaveCount(1, { timeout: 30_000 });
   await expect.poll(async () => (await split()).exporting).toBe(false);
@@ -888,7 +888,7 @@ test("while the artboard's picture is drawn the stage shows the photo where it g
   await slowFonts(6000);
   let box;
   try {
-    await ctx.window.getByTestId("tool-split").click();
+    await pickTool(ctx.window, "split", { rendered: false });
     await expect(ctx.window.locator('[data-split-picture="drawing"]')).toHaveCount(1);
     await expect(ctx.window.locator("[data-split-placeholder] canvas")).toHaveCount(1);
     // The artboard's box in the window (boardRect is the stage's): the picture's canvas is on it.
@@ -1011,7 +1011,7 @@ test("a LUT, a text in front and one behind, a sticker and a wash: in the panels
     fs.writeFileSync(path.join(pack, "Swap RB.cube"), cube);
     const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
     expect(imported).toHaveLength(1);
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await backdoor("refreshLuts");
     const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
     await expect(cell).toHaveCount(1, { timeout: 10_000 });
@@ -1091,7 +1091,7 @@ test("in Split ⇧⌘S asks where to save the picture and ⌘S asks to overwrite
   });
   const asked = () => ctx.app.evaluate(() => globalThis.__savePanelCalls);
   try {
-    await ctx.window.getByTestId("tool-split").click();
+    await pickTool(ctx.window, "split");
     await ctx.window.keyboard.press("ControlOrMeta+Shift+s");
     await expect.poll(async () => (await asked()).length).toBe(1);
     const [proposed] = await asked();

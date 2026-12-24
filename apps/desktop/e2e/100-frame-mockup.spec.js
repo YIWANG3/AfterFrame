@@ -11,7 +11,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, pickTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 
 const SRC_W = 1600, SRC_H = 1000;
@@ -59,7 +59,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     await expect(window.locator("[data-frame-templates]")).toBeVisible();
   });
   test.afterAll(async () => {
@@ -252,7 +252,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_TALL);
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("leica-m11-p");
     await expect(mockupCanvas("leica-m11-p")).toBeVisible();
@@ -328,8 +328,7 @@ test.describe("Camera mockup frame", () => {
     await expectClear("its own camera");
     const { canvasPad: uncropped } = await state();
 
-    await window.getByTestId("tool-crop").click();
-    await expect.poll(async () => (await state()).tool).toBe("crop");
+    await pickTool(window, "crop");
     await window.evaluate(() => window.__afterframeTest.setAspect("free"));
     await window.evaluate(() => window.__afterframeTest.waitForRender());
     // Half the height off the top: 3:2 to 3:1. The box keeps its middle on the stage and
@@ -485,7 +484,7 @@ test.describe("Camera mockup frame", () => {
       .jpeg({ quality: 92 }).toFile(FIX_BIG);
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_BIG);
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-stack"));
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();

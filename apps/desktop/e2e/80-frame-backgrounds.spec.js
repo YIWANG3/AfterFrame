@@ -74,7 +74,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     await expect(window.locator("[data-frame-photo-bg]")).toBeVisible();
   });
   test.afterAll(async () => {
@@ -216,7 +216,7 @@ test.describe("Frame backgrounds made from the photo", () => {
   });
 
   test("a text layer's background gets round corners, in the preview and in the saved file", async () => {
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "text");
     const id = (await window.evaluate(() => window.__afterframeTest.addTextLayer("ROUND"))).id;
     await clearToasts();
     // The stage as the layer canvas draws it (R5's C4), the text not selected nor hovered:
@@ -306,7 +306,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_FLAT);
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     await window.locator('[data-bg-mode="palette"]').click();
     await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
 
@@ -323,7 +323,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_NOISY);
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     await window.locator('[data-bg-mode="palette"]').click();
     await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
     const preview = window.locator('canvas[data-frame-background="palette"]');
@@ -353,7 +353,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window, "frame");
     const before = await state();
     expect(before.canvasAspect ?? null).toBeNull();
     expect(before.canvasBg?.mode ?? null).toBeNull();
@@ -794,7 +794,7 @@ test.describe("Frame backgrounds made from the photo", () => {
       }
     }
     expect(lined).toBeGreaterThan(0);
-    await backdoor("setTool", "frame");
+    await openTool(window, "frame");
   });
 
   // ── The background's colour picker ─────────────────────────────────────────

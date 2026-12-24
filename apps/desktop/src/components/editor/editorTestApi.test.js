@@ -346,12 +346,25 @@ describe("a tool opened as the rail opens it", () => {
     expect(handles.switched).toEqual([]);
   });
 
-  it("opens Properties on the photo's and the artboard's panels, selecting that first", async () => {
+  it("is set by its key alone as well, and by nothing else", () => {
+    const { api, handles } = editor();
+    const set = [];
+    handles.setTool = (key) => set.push(key);
+    api.setTool("text");
+    // Properties' panels are openTool's.
+    for (const key of ["Text", "tool-text", "properties", "image", "artboard", undefined]) {
+      expect(() => api.setTool(key)).toThrow(/setTool: there is no tool .*\(inspect, crop, lut, split, text, frame, sticker, ai\)/);
+    }
+    expect(set).toEqual(["text"]);
+    expect(handles.switched).toEqual([]);
+  });
+
+  it("opens Properties on the photo's panel, selecting it first, and on the artboard's, selecting nothing", async () => {
     const { api, handles, doc } = editor();
     await expect(api.openTool("image")).resolves.toEqual({ tool: "inspect", panel: "image" });
     await expect(api.openTool("artboard")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
     await expect(api.openTool("inspect")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
-    expect(handles.selected).toEqual([[photoOf(doc).id], [boardOf(doc).id]]);
+    expect(handles.selected).toEqual([[photoOf(doc).id], []]);
     expect(handles.switched).toEqual(["inspect", "inspect", "inspect"]);
   });
 

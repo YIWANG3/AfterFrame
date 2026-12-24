@@ -2,6 +2,7 @@
 // Each test gets a fresh browser context (empty IndexedDB) from Playwright.
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
+const { pickTool } = require("../e2e/helpers/app");
 
 const FIXTURE = "/e2e/fixtures/real-images/IMG_0695-Enhanced-NR-3.jpg"; // Canon EOS 6D EXIF
 const FIXTURE2 = "/e2e/fixtures/real-images/0Y1A6707-9.jpg";
@@ -201,7 +202,7 @@ test("editor opens, applies a text preset, saves as a browser download", async (
   // Sticker stays locked on the web bridge; AI repaint is BYOK-unlocked.
   await expect(page.getByRole("button", { name: /Sticker · This feature/ })).toBeVisible();
   await expect(page.getByTestId("tool-ai-repaint")).toBeVisible();
-  await page.getByTestId("tool-text").click();
+  await pickTool(page, "text");
   // Scene depth is the photo's, in its panel in Properties, where it is a desktop-only
   // hint block; the Text tool's row to it says it is not to be had here.
   const signpost = page.getByTestId("text-depth-signpost");
@@ -210,7 +211,7 @@ test("editor opens, applies a text preset, saves as a browser download", async (
   await signpost.click();
   await expect(page.locator("[data-editor-panel='image']")).toBeVisible();
   await expect(page.locator('[data-editor-section="Scene Depth"]')).toContainText("This feature is available in the AfterFrame desktop app");
-  await page.getByTestId("tool-text").click();
+  await pickTool(page, "text");
   await page.getByRole("button", { name: /Dune/ }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -311,7 +312,7 @@ test("a repaint provider and its model persist without contacting it in a regula
   await page.keyboard.press("e");
   await expect(page.getByTestId("tool-crop")).toBeVisible();
   expect(requests).toBe(0);
-  await page.getByTestId("tool-ai-repaint").click();
+  await pickTool(page, "ai");
   const model = page.locator('[data-editor-panel="ai"]').getByRole("combobox").nth(1);
   await expect(model).toHaveValue("image-first");
   await model.selectOption("image-second");

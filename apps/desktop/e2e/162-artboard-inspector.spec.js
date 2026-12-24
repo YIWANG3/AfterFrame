@@ -30,7 +30,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -442,8 +442,7 @@ test("Properties: the artboard's panel with nothing selected, a text's clicked o
   await expect.poll(async () => (await state()).selectedIds).toEqual([]);
 
   // The rail's own button, clicked.
-  await window().getByTestId("tool-properties").click();
-  await expect.poll(async () => (await state()).tool).toBe("inspect");
+  await pickTool(window(), "inspect");
   expect(await panelOf(window())).toBe("artboard");
   await expect(window().locator('[data-editor-panel="artboard"] [data-frame-templates]')).toBeVisible();
   const artboardCard = await cardBox();
@@ -490,8 +489,7 @@ test("a template put on in Properties lands though Frame is picked before it doe
     const before = await rendered();
     await window().locator('[data-frame-template="bar-id"] > button').click();
     expect((await state()).historyIndex, "not on yet").toBe(before.historyIndex);
-    await window().getByTestId("tool-frame").click();
-    await expect.poll(async () => (await state()).tool).toBe("frame");
+    await pickTool(window(), "frame", { rendered: false });
     expect((await state()).historyIndex, "still on its way").toBe(before.historyIndex);
     await window().waitForTimeout(600);
     expect(await thumbsMade(), "not made again, for Frame and Properties").toBe(made);

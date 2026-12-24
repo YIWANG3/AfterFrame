@@ -14,7 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -110,7 +110,7 @@ async function watchFrames() {
 
 test("while the template thumbnails are pending and while a save runs, no endless animation changes every frame", async () => {
   const watch = await watchFrames();
-  await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+  await openTool(window, "frame");
   const cells = window.locator("[data-frame-template]");
   await expect(cells.first()).toBeVisible();
   await expect.poll(async () => (await watch.now()).pendingFrames, { message: "a frame with the thumbnails pending" }).toBeGreaterThan(0);

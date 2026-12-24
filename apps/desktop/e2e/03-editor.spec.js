@@ -8,7 +8,7 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { launchApp, closeApp, lacks } = require("./helpers/app");
+const { launchApp, closeApp, lacks, pickTool, panelOf } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 test.describe("Editor functional", () => {
@@ -37,7 +37,7 @@ test.describe("Editor functional", () => {
   });
 
   test("can switch to Text tool — TEXT panel renders", async () => {
-    await window.getByRole("button", { name: /^Text$/i }).first().click();
+    await pickTool(window, "text");
     await expect(window.locator('[data-editor-section="Presets"]').getByText("Presets", { exact: true })).toBeVisible();
     // The Text tool's own section is "Add" now; its layers are in the layers panel.
     await expect(window.locator('[data-editor-section="Add"]')).toBeVisible();
@@ -46,15 +46,15 @@ test.describe("Editor functional", () => {
 
   test("no tool has an Apply: the crop tool has Done, which goes back to the tool from before", async () => {
     const apply = window.getByRole("button", { name: /^Apply$/ });
-    // Every tool this build has, with Frame right before Crop: Done goes back to it. A
-    // tool's button is named by its label, which is not always its key.
+    // Every tool this build has, with Frame right before Crop: Done goes back to it.
     const tools = [
       "inspect", "text", ...(lacks("lut") ? [] : ["lut"]), "split", ...(lacks("stickerExtract") ? [] : ["sticker"]), "ai", "frame", "crop",
     ];
-    const testIds = { inspect: "tool-properties", ai: "tool-ai-repaint" };
     for (const tool of tools) {
-      await window.getByTestId(testIds[tool] ?? `tool-${tool}`).click();
-      await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().tool)).toBe(tool);
+      await pickTool(window, tool);
+      // Its panel is there with its controls: an Apply would be one of them.
+      const panel = window.locator(`[data-editor-panel="${await panelOf(window)}"]`);
+      await expect(panel.getByRole("button").first(), tool).toBeVisible();
       await expect(window.getByTestId("crop-done")).toHaveCount(tool === "crop" ? 1 : 0);
       await expect(apply).toHaveCount(0);
     }
@@ -65,13 +65,13 @@ test.describe("Editor functional", () => {
 
   test("can switch to Sticker tool — detection and library render together", async () => {
     test.skip(lacks("stickerExtract"), "the sticker browser and tool are macOS-only for now (electron/capabilities.js)");
-    await window.getByRole("button", { name: /^Sticker$/i }).first().click();
+    await pickTool(window, "sticker");
     await expect(window.getByRole("button", { name: /Detect subjects/i })).toBeVisible();
     await expect(window.getByRole("heading", { name: /^Library$/i })).toBeVisible();
   });
 
   test("can switch to AI Repaint tool — panel renders without errors", async () => {
-    await window.getByRole("button", { name: /AI Repaint/i }).first().click();
+    await pickTool(window, "ai");
     // A real panel anchor — the one-time prompt input (body-visible was vacuous)
     await expect(window.getByPlaceholder(/Enter a one-time prompt/i)).toBeVisible({ timeout: 5_000 });
   });

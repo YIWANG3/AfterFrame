@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, lacks } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, lacks, pickTool } = require("./helpers/app");
 
 const W = 1200;
 const H = 800;
@@ -155,7 +155,7 @@ async function addLayer() {
   const { layers } = await state();
   await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Layer"));
   await expect.poll(async () => (await state()).layers.length).toBe(layers.length + 1);
-  return pickTool("crop");
+  return pickTool(ctx.window, "crop");
 }
 
 // A text that is a frame's.
@@ -166,7 +166,7 @@ async function addFrameLayer() {
     fontFamily: "Plus Jakarta Sans", fontSize: 120, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, align: "center",
   }]));
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
-  return pickTool("crop");
+  return pickTool(ctx.window, "crop");
 }
 
 // A mirror of a straightened photo: the state as soon as it is there.
@@ -193,12 +193,6 @@ async function expectStaysInside(at) {
   await ctx.window.waitForTimeout(300);
   const later = await state();
   expect([later.crop, later.historyIndex, later.historyLength]).toEqual([crop, at.historyIndex, at.historyLength]);
-}
-
-async function pickTool(tool) {
-  await ctx.window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
 }
 
 // The ratio as the edit has it. getState has only the name.
@@ -360,7 +354,7 @@ test("a ratio that is no preset outlasts a LUT and the split tool, and the next 
   await press("90° R");
 
   if (!lacks("lut")) {
-    const { historyIndex } = await pickTool("lut");
+    const { historyIndex } = await pickTool(ctx.window, "lut");
     await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
     await ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Invert']").click();
     await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
@@ -368,9 +362,9 @@ test("a ratio that is no preset outlasts a LUT and the split tool, and the next 
     expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
   }
 
-  await pickTool("split");
+  await pickTool(ctx.window, "split");
   await expect(ctx.window.getByTestId("split-region")).toBeVisible();
-  const before = await pickTool("crop");
+  const before = await pickTool(ctx.window, "crop");
   expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
   expect(await litRatios()).toEqual([]);
 

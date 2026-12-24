@@ -24,7 +24,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -114,12 +114,6 @@ async function drag(from, to) {
   await window().mouse.up();
 }
 
-async function pickTool(tool) {
-  await window().getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
 // The editor on a photo, in a tool; the one open before, if any, closed first.
 async function open(file, tool = "frame") {
   if (await call("getEditorOpen")) {
@@ -134,7 +128,7 @@ async function open(file, tool = "frame") {
 
 // In the crop tool, `edits`, then Done: back in the Frame tool, drawn.
 async function cropped(edits) {
-  await pickTool("crop");
+  await pickTool(window(), "crop");
   await edits();
   await window().getByTestId("crop-done").click();
   await expect.poll(async () => (await state()).tool).toBe("frame");
@@ -745,7 +739,7 @@ test.describe("a save right after an edit", () => {
     await open(photos.dark);
     await step(() => call("applyFramePreset", "blur-card"));
     await expect.poll(() => inkOf("frame/exif"), { message: "light on the dark photo" }).toBeGreaterThan(0.7);
-    await pickTool("lut");
+    await pickTool(window(), "lut");
     await call("refreshLuts");
     await expect(invert()).toHaveCount(1, { timeout: 10_000 });
     const { historyIndex } = await state();
@@ -760,7 +754,7 @@ test.describe("a save right after an edit", () => {
     await open(photos.split);
     await step(() => call("applyFramePreset", "blur-card"));
     await expect.poll(() => inkOf("frame/exif"), { message: "light on the dark bottom" }).toBeGreaterThan(0.7);
-    await pickTool("crop");
+    await pickTool(window(), "crop");
     await call("setAspect", "free");
     await rendered();
     const handle = window().locator('[data-crop-handle="s"]');
@@ -816,14 +810,14 @@ test("the Text tool's Reset leaves the frame and the depth; the Frame tool's tak
   await open(photos.next);
   await step(() => call("applyFramePreset", "bar-id"));
   await step(() => frameText().click());
-  await pickTool("text");
+  await pickTool(window(), "text");
   await step(() => call("addTextLayer", "On the photo"));
   if (hasDepth) {
     await call("loadTestDepth", ramp);
     // The depth's section is in the photo's panel in Properties.
     await call("openTool", "image");
     await expect(soft()).toBeVisible();
-    await pickTool("text");
+    await pickTool(window(), "text");
     // A text on the artboard around the photo goes behind nothing: it has no place in
     // the depth. The photo's has, in its inspector.
     const { artboardLayers, attachedLayers } = await state();
@@ -849,7 +843,7 @@ test("the Text tool's Reset leaves the frame and the depth; the Frame tool's tak
     await expect(soft()).toBeVisible();
   }
 
-  await pickTool("frame");
+  await pickTool(window(), "frame");
   const frameReset = await step(() => reset().click());
   expect(frameIn(frameReset)).toBeUndefined();
   expect(frameReset.components).toEqual({});

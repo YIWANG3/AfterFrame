@@ -1547,12 +1547,15 @@ async function placesOf() {
     });
     const box = (el) => { const r = el?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100) : null; };
     // The panel's and the rail's corners (the panel's sections, and so its height, are the
-    // text's while it is typed in).
-    const corner = (el) => box(el)?.slice(0, 2) ?? null;
+    // text's while it is typed in). One that is not on the page stays nowhere: it throws.
+    const corner = (scope) => {
+      const el = document.querySelector(`[data-editor-wheel-scope="${scope}"]`);
+      if (!el) throw new Error(`placesOf: no ${scope} on the page`);
+      return box(el).slice(0, 2);
+    };
     return {
       scrolled, page: [scrollX, scrollY],
-      panel: corner(document.querySelector('[data-editor-wheel-scope="panel"]')),
-      rail: corner(document.querySelector('[data-editor-wheel-scope="toolbar"]')),
+      panel: corner("panel"), rail: corner("toolbar"),
       canvases: [...document.querySelectorAll("[data-editor-viewport] canvas")].map(box),
     };
   });

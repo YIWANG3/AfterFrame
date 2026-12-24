@@ -10,7 +10,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor, showFacet,
+  launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor, showFacet, openTool, pickTool,
 } = require("./helpers/app");
 const { writeExif, readExif } = require("./helpers/images");
 
@@ -83,7 +83,7 @@ async function editInGrid(id) {
 }
 
 async function splitTool() {
-  await window().evaluate(() => window.__afterframeTest.setTool("split"));
+  await openTool(window(), "split");
   await expect.poll(() => window().evaluate(() => !!window.__afterframeTest.getSplitState().rect), { timeout: 10_000 }).toBe(true);
 }
 
@@ -219,7 +219,7 @@ test("the editor goes on: layers, undo, and another overwrite that does not ask"
   // Nothing new: the key neither asks nor writes.
   const written = fs.statSync(photo).mtimeMs;
   await window().keyboard.press("ControlOrMeta+s");
-  await window().evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(window(), "text");
   await window().evaluate(() => window.__afterframeTest.addTextLayer("AB"));
   await window().evaluate(() => window.__afterframeTest.waitForRender());
   await expect(overwriteButton()).toBeEnabled();
@@ -279,7 +279,7 @@ test("opened again it starts from the file, and asks again", async () => {
   await expect(overwriteButton()).toBeDisabled();
   // Through the canvas, which draws the picture the editor has: not one
   // Chromium remembers from before.
-  await window().evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(window(), "text");
   await window().evaluate(() => window.__afterframeTest.addTextLayer("CD"));
   await window().evaluate(() => window.__afterframeTest.waitForRender());
   await overwriteButton().click();
@@ -313,7 +313,7 @@ test("what is saved next to an overwrite is of the photo as it was, too", async 
     await dismissToasts();
 
     // Mirrored back: a frame alone is an edit, and without it there is none.
-    await window().evaluate(() => window.__afterframeTest.setTool("frame"));
+    await openTool(window(), "frame");
     await expect(overwriteButton()).toBeDisabled();
     await expect(async () => {
       await window().evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
@@ -350,7 +350,7 @@ test("a LUT is an edit, and so is another strength of it", async () => {
   const { imported } = await window().evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
   expect(imported).toHaveLength(1);
   await editInGrid(assetId);
-  await window().getByTestId("tool-lut").click();
+  await pickTool(window(), "lut");
   await window().evaluate(() => window.__afterframeTest.refreshLuts());
   const graded = () => expect.poll(() => window().evaluate(() => window.__afterframeTest.getLutState().gradedReady), { timeout: 15_000 }).toBe(true);
   const cell = window().locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
@@ -518,7 +518,7 @@ test("a repaint after an overwrite, and the compare with it, are of the photo as
   expect(await look(photo)).toBe("whole, as it was");
   await dismissToasts();
 
-  await window().evaluate(() => window.__afterframeTest.setTool("ai"));
+  await openTool(window(), "ai");
   await window().getByPlaceholder("Enter a one-time prompt...").fill("make it dusk");
   await window().getByRole("button", { name: "Generate", exact: true }).click();
   const repaint = () => window().evaluate(() => window.mediaWorkspace.getAiRepaintStatus());
@@ -616,8 +616,8 @@ test("a frame with the author's name, the name changed in the profile, is someth
 
     // The profile is read again as the Frame tool is taken up again.
     await setAuthor("Grace Hopper");
-    await window().getByTestId("tool-text").click();
-    await window().getByTestId("tool-frame").click();
+    await pickTool(window(), "text");
+    await pickTool(window(), "frame");
     await expect.poll(async () => (await signature())?.text).toBe("Grace Hopper");
     await expect(overwriteButton()).toBeEnabled();
     const { box } = await signature();

@@ -2,6 +2,7 @@
 // the spec answers, and nothing leaves the machine. In dev mode, so under StrictMode: what the
 // editor holds of a photo's pictures is let go of and held again as it mounts.
 const { test, expect } = require("@playwright/test");
+const { pickTool } = require("../e2e/helpers/app");
 const { repaintPicture } = require("../e2e/helpers/repaint");
 
 const PHOTO = { width: 1800, height: 900 };
@@ -53,7 +54,7 @@ async function openRepaint(page, picture, held = null) {
   await dropPhoto(page, "field");
   await page.locator('img[alt="field"]').first().click();
   await page.keyboard.press("e");
-  await page.getByTestId("tool-ai-repaint").click();
+  await pickTool(page, "ai");
 }
 
 const callIn = (page) => (name, ...args) => page.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
@@ -94,7 +95,7 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   // Opened again it is on the photo itself, and has the repaint from the library.
   await call("closeEditor");
   await page.keyboard.press("e");
-  await page.getByTestId("tool-ai-repaint").click();
+  await pickTool(page, "ai");
   await isSeen(RED);
   await expect(rows).toHaveText(["OriginalIn use", /^Repaint \w+ \d+, /]);
   expect(errors).toEqual([]);

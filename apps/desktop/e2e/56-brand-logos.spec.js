@@ -13,7 +13,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards, openTool } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 
 test.describe.configure({ mode: "serial" });
@@ -342,11 +342,11 @@ test("a choice changed where nothing announced it (a settings import) shows on t
   await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", round.id);
   await window.evaluate(() => window.mediaWorkspace.setBrandLogo("canon", null));
   // Leave the tool and come back. The two switches are separate renders only
-  // once the first has shown: back to back on a slow machine React folds them
-  // into one, the tool never goes away, and there is no "next visit".
-  await window.evaluate(() => window.__afterframeTest.setTool("text"));
-  await expect.poll(() => window.evaluate(() => window.__afterframeTest.getTool())).toBe("text");
-  await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+  // once the first has shown, which openTool waits for: back to back on a slow
+  // machine React folds them into one, the tool never goes away, and there is
+  // no "next visit".
+  await openTool(window, "text");
+  await openTool(window, "frame");
   await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", "");
   await window.evaluate((id) => window.mediaWorkspace.setBrandLogo("canon", id), round.id);
   await closeEditor(window);

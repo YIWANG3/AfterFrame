@@ -8,7 +8,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
@@ -180,7 +180,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    await openTool(window, "text");
   });
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 

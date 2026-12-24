@@ -8,7 +8,7 @@
 // Playwright's mouse.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
@@ -64,7 +64,7 @@ test.beforeAll(async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(ctx.window, "text");
 });
 
 test.afterEach(() => expectSoundDocument(ctx.window));
@@ -387,7 +387,7 @@ const SQUARE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFc
 
 async function cropWithMargins(width, margin) {
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({}));
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await openTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free")); // the whole photo again
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   // The box stays centred, its right edge where the pointer is.
@@ -401,7 +401,7 @@ async function cropWithMargins(width, margin) {
   }, { timeout: 5_000 }).toBeLessThan(0.01);
   await ctx.window.evaluate((m) => window.__afterframeTest.setPad({ top: m, right: m, bottom: m, left: m }), margin);
   await expect.poll(async () => (await state()).canvasPad?.left).toBe(margin);
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(ctx.window, "text");
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 }
 

@@ -6,6 +6,7 @@
 // title's colour elsewhere, as the layer canvas draws it.
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
+const { openTool } = require("../e2e/helpers/app");
 
 // Its sides are whole pixels in the 2200 px preview as well. Red on the left, blue
 // on the right.
@@ -80,7 +81,7 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   await page.keyboard.press("e");
   await expect(page.getByText(`Crop ${SIZE.width} × ${SIZE.height}`)).toBeVisible({ timeout: 20_000 });
 
-  await api(page, "setTool", "text");
+  await openTool(page, "text");
   const id = "web-words";
   await api(page, "setTestLayers", [{
     id, type: "text", text: "WEB", x: 0.5, y: 0.5, rotation: 0, opacity: 100, align: "center",
@@ -102,9 +103,9 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   const { rasters } = await api(page, "getLayerCanvas");
 
   // A tool without layers takes the layer canvas down; the compositor keeps what it made.
-  await api(page, "setTool", "crop");
+  await openTool(page, "crop");
   await expect(page.locator("canvas[data-layer-canvas]")).toHaveCount(0);
-  await api(page, "setTool", "text");
+  await openTool(page, "text");
   await expect.poll(async () => (await settledNode(page, id))?.drawn ?? false, { timeout: 15_000 }).toBe(true);
   expect(await page.locator("canvas[data-layer-canvas]").count(), "layer canvases on the stage").toBe(1);
   expect((await api(page, "getLayerCanvas")).rasters, "pictures made again").toBe(rasters);
