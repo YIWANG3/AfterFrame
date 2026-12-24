@@ -11,7 +11,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait, openEditorOn, closeEditor, lacks, onMacOS14,
+  launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait, openEditorOn, closeEditor, lacks, onMacOS14, pickTool,
 } = require("./helpers/app");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
@@ -84,7 +84,7 @@ test("in the Sticker tool a part of a HEIC can be selected and detected in", asy
   const { assets } = await callTool("search_assets", { query: "IMG_4021", limit: 5 });
   const item = await callTool("get_asset", { asset_id: assets[0].asset_id });
   await openEditorOn(window, item);
-  await window.getByTestId("tool-sticker").click();
+  await pickTool(window, "sticker");
   await expect(window.getByText("Detects the whole image. Drag a box on the canvas to limit it.")).toBeVisible();
 
   const { outputRect: photo } = await window.evaluate(() => window.__afterframeTest.getState());
@@ -104,8 +104,8 @@ test("in the Sticker tool a part of a HEIC can be selected and detected in", asy
     await expect(found.or(window.getByText("No subject detected"))).toBeVisible({ timeout: 120_000 });
     // Back to the button, where there is a result to look at.
     if (await found.isVisible()) {
-      await window.getByTestId("tool-crop").click();
-      await window.getByTestId("tool-sticker").click();
+      await pickTool(window, "crop");
+      await pickTool(window, "sticker");
       await expect(window.getByText("Only inside the selection")).toBeVisible();
     }
   }

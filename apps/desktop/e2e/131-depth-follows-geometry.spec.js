@@ -15,7 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1600, H = 1000;
@@ -59,7 +59,6 @@ test.afterAll(async () => {
 
 const hook = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => hook("getState");
-const setTool = (tool) => hook("setTool", tool);
 
 // Wide enough to cover the photo, whichever way up.
 const sticker = (over = {}) => ({
@@ -85,7 +84,7 @@ async function drawn() {
 }
 
 async function show(...layers) {
-  await setTool("text");
+  await openTool(window, "text");
   await hook("setTestLayers", layers);
   await hook("selectLayers", []);
   await drawn();
@@ -224,9 +223,9 @@ async function check(name) {
 // ── Edits, as a user makes them ──────────────────────────────────────────────
 
 async function inCrop(edit) {
-  await setTool("crop");
+  await openTool(window, "crop");
   await edit();
-  await setTool("text");
+  await openTool(window, "text");
   await drawn();
 }
 
@@ -383,22 +382,22 @@ const FRAMES = [
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.35);
   }],
   ["bar-id", async () => {
-    await setTool("frame");
+    await openTool(window, "frame");
     await hook("applyFramePreset", "bar-id");
     await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.1);
   }],
   ["a square canvas", async () => {
-    await setTool("frame");
+    await openTool(window, "frame");
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
   }],
   ["a camera's screen", async () => {
-    await setTool("frame");
+    await openTool(window, "frame");
     await hook("applyFramePreset", "camera-screen-plain");
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
   }],
   ["a camera above the photo", async () => {
-    await setTool("frame");
+    await openTool(window, "frame");
     await hook("applyFramePreset", "camera-screen-stack-plain");
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
   }],
@@ -490,7 +489,7 @@ test("undo and redo take the mask along", async () => {
 test("a template's thumbnail hides the layer where the photo is near, mirrored as the photo is", async () => {
   await fresh();
   await inCrop(flipH);
-  await setTool("frame");
+  await openTool(window, "frame");
   const thumb = window.locator('[data-frame-template="overlay-exif"] img');
   await expect(thumb).toHaveCount(1, { timeout: 30_000 });
   // Fractions of the thumbnail, which overlay-exif fills with the photo, above its scrim and

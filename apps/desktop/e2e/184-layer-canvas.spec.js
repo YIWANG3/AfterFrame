@@ -3306,9 +3306,9 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     await openTool(ctx.window, "crop");
     await stageSettled();
     const before = await stageNow();
-    const first = await ctx.window.evaluate(() => new Promise((resolve) => {
+    const first = await ctx.window.evaluate(() => new Promise((resolve, reject) => {
       const t = window.__afterframeTest;
-      t.setTool("text");
+      t.openTool("text").catch(reject);
       const tick = () => {
         const s = t.getState();
         if (s.tool === "text" && s.stageLattice) return resolve({ W: s.stageLattice.W, settled: s.stageLattice.settled });

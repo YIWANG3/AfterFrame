@@ -5,7 +5,7 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, galleryCards, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, importAndWait, pickTool } = require("./helpers/app");
 const { turnHeifClockwise, writeSyntheticDng, readExif, writeExif } = require("./helpers/images");
 
 sharp.cache(false);
@@ -79,7 +79,7 @@ test("Save As and Split share an export folder, keep existing files and report a
     await registered(w, path.join(out, "panorama_edited 3.png"), "png");
     await expect(saveAs).toBeEnabled();
     await dismissResults(w);
-    await w.getByTestId("tool-split").click();
+    await pickTool(w, "split");
     const split = w.getByTestId("split-export");
     await split.click();
     await registered(w, path.join(out, "panorama_split_01.png"), "png");
@@ -91,7 +91,7 @@ test("Save As and Split share an export folder, keep existing files and report a
     await expect(split).toBeEnabled();
     expect(fs.existsSync(path.join(out, "panorama_edited 4.png"))).toBe(false);
     await dismissResults(w);
-    await w.getByTestId("tool-crop").click();
+    await pickTool(w, "crop");
     // Point the preset at a fresh folder and take that one away: Windows
     // may still have open handles to the previous outputs.
     const missing = path.join(userDataDir, "detached");

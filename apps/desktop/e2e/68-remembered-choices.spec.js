@@ -4,7 +4,7 @@
 // and a Settings tab; the second run, on the same userData, finds them.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor: closeEditorOverlay, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor: closeEditorOverlay, galleryCards, openTool, pickTool } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 test.describe.configure({ mode: "serial" });
@@ -115,7 +115,7 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   await expect.poll(shownSize).toBeCloseTo(130, 0);
 
   // The box stays centred, its right edge where the pointer is: the left half.
-  await ctx.window.getByTestId("tool-crop").click();
+  await pickTool(ctx.window, "crop");
   const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
   const { cropRectRendered: full } = await editorState();
   const y = box.y + full.y + full.height / 2;
@@ -201,7 +201,7 @@ test("after a restart, everything comes back", async () => {
   expect(text.fontFamily).toBe("Space Mono");
   expect(text.italic).toBe(true);
   expect(text.fillColor).toBe("#efe8da");
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("split"));
+  await openTool(ctx.window, "split");
   await expect.poll(splitAspect).toBe("1:1");
   await closeEditor();
 

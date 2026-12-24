@@ -10,7 +10,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, dismissToasts } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, dismissToasts, pickTool } = require("./helpers/app");
 const { stitch, meanDiff, windowOf, spanOf, writeStriped, registerPhoto } = require("./helpers/slices");
 
 const W = 2400;
@@ -59,7 +59,7 @@ test.describe("Seamless split", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
   });
   test.afterAll(async () => {
@@ -102,7 +102,7 @@ test.describe("Seamless split", () => {
     test.beforeEach(reopen);
     test.afterAll(async () => {
       await reopen();
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
     });
 
@@ -121,7 +121,7 @@ test.describe("Seamless split", () => {
       expect(Math.abs(cropped.width / full.width - 0.5)).toBeLessThan(0.02);
       await expect(edited()).toHaveCount(1);
 
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
       await window.keyboard.press("ControlOrMeta+z");
       // "Edited" goes with the render that undoes the crop. The step it goes
@@ -145,15 +145,15 @@ test.describe("Seamless split", () => {
     });
 
     test("looking at a split does not mark the photo Edited", async () => {
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
       await expect(window.getByTestId("split-overlay")).toBeVisible();
       await expect(edited()).toHaveCount(0);
-      await window.getByTestId("tool-crop").click();
+      await pickTool(window, "crop");
       await expect(window.getByTestId("split-overlay")).toHaveCount(0);
       await expect(edited()).toHaveCount(0);
       // Its settings are edits.
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await window.getByRole("button", { name: "Fewer panels" }).click();
       await expect(edited()).toHaveCount(1);
     });
@@ -169,9 +169,9 @@ test.describe("Seamless split", () => {
       await window.evaluate(() => window.__afterframeTest.waitForRender());
       expect((await state()).historyIndex).toBe(1);
 
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
-      await window.getByTestId("tool-text").click();
+      await pickTool(window, "text");
       await window.evaluate(() => window.__afterframeTest.selectLayers([]));
       await expect.poll(async () => (await state()).selectedIds).toEqual([]);
       await window.locator(`[data-editor-layer-wrapper="${id}"]`).locator("div").first().click();
@@ -187,7 +187,7 @@ test.describe("Seamless split", () => {
     test("the wheel over the split moves neither the crop nor the region", async () => {
       await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
       await expect.poll(async () => (await state()).historyLength).toBe(2);
-      await window.getByTestId("tool-split").click();
+      await pickTool(window, "split");
       await regionMade();
       await window.evaluate(() => window.__afterframeTest.waitForRender());
       const seen = async () => {
@@ -331,7 +331,7 @@ test.describe("Seamless split", () => {
     await expect(window.getByTestId("split-blocked")).toHaveCount(0);
     await expect(window.getByTestId("split-export")).toBeEnabled();
     // Off the checkbox, which keeps Enter to itself as any field does.
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await window.keyboard.press("Enter");
     await expect.poll(panels, { timeout: 30_000 }).toEqual([
       "pano-fixture_split_01.jpg", "pano-fixture_split_02.jpg", "pano-fixture_split_03.jpg",
@@ -401,8 +401,7 @@ test.describe("Seamless split", () => {
       await window.mouse.move(to.x, to.y, { steps: 12 });
       await window.mouse.up();
     };
-    await window.getByTestId("tool-crop").click();
-    await expect.poll(async () => (await state()).tool).toBe("crop");
+    await pickTool(window, "crop");
     await window.getByRole("button", { name: "90° R", exact: true }).click();
     await expect.poll(async () => (await state()).quarterTurns).toBe(1);
     await window.getByRole("button", { name: "Flip H", exact: true }).click();
@@ -419,7 +418,7 @@ test.describe("Seamless split", () => {
     await expect.poll(async () => (await state()).crop.w).toBeLessThan(crop.w - 0.02);
     await window.evaluate(() => window.__afterframeTest.waitForRender());
 
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await expect.poll(async () => (await splitState(window)).windows, { timeout: 10_000 }).toBeTruthy();
     const s = await splitState(window);
     const dir = path.join(tmp, "turned");
@@ -459,7 +458,7 @@ test.describe("Seamless split", () => {
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), heic);
     await waitForEditor(window, { preview: true });
-    await window.getByTestId("tool-split").click();
+    await pickTool(window, "split");
     await expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
     // Narrow panels, so the region (two 9:16 panels, 600 of the 800 px) sits
     // off the photo's left edge and a slice cut from the wrong place shows.

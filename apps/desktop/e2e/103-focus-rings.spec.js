@@ -6,7 +6,7 @@
 // a ring.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, galleryCards, pickTool } = require("./helpers/app");
 
 test.describe("Keyboard focus", () => {
   let app, window, userDataDir;
@@ -51,7 +51,7 @@ test.describe("Keyboard focus", () => {
     await openEditorOn(window, row);
 
     // The tool rail: clicked, then a key that does nothing in the editor.
-    await window.getByTestId("tool-frame").click();
+    await pickTool(window, "frame");
     await expect(window.locator("[data-frame-templates]")).toBeVisible();
     await expect.poll(async () => (await focus()).onBody).toBe(true);
     await window.keyboard.press("ArrowRight");

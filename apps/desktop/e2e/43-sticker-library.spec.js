@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, onMacOS14 } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, onMacOS14, openTool } = require("./helpers/app");
 
 let ctx;
 let dir;
@@ -83,7 +83,7 @@ test("the panel's star toggles the manifest flag", async () => {
 });
 
 test("the text tool's picker places a library sticker as a layer", async () => {
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(ctx.window, "text");
   await ctx.window.getByTitle("Add sticker layer", { exact: true }).click();
   await expect(ctx.window.getByText("Pick a sticker")).toBeVisible();
   await ctx.window.getByPlaceholder("Search…").fill("red");

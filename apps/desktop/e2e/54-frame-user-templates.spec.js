@@ -9,7 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards, openTool, pickTool } = require("./helpers/app");
 const { readRaw, difference } = require("./helpers/pixels");
 
 let app, window, userDataDir, mcpPort;
@@ -54,12 +54,6 @@ async function openInstanceRow() {
   return instanceRow().getAttribute("data-layer-id");
 }
 
-// A tool, by the tool rail, as the user switches (the backdoor's setTool is only the state).
-async function pickTool(tool) {
-  await window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await editorState()).tool).toBe(tool);
-}
-
 // The frame tool on the photo `stem`; its browse row comes back.
 async function openFrameToolOn(stem) {
   const row = await rowFor(stem);
@@ -95,9 +89,9 @@ test("the author set in Settings is what the Frame tool's Photo info › Author 
 
 test("a preset plus your own text saves as a template that keeps where each part came from", async () => {
   // Written on the photo (the Text tool), not part of the frame: not saved.
-  await window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(window, "text");
   await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
-  await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+  await openTool(window, "frame");
 
   await window.locator("[data-save-frame-template]").click();
   const name = window.locator("[data-frame-template-name] input");
@@ -122,9 +116,9 @@ test("a preset plus your own text saves as a template that keeps where each part
 
 test("in the layers panel the photo's text is the photo's and the template's are its own; the frame changes, the photo's text stays", async () => {
   await openFrameToolOn(LANDSCAPE);
-  await window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(window, "text");
   await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
-  await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+  await openTool(window, "frame");
   const [tpl] = await templates();
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
@@ -133,7 +127,7 @@ test("in the layers panel the photo's text is the photo's and the template's are
     .toEqual(tpl.layers.map((_, i) => [tpl.id, `l${i}`]));
   // The layers panel lists the photo's text under the photo, and the template's under its
   // row, opened.
-  await window.evaluate(() => window.__afterframeTest.setTool("text"));
+  await openTool(window, "text");
   const { layers } = await editorState();
   const photoText = layers.find((l) => l.text === "On the photo");
   await withLayersPanel(async () => {
@@ -156,7 +150,7 @@ test("in the Text tool a click on a frame's text selects it; its row is shown, a
   await openFrameToolOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
-  await pickTool("text");
+  await pickTool(window, "text");
   await window.evaluate(() => window.__afterframeTest.selectLayers([]));
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([]);
   const before = await editorState();
@@ -175,9 +169,9 @@ test("in the Text tool a click on a frame's text selects it; its row is shown, a
   });
 
   // In the Frame tool it is still selected; back in the Text tool, still so.
-  await pickTool("frame");
+  await pickTool(window, "frame");
   expect((await editorState()).selectedIds).toEqual([model.id]);
-  await pickTool("text");
+  await pickTool(window, "text");
   expect((await editorState()).selectedIds).toEqual([model.id]);
 
   // Copied and pasted, it is a text of the user's own on the artboard, as what it is a
@@ -203,11 +197,11 @@ test("in the Frame tool a text on the photo is picked and dragged, and an undo p
   await openFrameToolOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
-  await pickTool("text");
+  await pickTool(window, "text");
   const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
   // Selected in the Text tool, it still is in the Frame tool.
-  await pickTool("frame");
+  await pickTool(window, "frame");
   expect((await editorState()).selectedIds).toEqual([id]);
 
   await window.evaluate(() => window.__afterframeTest.selectLayers([]));
@@ -305,10 +299,10 @@ test("in the layers panel a template's elements are not dragged; the user's own 
 // tool: the Frame tool can select one of the photo's and style it too.
 test("a text on the photo styled in the Frame tool is the look the next one starts from", async () => {
   await openFrameToolOn(LANDSCAPE);
-  await pickTool("text");
+  await pickTool(window, "text");
   const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("Styled"));
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
-  await pickTool("frame");
+  await pickTool(window, "frame");
   expect((await editorState()).selectedIds).toEqual([id]);
   await window.getByTestId("font-select").click();
   const search = window.getByPlaceholder("Search fonts…");
@@ -317,7 +311,7 @@ test("a text on the photo styled in the Frame tool is the look the next one star
   await search.press("Enter");
   await expect.poll(async () => (await editorState()).layers.find((l) => l.id === id).fontFamily).toBe("Space Mono");
 
-  await pickTool("text");
+  await pickTool(window, "text");
   const had = new Set((await editorState()).layers.map((l) => l.id));
   await window.getByTitle("Add text layer", { exact: true }).click();
   await expect.poll(async () => (await editorState()).layers.length).toBe(had.size + 1);

@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards, pickTool } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +59,9 @@ const thumbsInView = () => ctx.window.getByTestId("lut-list").evaluate((list) =>
     return { name: el.dataset.lutName, aspect: img?.naturalWidth ? img.naturalWidth / img.naturalHeight : null };
   });
 });
+// The tools on the rail, by their keys, top to bottom.
+const railTools = (window) => window.locator("[data-editor-wheel-scope='toolbar'] [data-tool]")
+  .evaluateAll((els) => els.map((el) => el.dataset.tool));
 const blankInView = async () => (await thumbsInView()).filter((c) => c.aspect === null).map((c) => c.name);
 
 test.describe("LUT tool (macOS)", () => {
@@ -87,13 +90,10 @@ test.describe("LUT tool (macOS)", () => {
     await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(work, "plain.jpg"));
     // Third in the rail, after Properties and Crop; its icon is the word LUT in a
     // rounded frame (a badge, not a pictogram), and it's named on hover.
-    const tab = ctx.window.getByTestId("tool-lut");
+    const tab = ctx.window.locator('[data-tool="lut"]');
     await expect(tab).toHaveText("LUT");
     await expect(tab).toHaveAttribute("title", "LUT");
-    const rail = await ctx.window.locator("[data-editor-wheel-scope='toolbar'] [data-testid^='tool-']").evaluateAll(
-      (els) => els.map((el) => el.dataset.testid),
-    );
-    expect(rail.slice(0, 3)).toEqual(["tool-properties", "tool-crop", "tool-lut"]);
+    expect((await railTools(ctx.window)).slice(0, 3)).toEqual(["inspect", "crop", "lut"]);
     const badge = await tab.locator("span").first().evaluate((el) => {
       const s = getComputedStyle(el);
       return { border: parseFloat(s.borderTopWidth), radius: parseFloat(s.borderTopLeftRadius), height: el.getBoundingClientRect().height };
@@ -102,7 +102,7 @@ test.describe("LUT tool (macOS)", () => {
     expect(badge.radius).toBeGreaterThan(0);
     expect(badge.height).toBeGreaterThanOrEqual(12);
     expect(badge.height).toBeLessThanOrEqual(16);
-    await tab.click();
+    await pickTool(ctx.window, "lut");
     await expect(ctx.window.getByTestId("lut-panel")).toBeVisible();
     await expect(ctx.window.getByTestId("lut-list")).toContainText("No LUTs yet", { timeout: 10_000 });
     // Two plain buttons; what each does to the files is the hover hint.
@@ -301,7 +301,7 @@ test.describe("LUT tool (macOS)", () => {
       };
       requestAnimationFrame(tick);
     }));
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     const rendering = (await frames).filter((f) => f.base === "rendering");
     expect(rendering.length).toBeGreaterThan(0); // sips takes a few frames even for this small DNG
     for (const f of rendering) {
@@ -335,7 +335,7 @@ test.describe("LUT tool (macOS)", () => {
       return [historyIndex, historyLength];
     });
     const before = await history();
-    await ctx.window.getByTestId("tool-crop").click();
+    await pickTool(ctx.window, "crop");
     await ctx.window.getByTestId("crop-done").click();
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getTool())).toBe("lut");
     await expect(ctx.window.getByTestId("lut-base")).toBeVisible();
@@ -349,7 +349,7 @@ test.describe("LUT tool (macOS)", () => {
 
   test("Add LUTs says what each way does to the files; the groups expand and collapse together", async () => {
     await openEditorOnFirstAsset(ctx.window);
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await ctx.window.getByTestId("lut-add").click();
     await expect(ctx.window.getByTestId("lut-import")).toHaveAttribute("title", /Copied into the LUT library/);
     await expect(ctx.window.getByTestId("lut-add-folder")).toHaveAttribute("title", /nothing copied/);
@@ -402,7 +402,7 @@ test.describe("LUT tool (macOS)", () => {
 
   test("the arrow keys step through the LUTs on screen; only the one they stop on is an undo step", async () => {
     await openEditorOnFirstAsset(ctx.window);
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await expect(ctx.window.locator(PACK_CELL)).toHaveCount(3, { timeout: 10_000 });
     // The pack cells in the order shown: the arrows walk them like text.
     const order = await ctx.window.locator(PACK_CELL).evaluateAll((els) => els.map((el) => el.dataset.lutName));
@@ -529,7 +529,7 @@ test.describe("LUT tool (macOS)", () => {
     await ctx.window.keyboard.press("Escape");
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
     await openEditorOnFirstAsset(ctx.window);
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await expect(ctx.window.getByTestId("lut-columns-2")).toHaveAttribute("aria-pressed", "true");
     await expect.poll(tracks).toBe(2);
     await ctx.window.getByTestId("lut-columns-3").click();
@@ -601,7 +601,7 @@ test.describe("LUT tool (macOS)", () => {
     expect(cropped.crop.cy).toBeLessThan(0.4);
     await expectPhoto(width / jpegHeight);
 
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
     await expect.poll(async () => ["apple", "libraw"].includes((await lutState()).base), { timeout: 10_000 }).toBe(true);
     // Once the rendering is decoded too.
@@ -651,7 +651,7 @@ test.describe("LUT tool (macOS)", () => {
     expect(redone.crop).toEqual(swapped.crop);
     expect(steps(redone)).toEqual(steps(cropped));
     await expectPhoto(width / height);
-    await ctx.window.getByTestId("tool-crop").click();
+    await pickTool(ctx.window, "crop");
     await ctx.window.getByRole("button", { name: "Reset", exact: true }).click();
     await expect.poll(async () => (await rendered()).crop.w).toBeCloseTo(1, 6);
     expectCrop((await rendered()).crop, carried(whole.crop));
@@ -697,7 +697,7 @@ test.describe("LUT tool (macOS)", () => {
     const quarterTurns = () => ctx.window.evaluate(() => window.__afterframeTest.getState().quarterTurns);
     await ctx.window.getByRole("button", { name: /90° L/ }).click();
     await expect.poll(quarterTurns).not.toBe(0);
-    await ctx.window.getByTestId("tool-lut").click();
+    await pickTool(ctx.window, "lut");
     await ctx.window.getByTestId("lut-search").fill("Queue");
     await expect(ctx.window.locator("[data-lut-cell]")).toHaveCount(2 * count, { timeout: 10_000 });
     await expect.poll(() => ctx.app.evaluate(() => globalThis.__lutGate.reads)).toBeGreaterThan(0);
@@ -738,8 +738,9 @@ test.describe("LUT tool (other platforms)", () => {
     const app = await launchApp({ testName: "lut-hidden" });
     try {
       await openEditorOnFirstAsset(app.window);
-      await expect(app.window.getByTestId("tool-crop")).toBeVisible();
-      await expect(app.window.getByTestId("tool-lut")).toHaveCount(0);
+      // Not there by the very reading that finds the others.
+      await expect.poll(() => railTools(app.window)).toContain("crop");
+      expect(await railTools(app.window)).not.toContain("lut");
     } finally {
       await closeApp(app.app, app.userDataDir);
     }

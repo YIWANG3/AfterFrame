@@ -274,7 +274,7 @@ test("one in a group and one outside it are dragged together, with ⌘ click (Ct
 test("selected with a template, a text is dragged and the template stays; selected with a locked layer, that stays", async () => {
   await open("frame");
   await step(() => call("applyFramePreset", "bar-id"));
-  await call("setTool", "text");
+  await openTool(window(), "text");
   await step(async () => call("setTestLayers", [...(await state()).layers, words("t", { x: 0.3, y: 0.4 }), square("locked", "red", { x: 0.6, y: 0.4 })]));
   await edited((doc) => { photoIn(doc).children.find((node) => node.id === "locked").locked = true; });
   const frame = async () => (await call("getDocument")).artboards[0].children.find((node) => node.type === "instance");

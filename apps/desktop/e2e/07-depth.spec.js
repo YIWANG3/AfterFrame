@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, closeEditor, lacks, callToolOk, importAndWait, waitForMcp } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, closeEditor, lacks, callToolOk, importAndWait, waitForMcp, pickTool } = require("./helpers/app");
 const { turnHeifClockwise, writeSyntheticDng, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
@@ -248,7 +248,7 @@ test.describe("Scene depth", () => {
     }
     // To the LUT tool until its render is on screen, and back.
     async function throughLut() {
-      await window.getByTestId("tool-lut").click();
+      await pickTool(window, "lut");
       await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
       await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
       await openTool(window, "image");

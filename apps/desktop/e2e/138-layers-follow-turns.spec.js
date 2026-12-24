@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, pickTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1200, H = 800;
@@ -99,12 +99,6 @@ async function redo() {
   return rendered();
 }
 
-async function pickTool(tool) {
-  await window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
 async function select(...ids) {
   await hook("selectLayers", ids);
   await expect.poll(async () => (await state()).selectedIds).toEqual(ids);
@@ -113,7 +107,7 @@ async function select(...ids) {
 
 // The text tool, nothing selected: no handles in the picture.
 async function showText() {
-  await pickTool("text");
+  await pickTool(window, "text");
   return select();
 }
 
@@ -454,7 +448,7 @@ for (const buttons of [["90° R"], ["90° L"], ["Flip H"], ["Flip V"], ["90° R"
     await put(sticker(), text());
     const was = await check("before");
 
-    await pickTool("crop");
+    await pickTool(window, "crop");
     for (const name of buttons) await press(name);
     await showText();
     const now = await check(buttons.join(", "), was);
@@ -472,19 +466,19 @@ for (const buttons of [["90° R"], ["90° L"], ["Flip H"], ["Flip V"], ["90° R"
 
 test("they follow a straightening, and a pan of the crop at an angle", async () => {
   await put(sticker(), text());
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await cropOffCentre();
   await showText();
   const was = await check("cropped");
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const straightened = await straighten(-8);
   expect(straightened.freeAngle).toBeCloseTo(-8, 0);
   await showText();
   await check("straightened", was);
 
   // The photo pulled to the left and up: 45 and 15 of its px.
-  const { placement, imageRect } = await pickTool("crop");
+  const { placement, imageRect } = await pickTool(window, "crop");
   const at = await viewport().boundingBox();
   const px = imageRect.width / W;
   const middle = { x: at.x + placement.centerX, y: at.y + placement.centerY };
@@ -499,17 +493,17 @@ test("they follow a straightening, and a pan of the crop at an angle", async () 
 test("they follow a mirror and a turn of a straightened photo, which keep the angle", async () => {
   await put(sticker(), text());
   const was = await check("before");
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const { freeAngle } = await straighten(-8);
   await showText();
   await check("straightened", was);
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   expect((await press("Flip H")).freeAngle).toBe(-freeAngle);
   await showText();
   await check("straightened, mirrored", was);
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   expect((await press("90° R")).freeAngle).toBe(-freeAngle);
   await showText();
   await check("straightened, mirrored, turned", was);
@@ -519,12 +513,12 @@ test("they follow a mirror and a turn of a straightened photo, which keep the an
 
 test("a crop is kept by turns and mirrors, one step each, and undo and redo go through them", async () => {
   await put(sticker(), text());
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const cropped = await cropOffCentre();
   await showText();
   const was = await check("cropped");
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const steps = [{ name: "cropped", layers: cropped.layers, crop: cropped.crop }];
   let expected = box(cropped);
   for (const name of ["90° R", "Flip H", "90° L", "Flip V"]) {
@@ -536,7 +530,7 @@ test("a crop is kept by turns and mirrors, one step each, and undo and redo go t
     if (steps.length > 2) continue;
     await showText();
     await check(name, was);
-    await pickTool("crop");
+    await pickTool(window, "crop");
   }
   await showText();
   await check("all four", was);
@@ -551,7 +545,7 @@ test("a crop is kept by turns and mirrors, one step each, and undo and redo go t
 const frameLayers = (s) => s.layers.filter((layer) => layer.fromPreset);
 
 async function frameIt() {
-  await pickTool("frame");
+  await pickTool(window, "frame");
   const s = await step(() => hook("applyFramePreset", "bar-id"));
   expect(s.canvasPad.bottom).toBeGreaterThan(0.05);
   expect(frameLayers(s).length).toBeGreaterThan(0);
@@ -589,7 +583,7 @@ test("in a frame a turn lays the frame out again on the turned photo, and those 
   const was = await check("framed");
   expect(inTheBar(await framePlaces())).toBe(true);
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const turned = await press("90° R");
   expectBox(box(turned), { x: 0, y: 0, width: 1, height: 1 }, "turned");
   await showText();
@@ -602,19 +596,19 @@ test("in a frame a turn lays the frame out again on the turned photo, and those 
 
 test("in a frame a turn and a mirror keep the crop and the angle, and what is on the photo follows them", async () => {
   await put(sticker(), text());
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const cropped = await cropOffCentre();
   await frameIt();
   const was = await check("cropped, framed");
 
-  const framed = await pickTool("crop");
+  const framed = await pickTool(window, "crop");
   expectBox(box(framed), box(cropped), "framed");
   const turned = await press("90° R");
   expectBox(box(turned), mapped(box(cropped), SEEN["90° R"]), "turned");
   await showText();
   await check("cropped, framed, turned", was);
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const undone = await undo();
   expectBox(box(undone), box(cropped), "undone");
   expect(undone.layers).toEqual(framed.layers);
@@ -650,7 +644,7 @@ for (const [name, edit] of [
 ]) {
   test(`on a photo that was ${name} a click on a layer, a look at its size, a drag there and back are no steps`, async () => {
     await put(sticker(), text());
-    await pickTool("crop");
+    await pickTool(window, "crop");
     await edit();
     await showText();
     // A step to redo, which any new one would cut off.
@@ -695,13 +689,13 @@ for (const [name, edit] of [
 // ── Reset ────────────────────────────────────────────────────────────────────
 
 test("the crop panel's Reset takes them back along with the photo, in one step", async () => {
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("90° R");
   await showText();
   // Put on the photo as it lies now.
   await put(sticker({ turned: true }), text({ turned: true }));
   const was = await check("turned");
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("Flip V");
   await straighten(5);
   const before = await step(() => hook("setAspect", "4:5"));
@@ -717,7 +711,7 @@ test("the crop panel's Reset takes them back along with the photo, in one step",
   await showText();
   await check("reset", was);
 
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const undone = await undo();
   expect([opened(undone), undone.layers, undone.historyIndex]).toEqual([opened(before), before.layers, before.historyIndex]);
 });
@@ -744,9 +738,9 @@ test("an undo of a turn is another size of a text on the panel, and no look to r
   await put(text());
   await select(TEXT);
   await expect.poll(shownSize).toBeCloseTo(112, 0);
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("90° R");
-  await pickTool("text");
+  await pickTool(window, "text");
   await select(TEXT);
   // As large on the photo, which is narrower now.
   await expect.poll(shownSize).toBeCloseTo((112 * W) / H, 0);
@@ -762,10 +756,10 @@ test("nor is one in a square crop, where the turned size is off in its last digi
   await close();
   await open(photos.plain);
   await put(text());
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await step(() => hook("setAspect", "1:1"));
   await press("90° R");
-  await pickTool("text");
+  await pickTool(window, "text");
   await select(TEXT);
   await drawn();
   await undoAndRedo({ undone: { when: turnsNow, is: 0 }, redone: { when: turnsNow, is: 1 } });
@@ -773,15 +767,15 @@ test("nor is one in a square crop, where the turned size is off in its last digi
 
 // 25 is a size that does not come back to the last bit from a photo turned to the right.
 test("nor is an undo of a straightening of a turned photo", async () => {
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("90° R");
   const cropped = await cropOffCentre();
   await showText();
   await put(text({ turned: true, fontSize: 25 }));
-  await pickTool("crop");
+  await pickTool(window, "crop");
   const straightened = await straighten(5);
   expect(straightened.crop).toEqual(cropped.crop); // there is room for it in the photo
-  await pickTool("text");
+  await pickTool(window, "text");
   await select(TEXT);
   await drawn();
   const angleNow = async () => (await state()).freeAngle;
@@ -803,7 +797,7 @@ test("copied, the photo turned, pasted: as large on the photo as the one it is a
   await showText();
   await select(TEXT);
   await window.keyboard.press("ControlOrMeta+c");
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("90° R");
   await showText();
   const { layers: [original, pasted], displayLayers: shown } = await paste();
@@ -820,14 +814,14 @@ test("copied, the photo turned, pasted: as large on the photo as the one it is a
 
 test("copied and pasted onto another photo it has the numbers it was copied with", async () => {
   await put(text());
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("90° R");
   await showText();
   await select(TEXT);
   const { layers: [copied] } = await rendered();
   await window.keyboard.press("ControlOrMeta+c");
   // What is done to that photo after it is none of the other's.
-  await pickTool("crop");
+  await pickTool(window, "crop");
   await press("Flip H");
   await close();
 
@@ -860,7 +854,7 @@ test("a sticker that is half behind a near part of the photo is behind the same 
   }
   await expectHalf("before", (point) => point);
   for (const name of ["90° R", "90° L", "Flip H"]) {
-    await pickTool("crop");
+    await pickTool(window, "crop");
     await press(name);
     await showText();
     await expectHalf(name, SEEN[name]);

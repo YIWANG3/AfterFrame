@@ -35,7 +35,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, callToolOk, waitForMcp } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, callToolOk, waitForMcp, openTool } = require("./helpers/app");
 const { previewRaw } = require("./helpers/parity");
 const { readRaw, pixelAt, crop, meanOf, difference } = require("./helpers/pixels");
 
@@ -1023,7 +1023,7 @@ test("a template's thumbnail has the text on the photo, at the artboard's ratio"
   await addLayers(text("words", { fillColor: "#ffffff", x: 0.5, y: 0.5 }));
   await layOut((board) => { board.size = { ...board.size, aspect: "4:5" }; });
   const sets = await thumbsMade();
-  await backdoor("setTool", "frame");
+  await openTool(ctx.window, "frame");
   await madeAfter(sets);
   const { raw } = await thumbnailOf("bar-id");
   // The photo's box: where its blue is.
@@ -1066,22 +1066,22 @@ test("the thumbnails are not made again for going back to the Frame tool; they a
   };
   await open(photos.grey);
   const earlier = await made();
-  await backdoor("setTool", "frame");
+  await openTool(ctx.window, "frame");
   await madeAfter(earlier);
   const sets = await settled();
   const before = await thumbnailOf("bar-id");
 
-  await backdoor("setTool", "text");
-  await backdoor("setTool", "frame");
+  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "frame");
   expect(await settled()).toBe(sets);
   expect((await thumbnailOf("bar-id")).src).toBe(before.src);
 
   // Settings would say it while the tool is put down; it is read as the tool is picked up.
-  await backdoor("setTool", "text");
+  await openTool(ctx.window, "text");
   const profile = await ctx.window.evaluate(() => window.mediaWorkspace.getWatermarkProfile());
   try {
     await ctx.window.evaluate((p) => window.mediaWorkspace.saveWatermarkProfile(p), { ...profile, author: "Another Author" });
-    await backdoor("setTool", "frame");
+    await openTool(ctx.window, "frame");
     await expect.poll(made, { timeout: 30_000 }).toBe(sets + 1);
     expect(await settled()).toBe(sets + 1);
   } finally {

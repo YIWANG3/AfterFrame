@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 
 const W = 1600, H = 1000;
@@ -54,7 +54,7 @@ async function open(photo, tool) {
   await openEditorOn(window, photo);
   // With another photo open, the editor was ready before it came to this one.
   await expect.poll(async () => Object.values((await hook("getDocument")).sources).map((source) => source.path)).toEqual([photo.image_path]);
-  await hook("setTool", tool);
+  await openTool(window, tool);
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
@@ -303,7 +303,7 @@ test.describe("the softness", () => {
     await putBehind();
     await step(() => dragSoft(30));
     await expect(overwrite()).toBeEnabled();
-    await hook("setTool", "text");
+    await openTool(window, "text");
     const { layers } = await step(() => reset().click());
     expect(layers).toEqual([]);
     await toDepth();
@@ -312,7 +312,7 @@ test.describe("the softness", () => {
     // With nothing behind the subject the file would be the same.
     await expect(overwrite()).toBeDisabled();
     // Pressed again, it is no step.
-    await hook("setTool", "text");
+    await openTool(window, "text");
     const { historyIndex, historyLength } = await rendered();
     await reset().click();
     expect(await rendered()).toMatchObject({ historyIndex, historyLength });
@@ -334,7 +334,7 @@ test.describe("the softness", () => {
     await window.locator('[data-editor-section="Scene Depth"]').getByRole("button", { name: "Clear", exact: true }).click();
     await expect(soft()).toHaveCount(0);
     await expect(edited()).toBeVisible();
-    await hook("setTool", "text");
+    await openTool(window, "text");
     const { layers } = await step(() => reset().click());
     expect(layers).toEqual([]);
     await expect(edited()).toHaveCount(0);
@@ -355,7 +355,7 @@ test.describe("the softness", () => {
     await putBehind();
     const before = await step(() => dragSoft(30));
     // Put on from the Text tool, a template opens the Frame tool (from Properties it stays).
-    await hook("setTool", "text");
+    await openTool(window, "text");
     const framed = await step(() => hook("applyFramePreset", "bar-id"));
     expect(framed.tool).toBe("frame");
     expect(framed.canvasPad.bottom).toBeGreaterThan(0.05);

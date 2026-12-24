@@ -8,7 +8,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, mcpCall, callToolOk, importAndWait,
+  launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, mcpCall, callToolOk, importAndWait, pickTool,
 } = require("./helpers/app");
 
 // Windows can't write over a file libvips holds.
@@ -126,7 +126,7 @@ test("words that say what the photo's data does are another photo's on that, and
   await waitForEditor(ctx.window);
   await testApi("applyFramePreset", "margin-gold");
   await testApi("waitForRender");
-  await ctx.window.locator("[data-layer='editor']").getByRole("button", { name: "Frame", exact: true }).click();
+  await pickTool(ctx.window, "frame");
   await ctx.window.locator("[data-token='lens_model']").click();
   await expect.poll(async () => JSON.stringify(await testApi("getDocument"))).toContain('"bind":{"content":"{lens_model}"');
   await testApi("saveAs", inDir("wide-lens.jpg"));

@@ -4,7 +4,7 @@
 // many arrived: one light swipe went 16-20x, or to the limit.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, waitForEditor, openTool } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const NOTCH = [{ deltaY: -100 }]; // one Windows mouse notch
@@ -158,7 +158,7 @@ test("editor: the workspace zooms by the same rule", async () => {
     await w.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(w.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(w, { preview: true });
-    await w.evaluate(() => window.__afterframeTest.setTool("crop"));
+    await openTool(w, "crop");
     const viewport = w.locator("[data-editor-viewport='true']");
     const { imageZoom: base, crop, historyLength } = await state();
     const factors = await zoomFactors(w, {

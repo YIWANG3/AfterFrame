@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, openTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -159,8 +159,7 @@ test("an arrow moves what is selected a screen pixel, ten with Shift; held down 
   expect(await selected()).toEqual(["right"]);
 
   // In the Frame tool too, both selected.
-  await call("setTool", "frame");
-  await expect.poll(async () => (await state()).tool).toBe("frame");
+  await openTool(window(), "frame");
   await call("selectLayers", ["left", "right"]);
   const before = [await placeOf("left"), await placeOf("right")];
   await step(() => press("ArrowRight"));
@@ -194,8 +193,7 @@ test("what can't be dragged on the canvas is not nudged: a locked layer, the pho
   expect(moved).toBeLessThan(1.5 / from.width);
 
   await call("selectLayers", ["right"]);
-  await call("setTool", "crop");
-  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await openTool(window(), "crop");
   await nothing(() => press("ArrowRight"));
 });
 

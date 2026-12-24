@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool, pickTool } = require("./helpers/app");
 
 const W = 1800;
 const H = 1200;
@@ -150,18 +150,6 @@ async function on(name, { afresh = false } = {}) {
   await rendered();
 }
 
-async function setTool(tool) {
-  await call("setTool", tool);
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
-async function pickTool(tool) {
-  await ctx.window.getByTestId(`tool-${tool}`).click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
-  return rendered();
-}
-
 // ── Comparing two frames ─────────────────────────────────────────────────────
 
 // A colour written one way: #abc and #AABBCC are #aabbcc.
@@ -263,7 +251,8 @@ function compareLayers(key, a, b, { preview, note }) {
 // photo; `name`: what KNOWN calls it.
 async function expectLaidOutAsToday(id, name = id) {
   await call("layOutTheEdit");
-  await setTool("frame");
+  await openTool(ctx.window, "frame");
+  await rendered();
   await call("applyFramePreset", id);
   const s = await rendered();
   const today = {
@@ -329,7 +318,7 @@ test.afterAll(async () => {
 
 test("the templates compared are the ones the Frame tool has", async () => {
   await on("dark");
-  await setTool("frame");
+  await openTool(ctx.window, "frame");
   const cells = ctx.window.locator("[data-frame-template]");
   await expect(cells.first()).toBeVisible();
   const ids = await cells.evaluateAll((all) => all.map((cell) => cell.dataset.frameTemplate));
@@ -359,7 +348,7 @@ for (const id of FROM_THE_PHOTO) {
 
 test("a template of the user's own is laid out from a document as today's tools lay it out", async () => {
   await on("dark");
-  await setTool("frame");
+  await openTool(ctx.window, "frame");
   await call("applyFramePreset", "bar-id");
   await rendered();
   await ctx.window.locator("[data-save-frame-template]").click();
@@ -472,7 +461,8 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
     await on("dark", { afresh: true });
     await logReads();
     const readsBefore = await call("getWorkerReads", "layout-samples");
-    await setTool("crop");
+    await openTool(ctx.window, "crop");
+    await rendered();
     let since = await logged();
     expect((await layoutOf(id)).settled).toBe(true);
     let sizes = await sampledSizes();
@@ -502,7 +492,7 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
       if (!lacks("lut")) {
         const lutState = () => call("getLutState");
         await once("a LUT", async () => {
-          await pickTool("lut");
+          await pickTool(ctx.window, "lut");
           await call("refreshLuts");
           const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
           await expect(cell).toHaveCount(1, { timeout: 10_000 });

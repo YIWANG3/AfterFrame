@@ -12,7 +12,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, pickTool } = require("./helpers/app");
 
 sharp.cache(false);
 
@@ -104,7 +104,7 @@ async function exportSplit(w, choice = null, meanwhile = null) {
 }
 
 async function openSplit(w) {
-  await w.getByTestId("tool-split").click();
+  await pickTool(w, "split");
   await expect.poll(async () => (await splitState(w)).windows, { timeout: 15_000 }).toBeTruthy();
   return splitState(w);
 }
