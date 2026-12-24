@@ -45,26 +45,47 @@ test.describe("Jump within an isolated catalog", () => {
   });
   test.afterAll(async () => { if (ctx) await closeApp(ctx.app, ctx.userDataDir); });
 
-  test("the overlay stays inside the window and a pointer click leaves Space to the lightbox", async () => {
+  test("Quick Jump opens by shortcut only and closing with the cross leaves Space to the lightbox", async () => {
     const w = ctx.window;
     await galleryCards(w).first().click();
-    const button = w.getByRole("button", { name: "Quick Jump", exact: true });
-    await button.click();
-    await expect(field(w)).toBeFocused();
+    await expect(w.getByRole("button", { name: "Quick Jump", exact: true })).toHaveCount(0);
+    await find(w, "");
+    await expect(field(w)).toHaveAttribute("placeholder", /collections, folders, tags/);
     // The transparent Mac window clips overlays at #root, outside of which
     // the backdrop would leave dark square corners.
     expect.soft(await palette(w).evaluate((el) => !!el.closest("#root"))).toBe(true);
-    await w.keyboard.press("Escape");
+    const close = palette(w).getByRole("button", { name: "Close", exact: true });
+    await expect(close).toHaveText("");
+    await expect(close.locator("svg")).toBeVisible();
+    await close.click();
     await expect(palette(w)).toHaveCount(0);
     await w.keyboard.press("Space");
     await expect(w.locator("[data-layer='lightbox']")).toBeVisible();
     await w.keyboard.press("Escape");
 
+    const button = w.getByTestId("sidebar-tags");
     await button.focus();
-    await w.keyboard.press("Space");
+    await w.keyboard.press("ControlOrMeta+k");
     await expect(field(w)).toBeFocused();
     await w.keyboard.press("Escape");
     await expect(button).toBeFocused();
+  });
+
+  test("photo filenames belong to gallery search and the cross restores its text and focus", async () => {
+    const w = ctx.window;
+    const toolbar = w.locator("[data-toolbar-search]");
+    await w.keyboard.press("ControlOrMeta+f");
+    await expect(toolbar).toBeFocused();
+    await toolbar.fill("001-red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await find(w, "001-red");
+    await expect(options(w)).toHaveCount(0);
+    await palette(w).getByRole("button", { name: "Close", exact: true }).click();
+    await expect(toolbar).toBeFocused();
+    await expect(toolbar).toHaveValue("001-red");
+    await toolbar.fill("");
+    await toolbar.press("Escape");
+    await expect(galleryCards(w).nth(1)).toBeVisible();
   });
 
   test("initials show both parent paths, arrows choose one and full pinyin finds it again", async () => {
@@ -128,12 +149,13 @@ test.describe("Jump within an isolated catalog", () => {
     await w.keyboard.press("Escape");
   });
 
-  test("the sidebar opens Quick Jump and Chinese settings are searchable by pinyin", async () => {
+  test("Chinese Quick Jump explains its scope and settings are searchable by pinyin", async () => {
     const w = ctx.window;
     await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
     try {
-      await w.getByRole("button", { name: "快速跳转", exact: true }).click();
-      await field(w).fill("grzp");
+      await find(w, "grzp");
+      await expect(field(w)).toHaveAttribute("placeholder", /合集、文件夹、标签/);
+      await expect(palette(w).getByRole("button", { name: "关闭" })).toBeVisible();
       await expect(options(w)).toHaveCount(2);
       if (process.env.AF_JUMP_SHOT) await w.screenshot({ path: process.env.AF_JUMP_SHOT });
       await field(w).fill("kuaijiejian");
@@ -162,8 +184,14 @@ test("a saved Ctrl or Command K still opens the action its owner assigned", asyn
     await w.keyboard.press("ControlOrMeta+k");
     await expect(w.getByTestId("shortcuts-settings")).toBeVisible();
     await expect(palette(w)).toHaveCount(0);
+    const jump = w.locator("[data-shortcut-row='view.quickJump']");
+    await expect(jump).toContainText("None");
+    await jump.locator("[data-shortcut-add]").click();
+    await w.keyboard.press("ControlOrMeta+Shift+k");
+    await expect(jump.locator("[data-shortcut-key='Mod+Shift+KeyK']")).toBeVisible();
     await w.keyboard.press("Escape");
-    await w.getByRole("button", { name: "Quick Jump", exact: true }).click();
+    await expect(w.getByTestId("shortcuts-settings")).toHaveCount(0);
+    await w.keyboard.press("ControlOrMeta+Shift+k");
     await expect(field(w)).toBeFocused();
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });

@@ -35,8 +35,8 @@
     "menu": "菜单"
   },
   "quickJump": {
-    "escape": "Esc",
-    "placeholder": "输入名称、全拼或首字母，查找位置或操作",
+    "placeholder": "查找合集、文件夹、标签、人物、设置或操作",
+    "hint": "支持名称、全拼或首字母",
     "empty": "没有匹配的位置或操作",
     "action": "操作",
     "library": "图库",

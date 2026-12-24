@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Album, ArrowDown, ArrowUp, Compass, CornerDownLeft, Folder, Images, Search, Settings, Sparkles, Tag, UserRound, Zap } from "lucide-react";
+import { Album, ArrowDown, ArrowUp, Compass, CornerDownLeft, Folder, Images, Search, Settings, Sparkles, Tag, UserRound, X, Zap } from "lucide-react";
 import api from "../api";
 import { sidebarViews } from "../../features/index.js";
 import { matchShortcut } from "../shortcuts/store";
-import { Modal, cx } from "../ui";
+import { Button, Modal, cx } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 import { navItems } from "../utils/format";
 import { tagLabel } from "./annotation/tagStore";
@@ -140,8 +140,10 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
             setLimit(PAGE);
             list.current.scrollTop = 0;
           }} onKeyDown={handleKey} />
-        <button type="button" tabIndex={-1} onClick={onClose} aria-label={t("quickJump.close")}
-          className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover">{t("quickJump.escape")}</button>
+        <Button variant="icon" size="xs" tabIndex={-1} onClick={onClose}
+          aria-label={t("quickJump.close")} title={t("quickJump.close")} aria-keyshortcuts="Escape">
+          <X className="h-4 w-4" aria-hidden="true" />
+        </Button>
       </div>
       <div role="listbox" id={listId} aria-label={title} ref={list} aria-busy={loading}
         className="min-h-0 max-h-[368px] overflow-y-auto overscroll-contain p-1.5"
@@ -170,7 +172,7 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
         {t(loading ? "quickJump.loading" : "quickJump.empty")}
       </div>}
       <div className="flex shrink-0 items-center gap-1 border-t border-border/60 px-4 py-2 text-[11px] text-muted">
-        <span className="mr-auto" role="status">{warning || (loading && t("quickJump.loading"))}</span>
+        <span className="mr-auto" role="status">{warning || t(loading ? "quickJump.loading" : "quickJump.hint")}</span>
         <ArrowUp size={12} /><ArrowDown size={12} />{t("quickJump.move")}
         <CornerDownLeft size={12} className="ml-3" />{t("quickJump.open")}
       </div>
