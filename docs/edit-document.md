@@ -1465,6 +1465,7 @@ U4 已做，下面写的是做出来的样子。照片能从几张图里挑一�
 - 用户按的（`use`）：以最后按的为准；按完又做了别的（撤销、重做、改了什么、关了照片）就不换了。
 - 自己来的（`take`，重绘做完、存为新版本）：不会丢，一个一个来；用户手上有事时等着：正在拖、拉滑块、打字、保存、导出切图，或者开着菜单、确认框、设置。
 - 换上去之前先备好（`state/photoLook.js`）：那张图解码，LUT 调好，有图层在主体后面时算好它自己的深度（哪一张的深度都不拿去给另一张用），要照片取色时取好；然后在一次提交里换文档和画面。所以不会先闪一下空白、没调色的图，或者文字从主体后面跳到前面。留着的图里有的（最多 4 张，4.5），撤销、重做、换回去下一帧就是。深度算不出来的照样换，图层画在前面，同今天。
+- 撤销、重做到放掉过的一张，要重新读，读到之前舞台留着上一张画好的样子，只能看，不能拖上面的东西（`components/HeldStage.jsx`）；过了 0.2 秒还没好，照片正中写「加载中…」，和「版本」里那一行一样。头部、面板和图层面板里的尺寸直接是要去的那一张的（打开以来读过，记着），不会先空着再回来。打开照片时还是「正在加载编辑器…」。
 - 一张图读不出来：什么都不变，提示「这张图读不出来，照片保持原样。」。换过的文件照样能用，按它现在的形状，提示一次。
 - 画板的形状没变（差 0.5% 以内）时，缩放和平移的位置留着；变了就重新适配（`state/useArtboardFit.js`）。
 - RAW：只有原图有中性渲染，画在重绘上时 LUT 调的是重绘。回到原图先显示那些步所在的那一份，需要另一份时好了再换，不成步（4.5）。
@@ -1479,7 +1480,7 @@ U4 已做，下面写的是做出来的样子。照片能从几张图里挑一�
 **AI 重绘**（`features/repaint/renderer/`）：服务商、参数、参考图、风格不变。
 - 送出去的是在用的那张图的像素文件（13.3 第 13 项）：原图时同以前（RAW 是编辑器手里的那份，覆盖过的是覆盖前的副本），所以能在一张重绘上再重绘，要从头来先在列表里点「原图」。不含裁剪、LUT 和照片上的图层。名字、文件夹、归在哪张照片名下，都按原图。
 - 做完就用上，是一步。只认这次打开时在这个面板里按出来的那一个任务（按任务编号）；别的（打开之前就在跑的、Agent 起的、已经关掉或者换了照片的）只登记成图库里的版本，在列表里。
-- 等它的时候又把照片存成了新版本：重绘是照旧的样子画的，直接换上会把刚压进去的字弄没，所以不换，编辑一点不动：不成一步，图片面板的「版本」里也没有它，撤销撤的还是用户最后做的那件事，能重做的还能重做。只提示「重绘好了」「照片已经换成后来存的新版本。」，带一个「用这张重绘」；AI 重绘面板里它和图库里别的重绘一样列着，按了才进这份编辑。
+- 等它的时候又把照片存成了新版本：重绘是照旧的样子画的，直接换上会把刚压进去的字弄没，所以不换，编辑一点不动：不成一步，图片面板的「版本」里也没有它，撤销撤的还是用户最后做的那件事，能重做的还能重做。只提示「重绘好了」「照片已经换成后来存的新版本。」，带一个「用这张重绘」；AI 重绘面板里它和图库里别的重绘一样列着，按了才进这份编辑（`state/useRepaintResults.js`）。
 - 同时只有一个重绘在跑。这张照片的在跑，按钮是「正在生成…」，下面写「这张照片正在重绘」；别的照片的在跑，写「另一张照片正在重绘」，不会跟着那一个走。
 - 失败了面板里说；面板没开着时 App 弹提示。正在编辑的这张照片的重绘，任务栏里没有它的卡片，编辑器自己说。
 - 服务商答的不是能读的图：算失败，不留文件，不登记。照片的文件夹不在时，先说，不发给服务商。
@@ -2671,9 +2672,9 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
 - 依赖：U1、RC1。规则写在 3.2、3.5、3.13、4.5、5.4、8.3、8.10、9.1 到 9.7，这里只列东西在哪、和原来写的不一样的、改了哪些行为。
 - 做了什么：
   - 文档和历史（c8d37d50、0cf1f883、c0401c69、f1f136b2）：`shared/editDocument.mjs` 的 `SOURCE_ID`、`SOURCE_VIAS`、`checkSourceVersions`；新 `doc/photoSources.js`、`doc/carriedCrop.js`；`doc/editHistory.js` 的 `changeSource`、`newSid`、`knowSource`、`knownSources`、`sourceFiles`，`setPhoto` 只管 `s1`。DOC_VERSION、信封的 `v` 都没升。
-  - 编辑器里的图（85b2da1d、88f191dc、3cfd2167、9c35f0d5）：新 `state/loadPicture.js`、`photoPictures.js`、`usePhotoPictures.js`、`useOriginalPicture.js`、`usePhotoSources.js`、`photoLook.js`、`usePointerHeld.js`、`until.js`；`useEditorImage.js`、`useRendition.js` 删掉。
+  - 编辑器里的图（85b2da1d、88f191dc、3cfd2167、9c35f0d5）：新 `state/loadPicture.js`、`photoPictures.js`、`usePhotoPictures.js`、`useOriginalPicture.js`、`usePhotoSources.js`、`photoLook.js`、`usePointerHeld.js`、`until.js`；撤销到要重新读的图时留住舞台的 `components/HeldStage.jsx`；`useEditorImage.js`、`useRendition.js` 删掉。
   - 换上去之前要备好的（679e9fdc、b5147b2d、fdd046ca、fb3d6328、10cef4a8、04ec17a1、25871e63、3c6a7fd6、cafc1180、3af0374b）：LUT 调过的图、每张图自己的深度、取色按图留着，各有 `isReady`、`prepare`；`state/frameEnv.js` 给每个 sid 原图的 EXIF。
-  - 重绘（24e6981c、47b8eb0d、ee142c0e、312adf6c、b2ad8766、875f1084、45233b99、40c9ab78、a6d156a6、bba44477、5d3473cb、322c138a）：`features/repaint/renderer/` 的 `useRepaintJob.js`、`RepaintVersions.jsx`、`versionRows.js`；任务记着是哪张照片的，能按编号问；sidecar 核对服务商答的是不是图，送出去的图转正、转成 JPEG。
+  - 重绘（24e6981c、47b8eb0d、ee142c0e、312adf6c、b2ad8766、875f1084、45233b99、40c9ab78、a6d156a6、bba44477、5d3473cb、322c138a）：`features/repaint/renderer/` 的 `useRepaintJob.js`、`RepaintVersions.jsx`、`versionRows.js`；做完以后用上还是只提示，由 `state/useRepaintResults.js` 定；任务记着是哪张照片的，能按编号问；sidecar 核对服务商答的是不是图，送出去的图转正、转成 JPEG。
   - 抠图（171a0c57、f83fa1f8）：`features/sticker/renderer/cutoutLayer.js`。贴纸的图一个库、一次解码（4b4fd940、3df877cf：`render/stickerPictures.js`）。
   - 面板（2e00eee1、94db6feb、fb05e9bd、fabbe95c、8b2c820c）：`inspect/VersionsSection.jsx`、`versionNames.js`、`ImageInspector.jsx` 的四行、`LayerMenu` 的 `newVersion`。
   - 保存（80905829、39bd5b71、e4bbab4f、b84779f1、5c355758、9af132cb、cbba93e5、c10d0d0e）：新 `doc/flattened.js`；`state/useEditorSave.js` 的 `handleNewVersion`、`refusalOf`、`whyNotTo`，`copyName.js` 的 `free`、`not`。
@@ -2698,8 +2699,8 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 保存时读不到相机信息，会说一句。切图导出按下以后关掉编辑器，照样写完。
 - 顺手修的，之前就有的：两次连着起重绘会起两个任务（ee142c0e）；照片的文件夹不在时，先花钱请求、再存不下（45233b99）；删掉的 LUT 撤销后还看得见（25871e63）；工具换走时正在存的贴纸会丢，不说（f83fa1f8）；边框缩略图把看过的每张贴纸一直留在内存里（3df877cf）。
 - 测试：
-  - 新单测：`doc/` 的 `carriedCrop`、`photoSources`、`flattened`、`editHistory.sources`（几张图之间随机的一串编辑）；`state/` 的 `loadPicture`、`photoPictures`、`usePhotoPictures`、`usePhotoSources`、`photoLook`、`useOriginalPicture`、`usePointerHeld`、`picturesComeBack`、`versionsLaidOut`、`useStickerImageCache`；`render/` 的 `saveSources`；`inspect/` 的 `VersionsSection`、`versionNames`；重绘的 `AiRepaintPanel`、`versionRows`；贴纸的 `cutoutLayer`；网页版的 `api/browser/ai`。`useEditorImage`、`useRendition` 的单测跟着文件删掉，内容在 `loadPicture`、`photoPictures` 里。
-  - 新 e2e：`226-repaint-source-version`（逐帧看撤销、重做没有闪一下，LUT、照片取色都开着；拖着、打着字时等；五张图里放掉的那张还能撤销回来；RAW；主体后面的图层；确认覆盖时回来的重绘）、`227-cutout-layer`（盖在自己上面，差几个像素、几级）、`228-save-as-new-version`，网页版 `14-web-repaint`。因为行为变了而改的：`218-edit-recipe`（「原图换过」那句换成说在用的那张图）、`219-mcp-layer-document`（`sources` 每条多几个字段）、`225-groups-recipe`（`openEditor` 多 `via`）、`220-edit-recipe-raw`、`108-mcp-crop-heic`。
+  - 新单测：`doc/` 的 `carriedCrop`、`photoSources`、`flattened`、`editHistory.sources`（几张图之间随机的一串编辑）；`state/` 的 `loadPicture`、`photoPictures`、`usePhotoPictures`、`usePhotoSources`、`useRepaintResults`、`photoLook`、`useOriginalPicture`、`usePointerHeld`、`picturesComeBack`、`versionsLaidOut`、`useStickerImageCache`；`render/` 的 `saveSources`；`components/` 的 `HeldStage`；`inspect/` 的 `VersionsSection`、`versionNames`；重绘的 `AiRepaintPanel`、`versionRows`；贴纸的 `cutoutLayer`；网页版的 `api/browser/ai`。`useEditorImage`、`useRendition` 的单测跟着文件删掉，内容在 `loadPicture`、`photoPictures` 里。
+  - 新 e2e：`226-repaint-source-version`（逐帧看撤销、重做没有闪一下，LUT、照片取色都开着；拖着、打着字时等；五张图里放掉的那张还能撤销回来，读的时候舞台和尺寸不跳；RAW；主体后面的图层；确认覆盖时回来的重绘）、`227-cutout-layer`（盖在自己上面，差几个像素、几级）、`228-save-as-new-version`，网页版 `14-web-repaint`。因为行为变了而改的：`218-edit-recipe`（「原图换过」那句换成说在用的那张图）、`219-mcp-layer-document`（`sources` 每条多几个字段）、`225-groups-recipe`（`openEditor` 多 `via`）、`220-edit-recipe-raw`、`108-mcp-crop-heic`。
   - 后门 `getPicturesRead()`：打开以来读过照片的哪几张图，按文档里的名字（`s1`、`s2` …）。测「这时不该换」的，等到这里有了它再看没换，不用睡几秒。e2e 的助手：`helpers/repaint.js`（假的服务商）、`helpers/detection.js`（替系统工具回答找主体）、`helpers/swapLut.js`（红蓝对调的 LUT）。
   - 存图语料（没用过别的来源的文档，这个 PR 前后逐字节比）和整套 e2e 的读数写在 PR 里。
 - 已知：

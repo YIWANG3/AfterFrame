@@ -687,6 +687,91 @@ test("of five repaints the first is let go of, and is there again for an undo", 
   await dismissToasts(ctx.window);
 });
 
+test("an undo to a picture that is read again keeps the stage as it is until that is there, and nothing around it moves", async () => {
+  test.setTimeout(120_000);
+  const photo = await photoFor("beacon");
+  await openEditorOn(ctx.window, photo);
+  await call("addTextLayer", "kept");
+  for (const [i, ground] of [BLUE, RED, GREEN, [100, 20, 110], [20, 100, 110]].entries()) {
+    await repainted(await repaintPicture({ width: 1024 + i * 64, height: 1024, ground }), `take ${i + 1}`);
+  }
+  await openVersions();
+  for (let i = 0; i < 3; i += 1) {
+    await call("undo");
+    await call("waitForRender");
+  }
+  await dismissToasts(ctx.window);
+
+  // A picture that is asked for is not read before `readOn()`.
+  const holdReads = () => ctx.window.evaluate(() => {
+    const { decode } = HTMLImageElement.prototype;
+    const held = Promise.withResolvers();
+    HTMLImageElement.prototype.decode = async function () {
+      await held.promise;
+      return decode.call(this);
+    };
+    window.__readOn = () => {
+      HTMLImageElement.prototype.decode = decode;
+      held.resolve();
+    };
+  });
+  const readOn = () => ctx.window.evaluate(() => window.__readOn());
+  // The photo on the stage, where it is and what is said over it; the header's words, and where
+  // all that is in the panel is but for what a version's row says.
+  const seen = () => ctx.window.evaluate(() => {
+    const boxOf = (element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    };
+    const stage = document.querySelector("canvas[data-plan-canvas]");
+    const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (stage) dot.drawImage(stage, stage.width * 0.02, stage.height * 0.02, 1, 1, 0, 0, 1, 1);
+    const said = document.querySelector("[data-testid='editor-loading-label']");
+    return {
+      ground: [...dot.getImageData(0, 0, 1, 1).data], photo: stage && boxOf(stage),
+      says: said?.innerText ?? null, saidAt: said && boxOf(said),
+      header: document.querySelector(".editor-header-title").innerText,
+      panel: [...document.querySelectorAll("[data-editor-panel] *")].filter((element) => !element.closest("svg, [data-testid='version-use'] > *")).map(boxOf),
+    };
+  });
+  const middleOf = ([x, y, width, height]) => [x + width / 2, y + height / 2];
+
+  const before = await seen();
+  expect(near(before.ground, RED)).toBe(true);
+  await holdReads();
+  await call("undo");
+  await expect(versionRow("s2")).toHaveAttribute("data-version-state", "preparing");
+  await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading…");
+  const held = await seen();
+  expect({ ...held, says: null, saidAt: null, header: null, panel: null }).toEqual({ ...before, header: null, panel: null });
+  middleOf(held.saidAt).forEach((at, i) => expect(Math.abs(at - middleOf(held.photo)[i])).toBeLessThan(2));
+  // It is only to be looked at: the text on it is not taken hold of.
+  const [{ id }] = (await call("getState")).layers;
+  const box = await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+  const { mouse } = ctx.window;
+  await mouse.move(box.x + box.width / 4, box.y + box.height / 2);
+  await mouse.down();
+  await mouse.move(box.x + box.width / 4 + 60, box.y + box.height / 2, { steps: 4 });
+  await mouse.up();
+  await readOn();
+  await expect.poll(async () => near((await seen()).ground, BLUE)).toBe(true);
+  await call("waitForRender");
+  const after = await seen();
+  expect(after.says).toBe(null);
+  expect(after.header).toContain("1024 × 1024");
+  expect([held.header, held.panel]).toEqual([after.header, after.panel]);
+  expect([await sidNow(), await stepsNow()]).toEqual(["s2", [2, 7]]);
+
+  // A photo that is opened has nothing on the stage before.
+  await closeEditor(ctx.window);
+  await holdReads();
+  const opened = call("openEditor", photo);
+  await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading editor…");
+  await readOn();
+  await opened;
+  await waitForEditor(ctx.window, { preview: true });
+});
+
 test("a subject found in the repaint in use is placed on the photo, over itself and over what covers it", async () => {
   const photo = await photoFor("cliff");
   await openEditorOn(ctx.window, photo, "ai");
