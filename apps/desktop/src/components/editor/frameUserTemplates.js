@@ -130,13 +130,15 @@ export function textBox(layer, fontPx, measure) {
   return { w, h: fontPx * (layer.lineHeight || 1.2) * lines };
 }
 
-// Where a template has a sticker's picture, or null where it cannot have it: not pixels in a
-// data: URL, nor a file of edit-assets, which is cleared of what no recipe names. The
-// library's sticker of the same bytes, whose id is their sha1, is what that was made of.
+// Where a template has a sticker's picture, or null where it cannot have it: only the
+// library keeps its files for as long as the templates are there. Not pixels in a data: URL,
+// not a picture from a file, which may be moved, and not a file of edit-assets, which is
+// cleared of what no recipe names: for that, the library's sticker of the same bytes, whose
+// id is their sha1, is what it was made of.
 function lastingPath(stickerPath, stickers) {
   const { kind, sha1 } = refOfText(stickerPath);
-  if (kind === "asset") return stickers.find(({ id }) => id === sha1)?.path ?? null;
-  return String(stickerPath || "").startsWith("data:") ? null : stickerPath;
+  if (!stickers) return kind === "asset" || String(stickerPath || "").startsWith("data:") ? null : stickerPath;
+  return stickers.find(({ id, path }) => (kind === "asset" ? id === sha1 : path === stickerPath))?.path ?? null;
 }
 
 // A logo is found again for each photo, by the user's own logos too: what a recipe kept of
@@ -153,13 +155,12 @@ function lastingLogo({ asset: _asset, tintable: _tintable, ...logoRef }) {
  * @param {object} args.pad      canvas margins (short-edge fractions)
  * @param {object} args.bg       canvas background
  * @param {(text: string, font: object) => number} args.measure  rendered text width in px
- * @param {Array}  args.stickers the sticker library (api.stickerList), for a sticker whose
- *   picture is a recipe's (edit-assets)
- * @returns {{ template: object, skipped: number }} skipped: stickers that cannot travel in
- *   a template: pixels in a data: URL (a handwriting sticker), and a recipe's picture the
- *   library has none of
+ * @param {Array}  args.stickers the sticker library (api.stickerList): the pictures that are
+ *   no logo and that a template can have; without it, any file is taken for one of its
+ * @returns {{ template: object, skipped: number }} skipped: the pictures that cannot travel
+ *   in a template, being none of the library's (a handwriting sticker, a picture from a file)
  */
-export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = [] }) {
+export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = null }) {
   const g = geom;
   const saved = [];
   let skipped = 0;

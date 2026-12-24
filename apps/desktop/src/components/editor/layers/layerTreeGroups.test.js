@@ -55,7 +55,7 @@ describe("a group's row", () => {
     ]);
     const rows = layerTreeOf(DOC, null, { expanded: ALL });
     expect(lines(rows).slice(3, 6)).toEqual([["I", 2, "G"], ["b", 3, "I"], ["p", 3, "I"]]);
-    expect([rowOf(rows, "I").expanded, rowOf(rows, "p").icon, rowOf(rows, "p").draggable]).toEqual([true, "sticker", true]);
+    expect([rowOf(rows, "I").expanded, rowOf(rows, "p").icon, rowOf(rows, "p").draggable]).toEqual([true, "image", true]);
     // One that is open in a group that is closed is not listed.
     expect(rowOf(layerTreeOf(DOC, null, { expanded: new Set(["I"]) }), "b")).toBeUndefined();
   });

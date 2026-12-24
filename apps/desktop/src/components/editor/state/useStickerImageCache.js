@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createStickerPictures, loadSticker } from "../render/stickerPictures";
 
 // Pre-decoded sticker images, keyed by absolute PNG path. The export pipeline
@@ -11,9 +11,11 @@ import { createStickerPictures, loadSticker } from "../render/stickerPictures";
 // `cache.get(path)` from inside a render function without re-running this
 // hook's setup.
 export function useStickerImageCache(layers) {
-  const [cache] = useState(createStickerPictures);
+  const shownRef = useRef(new Set()); // the paths the layers have
+  const [cache] = useState(() => createStickerPictures({ isShown: (path) => shownRef.current.has(path) }));
   useEffect(() => {
     const referenced = new Set();
+    shownRef.current = referenced;
     for (const layer of layers) {
       if (layer.type === "sticker" && layer.stickerPath) {
         referenced.add(layer.stickerPath);

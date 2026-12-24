@@ -78,6 +78,24 @@ test("pick-handwriting-ref: the file's folder is allowed through media://", asyn
   assert.equal(await registered({ canceled: true }).handlers.get("workspace:pick-handwriting-ref")(event), null);
 });
 
+test("pick-layer-image: a picture's path and name, its folder allowed through media:// and offered the next time", async () => {
+  const file = path.join(DEFAULT_DIR, "Paris.HEIC");
+  const picked = registered({ canceled: false, filePaths: [file] });
+  assert.deepEqual(await picked.handlers.get("workspace:pick-layer-image")(event), { path: file, name: "Paris.HEIC" });
+  assert.deepEqual(picked.allowed, [DEFAULT_DIR]);
+  const [[, options]] = picked.calls;
+  assert.equal(options.title, "dialog.layerImageTitle");
+  assert.deepEqual(options.properties, ["openFile"]);
+  assert.deepEqual(options.filters[0].extensions, ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(picked.settings().pickerDirs, { layerImage: DEFAULT_DIR });
+
+  const cancelled = registered({ canceled: true }, { settings: { pickerDirs: { layerImage: DEFAULT_DIR } } });
+  assert.equal(await cancelled.handlers.get("workspace:pick-layer-image")(event), null);
+  assert.equal(cancelled.calls[0][1].defaultPath, DEFAULT_DIR);
+  assert.deepEqual(cancelled.allowed, []);
+});
+
 // The repaint feature's picker (features/repaint/electron/repaint.test.js)
 // shares this memory through host.dialogs.
 test("the handwriting picker opens in the folder it was last used in, and remembers the new one", async () => {

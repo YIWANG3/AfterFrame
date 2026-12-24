@@ -27,11 +27,11 @@ import { frameLoaders } from "./frameLoaders";
 import { drawThumbnails } from "./frameThumbnails";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
 
-// The sticker library, for a document with pictures a recipe kept (one that was opened):
-// a template cannot have those.
+// The sticker library, for a document with pictures from files that are no logo: of those a
+// template has only the library's.
 async function stickersFor(doc) {
-  const hasKept = picturesToKeep(doc).some(({ ref }) => ref.kind === "asset");
-  return hasKept && api.has("stickerList") ? api.stickerList() : [];
+  const hasPictures = picturesToKeep(doc).some(({ ref }) => ["asset", "library", "file"].includes(ref.kind));
+  return hasPictures && api.has("stickerList") ? api.stickerList() : [];
 }
 
 // `plain` is the content as it is seen (usePlainLayer): what a thumbnail frames.

@@ -71,6 +71,21 @@ describe("user frame templates", () => {
     expect(JSON.stringify(template)).not.toContain("data:");
   });
 
+  it("has a picture by its path where that is the library's, and none that is from anywhere else", () => {
+    const cat = `/stickers/${"c".repeat(40)}.png`;
+    const made = (stickerPath, stickers) => {
+      const { template, skipped } = templateFromLayers({
+        id: "user:1", name: "Bar", layers: [{ ...handwriting, stickerPath }], geom: landscape, pad: PAD, bg: null, measure, stickers,
+      });
+      return [template.layers.map((layer) => layer.stickerPath), skipped];
+    };
+    const library = [{ id: "c".repeat(40), path: cat }];
+    expect(made(cat, library)).toEqual([[cat], 0]);
+    expect(made("/Users/me/Paris.jpg", library)).toEqual([[], 1]);
+    expect(made("blob:https://app/1", library)).toEqual([[], 1]);
+    expect(made(cat, [])).toEqual([[], 1]); // deleted from it since
+  });
+
   // Of an edit that was opened: its pictures are the recipe's, in edit-assets.
   it("has the library's sticker for a recipe's picture of the same bytes, and none for one it has not", () => {
     const [cat, ink, me] = ["c", "d", "e"].map((c) => c.repeat(40));
@@ -81,9 +96,9 @@ describe("user frame templates", () => {
     const library = [{ id: "f".repeat(40), path: "/stickers/other.png" }, { id: cat, path: `/stickers/${cat}.png` }];
     const { template, skipped } = made([sticker, { ...sticker, stickerPath: kept(ink) }, mine], library);
     expect(skipped).toBe(1);
-    expect(template).toEqual(made([{ ...sticker, stickerPath: library[1].path }, { ...mine, logoRef: { source: "personal", id: "me", color: "#fff" } }]).template);
+    expect(template).toEqual(made([{ ...sticker, stickerPath: library[1].path }, { ...mine, logoRef: { source: "personal", id: "me", color: "#fff" } }], library).template);
     expect(JSON.stringify(template)).not.toContain("edit-assets");
-    expect(made([sticker]).skipped).toBe(1);
+    expect(made([sticker], []).skipped).toBe(1);
   });
 
   it("puts the layers back where they were on the photo it was saved from", () => {
@@ -164,7 +179,9 @@ describe("user frame templates", () => {
       id: "s3", type: "sticker", stickerPath: "/stickers/a.png", naturalWidth: 200, naturalHeight: 100, scale: 0.1,
       shadow: true, shadowX: 2, shadowY: 16, shadowBlur: 20, glow: true, glowBlur: 30, rotation: 0, x: 0.5, y: 0.5,
     };
-    const saveHere = (layers) => templateFromLayers({ id: "user:4", name: "Glow", layers, geom: here, pad: PADDED, bg: null, measure }).template;
+    const saveHere = (layers) => templateFromLayers({
+      id: "user:4", name: "Glow", layers, geom: here, pad: PADDED, bg: null, measure, stickers: [{ id: "a", path: sticker.stickerPath }],
+    }).template;
     const place = (template, geom) => layersFromTemplate(template, { geom, exif: {}, profile: {}, measure, logoFor: () => null });
     const px = (value, geom) => (value * geom.outW) / 1920;
 

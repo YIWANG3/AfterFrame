@@ -155,16 +155,16 @@ describe("layerTreeOf", () => {
       expect(rowOf(rows, id).auto).toBe(rowOf(before, id).label);
     }
     for (const row of before.filter(({ name }) => !name)) expect(row.auto).toBe(row.label);
-    // A sticker's name is the library's for it: without it, a Sticker.
-    expect([rowOf(before, "s").label, rowOf(before, "s").auto]).toEqual(["cat", "Sticker"]);
+    // A sticker's name is the library's for it: without it, an Image.
+    expect([rowOf(before, "s").label, rowOf(before, "s").auto]).toEqual(["cat", "Image"]);
   });
 
-  it("a text with nothing in it is Empty, a sticker without a name a Sticker, in the editor's words", () => {
+  it("a text with nothing in it is Empty, a picture without a name an Image, in the editor's words", () => {
     const h = opened();
     const [doc, layout] = laidOut(h, (live) => setNodeFields(setNodeFields(live, "b", { text: "  " }), "s", { name: null }));
     const t = (key) => `<${key}>`;
     const rows = layerTreeOf(doc, layout, { t });
-    expect([rowOf(rows, "b").label, rowOf(rows, "s").label]).toEqual(["<layers.names.empty>", "<layers.names.sticker>"]);
+    expect([rowOf(rows, "b").label, rowOf(rows, "s").label]).toEqual(["<layers.names.empty>", "<layers.names.image>"]);
     expect([rowOf(rows, "artboard").label, rowOf(rows, "photo").label]).toEqual(["<layers.artboard>", "<layers.photo>"]);
     expect(rowOf(rows, "frame").label).toBe("<layers.names.frame> · <border.templateNames.bar-full>");
   });
@@ -214,12 +214,12 @@ describe("layerTreeOf", () => {
     expect(rowOf(layerTreeOf(graded, gradedLayout), "photo").marks.lut).toBe(true);
   });
 
-  it("says what each row shows by its icon: the photo, a text, a sticker, a wash, the frame and its words and logos", () => {
+  it("says what each row shows by its icon: the photo, a text, a picture, a wash, the frame and its words and logos", () => {
     const h = opened();
     h.commitLayers([...h.layers, createOverlayLayer({ id: "wash" })]);
     const rows = layerTreeOf(...laidOut(h), { expanded: new Set(["frame"]) });
     expect(["artboard", "mine", "frame", "photo", "wash", "b", "s", "a"].map((id) => rowOf(rows, id).icon))
-      .toEqual(["artboard", "text", "frame", "photo", "overlay", "text", "sticker", "text"]);
+      .toEqual(["artboard", "text", "frame", "photo", "overlay", "text", "image", "text"]);
     const elements = rows.filter(({ kind }) => kind === "element");
     expect(elements.map(({ type }) => type)).toContain("image");
     for (const { type, icon } of elements) expect(icon).toBe(type === "text" ? "text" : "logo");

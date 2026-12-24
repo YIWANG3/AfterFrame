@@ -1,15 +1,16 @@
 // Putting things INTO the frame from the Frame panel: my logos, the camera's
-// logo, photo info / free text, a logo dropped in from Finder, and saving the
-// look as a template. Each is one of the user's own on the artboard, pinned to the
-// edges it is nearest (doc/frameCommands.addPlaced), as a step of its own. Where it
-// lands comes from logoPlacement, on the artboard as it is laid out (the margins with
-// the ratio's and a camera's body in them, and what is on it); the colour it starts
+// logo, photo info / free text, a logo dropped in from Finder, a picture from a
+// file, and saving the look as a template. Each is one of the user's own on the
+// artboard, pinned to the edges it is nearest (doc/frameCommands.addPlaced), as a step
+// of its own. Where it lands comes from logoPlacement (a picture from a file: the
+// middle), on the artboard as it is laid out (the margins with the ratio's and a
+// camera's body in them, and what is on it); the colour it starts
 // with from how light what is behind it is, the photo as it is seen
 // (useLayoutEnv's photoLight, read in a worker) or the margin.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
-import { affine } from "../../../../shared/editGeometry.mjs";
+import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
@@ -19,9 +20,12 @@ import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
 import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personalLogos";
 import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightness } from "../render/sampleBase";
+import { photoOf } from "../doc/commands";
 import { addPlaced, frameOf, hasCameraLogo } from "../doc/frameCommands";
+import { exportScaleOf } from "../doc/layout";
 import { placedAt } from "../doc/legacyLayers";
 import { isShownIn, leavesOn } from "../doc/nodeTree";
+import { until } from "./until";
 
 // A layer's sizes are of 1920 px across the photo it is stored on.
 const TEXT_SIZE_BASIS = 1920;
@@ -66,11 +70,14 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
 // was asked for before (EditorOverlay's frameTurns): a template still on its way would
 // be put on after it. `layoutRef`: useEditDocument's, the artboard as it is laid out;
 // `measure`, `pictureSize`: useLayoutEnv's, what a text is measured with there and a
-// sticker's picture's size. `command`: a step of the
-// document's (useEditDocument).
+// sticker's picture's size. `s1`: the photo's own pixels, { w, h }, for a picture from a
+// file. `command`: a step of the document's (useEditDocument). `onLogoDropped()`: a logo
+// that was dropped in is one of mine now and about to be placed; false where the edit can't
+// take it yet (a drag of the crop), and it is asked again. Without it, the Frame tool opens.
 export function useFramePlacement({
   transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
-  blobs, pictureSize, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
+  blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, onLogoDropped = null, pushToast, t,
+  inTurn, locked = false,
 }) {
   const geometryRef = useRef(null);
   geometryRef.current = { transformedPreview, normalizedCrop, palette };
@@ -154,7 +161,7 @@ export function useFramePlacement({
   // (a bar's right end, or beside what is already there; the photo's corner
   // with no bar); a recolourable logo goes black on a light background and
   // white on a dark one; the others keep their colours.
-  const placePersonalLogo = (logo) => inTurn(async (dropped) => {
+  async function addPersonalLogo(logo, dropped) {
     if (!logo) return;
     const aspect = logo.width / Math.max(1, logo.height);
     const placed = logo.tintable ? await spotForTintedLogo(aspect, dropped) : spotForLogo(aspect);
@@ -164,7 +171,8 @@ export function useFramePlacement({
     if (dropped()) return;
     stickerImageCache.set(img.src, img);
     put(logoLayer(img, logo.name, placed.spot, placed.g, { logoRef: { source: "personal", id: logo.id, color } }), placed.spot, placed.g);
-  });
+  }
+  const placePersonalLogo = (logo) => inTurn((dropped) => addPersonalLogo(logo, dropped));
 
   // One of the camera's logos into the frame: from the brand row (`level`
   // "brand": Sony's "symbol" α or its "wordmark", or the brand's logo of mine)
@@ -229,11 +237,37 @@ export function useFramePlacement({
     return true;
   });
 
+  // A picture from a file, decoded: in the middle of the artboard, as large as fits half its
+  // width and half its height, and never larger than its own pixels are in the file that is
+  // saved. By the document and its layout alone, which have a crop that was landed in this
+  // very event: in units of the photo's short side as cropped (a short side of 1). The layer
+  // has the path it was chosen by, whatever the picture's URL is.
+  function putPicture({ path, img, name }) {
+    const { doc } = editRef.current;
+    const layout = layoutRef.current;
+    const { w, h } = layout.size;
+    const { s2, s3 } = makeFrames(photoOf(doc).geometry, { s1 });
+    const fullW = s2.w / Math.min(s3.w, s3.h);
+    const { naturalWidth, naturalHeight } = img;
+    const width = Math.min(w / 2, (h / 2) * (naturalWidth / naturalHeight), naturalWidth / exportScaleOf(doc, layout, s1));
+    const layer = createStickerLayer({ stickerPath: path, naturalWidth, naturalHeight, sourceLabel: name }, { scale: width / fullW });
+    put(layer, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size });
+  }
+
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
   // while the layers are `locked` (Split, D3; no picture to place it on): the drag is not
   // taken, so App's own handler has the pointer say nothing can be dropped, and the tool stays.
   const [logoDropActive, setLogoDropActive] = useState(false);
   const canImportLogo = api.has("importPersonalLogo") && !locked;
+  // By the time it is one of mine the edit may be elsewhere than when it was dropped: in
+  // Split by then, it stays in the library.
+  const nowRef = useRef(null);
+  nowRef.current = { locked, takesLogo: onLogoDropped ?? (() => { setTool("frame"); return true; }) };
+  const placeDroppedLogo = (logo) => inTurn(async (dropped) => {
+    const isLeft = () => dropped() || nowRef.current.locked;
+    await until(() => isLeft() || nowRef.current.takesLogo());
+    if (!isLeft()) await addPersonalLogo(logo, dropped);
+  });
   async function handleLogoDrop(event) {
     setLogoDropActive(false);
     const files = [...(event.dataTransfer?.files || [])].filter((file) => /\.(svg|png)$/i.test(file.name));
@@ -252,8 +286,7 @@ export function useFramePlacement({
       }
       if (!res?.logo) continue;
       invalidatePersonalLogos();
-      setTool("frame");
-      await placePersonalLogo(res.logo);
+      await placeDroppedLogo(res.logo);
       pushToast?.({ title: t("border.logoImported"), message: res.logo.name, ttl: 3000 });
     }
   }
@@ -290,7 +323,7 @@ export function useFramePlacement({
   }
 
   return {
-    placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate,
+    placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, putPicture, saveFrameTemplate,
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   };
 }

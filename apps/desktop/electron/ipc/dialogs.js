@@ -1,6 +1,7 @@
 // Native file dialogs: the open / save helpers every dialog-showing handler
-// goes through, and the four pickers that belong to no other ipc module
-// (import sources, a handwriting reference image, open / create catalog).
+// goes through, and the five pickers that belong to no other ipc module
+// (import sources, a handwriting reference image, a picture for the editor,
+// open / create catalog).
 //
 // Windows and Linux make a dialog modal to the window that asked for it, so
 // it can't slip behind the window and leave it clickable; macOS keeps its
@@ -11,6 +12,10 @@ const path = require("node:path");
 const { importDialogOptions } = require("../importDialog");
 const { catalogDialogOptions } = require("../catalogDialog");
 const { networkVolumeOf: defaultNetworkVolumeOf } = require("../networkVolume");
+
+// What the editor can draw and a saved edit can keep (editAssets.js): no RAW, which
+// media:// does not show, and no BMP, which sharp can't read.
+const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
 
 // readAppSettings / updateAppSettings: the app settings file, where the
 // image pickers keep the folder they were last used in (settings.pickerDirs[key]).
@@ -115,6 +120,23 @@ function register({
     addAllowedMediaDir(path.dirname(filePath));
     rememberPicker("handwritingReference", filePath);
     return filePath;
+  });
+
+  // A picture put on the artboard in the editor: { path, name }, null when cancelled. Its
+  // folder is allowed through media://, for the editor to draw it, and for a saved edit to
+  // keep a copy of it, which goes by the same check.
+  ipcMain.handle("workspace:pick-layer-image", async (event) => {
+    const result = await showOpenDialogFor(event, {
+      title: t()("dialog.layerImageTitle"),
+      properties: ["openFile"],
+      filters: [{ name: "Images", extensions: LAYER_IMAGE_EXTENSIONS }],
+      ...pickerStart("layerImage"),
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const filePath = result.filePaths[0];
+    addAllowedMediaDir(path.dirname(filePath));
+    rememberPicker("layerImage", filePath);
+    return { path: filePath, name: path.basename(filePath) };
   });
 
   ipcMain.handle("workspace:pick-catalog", async (event) => {

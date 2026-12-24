@@ -122,23 +122,33 @@ function stageFiles(given) {
   return key;
 }
 
+// The files chosen in the browser's picker; none when it is cancelled.
 // accept="image/*": on a phone it opens the photo library, and iOS hands a HEIC
 // over as a JPEG only when accept doesn't name HEIC. On a Mac it offers RAW
 // files too; one chosen is counted, and named as the desktop app's, when the
 // import ends.
-function pickFiles() {
+function chooseImages({ multiple }) {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/*";
-    input.multiple = true;
-    input.onchange = () => {
-      const key = stageFiles(input.files);
-      resolve(key ? [key] : []);
-    };
+    input.multiple = multiple;
+    input.onchange = () => resolve([...input.files]);
     input.oncancel = () => resolve([]);
     input.click();
   });
+}
+
+async function pickFiles() {
+  const key = stageFiles(await chooseImages({ multiple: true }));
+  return key ? [key] : [];
+}
+
+// A picture for the editor's artboard: its object URL is the path the editor draws it from,
+// and lets go of (useImageInsert).
+async function pickLayerImage() {
+  const [file] = await chooseImages({ multiple: false });
+  return file ? { path: URL.createObjectURL(file), name: file.name } : null;
 }
 
 // The import running now, or the last one; progress surfaces through
@@ -243,6 +253,7 @@ export const fileMethods = {
   // RAW, video, audio and other files it has none for and says so (App), and
   // passes over a macOS metadata companion without a word.
   pickDirectories: () => pickFiles(),
+  pickLayerImage: () => pickLayerImage(),
   getPathForFile: (file) => (webImportKind(file) === "image" ? stageFiles([file]) : undefined),
   startImport: async ({ imageDirs = [], rawDirs = [] } = {}) => {
     // A second drop while decoding extends this browser job. Count the

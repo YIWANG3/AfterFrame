@@ -263,6 +263,7 @@ export const CORE_IPC_METHODS = [
   ["assignFaceToPerson", "workspace:assign-face-to-person", 1],
   // ── files & external ──
   ["pickDirectories", "workspace:pick-directories", 2],
+  ["pickLayerImage", "workspace:pick-layer-image", 0],
   ["createCatalog", "workspace:create-catalog", 0],
   ["pickCatalog", "workspace:pick-catalog", 0],
   ["openSampleCatalog", "workspace:open-sample-catalog", 0],
