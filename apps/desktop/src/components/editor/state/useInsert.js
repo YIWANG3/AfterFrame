@@ -9,10 +9,11 @@ import { loadSystemFontFamilies } from "../fontFamilies";
 import { TEXT_STYLE_PREF, rememberedTextStyle } from "../text/textStyleMemory";
 import { FONT_OPTIONS, createDefaultLayer, createOverlayLayer, createStickerLayer, pickTextStyle } from "../textState";
 
-// Once the window has nothing else to do; → what calls it off. (Safari has no idle callback.)
+// Once the window has nothing else to do, or 2 s on: one that is covered or drawing all the
+// while may never say so. → what calls it off. (Safari has no idle callback.)
 function whenIdle(run) {
   if (window.requestIdleCallback) {
-    const id = window.requestIdleCallback(run);
+    const id = window.requestIdleCallback(run, { timeout: 2000 });
     return () => window.cancelIdleCallback(id);
   }
   const id = setTimeout(run, 200);
@@ -23,7 +24,7 @@ function whenIdle(run) {
  * @param {object} options
  *   owner: what tells this opening of a photo from the next, null while the editor is closed
  *   card: useRightCard's
- *   canInsert: the edit can take something now
+ *   canInsert, canSwitch: the edit can take something now; nothing is dragged
  *   addLayer(layer): useTextTool's; addShownLayers(layers), setSelectedIds: the editor's
  *   insertImage(): useImageInsert's
  *   hand(target, press): usePanelFocus's
@@ -34,7 +35,7 @@ function whenIdle(run) {
  *   handwriting: { isOpen, open(), close() }, whether that is open
  *   typeIn, onTypeInTaken, onTypingEnded: TextCanvas's, of a text the bar put there
  */
-export function useInsert({ owner, card, canInsert, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t }) {
+export function useInsert({ owner, card, canInsert, canSwitch, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t }) {
   // Of one opening: with another photo there is no text to type in and no handwriting to make.
   const [state, setState] = useState({ owner, isWriting: false, typeIn: null });
   let now = state;
@@ -79,7 +80,7 @@ export function useInsert({ owner, card, canInsert, addLayer, addShownLayers, se
     setSelectedIds(new Set([layer.id]));
   }
   function onImage() {
-    if (canInsert) void insertImage();
+    if (canInsert && canSwitch) void insertImage();
   }
   // A page of the bar's own, over what is selected; pressed again, it closes.
   const togglePage = (page) => (button) => {

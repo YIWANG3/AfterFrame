@@ -33,7 +33,7 @@ function stubDocument() {
   vi.stubGlobal("Element", Button);
   vi.stubGlobal("window", {
     ...on, document, HTMLIFrameElement: class {},
-    requestIdleCallback: (run) => { idle.set(run, run); return run; },
+    requestIdleCallback: (run, { timeout }) => { idle.set(run, timeout); return run; },
     cancelIdleCallback: (id) => idle.delete(id),
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -62,7 +62,7 @@ function Host({ owner, opensIn, canInsert }) {
     switchRef: { current: { canSwitch: !isDragging, land: () => log.push("landed") } },
   });
   insert = useInsert({
-    owner, card, canInsert, hand, t: (key) => key, setSelectedIds: setIds,
+    owner, card, canInsert, canSwitch: !isDragging, hand, t: (key) => key, setSelectedIds: setIds,
     addLayer: (layer) => {
       log.push(layer);
       setIds(new Set([layer.id]));
@@ -205,8 +205,11 @@ it("a picture is asked for from where the card is, which stays as it is", () => 
   show({ opensIn: CROP });
   does(({ onImage }) => onImage());
   expect([log, card.mode]).toEqual([["asked for a picture"], "crop"]);
-  show({ canInsert: false });
-  does(({ onImage }) => onImage());
+  for (const [dragged, canInsert] of [[true, true], [false, false]]) {
+    isDragging = dragged;
+    show({ canInsert });
+    does(({ onImage }) => onImage());
+  }
   expect(log).toHaveLength(1);
 });
 
@@ -244,6 +247,7 @@ describe("the fonts installed", () => {
     expect(fonts.load).not.toHaveBeenCalled();
     act(() => { card.back(); });
     expect(fonts.load).not.toHaveBeenCalled();
+    expect([...idle.values()], "in 2 s, idle or not").toEqual([2000]);
     act(() => { card.openMode("crop"); }); // before it was idle: not then
     waitIdle();
     expect(fonts.load).not.toHaveBeenCalled();

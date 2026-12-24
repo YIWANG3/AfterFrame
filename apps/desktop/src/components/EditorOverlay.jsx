@@ -1528,7 +1528,7 @@ export default function EditorOverlay({
     isIdle: () => canInsert && canSwitch && isNothingInHand() && !shouldIgnoreKey({ target: document.activeElement }),
     beforePut: () => card.toProperties(), putPicture,
   });
-  const insert = useInsert({ owner, card, canInsert, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t });
+  const insert = useInsert({ owner, card, canInsert, canSwitch, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t });
 
   // What the test api's methods read (editorTestApi.js), this render's: none in the product.
   const testBagRef = useRef(null);
