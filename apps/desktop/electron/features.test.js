@@ -68,13 +68,13 @@ const fs = require("node:fs");
 // A valid manifest to break one field at a time.
 function valid(overrides = {}) {
   return {
-    manifestVersion: 2,
+    manifestVersion: 3,
     id: "demo",
     capability: "lut",
     platforms: ["darwin"],
     helper: null,
     web: false,
-    contributes: { editorTool: { key: "demo", labelKey: "overlay.tools.demo", unavailable: "locked" } },
+    contributes: { editorTool: { key: "demo", unavailable: "locked" } },
     electron: "./electron/demo.js",
     ...overrides,
   };
@@ -89,7 +89,7 @@ test("manifest: the real manifests pass, and each has a directory under features
 test("manifest: a wrong field is reported by name", () => {
   const problem = (overrides) => schema.validateManifest(valid(overrides)).join("\n");
   assert.deepEqual(schema.validateManifest(valid()), []);
-  assert.match(problem({ manifestVersion: 1 }), /manifestVersion must be 2/);
+  assert.match(problem({ manifestVersion: 1 }), /manifestVersion must be 3/);
   assert.match(problem({ extra: true }), /unknown field "extra"/);
   assert.match(problem({ id: "Demo Tool" }), /id must match/);
   assert.match(problem({ capability: "nope" }), /capability "nope" is not in shared\/capabilities\.mjs/);
@@ -101,13 +101,13 @@ test("manifest: a wrong field is reported by name", () => {
   assert.match(problem({ electron: "electron/demo.js" }), /electron is a path like/);
   assert.match(problem({ contributes: {} }), /contributes nothing/);
   assert.match(problem({ contributes: { toolbar: {} } }), /unknown contribution "toolbar"/);
-  assert.match(problem({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "gone" } } }), /editorTool.unavailable is one of locked, hidden/);
-  assert.match(problem({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "locked", color: "red" } } }), /editorTool.color is not a field/);
-  assert.match(problem({ contributes: { editorTool: { key: "x", unavailable: "locked" } } }), /editorTool.labelKey is a non-empty string/);
+  assert.match(problem({ contributes: { editorTool: { key: "x", unavailable: "gone" } } }), /editorTool.unavailable is one of locked, hidden/);
+  assert.match(problem({ contributes: { editorTool: { key: "x", unavailable: "locked", color: "red" } } }), /editorTool.color is not a field/);
+  assert.match(problem({ contributes: { editorTool: { unavailable: "locked" } } }), /editorTool.key is a non-empty string/);
   assert.match(problem({ contributes: { settingsGroup: { tab: "general" } } }), /settingsGroup.tab is one of library/);
   assert.match(problem({ contributes: { settingsTab: { id: "x" } } }), /settingsTab.labelKey is a non-empty string/);
   assert.match(problem({ contributes: { sidebarView: { id: "x", labelKey: "k" } } }), /sidebarView.unavailable is one of/);
-  assert.match(problem({ contributes: { layerSource: { id: "x", labelKey: "k" } } }), /layerSource.hideLabelKey is a non-empty string/);
+  assert.match(problem({ contributes: { layerSource: {} } }), /layerSource.id is a non-empty string/);
   assert.match(problem({ contributes: { ipc: [] } }), /ipc is a non-empty array/);
   assert.match(problem({ contributes: { ipc: [["a", "b"]] } }), /ipc\[0\] is \[method, channel, arity\]/);
   assert.match(problem({ contributes: { ipc: [["List", "app:x", 0]] } }), /ipc\[0\] method must match/);
@@ -127,13 +127,22 @@ test("manifest: retired fields are rejected even with their former values", () =
     manifest.contributes.editorTool.mount = mount;
     assert.match(schema.validateManifest(manifest).join("\n"), /editorTool\.mount is not a field/);
   }
+  const labelled = valid({ contributes: {
+    editorTool: { key: "x", labelKey: "demo:tool", unavailable: "locked" },
+    layerSource: { id: "x", labelKey: "demo:add", hideLabelKey: "demo:hide" },
+  } });
+  assert.deepEqual(schema.validateManifest(labelled).map((problem) => problem.split(" (")[0]), [
+    "demo: editorTool.labelKey is not a field",
+    "demo: layerSource.labelKey is not a field",
+    "demo: layerSource.hideLabelKey is not a field",
+  ]);
 });
 
 test("manifest: what must be unique across manifests", () => {
-  const a = valid({ id: "a", contributes: { editorTool: { key: "t", labelKey: "k", unavailable: "locked" }, ipc: [["m", "app:m", 0]] } });
-  const b = valid({ id: "b", capability: "aiRepaint", contributes: { editorTool: { key: "t", labelKey: "k", unavailable: "locked" }, ipc: [["m", "app:n", 0]] } });
+  const a = valid({ id: "a", contributes: { editorTool: { key: "t", unavailable: "locked" }, ipc: [["m", "app:m", 0]] } });
+  const b = valid({ id: "b", capability: "aiRepaint", contributes: { editorTool: { key: "t", unavailable: "locked" }, ipc: [["m", "app:n", 0]] } });
   assert.throws(() => schema.validateManifests([a, b]), (error) => {
-    assert.match(error.message, /not valid v2/);
+    assert.match(error.message, /not valid v3/);
     assert.match(error.message, /b: editorTool.key "t" is also a's/);
     assert.match(error.message, /b: ipc method "m" is also a's/);
     assert.doesNotMatch(error.message, /ipc channel/);
@@ -147,9 +156,9 @@ test("manifest: what must be unique across manifests", () => {
 });
 
 test("manifest: the renderer exports each contribution needs", () => {
-  assert.deepEqual(schema.rendererExportsFor(valid()), ["Panel", "icon"]);
-  assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "locked", overlay: true } } })), ["Panel", "icon", "Overlay"]);
+  assert.deepEqual(schema.rendererExportsFor(valid()), ["Panel"]);
+  assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { editorTool: { key: "x", unavailable: "locked", overlay: true } } })), ["Panel", "Overlay"]);
   assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { settingsGroup: { tab: "library" }, settingsTab: { id: "x", labelKey: "x:tab" } } })), ["SettingsGroup", "SettingsTab", "settingsTabIcon"]);
-  assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { sidebarView: { id: "v", labelKey: "k", unavailable: "locked" }, layerSource: { id: "v", labelKey: "k", hideLabelKey: "h" } } })), ["View", "Inspector", "useView", "sidebarIcon", "layerSource"]);
+  assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { sidebarView: { id: "v", labelKey: "k", unavailable: "locked" }, layerSource: { id: "v" } } })), ["View", "Inspector", "useView", "sidebarIcon", "layerSource"]);
   assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { ipc: [["m", "app:m", 0]], mcpTools: "./electron/t.js" } })), []);
 });

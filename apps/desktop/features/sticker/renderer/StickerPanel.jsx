@@ -9,18 +9,14 @@ import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopov
 import { lutEquals } from "../../../src/components/editor/state/editorStateModel";
 import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
 import { cutoutPixels } from "./cutoutLayer";
-import StickerLibrary from "./StickerLibrary";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
-// The Sticker tool's panel (the sticker feature module):
-//   • Create new: run VisionKit subject segmentation on the current image,
-//     pick an instance, then either put it on the photo, over itself, as a layer
-//     (cutoutLayer.js), or, in the section under that, adjust its outline, bake
-//     it to a PNG and save that to the library
-//   • the library under it (StickerLibrary): search / star / delete
-//
-// The library's stickers become layers in the Text tool, not here.
+// Cut Out Subject, a page over the photo's panel (the sticker feature module): run VisionKit
+// subject segmentation on the current image, pick an instance, then either put it on the
+// photo, over itself, as a layer (cutoutLayer.js), or, in the section under that, adjust its
+// outline, bake it to a PNG and save that to the library. The library's stickers are put on
+// the photo from their own page (StickersPage.jsx).
 //
 // What is segmented is a picture of what is on screen: `renderInput` (the
 // tool's hook, useStickerTool) draws the selection, or without one the photo as
@@ -36,42 +32,31 @@ export default function StickerPanel({
   sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready, picture, lut, grader, onPlace,
 }) {
   const { t } = useTranslation("sticker");
-  // The sticker just saved, lit in the library for a while.
-  const [saved, setSaved] = useState(null);
-
   function handleSaved(entry) {
-    setSaved(entry);
     pushToast?.({
       title: t("savedTitle"),
       message: entry.sourceLabel || t("savedMsg"),
       ttl: 6000,
     });
-    setTimeout(() => setSaved((now) => (now === entry ? null : now)), 2000);
   }
 
-  // One scrolling column: make-a-sticker on top, the library underneath.
-  // (Was two tabs; the tab switch hid the library while detecting and hid
-  // the detect button while browsing.)
   return (
-    <div className="flex flex-1 min-h-0 flex-col">
-      <div className="flex-1 overflow-y-auto pt-3">
-        <CreateNew
-          key={picture}
-          sourcePath={sourcePath}
-          sourceLabel={sourceLabel}
-          onSaved={handleSaved}
-          pushToast={pushToast}
-          region={region}
-          onClearRegion={onClearRegion}
-          renderInput={renderInput}
-          cropped={cropped}
-          ready={ready}
-          lut={lut}
-          grader={grader}
-          onPlace={onPlace}
-        />
-        <StickerLibrary added={saved} />
-      </div>
+    <div className="min-h-0 flex-1 overflow-y-auto pt-3">
+      <CreateNew
+        key={picture}
+        sourcePath={sourcePath}
+        sourceLabel={sourceLabel}
+        onSaved={handleSaved}
+        pushToast={pushToast}
+        region={region}
+        onClearRegion={onClearRegion}
+        renderInput={renderInput}
+        cropped={cropped}
+        ready={ready}
+        lut={lut}
+        grader={grader}
+        onPlace={onPlace}
+      />
     </div>
   );
 }

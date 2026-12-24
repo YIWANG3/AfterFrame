@@ -7,7 +7,7 @@ import { isCropped, selectionKey } from "./selection";
 // clears.
 const MIN_SELECTION = 0.02;
 
-// The Sticker tool's state (EditorOverlay calls it like the core tools' hooks):
+// Cut Out Subject's state (EditorOverlay calls it like the editor's own hooks):
 // the selection that limits detection to a part of the photo, the drag that is
 // making one, and the picture detection looks at. The decoded sticker images
 // the layer renderer needs are the editor core's (useStickerImageCache): layers

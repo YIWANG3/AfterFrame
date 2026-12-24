@@ -1,6 +1,7 @@
-// The list of LUTs (docs/lut-plan.md §4): the current photo through each LUT
-// in the library, grouped by folder; the chosen one's strength; import and
-// "add a folder" (read in place, no copy). Presentational: useLutTool owns
+// The list of LUTs (docs/lut-plan.md §4), a page over the photo's panel: the current photo
+// through each LUT in the library, grouped by folder; the chosen one's strength; import and
+// "add a folder" (read in place, no copy). Its title, the way back and AddLuts stand in the
+// row over it (PanelHeader), Undo and Redo at its foot. Presentational: useLutTool owns
 // the state, EditorOverlay draws the graded photo.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -108,12 +109,10 @@ function baseLabel(base, t) {
 /**
  * @param {object} props
  *   tool: useLutTool's; lut: the LUT that is on, or null; base: useLutSource's
- *   onBack(): Escape in the search goes back to the photo's panel. With it the panel is a page:
- *     its title, the way back and AddLuts stand in the row over it, and Undo and Redo at its
- *     foot
+ *   onBack(): Escape in the search goes back to the photo's panel
  */
 export default function LutPanel({
-  tool, lut, base, onUndo, onRedo, canUndo, canRedo, onBack = null,
+  tool, lut, base, onUndo, onRedo, canUndo, canRedo, onBack,
 }) {
   const { t } = useTranslation("lut");
   const scrollRef = useRef(null);
@@ -126,8 +125,6 @@ export default function LutPanel({
     grading, setComparing, stopComparing, requestThumb, cancelThumb, thumbs, thumbAspect,
   } = tool;
   const selectedEntry = lut ? library?.luts?.find((l) => l.id === lut.id) : null;
-  // Once there are LUTs the panel keeps its full height: a filter or search
-  // that leaves a few mustn't shrink it and move everything under the pointer.
   const total = library?.luts?.length || 0;
   const unavailableFolders = (library?.folders || []).filter((f) => !f.available);
   // A LUT can be in two of them.
@@ -216,28 +213,9 @@ export default function LutPanel({
       : []),
   ] : [];
 
-  const libraryFolder = library ? (
-    <button
-      type="button"
-      className={[
-        "flex items-center gap-1.5 text-left text-[10.5px] text-muted2 transition-colors hover:text-text",
-        onBack ? "ml-auto min-w-0 px-1 py-1" : "border-t border-border/60 px-4 py-2",
-      ].join(" ")}
-      onClick={() => api.openCacheDir?.("luts")}
-      title={library.library?.dir}
-      data-testid="lut-library-footer"
-    >
-      <FolderOpen className="h-3 w-3 shrink-0" />
-      <span className="truncate">
-        {t("libraryFooter", { count: library.library?.count || 0, size: formatBytes(library.library?.bytes) || "0 MB" })}
-      </span>
-    </button>
-  ) : null;
-  const height = total > 0 ? "h-[calc(100vh-10rem)]" : "max-h-[calc(100vh-10rem)]";
-
   return (
     <div
-      className={["relative flex flex-col", onBack ? "min-h-0 flex-1" : height].join(" ")}
+      className="relative flex min-h-0 flex-1 flex-col"
       data-testid="lut-panel"
       onDragOver={(event) => {
         if (!isFileDrag(event)) return;
@@ -249,21 +227,7 @@ export default function LutPanel({
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropActive(false); }}
       onDrop={handleDrop}
     >
-      <div className={["border-b border-border/60 px-4 empty:hidden", onBack ? "pb-3 pt-1" : "py-3"].join(" ")}>
-        {onBack ? null : (
-          <div className="flex items-center justify-between">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("title")}</div>
-            <div className="flex items-center gap-1">
-              <button type="button" className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35" onClick={onUndo} disabled={!canUndo} title={t("undo")} aria-label={t("undo")}>
-                <Undo2 className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35" onClick={onRedo} disabled={!canRedo} title={t("redo")} aria-label={t("redo")}>
-                <Redo2 className="h-3.5 w-3.5" />
-              </button>
-              <AddLuts tool={tool} />
-            </div>
-          </div>
-        )}
+      <div className="border-b border-border/60 px-4 pb-3 pt-1 empty:hidden">
         {base ? (
           <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] leading-snug text-muted2 first:mt-0" data-testid="lut-base" data-base={base}>
             {base === "rendering" ? <Spinner className="h-3 w-3" /> : null}
@@ -331,11 +295,11 @@ export default function LutPanel({
                 value={query}
                 onChange={setQuery}
                 // The editor leaves Escape to its fields (ui/layers.js).
-                onKeyDown={onBack ? (event) => {
+                onKeyDown={(event) => {
                   if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
                   event.preventDefault();
                   onBack();
-                } : undefined}
+                }}
                 placeholder={t("search")}
                 data-testid="lut-search"
                 className="w-full pl-7"
@@ -495,13 +459,24 @@ export default function LutPanel({
         )}
       </div>
 
-      {onBack ? (
-        <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-          <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("undo")} />
-          <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("redo")} />
-          {libraryFolder}
-        </div>
-      ) : libraryFolder}
+      <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("redo")} />
+        {library ? (
+          <button
+            type="button"
+            className="ml-auto flex min-w-0 items-center gap-1.5 px-1 py-1 text-left text-[10.5px] text-muted2 transition-colors hover:text-text"
+            onClick={() => api.openCacheDir?.("luts")}
+            title={library.library?.dir}
+            data-testid="lut-library-footer"
+          >
+            <FolderOpen className="h-3 w-3 shrink-0" />
+            <span className="truncate">
+              {t("libraryFooter", { count: library.library?.count || 0, size: formatBytes(library.library?.bytes) || "0 MB" })}
+            </span>
+          </button>
+        ) : null}
+      </div>
 
       {dropActive ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-app/70" data-testid="lut-drop-hint">

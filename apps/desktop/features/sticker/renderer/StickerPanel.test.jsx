@@ -9,7 +9,6 @@ import { drawOutlinePreview, loadImage } from "./bakeOutline";
 import StickerPanel from "./StickerPanel";
 
 const api = vi.hoisted(() => ({
-  stickerList: async () => [],
   stickerDetect: null,
   stickerCleanupScratch: null,
 }));
@@ -268,7 +267,7 @@ describe("putting a found subject on the photo", () => {
   it("is by what was found, before what the sticker of the library is made of", async () => {
     await show(props);
     await detect();
-    const order = ["detected", "placeOnPhoto", "saveAsSticker", "[stickerName]", "saveSticker", "library"].map((word) => shown().indexOf(word));
+    const order = ["detected", "placeOnPhoto", "saveAsSticker", "[stickerName]", "saveSticker"].map((word) => shown().indexOf(word));
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     const preview = all(container).findIndex((node) => "data-outline-preview" in node.attributes);
@@ -419,13 +418,12 @@ describe("saving a found subject", () => {
     api.stickerSave = vi.fn(async () => ENTRY);
   });
 
-  it("puts it in the library under it at once", async () => {
+  it("says that it is in the library, and is ready for the next", async () => {
     await show();
     await detect();
-    expect(shown()).toContain("emptyHint");
     await save();
-    expect(shown()).not.toContain("emptyHint");
-    expect(all(container).filter((node) => node.attributes.title === "cat")).toHaveLength(1);
+    expect(toasts).toMatchObject([{ title: "savedTitle", message: "cat" }]);
+    expect([shown().includes("detectSubjects"), shown().includes("saveSticker")]).toEqual([true, false]);
   });
 
   it("goes on where the photo is turned back, or the tool left, meanwhile: its folder stays until it is over", async () => {

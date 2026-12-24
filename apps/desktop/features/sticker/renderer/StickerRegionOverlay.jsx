@@ -1,6 +1,6 @@
 import { clampDrag, DIM, dragQuad, overlayLayout, overlayPoint, selectionFromDrag } from "./selection";
 
-// What lies over the photo while the Sticker tool is active (the manifest's
+// What lies over the photo while Cut Out Subject is open (the manifest's
 // `editorTool.overlay`; EditorOverlay mounts it with the photo's place on the
 // stage and the tool's state from useStickerTool). A drag on it selects the part
 // of the photo detection looks at; without a selection that is what the crop
@@ -34,7 +34,7 @@ export default function StickerRegionOverlay({ imageRect, tool: { frames, region
   }
   function handlePointerMove(event) {
     if (!drag) return;
-    // With no button down its end went elsewhere (the tool was left during it):
+    // With no button down its end went elsewhere (the page was left during it):
     // it ended where it was.
     if (event.buttons) setDrag(dragTo(event, drag.start));
     else commit(selectionFromDrag(frames, drag));

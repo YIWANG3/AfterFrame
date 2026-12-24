@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import manifests from "./manifests.mjs";
 import { rendererExportsFor } from "./manifestSchema.mjs";
+import { PHOTO_PAGES } from "../src/components/editor/state/useRightCard";
 import { FEATURES, editorToolFeatures, settingsTabs, settingsGroups, sidebarViews, layerSources } from "./index.js";
 
 describe("features/index.js", () => {
@@ -25,11 +26,12 @@ describe("features/index.js", () => {
     expect(sidebarViews.map((r) => r.id)).toEqual(by("sidebarView").map((m) => m.contributes.sidebarView.id));
     expect(layerSources.map((r) => r.id)).toEqual(by("layerSource").map((m) => m.contributes.layerSource.id));
     for (const row of editorToolFeatures) expect(typeof row.Overlay === "function" || row.Overlay === null).toBe(true);
-    for (const row of layerSources) {
-      expect(typeof row.list).toBe("function");
-      // A page is a chunk of its own: someone who only crops never loads it.
-      expect(row.Page.$$typeof, row.id).toBe(Symbol.for("react.lazy"));
-    }
+    // A page is a chunk of its own: someone who only crops never loads it.
+    for (const row of layerSources) expect(row.Page.$$typeof, row.id).toBe(Symbol.for("react.lazy"));
+  });
+
+  it("has the pages of the photo's panel, each a feature's, and no other", () => {
+    expect(editorToolFeatures.map((r) => r.key).sort()).toEqual([...PHOTO_PAGES].sort());
   });
 });
 
@@ -63,7 +65,7 @@ describe("features/i18n.js", () => {
 
   it("resolves every label the manifests name, in its own namespace", () => {
     const labels = manifests.flatMap(({ id, contributes }) =>
-      [contributes.editorTool?.labelKey, contributes.settingsTab?.labelKey, contributes.sidebarView?.labelKey, contributes.layerSource?.labelKey, contributes.layerSource?.hideLabelKey]
+      [contributes.settingsTab?.labelKey, contributes.sidebarView?.labelKey]
         .filter(Boolean)
         .map((key) => ({ id, key })));
     expect(labels.length).toBeGreaterThan(0);

@@ -1,5 +1,5 @@
 // The library in the editor's right card: read when it is shown, searched, and each sticker
-// with a star and a delete that are always there; pressed on, one is given to `onPick`.
+// with a star and a delete that are always there; pressed on, one is given on.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { effectHost } from "../../../src/testing/effectHost";
@@ -32,7 +32,7 @@ beforeEach(() => {
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
 async function shown(props = {}) {
-  const host = effectHost(StickerLibrary, props);
+  const host = effectHost(StickerLibrary, { onPick() {}, onEscape() {}, ...props });
   await settled();
   return host;
 }
@@ -61,7 +61,7 @@ describe("the sticker library", () => {
   it("says nothing of an empty library before it is read, nor where it could not be", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     api.stickerList = vi.fn(async () => { throw new Error("no file"); });
-    const host = effectHost(StickerLibrary, {});
+    const host = effectHost(StickerLibrary, { onPick() {}, onEscape() {} });
     expect(text(host)).toBe("library");
     await settled();
     expect(text(host)).toBe("library");
@@ -69,10 +69,13 @@ describe("the sticker library", () => {
     said.mockRestore();
   });
 
-  it("says where a first one comes from: under the cut-out that makes it, and where they are placed", async () => {
+  it("says where a first one comes from", async () => {
     kept = [];
-    expect(text(await shown())).toBe("library | inLibrary 0 | noStickers | emptyHint");
-    expect(text(await shown({ onPick() {} }))).toBe("library | inLibrary 0 | editor:text.noStickers");
+    expect(text(await shown())).toBe("library | inLibrary 0 | editor:text.noStickers");
+  });
+
+  it("has a search that does not take the focus by itself", async () => {
+    expect(field(await shown()).autoFocus).toBeUndefined();
   });
 
   it("finds by the name and by the photo it is of, and says so where none is found", async () => {
@@ -84,18 +87,17 @@ describe("the sticker library", () => {
     expect(text(host)).toContain("view.noMatch dog");
   });
 
-  it("gives the sticker pressed on, and is no button where there is nobody to give it to", async () => {
+  it("gives the sticker pressed on", async () => {
     const onPick = vi.fn();
     const host = await shown({ onPick });
     const cells = all(host, "sticker-item");
     expect(cells.map((el) => [el.type, el.props["aria-label"]])).toEqual([["button", "Red disc"], ["button", "cat.heic"]]);
     cells[1].props.onClick();
     expect(onPick.mock.calls).toEqual([[CAT]]);
-    expect(all(await shown(), "sticker-item")).toEqual([]);
   });
 
   it("has each one's star and delete always there, not under the pointer alone, and outside the picture's button", async () => {
-    const host = await shown({ onPick() {} });
+    const host = await shown();
     expect(all(host, "sticker-star").map((el) => el.props.title)).toEqual(["star", "unstar"]);
     expect(all(host, "sticker-delete").map((el) => el.props.title)).toEqual(["delete", "delete"]);
     expect(drawn(host).filter((el) => /opacity-0|group-hover/.test(el.props.className ?? ""))).toEqual([]);
@@ -132,26 +134,12 @@ describe("the sticker library", () => {
     expect(api.stickerDelete.mock.calls).toEqual([["a"]]);
     expect(pictures(host)).toEqual([expect.stringContaining("b.png")]);
   });
-
-  it("has a sticker just saved at its head, once, lit while it is given", async () => {
-    const host = await shown();
-    const lit = () => drawn(host).filter((el) => /ring-2/.test(el.props.className ?? "")).length;
-    const NEW = { id: "c", name: "Tabby", path: "/s/c.png" };
-    host.render({ added: NEW });
-    expect(pictures(host)).toEqual(["c.png", "a.thumb.png", "b.png"].map((name) => expect.stringContaining(name)));
-    expect(lit()).toBe(1);
-    host.render({ added: null });
-    expect([pictures(host).length, lit()]).toEqual([3, 0]);
-    host.render({ added: CAT });
-    expect(pictures(host)).toHaveLength(3);
-    expect(api.stickerList).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("Escape in the search", () => {
   const press = (host, key, isComposing = false) => {
     const event = { key, nativeEvent: { isComposing }, preventDefault: vi.fn() };
-    field(host).onKeyDown?.(event);
+    field(host).onKeyDown(event);
     return event.preventDefault.mock.calls.length;
   };
 
@@ -162,11 +150,5 @@ describe("Escape in the search", () => {
     expect(onEscape).not.toHaveBeenCalled();
     expect(press(host, "Escape")).toBe(1);
     expect(onEscape).toHaveBeenCalledTimes(1);
-  });
-
-  it("is left alone where nobody asked for it; and the search does not take the focus by itself", async () => {
-    const host = await shown();
-    expect(press(host, "Escape")).toBe(0);
-    expect(field(host).autoFocus).toBeUndefined();
   });
 });

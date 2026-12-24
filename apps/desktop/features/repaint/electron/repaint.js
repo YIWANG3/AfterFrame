@@ -2,7 +2,7 @@
 // the repaint job's start and status, a photo's repaint history, the style
 // library (a JSON file under userData/afterframe/) and the picker for style
 // reference images. The providers' credentials, preferences and model listing
-// are the host's (electron/ipc/ai.js): the editor's text tool shares them.
+// are the host's (electron/ipc/ai.js): the editor's handwriting shares them.
 
 const path = require("node:path");
 const fs = require("node:fs");

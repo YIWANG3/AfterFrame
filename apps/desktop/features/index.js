@@ -1,8 +1,8 @@
 // The renderer's registry of feature modules: each manifest's id to what its
 // renderer/index.js exports (Panel, useTool, Overlay, SettingsGroup,
-// SettingsTab, View, icon, …), and the tables the host UI reads from the
-// manifests — the tool-rail rows, the Settings groups and tabs, the sidebar
-// views, the layer sources. Hooks are not called from here: EditorOverlay and
+// SettingsTab, View, …), and the tables the host UI reads from the
+// manifests — the pages of the photo's panel, the Settings groups and tabs, the
+// sidebar views, the layer sources. Hooks are not called from here: EditorOverlay and
 // App import a feature's hooks themselves (rules of hooks), see
 // docs/feature-modules-plan.md §6 and §8.
 import manifests from "./manifests.mjs";
@@ -22,17 +22,16 @@ for (const manifest of manifests) {
   if (missing.length) throw new Error(`features/index.js: ${manifest.id}/renderer/index.js does not export ${missing.join(", ")}`);
 }
 
-// Rows for src/components/editor/editorTools.js, in manifest order; that file
-// decides where on the rail each one sits.
+// The pages of the photo's panel in the editor (src/components/editor/state/useRightCard.js
+// PHOTO_PAGES), in manifest order: ImageInspector.jsx has a row for each, EditorOverlay
+// mounts them.
 export const editorToolFeatures = manifests
   .filter((manifest) => manifest.contributes?.editorTool)
   .map(({ id, capability, contributes: { editorTool } }) => ({
     key: editorTool.key,
-    icon: FEATURES[id].icon,
-    labelKey: editorTool.labelKey,
     cap: capability,
     unavailable: editorTool.unavailable,
-    // The component drawn over the canvas while the tool is active, if any.
+    // The component drawn over the canvas while the page is open, if any.
     Overlay: editorTool.overlay ? FEATURES[id].Overlay : null,
   }));
 
@@ -51,16 +50,12 @@ export const sidebarViews = manifests
     Inspector: FEATURES[id].Inspector,
   }));
 
-// Where layers come from beside the editor's own: `Page` is the source's page of the right
-// card (lazy), and the Text tool's layer picker lists its images (TextPanel.jsx shows a
-// button per source, StickerPickerModal lists the chosen one). Each row is the
-// feature's { Page, icon, list, thumbUrl } plus the manifest's id and labels.
+// Where layers come from beside the editor's own: `Page` is the source's page of the
+// editor's right card (lazy), which the insert bar opens.
 export const layerSources = manifests
   .filter((manifest) => manifest.contributes?.layerSource)
   .map(({ id, capability, contributes: { layerSource } }) => ({
     id: layerSource.id,
-    labelKey: layerSource.labelKey,
-    hideLabelKey: layerSource.hideLabelKey,
     cap: capability,
     ...FEATURES[id].layerSource,
   }));

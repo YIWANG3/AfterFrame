@@ -1391,15 +1391,6 @@ describe("the LUT in the editor's history", () => {
     expect([...at(), ...library.used]).toEqual([2, 3, "a"]);
   });
 
-  it("without a run of the history's own, each is shown, and the last recorded", async () => {
-    const [shown, recorded] = [vi.fn(editor.apply), vi.fn(editor.record)];
-    await showEditor({ apply: shown, record: recorded, browse: undefined, endBrowse: undefined });
-    await press("a", "b");
-    await wait(REST);
-    expect([shown, recorded].map(({ mock }) => mock.calls.map(([state]) => state.lut.id))).toEqual([["a", "b"], ["b"]]);
-    expect([on(), ...at()]).toEqual(["b", 2, 3]);
-  });
-
   it("one imported is on, and so is the copy there was; one that is on already stays", async () => {
     await listed(["a", "1"]);
     for (const id of ["new", "a"]) {

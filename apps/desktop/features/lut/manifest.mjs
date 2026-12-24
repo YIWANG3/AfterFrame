@@ -3,7 +3,7 @@
 // (features/manifests.mjs): no code imports here, only names and paths.
 export default {
   // The shape this manifest follows (features/manifestSchema.mjs).
-  manifestVersion: 2,
+  manifestVersion: 3,
   id: "lut",
   // The flag api.can() checks (shared/capabilities.mjs). Declared false where
   // the feature cannot run: off the platforms below, or without its helper.
@@ -14,9 +14,9 @@ export default {
   helper: null,
   web: false,
   contributes: {
-    // A button on the editor's tool rail (src/components/editor/editorTools.js
-    // places it). Hidden rather than locked where the flag is false.
-    editorTool: { key: "lut", labelKey: "lut:tool", unavailable: "hidden" },
+    // A page of the photo's panel in the editor (src/components/editor/state/useRightCard.js
+    // names them). Its row is hidden rather than locked where the flag is false.
+    editorTool: { key: "lut", unavailable: "hidden" },
     // A group on a Settings tab, gated by the capability.
     settingsGroup: { tab: "library" },
     // The bridge methods this feature adds to shared/ipcChannels.mjs:

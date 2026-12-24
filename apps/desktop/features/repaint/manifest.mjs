@@ -3,7 +3,7 @@
 // original's stack. Pure data, read by both processes (features/manifests.mjs).
 export default {
   // The shape this manifest follows (features/manifestSchema.mjs).
-  manifestVersion: 2,
+  manifestVersion: 3,
   id: "repaint",
   // The flag api.can() checks (shared/capabilities.mjs). Every desktop build
   // has it; the web build has the Gemini provider alone and says so with
@@ -13,15 +13,16 @@ export default {
   helper: null,
   web: true,
   contributes: {
-    // The rail button stays visible when the feature is locked.
-    editorTool: { key: "ai", labelKey: "repaint:tool", unavailable: "locked" },
+    // A page of the photo's panel in the editor, its row still there where the feature is
+    // locked.
+    editorTool: { key: "repaint", unavailable: "locked" },
     // Settings ▸ AI Repaint: the providers and their models (SettingsOverlay
     // places it).
     settingsTab: { id: "repaint", labelKey: "repaint:settingsTab" },
     // The bridge methods this feature adds to shared/ipcChannels.mjs,
     // answered by the electron entry below. The providers' credentials,
     // preferences and model listing are the host's rows (electron/ipc/ai.js):
-    // the editor's text tool uses them too.
+    // the editor's handwriting uses them too.
     ipc: [
       ["getAiRepaintStatus", "workspace:ai-repaint-status", 1],
       ["startAiRepaint", "workspace:ai-repaint-start", 1],

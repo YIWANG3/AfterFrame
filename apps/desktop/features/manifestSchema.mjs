@@ -8,7 +8,7 @@
 // the manifests.
 import { FEATURE_NAMES } from "../shared/capabilities.mjs";
 
-export const MANIFEST_VERSION = 2;
+export const MANIFEST_VERSION = 3;
 
 // Where a feature may declare itself available (`platforms`); null means everywhere.
 export const PLATFORMS = ["darwin", "win32", "linux"];
@@ -71,7 +71,7 @@ export function validateManifest(manifest) {
   };
 
   const { editorTool, settingsGroup, settingsTab, sidebarView, layerSource, ipc, mcpTools } = contributes;
-  if (editorTool !== undefined && fields("editorTool", editorTool, ["key", "labelKey", "unavailable", "overlay"], ["key", "labelKey"])) {
+  if (editorTool !== undefined && fields("editorTool", editorTool, ["key", "unavailable", "overlay"], ["key"])) {
     if (isText(editorTool.key) && !IDENT.test(editorTool.key)) bad(`editorTool.key must match ${IDENT}`);
     if (!UNAVAILABLE.includes(editorTool.unavailable)) bad(`editorTool.unavailable is one of ${UNAVAILABLE.join(", ")}`);
     if (editorTool.overlay !== undefined && typeof editorTool.overlay !== "boolean") bad("editorTool.overlay is a boolean");
@@ -86,7 +86,7 @@ export function validateManifest(manifest) {
     if (isText(sidebarView.id) && !IDENT.test(sidebarView.id)) bad(`sidebarView.id must match ${IDENT}`);
     if (!UNAVAILABLE.includes(sidebarView.unavailable)) bad(`sidebarView.unavailable is one of ${UNAVAILABLE.join(", ")}`);
   }
-  if (layerSource !== undefined && fields("layerSource", layerSource, ["id", "labelKey", "hideLabelKey"], ["id", "labelKey", "hideLabelKey"])) {
+  if (layerSource !== undefined && fields("layerSource", layerSource, ["id"], ["id"])) {
     if (isText(layerSource.id) && !IDENT.test(layerSource.id)) bad(`layerSource.id must match ${IDENT}`);
   }
   if (ipc !== undefined) {
@@ -137,13 +137,13 @@ export function validateManifests(manifests) {
 }
 
 // What a manifest's contributions require of its renderer/index.js
-// (features/index.js checks at startup). `useTool` is not required: a tool
+// (features/index.js checks at startup). `useTool` is not required: a page
 // without state of its own (AI Repaint) has none, and EditorOverlay imports
 // the hooks by name anyway.
 export function rendererExportsFor(manifest) {
   const { editorTool, settingsGroup, settingsTab, sidebarView, layerSource } = manifest.contributes ?? {};
   return [
-    ...(editorTool ? ["Panel", "icon", ...(editorTool.overlay ? ["Overlay"] : [])] : []),
+    ...(editorTool ? ["Panel", ...(editorTool.overlay ? ["Overlay"] : [])] : []),
     ...(settingsGroup ? ["SettingsGroup"] : []),
     ...(settingsTab ? ["SettingsTab", "settingsTabIcon"] : []),
     ...(sidebarView ? ["View", "Inspector", "useView", "sidebarIcon"] : []),

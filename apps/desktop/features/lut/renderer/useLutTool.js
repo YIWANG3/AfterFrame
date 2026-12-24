@@ -87,7 +87,7 @@ export function useLutTool({
   open, opening, active, previewSource, editorStateRef, lut,
   base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
   freeAngle = 0, normalizedCrop = null, roi = null, roiBusy = false, viewTransform = null,
-  apply, record, browse = apply, endBrowse = () => record(editorStateRef.current), prepareSource, pushToast,
+  apply, record, browse, endBrowse, prepareSource, pushToast,
 }) {
   const { t } = useTranslation("lut");
   const [library, setLibrary] = useState(cachedLibrary);

@@ -7,7 +7,7 @@ plan and the reasons are in `docs/feature-modules-plan.md`; the LUT tool
 (`lut/`) is the shape to copy; AI Repaint (`repaint/`) adds a Settings tab
 and an MCP tool; the sticker tool (`sticker/`) adds a canvas overlay, a
 sidebar view and a layer source, and needs a native helper. The manifest's
-current shape is **manifest v2** (`manifestSchema.mjs`, the reference
+current shape is **manifest v3** (`manifestSchema.mjs`, the reference
 below).
 
 Layout, one directory per feature:
@@ -18,8 +18,8 @@ features/
   manifests.mjs            # the one static list of every manifest, validated at import; both processes import it
   i18n.js                  # the features' locale files, one namespace per manifest id, for src/i18n/index.js
   index.js                 # the renderer's registry: manifest id → renderer/index.js exports,
-                           # plus the tool-rail rows, Settings groups and tabs, sidebar views and
-                           # layer sources the manifests contribute
+                           # plus the pages of the photo's panel, Settings groups and tabs,
+                           # sidebar views and layer sources the manifests contribute
   <id>/
     manifest.mjs           # pure data: id, capability, platforms, what it contributes, entry path
     electron/              # main-process code (CommonJS, Node), named by manifest.electron;
@@ -27,7 +27,7 @@ features/
     renderer/locales/      # the feature's strings: en.json, zh-CN.json — its own i18n namespace,
                            # named by the manifest id (features/i18n.js registers them)
     renderer/              # React/Vite code; renderer/index.js exports Panel (lazy or not),
-                           # useTool, Overlay, icon (editor tool); SettingsGroup, SettingsTab,
+                           # useTool, Overlay (editor tool); SettingsGroup, SettingsTab,
                            # settingsTabIcon (Settings); View, Inspector, useView, sidebarIcon
                            # (sidebar view); layerSource — whichever the manifest's
                            # contributions need
@@ -42,10 +42,13 @@ How the host reads a manifest:
   it with the host (`registerFeatures(host)` in main.js), and turns
   `platforms` / `helper` into capability flags (`electron/capabilities.js`):
   a feature whose helper (a `native/bin` name) is missing is off.
-- `src/components/editor/editorTools.js` places the `editorTool` rows on the
-  rail; EditorOverlay mounts the active tool's `Overlay` over the canvas when
-  the row says `overlay: true` (props `{ imageRect, tool }`, `tool` being
-  what the feature's `useTool` returned); `SettingsOverlay.jsx` places the
+- An `editorTool` is a page of the photo's panel in the editor's right card
+  (`src/components/editor/state/useRightCard.js` lists them in `PHOTO_PAGES`):
+  `ImageInspector.jsx` has the row that opens it, and EditorOverlay mounts its
+  `Panel` under a row with its title and the way back, and its `Overlay` over
+  the canvas when the manifest says `overlay: true` (props `{ imageRect, tool }`,
+  `tool` being what the feature's `useTool` returned). What the page has of its
+  own in the row over it is the export `PanelActions`; `SettingsOverlay.jsx` places the
   `settingsTab` rows among its own; `LibrarySettings.jsx` renders the
   `settingsGroup` rows for its tab.
 - `Sidebar.jsx` lists the `sidebarView` rows below the browse rows, and
@@ -55,19 +58,19 @@ How the host reads a manifest:
   `lightboxItems`, `lightboxIndex`, `onLightboxIndexChange` and `handleKey`.
   The agent's `show_in_app` reaches the view by the same id
   (`electron/mcp/tools/app.js` builds its enum from the manifests).
-- `TextPanel.jsx` shows a picker button per `layerSource` row and
-  `StickerPickerModal` lists the chosen source's images (`{ icon, list,
-  thumbUrl }` from the feature).
+- A `layerSource` has a page of its own in the same card (`Page`, lazy), which
+  the insert bar's Sticker opens: EditorOverlay mounts it with
+  `{ handwritingHint, libraryHint, onHandwriting(button), onPick(sticker), onBack() }`.
 - `electron/mcp/tools/index.js` appends each manifest's `mcpTools` group
   (a module exporting `(ctx) => tools[]`, the shape of `mcp/tools/*.js`).
 - What two features (or a feature and the core) share stays in the host: the
-  AI providers' credentials and preferences (`electron/ipc/ai.js`) serve the
-  text tool as well as repaint, and `host.dialogs` remembers picker folders
+  AI providers' credentials and preferences (`electron/ipc/ai.js`) serve
+  handwriting as well as repaint, and `host.dialogs` remembers picker folders
   for every module.
 - A feature's hooks are imported and called by EditorOverlay (`useTool`) and
   App (`useView`) directly, by name (rules of hooks); their results go into
-  small tables keyed by rail key / view id that the table-driven parts read.
-  Only the panel is a lazy chunk.
+  small tables keyed by page / view id that the table-driven parts read.
+  Only the pages are lazy chunks.
 
 Conventions:
 
@@ -90,15 +93,16 @@ Conventions:
   i18n namespace, named by the manifest id (`useTranslation("lut")`;
   `features/i18n.js` collects them with `import.meta.glob`, `src/i18n/index.js`
   registers them next to the host's). Every `labelKey` in a manifest carries
-  the namespace (`"lut:tool"`), so the host's `t()` resolves it whichever
+  the namespace (`"sticker:sidebar"`), so the host's `t()` resolves it whichever
   namespace its hook was given. A feature that needs a host string (the LUT
-  group's "Open in Finder", the provider rows AI Repaint shares with the
-  text tool) reaches it the same way (`t("settings:library.openFolder")`);
-  the host reaches a feature string only through the manifest's labelKeys,
-  with one exception noted in EditorOverlay (`lut:base.rendering`).
+  group's "Open in Finder", the provider rows AI Repaint shares with
+  handwriting) reaches it the same way (`t("settings:library.openFolder")`);
+  the host reaches a feature string through the manifest's labelKeys, and
+  names a few itself (`repaint:tool`, that page's title, and
+  `lut:base.rendering`).
   `features/index.test.js` keeps en and zh-CN in step per feature.
 
-## Manifest v2
+## Manifest v3
 
 `features/manifests.mjs` lists the built-in modules and validates them at
 import. A bad manifest stops startup and the error names the field.
@@ -106,10 +110,15 @@ When changing the shape, bump `MANIFEST_VERSION`, update the validator,
 this table and `docs/feature-modules-plan.md` §12 together, and explain the
 change in the PR.
 
-Version 2 removes two fields that never affected the app (#524). Only the
+Version 3 removes `editorTool.labelKey`, `layerSource.labelKey` and
+`layerSource.hideLabelKey`: they named buttons of the editor's tool rail and
+of its sticker picker, which are gone. The rows and pages that took their
+place are named by the editor's own strings.
+
+Version 2 removed two fields that never affected the app (#524). Only the
 modules in the static list load, so a manifest cannot set its own `trust`.
-`EditorOverlay` controls when each panel mounts. Both `trust` and
-`editorTool.mount` now fail the same checks as any other unknown field.
+`EditorOverlay` controls when each panel mounts. Like any other unknown
+field, a removed one fails the checks.
 
 ### Top-level fields
 
@@ -117,7 +126,7 @@ Only `electron` is optional. The validator rejects unlisted keys.
 
 | Field | Type | Rule | Read by |
 |---|---|---|---|
-| `manifestVersion` | `2` | The shape this manifest follows. | `manifestSchema.mjs` |
+| `manifestVersion` | `3` | The shape this manifest follows. | `manifestSchema.mjs` |
 | `id` | string | `^[a-z][a-z0-9-]*$`, unique; the directory name under `features/`. | both: entry paths resolve against `features/<id>/`; `features/index.js` keys `FEATURES` by it |
 | `capability` | string | A name in `shared/capabilities.mjs`, unique: the flag `api.can()` checks for every contribution. | `electron/capabilities.js` (declares it false where the feature cannot run), the UI tables |
 | `platforms` | `null` or non-empty array of `"darwin"`, `"win32"`, `"linux"` | Where the feature declares itself available; `null` is everywhere. | `electron/features.js` `capabilitiesFromFeatures` |
@@ -135,11 +144,11 @@ platform hint, `"hidden"`: not shown).
 
 | Contribution | Fields | Unique across manifests | Placed by | Renderer exports it needs |
 |---|---|---|---|---|
-| `editorTool` | `key` (`^[a-z][a-z0-9-]*$`), `labelKey` (`<id>:<key>` in the feature's namespace), `unavailable`, optional `overlay` (boolean, default false) | `key` | `src/components/editor/editorTools.js` puts the row where `RAIL_ORDER` says (a key missing there stops the editor); EditorOverlay mounts `Overlay` over the canvas when `overlay` is true, with props `{ imageRect, tool }` (`tool` = what the feature's `useTool` returned) | `Panel`, `icon`; `Overlay` when `overlay`; `useTool` by convention when the tool has state (EditorOverlay imports it by name) |
+| `editorTool` | `key` (`^[a-z][a-z0-9-]*$`), `unavailable`, optional `overlay` (boolean, default false) | `key` | a page of the photo's panel in the editor: `key` is its name in `PHOTO_PAGES` (`src/components/editor/state/useRightCard.js`; `features/index.test.js` holds the two together), `ImageInspector.jsx` has its row, EditorOverlay mounts `Panel`, and `Overlay` over the canvas when `overlay` is true, with props `{ imageRect, tool }` (`tool` = what the feature's `useTool` returned) | `Panel`; `Overlay` when `overlay`; by convention `useTool` when the page has state and `PanelActions` for what it has in the row over it (EditorOverlay imports them by name) |
 | `settingsGroup` | `tab` (`"library"`: the only tab that renders groups so far) | — | `LibrarySettings.jsx` renders `settingsGroups("library")`, each gated by the capability | `SettingsGroup` |
 | `settingsTab` | `id` (`^[a-z][a-z0-9-]*$`), `labelKey` (`<id>:<key>`) | `id` | `SettingsOverlay.jsx` places it per its `TAB_ORDER` | `SettingsTab`, `settingsTabIcon` |
 | `sidebarView` | `id` (`^[a-z][a-z0-9-]*$`), `labelKey` (`<id>:<key>`), `unavailable` | `id` | `Sidebar.jsx` lists it below the browse rows; `App.jsx` hosts the active one (`View` centre pane, `Inspector` right pane) and holds its state from `useView({ lightboxOpen, setLightboxOpen })`, which must offer `refresh`, `selected`, `lightboxItems`, `lightboxIndex`, `onLightboxIndexChange`, `handleKey`; the agent's `show_in_app` reaches it by `id` (`electron/mcp/tools/app.js` builds its enum from the manifests) | `View`, `Inspector`, `useView`, `sidebarIcon` |
-| `layerSource` | `id` (`^[a-z][a-z0-9-]*$`), `labelKey`, `hideLabelKey` (`<id>:<key>`) | `id` | `TextPanel.jsx` shows a picker button per source; `StickerPickerModal` lists the chosen one's images | `layerSource`: `{ icon, list(), thumbUrl(entry) }` |
+| `layerSource` | `id` (`^[a-z][a-z0-9-]*$`) | `id` | EditorOverlay mounts its `Page` in the right card, opened by the insert bar | `layerSource`: `{ Page }`, lazy |
 | `ipc` | non-empty array of `[method, channel, arity]`: method `^[a-z][A-Za-z0-9]*$` (becomes `api.<method>`), channel `^[a-z]+:[a-z0-9-]+$`, arity an integer 0–3 | method, channel (and against the core rows: `electron/ipcChannels.test.js`) | `shared/ipcChannels.mjs` appends the rows to `IPC_METHODS`; preload, facade and the parity tests see them without a change; the `electron` entry answers them | — |
 | `mcpTools` | path `./…​.js` relative to the manifest, a module exporting `(ctx) => tools[]` (the shape of `electron/mcp/tools/*.js`) | tool names (`electron/mcp/tools` tests) | `electron/mcp/tools/index.js` appends the group | — |
 

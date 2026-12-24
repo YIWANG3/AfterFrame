@@ -103,6 +103,7 @@ let scrolledTo;
 let wanting; // how many cells want the LUT's thumbnail, as the hook counts them
 let tool;
 let given; // the panel's props
+const onBack = vi.fn();
 const requestThumb = vi.fn(() => { wanting += 1; });
 const cancelThumb = vi.fn(() => { wanting -= 1; });
 function toolOf(groups) {
@@ -131,9 +132,10 @@ beforeEach(() => {
   observers = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   [drawn, scrolledTo, wanting] = [[], [], 0];
+  onBack.mockClear();
   requestThumb.mockClear();
   cancelThumb.mockClear();
-  given = { lut: null, base: null };
+  given = { lut: null, base: null, onBack };
   root = createRoot(container);
 });
 afterEach(async () => {
@@ -285,14 +287,12 @@ describe("the arrow keys", () => {
 });
 
 describe("as a page of the photo's panel", () => {
-  const onBack = vi.fn();
   beforeEach(() => {
-    onBack.mockClear();
     tool = toolOf([packOf([lutOf("a"), lutOf("b")])]);
   });
 
   it("Escape in the search goes back, but not one an IME has, nor another key", async () => {
-    await show({}, { onBack });
+    await show();
     const typed = (key, isComposing = false) => {
       const event = { key, nativeEvent: { isComposing }, preventDefault: vi.fn() };
       search.props.onKeyDown(event);
@@ -303,7 +303,7 @@ describe("as a page of the photo's panel", () => {
 
   it("has Undo, Redo and the library's folder at its foot, and leaves its title and Add LUTs to the row over it", async () => {
     const [onUndo, onRedo] = [vi.fn(), vi.fn()];
-    await show({}, { onBack, onUndo, onRedo, canUndo: true, canRedo: false });
+    await show({}, { onUndo, onRedo, canUndo: true, canRedo: false });
     const foot = byId("lut-panel").childNodes.at(-1);
     expect(all(foot)).toEqual(expect.arrayContaining([byTitle("undo"), byTitle("redo"), byId("lut-library-footer")]));
     await press(byTitle("undo"));
@@ -316,16 +316,10 @@ describe("as a page of the photo's panel", () => {
 
   it("has no strip over an empty library where nothing is to be said in it", async () => {
     tool = toolOf([]);
-    await show({}, { onBack });
+    await show();
     const [head] = byId("lut-panel").childNodes;
     expect([head.childNodes, head.attributes.class.split(" ").includes("empty:hidden")]).toEqual([[], true]);
     expect(byId("lut-empty-import")).toBeDefined();
-  });
-
-  it("without a way back it has them all itself, and the search leaves Escape alone", async () => {
-    await show({}, { onUndo: () => {}, onRedo: () => {}, canUndo: true });
-    expect([!!byId("lut-add"), textOf(container).includes("title"), search.props.onKeyDown]).toEqual([true, true, undefined]);
-    expect([byTitle("undo"), byTitle("redo"), byId("lut-library-footer")].map(Boolean)).toEqual([true, true, true]);
   });
 
   it("a file and a folder are added from the row over it", async () => {
