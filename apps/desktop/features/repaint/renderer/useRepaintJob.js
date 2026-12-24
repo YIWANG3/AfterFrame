@@ -17,9 +17,9 @@ const messageOf = (error) => String(error?.message || error).replace(/^Error inv
  * @param {object} args
  *   originAssetId: the photo a repaint of this panel is of
  *   repaintingAssetId: the photo the app knows a repaint to be made of, or null
- *   followed: a ref that gets the id of the job of this photo the panel tells
- *     the end of, also after it: the app hears of a failure by itself, a
- *     little later or sooner, and leaves the telling of that one to the panel.
+ *   followed: a ref that gets { jobId, failed(reason) } of the job of this photo the
+ *     panel tells the end of, also after it: the app hears of a failure by itself, a
+ *     little later or sooner, and has the panel say that one, there and then.
  *     Null while another tool is in front, and when the panel is closed
  *   onStarted({ jobId }): a job was started here, the panel closed meanwhile or not
  *   onResult({ jobId, assetId, path }): one started here is done
@@ -34,13 +34,15 @@ export function useRepaintJob({ originAssetId, repaintingAssetId, followed, onSt
   const [ofPhoto, setOfPhoto] = useState(null);
   const startedHere = useRef(new Set());
   const lastEnded = useRef(null);
-  useImperativeHandle(followed, () => ofPhoto, [ofPhoto]);
+  useImperativeHandle(followed, () => ofPhoto && {
+    jobId: ofPhoto,
+    failed: (reason) => { if (running?.jobId === ofPhoto) end(running, { status: "failed", error: reason }); },
+  });
 
   function follow({ jobId, origin }) {
     const whose = startedHere.current.has(jobId) ? "here"
       : originAssetId && origin?.assetId === originAssetId ? "photo" : "other";
     setRunning({ jobId, whose });
-    setError(null);
     if (whose !== "other") setOfPhoto(jobId);
   }
 
@@ -86,28 +88,24 @@ export function useRepaintJob({ originAssetId, repaintingAssetId, followed, onSt
     return () => { live = false; window.clearTimeout(timer); };
   }, [originAssetId, isRepainted, running]);
 
-  const isInFront = useEffectEvent(() => Boolean(followed));
-  const over = useEffectEvent(({ jobId, whose }, { status, result, error: reason }, wasInFront) => {
+  function end({ jobId, whose }, { status, result, error: reason }) {
     // Another one may have been started while this one was asked about.
     setRunning((current) => (current?.jobId === jobId ? null : current));
     if (whose === "other") return;
     lastEnded.current = jobId;
     // What was not asked for here is not said a second time when the panel is opened again.
-    const saidByApp = whose === "photo" && !followed && !wasInFront;
-    if (saidByApp) setOfPhoto(null);
-    else if (status === "failed") setError(reason || "");
+    const isAppsToSay = whose === "photo" && !followed;
+    if (isAppsToSay) setOfPhoto(null);
+    else setError(status === "failed" ? reason || "" : null);
     onEnd();
     if (whose === "here" && status === "succeeded") onResult({ jobId, assetId: result.asset_id, path: result.output_path });
-  });
+  }
+  const over = useEffectEvent(end);
   useEffect(() => {
     if (!running) return undefined;
     let live = true;
     let timer = null;
-    let wasInFront; // the app may have heard of the end since, and left it to the panel
-    const askLater = () => {
-      wasInFront = isInFront();
-      timer = window.setTimeout(ask, POLL_MS);
-    };
+    const askLater = () => { timer = window.setTimeout(ask, POLL_MS); };
     async function ask() {
       let job;
       try {
@@ -119,7 +117,7 @@ export function useRepaintJob({ originAssetId, repaintingAssetId, followed, onSt
       }
       if (!live) return;
       if (job.running) askLater();
-      else over(running, job, wasInFront);
+      else over(running, job);
     }
     askLater();
     return () => { live = false; window.clearTimeout(timer); };

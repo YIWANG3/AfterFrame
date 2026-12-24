@@ -874,7 +874,9 @@ export default function App() {
         ttl: 15_000,
         tone: "error",
       });
-    } else if (fin.status === "failed" && fin.jobId !== followedRepaintRef.current) {
+    } else if (fin.status === "failed" && fin.jobId === followedRepaintRef.current?.jobId) {
+      followedRepaintRef.current.failed(fin.error);
+    } else if (fin.status === "failed") {
       // Generic failure surfacing for the other job types, and for a repaint
       // no open panel tells the end of: an agent's, or one whose editor was closed.
       pushToast?.({

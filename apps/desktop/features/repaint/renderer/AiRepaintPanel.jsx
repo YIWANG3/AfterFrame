@@ -747,7 +747,8 @@ export default function AiRepaintPanel({
           >
             {job.error || t("failed")}
           </div>
-        ) : runningElsewhere ? (
+        ) : null}
+        {runningElsewhere ? (
           <div role="status" className="mt-1.5 text-[11px] leading-4 text-muted2">{runningElsewhere}</div>
         ) : null}
       </div>

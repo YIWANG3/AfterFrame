@@ -88,6 +88,8 @@ const generateButton = () => buttons().find((node) => /^generat(e|ing)$/.test(te
 const versionButtons = () => buttons().filter((node) => node.attributes["data-testid"] === "repaint-version");
 const press = (button) => act(async () => { propsOf(button).onClick(); });
 const generate = () => press(generateButton());
+// The job the app leaves the telling of to the panel.
+const followed = () => editor.followed.current && editor.followed.current.jobId;
 // Until the panel has asked for the job's status once more.
 const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(1500); });
 
@@ -146,7 +148,7 @@ describe("a repaint started here", () => {
   it("goes through in StrictMode", async () => {
     await act(async () => root.render(<StrictMode>{panel()}</StrictMode>));
     await generate();
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
     jobs.r1 = done("r1");
     await poll();
     expect(editor.onResult).toHaveBeenCalledTimes(1);
@@ -185,15 +187,15 @@ describe("a repaint started here", () => {
   it("says what went wrong, and that the app needn't: until the panel is closed", async () => {
     await show();
     await generate();
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
     jobs.r1 = failed("r1", "HTTP 503: overloaded");
     await poll();
     expect(shown()).toContain("HTTP 503: overloaded");
     expect(editor.onResult).not.toHaveBeenCalled();
     // The app may hear of it only now.
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
     await hide();
-    expect(editor.followed.current).toBeNull();
+    expect(followed()).toBeNull();
   });
 
   it("says a failure without words of its own too", async () => {
@@ -225,7 +227,7 @@ describe("a repaint started here", () => {
     // The app is told all the same: it follows the job, and tells a failure.
     await act(async () => answer(running("r1")));
     expect(editor.onStarted).toHaveBeenCalledTimes(1);
-    expect(editor.followed.current).toBeNull();
+    expect(followed()).toBeNull();
     jobs.r1 = done("r1");
     await poll();
     expect(editor.onResult).not.toHaveBeenCalled();
@@ -238,7 +240,7 @@ describe("a repaint started elsewhere", () => {
     await show();
     expect(shown()).toContain("photoRepainting");
     expect(textOf(generateButton())).toBe("generating");
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
     jobs.r1 = done("r1");
     api.listRepaintHistory.mockResolvedValue([{ asset_id: "asset r1", output_path: "/photos/r1.png" }]);
     await poll();
@@ -259,7 +261,7 @@ describe("a repaint started elsewhere", () => {
     await hears();
     expect(shown()).toContain("photoRepainting");
     expect(textOf(generateButton())).toBe("generating");
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
     jobs.r1 = jobs.latest = done("r1");
     listed();
     await poll();
@@ -278,10 +280,10 @@ describe("a repaint started elsewhere", () => {
 
   it("is followed behind another tool too, and shown there when that is left while it runs", async () => {
     await hears({ followed: null });
-    expect(editor.followed.current).toBeNull();
+    expect(followed()).toBeNull();
     await show({ repaintingAssetId: "shot" });
     expect(shown()).toContain("photoRepainting");
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
   });
 
   it("is listed when it was over before it could be asked about", async () => {
@@ -307,7 +309,7 @@ describe("a repaint started elsewhere", () => {
     jobs.latest = jobs.r2 = running("r2");
     await poll();
     expect(shown()).toContain("photoRepainting");
-    expect(editor.followed.current).toBe("r2");
+    expect(followed()).toBe("r2");
   });
 
   it("is no matter of this panel when the app hears of another photo's", async () => {
@@ -317,7 +319,7 @@ describe("a repaint started elsewhere", () => {
     await poll();
     expect(shown()).not.toContain("epainting");
     expect(textOf(generateButton())).toBe("generate");
-    expect(editor.followed.current).toBeNull();
+    expect(followed()).toBeNull();
   });
 
   it("does not hide one that is being started here", async () => {
@@ -346,11 +348,38 @@ describe("a repaint started elsewhere", () => {
       await generate();
       jobs.latest = jobs.r1;
       await show({ repaintingAssetId: "shot" });
-      expect(shown()).not.toContain("No API token");
       expect(shown()).toContain("photoRepainting");
       await fails();
+      expect(shown()).not.toContain("No API token");
       expect(shown()).toContain("HTTP 503: overloaded");
-      expect(editor.followed.current).toBe("r1");
+      expect(followed()).toBe("r1");
+    });
+
+    // The editor can be closed before the panel would have asked again.
+    it("is said here as soon as the app hears of it, once", async () => {
+      await hears();
+      api.listRepaintHistory.mockClear();
+      jobs.r1 = jobs.latest = failed("r1", "HTTP 503: overloaded");
+      await act(async () => editor.followed.current.failed("HTTP 503: overloaded"));
+      expect(shown()).toContain("HTTP 503: overloaded");
+      expect(shown()).not.toContain("photoRepainting");
+      expect(api.listRepaintHistory).toHaveBeenCalledTimes(1);
+      await act(async () => editor.followed.current.failed("HTTP 503: overloaded"));
+      await poll();
+      expect(api.listRepaintHistory).toHaveBeenCalledTimes(1);
+    });
+
+    // An agent asks again at once.
+    it("stays said while the next one runs, until that is done", async () => {
+      await hears();
+      jobs.r1 = failed("r1", "HTTP 503: overloaded");
+      jobs.latest = jobs.r2 = running("r2");
+      await poll();
+      expect(shown()).toContain("HTTP 503: overloaded");
+      expect(shown()).toContain("photoRepainting");
+      jobs.r2 = jobs.latest = done("r2");
+      await poll();
+      expect(shown()).not.toContain("HTTP 503");
     });
 
     it("is the app's to say where another tool is, though the panel is opened before it does", async () => {
@@ -358,15 +387,16 @@ describe("a repaint started elsewhere", () => {
       await fails();
       await show({ repaintingAssetId: "shot" });
       expect(shown()).not.toContain("HTTP 503");
-      expect(editor.followed.current).toBeNull();
+      expect(followed()).toBeNull();
     });
 
-    it("is said here where the panel was in front as it was last known to run: the app may have left it to it", async () => {
+    it("is the app's too where another tool was chosen since the panel last asked", async () => {
       await hears();
       await show({ repaintingAssetId: "shot", followed: null });
+      expect(followed()).toBeNull();
       await fails();
       await show({ repaintingAssetId: "shot" });
-      expect(shown()).toContain("HTTP 503: overloaded");
+      expect(shown()).not.toContain("HTTP 503");
     });
   });
 
@@ -380,7 +410,7 @@ describe("a repaint started elsewhere", () => {
     expect(shown()).toContain("otherRepainting");
     expect(textOf(generateButton())).toBe("generate");
     expect(editor.onStarted).not.toHaveBeenCalled();
-    expect(editor.followed.current).toBeNull();
+    expect(followed()).toBeNull();
 
     // Not this panel's to tell the end of; only that it is no longer in the way.
     jobs.r9 = failed("r9", "HTTP 503: overloaded");
@@ -388,7 +418,7 @@ describe("a repaint started elsewhere", () => {
     expect(shown()).not.toContain("otherRepainting");
     expect(shown()).not.toContain("HTTP 503");
     await generate();
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
   });
 
   it("does not take a start with it when it ends in the moment that is answered", async () => {
@@ -405,7 +435,7 @@ describe("a repaint started elsewhere", () => {
       over(done("r9"));
     });
     expect(textOf(generateButton())).toBe("generating");
-    expect(editor.followed.current).toBe("r1");
+    expect(followed()).toBe("r1");
   });
 
   it("does not take the place of one's own when it is heard of after the start", async () => {
