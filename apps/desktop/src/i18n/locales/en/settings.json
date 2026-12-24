@@ -35,7 +35,7 @@
     "subtitle": "Describe a photo in Chinese or English. Build an index after installation.",
     "model": "Chinese-CLIP ViT-B/16 · 191 MB",
     "installed": "Chinese-CLIP ViT-B/16 · Installed",
-    "installedHint": "After indexing, use Search by meaning beside the search box.",
+    "installedHint": "After indexing, use Search by description beside the search box.",
     "sourceHint": "From Xenova on Hugging Face. Offline imports verify model_uint8.onnx and tokenizer.json against this version.",
     "source": "View model files ↗",
     "unavailable": "This build doesn’t include the local search runtime. Keyword search is still available.",

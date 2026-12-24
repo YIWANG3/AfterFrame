@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { TextSearch, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { parseDescription } from "../../shared/semanticDescription.mjs";
 import api from "../api";
+import useSemanticStatus from "../hooks/useSemanticStatus";
+import SearchPreparation from "./SearchPreparation";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
@@ -24,6 +26,17 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
   const [description, setDescription] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const info = useSemanticStatus(catalogPath, true);
+  const canSearch = info?.available && info.installed && info.indexed > 0;
+  // Enter can arrive before the first count. It can request a search, never
+  // a download or a preparation job.
+  const earlySearch = useRef(false);
+  const searchWhenReady = useEffectEvent(() => {
+    if (!info || !earlySearch.current) return;
+    earlySearch.current = false;
+    if (canSearch) void submit();
+  });
+  useEffect(() => { searchWhenReady(); }, [info]);
 
   const [facets, setFacets] = useState(null);
   const vocabulary = useRef(null);
@@ -60,6 +73,7 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
       });
       if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query, metadataOnly: filtersOnly, strongOnly: options.strongOnly });
+      else if (info?.job?.active) setError("partial");
       else if (!hasIndex) setError("empty");
       else if (options.strongOnly && (scored || intent || (within && scope))) {
         setError(intent || (within && scope) ? "emptyStrongFiltered" : "emptyStrong");
@@ -77,7 +91,7 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
   return (
     <Modal size="w-full max-w-[448px]" onClose={close}
       cardProps={{ role: "dialog", "aria-label": t("title"), "data-testid": "semantic-dialog", [TOP_LAYER_ATTR]: "true" }}>
-      <div className="p-4">
+      <div className="max-h-[90vh] overflow-y-auto p-4">
         <div className="mb-3 flex items-center gap-2">
           <TextSearch size={17} className="text-accent" />
           <h2 className="flex-1 text-sm font-semibold text-text">{t("title")}</h2>
@@ -86,16 +100,23 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
         <div className="flex items-center gap-2">
           <input type="text" autoFocus aria-label={t("title")} placeholder={t("placeholder")} maxLength={512}
             className="h-8 min-w-0 flex-1 rounded-md border border-border bg-app px-2 text-[13px] text-text outline-none placeholder:text-muted2 focus:border-accent"
-            value={description} readOnly={busy} onChange={(event) => { setDescription(event.target.value); setError(null); }}
+            value={description} readOnly={busy} onChange={(event) => {
+              earlySearch.current = false;
+              setDescription(event.target.value);
+              setError(null);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
-                void submit();
+                if (canSearch) void submit();
+                else if (!info) earlySearch.current = true;
               }
             }} />
-          <Button size="sm" variant="primary" disabled={busy || !description.trim()} onClick={submit}>
-            {busy ? <Spinner className="h-4 w-4" /> : t("submit")}
-          </Button>
+          {canSearch && (
+            <Button size="sm" variant="primary" disabled={busy || !description.trim()} onClick={submit}>
+              {busy ? <Spinner className="h-4 w-4" /> : t(info.indexed < info.total ? "searchReady" : "submit")}
+            </Button>
+          )}
         </div>
         {scope && (
           <label className="mt-3 flex items-center gap-2 text-xs text-text">
@@ -130,8 +151,11 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
             {t("strongOnly")}
           </label>
         )}
-        {!metadataOnly && <p className="mt-3 text-[11px] leading-relaxed text-muted">{t(strongOnly ? "strongHint" : "hint")}</p>}
-        {error && <p role="alert" className="mt-2 text-xs text-rose-500">{t(error)}</p>}
+        {!metadataOnly && canSearch && <p className="mt-3 text-[11px] leading-relaxed text-muted">{t(strongOnly ? "strongHint" : "hint")}</p>}
+        <SearchPreparation catalogPath={catalogPath} info={info} busy={busy} hasQuery={!!description.trim()} onPrepared={submit} />
+        {error && (error !== "partial" || info?.job?.active) && (
+          <p role="alert" className="mt-2 text-xs text-rose-500">{t(error)}</p>
+        )}
       </div>
     </Modal>
   );
