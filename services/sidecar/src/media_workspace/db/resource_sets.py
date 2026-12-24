@@ -214,6 +214,14 @@ def list_singleton_primary_resource_sets(connection: sqlite3.Connection) -> list
     ).fetchall()
 
 
+def _is_independent(member: sqlite3.Row | dict) -> bool:
+    """Whether a member of a stack was made of no other one, as far as is
+    known. An AI repaint always was of one: where it has none, that one has
+    left the library since."""
+    made_of_one = member["role"] == "version" and member["version_kind"] == "ai_repaint"
+    return not member["parent_asset_id"] and not made_of_one
+
+
 def list_incorrectly_merged_resource_sets(connection: sqlite3.Connection) -> list[dict]:
     """Find resource sets containing multiple independent exports from different directories.
 
@@ -247,7 +255,7 @@ def list_incorrectly_merged_resource_sets(connection: sqlite3.Connection) -> lis
 
         # Check: are there members WITHOUT a parent_asset_id (independent imports)
         # from DIFFERENT directories?
-        independent_members = [m for m in members if not m["parent_asset_id"]]
+        independent_members = [m for m in members if _is_independent(m)]
         if len(independent_members) < 2:
             continue
 
@@ -495,7 +503,7 @@ def split_incorrectly_merged_sets(connection: sqlite3.Connection, commit: bool =
     split_count = 0
     for merged in list_incorrectly_merged_resource_sets(connection):
         set_id = merged["set_id"]
-        independent = [m for m in merged["members"] if not m["parent_asset_id"]]
+        independent = [m for m in merged["members"] if _is_independent(m)]
         for member in independent[1:]:
             connection.execute(
                 "DELETE FROM resource_set_items WHERE set_id = ? AND asset_id = ?",

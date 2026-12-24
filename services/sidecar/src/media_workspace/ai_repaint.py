@@ -268,7 +268,10 @@ def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Pat
             os.replace(file, resolved)
         except OSError:
             # A folder can let files be written to it and none be renamed or
-            # deleted (a share, an ACL). The picture has been paid for.
+            # deleted (a share, an ACL). The picture has been paid for. What
+            # stays there of the other file takes no room.
+            with contextlib.suppress(OSError):
+                os.truncate(file, 0)
             resolved.write_bytes(image_bytes)
     return resolved
 

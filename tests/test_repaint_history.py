@@ -158,8 +158,10 @@ class WhoseRepaintTest(RepaintHistoryCase):
         second = self.repaint(self.at[first])
         self.move(photo, "trip/shot.jpg")
         self.remove(first)
-        self.assertEqual(self.listed("trip/shot.jpg"), {second: None})
-        self.assertEqual(self.versions_of("trip/shot.jpg"), [second])
+        for _ in range(2):
+            self.assertEqual(self.listed("trip/shot.jpg"), {second: None})
+            self.assertEqual(self.versions_of("trip/shot.jpg"), [second])
+            self.opened_again()  # and is not taken out of the photo's stack for being in another folder
 
     def test_a_renamed_photo_keeps_its_repaints_and_the_one_in_its_place_has_none(self) -> None:
         for older in (False, True):

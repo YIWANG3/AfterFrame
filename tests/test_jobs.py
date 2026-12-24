@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from media_workspace.ai_repaint import _write_output_bytes
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import (
     connect,
@@ -625,6 +626,13 @@ class AiRepaintFileTest(AiRepaintCase):
         self.assertEqual((job["status"], job["error"]), ("succeeded", None))
         self.assertEqual(self.output.read_bytes(), self.answer)
         self.assertEqual(self._names(), sorted(["demo.afcatalog", "shot.jpg", self.output.name]))
+
+    def test_nor_does_a_second_copy_of_it_stay_where_nothing_can_be_deleted_either(self) -> None:
+        refusal = PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        with patch("os.replace", side_effect=refusal), patch.object(Path, "unlink", side_effect=refusal):
+            _write_output_bytes(self.output, self.answer, "image/png")
+        self.assertEqual(self.output.read_bytes(), self.answer)
+        self.assertEqual([path.stat().st_size for path in self.root.glob(".afterframe-*")], [0])
 
 
 class AiRepaintFolderTest(unittest.TestCase):
