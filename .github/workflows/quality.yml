@@ -97,7 +97,7 @@ jobs:
     # MAC_E2E_RUNNER=auto prefers the idle mini when it is online or recently
     # ran a job. It also takes overflow when GitHub's Macs are busy.
     # `mini` requests the mini explicitly. Unset and forks use GitHub's Macs.
-    # .github/scripts/route-mac-e2e.mjs has the rules and what it reads.
+    # .github/scripts/route-e2e.mjs has the rules and what it reads.
     # Only reserve a turn for runs that need a Mac. Other runs look for
     # this job by name until the Mac job appears.
     name: route
@@ -123,7 +123,7 @@ jobs:
           FORK: ${{ github.event.pull_request.head.repo.fork || false }}
           GITHUB_TOKEN: ${{ github.token }}
           RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-        run: node .github/scripts/route-mac-e2e.mjs
+        run: node .github/scripts/route-e2e.mjs mac
 
   electron-e2e-shard:
     # macOS 15+: the Swift helpers use current AVFoundation APIs and carry no
@@ -381,6 +381,38 @@ jobs:
           echo "checks: $RESULT, outside the app: $OUTSIDE_APP"
           test "$RESULT" = success || { test "$RESULT" = skipped && test "$OUTSIDE_APP" = true; }
 
+  route-windows:
+    # Where the Windows E2E runs: in three shards on GitHub's machines, or the
+    # whole suite in one job on the Windows PC, a self-hosted runner labelled
+    # `afterframe-windows` and nothing else: a six-core desktop with Intel
+    # graphics, where GitHub's machines have none. The same rules as `route`,
+    # by the variable WINDOWS_E2E_RUNNER (auto, pc, or unset). A job of its
+    # own, so that re-running one route leaves the other system's result.
+    name: route-windows
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+      shards: ${{ steps.pick.outputs.shards }}
+      total: ${{ steps.pick.outputs.total }}
+      args: ${{ steps.pick.outputs.args }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - id: pick
+        env:
+          WINDOWS_E2E_RUNNER: ${{ vars.WINDOWS_E2E_RUNNER }}
+          FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: node .github/scripts/route-e2e.mjs windows
+
   windows-e2e-shard:
     # The whole Electron E2E suite on Windows, as electron-e2e runs it on the
     # Mac. Until this job, the specs ran on Windows only by hand on a dev box,
@@ -388,26 +420,35 @@ jobs:
     # Meta+,, fixed in #208) went unseen for days. In three shards, as the Mac
     # suite is in four (about 23 minutes on one runner, 2026-11-30); the check
     # is `windows-e2e` below.
-    name: windows-e2e (${{ matrix.shard }}/3)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
-    runs-on: windows-latest
+    name: windows-e2e (${{ matrix.shard }}/${{ needs.route-windows.outputs.total }})
+    needs: [changes, route-windows]
+    if: ${{ !cancelled() && needs.route-windows.result == 'success' && needs.changes.outputs.outside_app != 'true' }}
+    runs-on: ${{ needs.route-windows.outputs.runner }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(needs.route-windows.outputs.shards) }}
     env:
       PYTHONUTF8: "1"
     steps:
       - name: Keep LF line endings
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - if: runner.environment == 'github-hosted'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: services/sidecar/pyproject.toml
+      # The PC has its own Python 3.12: setup-python's Windows builds run the
+      # installer, which replaces one of the same version already there. A
+      # fresh environment each run, as on the Mac mini.
+      - name: Python 3.12 (Windows PC)
+        if: runner.environment == 'self-hosted'
+        run: |
+          py -3.12 -m venv "$env:RUNNER_TEMP\python"
+          "$env:RUNNER_TEMP\python\Scripts" >> $env:GITHUB_PATH
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -461,8 +502,11 @@ jobs:
       # miss by seconds. A spec that passes on its retry is listed as flaky.
       - name: Run Electron E2E
         env:
-          AFTERFRAME_E2E_SHARD: win:${{ matrix.shard }}/3
-        run: npm run e2e:only --prefix apps/desktop -- --retries=1
+          AFTERFRAME_E2E_SHARD: win:${{ matrix.shard }}/${{ needs.route-windows.outputs.total }}
+          # The PC's screen is set to 150 %, which leaves the windows too small
+          # for the specs. At 1 they are as on GitHub's machines.
+          AFTERFRAME_E2E_DPR: ${{ runner.environment == 'self-hosted' && '1' || '' }}
+        run: npm run e2e:only --prefix apps/desktop -- --retries=1 ${{ needs.route-windows.outputs.args }}
       - name: Upload E2E failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

@@ -7,22 +7,26 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { countBusy, decide, outputs } from "./route-mac-e2e.mjs";
+import { countBusy, decide as decideFor, MAC, outputs as outputsFor, WINDOWS } from "./route-e2e.mjs";
 
-const SCRIPT = fileURLToPath(new URL("./route-mac-e2e.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("./route-e2e.mjs", import.meta.url));
 const job = (status, label) => ({ status, labels: [label] });
+// Most cases are about the Mac; the ones for the PC say so.
+const decide = (state) => decideFor(MAC, state);
+const outputs = (ours) => outputsFor(MAC, ours);
 
-test("only Mac jobs waiting for a runner or running on one count, GitHub's and the mini's apart", () => {
+test("only this system's jobs waiting for a runner or running on one count, GitHub's and ours apart", () => {
   const jobs = [
     job("in_progress", "macos-15"), job("queued", "macos-14"), job("completed", "macos-15"),
     job("in_progress", "afterframe-mini"), job("queued", "afterframe-mini"),
     job("in_progress", "ubuntu-latest"), job("queued", "windows-latest"), { status: "queued" },
   ];
-  assert.deepEqual(countBusy(jobs), { hostedBusy: 2, miniBusy: 2 });
+  assert.deepEqual(countBusy(jobs, MAC), { hostedBusy: 2, oursBusy: 2 });
+  assert.deepEqual(countBusy([...jobs, job("queued", "afterframe-windows")], WINDOWS), { hostedBusy: 1, oursBusy: 1 });
 });
 
 test("auto prefers an online idle mini and still uses it for overflow without a status token", () => {
-  const auto = (hostedBusy, miniBusy, miniOnline) => decide({ mode: "auto", fork: false, hostedBusy, miniBusy, miniOnline }).mini;
+  const auto = (hostedBusy, oursBusy, online) => decide({ mode: "auto", fork: false, hostedBusy, oursBusy, online }).ours;
   assert.equal(auto(0, 0), false);
   assert.equal(auto(1, 0), false);
   assert.equal(auto(0, 0, true), true);
@@ -33,40 +37,40 @@ test("auto prefers an online idle mini and still uses it for overflow without a 
   assert.equal(auto(4, 0, false), false);   // the token says it's offline
   assert.equal(auto(4, 0, true), true);
   assert.equal(auto(undefined, undefined), false);   // nothing read: as before
-  assert.equal(decide({ mode: "auto", hostedBusy: 5, miniBusy: 0, earlierRoute: true, miniOnline: true }).mini, false);
-  assert.equal(decide({ mode: "auto", hostedBusy: 5, miniBusy: 0, earlierRoute: true }).mini, false);
+  assert.equal(decide({ mode: "auto", hostedBusy: 5, oursBusy: 0, earlierRoute: true, online: true }).ours, false);
+  assert.equal(decide({ mode: "auto", hostedBusy: 5, oursBusy: 0, earlierRoute: true }).ours, false);
 });
 
 test("a fork never goes to the mini, whatever the variable says", () => {
   for (const mode of ["auto", "mini", ""]) {
-    assert.equal(decide({ mode, fork: true, hostedBusy: 5, miniBusy: 0, miniOnline: true, recentMini: true }).mini, false, mode);
+    assert.equal(decide({ mode, fork: true, hostedBusy: 5, oursBusy: 0, online: true, recent: true }).ours, false, mode);
   }
 });
 
 test("mini always takes it unless it is known to be offline; unset or anything else never", () => {
-  assert.equal(decide({ mode: "mini", fork: false }).mini, true);
-  assert.equal(decide({ mode: "mini", fork: false, miniOnline: false }).mini, false);
-  assert.equal(decide({ mode: "", fork: false, hostedBusy: 5, miniBusy: 0 }).mini, false);
-  assert.equal(decide({ mode: "on", fork: false, hostedBusy: 5, miniBusy: 0 }).mini, false);
+  assert.equal(decide({ mode: "mini", fork: false }).ours, true);
+  assert.equal(decide({ mode: "mini", fork: false, online: false }).ours, false);
+  assert.equal(decide({ mode: "", fork: false, hostedBusy: 5, oursBusy: 0 }).ours, false);
+  assert.equal(decide({ mode: "on", fork: false, hostedBusy: 5, oursBusy: 0 }).ours, false);
 });
 
 test("the outputs: four shards on macos-15, or one job of three workers on the mini", () => {
-  assert.deepEqual(outputs(false), { runner: "macos-15", shards: "[1, 2, 3, 4]", total: "4", args: "" });
+  assert.deepEqual(outputs(false), { runner: "macos-15", shards: "[1,2,3,4]", total: "4", args: "" });
   assert.deepEqual(outputs(true), { runner: "afterframe-mini", shards: "[1]", total: "1", args: "--workers=3 --retries=1" });
   assert.deepEqual(JSON.parse(outputs(false).shards), [1, 2, 3, 4]);
 });
 
 // The script as the route job runs it, against a stand-in for GitHub's API.
-async function run(env, api) {
+async function run(env, api, system = "mac") {
   const server = createServer((request, response) => {
     const body = api(new URL(request.url, "http://x"), request.headers.authorization);
     response.writeHead(body ? 200 : 500, { "Content-Type": "application/json" }).end(JSON.stringify(body || {}));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const dir = mkdtempSync(path.join(tmpdir(), "route-mac-e2e-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "route-e2e-"));
   try {
     const output = path.join(dir, "output");
-    const { stdout } = await promisify(execFile)(process.execPath, [SCRIPT], {
+    const { stdout } = await promisify(execFile)(process.execPath, [SCRIPT, system], {
       env: {
         PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
         GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: "100", GITHUB_TOKEN: "github-token", ...env,
@@ -238,7 +242,7 @@ test("auto when the API fails: GitHub's Macs, with a warning", async () => {
 
 test("auto falls back to GitHub when a configured status check fails, even under load", async () => {
   const { out, stdout } = await run({ MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token" }, busyRepo);
-  assert.match(stdout, /::warning::The mini's status couldn't be read/);
+  assert.match(stdout, /::warning::The status of the mini couldn't be read/);
   assert.deepEqual(out, outputs(false));
 });
 
@@ -248,4 +252,33 @@ test("a fork's run asks nothing and stays on GitHub's Macs", async () => {
   const { out } = await run(env, (url) => { asked++; return busyRepo(url); });
   assert.equal(asked, 0);
   assert.deepEqual(out, outputs(false));
+});
+
+test("the PC: three shards on windows-latest, or one job of four workers; it takes no overflow", () => {
+  assert.deepEqual(outputsFor(WINDOWS, false), { runner: "windows-latest", shards: "[1,2,3]", total: "3", args: "" });
+  assert.deepEqual(outputsFor(WINDOWS, true), { runner: "afterframe-windows", shards: "[1]", total: "1", args: "--workers=4 --retries=1" });
+  const auto = (state) => decideFor(WINDOWS, { mode: "auto", fork: false, hostedBusy: 0, oursBusy: 0, ...state }).ours;
+  assert.equal(auto({ recent: true }), true);
+  assert.equal(auto({ hostedBusy: 40 }), false);   // GitHub has more; no reason to try a PC that may be off
+  assert.equal(auto({ recent: true, oursBusy: 1 }), false);
+  assert.equal(auto({ online: true }), true);
+  assert.equal(auto({ online: false }), false);
+  assert.equal(decideFor(WINDOWS, { mode: "pc" }).ours, true);
+  assert.equal(decideFor(WINDOWS, { mode: "mini" }).ours, false);
+  for (const mode of ["auto", "pc", ""]) assert.equal(decideFor(WINDOWS, { mode, fork: true, hostedBusy: 0, oursBusy: 0, recent: true }).ours, false);
+});
+
+test("the PC goes by its own variable, route job and recent jobs, not the mini's", async () => {
+  const ago = new Date(Date.now() - 60_000).toISOString();
+  const passed = (label) => ({ ...job("completed", label), conclusion: "success", completed_at: ago });
+  const pc = { WINDOWS_E2E_RUNNER: "auto" };
+  const onPc = await run(pc, quietRepo([], [passed("afterframe-windows")]), "windows");
+  assert.match(onPc.stdout, /Windows E2E on the Windows PC: the PC has no waiting or running jobs and ran a job within 24 hours/);
+  assert.deepEqual(onPc.out, outputsFor(WINDOWS, true));
+  const hosted = outputsFor(WINDOWS, false);
+  assert.deepEqual((await run(pc, quietRepo([], [passed("afterframe-mini")]), "windows")).out, hosted);
+  assert.deepEqual((await run({ MAC_E2E_RUNNER: "auto" }, quietRepo([], [passed("afterframe-windows")]), "windows")).out, hosted);
+  const choosing = { ...job("in_progress", "ubuntu-latest"), name: "route-windows" };
+  assert.deepEqual((await run(pc, quietRepo([choosing], [passed("afterframe-windows")]), "windows")).out, hosted);
+  assert.deepEqual((await run(pc, quietRepo([{ ...choosing, name: "route" }], [passed("afterframe-windows")]), "windows")).out, outputsFor(WINDOWS, true));
 });
