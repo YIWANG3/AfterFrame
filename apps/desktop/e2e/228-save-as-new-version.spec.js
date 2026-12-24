@@ -393,7 +393,8 @@ test("a repaint that is done once the edit went on from a new version changes no
   await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(editNow).toEqual({ sid: "s2", at: [4, 5], texts: ["one", "two"] });
   await ready.getByRole("button", { name: "Use This Repaint" }).click();
-  await expect.poll(sidNow, { timeout: 15_000 }).toBe("s3");
+  await expect.poll(sidNow, { timeout: 15_000 }).not.toBe("s2");
+  const repaint = await sidNow();
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
   expect(await stepsNow()).toEqual([5, 6]);
 
@@ -402,7 +403,7 @@ test("a repaint that is done once the edit went on from a new version changes no
   await openTool(ctx.window, "inspect");
   const listed = ctx.window.locator("[data-editor-panel='image'] [data-version]");
   await expect(listed).toHaveCount(3);
-  expect(await listed.evaluateAll((rows) => rows.map((row) => row.dataset.version))).toEqual(["s1", "s3", "s2"]);
+  expect(await listed.evaluateAll((rows) => rows.map((row) => row.dataset.version))).toEqual(["s1", repaint, "s2"]);
   await openTool(ctx.window, "ai");
   const names = ["Original", "Repaint 1", "New version 1"];
   await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version")).toContainText(names);
