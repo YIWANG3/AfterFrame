@@ -1,4 +1,4 @@
-// Which panel Properties shows for what is selected, and each panel's sections in order.
+// Which panel Properties shows for what is selected.
 
 import { describe, expect, it } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
@@ -9,7 +9,7 @@ import { FRAME_ID } from "../doc/legacy";
 import { elementKeys } from "../doc/resolveInstance";
 import { openBoard, ownText } from "../doc/testing/boardEdit";
 import { createDefaultLayer } from "../textState";
-import { kindsOf, panelFor, panelOf, sectionsOf } from "./panelOf";
+import { kindsOf, panelFor, panelOf } from "./panelOf";
 
 const edit = openBoard()
   .template(componentFromBuiltin({ id: "bar-id" }))
@@ -44,26 +44,5 @@ describe("Properties' panel", () => {
     expect(panelOf(doc, new Set([IDS.photo, IDS.artboard]))).toBe("multi");
     expect(panelFor(["photo", "photo"])).toBe("multi");
     expect(panelOf(doc, ["g", IDS.placed])).toBe("multi");
-  });
-});
-
-describe("each panel's sections", () => {
-  it("are in the panel's order, with what there is", () => {
-    expect(sectionsOf("artboard")).toEqual(["templates", "artboard", "add"]);
-    expect(sectionsOf("artboard", { camera: true })).toEqual(["templates", "artboard", "camera", "add"]);
-    expect(sectionsOf("instance")).toEqual(["templates"]);
-    expect(sectionsOf("instance", { camera: true })).toEqual(["templates", "camera"]);
-    expect(sectionsOf("image")).toEqual(["crop", "cutout", "repaint", "depth"]);
-    expect(sectionsOf("image", { lut: true, versions: true })).toEqual(["crop", "lut", "cutout", "repaint", "versions", "depth"]);
-    expect(sectionsOf("image", { style: true })).toEqual(["crop", "cutout", "repaint", "style", "depth"]);
-    expect(sectionsOf("image", { versions: true, style: true })).toEqual(["crop", "cutout", "repaint", "versions", "style", "depth"]);
-    expect(sectionsOf("layer")).toEqual(["inspector"]);
-    expect(sectionsOf("layer", { element: true })).toEqual(["template", "element", "inspector"]);
-    expect(sectionsOf("multi")).toEqual([]);
-    expect(sectionsOf("multi", { align: true })).toEqual(["align"]);
-    // A text and a wash: nothing to align, two that have an opacity.
-    expect(sectionsOf("multi", { opacity: true })).toEqual(["opacity"]);
-    expect(sectionsOf("multi", { align: true, opacity: true })).toEqual(["align", "opacity"]);
-    expect(sectionsOf("group")).toEqual(["opacity"]);
   });
 });

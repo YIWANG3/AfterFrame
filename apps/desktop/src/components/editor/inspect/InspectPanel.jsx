@@ -20,7 +20,6 @@ import ImageInspector from "./ImageInspector";
 import InstanceInspector from "./InstanceInspector";
 import SelectionSection from "./SelectionSection";
 import TemplateHeader from "./TemplateHeader";
-import { sectionsOf } from "./panelOf";
 
 /**
  * @param {object} props
@@ -32,7 +31,8 @@ import { sectionsOf } from "./panelOf";
  *   template: of a template's element, TemplateHeader's props; null of any other layer
  *   isAttached(id): whether a layer is on the photo; styleBasis: what the sizes of a text are
  *     shown against (EditorOverlay's): for the look of a text on it, kept for the next one
- *   align, opacity: SelectionSection's, of a group or of two and more
+ *   align, opacity: SelectionSection's, of a group or of two and more; null where the
+ *     selection has none
  */
 export default function InspectPanel({
   panel,
@@ -52,9 +52,6 @@ export default function InspectPanel({
   canRedo = false,
 }) {
   const { t } = useTranslation("editor");
-  const sections = sectionsOf(panel, {
-    camera: !!artboard.canvasMockup, element: !!template, lut: !!image.hasLut, versions: !!image.versions, style: !!image.style, align: !!align, opacity: !!opacity,
-  });
   useRememberTextStyle(panel === "layer" ? layer : null, isAttached, styleBasis);
   const update = useLayerUpdate(inspector.onPatchCoalesced);
 
@@ -67,19 +64,19 @@ export default function InspectPanel({
         {panel === "image" && <ImageInspector {...image} />}
         {panel === "layer" && (
           <>
-            {sections.includes("template") && <TemplateHeader {...template} />}
+            {template && <TemplateHeader {...template} />}
             {isTextLayer(layer) && <PresetStrip value={layer.preset} onPick={({ name, style }) => update(layer.id, { ...style, preset: name })} />}
             <LayerInspector layer={layer} {...inspector} />
           </>
         )}
-        <SelectionSection t={t} align={sections.includes("align") ? align : null} opacity={sections.includes("opacity") ? opacity : null} />
+        <SelectionSection t={t} align={align} opacity={opacity} />
       </div>
 
       {/* Footer: Reset takes the template off, as Clear does, where the templates are. */}
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         {panel === "instance" && <FooterButton icon={RotateCcw} label={t("text.reset")} onClick={onReset} />}
-        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} />
-        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} />
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
       </div>
     </>
   );

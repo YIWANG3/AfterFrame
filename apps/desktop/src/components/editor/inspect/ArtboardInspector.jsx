@@ -69,7 +69,7 @@ export default function ArtboardInspector({
   // Split opened from the artboard's section, given the button pressed; `canOpen`: whether it
   // can be, once the edit has begun.
   onSplit,
-  canOpen = true,
+  canOpen,
   // The colours the photo lends a background, as the swatch shows them, and a
   // function that gives them as they are at that moment.
   bgPalette,
@@ -134,8 +134,8 @@ export default function ArtboardInspector({
       {/* Footer: Reset takes the template off, as Clear does. */}
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         <FooterButton icon={RotateCcw} label={t("text.reset")} onClick={onReset} />
-        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} />
-        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} />
+        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
+        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
       </div>
     </>
   );

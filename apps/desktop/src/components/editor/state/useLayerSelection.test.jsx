@@ -1,7 +1,7 @@
 // The editor's selection, on React itself (StrictMode runs its effect twice): what it
 // keeps of the document as that changes.
 
-import { act, StrictMode, useState } from "react";
+import { act, StrictMode, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { componentFromBuiltin } from "../doc/components";
@@ -40,8 +40,10 @@ function opened() {
 let root;
 let selection; // what the hook returned last
 let show; // the document and layout it is given from now on
+let drawn; // called once these are
 beforeEach(() => {
   root = createRoot(stubDocument());
+  drawn = null;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -52,6 +54,7 @@ function Host({ first }) {
   const [edit, setEdit] = useState(first);
   show = (next) => act(() => setEdit(next));
   selection = useLayerSelection(edit);
+  useLayoutEffect(() => drawn?.(setEdit), [edit]);
   return null;
 }
 function mount(first) {
@@ -61,6 +64,22 @@ const edit = (h) => ({ doc: h.live.doc, layout: h.layoutOf(h.live.doc) });
 const selected = () => [...selection.selectedIds].sort();
 
 describe("useLayerSelection", () => {
+  it("keeps what was made and selected right after a change, before anything else of that is done", () => {
+    const h = opened();
+    mount(edit(h));
+    h.commitLayers([...h.layers, createDefaultLayer({ id: "b", text: "b" })]);
+    const changed = edit(h);
+    h.commitLayers([...h.layers, createDefaultLayer({ id: "c", text: "c" })]);
+    const madeNext = edit(h);
+    drawn = (setEdit) => {
+      drawn = null;
+      setEdit(madeNext);
+      selection.selectLayers(["c"]);
+    };
+    show(changed);
+    expect(selected()).toEqual(["c"]);
+  });
+
   it("keeps any row of the document: a hidden node, the photo, the artboard, the instance, an element", () => {
     const h = opened();
     mount(edit(h));

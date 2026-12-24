@@ -49,7 +49,7 @@ describe("the artboard's panel", () => {
       const { type, props: given } = opened({ onSplit() {}, ...props }).find((el) => el.type === ArtboardSection);
       return elementsOf(hookHost(type, given).tree).find((el) => el.props.testId === "artboard-split").props.locked === false;
     };
-    expect([canSplit(), canSplit({ canOpen: true }), canSplit({ canOpen: false })]).toEqual([true, true, false]);
+    expect([canSplit({ canOpen: true }), canSplit({ canOpen: false })]).toEqual([true, false]);
   });
 
   // They are the photo's, in the panel it has when it is selected.

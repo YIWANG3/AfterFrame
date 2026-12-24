@@ -387,8 +387,8 @@ export default function TextCanvas({
   // are typed, { byKey } by one of those keys or not (a press elsewhere). Not told of a text
   // that was double-clicked.
   typeIn = null,
-  onTypeInTaken = null,
-  onTypingEnded = null,
+  onTypeInTaken,
+  onTypingEnded,
   // (id, text) the words typed in that text, as they are typed (its draft: the layer canvas
   // draws them).
   onDraft = null,
@@ -457,7 +457,7 @@ export default function TextCanvas({
     setEditFrom({ pinned: null, edge: null });
     setEditingId(typeIn);
     setGivenId(typeIn);
-    onTypeInTaken?.();
+    onTypeInTaken();
   }, [typeIn, layers, onTypeInTaken]);
   // A drag still held as it is taken down moves nothing more, and a press is no click: the
   // layer of that id, and the photo, can be another document's by then.
@@ -667,7 +667,7 @@ export default function TextCanvas({
       onPatch({ [layerId]: { text: newText } });
       onLayersCommit?.(); // text edit is one undoable step
     }
-    if (givenId === layerId) onTypingEnded?.({ byKey });
+    if (givenId === layerId) onTypingEnded({ byKey });
   }, [onPatch, onLayersCommit, givenId, onTypingEnded]);
 
   if (!imageRect) return null;

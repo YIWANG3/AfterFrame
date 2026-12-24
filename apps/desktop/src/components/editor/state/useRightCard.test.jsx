@@ -219,6 +219,8 @@ describe("a page", () => {
     does(({ openPage }) => openPage("repaint"));
     does(({ pick }) => pick(new Set(["words"])));
     expect([card.page, card.usedRepaint]).toEqual([null, true]);
+    does(({ openPage }) => openPage("lut")); // whose state is kept under another page too
+    expect([card.page, card.usedRepaint]).toEqual(["lut", true]);
   });
 
   it("is closed by what it was open for only while it is the one open", () => {
@@ -255,6 +257,12 @@ describe("two calls in one event", () => {
     });
     expect(now()).toEqual({ mode: "properties", page: "frames", isEntered: false, selected: [PHOTO] });
     expect(card.pageRef.current.ids).toEqual(new Set([PHOTO]));
+  });
+
+  it("see each other: a page opened and closed again by what it was open for", () => {
+    show();
+    expect(does(({ openPage, closePage, pageRef }) => [openPage("frames"), closePage(pageRef.current), closePage(pageRef.current)])).toEqual([true, true, false]);
+    expect(card.page).toBe(null);
   });
 
   it("see each other: a second press of the way back is none", () => {

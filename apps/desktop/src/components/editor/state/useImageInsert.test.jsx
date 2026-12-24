@@ -1,5 +1,5 @@
-// A picture from a file: asked for on one photo and put on that photo or on none, as soon as
-// it is decoded and the edit can take it.
+// A picture from a file: asked for on one photo and put on that photo or on none, once it is
+// decoded and nothing of the edit is in the user's hand.
 
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,7 +17,7 @@ vi.mock("../../../api", () => ({
 
 import { useImageInsert } from "./useImageInsert";
 
-const PARIS = { path: "/Users/me/Paris.v2.jpg", name: "Paris.v2.jpg" };
+const PARIS = { path: "/a.afcatalog/edit-assets/9f/9f86.jpg", name: "Paris.v2.jpg" };
 const URL_OF = "blob:https://app/1";
 
 function stubDocument() {
@@ -35,6 +35,7 @@ let props;
 let log; // what was done to the edit, in order
 let decoding; // path → what ends its decode
 let revoked;
+let isIdle; // nothing in hand
 function Host(hookProps) {
   insertImage = useImageInsert(hookProps);
   return null;
@@ -45,6 +46,11 @@ const show = (patch = {}) => {
 };
 const choose = (picked = PARIS) => act(async () => picker.answer(picked));
 const image = (path) => ({ src: `media://${path}?r=1`, naturalWidth: 300, naturalHeight: 200 });
+// What waits looks again every so often.
+const letGo = () => {
+  isIdle = true;
+  return act(() => vi.advanceTimersByTimeAsync(60));
+};
 const decode = (path = PARIS.path, img = image(path)) => act(async () => decoding.get(path)(img));
 
 beforeEach(async () => {
@@ -52,14 +58,15 @@ beforeEach(async () => {
   log = [];
   decoding = new Map();
   revoked = [];
+  isIdle = true;
+  vi.useFakeTimers();
   root = createRoot(stubDocument());
   vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => revoked.push(url));
   props = {
-    owner: "photo 1", canPut: true,
-    stickerImageCache: { fresh: (path) => new Promise((resolve) => { decoding.set(path, resolve); }) },
+    owner: "photo 1", isIdle: () => isIdle,
+    stickerImageCache: { ready: (path) => new Promise((resolve) => { decoding.set(path, resolve); }) },
     beforePut: () => log.push("landed"),
     putPicture: ({ path, img, name }) => log.push({ path, img, name }),
-    pictureLoaded: (path) => log.push(`loaded ${path}`),
     pushToast: ({ title, message, tone }) => log.push([title, message, tone]),
     t: (key) => key,
   };
@@ -67,12 +74,12 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 const put = (path = PARIS.path, name = "Paris.v2") => ["landed", { path, img: image(path), name }];
-const LOADED = `loaded ${PARIS.path}`;
 
 describe("a picture chosen", () => {
   it("is put once it is decoded, by its path and by its name without the extension", async () => {
@@ -80,9 +87,10 @@ describe("a picture chosen", () => {
     await choose();
     expect(log).toEqual([]);
     await decode();
-    expect(log).toEqual([LOADED, ...put()]);
+    expect(log).toEqual(put());
     await show();
-    expect(log).toHaveLength(3); // once
+    await letGo();
+    expect(log).toHaveLength(2); // once
   });
 
   it("is none when the dialog is cancelled", async () => {
@@ -91,11 +99,15 @@ describe("a picture chosen", () => {
     expect([log, decoding.size]).toEqual([[], 0]);
   });
 
-  it("that can't be read is said, and not put", async () => {
+  it("that can't be read is said, and not put: by the app, or by the window", async () => {
+    const said = ["insert.imageFailed", PARIS.name, "error"];
+    insertImage();
+    await choose({ path: null, name: PARIS.name });
+    expect([log, decoding.size]).toEqual([[said], 0]);
     insertImage();
     await choose();
     await decode(PARIS.path, null);
-    expect(log).toEqual([["insert.imageFailed", PARIS.name, "error"]]);
+    expect(log).toEqual([said, said]);
   });
 
   it("is asked for in one dialog at a time, and again after that", async () => {
@@ -116,41 +128,41 @@ describe("a picture chosen", () => {
   });
 });
 
-describe("a picture the edit can't take yet", () => {
-  // A drag of the crop that goes on as the decode ends; Split.
-  it("waits until it can, and is put then, in one go", async () => {
+// A slider held, a word typed, a drag of the crop that goes on as the decode ends; Split.
+describe("a picture decoded with something in hand", () => {
+  it("waits until that is let go of, and is put then, in one go", async () => {
     insertImage();
     await choose();
-    await show({ canPut: false });
+    isIdle = false;
     await decode();
-    expect(log).toEqual([LOADED]);
     await show();
-    expect(log).toEqual([LOADED]);
-    await show({ canPut: true });
-    expect(log).toEqual([LOADED, ...put()]);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(log).toEqual([]);
+    await letGo();
+    expect(log).toEqual(put());
   });
 
   it("goes with the others that wait, in the order they were decoded", async () => {
-    const rome = "/Users/me/Rome.png";
-    await show({ canPut: false });
+    const rome = "/a.afcatalog/edit-assets/ab/ab01.png";
+    isIdle = false;
     insertImage();
     await choose();
     insertImage();
     await choose({ path: rome, name: "Rome.png" });
     await decode(rome);
     await decode();
-    await show({ canPut: true });
-    expect(log.slice(2)).toEqual([...put(rome, "Rome"), ...put()]);
+    await letGo();
+    expect(log).toEqual([...put(rome, "Rome"), ...put()]);
   });
 
   it("is dropped with its photo", async () => {
-    await show({ canPut: false });
+    isIdle = false;
     insertImage();
     await choose();
     await decode();
     await show({ owner: "photo 2" });
-    await show({ canPut: true });
-    expect(log).toEqual([LOADED]);
+    await letGo();
+    expect(log).toEqual([]);
   });
 });
 

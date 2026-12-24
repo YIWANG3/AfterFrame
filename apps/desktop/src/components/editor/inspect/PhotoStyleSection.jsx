@@ -18,7 +18,7 @@ import { patchPhotoStyle } from "../photoStyle";
  *   hasMargin: whether the artboard, as it is laid out, is wider than the photo on some side.
  *     A ratio chosen that is the photo's own leaves none
  */
-export default function PhotoStyleSection({ photo = null, onPhoto, onPhotoCommit, isDrawn = true, hasMargin = true }) {
+export default function PhotoStyleSection({ photo, onPhoto, onPhotoCommit, isDrawn, hasMargin }) {
   const { t } = useTranslation("editor");
   const { radius = 0, shadow = 0 } = photo ?? {};
   const change = (patch) => onPhoto(patchPhotoStyle(photo, patch));

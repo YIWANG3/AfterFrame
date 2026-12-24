@@ -14,7 +14,7 @@ import PhotoStyleSection from "./PhotoStyleSection";
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
-const opened = (props) => elementsOf(hookHost(PhotoStyleSection, { photo: null, onPhoto() {}, ...props }).tree);
+const opened = (props) => elementsOf(hookHost(PhotoStyleSection, { photo: null, isDrawn: true, hasMargin: true, onPhoto() {}, ...props }).tree);
 const NAMES = ["corners", "shadow", "border"];
 /** What each of the three needs before the file shows it (its row's title), null of one that is live. */
 const needs = (props) => {
@@ -48,12 +48,11 @@ describe("what of the photo's style is live", () => {
     expect(needs({ ...strip, photo: { radius: 20, shadow: 0 } })).toEqual({ corners: null, shadow: null, border: MARGIN });
   });
 
-  it("is all of it with a margin on one side, a ratio with a strip, or a camera, and as the artboard's panel draws it", () => {
+  it("is all of it with a margin on one side, a ratio with a strip, or a camera", () => {
     const camera = { mockup: { id: MOCKUPS[0].id, layout: "stack" } };
     for (const canvas of [{ pad: { bottom: 0.1 } }, { aspect: "1:1" }, camera]) {
       expect(needs(around(canvas)), JSON.stringify(canvas)).toEqual({ corners: null, shadow: null, border: null });
     }
-    expect(needs({})).toEqual({ corners: null, shadow: null, border: null });
   });
 
   it("greys a row without taking the pointer from its title, and shows what it is set to all the same", () => {

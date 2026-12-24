@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { elementsOf, hookHost } from "../testing/hookHost";
+import { effectHost } from "../testing/effectHost";
+import { elementsOf } from "../testing/hookHost";
 import NumberInput from "./NumberInput";
 
-vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/hookHost")).hooks }));
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/effectHost")).hooks }));
 
 // The field with a parent that keeps its value: focus, type, blur and drag as
 // the browser reports them. `calls` is what reached the parent.
 function mount(props) {
   const calls = { change: [], commit: [] };
-  const host = hookHost(NumberInput, {
+  const host = effectHost(NumberInput, {
     ...props,
     onChange: (value) => { calls.change.push(value); host.render({ value }); },
     onCommit: (value) => calls.commit.push(value),
@@ -18,15 +19,21 @@ function mount(props) {
   const field = {
     calls,
     set: (patch) => host.render(patch),
+    unmount: () => host.unmount(),
     shown: () => input().value,
     focus: () => input().onFocus({ target: { select() {} } }),
     type: (text) => { for (let i = 1; i <= text.length; i++) input().onChange({ target: { value: text.slice(0, i) } }); },
     blur: () => input().onBlur({ target: { value: input().value } }),
-    // Presses on the field, moves by each dx in turn and lets go.
-    drag: (...moves) => {
+    press: () => {
       const listeners = {};
       document.addEventListener = (name, fn) => { listeners[name] = fn; };
+      document.removeEventListener = (name, fn) => { if (listeners[name] === fn) delete listeners[name]; };
       input().onMouseDown({ button: 0, clientX: 0, preventDefault() {} });
+      return listeners;
+    },
+    // Presses on the field, moves by each dx in turn and lets go.
+    drag: (...moves) => {
+      const listeners = field.press();
       for (const clientX of moves) listeners.mousemove({ clientX });
       listeners.mouseup({});
     },
@@ -135,6 +142,14 @@ describe("a number field that is edited", () => {
     const field = mount({ value, min: 0, max: Math.max(50, value), drag: true });
     field.drag(-4, -5);
     expect(field.calls).toEqual({ change: [60, 59], commit: [59] });
+  });
+
+  it("a drag ends with the field: what is moved after that, and the release, are nothing of its", () => {
+    const field = mount({ value: 10, drag: true });
+    const listeners = field.press();
+    listeners.mousemove({ clientX: 20 });
+    field.unmount();
+    expect([Object.keys(listeners), field.calls]).toEqual([[], { change: [30], commit: [] }]);
   });
 
   it("a drag stops at the range's end", () => {

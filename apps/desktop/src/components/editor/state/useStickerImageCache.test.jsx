@@ -59,13 +59,3 @@ it("lets go of pixels no layer has any more, and keeps a file's", async () => {
   await show("data:b");
   expect([...pictures.keys()]).toEqual(["/stickers/cat.png", "data:b"]);
 });
-
-it("reads a file again when it is asked for as it is now, but not one a layer shows", async () => {
-  await show("/stickers/cat.png", "/stickers/dog.png");
-  const [cat, dog] = pictures.values();
-  const was = [cat.src, dog.src];
-  await show("/stickers/dog.png");
-  expect(await pictures.fresh("/stickers/cat.png")).toBe(cat);
-  expect(await pictures.fresh("/stickers/dog.png")).toBe(dog);
-  expect([cat.src === was[0], dog.src === was[1]]).toEqual([false, true]);
-});

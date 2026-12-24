@@ -5,7 +5,6 @@
 // whoever waits for it while it loads waits for the same decode.
 
 import { stickerSrc } from "../../../utils/format";
-import { filesReplaced } from "../../../utils/replacedFiles";
 import { isStickerLayer } from "../layerStack";
 import { decodeWithin } from "./canvasHelpers";
 
@@ -41,14 +40,8 @@ async function drawable(picture) {
  *   ready(path) → Promise of the image once it can be drawn, loaded where it was not; null
  *     where it can't be read, or does not come in time. One that could not be read before
  *     is loaded anew: its file may be there by now
- *   fresh(path) → the same, of the file as it is now: one that was loaded before is read
- *     again, unless a layer shows it. It stays the image it is, so that whoever else has it
- *     (the layout, a copy of this map) has the file as it is now too; what was drawn of it is
- *     theirs to draw again
- * @param {object} options
- *   isShown(path): whether a layer shows it
  */
-export function createStickerPictures({ isShown = () => false } = {}) {
+export function createStickerPictures() {
   const pictures = new Map();
   return Object.assign(pictures, {
     async ready(path) {
@@ -56,15 +49,6 @@ export function createStickerPictures({ isShown = () => false } = {}) {
       if (!held || (held.complete && !held.naturalWidth)) pictures.set(path, loadSticker(path));
       const picture = pictures.get(path);
       return (await drawable(picture)) ? picture : null;
-    },
-    fresh(path) {
-      const held = pictures.get(path);
-      if (held?.complete && !isShown(path)) {
-        filesReplaced([path]); // by the URL it had, Chromium gives the picture it had
-        held.src = stickerSrc(path);
-        decodes.delete(held); // one that was still going on is of the file as it was
-      }
-      return pictures.ready(path);
     },
   });
 }

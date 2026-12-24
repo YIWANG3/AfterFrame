@@ -24,13 +24,13 @@ vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}
 
 const TEXT = createDefaultLayer({ id: "a", text: "a" });
 const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null, detachFrame: { onDetach() {}, reason: null } };
-const IMAGE = { lut: { name: "Film", strength: 0.5 }, hasLut: true, onCrop() {}, onLut() {} };
+const IMAGE = { lut: { name: "Film", strength: 0.5 }, onCrop() {}, onLut() {} };
 const HISTORY = { onReset() {}, onUndo() {}, onRedo() {}, canUndo: true, canRedo: false };
 
 const opened = (props) => hookHost(InspectPanel, { artboard: ARTBOARD, image: IMAGE, ...HISTORY, ...props }).tree;
 const all = (props) => elementsOf(opened(props));
 const one = (props, type) => all(props).filter((el) => el.type === type);
-const footer = (props) => one(props, FooterButton).map((el) => el.props.label ?? "icon");
+const footer = (props) => one(props, FooterButton).map((el) => el.props.label ?? el.props.title);
 
 describe("Properties' panels", () => {
   it("with nothing selected is the artboard's, with this card's footer", () => {
@@ -41,7 +41,7 @@ describe("Properties' panels", () => {
 
   it("of the instance has the artboard's templates and camera, and Reset in its footer", () => {
     expect(one({ panel: "instance" }, InstanceInspector)[0].props).toMatchObject(ARTBOARD);
-    expect(footer({ panel: "instance" })).toEqual(["text.reset", "icon", "icon"]);
+    expect(footer({ panel: "instance" })).toEqual(["text.reset", "overlay.undo", "overlay.redo"]);
   });
 
   it("of the instance has a button to detach all of it, greyed where it can't be: its title says why, where there is something to say", () => {
@@ -64,7 +64,7 @@ describe("Properties' panels", () => {
 
   it("of the photo is its own, with Undo and Redo alone", () => {
     expect(one({ panel: "image" }, ImageInspector)[0].props).toEqual(IMAGE);
-    expect(footer({ panel: "image" })).toEqual(["icon", "icon"]);
+    expect(footer({ panel: "image" })).toEqual(["overlay.undo", "overlay.redo"]);
   });
 
   it("of a layer is its inspector, with the template's row over a template's element", () => {
@@ -76,7 +76,7 @@ describe("Properties' panels", () => {
     const types = all({ ...props, template }).map((el) => el.type).filter((type) => [TemplateHeader, PresetStrip, LayerInspector].includes(type));
     expect(types).toEqual([TemplateHeader, PresetStrip, LayerInspector]);
     expect(one({ ...props, template }, TemplateHeader)[0].props).toEqual(template);
-    expect(footer(props)).toEqual(["icon", "icon"]);
+    expect(footer(props)).toEqual(["overlay.undo", "overlay.redo"]);
   });
 
   it("of a text, a template's too, has the looks to choose from: one put on it is one step; of a sticker none", () => {
@@ -121,8 +121,7 @@ describe("Properties' panels", () => {
     expect(section({ panel: "multi", opacity })).toEqual([null, opacity]);
     expect(section({ panel: "multi" })).toEqual([null, null]);
     expect(section({ panel: "group", opacity })).toEqual([null, opacity]);
-    expect(section({ panel: "image", opacity })).toEqual([null, null]);
-    expect(footer({ panel: "multi" })).toEqual(["icon", "icon"]);
+    expect(footer({ panel: "multi" })).toEqual(["overlay.undo", "overlay.redo"]);
   });
 
   it("is one body that scrolls in each, as high as the card leaves it, the footer under it", () => {

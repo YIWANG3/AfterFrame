@@ -305,13 +305,13 @@ describe("the crop", () => {
 });
 
 describe("the right card opened by a key", () => {
-  // The editor in Crop, on a page that shows a panel a task after the card is switched to it, or
-  // never. Properties' panel is the photo's with the photo selected, the artboard's with
+  // The editor in Crop, on a page that shows a panel a task after the card is switched to it, and
+  // what is under its row a task later, or never. Properties' panel is the photo's with the photo selected, the artboard's with
   // anything else (panelOf).
   function editor({ capabilities = {}, shows = true, canSwitch = true, editBegun = true } = {}) {
     vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
-    let onPage = "crop";
-    vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
+    const shown = { panel: "crop", childElementCount: 1 };
+    vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${shown.panel}"]` ? shown : null) });
     const edit = openBoard();
     const calls = [];
     const handles = {
@@ -324,7 +324,12 @@ describe("the right card opened by a key", () => {
       const { mode, page } = handles.card;
       const ofSelection = handles.selectedIds.has(photoOf(edit.doc).id) ? "image" : "artboard";
       handles.panel = mode !== "properties" ? mode : page ?? ofSelection;
-      if (shows) setTimeout(() => { onPage = handles.panel; }, 0);
+      const parts = page || mode === "split" ? 2 : 1;
+      if (!shows) return;
+      setTimeout(() => {
+        Object.assign(shown, { panel: handles.panel, childElementCount: 1 });
+        setTimeout(() => { shown.childElementCount = parts; }, 0);
+      }, 0);
     };
     const way = (name, next) => (key) => {
       calls.push(key ? [name, key] : [name]);
@@ -355,6 +360,8 @@ describe("the right card opened by a key", () => {
     for (const page of ["lut", "cutout", "repaint", "frames", "stickers"]) {
       await expect(api.openTool(page)).resolves.toEqual({ mode: "properties", page, panel: page });
       expect(api.getState()).toMatchObject({ mode: "properties", page, panel: page });
+      // With what is under its row, which a page may load by itself.
+      expect(document.querySelector(`[data-editor-panel="${page}"]`).childElementCount).toBe(2);
     }
     expect(calls).toEqual([["openMode", "split"], ...["lut", "cutout", "repaint", "frames", "stickers"].map((page) => ["openPage", page])]);
   });

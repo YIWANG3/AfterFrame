@@ -15,12 +15,12 @@ import VersionsSection from "./VersionsSection";
 /**
  * @param {object} props
  *   canOpen: whether the rows can be pressed: once the edit has begun
+ *   lacking: the pages this version lacks, by key, as their manifests say they are then
+ *     (features/index.js): "hidden", no row, or "locked", the row greyed; lockedHint: what
+ *     those take, in words (DesktopOnly's LOCKED_HINT_KEY)
  *   lut: the LUT on the photo, or null: its name, and LutRow's props (its strength, what is
  *     wrong with it, and what changes it and takes it off)
- *   hasLut: whether this version has LUTs (without them, no row)
- *   onCrop(button), onLut(button): open those; given the button pressed
- *   cutout: { onOpen(button), locked, hint }: locked where this version can't cut a subject
- *     out, hint what it takes, in words (DesktopOnly's LOCKED_HINT_KEY)
+ *   onCrop(button), onLut(button), onCutOut(button): open those; given the button pressed
  *   repaint: { onOpen(button), busy }: busy while a repaint of this photo is being made
  *   versions: VersionsSection's props, or null: no section
  *   style: PhotoStyleSection's props, or null: no section (on a camera's display the photo has
@@ -28,24 +28,31 @@ import VersionsSection from "./VersionsSection";
  *   depth: DepthSection's props
  */
 export default function ImageInspector({
-  canOpen = true, lut = null, hasLut = false, onCrop, onLut, cutout = {}, repaint = {}, versions = null, style = null, depth = {},
+  canOpen, lacking = {}, lockedHint, lut = null, onCrop, onLut, onCutOut, repaint = {}, versions = null, style = null, depth = {},
 }) {
   const { t } = useTranslation("editor");
+  const pageRow = (key, label, value, onOpen) => {
+    const how = lacking[key];
+    if (how === "hidden") return null;
+    return (
+      <ToolRow
+        testId={`image-${key}`}
+        label={label}
+        value={how ? t("image.unavailable") : value}
+        locked={!!how || !canOpen}
+        hint={how ? lockedHint : undefined}
+        onOpen={onOpen}
+      />
+    );
+  };
   return (
     <>
       <div className="flex flex-col gap-1.5 border-b border-border/60 px-4 py-3">
         <ToolRow testId="image-crop" label={t("overlay.tools.crop")} locked={!canOpen} onOpen={onCrop} />
-        {hasLut && <ToolRow testId="image-lut" label={t("image.lut")} value={lut ? lut.name : t("image.lutNone")} locked={!canOpen} onOpen={onLut} />}
-        {hasLut && lut && <LutRow strength={lut.strength ?? 1} fault={lut.fault ?? null} onStrength={lut.onStrength} onRemove={lut.onRemove} />}
-        <ToolRow
-          testId="image-cutout"
-          label={t("image.cutOut")}
-          value={cutout.locked ? t("image.unavailable") : null}
-          locked={cutout.locked || !canOpen}
-          hint={cutout.locked ? cutout.hint : undefined}
-          onOpen={cutout.onOpen}
-        />
-        <ToolRow testId="image-repaint" label={t("repaint:tool")} value={repaint.busy ? t("image.repainting") : null} locked={!canOpen} onOpen={repaint.onOpen} />
+        {pageRow("lut", t("image.lut"), lut ? lut.name : t("image.lutNone"), onLut)}
+        {!lacking.lut && lut && <LutRow strength={lut.strength ?? 1} fault={lut.fault ?? null} onStrength={lut.onStrength} onRemove={lut.onRemove} />}
+        {pageRow("cutout", t("image.cutOut"), null, onCutOut)}
+        {pageRow("repaint", t("repaint:tool"), repaint.busy ? t("image.repainting") : null, repaint.onOpen)}
       </div>
       {versions && <VersionsSection {...versions} />}
       {style && (

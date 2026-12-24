@@ -6,9 +6,10 @@
 // whenever the document changes. Not while it is not laid out: a template's elements
 // are none until it is, so one that is selected would be lost in that moment.
 // Letting go is the same however often it is done, so StrictMode's second run of the
-// effect changes nothing.
+// effect changes nothing. It is done as the document is drawn: later, it would also let go of
+// what was made and selected meanwhile, which the document it goes by has not.
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { boardOf } from "../doc/commands";
 import { kindOf } from "../doc/layerCommands";
 import { selectableIds } from "../layers/layerTree";
@@ -19,7 +20,7 @@ import { selectableIds } from "../layers/layerTree";
  */
 export function useLayerSelection({ doc, layout }) {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!doc || !layout) return;
     setSelectedIds((prev) => kept(prev, keepable(doc, layout)));
   }, [doc, layout]);

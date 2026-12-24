@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
+const { createDialogs } = require("./dialogs");
 const { register } = require("./editAssets");
 const { fileIdentity, orientationOf } = require("./renditionInfo");
 const { fingerprintOf, lutOf } = require("../editRecipes");
@@ -35,6 +36,14 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
   const handlers = new Map();
   const isAllowed = async (file) => !file.startsWith(path.join(dir, "private"));
   const stored = { text: null };
+  // The dialog a picture is chosen in: what is chosen, and what it was asked for with.
+  const picking = { filePaths: [], asked: [], settings: {} };
+  const dialogs = createDialogs({
+    dialog: { showOpenDialog: async (options) => { picking.asked.push(options); return { canceled: !picking.filePaths.length, filePaths: picking.filePaths }; } },
+    platform: "darwin",
+    readAppSettings: () => picking.settings,
+    updateAppSettings: async (mutate) => { picking.settings = await mutate(picking.settings); },
+  });
   const services = {
     luts: null,
     renditionInfo: async ({ path: file }) => ({ orientation: orientationOf(await sharp(file).metadata()) }),
@@ -51,6 +60,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg,
     getUserDataPath: () => userData,
+    dialogs, t: () => (key) => key,
   });
   const doc = structuredClone(EXAMPLES.framed);
   doc.sources.s1 = { ...doc.sources.s1, path: photo, fingerprint: null, orientation: 1 };
@@ -64,7 +74,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
   const call = (channel, ...args) => handlers.get(`workspace:${channel}`)({}, ...args);
   const version = await fileIdentity(photo);
   return {
-    dir, root, userData, put, photo, doc, add, version, api, call, stored, services,
+    dir, root, userData, put, photo, doc, add, version, api, call, stored, services, picking,
     prepare: (blobs, s1 = { version }) => call("prepare-edit-recipe", { doc, blobs, sources: { s1 } }),
     fileOf: (asset) => path.join(root, ...assetPathOf(asset)),
     keptFiles: () => fs.readdirSync(path.join(root, "edit-assets"), { recursive: true }).filter((name) => /\.\w+$/.test(name)).map((name) => path.basename(name)).sort(),
@@ -357,6 +367,52 @@ test("a LUT whose file was replaced since is stored with the hash of what the pi
   services.luts = { read: async () => ({ text: "", revision: "now", hash: "b".repeat(40) }) };
   const { doc: stored } = await call("prepare-edit-recipe", { doc, sources: { s1: {} }, lutHash: "a".repeat(40) });
   assert.equal(lutOf(stored).hash, "a".repeat(40));
+});
+
+// It is drawn from there and saved from there: what the user sees is what is kept.
+test("a picture chosen for the artboard is the library's from then on, whatever becomes of its file", async (t) => {
+  const { dir, put, add, prepare, call, picking, keptFiles } = await setup(t);
+  const [red, blue] = await Promise.all(["red", "blue"].map((color) => picture(color)));
+  // Of a folder the window is not shown: its being chosen is the user's leave.
+  const file = put("private/Paris.v2.png", red);
+  picking.filePaths = [file];
+  const first = await call("pick-layer-image");
+  assert.deepEqual([first.name, fs.readFileSync(first.path).equals(red)], ["Paris.v2.png", true]);
+  put("private/Paris.v2.png", blue);
+  const second = await call("pick-layer-image");
+  assert.notEqual(second.path, first.path);
+  assert.ok(fs.readFileSync(first.path).equals(red) && fs.readFileSync(second.path).equals(blue));
+  fs.rmSync(file);
+  add("chosen", { source: { kind: "file", path: first.path } });
+  const { doc } = await prepare();
+  assert.deepEqual(findNode(doc, "chosen").node.source, assetOf(red));
+  assert.deepEqual(keptFiles(), [red, blue].map((bytes) => `${sha1(bytes)}.png`).sort());
+
+  const [options] = picking.asked;
+  assert.equal(options.title, "dialog.layerImageTitle");
+  assert.deepEqual(options.properties, ["openFile"]);
+  assert.deepEqual(options.filters[0].extensions, ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"]);
+  // The dialog opens the next time where it was used last.
+  assert.deepEqual([options.defaultPath, picking.asked[1].defaultPath], [undefined, path.join(dir, "private")]);
+  picking.filePaths = [];
+  assert.equal(await call("pick-layer-image"), null);
+});
+
+test("a picture chosen is what media:// shows of a HEIC; one that can't be read has a name and no path", async (t) => {
+  const jpeg = await picture("red", "jpeg");
+  let shown;
+  const { put, call, picking } = await setup(t, { transcodeToJpeg: async () => shown });
+  shown = put("transcode-cache/1.jpg", jpeg);
+  picking.filePaths = [put("star.HEIC", "a format sharp has no decoder for")];
+  const { path: kept, name } = await call("pick-layer-image");
+  assert.deepEqual([name, path.basename(kept), fs.readFileSync(kept).equals(jpeg)], ["star.HEIC", `${sha1(jpeg)}.jpg`, true]);
+  shown = null;
+  assert.deepEqual(await call("pick-layer-image"), { path: null, name: "star.HEIC" });
+  picking.filePaths = [put("words.png", "not a picture")];
+  assert.deepEqual(await call("pick-layer-image"), { path: null, name: "words.png" });
+  const empty = await setup(t, { hasDb: false });
+  assert.equal(await empty.call("pick-layer-image"), null);
+  assert.deepEqual(empty.picking.asked, []);
 });
 
 test("what cannot be stored is an answer, with why and where", async (t) => {

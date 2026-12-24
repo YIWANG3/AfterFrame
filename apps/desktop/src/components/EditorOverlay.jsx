@@ -179,6 +179,10 @@ function overlayOf(page) {
   return row.Overlay;
 }
 
+// The pages of the photo this version lacks, by key, as their manifests say they are then
+// (ImageInspector's `lacking`).
+const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }) => !api.can(cap)).map(({ key, unavailable }) => [key, unavailable]));
+
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
 const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
@@ -553,6 +557,18 @@ export default function EditorOverlay({
     commitCurrent();
   }
 
+  // What is on screen and no step yet becomes one: a run of edits that waits, a wheel pan, a
+  // slider still held, a number still typed. Its release adds none then. A drag on the stage or
+  // of the crop goes on, and is a step at its own end.
+  function commitWhatIsLive() {
+    flushLayerCommit();
+    flushWheelCommit?.();
+    flushZoomSlider();
+    if (historyIndexRef.current < 0 || activeInteraction || layerGestures.isActive()) return;
+    bgLiveRef.current = false;
+    commitCurrent();
+  }
+
   // The crop panel's turns and mirrors.
   function turnPhoto(change) {
     flushZoomSlider(); // an arrow key still held on the slider is its own step, not one with the turn
@@ -904,9 +920,7 @@ export default function EditorOverlay({
   switchRef.current = {
     canSwitch,
     land({ to }) {
-      flushLayerCommit();
-      flushWheelCommit?.();
-      flushZoomSlider();
+      commitWhatIsLive();
       endAngleDrag();
       lutTool.flushBrowse();
       lutTool.stopComparing();
@@ -1242,6 +1256,11 @@ export default function EditorOverlay({
   const lookTools = { lutTool, depth, plain };
   const lookFor = (doc, picture) => lookOf(doc, { picture, pixelPath: pixelPathOf(sourceIdOf(doc), picture.path), wantsColors: framesShown });
   const pointerHeld = usePointerHeld(editorRootRef);
+  // Whether what comes by itself, when it is ready, can be put into the edit: no slider or
+  // number in hand, no drag, no text typed in on the stage, no save, and nothing open over the
+  // editor (the question before an overwrite, a menu, Settings).
+  const isNothingInHand = () => !onItsWay && !zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
+    && !typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && ownsKeys(editorLayer);
   // The pictures the photo can be drawn from, and the ways to another.
   const photoSources = usePhotoSources({
     stay: original.stay, isOpen: original.isOpen, begun: isInHistory, doc: edit.doc, path: sourcePath, loadState,
@@ -1251,16 +1270,8 @@ export default function EditorOverlay({
     lookFor, tools: lookTools,
     wantsRender: () => page === "lut" || editorStateRef.current.lut?.strength > 0 || recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral",
     isLaidOut: (of) => !layoutEnvRef.current || !!layoutEnvRef.current.renditions?.[of],
-    // Nothing in hand: no slider or number, no drag, no text typed in on the stage, no save, and
-    // nothing open over the editor (the question before an overwrite, a menu, Settings).
-    isIdle: () => !onItsWay && !zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
-      && !typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && ownsKeys(editorLayer),
-    settle() {
-      flushWheelCommit();
-      flushZoomSlider();
-      bgLiveRef.current = false;
-      commitCurrent();
-    },
+    isIdle: isNothingInHand,
+    settle: commitWhatIsLive,
     whenFramed: () => frameTurns.take(() => {}),
     onUnreadable: () => pushToast?.({ title: t("overlay.version.unreadable"), ttl: 20_000 }),
     onChanged: (via) => pushToast?.({ title: t("overlay.reedit.sourceChanged", { context: via }), ttl: 20_000 }),
@@ -1296,7 +1307,7 @@ export default function EditorOverlay({
     stickerImageCache,
     depth: depthField,
   });
-  // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
+  // Fresh handle to the frame's hook for the e2e backdoor (frameTool is a new
   // object each render; the backdoor effect's deps don't track it).
   const frameToolRef = useRef(null);
   frameToolRef.current = frameTool;
@@ -1431,6 +1442,7 @@ export default function EditorOverlay({
 
   // An item of the layers panel's menu, on these rows (LayerMenu).
   function layerMenuAction(key, ids) {
+    commitWhatIsLive();
     if (key === "toggleVisible") toggleRows(toggleShown, ids);
     else if (key === "toggleLock") toggleRows(toggleLocked, ids);
     else if (key === "bringForward") stepRows(ids, 1);
@@ -1511,8 +1523,10 @@ export default function EditorOverlay({
   // is not there, or in Split.
   const canInsert = editBegun && loadState === "ready" && !layersLocked;
   const insertImage = useImageInsert({
-    owner, stickerImageCache, canPut: canInsert && canSwitch, beforePut: () => card.toProperties(), putPicture,
-    pictureLoaded: (path) => layerCompositor.pictureLoaded(path), pushToast, t,
+    owner, stickerImageCache, pushToast, t,
+    // Nor over a field that is typed in: its words or its number are the user's to end.
+    isIdle: () => canInsert && canSwitch && isNothingInHand() && !shouldIgnoreKey({ target: document.activeElement }),
+    beforePut: () => card.toProperties(), putPicture,
   });
   const insert = useInsert({ owner, card, canInsert, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t });
 
@@ -1578,8 +1592,13 @@ export default function EditorOverlay({
         return;
       }
       const next = escaped(edit.doc, selectedIds);
-      if (next) setSelectedIds(next);
-      else onClose?.();
+      if (!next) {
+        onClose?.();
+        return;
+      }
+      // The panel goes with what was selected, and with it a slider that is held.
+      commitWhatIsLive();
+      setSelectedIds(next);
     },
   });
 
@@ -1634,11 +1653,13 @@ export default function EditorOverlay({
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v" && onLayers) {
       event.preventDefault();
+      commitWhatIsLive();
       pasteClipboard();
       return;
     }
     if ((event.key === "Delete" || event.key === "Backspace") && onLayers && selectedIds.size > 0) {
       event.preventDefault();
+      commitWhatIsLive();
       deleteSelection();
       return;
     }
@@ -1858,7 +1879,8 @@ export default function EditorOverlay({
     </PanelHeader>
   );
   // What this version can't do: what it takes, in words.
-  const hintUnless = (can) => (can ? null : t(LOCKED_HINT_KEY, { ns: "common" }));
+  const lockedHint = t(LOCKED_HINT_KEY, { ns: "common" });
+  const hintUnless = (can) => (can ? null : lockedHint);
   const handwritingHint = hintUnless(api.has("startTextImage"));
   const libraryHint = hintUnless(api.can(stickerSource.cap));
 
@@ -2340,20 +2362,17 @@ export default function EditorOverlay({
                     artboard={artboardProps}
                     image={{
                       canOpen: editBegun,
+                      lacking: lackingPages(),
+                      lockedHint,
                       lut: editBegun && editorState.lut ? {
                         ...editorState.lut,
                         fault: lutTool.fault,
                         onStrength: lutTool.setStrength,
                         onRemove: () => lutTool.select(null),
                       } : null,
-                      hasLut: lutAvailable,
                       onCrop: (button) => card.openMode("crop", { button }),
                       onLut: (button) => card.openPage("lut", { button }),
-                      cutout: {
-                        onOpen: (button) => card.openPage("cutout", { button }),
-                        locked: !api.can("stickerExtract"),
-                        hint: hintUnless(api.can("stickerExtract")),
-                      },
+                      onCutOut: (button) => card.openPage("cutout", { button }),
                       repaint: {
                         onOpen: (button) => card.openPage("repaint", { button }),
                         busy: !!repaintingAssetId && repaintingAssetId === source?.asset_id,

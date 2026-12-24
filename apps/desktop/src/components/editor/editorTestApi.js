@@ -681,9 +681,11 @@ function switchTo(h, key, caller) {
   if (ids) h.selectLayers(ids);
 }
 
-// Whether the right card is at `key` by now, and its panel on the page.
+// Whether the right card is at `key` by now, and its panel on the page: of one with a row over
+// it (TITLES) what is under the row too, which some load by themselves.
 function isAt({ card: { mode, page }, panel, editRef, selectedIds }, key) {
-  if (!document.querySelector(`[data-editor-panel="${panel}"]`)) return false;
+  const parts = document.querySelector(`[data-editor-panel="${panel}"]`)?.childElementCount ?? 0;
+  if (parts < (page || mode === "split" ? 2 : 1)) return false;
   if (MODES.includes(key)) return mode === key;
   if (PAGES.includes(key)) return page === key;
   const ids = PANELS[key]?.(editRef.current.doc);
