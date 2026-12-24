@@ -1,4 +1,4 @@
-// Split tool on the web bridge: no file system, so the N panels arrive as
+// Split on the web bridge: no file system, so the N panels arrive as
 // sequential browser downloads named after the source file.
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
@@ -32,7 +32,7 @@ async function openFixture(page) {
   await expect(card).toBeVisible({ timeout: 20_000 });
   await card.click();
   await page.keyboard.press("e");
-  await expect(page.getByTestId("tool-crop")).toBeVisible();
+  await expect(page.getByTestId("insert-text")).toBeVisible();
 }
 
 test("split exports N panels as browser downloads", async ({ page }) => {

@@ -1,9 +1,9 @@
 // How softly a layer goes behind something near (the depth section's Soft, in the photo's
-// panel in Properties) is part of the photo's edit: one drag of the slider is one step, undo brings back what it did to the
-// mask, on screen and in the saved file, the text panel's Reset puts it back where there is
-// no depth any more, and another photo begins at the default. And "Edited", beside the
-// photo's name, goes by all that Undo takes back, layers and softness included, but for
-// turns and mirrors that end where they began.
+// panel) is part of the photo's edit: one drag of the slider is one step, undo brings back
+// what it did to the mask, on screen and in the saved file, it outlasts the layers and the
+// depth, and another photo begins at the default. And "Edited", beside the photo's name,
+// goes by all that Undo takes back, layers and softness included, but for turns and mirrors
+// that end where they began.
 //
 // The depth is a test's own (loadTestDepth), so no model is needed: far on the left, near
 // on the right, with a red sticker half way in that covers all of a grey photo. It shows
@@ -50,11 +50,11 @@ async function drawn() {
   }));
 }
 
-async function open(photo, tool) {
+async function open(photo, key) {
   await openEditorOn(window, photo);
   // With another photo open, the editor was ready before it came to this one.
   await expect.poll(async () => Object.values((await hook("getDocument")).sources).map((source) => source.path)).toEqual([photo.image_path]);
-  await openTool(window, tool);
+  await openTool(window, key);
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
@@ -184,6 +184,12 @@ test.describe("the softness", () => {
     return rendered();
   }
 
+  // Everything on the photo, selected and deleted.
+  async function deleteLayers() {
+    await hook("selectLayers", (await rendered()).layers.map(({ id }) => id));
+    await window.keyboard.press("Delete");
+  }
+
   // The sticker, and the photo selected again: its panel, the sticker let go of.
   async function putBehind() {
     await step(() => hook("setTestLayers", [sticker()]));
@@ -298,23 +304,21 @@ test.describe("the softness", () => {
   });
 
   // The depth stays, and the slider with it.
-  test("stays when the text panel's Reset takes the layers, which come back as soft", async () => {
+  test("stays when the layers are deleted, which come back as soft", async () => {
     await openWithDepth();
     await putBehind();
     await step(() => dragSoft(30));
     await expect(overwrite()).toBeEnabled();
-    await openTool(window, "text");
-    const { layers } = await step(() => reset().click());
+    const { layers } = await step(deleteLayers);
     expect(layers).toEqual([]);
     await toDepth();
     await expect(soft()).toHaveValue("30");
     await expect(edited()).toBeVisible();
     // With nothing behind the subject the file would be the same.
     await expect(overwrite()).toBeDisabled();
-    // Pressed again, it is no step.
-    await openTool(window, "text");
+    // Pressed again, with the photo selected, it is no step.
     const { historyIndex, historyLength } = await rendered();
-    await reset().click();
+    await window.keyboard.press("Delete");
     expect(await rendered()).toMatchObject({ historyIndex, historyLength });
 
     await hook("undo");
@@ -327,17 +331,17 @@ test.describe("the softness", () => {
   });
 
   // With the depth, the slider has gone: nothing is left to see of the softness.
-  test("goes with the layers at the text panel's Reset once the depth is cleared, and comes back with them", async () => {
+  test("stays in the edit with the depth cleared and the layers deleted, and is there with the depth again", async () => {
     await openWithDepth();
     await putBehind();
     await step(() => dragSoft(30));
     await window.locator('[data-editor-section="Scene Depth"]').getByRole("button", { name: "Clear", exact: true }).click();
     await expect(soft()).toHaveCount(0);
     await expect(edited()).toBeVisible();
-    await openTool(window, "text");
-    const { layers } = await step(() => reset().click());
+    const { layers } = await step(deleteLayers);
     expect(layers).toEqual([]);
-    await expect(edited()).toHaveCount(0);
+    await expect(edited()).toBeVisible();
+    // It is of nothing in the file.
     await expect(overwrite()).toBeDisabled();
 
     await hook("undo");
@@ -350,14 +354,13 @@ test.describe("the softness", () => {
     await expect(soft()).toHaveValue("30");
   });
 
-  test("stays at the frame panel's Reset, with the layer and the depth", async () => {
+  test("stays at the artboard panel's Reset, with the layer and the depth", async () => {
     await openWithDepth();
     await putBehind();
     const before = await step(() => dragSoft(30));
-    // Put on from the Text tool, a template opens the Frame tool (from Properties it stays).
-    await openTool(window, "text");
+    await openTool(window, "artboard");
     const framed = await step(() => hook("applyFramePreset", "bar-id"));
-    expect(framed.tool).toBe("frame");
+    expect(framed.panel).toBe("artboard");
     expect(framed.canvasPad.bottom).toBeGreaterThan(0.05);
     const after = await step(() => reset().click());
     expect([after.layers, after.canvasPad]).toEqual([before.layers, before.canvasPad]);
@@ -390,7 +393,7 @@ test.describe("Edited", () => {
   };
 
   test("is for a layer too, until it is undone or deleted", async () => {
-    await open(photos.a, "text");
+    await open(photos.a, "inspect");
     await says(false);
     await step(() => hook("addTextLayer", "Hello"));
     await says(true);
@@ -405,7 +408,7 @@ test.describe("Edited", () => {
   });
 
   test("is for a frame, until it is undone", async () => {
-    await open(photos.a, "frame");
+    await open(photos.a, "artboard");
     await step(() => hook("applyFramePreset", "bar-id"));
     await says(true);
     await hook("undo");
@@ -427,7 +430,7 @@ test.describe("Edited", () => {
 
   // Last, as the picture never comes.
   test("is not the photo before's while a RAW waits for its picture", async () => {
-    await open(photos.a, "text");
+    await open(photos.a, "inspect");
     await step(() => hook("addTextLayer", "Hello"));
     await says(true);
     await app.evaluate(({ ipcMain }) => {

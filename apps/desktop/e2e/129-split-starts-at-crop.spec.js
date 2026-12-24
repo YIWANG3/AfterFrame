@@ -1,4 +1,4 @@
-// What the split tool cuts is the artboard (R3), which is the crop, left by Done or
+// What Split cuts is the artboard (R3), which is the crop, left by Done or
 // straight for Split: its default region is the largest one of the artboard, with as
 // many panels as go into that, and so it stays through another panel ratio or count.
 // A dragged region stays on the artboard (it cannot be dragged off it) and stays where
@@ -54,26 +54,25 @@ async function clearToasts() {
   }
 }
 
-// The editor just opened on the photo, in the crop tool.
+// The editor just opened on the photo, in Crop.
 async function open(photo) {
   if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(ctx.window);
   // The panel ratio is remembered: without the one another test picked.
   await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
   await openEditorOn(ctx.window, photo);
-  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await expect.poll(async () => (await state()).panel).toBe("crop");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
 
-// In the crop tool: the panel's button, on to the tool from before (Text, with
-// none used on this photo).
-async function clickDone(tool = "text") {
+// In Crop: the panel's button, on to the photo's panel, nothing else being selected.
+async function clickDone() {
   await ctx.window.getByTestId("crop-done").click();
-  await expect.poll(async () => (await state()).tool).toBe(tool);
+  await expect.poll(async () => (await state()).panel).toBe("image");
   return rendered();
 }
 
-// In the split tool: its region on the artboard, and how many panels.
+// In Split: its region on the artboard, and how many panels.
 async function splitShown() {
   await rendered();
   const { rect, count } = await split();
@@ -88,7 +87,7 @@ async function drag(from, to) {
   await ctx.window.mouse.up();
 }
 
-// In the crop tool: drags the box's right edge in until it holds `width` of the
+// In Crop: drags the box's right edge in until it holds `width` of the
 // photo, from the photo's left edge. The box stays centred.
 async function cropTo(width) {
   const { cropRectRendered: box, imageRect: photo } = await rendered();
@@ -251,8 +250,9 @@ test("dragged, the region stays on the artboard; a crop of another shape gives t
   await pickTool(ctx.window, "crop");
   const steps = (await state()).historyLength;
   await cropTo(0.3);
-  await clickDone("split");
+  await clickDone();
   expect((await state()).historyLength).toBe(steps + 1);
+  await pickTool(ctx.window, "split");
   await expect.poll(async () => (await split()).auto).toBe(true);
   const fresh = await splitShown();
   expect([fresh.x + fresh.width / 2, fresh.y + fresh.height / 2]).toEqual([0.5, 0.5].map((v) => expect.closeTo(v, 3)));

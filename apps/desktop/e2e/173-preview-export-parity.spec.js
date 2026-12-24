@@ -2,8 +2,8 @@
 // stage's picture of the photo, drawn again by the editor at a size of the spec's choosing
 // (the test api's renderPreviewAt), against the saved file resized to it with lanczos3,
 // in memory, past the screen and its colour management. The layers, the photo part
-// transparent under a LUT (6), the stage itself (11) and the stage back from another tool
-// (12) are read off the stage or a screenshot. The numbers each test measured go into its
+// transparent under a LUT (6), the stage itself (11) and the stage back from another mode
+// or page (12) are read off the stage or a screenshot. The numbers each test measured go into its
 // annotations.
 //
 // The photos are made here (helpers/parity.js), of low-frequency patterns only, none in
@@ -142,27 +142,27 @@ test.afterEach(async () => {
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-// The editor fresh on the photo, in `tool`, rendered. `record`: opened on its catalog
-// record, as the grid opens it, which carries what a template reads (its camera).
-async function open(file, tool = "text", { record = false } = {}) {
+// The editor fresh on the photo, its right card at `key` (openTool), rendered: with nothing
+// selected, whose outline would be on the stage. `record`: opened on its catalog record, as
+// the grid opens it, which carries what a template reads (its camera).
+async function open(file, key = "artboard", { record = false } = {}) {
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   const item = record ? await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file) : file;
   await openEditorOn(ctx.window, item);
-  await openTool(ctx.window, tool);
+  await openTool(ctx.window, key);
   await backdoor("waitForRender");
 }
 
-// The photo's geometry patched ({ orient, angle, crop }), as one step; then through the
-// crop tool and back, as the user's crop comes, which fits the view to it (a document
+// The photo's geometry patched ({ orient, angle, crop }), as one step; then through Crop
+// and back to its panel, as the user's crop comes, which fits the view to it (a document
 // loaded leaves the view as it was, the crop shown at the photo's scale).
 async function setGeometry(patch) {
   const doc = await backdoor("getDocument");
   const photo = doc.artboards[0].children.find(({ id }) => id === "photo");
   Object.assign(photo.geometry, patch);
   await backdoor("loadDocument", doc);
-  const { tool } = await state();
   await openTool(ctx.window, "crop");
-  await openTool(ctx.window, tool);
+  await openTool(ctx.window, "artboard");
   await backdoor("waitForRender");
 }
 
@@ -185,7 +185,7 @@ async function save(name) {
 
 // Margins all round, the artboard 4:5, on a background of `mode` (solid: black).
 async function marginsOf(mode) {
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
   await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
@@ -198,7 +198,7 @@ async function marginsOf(mode) {
 
 // A template on, as a click on its thumbnail puts it on.
 async function templateOf(id) {
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await expect.poll(async () => {
     await backdoor("applyFramePreset", id);
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
@@ -213,7 +213,7 @@ async function settled() {
   await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))));
 }
 
-// The LUT on at half strength, in the LUT tool.
+// The LUT on at half strength, on the photo's LUTs page.
 async function halfLut() {
   await openTool(ctx.window, "lut");
   await backdoor("refreshLuts");
@@ -280,7 +280,7 @@ const PARITY = [
 
 for (const c of PARITY) {
   test(`${c.name}: the stage's picture is the file's`, async () => {
-    test.skip(!!c.lut && lacks("lut"), "the LUT tool is macOS-only for now (features/lut/manifest.mjs)");
+    test.skip(!!c.lut && lacks("lut"), "the LUTs are macOS-only for now (features/lut/manifest.mjs)");
     await open(photos[c.photo]);
     await c.setup?.();
     await settled();
@@ -296,7 +296,7 @@ for (const c of PARITY) {
 // ── 6: part transparent, under a LUT (N22) ───────────────────────────────────
 
 test("a photo part transparent under a LUT at half strength looks on the stage as in the file", async () => {
-  test.skip(process.platform !== "darwin" || lacks("lut"), "the LUT tool is macOS-only for now");
+  test.skip(process.platform !== "darwin" || lacks("lut"), "the LUTs are macOS-only for now");
   // N22: the stage laid the graded picture over the plain one, which covers more where both
   // are part transparent; the file adds the two, and since R4's C4 the stage does too.
   await open(photos.translucent);
@@ -355,7 +355,7 @@ test("a HEIC: the stage's picture is what the page draws of it", async () => {
 
 // ── 8: the sharp raster ──────────────────────────────────────────────────────
 
-// The large photo cut tight, in the Text tool, with the sharp raster shown.
+// The large photo cut tight, in Properties, with the sharp raster shown.
 async function openTight() {
   await open(photos.big);
   await setGeometry({ crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.3 } });
@@ -516,7 +516,7 @@ test("9b: renderPreviewAt's layers are the file's: glows, shadows, outlines, a g
 let barId = null;
 async function barIdSaved() {
   if (barId) return barId;
-  await open(photos.camera, "text", { record: true });
+  await open(photos.camera, "artboard", { record: true });
   await templateOf("bar-id");
   // Its words read off the photo's record: the camera's model among them (141-text-into-margin).
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
@@ -765,7 +765,6 @@ test("11a: in a frame, the stage is renderPreviewAt", async () => {
   test.setTimeout(120_000);
   await open(photos.o6);
   await marginsOf("solid");
-  await openTool(ctx.window, "text");
   const quarter = await expectStageIsPreview("11a");
   await inCiWindowToo("11a", quarter);
 });
@@ -871,7 +870,6 @@ test("11c: the sharp raster, without a frame and in one, the stage is renderPrev
     await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
   });
   await marginsOf("solid");
-  await openTool(ctx.window, "text");
   await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
   const framed = await expectStageIsPreview("11c, 4:5 margins");
   await inCiWindowToo("11c, 4:5 margins", framed, async () => {
@@ -905,9 +903,9 @@ test("11d: at about 100 %, a photo's hard edges are as sharp on the stage as ren
   expect(hundred.ratio, "the stage at about 100 %").toBeGreaterThanOrEqual(wanted);
 });
 
-// ── 12: back from another tool ───────────────────────────────────────────────
+// ── 12: back from another mode or page ───────────────────────────────────────
 
-// The stage's canvas before a trip to another tool, marked, and how many times the stage
+// The stage's canvas before a trip to another mode or page, marked, and how many times the stage
 // had drawn by then (a count of the whole stage's, which never goes down).
 async function beforeTrip() {
   await ctx.window.evaluate(() => {
@@ -917,10 +915,10 @@ async function beforeTrip() {
   return (await backdoor("getPlanCanvas")).draws;
 }
 
-// The stage's picture of the photo, back in a tool from another: drawn, though its canvas
+// The stage's picture of the photo, back from another mode or page: drawn, though its canvas
 // is mounted anew (R4's C4: a canvas that kept what it had drawn elsewhere left Crop blank
 // after Split), as large as it has pixels for, and the photo where the photo is on screen.
-// The photo is not cropped nor straightened: the crop box (Crop) and the window (Text) are
+// The photo is not cropped nor straightened: the crop box (Crop) and the window (Properties) are
 // all of it. `before`: beforeTrip()'s; a canvas that is not the one marked then is a new
 // one, and is drawn since.
 async function expectDrawnBack(label, before = null) {
@@ -941,7 +939,7 @@ async function expectDrawnBack(label, before = null) {
   expect(plan.settled, label).toBe(true);
   expect([plan.width, plan.height], label).not.toEqual([300, 150]);
   const s = await state();
-  const rect = s.tool === "crop" ? s.cropRect : s.outputContentRect;
+  const rect = s.mode === "crop" ? s.cropRect : s.outputContentRect;
   const view = ctx.window.locator("[data-editor-viewport]");
   const box = await view.boundingBox();
   const shot = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)));
@@ -960,32 +958,32 @@ async function expectDrawnBack(label, before = null) {
   }
 }
 
-test("12: back from another tool, the stage's picture is drawn, and the photo is where it is", async () => {
+test("12: back from another mode or page, the stage's picture is drawn, and the photo is where it is", async () => {
   test.setTimeout(150_000);
-  // The sticker tool is macOS-only for now (04-sticker).
-  const sticker = lacks("stickerExtract") ? [] : [["crop", "sticker"], ["text", "sticker"]];
-  const trips = [["crop", "split"], ["crop", "text"], ["crop", "frame"], ["text", "split"], ["text", "crop"], ...sticker];
+  // The cut-out is macOS-only for now (04-sticker).
+  const cutout = lacks("stickerExtract") ? [] : [["crop", "cutout"], ["artboard", "cutout"]];
+  const trips = [["crop", "split"], ["crop", "artboard"], ["crop", "frames"], ["artboard", "split"], ["artboard", "crop"], ...cutout];
   await open(photos.o1, "crop");
   await expectDrawnBack("opened in Crop");
-  for (const [tool, away] of trips) {
-    await openTool(ctx.window, tool);
+  for (const [key, away] of trips) {
+    await openTool(ctx.window, key);
     await settled();
     const before = await beforeTrip();
     await openTool(ctx.window, away);
     await backdoor("waitForRender");
-    await openTool(ctx.window, tool);
-    await expectDrawnBack(`${tool} → ${away} → ${tool}`, before);
+    await openTool(ctx.window, key);
+    await expectDrawnBack(`${key} → ${away} → ${key}`, before);
   }
   // In a frame: the artboard's canvas, and the photo's again without one.
   await marginsOf("solid");
-  for (const [tool, away] of [["text", "split"], ["text", "crop"], ["frame", "split"]]) {
-    await openTool(ctx.window, tool);
+  for (const [key, away] of [["artboard", "split"], ["artboard", "crop"], ["frames", "split"]]) {
+    await openTool(ctx.window, key);
     await settled();
     const before = await beforeTrip();
     await openTool(ctx.window, away);
     await backdoor("waitForRender");
-    await openTool(ctx.window, tool);
-    await expectDrawnBack(`in a frame, ${tool} → ${away} → ${tool}`, before);
+    await openTool(ctx.window, key);
+    await expectDrawnBack(`in a frame, ${key} → ${away} → ${key}`, before);
   }
   await openTool(ctx.window, "crop");
   await expectDrawnBack("in a frame, back in Crop");
@@ -1003,14 +1001,13 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
     const file = path.join(tmp, `tiny-${w}x${h}.png`);
     await sharp({ create: { width: w, height: h, channels: 3, background: { r: 220, g: 40, b: 40 } } }).png().toFile(file);
     await registerPhoto(ctx.window, file);
-    await open(file, "frame");
+    await open(file);
     await backdoor("setPad", { top: pad, right: pad, bottom: pad, left: pad });
     if (aspect) {
       await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: aspect, exact: true }).click();
       await expect.poll(async () => (await state()).canvasAspect).toBe(aspect);
     }
     await ctx.window.locator('[data-bg-color="#000000"]').click();
-    await openTool(ctx.window, "text");
     await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
     await settled();
     const view = ctx.window.locator("[data-editor-viewport]");
@@ -1115,38 +1112,36 @@ test("14: in a frame, the stage is the file at its width", async () => {
     return laidOut !== L.H;
   };
   const openBarId = async () => {
-    await open(photos.camera, "text", { record: true });
+    await open(photos.camera, "artboard", { record: true });
     await templateOf("bar-id");
     await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
     await backdoor("selectLayers", []);
     await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
-    await openTool(ctx.window, "text");
   };
 
   await openBarId();
   let layersApart = await against("bar-id");
 
-  await open(photos.big, "frame");
+  await open(photos.big);
   await backdoor("setPad", { top: 0.03, right: 0.03, bottom: 0.03, left: 0.03 });
   await ctx.window.locator('[data-bg-color="#000000"]').click();
   await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
-  await openTool(ctx.window, "text");
   await against("a solid 3 % margin");
 
   await open(photos.big);
   await marginsOf("solid");
-  await openTool(ctx.window, "text");
   await against("4:5 margins");
 
   await open(photos.big);
   await marginsOf("solid");
+  await openTool(ctx.window, "image");
   for (const [name, value] of [["radius", 30], ["shadow", 60]]) {
     const input = ctx.window.getByTestId(`frame-photo-${name}`);
     await input.fill(String(value));
     await input.dispatchEvent("pointerup");
     await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
   }
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "artboard");
   await against("margins, the photo's corners rounded, a shadow");
 
   // Not passed by today's stretch, nor by a layer canvas on the layout's box: bar-id, whose
@@ -1199,12 +1194,11 @@ const PAST_CAPS_W = 5500;
 
 test("15: in a frame past the caps, the stage is the file at its width", async () => {
   test.setTimeout(300_000);
-  await open(photos.bigCamera, "text", { record: true });
+  await open(photos.bigCamera, "artboard", { record: true });
   await templateOf("bar-id");
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
   await backdoor("selectLayers", []);
   await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
-  await openTool(ctx.window, "text");
   await settled();
   const fit = (await state()).stageLattice;
   await wheelZoom(PAST_CAPS_W / fit.W);

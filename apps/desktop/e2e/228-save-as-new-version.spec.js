@@ -103,11 +103,11 @@ async function newVersion() {
   await expect.poll(stepsNow, { timeout: 30_000 }).toEqual([index + 1, index + 2]);
 }
 
-// A repaint of the photo asked for in the AI panel, back once it is what the photo is drawn from.
+// A repaint of the photo asked for on its AI Repaint page, back once it is what the photo is drawn from.
 async function repainted(ground) {
   const before = await sidNow();
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground }));
-  await openTool(ctx.window, "ai");
+  await openTool(ctx.window, "repaint");
   expect((await repaint(ctx.window, "make it dusk")).status).toBe("succeeded");
   await expect.poll(sidNow).not.toBe(before);
 }
@@ -172,7 +172,7 @@ const offeredNames = async () => (await ctx.app.evaluate(() => globalThis.offere
 
 // What the stage shows of the artboard, on a grid of points, nothing selected.
 async function stageNow() {
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await call("selectLayers", []);
   await call("waitForRender");
   await ctx.window.waitForTimeout(400); // the sharp raster comes once the edit is at rest
@@ -223,7 +223,7 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
     photoNode(doc).adjustments = swap;
     await call("loadDocument", doc);
   }
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await call("applyFramePreset", "bar-id");
   const before = { ...(await editNow()), doc: await call("getDocument"), stage: await stageNow() };
   expect(before.texts).toEqual(["kept"]);
@@ -306,8 +306,9 @@ test("what is done to the frame while the file is written stays, and a photo tha
   await isWriting();
   await expect(newVersionButton()).toHaveAttribute("aria-disabled", "true");
   await expect(newVersionButton()).toContainText("Saving…");
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await openTool(ctx.window, "image");
   await ctx.window.locator("[data-frame-photo-style] input[type='range']").first().press("ArrowRight");
   await call("setPad", { ...wide, bottom: 0.3 });
   const { at: [index] } = await editNow();
@@ -468,7 +469,7 @@ test("a repaint that is done while a new version is written comes first, and the
   await openWithText(await photoFor("spill"));
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
   provider.hold();
-  await openTool(ctx.window, "ai");
+  await openTool(ctx.window, "repaint");
   await startRepaint(ctx.window, "make it dusk");
   await holdWrites();
   await pressNewVersion();
@@ -488,7 +489,7 @@ test("a repaint that is done once the edit went on from a new version changes no
   await openWithText(photo);
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
   provider.hold();
-  await openTool(ctx.window, "ai");
+  await openTool(ctx.window, "repaint");
   await startRepaint(ctx.window, "make it dusk");
   await expect.poll(() => provider.requests.length, { timeout: 30_000 }).toBe(1);
   await newVersion();
@@ -516,21 +517,21 @@ test("a repaint that is done once the edit went on from a new version changes no
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
   expect(await stepsNow()).toEqual([5, 6]);
 
-  // Listed over the new version, which was made before it, in Properties and in the AI panel.
+  // Listed over the new version, which was made before it, in the photo's panel and on the AI Repaint page.
   await call("selectLayers", ["photo"]);
   await openTool(ctx.window, "inspect");
   const listed = ctx.window.locator("[data-editor-panel='image'] [data-version]");
   await expect(listed).toHaveCount(3);
   expect(await listed.evaluateAll((rows) => rows.map((row) => row.dataset.version))).toEqual(["s1", repaint, "s2"]);
-  await openTool(ctx.window, "ai");
+  await openTool(ctx.window, "repaint");
   const names = ["Original", "Repaint 1", "New version 1"];
-  await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version")).toContainText(names);
+  await expect(ctx.window.locator("[data-editor-panel='repaint']").getByTestId("repaint-version")).toContainText(names);
 
   // Undone, the edit has none of it, and it is one of the photo's repaints in the library.
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s2", at: [4, 6], texts: ["one", "two"] });
   const [{ output_path: made }] = await ctx.window.evaluate((p) => window.mediaWorkspace.listRepaintHistory(p), photo);
-  const versions = ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version");
+  const versions = ctx.window.locator("[data-editor-panel='repaint']").getByTestId("repaint-version");
   await expect(versions).toHaveText(["Original", /^Repaint \w+ \d+, .*\d+:\d\d/, /^New version 1/]);
   expect((await versions.nth(1).getAttribute("title")).split("\n").at(-1)).toBe(path.basename(made));
 });
@@ -598,7 +599,7 @@ test("the panels of a split of a repaint are written also where the editor is cl
   const { logo } = await ctx.window.evaluate((o) => window.mediaWorkspace.importPersonalLogo(o), { filePath: svg, kind: "camera", brand: "canon" });
   await openEditorOn(ctx.window, await detailOf(photo));
   await repainted(RED);
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await call("applyFramePreset", "bar-id");
   await call("waitForRender");
   // A logo that is on its way, which the export waits for.
@@ -642,7 +643,7 @@ test("a picture put in use while a subject is found in the other, or cut out of 
   const detect = ctx.window.getByRole("button", { name: "Detect subjects", exact: true });
   const place = ctx.window.getByTestId("place-cutout");
 
-  await openTool(ctx.window, "sticker");
+  await openTool(ctx.window, "cutout");
   await detect.click();
   await detection.asked();
   await call("undo");

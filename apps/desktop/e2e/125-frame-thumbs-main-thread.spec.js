@@ -1,4 +1,4 @@
-// The Frame tool draws a thumbnail of every template, and they must not hold
+// The artboard's panel draws a thumbnail of every template, and they must not hold
 // the window meanwhile: none is read back from the GPU (each such read waits
 // for the GPU process on the main thread, and on the macOS CI machine they
 // added up to a minute in which a save stood still), and other work gets to
@@ -64,7 +64,7 @@ test.describe("Frame template thumbnails", () => {
         return drawImage.call(this, source, ...rest);
       };
     });
-    await openTool(window, "frame");
+    await openTool(window, "artboard");
     const cells = window.locator("[data-frame-template]");
     await expect(cells.first()).toBeVisible();
     const count = await cells.count();

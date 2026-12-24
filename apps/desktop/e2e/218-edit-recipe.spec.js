@@ -10,7 +10,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait, expectSoundDocument, lacks,
+  launchApp, closeApp, openEditorOn, openTool, insert, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait, expectSoundDocument, lacks,
 } = require("./helpers/app");
 const { clickLightboxControl } = require("./helpers/lightbox");
 const { sqlite } = require("./helpers/sqlite");
@@ -151,7 +151,8 @@ async function overwrite() {
 // By the modal's own provider for tests, which writes the words on this computer.
 async function addHandwriting(words) {
   const before = (await rendered()).layers.length;
-  await ctx.window.getByTitle("AI handwriting").click();
+  await insert(ctx.window, "sticker");
+  await ctx.window.getByTestId("sticker-handwriting").click();
   await ctx.window.getByTestId("handwriting-text-input").fill(words);
   await ctx.window.getByTestId("handwriting-generate").click();
   await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
@@ -323,9 +324,8 @@ test("a saved file is opened with its edit on its original, and written over as 
   await openPhoto("pier.jpg");
   await waitForEditor(ctx.window, { preview: true });
   await call("loadRecipe", { geometry: CUT, layers: [{ type: "text", text: "first", x: 0.5, y: 0.5 }] });
-  await openTool(ctx.window, "text");
   await addHandwriting("ink");
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await call("applyFramePreset", "bar-id");
   await expect.poll(async () => (await rendered()).canvasPad?.bottom ?? 0).toBeGreaterThan(0);
   const was = await call("getDocument");
@@ -336,7 +336,7 @@ test("a saved file is opened with its edit on its original, and written over as 
 
   // As it was saved: the finished picture, nothing edited and nothing to overwrite with.
   const first = await press("pier-post.jpg");
-  expect(first).toMatchObject({ tool: "inspect", panel: "image" });
+  expect(first).toMatchObject({ mode: "properties", page: null, panel: "image" });
   await expect(ctx.window.locator(".editor-header-title")).toContainText("pier-post.jpg");
   await expect(ctx.window.locator(".editor-header-title")).not.toContainText("Edited");
   const now = await call("getDocument");
@@ -474,7 +474,7 @@ test("a panel of a split opens in Split, and its set is exported beside the one 
   const before = panels.map((file) => fs.readFileSync(file));
 
   const first = await press(path.join("marsh_split", path.basename(panels[0])));
-  expect(first.tool).toBe("split");
+  expect(first.panel).toBe("split");
   expect(textsOf(first)).toEqual(["across"]);
   await expect.poll(async () => (await call("getSplitState")).windows?.length).toBe(panels.length);
   await expectNoOverwrite("This is one panel of a split. Export the panels again, or use Save As.");
@@ -535,7 +535,7 @@ test("the author's name in its frame, changed in the profile since, is something
   try {
     await openPhoto("cove.jpg");
     await waitForEditor(ctx.window, { preview: true });
-    await openTool(ctx.window, "frame");
+    await openTool(ctx.window, "artboard");
     await call("applyFramePreset", "bar-id");
     await ctx.window.locator('[data-token="author"]').click();
     await expect.poll(nameIn).toBe("Ada Lovelace");
@@ -543,13 +543,13 @@ test("the author's name in its frame, changed in the profile since, is something
     await closeEditor(ctx.window);
 
     await press("cove-post.jpg");
-    await openTool(ctx.window, "frame");
+    await openTool(ctx.window, "artboard");
     await expect.poll(nameIn).toBe("Ada Lovelace");
     await expect(overwriteButton()).toBeDisabled();
-    // The profile is read again as the Frame tool is taken up again.
+    // The profile is read again as the frame's panel is come back to from Crop.
     await setAuthor("Grace Hopper");
-    await openTool(ctx.window, "text");
-    await openTool(ctx.window, "frame");
+    await openTool(ctx.window, "crop");
+    await openTool(ctx.window, "artboard");
     await expect.poll(nameIn).toBe("Grace Hopper");
     const before = bytesOf("cove-post.jpg");
     await expect(overwriteButton()).toBeEnabled();
@@ -943,7 +943,7 @@ test("what was saved behind the subject has the depth made for it as it is opene
 });
 
 test("a LUT is on the photo again, and while it is missing nothing is saved with it", async () => {
-  test.skip(process.platform !== "darwin", "the LUT tool is macOS-only for now");
+  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
   test.setTimeout(120_000);
   const pack = path.join(ctx.userDataDir, "Recipe pack");
   fs.mkdirSync(pack);

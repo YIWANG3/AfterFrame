@@ -58,8 +58,8 @@ async function captureElement(app, page, locator, { captured = null } = {}) {
 // margins, a ratio or a camera, else the crop (the whole photo without one).
 // The layers, their masks and the straightened photo are in it, which
 // sampleDisplayPixel (the photo's own canvas, not there in a frame) has none of.
-// For the Text, Frame and LUT tools, where the output is on screen whole (LUT:
-// without its layers);
+// For Properties and the pages in it that leave the output on screen whole (LUT, the
+// templates, the stickers);
 // deselect first, or the selection's handles are in the picture too. Returns
 // (fx, fy) => [r, g, b], 0..1 across that picture.
 // In a frame it is read where the stage's canvas paints the artboard (its box on the page),

@@ -1,4 +1,4 @@
-// Sticker tool functional tests — exercises the Create new flow end-to-end.
+// Cut Out Subject — exercises the flow end-to-end.
 // On macOS 14+ the extract-sticker tool runs for real and we verify a
 // sticker lands in the library. On other systems we skip gracefully. The tool
 // comes from `npm run build:native`; a missing build fails rather than skips.
@@ -12,12 +12,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks, onMacOS14, pickTool } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, insert, lacks, onMacOS14, pickTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { stageBox } = require("./helpers/stage");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
-test.describe("Sticker tool", () => {
+test.describe("Cut Out Subject", () => {
   test.skip(lacks("stickerExtract"), "the sticker browser and tool are macOS-only for now (electron/capabilities.js)");
   let app, window, userDataDir, fixturePath;
 
@@ -28,7 +28,7 @@ test.describe("Sticker tool", () => {
     // the catalog's folders, and what is detected in is what the editor shows.
     await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), fixturePath);
     await openEditorOn(window, fixturePath);
-    await pickTool(window, "sticker");
+    await pickTool(window, "cutout");
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
@@ -46,10 +46,12 @@ test.describe("Sticker tool", () => {
     await expect(window.getByText("Detects the whole image. Drag a box on the canvas to limit it.")).toBeVisible();
   });
 
-  test("library appears below detection and is empty initially", async () => {
+  test("the library is on the insert bar's page, and is empty initially", async () => {
+    await insert(window, "sticker");
     await expect(window.getByRole("heading", { name: /^Library$/i })).toBeVisible();
     // Empty state shows because we're in a fresh userData
     await expect(window.getByText(/No stickers yet/i)).toBeVisible();
+    await pickTool(window, "cutout");
   });
 
   test("Detect subjects → either instance found or 'No subject' toast", async ({ }, testInfo) => {
@@ -97,7 +99,7 @@ test.describe("Sticker detection (real extract-sticker run)", () => {
       // In the catalog, so that the editor may show it: what it shows is what is
       // detected in.
       await window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), subjectPath);
-      await openEditorOn(window, subjectPath, "sticker");
+      await openEditorOn(window, subjectPath, "cutout");
 
       await window.getByRole("button", { name: /Detect subjects/i }).click();
       // First run loads the VisionKit model — allow generous time
@@ -135,7 +137,7 @@ test.describe("Sticker detection (real extract-sticker run)", () => {
       await open(photos.colours);
       await press("90° R");
       await press("Flip H");
-      await pickTool(ctx.window, "sticker");
+      await pickTool(ctx.window, "cutout");
       const isRed = ([r, g, b]) => r - g > 80 && r - b > 80;
       await selectDisc(await discOnScreen(isRed));
 
@@ -237,12 +239,12 @@ async function clearToasts() {
     await toasts.first().getByRole("button", { name: "Dismiss" }).click();
   }
 }
-// The editor just opened on the photo, in the crop tool.
+// The editor just opened on the photo, in Crop.
 async function open(item) {
   if (await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(ctx.window);
   await clearToasts();
   await openEditorOn(ctx.window, item);
-  await expect.poll(async () => (await state()).tool).toBe("crop");
+  await expect.poll(async () => (await state()).panel).toBe("crop");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
@@ -252,14 +254,14 @@ async function drag(from, to) {
   await ctx.window.mouse.move(to.x, to.y, { steps: 12 });
   await ctx.window.mouse.up();
 }
-// A button of the crop tool's panel: a step.
+// A button of Crop's panel: a step.
 async function press(name) {
   const { historyIndex } = await state();
   await ctx.window.getByRole("button", { name, exact: true }).click();
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
   return rendered();
 }
-// In the crop tool: the photo turned by so many px of the ruler, 600 px for 90°.
+// In Crop: the photo turned by so many px of the ruler, 600 px for 90°.
 async function straighten(by) {
   const { historyIndex } = await state();
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
@@ -269,7 +271,7 @@ async function straighten(by) {
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
   return rendered();
 }
-// In the crop tool, with the whole photo in the box: its right edge in until it
+// In Crop, with the whole photo in the box: its right edge in until it
 // holds this much of the photo, from the photo's left edge.
 async function cropTo(width) {
   const { cropRectRendered: full } = await rendered();
@@ -450,8 +452,8 @@ function expectSize(input, part, [width, height]) {
   expect(Math.abs(input.height - part.h * height), `${input.height} high`).toBeLessThanOrEqual(1);
 }
 
-test.describe("Sticker tool: what the detection is given", () => {
-  test.skip(lacks("stickerExtract"), "the sticker tool is macOS-only for now");
+test.describe("Cut Out Subject: what the detection is given", () => {
+  test.skip(lacks("stickerExtract"), "the cut-out is macOS-only for now");
 
   test.beforeAll(async () => {
     await launch("sticker-input");
@@ -468,7 +470,7 @@ test.describe("Sticker tool: what the detection is given", () => {
     await open(photos.tagged);
     await press("90° R");
     await press("Flip H");
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     await says(WHOLE);
     const { outputRect } = await state();
     expect(outputRect.width / outputRect.height).toBeCloseTo(4 / 3, 2);
@@ -495,7 +497,7 @@ test.describe("Sticker tool: what the detection is given", () => {
     await press("90° R");
     await press("Flip H");
     await straighten(80);
-    const s = await pickTool(ctx.window, "sticker");
+    const s = await pickTool(ctx.window, "cutout");
     expect(s.freeAngle).toBeCloseTo(12, 0);
     // What straightening leaves of it is a crop.
     await expectNoSelection(CROPPED);
@@ -548,17 +550,17 @@ test.describe("Sticker tool: what the detection is given", () => {
     expect(await selection()).toEqual(held);
   });
 
-  test("a cropped photo: after Done all of it is shown, darkened outside the crop, and without a box the crop is detected in", async () => {
+  test("a cropped photo: all of it is shown, darkened outside the crop, and without a box the crop is detected in", async () => {
     await open(photos.levels);
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     await expectNoSelection(WHOLE);
     await pickTool(ctx.window, "crop");
     const cropped = await cropTo(0.5);
     await ctx.window.getByTestId("crop-done").click();
-    await expect.poll(async () => (await state()).tool).toBe("sticker");
-    const s = await rendered();
+    await expect.poll(async () => (await state()).panel).toBe("image");
+    const s = await pickTool(ctx.window, "cutout");
     expect(s.historyLength).toBe(cropped.historyLength);
-    // The whole photo, where the crop tool has it.
+    // The whole photo, where Crop has it.
     for (const key of ["x", "y", "width", "height"]) expect(s.outputRect[key], key).toBeCloseTo(s.imageRect[key], 0);
     expect(s.outputRect.width / s.outputRect.height).toBeCloseTo(4 / 3, 2);
     // Its right part out from under the panel.
@@ -599,7 +601,7 @@ test.describe("Sticker tool: what the detection is given", () => {
 
   test("the whole of a large photo is made 4096 px long; a small one is as it is, to the pixel", async () => {
     await open(photos.large);
-    const s = await pickTool(ctx.window, "sticker");
+    const s = await pickTool(ctx.window, "cutout");
     const large = await detect();
     expect([large.width, large.height]).toEqual([4096, 2731]);
     expect(transparent(large)).toBe(0);
@@ -607,7 +609,7 @@ test.describe("Sticker tool: what the detection is given", () => {
     await expectAsOnScreen({ ...s.outputRect, x: at.x + s.outputRect.x, y: at.y + s.outputRect.y }, large, "all of it");
 
     await open(photos.small);
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     const small = await detect();
     expect([small.width, small.height]).toEqual([SMALL, SMALL]);
     const file = await sharp(photos.small).ensureAlpha().raw().toBuffer();
@@ -621,12 +623,12 @@ test.describe("Sticker tool: what the detection is given", () => {
       ["a turn", () => press("90° R"), WHOLE], ["a mirror", () => press("Flip H"), WHOLE], ["an angle", () => straighten(17), CROPPED],
     ]) {
       await test.step(label, async () => {
-        await pickTool(ctx.window, "sticker");
+        await pickTool(ctx.window, "cutout");
         await selectDisc(await discOnScreen(isGrey(DISCS.b.grey)));
         expect(await selection()).not.toBeNull();
         await pickTool(ctx.window, "crop");
         const { historyIndex } = await change();
-        await pickTool(ctx.window, "sticker");
+        await pickTool(ctx.window, "cutout");
         await expectNoSelection(panel);
         await ctx.window.keyboard.press("ControlOrMeta+z");
         await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex - 1);
@@ -637,7 +639,7 @@ test.describe("Sticker tool: what the detection is given", () => {
     }
 
     await straighten(17);
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     const drawn = await selectDisc(await discOnScreen(isGrey(DISCS.b.grey)));
     const region = await selection();
     const input = await detect();
@@ -654,11 +656,11 @@ test.describe("Sticker tool: what the detection is given", () => {
     await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
     await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
     await rendered();
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     await stays("another crop");
 
     const middle = await middleOfStage();
-    // The wheel is of the view alone: not of the crop, the crop tool's zoom or the history.
+    // The wheel is of the view alone: not of the crop, Crop's zoom or the history.
     const edit = ({ crop, imageZoom, historyLength }) => ({ crop, imageZoom, historyLength });
     const before = edit(await state());
     for (const [by, label] of [[120, "a wheel out"], [120, "another"], [-120, "a wheel in"]]) {
@@ -678,19 +680,19 @@ test.describe("Sticker tool: what the detection is given", () => {
     for (const [label, item] of [["from the catalog", detail], ["by its path", photos.levels]]) {
       await test.step(label, async () => {
         await open(item);
-        await pickTool(ctx.window, "sticker");
+        await pickTool(ctx.window, "cutout");
         await expectNoSelection(WHOLE);
         await selectDisc(await discOnScreen(isGrey(DISCS.b.grey)));
         expect(await selection()).not.toBeNull();
         await open(item);
-        await pickTool(ctx.window, "sticker");
+        await pickTool(ctx.window, "cutout");
         await expectNoSelection(WHOLE);
       });
     }
   });
 
   test("a LUT is not in it", async () => {
-    test.skip(lacks("lut"), "this build has no LUT tool");
+    test.skip(lacks("lut"), "this build has no LUTs");
     const rows = [];
     for (const b of [0, 0.5, 1]) for (const g of [0, 0.5, 1]) for (const r of [0, 0.5, 1]) rows.push([r, g, b].map((v) => (v / 2).toFixed(6)).join(" "));
     const pack = path.join(tmp, "Sticker Pack");
@@ -700,7 +702,7 @@ test.describe("Sticker tool: what the detection is given", () => {
     expect(imported).toHaveLength(1);
 
     await open(photos.levels);
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     await selectDisc(await discOnScreen(isGrey(DISCS.b.grey)));
     const plain = await detect();
     await pickTool(ctx.window, "lut");
@@ -709,7 +711,7 @@ test.describe("Sticker tool: what the detection is given", () => {
     const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Half']");
     await cell.click({ timeout: 15_000 });
     await expect.poll(async () => (await ctx.window.evaluate(() => window.__afterframeTest.getLutState())).gradedReady, { timeout: 15_000 }).toBe(true);
-    await pickTool(ctx.window, "sticker");
+    await pickTool(ctx.window, "cutout");
     expect(await selection()).not.toBeNull();
     const graded = await detect();
     expect(graded.data.equals(plain.data)).toBe(true);
@@ -717,7 +719,7 @@ test.describe("Sticker tool: what the detection is given", () => {
 
   test("a box too small to find anything in is said to be, and nothing is sent", async () => {
     await open(photos.small);
-    const { outputRect: r } = await pickTool(ctx.window, "sticker");
+    const { outputRect: r } = await pickTool(ctx.window, "cutout");
     const at = await viewport().boundingBox();
     const from = { x: at.x + r.x + r.width / 2, y: at.y + r.y + r.height / 2 };
     const side = (20 * r.width) / SMALL; // 20 px of the photo: more than a click

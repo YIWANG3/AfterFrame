@@ -1,7 +1,7 @@
 // A text layer is saved in its own font even when nothing on screen has loaded
 // that font yet. The canvas draws text in a font that has not loaded with a
 // system fallback and only starts the load, it doesn't wait for it: a save
-// straight after adding text on the Crop tool (where layers aren't shown) came
+// straight after adding text in Crop (where layers aren't shown) came
 // out in the fallback font, the next save half fixed (Plus Jakarta Sans is two
 // faces, loaded one save at a time), and only the third right. An agent's
 // edit_asset render drew its text the same way. 2026-11-29.
@@ -74,12 +74,12 @@ test.afterAll(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("a save right after adding text on the Crop tool draws the text in its own font", async () => {
+test("a save right after adding text in Crop draws the text in its own font", async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
   // Crop shows no layers, so nothing on screen loads the new layer's font.
-  expect(await ctx.window.evaluate(() => window.__afterframeTest.getTool())).toBe("crop");
+  expect(await ctx.window.evaluate(() => window.__afterframeTest.getState().panel)).toBe("crop");
   // The default font, as a new text layer has it (textState.createDefaultLayer).
   const font = 'normal 400 120px "Plus Jakarta Sans"';
   expect((await fontState(font, "AfterFrame")).ready, "the font should not have loaded yet").toBe(false);

@@ -109,7 +109,7 @@ for (const [name, format] of [["CUA 导出.png", "png"], ["CUA 导出.webp", "we
 }
 
 test("with a text layer (the canvas pipeline) the picked format is still the one written", async () => {
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("外接盘"));
   const out = path.join(outDir, "CUA 文字.png");
   await saveThroughPanel({ canceled: false, filePath: out });

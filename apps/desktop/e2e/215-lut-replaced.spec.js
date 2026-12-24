@@ -5,7 +5,7 @@
 // last (its bands are graded by a worker each, which used to keep the first table it read).
 //
 // A photo of one red, and tables that make a plain colour of it each, so a row tells which
-// one it was graded by. macOS only, as the LUT tool is.
+// one it was graded by. macOS only, as the LUTs are.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -73,7 +73,7 @@ async function chooseLut(name) {
   await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
 }
 
-// The photo in the LUT tool, down its middle: one name a sample.
+// The photo on its LUTs page, down its middle: one name a sample.
 async function stageRows() {
   const seen = [];
   for (const y of [0.05, 0.2, 0.4, 0.6, 0.8, 0.95]) seen.push(nameOf((await backdoor("sampleDisplayPixel", 0.5, y)) ?? []));
@@ -149,7 +149,7 @@ async function expectEverywhere(lut, name) {
 }
 
 test.describe("a LUT's file replaced in place (macOS)", () => {
-  test.skip(process.platform !== "darwin", "the LUT tool is macOS-only for now");
+  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
 
   test.beforeAll(async () => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-lut-replaced-")));
@@ -198,7 +198,7 @@ test.describe("a LUT's file replaced in place (macOS)", () => {
     expect((await lutState()).lut).toMatchObject({ id, name: "Look", strength: 1 });
   });
 
-  test("in Split, its picture follows the file without a step into the LUT tool", async () => {
+  test("in Split, its picture follows the file without a look at the LUTs", async () => {
     const { path: file } = await importLut("In Split", cubeText(4, BLUE));
     await chooseLut("In Split");
     await intoSplit();

@@ -77,14 +77,14 @@ test("the lightbox shows the original through the HEIC → JPEG transcode", asyn
 
 // The detection used to cut the box out of the .HEIC itself, which sharp cannot
 // decode: it looks at a picture the editor draws.
-test("in the Sticker tool a part of a HEIC can be selected and detected in", async () => {
-  test.skip(lacks("stickerExtract"), "the sticker tool is macOS-only for now");
+test("in Cut Out Subject a part of a HEIC can be selected and detected in", async () => {
+  test.skip(lacks("stickerExtract"), "cutting a subject out is macOS-only for now");
   test.setTimeout(180_000);
   const { window, app } = ctx;
   const { assets } = await callTool("search_assets", { query: "IMG_4021", limit: 5 });
   const item = await callTool("get_asset", { asset_id: assets[0].asset_id });
   await openEditorOn(window, item);
-  await pickTool(window, "sticker");
+  await pickTool(window, "cutout");
   await expect(window.getByText("Detects the whole image. Drag a box on the canvas to limit it.")).toBeVisible();
 
   const { outputRect: photo } = await window.evaluate(() => window.__afterframeTest.getState());
@@ -105,7 +105,7 @@ test("in the Sticker tool a part of a HEIC can be selected and detected in", asy
     // Back to the button, where there is a result to look at.
     if (await found.isVisible()) {
       await pickTool(window, "crop");
-      await pickTool(window, "sticker");
+      await pickTool(window, "cutout");
       await expect(window.getByText("Only inside the selection")).toBeVisible();
     }
   }

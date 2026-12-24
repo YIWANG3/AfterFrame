@@ -1,6 +1,6 @@
 // The text preset "Ghost" (textState.js: its fill off, a white 2 px stroke) is
 // hollow letters: the photo shows through them, on the stage and in the saved file, as its
-// chip in the Text panel has always shown it. Its fill was the colour "transparent" until
+// chip in the text's panel has always shown it. Its fill was the colour "transparent" until
 // 2026-12-21, which hexToRgba read as black at the fill's opacity, so until 2026-12-18
 // Ghost's letters were filled black on the stage and in the file. What the fill's switch
 // does, and a text saved with that colour: 214.
@@ -20,7 +20,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, insertText } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { readRaw, crop, difference } = require("./helpers/pixels");
 const { previewRaw } = require("./helpers/parity");
@@ -131,16 +131,17 @@ test.afterAll(async () => {
 
 test("Ghost's letters are hollow: the photo through them, a white outline, on the stage and in the saved file", async () => {
   const { window } = ctx;
-  await openEditorOn(window, photo, "text");
+  await openEditorOn(window, photo, "inspect");
   // The stage before the text, to read the same area of it after.
   await still(window);
   const stageBefore = await windowShot(ctx.app, window);
   const plain = path.join(tmp, "plain.png");
   await window.evaluate((p) => window.__afterframeTest.saveAs(p), plain);
 
-  // Its chip in the Text panel, nothing selected: a new text in the preset.
-  await window.locator("button").filter({ has: window.locator("span", { hasText: /^Ghost$/ }) }).click();
-  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text")).toHaveLength(1);
+  // Its chip in the panel of a text just put on: the text in the preset.
+  await insertText(window, "New Title");
+  await window.locator('[data-text-preset="Ghost"]').click();
+  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text").map((l) => l.preset)).toEqual(["Ghost"]);
   const [ghost] = (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text");
   expect([ghost.fillEnabled, ghost.strokeEnabled], "the preset's fill and stroke").toEqual([false, true]);
 

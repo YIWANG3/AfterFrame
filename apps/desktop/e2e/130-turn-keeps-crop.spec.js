@@ -347,7 +347,7 @@ test("a turn swaps the crop's ratio, which the next drag keeps", async () => {
   expectBox(box(again), box(cinema), "2.35:1 again");
 });
 
-test("a ratio that is no preset outlasts a LUT and the split tool, and the next drag keeps it", async () => {
+test("a ratio that is no preset outlasts a LUT and Split, and the next drag keeps it", async () => {
   const ratio = (s) => s.cropRectRendered.width / s.cropRectRendered.height;
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
   await rendered();

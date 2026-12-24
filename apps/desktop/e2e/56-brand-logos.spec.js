@@ -60,9 +60,9 @@ const camera = () => window.locator("[data-camera-logos]");
 const brandRow = () => camera().locator('[data-camera-level="brand"]');
 const modelRow = () => camera().locator('[data-camera-level="model"]');
 const customRow = () => window.locator("[data-my-logos]");
-// The frame tool on the photo `stem`, with a frame preset applied if given.
-async function openFrameToolOn(stem, preset) {
-  await openEditorOn(window, await rowFor(stem), "frame");
+// The artboard's panel of the photo `stem`, with a frame preset applied if given.
+async function openArtboardOn(stem, preset) {
+  await openEditorOn(window, await rowFor(stem), "artboard");
   if (preset) await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), preset);
 }
 // A chooser (a popover in the editor, inline in Settings): a logo, or null
@@ -113,7 +113,7 @@ test.afterAll(async () => {
 });
 
 test("Canon's brand logo becomes mine, holding its end of the bar; Default brings Canon's back", async () => {
-  await openFrameToolOn(CANON, "bar-id");
+  await openArtboardOn(CANON, "bar-id");
   await expect.poll(cameraLogoLayer).not.toBeNull();
   const canon = await cameraLogoLayer();
   expect(aspectOf(canon)).toBeGreaterThan(3); // the wordmark
@@ -160,7 +160,7 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
 });
 
 test("every Canon photo gets the brand's logo, in the editor and through an agent's apply_frame", async () => {
-  await openFrameToolOn(OTHER_CANON, "bar-id");
+  await openArtboardOn(OTHER_CANON, "bar-id");
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
   const placed = await cameraLogoLayer();
   await closeEditor(window);
@@ -175,7 +175,7 @@ test("every Canon photo gets the brand's logo, in the editor and through an agen
 });
 
 test("a model logo is that model's alone; a mark placed from the brand row stays the brand's", async () => {
-  await openFrameToolOn(CANON, "bar-id"); // the R6m2
+  await openArtboardOn(CANON, "bar-id"); // the R6m2
   await modelRow().locator('[data-set-camera-logo="model"]').click();
   // A model's Default is the brand's.
   await expect(camera().locator("[data-logo-picker] [data-pick-default]")).toBeVisible();
@@ -191,7 +191,7 @@ test("a model logo is that model's alone; a mark placed from the brand row stays
   expect(aspectOf(fromBrandRow)).toBeCloseTo(1, 1); // the brand's (round), not the model's
   await closeEditor(window);
 
-  await openFrameToolOn(OTHER_CANON, "bar-id"); // the 6D: no model logo, the brand's
+  await openArtboardOn(OTHER_CANON, "bar-id"); // the 6D: no model logo, the brand's
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
   await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", "");
   await closeEditor(window);
@@ -201,7 +201,7 @@ test("models named the same are one camera: they share a model logo, and frame t
   await window.evaluate(([a, b]) => Promise.all([
     window.mediaWorkspace.setCameraName(a, "Twin"), window.mediaWorkspace.setCameraName(b, "Twin"),
   ]), [R6_KEY, SIXD_KEY]);
-  await openFrameToolOn(OTHER_CANON, "bar-id"); // the 6D, now named like the R6m2
+  await openArtboardOn(OTHER_CANON, "bar-id"); // the 6D, now named like the R6m2
   await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("Twin");
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(4, 0); // the R6m2's
   await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", wide.id);
@@ -219,7 +219,7 @@ test("models named the same are one camera: they share a model logo, and frame t
 
 test("a drone's two cameras, one to the name table: frame text names the drone, one model logo serves both", async () => {
   const lens = await importLogo({ filePath: svgFile("Air.svg", 'viewBox="0 0 200 100"><rect width="90" height="100" fill="#fff"/><rect x="110" width="90" height="100" fill="#fff"/>'), kind: "camera", brand: "dji" });
-  await openFrameToolOn(AIR_WIDE, "bar-id");
+  await openArtboardOn(AIR_WIDE, "bar-id");
   await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("DJI Air 3S");
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("DJI Air 3S");
   await modelRow().locator('[data-set-camera-logo="model"]').click();
@@ -228,7 +228,7 @@ test("a drone's two cameras, one to the name table: frame text names the drone, 
   expect((await profile()).brandLogos).toMatchObject({ "dji#fc9113": lens.id }); // kept on the one it was chosen on
   await closeEditor(window);
 
-  await openFrameToolOn(AIR_TELE, "bar-id"); // the other camera
+  await openArtboardOn(AIR_TELE, "bar-id"); // the other camera
   await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", lens.id);
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(2, 0);
   // Default here takes it off the drone.
@@ -239,7 +239,7 @@ test("a drone's two cameras, one to the name table: frame text names the drone, 
 });
 
 test("a camera with no built-in logo is given one of its own; Canon's are not offered", async () => {
-  await openFrameToolOn(UNKNOWN, "bar-id");
+  await openArtboardOn(UNKNOWN, "bar-id");
   await expect.poll(async () => (await editorState()).layers.length).toBeGreaterThan(0);
   expect(await cameraLogoLayer()).toBeNull();
   await expect(brandRow().locator('[data-change-camera-logo="brand"]')).toContainText("Acme Optics"); // its make, as written
@@ -268,11 +268,12 @@ test("custom logos: uploaded from their row, several at once, for every photo, n
   const sig = svgFile("Signature.svg", 'viewBox="0 0 300 100"><path d="M20 70 C60 10 90 90 130 40 S200 80 280 30" stroke="#111" stroke-width="8" fill="none"/>');
   await stubDialog([sig]);
   const before = (await profile()).brandLogos;
-  await openFrameToolOn(CANON);
+  await openArtboardOn(CANON);
   await customRow().locator("[data-import-my-logo]").click();
   await expect.poll(async () => (await editorState()).layers.filter((l) => l.logoRef?.source === "personal").length).toBe(1); // placed
   signature = (await window.evaluate(() => window.mediaWorkspace.listPersonalLogos())).logos.find((l) => l.name === "Signature");
   expect(signature).toMatchObject({ kind: "custom" });
+  await openTool(window, "artboard"); // what was placed is selected
   await expect(customRow().locator(`[data-my-logo="${signature.id}"]`)).toBeVisible();
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await expect(camera().locator(`[data-logo-picker] [data-pick-logo="${signature.id}"]`)).toHaveCount(0);
@@ -290,7 +291,7 @@ test("custom logos: uploaded from their row, several at once, for every photo, n
 });
 
 test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the frame", async () => {
-  await openFrameToolOn(HASSELBLAD);
+  await openArtboardOn(HASSELBLAD);
   await expect(brandRow().locator("[data-place-camera-logo]")).toHaveCount(3);
   await brandRow().locator('[data-place-camera-logo][data-mark="symbol"]').click();
   await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("symbol");
@@ -305,6 +306,7 @@ test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the 
   await christmas.click();
   await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("christmas");
   expect(aspectOf(await cameraLogoLayer())).toBeCloseTo(1.718, 2);
+  await openTool(window, "artboard"); // what was placed is selected
   const pixels = await christmas.locator("img").evaluate(async (img) => {
     await img.decode();
     const canvas = document.createElement("canvas");
@@ -337,16 +339,16 @@ test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the 
   await closeEditor(window);
 });
 
-test("a choice changed where nothing announced it (a settings import) shows on the next visit to the tool", async () => {
-  await openFrameToolOn(OTHER_CANON);
+test("a choice changed where nothing announced it (a settings import) shows once the panel is opened again after Crop", async () => {
+  await openArtboardOn(OTHER_CANON);
   await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", round.id);
   await window.evaluate(() => window.mediaWorkspace.setBrandLogo("canon", null));
-  // Leave the tool and come back. The two switches are separate renders only
-  // once the first has shown, which openTool waits for: back to back on a slow
-  // machine React folds them into one, the tool never goes away, and there is
-  // no "next visit".
-  await openTool(window, "text");
-  await openTool(window, "frame");
+  // The logos are kept from one panel to the next, and read again after Crop. The
+  // two switches are separate renders only once the first has shown, which openTool
+  // waits for: back to back on a slow machine React folds them into one, and Crop
+  // was never there.
+  await openTool(window, "crop");
+  await openTool(window, "artboard");
   await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", "");
   await window.evaluate((id) => window.mediaWorkspace.setBrandLogo("canon", id), round.id);
   await closeEditor(window);
@@ -422,7 +424,7 @@ test("a brand with four marks: every one gets a cell, wrapping; previews show tw
   await expect(galleryCards(window).first()).toBeVisible({ timeout: 15_000 });
   await window.waitForFunction(() => !!window.__afterframeTest, null, { timeout: 10_000 });
 
-  await openFrameToolOn(HASSELBLAD);
+  await openArtboardOn(HASSELBLAD);
   const cells = brandRow().locator("[data-place-camera-logo]");
   await expect(cells).toHaveCount(4);
   const boxes = await Promise.all([0, 1, 2, 3].map((i) => cells.nth(i).boundingBox()));
@@ -440,7 +442,7 @@ test("a brand with four marks: every one gets a cell, wrapping; previews show tw
 
 test("a camera named with an α keeps to the frame font: its own a, not an α from another face", async () => {
   await window.evaluate((key) => window.mediaWorkspace.setCameraName(key, "α7C II"), R6_KEY);
-  await openFrameToolOn(CANON, "bar-id");
+  await openArtboardOn(CANON, "bar-id");
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("a7C II");
   expect((await editorState()).layers.some((l) => String(l.text || "").includes("α"))).toBe(false);
   await closeEditor(window);
@@ -450,7 +452,7 @@ test("a camera named with an α keeps to the frame font: its own a, not an α fr
 test("a camera logo of mine from the panel follows the camera's choice, as heavy, from the edge it is pinned to", async () => {
   const squat = await importLogo({ filePath: svgFile("Squat.svg", 'viewBox="0 0 120 100"><ellipse cx="60" cy="50" rx="60" ry="50" fill="#111"/>'), kind: "camera", brand: UNKNOWN_KEY });
   const long = await importLogo({ filePath: svgFile("Long.svg", 'viewBox="0 0 600 100"><ellipse cx="300" cy="50" rx="300" ry="50" fill="#111"/>'), kind: "camera", brand: UNKNOWN_KEY });
-  await openFrameToolOn(UNKNOWN, "bar-id");
+  await openArtboardOn(UNKNOWN, "bar-id");
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await choose(camera(), squat.id);
   await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", squat.id);
@@ -462,6 +464,7 @@ test("a camera logo of mine from the panel follows the camera's choice, as heavy
   await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(1.2, 1);
   const before = await boxOf(mine.id);
 
+  await openTool(window, "artboard"); // what was placed is selected
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await choose(camera(), long.id);
   await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(6, 0);

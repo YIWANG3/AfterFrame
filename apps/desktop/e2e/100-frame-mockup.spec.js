@@ -59,7 +59,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "frame");
+    await openTool(window, "artboard");
     await expect(window.locator("[data-frame-templates]")).toBeVisible();
   });
   test.afterAll(async () => {
@@ -111,8 +111,11 @@ test.describe("Camera mockup frame", () => {
     await expect(window.locator("[data-frame-mockup-missing]")).toHaveText("Camera not recognised");
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
     await expect(window.locator("[data-frame-mockup-controls]")).toBeVisible();
-    // The display has its own corners: no photo corner or shadow sliders.
+    // The display has its own corners: the photo's panel has no corner or shadow sliders.
+    await openTool(window, "image");
+    await expect(window.getByTestId("image-crop")).toBeVisible();
     await expect(window.locator("[data-frame-photo-style]")).toHaveCount(0);
+    await openTool(window, "artboard");
     await window.screenshot({ path: path.join(SHOTS, "generic.png") });
 
     const s = await state();
@@ -209,7 +212,9 @@ test.describe("Camera mockup frame", () => {
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
     // The photo is drawn as usual, with its corner and shadow sliders.
     await expect(window.locator("[data-frame-photo]")).toBeVisible();
+    await openTool(window, "image");
     await expect(window.locator("[data-frame-photo-style]")).toHaveCount(1);
+    await openTool(window, "artboard");
     // The camera takes the upper part.
     const s = await viewWhere((o, c) => c.y - o.y > o.height * 0.3);
     const out = await saveTo("stack.jpg");
@@ -252,7 +257,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_TALL);
     await waitForEditor(window, { preview: true });
-    await openTool(window, "frame");
+    await openTool(window, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("leica-m11-p");
     await expect(mockupCanvas("leica-m11-p")).toBeVisible();
@@ -267,7 +272,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
-    await openEditorOn(window, row, "frame");
+    await openEditorOn(window, row, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
@@ -304,7 +309,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
-    await openEditorOn(window, row, "frame");
+    await openEditorOn(window, row, "artboard");
 
     // Each element in fractions of the artboard: on it, and clear of the photo.
     const expectClear = async (label) => {
@@ -349,7 +354,8 @@ test.describe("Camera mockup frame", () => {
       return Math.abs(Math.log((crop.w * 2400) / (crop.h * 1600) / 3));
     }).toBeLessThan(0.12);
     await window.getByTestId("crop-done").click();
-    await expect.poll(async () => (await state()).tool).toBe("frame");
+    await expect.poll(async () => (await state()).panel).toBe("image");
+    await openTool(window, "artboard");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     await expectClear("cropped to 3:1");
     // Its short side is what the camera goes by, as before the crop: the margins in R too.
@@ -368,7 +374,7 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II
-    await openEditorOn(window, row, "frame");
+    await openEditorOn(window, row, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
     await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
     const model = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")?.fillColor;
@@ -443,7 +449,7 @@ test.describe("Camera mockup frame", () => {
       { timeout: 20_000 },
     ).toBeTruthy();
     const detail = await window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), FIX_PHONE);
-    await openEditorOn(window, detail, "frame");
+    await openEditorOn(window, detail, "artboard");
     await expect.poll(async () => {
       await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
       return (await state()).canvasMockup?.id;
@@ -464,7 +470,7 @@ test.describe("Camera mockup frame", () => {
       { timeout: 20_000 },
     ).toBeTruthy();
     const detail = await window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), FIX_GR);
-    await openEditorOn(window, detail, "frame");
+    await openEditorOn(window, detail, "artboard");
     await expect.poll(async () => {
       await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
       return (await state()).canvasMockup?.id;
@@ -484,16 +490,19 @@ test.describe("Camera mockup frame", () => {
       .jpeg({ quality: 92 }).toFile(FIX_BIG);
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_BIG);
     await waitForEditor(window, { preview: true });
-    await openTool(window, "frame");
+    await openTool(window, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-stack"));
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
+    // In the photo's panel, and out of it: selected, the photo has an outline on the stage.
     const slide = async (name, value) => {
+      await openTool(window, "image");
       await clearToasts(); // over the panel's lower controls
       const input = window.getByTestId(`frame-photo-${name}`);
       await input.fill(String(value));
       await input.dispatchEvent("pointerup");
       await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
+      await openTool(window, "artboard");
     };
     // Both pictures of the composition, the photo's rectangle in each and its
     // short side: what the corners and the shadow are fractions of.

@@ -1,5 +1,5 @@
-// The Sticker tool's detection, answered by the spec: the main process asks it instead of the
-// macOS tool, which finds what it finds, and not on every machine.
+// The detection of a photo's subjects, answered by the spec: the main process asks it instead
+// of the macOS tool, which finds what it finds, and not on every machine.
 
 const { expect } = require("@playwright/test");
 

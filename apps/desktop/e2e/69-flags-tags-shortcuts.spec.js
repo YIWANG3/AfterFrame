@@ -441,7 +441,7 @@ test("the layers panel's six keys are the editor's in Settings; Bring Forward re
   await expect(ctx.window.getByTestId("shortcuts-settings")).toHaveCount(0);
 
   const row = (await rows())[0];
-  await openEditorOn(ctx.window, row, "text");
+  await openEditorOn(ctx.window, row, "inspect");
   const editor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
   const order = async () => (await editor("getState")).attachedLayers;
   const low = await editor("addTextLayer", "low");

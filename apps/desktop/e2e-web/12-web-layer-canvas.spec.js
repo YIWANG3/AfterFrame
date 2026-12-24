@@ -1,6 +1,6 @@
 // The layer canvas on the web (R5's C4): in dev mode, under StrictMode, which mounts
 // the editor, takes it down and mounts it again, the stage's one layer canvas draws a
-// text and settles, and draws it again from what it kept after a tool without layers.
+// text and settles, and draws it again from what it kept after Crop, which has no layers.
 // And the site demo's tools tour: its title, put behind the subject on the fake depth
 // and moved over the rock by the visitor, is the photo where the subject is and the
 // title's colour elsewhere, as the layer canvas draws it.
@@ -70,7 +70,7 @@ function* pointsOf(box) {
 const hitBox = (page, id) => page.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
 const apart = (a, b) => Math.max(...a.map((v, c) => Math.abs(v - b[c])));
 
-test("under StrictMode the stage's one layer canvas draws a text and settles, and draws it again from what it kept after a tool without layers", async ({ page }) => {
+test("under StrictMode the stage's one layer canvas draws a text and settles, and draws it again from what it kept after Crop, which has none", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/web.html");
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
@@ -81,7 +81,7 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   await page.keyboard.press("e");
   await expect(page.getByText(`Crop ${SIZE.width} × ${SIZE.height}`)).toBeVisible({ timeout: 20_000 });
 
-  await openTool(page, "text");
+  await openTool(page, "inspect");
   const id = "web-words";
   await api(page, "setTestLayers", [{
     id, type: "text", text: "WEB", x: 0.5, y: 0.5, rotation: 0, opacity: 100, align: "center",
@@ -102,10 +102,10 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   expect(first, "the text's ink in its hit box").toBeGreaterThan(100);
   const { rasters } = await api(page, "getLayerCanvas");
 
-  // A tool without layers takes the layer canvas down; the compositor keeps what it made.
+  // Crop takes the layer canvas down; the compositor keeps what it made.
   await openTool(page, "crop");
   await expect(page.locator("canvas[data-layer-canvas]")).toHaveCount(0);
-  await openTool(page, "text");
+  await openTool(page, "inspect");
   await expect.poll(async () => (await settledNode(page, id))?.drawn ?? false, { timeout: 15_000 }).toBe(true);
   expect(await page.locator("canvas[data-layer-canvas]").count(), "layer canvases on the stage").toBe(1);
   expect((await api(page, "getLayerCanvas")).rasters, "pictures made again").toBe(rasters);

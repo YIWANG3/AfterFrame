@@ -21,13 +21,13 @@
 // the photo kept by an edit in the editor; past what a canvas draws it says so, at the size
 // it saved, and of a HEIC that it drew its transcode.
 //
-// And apply_frame (R2's C8): a template and its options are put on as the Frame panel puts
+// And apply_frame (R2's C8): a template and its options are put on as the artboard's panel puts
 // them on and saved as the editor saves them, so an agent's frame is the editor's file of
 // the same frame, a background made from the photo bringing the panel's margin, corners
 // and shadow. A template's logo on the photo has its soft shadow in the editor too.
 //
-// And the Frame panel's thumbnails (R2's C9): each is what clicking it puts on, the text
-// on the photo and the artboard's ratio with it; going back to the Frame tool does not
+// And the templates' thumbnails (R2's C9): each is what clicking it puts on, the text
+// on the photo and the artboard's ratio with it; going back to the artboard's panel does not
 // make them again, another author does.
 
 const fs = require("node:fs");
@@ -196,14 +196,14 @@ test.afterAll(async () => {
 const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => backdoor("getState");
 
-async function open(file, tool) {
-  await openEditorOn(ctx.window, file, tool);
+async function open(file, key) {
+  await openEditorOn(ctx.window, file, key);
 }
 
 // The camera photo as the catalog has it, with its EXIF (a path alone has none), and the
 // frame's camera come: a logo, or a line naming it.
-async function openCamera(tool) {
-  await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera), tool);
+async function openCamera(key) {
+  await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera), key);
 }
 const showsTheCamera = async () => (await state()).layers.some((l) => l.presetKey === "logo" || /Canon/.test(l.text ?? ""));
 
@@ -248,7 +248,7 @@ async function addLayers(...layers) {
   await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
 }
 
-// The template's instance is on the artboard (the templates load with the frame tool).
+// The template's instance is on the artboard (the templates load with the artboard's panel).
 async function applyTemplate(id) {
   await expect.poll(async () => {
     await backdoor("applyFramePreset", id);
@@ -307,7 +307,7 @@ test("a see-through photo with a ground and no margin keeps its see-through pixe
 });
 
 test("a white text on overlay-exif's scrim is white", async () => {
-  await open(photos.grey, "frame");
+  await open(photos.grey, "artboard");
   await applyTemplate("overlay-exif");
   const without = await readRaw(await saveTo("overlay.png"));
   // The scrim is there: low on the left the photo's grey is darkened by it.
@@ -328,7 +328,7 @@ test("a white text on overlay-exif's scrim is white", async () => {
 // with (black, 45 %, a blur of 10), in the editor too. The same save with the logo's shadow
 // turned off: what differs is darker, and only darker.
 test("overlay-exif's logo on the photo has its soft shadow in the file", async () => {
-  await openCamera("frame");
+  await openCamera("artboard");
   await applyTemplate("overlay-exif");
   const logoOf = async () => (await state()).layers.find((l) => l.presetKey === "logo") ?? null;
   await expect.poll(logoOf).not.toBeNull();
@@ -350,7 +350,7 @@ test("overlay-exif's logo on the photo has its soft shadow in the file", async (
 });
 
 test("a sticker on camera-screen's artboard is drawn over the camera", async () => {
-  await open(photos.blue, "frame");
+  await open(photos.blue, "artboard");
   await applyTemplate("camera-screen");
   const bare = await readRaw(await saveTo("camera.png"));
   const isCamera = cameraOf(bare);
@@ -371,7 +371,7 @@ test("a sticker on camera-screen's artboard is drawn over the camera", async () 
 });
 
 test("a text on the photo half off camera-screen's display is drawn over the camera", async () => {
-  await open(photos.blue, "frame");
+  await open(photos.blue, "artboard");
   await applyTemplate("camera-screen");
   const bare = await readRaw(await saveTo("camera-again.png"));
   const isCamera = cameraOf(bare);
@@ -444,7 +444,7 @@ function insideTurned({ cx, cy, w, h }, angle, size) {
 
 test("a stacked mockup's artboard row says the file's size; straightened under camera-screen-stack-plain, the photo is the file's last row and column", async () => {
   test.setTimeout(120_000);
-  await open(photos.tall, "frame");
+  await open(photos.tall, "artboard");
   await applyTemplate("camera-screen-stack");
   const stacked = await readRaw(await saveTo("stack.png"));
   await expectLabelOf(stacked);
@@ -523,7 +523,7 @@ test("a crop with fractions under 4:5, under bar-id, alone, and 2001 × 2000 at 
   expect(rowsWhere(tall, (y) => { const pixel = pixelAt(tall, middle, y); return !isBlue(pixel) && !near(pixel, WHITE, 6); })).toEqual([]);
   await close();
 
-  await open(photos.large, "frame");
+  await open(photos.large, "artboard");
   await applyTemplate("bar-id");
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, crop: FRACTIONS }; });
   const barred = await readRaw(await saveTo("fractions-bar-id.png"));
@@ -634,7 +634,7 @@ const CLEAR_OF_SNAP_PX = 16;
 // photo's own pixels, and Overwrite has nothing new to write. A portrait photo, for room
 // beside it on the screen.
 test("a text dragged wholly off the artboard is in no file: the photo alone, saved by the main process", async () => {
-  await open(photos.away, "text");
+  await open(photos.away, "inspect");
   await addLayers(text("away", { text: "Away", fontSize: 80, x: 0.8, y: 0.5, fillColor: "#ff00ff" }));
   await backdoor("waitForRender");
   await expect(editorButton("Overwrite")).toBeEnabled();
@@ -668,7 +668,7 @@ test("a text dragged wholly off the artboard is in no file: the photo alone, sav
 test("too large for a canvas: Save As is as large as one draws and says how large, and Overwrite is refused", async () => {
   test.setTimeout(120_000);
   const was = fs.readFileSync(photos.limit);
-  await open(photos.limit, "text");
+  await open(photos.limit, "inspect");
   await addLayers(text("words", { fontSize: 120, x: 0.5, y: 0.5, fillColor: "#ff00ff" }));
   await backdoor("waitForRender");
   await backdoor("setCanvasAreaLimit", 1_000_000);
@@ -689,7 +689,7 @@ test("too large for a canvas: Save As is as large as one draws and says how larg
   await close();
 
   await backdoor("failNextDecode");
-  await open(photos.limit, "text");
+  await open(photos.limit, "inspect");
   await expectLabelOf({ width: 2200, height: 1467 });
   await addLayers(text("words", { fontSize: 120, x: 0.5, y: 0.5, fillColor: "#ff00ff" }));
   await backdoor("waitForRender");
@@ -712,7 +712,7 @@ test("too large for a canvas: Save As is as large as one draws and says how larg
 // (a copy a blur's reach longer than the file) is there too.
 test("a photo longer than a canvas draws: drawn smaller, and turned and cut to fit, the photo is in the file", async () => {
   test.setTimeout(240_000);
-  await open(photos.long, "text");
+  await open(photos.long, "inspect");
   // Within the cut below, and clear of the file's middle.
   await addLayers(text("words", { text: "x", fontSize: 8, x: 0.54, y: 0.5, fillColor: "#ff00ff" }));
   await backdoor("waitForRender");
@@ -837,7 +837,7 @@ test("a recipe cropped out past the photo is kept by an edit in the editor, show
   const PHOTO_W = 900;
   const agent = await readRaw(await editAsset(photos.ramp, recipe));
   expect([agent.width, agent.height]).toEqual([1280, 984]);
-  await open(photos.ramp, "frame");
+  await open(photos.ramp, "artboard");
   await backdoor("loadRecipe", recipe);
   const photoOf = async () => (await backdoor("getDocument")).artboards[0].children.find(({ id }) => id === "photo");
   const { geometry } = await photoOf();
@@ -913,7 +913,7 @@ test("edit_asset past what a canvas draws says it saved smaller, and at what siz
 
 // ── apply_frame (R2's C8) ────────────────────────────────────────────────────
 
-// The Frame panel's background buttons: a swatch, or the photo blurred.
+// The artboard's panel's background buttons: a swatch, or the photo blurred.
 async function pickBackground(background) {
   if (background === "blur") {
     await ctx.window.locator('[data-bg-mode="blur"]').click();
@@ -952,7 +952,7 @@ const FRAMES = [
 
 for (const [template, background] of FRAMES) {
   test(`apply_frame draws what the editor draws: ${template} on ${background}`, async () => {
-    await openCamera("frame");
+    await openCamera("artboard");
     await applyTemplate(template);
     if (template !== "camera-screen") await expect.poll(showsTheCamera).toBe(true);
     await pickBackground(background);
@@ -975,7 +975,7 @@ for (const [template, background] of FRAMES) {
 // them, by the panel and by an agent alike.
 for (const background of ["#ffffff", "#000000"]) {
   test(`apply_frame draws what the editor draws: a template of the user's, made on ${background}`, async () => {
-    await openCamera("frame");
+    await openCamera("artboard");
     await applyTemplate("bar-id");
     await pickBackground(background);
     const name = `Mine on ${background}`;
@@ -1003,14 +1003,14 @@ for (const background of ["#ffffff", "#000000"]) {
   });
 }
 
-// ── The Frame panel's thumbnails (R2's C9) ───────────────────────────────────────────
+// ── The templates' thumbnails (R2's C9) ──────────────────────────────────────────────
 
-// How many sets of the Frame panel's thumbnails were made and shown. The panel keeps the
+// How many sets of the templates' thumbnails were made and shown. The panel keeps the
 // last photo's until this one's are made: wait for one more than before.
 const thumbsMade = () => backdoor("getFrameThumbsMade");
 const madeAfter = (sets) => expect.poll(thumbsMade, { timeout: 30_000 }).toBeGreaterThan(sets);
 
-// A template's thumbnail in the Frame panel once it is drawn: its data URL and pixels.
+// A template's thumbnail in the artboard's panel once it is drawn: its data URL and pixels.
 async function thumbnailOf(id) {
   const img = ctx.window.locator(`[data-frame-template="${id}"] img`).first();
   await expect(img).toHaveAttribute("src", /^data:image\/jpeg/, { timeout: 30_000 });
@@ -1023,7 +1023,7 @@ test("a template's thumbnail has the text on the photo, at the artboard's ratio"
   await addLayers(text("words", { fillColor: "#ffffff", x: 0.5, y: 0.5 }));
   await layOut((board) => { board.size = { ...board.size, aspect: "4:5" }; });
   const sets = await thumbsMade();
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await madeAfter(sets);
   const { raw } = await thumbnailOf("bar-id");
   // The photo's box: where its blue is.
@@ -1050,10 +1050,10 @@ test("a template's thumbnail has the text on the photo, at the artboard's ratio"
   await close();
 });
 
-test("the thumbnails are not made again for going back to the Frame tool; they are for another author", async () => {
+test("the thumbnails are not made again for going back to the artboard's panel; they are for another author", async () => {
   const made = thumbsMade;
   // As many sets as there are once nothing more is coming: after the 200 ms they wait and
-  // the profile read as the tool is picked up, many times over.
+  // the profile read as the templates are first shown, many times over.
   const settled = async () => {
     let last = -1;
     let now = await made();
@@ -1066,22 +1066,25 @@ test("the thumbnails are not made again for going back to the Frame tool; they a
   };
   await open(photos.grey);
   const earlier = await made();
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await madeAfter(earlier);
   const sets = await settled();
   const before = await thumbnailOf("bar-id");
 
-  await openTool(ctx.window, "text");
-  await openTool(ctx.window, "frame");
-  expect(await settled()).toBe(sets);
-  expect((await thumbnailOf("bar-id")).src).toBe(before.src);
+  // Over another panel of Properties, and over Crop, after which the profile is read again.
+  for (const key of ["image", "crop"]) {
+    await openTool(ctx.window, key);
+    await openTool(ctx.window, "artboard");
+    expect(await settled(), key).toBe(sets);
+    expect((await thumbnailOf("bar-id")).src, key).toBe(before.src);
+  }
 
-  // Settings would say it while the tool is put down; it is read as the tool is picked up.
-  await openTool(ctx.window, "text");
+  // Settings would say it over the editor; it is read once Properties is come back to from Crop.
+  await openTool(ctx.window, "crop");
   const profile = await ctx.window.evaluate(() => window.mediaWorkspace.getWatermarkProfile());
   try {
     await ctx.window.evaluate((p) => window.mediaWorkspace.saveWatermarkProfile(p), { ...profile, author: "Another Author" });
-    await openTool(ctx.window, "frame");
+    await openTool(ctx.window, "artboard");
     await expect.poll(made, { timeout: 30_000 }).toBe(sets + 1);
     expect(await settled()).toBe(sets + 1);
   } finally {

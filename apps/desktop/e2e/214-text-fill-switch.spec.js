@@ -109,7 +109,7 @@ test.beforeAll(async () => {
   ).toBeTruthy();
 });
 
-test.beforeEach(() => openEditorOn(page(), photo, "text"));
+test.beforeEach(() => openEditorOn(page(), photo, "inspect"));
 
 test.afterEach(async () => {
   await expectSoundDocument(page());

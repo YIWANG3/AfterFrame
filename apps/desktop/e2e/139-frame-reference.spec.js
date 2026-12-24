@@ -117,14 +117,14 @@ const boxOn = ({ width }) => ({
 
 for (const [shape, { width, height }] of Object.entries(PLAIN)) {
   test(`a template's wash is over the photo, and neither over the margins nor over the user's text: ${shape}`, async () => {
-    await openEditorOn(window, photos[`plain-${shape}`], "text");
+    await openEditorOn(window, photos[`plain-${shape}`], "inspect");
     // There before the template, whose wash has to come under it all the same.
     const mine = boxOn({ width });
     await hook("setTestLayers", [mine]);
     await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([mine.id]);
     await hook("applyFramePreset", "overlay-exif");
     await expect.poll(async () => (await state()).layers.map((l) => l.presetKey ?? l.id).sort()).toEqual([mine.id, "scrim"]);
-    await expect.poll(async () => (await state()).tool).toBe("frame");
+    await expect.poll(async () => (await state()).panel).toBe("artboard");
 
     // The template would take margins of before away. It makes the background black, on
     // which a wash in the margins would not be seen.
@@ -241,7 +241,7 @@ function inkBox({ width, height, at }, { from, to }) {
 for (const [template, { layers, texts }] of Object.entries(TEMPLATES)) {
   for (const [shape, { width, height }] of Object.entries(CAMERA)) {
     test(`a template's text is where the template has it: ${template}, ${shape}`, async () => {
-      await openEditorOn(window, photos[`camera-${shape}`], "frame");
+      await openEditorOn(window, photos[`camera-${shape}`], "artboard");
       await hook("applyFramePreset", template);
       await expect.poll(async () => (
         (await state()).layers.filter((l) => l.fromPreset).map((l) => l.presetKey).sort()

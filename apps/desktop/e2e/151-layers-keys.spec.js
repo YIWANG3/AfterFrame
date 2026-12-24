@@ -1,7 +1,7 @@
 // The arrow keys nudge what is selected (docs/edit-document.md 8.11): a screen pixel, ten
-// with Shift, in the Text and Frame tools. A key held down is one step however long, and
-// each press another. What can't be moved on the canvas is not nudged either, and the
-// arrows a slider, a field or the LUT tool has stay theirs. A row clicked or dragged in
+// with Shift, whatever panel of what is selected is open. A key held down is one step however
+// long, and each press another. What can't be moved on the canvas is not nudged either, and
+// the arrows a slider, a field or the photo's LUTs have stay theirs. A row clicked or dragged in
 // the layers panel leaves the arrows to the nudge; only a row the keyboard is on walks
 // the tree (150).
 
@@ -73,14 +73,14 @@ const square = (id, over = {}) => ({
   scale: 0.1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, shadow: false, glow: false, ...over,
 });
 
-// The editor on the photo, in a tool, with two squares on it and the last one selected.
-async function open(tool = "text") {
+// The editor on the photo, with two squares on it and the last one selected.
+async function open() {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
-  await openEditorOn(window(), item, tool);
+  await openEditorOn(window(), item, "inspect");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await step(() => call("setTestLayers", [square("left", { x: 0.3 }), square("right", { x: 0.7 })]));
   await call("selectLayers", ["right"]);
@@ -158,17 +158,17 @@ test("an arrow moves what is selected a screen pixel, ten with Shift; held down 
   expect(at.y - (await placeOf("right")).y).toBeCloseTo(1 / start.height, 6);
   expect(await selected()).toEqual(["right"]);
 
-  // In the Frame tool too, both selected.
-  await openTool(window(), "frame");
+  // Both selected, with the frames' page open too.
   await call("selectLayers", ["left", "right"]);
+  await openTool(window(), "frames");
   const before = [await placeOf("left"), await placeOf("right")];
   await step(() => press("ArrowRight"));
   const after = [await placeOf("left"), await placeOf("right")];
   for (const i of [0, 1]) expect(after[i].x - before[i].x).toBeCloseTo(1 / before[i].width, 6);
 });
 
-test("what can't be dragged on the canvas is not nudged: a locked layer, the photo, the artboard, the template; nor in the crop tool", async () => {
-  await open("frame");
+test("what can't be dragged on the canvas is not nudged: a locked layer, the photo, the artboard, the template; nor in Crop", async () => {
+  await open();
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
   const instance = await panel().locator('[data-layer-kind="instance"]').getAttribute("data-layer-id");
@@ -219,8 +219,8 @@ test("the arrows a slider or a field has stay theirs", async () => {
   await expect(field).toHaveCount(0);
 });
 
-test("in the LUT tool the arrows go through the LUTs, and nothing is nudged", async () => {
-  test.skip(lacks("lut"), "this build has no LUT tool");
+test("with the photo's LUTs open the arrows go through them, and nothing is nudged", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
   const cube = (f) => {
     const rows = [];
     for (let b = 0; b < 5; b++) for (let g = 0; g < 5; g++) for (let r = 0; r < 5; r++) rows.push(f(r / 4, g / 4, b / 4).map((v) => v.toFixed(6)).join(" "));
@@ -232,20 +232,28 @@ test("in the LUT tool the arrows go through the LUTs, and nothing is nudged", as
   fs.writeFileSync(path.join(pack, "Swap RB.cube"), cube((r, g, b) => [b, g, r]));
   expect((await window().evaluate((p) => window.mediaWorkspace.importLuts([p]), pack)).failed).toEqual([]);
 
-  await open("lut");
+  await open();
+  await openTool(window(), "lut");
   await call("refreshLuts");
   const cells = window().locator("[data-lut-cell]");
   await expect(cells).toHaveCount(2, { timeout: 10_000 });
   const [first, second] = await cells.evaluateAll((els) => els.map((el) => el.dataset.lutName));
   await cells.first().click();
   await expect.poll(async () => (await call("getLutState")).lut?.name, { timeout: 5_000 }).toBe(first);
-  await call("selectLayers", ["right"]);
-  await expect.poll(selected).toEqual(["right"]);
+  expect(await selected(), "the photo's").toEqual(["photo"]);
   const square = await nodeNow("right");
 
   await press("ArrowRight");
   await expect.poll(async () => (await call("getLutState")).lut?.name, { timeout: 5_000 }).toBe(second);
   expect(await nodeNow("right"), "the square stays").toEqual(square);
+
+  // The square selected closes them: the arrow is its again, and the LUT stays.
+  await call("selectLayers", ["right"]);
+  await expect.poll(async () => (await state()).page).toBe(null);
+  const start = await placeOf("right");
+  await step(() => press("ArrowRight"));
+  expect((await placeOf("right")).x - start.x).toBeCloseTo(1 / start.width, 6);
+  expect((await call("getLutState")).lut?.name).toBe(second);
 });
 
 test("a row clicked, and at once an arrow: no ring, the layer moved, the selection where it was", async () => {

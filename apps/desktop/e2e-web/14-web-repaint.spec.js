@@ -28,7 +28,7 @@ async function dropPhoto(page, name) {
   }, { name, ...PHOTO });
 }
 
-// The AI panel open on a photo, with a provider that answers with `picture`, once `held` is over.
+// The AI Repaint page open on a photo, with a provider that answers with `picture`, once `held` is over.
 async function openRepaint(page, picture, held = null) {
   await page.route("https://generativelanguage.googleapis.com/**", async (route) => {
     const isRepaint = route.request().method() === "POST";
@@ -54,7 +54,7 @@ async function openRepaint(page, picture, held = null) {
   await dropPhoto(page, "field");
   await page.locator('img[alt="field"]').first().click();
   await page.keyboard.press("e");
-  await pickTool(page, "ai");
+  await pickTool(page, "repaint");
 }
 
 const callIn = (page) => (name, ...args) => page.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
@@ -84,7 +84,7 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   await isSeen(BLUE);
 
   // Its versions: the photo itself, then the repaint, once each.
-  const rows = page.locator("[data-editor-panel='ai']").getByTestId("repaint-version");
+  const rows = page.locator("[data-editor-panel='repaint']").getByTestId("repaint-version");
   await expect(rows).toHaveCount(2);
   await rows.nth(0).click();
   await isSeen(RED);
@@ -95,7 +95,7 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   // Opened again it is on the photo itself, and has the repaint from the library.
   await call("closeEditor");
   await page.keyboard.press("e");
-  await pickTool(page, "ai");
+  await pickTool(page, "repaint");
   await isSeen(RED);
   await expect(rows).toHaveText(["OriginalIn use", /^Repaint \w+ \d+, /]);
   expect(errors).toEqual([]);
@@ -107,7 +107,7 @@ test("a repaint that runs on after the editor was closed has a card and a row in
   const card = page.getByTestId("job-dock-card");
   await page.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
-  await expect(page.locator("[data-editor-panel='ai']").getByText("Generating")).toBeVisible();
+  await expect(page.locator("[data-editor-panel='repaint']").getByText("Generating")).toBeVisible();
   await callIn(page)("closeEditor");
   await expect(card).toContainText("AI Repaint");
   await expect(card.getByRole("button")).toHaveCount(0);

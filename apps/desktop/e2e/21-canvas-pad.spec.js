@@ -34,7 +34,7 @@ test.describe("Canvas margin (pad) save", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "text");
+    await openTool(window, "inspect");
     await window.evaluate(() => window.__afterframeTest.addTextLayer("pad"));
   });
   test.afterEach(() => expectSoundDocument(window));
@@ -80,17 +80,17 @@ test.describe("Canvas margin (pad) save", () => {
   });
 
   // Phase 3: applying a frame preset sets the canvas margins from the template
-  // and switches to the Text tool (text layers come from EXIF placeholders —
+  // and leaves the artboard's panel open (text layers come from EXIF placeholders —
   // empty on this synthetic fixture, so the observable here is the margin).
-  test("applyFramePreset sets canvas margins from the template + switches to the Frame tool", async () => {
+  test("applyFramePreset sets canvas margins from the template, with the artboard's panel open", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({})); // reset
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
       .toBeGreaterThan(0.05); // bar-id has a bottom margin
-    expect(await window.evaluate(() => window.__afterframeTest.getState().tool)).toBe("frame");
+    expect(await window.evaluate(() => window.__afterframeTest.getState().panel)).toBe("artboard");
     await window.evaluate(() => window.__afterframeTest.setPad({})); // restore
-    await openTool(window, "text");
+    await openTool(window, "inspect");
   });
 
   test("clearing a frame preset removes the border and keeps ordinary layers", async () => {
@@ -291,7 +291,7 @@ test.describe("Canvas margin (pad) save", () => {
   test("dragging the photo content pans the image while a border is active", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
     await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-    await openTool(window, "text");
+    await openTool(window, "inspect");
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })

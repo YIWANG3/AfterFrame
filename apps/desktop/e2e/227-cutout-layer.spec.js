@@ -1,4 +1,4 @@
-// A subject cut out of the photo and put on it as a layer (the Sticker tool's Place on
+// A subject cut out of the photo and put on it as a layer (the photo's Cut Out, Place on
 // photo): exactly over itself, so that a text that was on the photo already is behind it,
 // without scene depth. Held to the photo as it is with nothing on it, inside the subject, and
 // to the text, around it, on the stage and in the saved file. Then the rest of what it is: a
@@ -175,7 +175,7 @@ async function answer(png, subjects) {
   await detection.answer({ scratchDir, sourceWidth: width, sourceHeight: height, instances });
   return picture;
 }
-// Looked for in the Sticker tool, as the user does, and found. → the picture looked at
+// Looked for on the Cut Out page, as the user does, and found. → the picture looked at
 async function detect(...subjects) {
   await detectButton().click();
   const picture = await answer(await detection.asked(), subjects);
@@ -203,8 +203,8 @@ async function open(name) {
   await openEditorOn(page(), inDir(name), "inspect");
   return rendered();
 }
-// A box dragged around a part of the photo ({ x, y, w, h }, fractions of it as it is held) in
-// the Sticker tool, which shows all of it.
+// A box dragged around a part of the photo ({ x, y, w, h }, fractions of it as it is held) on
+// the Cut Out page, which shows all of it.
 async function select({ x, y, w, h }) {
   const { outputRect: o } = await rendered();
   const at = await viewport().boundingBox();
@@ -215,15 +215,14 @@ async function select({ x, y, w, h }) {
   await page().mouse.up();
   await expect.poll(() => call("getStickerSelection")).toMatchObject({ w: expect.closeTo(w, 1), h: expect.closeTo(h, 1) });
 }
-// The photo's geometry patched ({ orient, angle, crop }), as one step; then through the crop
-// tool and back, which fits the view to it.
+// The photo's geometry patched ({ orient, angle, crop }), as one step; then through Crop and
+// back to Properties, which fits the view to it.
 async function setGeometry(patch) {
   const doc = await call("getDocument");
   Object.assign(photoIn(doc).geometry, patch);
   await call("loadDocument", doc);
-  const { tool } = await state();
   await openTool(page(), "crop");
-  await openTool(page(), tool);
+  await openTool(page(), "inspect");
   await rendered();
 }
 const photoIn = ({ artboards: [board] }) => board.children.find(({ id }) => id === board.driver);
@@ -362,7 +361,7 @@ async function placedOverText({ box = null } = {}) {
   const photo = await pictures();
   await writeOver();
   const over = await pictures();
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   if (box) await select(box);
   const lookedAt = await detect("red");
   const layer = await place();
@@ -379,7 +378,7 @@ test("a subject on the photo is over itself, and over the text that was there: o
   await writeOver();
   const over = await pictures();
 
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await expect(detectButton()).toBeEnabled();
   await expect(placeButton()).toHaveCount(0);
   const lookedAt = await detect("red");
@@ -392,14 +391,14 @@ test("a subject on the photo is over itself, and over the text that was there: o
     new MutationObserver(() => window.__placeSaid.push([button.textContent, button.getAttribute("aria-disabled")]))
       .observe(button, { attributes: true, childList: true, characterData: true, subtree: true });
   });
-  // From the keys: the focus goes on to the tool that is open then.
+  // From the keys: the focus goes on into the panel of what was placed.
   const layer = await place(async () => {
     await placeButton().focus();
     await press("Enter");
   });
   expect(await page().evaluate(() => window.__placeSaid)).toContainEqual(["Placing…", "true"]);
-  await expect(page().locator("[data-tool='inspect']")).toBeFocused();
-  expect(await state()).toMatchObject({ tool: "inspect", panel: "layer", selectedIds: [layer.id] });
+  await expect(page().locator("[data-editor-panel='layer'] :focus")).toHaveCount(1);
+  expect(await state()).toMatchObject({ mode: "properties", page: null, panel: "layer", selectedIds: [layer.id] });
   // First of what is on the photo, called what it is.
   const rows = (await call("getLayerTree")).filter(({ parentId }) => parentId === "photo");
   expect(rows.map(({ id, label }) => [id, label])).toEqual([[layer.id, "Cut-out"], ["over", expect.any(String)]]);
@@ -438,7 +437,7 @@ test("a subject on the photo is over itself, and over the text that was there: o
 });
 
 test("on a photo with a LUT it has the photo's look, once and as strong; the crop goes through it", async () => {
-  test.skip(lacks("lut"), "this build has no LUT tool");
+  test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(120_000);
   await addSwapLut(page(), ctx.userDataDir);
 
@@ -515,7 +514,7 @@ test("a turn, a mirror, another angle and another photo take away what was found
   ]) await setGeometry(patch);
   await writeOver({ lines: 11 }); // the photo is upright now
   await setGeometry({ crop: { cx: 0.5, cy: 0.45, w: 0.7, h: 0.6 } });
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await select(BOX);
   const box = await call("getStickerSelection");
   await detect("red");
@@ -547,7 +546,7 @@ test("a turn, a mirror, another angle and another photo take away what was found
   await expectOverItself({ photo: await pictures(), over, placed }, { resampled: true, aside: null });
   for (let step = 0; step < 4; step++) await undo(); // the two hidden, the subject, the text
 
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await detect("red");
   await undo(); // the angle
   await nothing();
@@ -566,7 +565,7 @@ test("a turn, a mirror, another angle and another photo take away what was found
   await call("openEditor", inDir("tagged.jpg"));
   await expect(page().locator(".editor-header-title")).toContainText("tagged.jpg");
   await waitForEditor(page(), { preview: true });
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await nothing();
 });
 
@@ -576,7 +575,7 @@ test("one still being cut out when the photo is turned is not put on it, whether
   const turned = await call("getDocument");
   photoIn(turned).geometry.orient = { q: 1, flop: false };
   for (const onScreen of [true, false]) {
-    await openTool(page(), "sticker");
+    await openTool(page(), "cutout");
     await detect("red");
     const { historyIndex } = await rendered();
     // Its pixels are there, and before the panel has them the photo is turned: with that on
@@ -599,7 +598,7 @@ test("one still being cut out when the photo is turned is not put on it, whether
     }, [turned, onScreen]);
     await placeButton().click();
     await page().evaluate(() => window.__handedOn);
-    expect(await rendered()).toMatchObject({ historyIndex: historyIndex + 1, layers: [], tool: "sticker" });
+    expect(await rendered()).toMatchObject({ historyIndex: historyIndex + 1, layers: [], page: "cutout" });
     expect(await childrenOf()).toEqual([]);
     await expect(foundNow()).toHaveCount(0);
     await press("ControlOrMeta+z");
@@ -607,10 +606,10 @@ test("one still being cut out when the photo is turned is not put on it, whether
   }
 });
 
-test("each of several has a name of its own for the library until one is given, and is a cut-out on the photo; one saved to the library as the tool is left is in it", async () => {
+test("each of several has a name of its own for the library until one is given, and is a cut-out on the photo; one saved to the library as the page is left is in it", async () => {
   test.setTimeout(120_000);
   await open("plain.png");
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await detect("red", "blue");
   await expect(nameField()).toHaveValue("plain 1");
   await foundNow().nth(1).click();
@@ -621,7 +620,7 @@ test("each of several has a name of its own for the library until one is given, 
   expect(node.anchor.u).toBeGreaterThan(0.6); // the blue one
   expect(await library()).toEqual([]);
 
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await detect("red", "blue");
   await nameField().fill("Mine");
   await foundNow().nth(1).click();
@@ -644,7 +643,7 @@ test("each of several has a name of its own for the library until one is given, 
     };
   });
   await page().getByRole("button", { name: "Save sticker", exact: true }).click();
-  await openTool(page(), "text");
+  await openTool(page(), "inspect");
   await expect(foundNow()).toHaveCount(0);
   await rendered();
   expect(await library()).toEqual([]);
@@ -677,7 +676,7 @@ test("one the tool itself found is over itself", async () => {
   const photo = await pictures();
   await writeOver();
   const over = await pictures();
-  await openTool(page(), "sticker");
+  await openTool(page(), "cutout");
   await detectButton().click();
   const found = await detection.ask(); // the first time it loads the model
   await expect(foundNow().first()).toBeVisible();

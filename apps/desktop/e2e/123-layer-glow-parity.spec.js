@@ -47,7 +47,7 @@ test.describe("Glow and shadow, on screen and in the file", () => {
     ({ app, window, userDataDir } = await launchApp({ testName: "layer-glow-parity" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await waitForEditor(window, { preview: true });
-    await openTool(window, "text");
+    await openTool(window, "inspect");
     const square = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64");
     await window.evaluate(({ layers, square }) => {
       window.__afterframeTest.setTestLayers(layers.map((l) => (l.type === "sticker" ? { ...l, stickerPath: square } : l)));
@@ -175,7 +175,7 @@ test.describe("Sticker outlines, on screen and in the file", () => {
     ({ app, window, userDataDir } = await launchApp({ testName: "layer-outline-parity" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), OUTLINE_FIX);
     await waitForEditor(window, { preview: true });
-    await openTool(window, "text");
+    await openTool(window, "inspect");
     const layers = [];
     for (const l of OUTLINED) {
       const [w, h] = l.picture;

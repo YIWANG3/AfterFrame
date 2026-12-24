@@ -1,8 +1,8 @@
-// Seamless split tool (docs/split-carousel-plan.md): defaults, what undo and
+// Seamless split (docs/split-carousel-plan.md): defaults, what undo and
 // "Edited" make of the default region, count/aspect commits, the UI export
 // into the <stem>_split subfolder, pixel-exact
 // seamlessness against the source, and registration into the version stack.
-// Drives the real tool rail / panel buttons; reads state through the
+// Drives the real buttons of the panels; reads state through the
 // __afterframeTest backdoor; asserts on the files with sharp.
 
 const { test, expect } = require("@playwright/test");
@@ -91,7 +91,7 @@ test.describe("Seamless split", () => {
     const edited = () => window.getByText("Edited", { exact: true });
     const regionMade = () => expect.poll(async () => (await splitState(window)).rect, { timeout: 10_000 }).toBeTruthy();
 
-    // The photo as it was opened, on the crop tool, with nothing to undo.
+    // The photo as it was opened, in Crop, with nothing to undo.
     const reopen = async () => {
       await window.evaluate(() => window.__afterframeTest.closeEditor());
       await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
@@ -106,7 +106,7 @@ test.describe("Seamless split", () => {
       await regionMade();
     });
 
-    test("undoing a crop from the split tool keeps a region, and the crop can be redone", async () => {
+    test("undoing a crop from Split keeps a region, and the crop can be redone", async () => {
       // The crop box starts as the whole photo and stays centred; its right
       // edge goes where the pointer is, so this leaves the photo's left half.
       const box = await window.locator("[data-editor-viewport='true']").boundingBox();
@@ -159,7 +159,7 @@ test.describe("Seamless split", () => {
     });
 
     // A click on a layer commits what there is to commit. That was the region
-    // the split tool had just made: one more undo step, and no redo left.
+    // Split had just made: one more undo step, and no redo left.
     test("after a look at the split, clicking a text layer adds no undo step", async () => {
       const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("Still here"));
       await expect.poll(async () => (await state()).historyLength).toBe(2);
@@ -171,7 +171,7 @@ test.describe("Seamless split", () => {
 
       await pickTool(window, "split");
       await regionMade();
-      await pickTool(window, "text");
+      await pickTool(window, "inspect");
       await window.evaluate(() => window.__afterframeTest.selectLayers([]));
       await expect.poll(async () => (await state()).selectedIds).toEqual([]);
       await window.locator(`[data-editor-layer-wrapper="${id}"]`).locator("div").first().click();
@@ -182,7 +182,7 @@ test.describe("Seamless split", () => {
       await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
     });
 
-    // It zoomed the crop tool, which is not on screen, and moved the crop under the
+    // It zoomed Crop, which is not on screen, and moved the crop under the
     // region: a step, with the region somewhere else on the photo.
     test("the wheel over the split moves neither the crop nor the region", async () => {
       await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));

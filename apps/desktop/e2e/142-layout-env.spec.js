@@ -1,5 +1,5 @@
 // A frame laid out from a document (useLayoutEnv) is the frame today's tools make. Every
-// template is applied as the Frame tool applies it, and laid out on a document of the
+// template is applied as a click on it applies it, and laid out on a document of the
 // same photo (the backdoor's layoutOfTemplate): its words, logos and washes are where
 // they are today, within 2 px of the preview, as large, in the same colours (a logo
 // tinted for a margin made from the photo too), and its canvas is the same. What does
@@ -29,7 +29,7 @@ const EXPOSURE = { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "40
 const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: EXPOSURE };
 const NIKON = { IFD0: { Make: "NIKON CORPORATION", Model: "NIKON Z 6_2" }, IFD2: EXPOSURE };
 
-// The built-in templates, as the Frame tool lists them (frameTemplates.js).
+// The built-in templates, as the artboard's panel lists them (frameTemplates.js).
 const TEMPLATES = [
   "bar-id", "bar-dark", "bar-inner-gold", "bar-exif", "bar-full",
   "camera-screen", "camera-screen-plain", "camera-screen-stack", "camera-screen-stack-plain",
@@ -69,7 +69,7 @@ const state = () => call("getState");
 const layoutOf = (id, options = {}) => call("layoutOfTemplate", id, options);
 const layoutEnv = () => call("getLayoutEnv");
 
-// A template laid out while a font no text is in loads, as when the Frame tool's previews
+// A template laid out while a font no text is in loads, as when the templates' previews
 // load every frame font. A new face each time (one of the page's font files under another
 // name), so that one loads every time; settle() waits for it (document.fonts.ready).
 // → layoutOfTemplate's, and `during`: the face had loaded before the layout was done.
@@ -247,11 +247,11 @@ function compareLayers(key, a, b, { preview, note }) {
   }
 }
 
-// The template applied as the Frame tool applies it, and laid out on a document of the
+// The template applied as a click on it applies it, and laid out on a document of the
 // photo; `name`: what KNOWN calls it.
 async function expectLaidOutAsToday(id, name = id) {
   await call("layOutTheEdit");
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await rendered();
   await call("applyFramePreset", id);
   const s = await rendered();
@@ -316,9 +316,9 @@ test.afterAll(async () => {
 
 // ── Every template ───────────────────────────────────────────────────────────
 
-test("the templates compared are the ones the Frame tool has", async () => {
+test("the templates compared are the ones the artboard's panel has", async () => {
   await on("dark");
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   const cells = ctx.window.locator("[data-frame-template]");
   await expect(cells.first()).toBeVisible();
   const ids = await cells.evaluateAll((all) => all.map((cell) => cell.dataset.frameTemplate));
@@ -348,7 +348,7 @@ for (const id of FROM_THE_PHOTO) {
 
 test("a template of the user's own is laid out from a document as today's tools lay it out", async () => {
   await on("dark");
-  await openTool(ctx.window, "frame");
+  await openTool(ctx.window, "artboard");
   await call("applyFramePreset", "bar-id");
   await rendered();
   await ctx.window.locator("[data-save-frame-template]").click();

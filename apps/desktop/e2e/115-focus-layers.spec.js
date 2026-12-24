@@ -213,7 +213,7 @@ test("Add tag opened with the mouse leaves no focus on Add; opened from the keyb
 
 test("in the editor, Escape closes the color picker and not the editor", async () => {
   const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
-  await openEditorOn(window, row, "text");
+  await openEditorOn(window, row, "inspect");
   const layer = await window.evaluate(() => window.__afterframeTest.addTextLayer("Focus"));
   await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), layer.id);
   await window.getByTitle("Edit color").first().click();
@@ -235,7 +235,7 @@ test("in the editor, Escape closes the color picker and not the editor", async (
 
 test("in the editor, a layer row's menu keeps the arrows and Delete from the layers, Escape closes it alone; in a row's name Escape ends the name alone", async () => {
   const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
-  await openEditorOn(window, row, "text");
+  await openEditorOn(window, row, "inspect");
   const editor = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
   await editor("setLayersPanel", true);
   try {

@@ -14,7 +14,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, openEditorOn, openTool, closeEditor, expectSoundDocument, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, galleryCards } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { crop, difference, readRaw } = require("./helpers/pixels");
 
@@ -28,8 +28,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-detach-frame-"));
 const window = () => ctx.window;
 const call = (name, ...args) => window().evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => call("getState");
-const framePanel = () => window().locator('[data-editor-panel="frame"]');
-const inspectorOf = (id) => framePanel().locator(`[data-layer-inspector="${id}"]`);
+const cardPanel = (name) => window().locator(`[data-editor-panel="${name}"]`);
+const inspectorOf = (id) => cardPanel("layer").locator(`[data-layer-inspector="${id}"]`);
 const picker = () => window().getByTestId("color-picker-popover");
 const viewport = () => window().locator("[data-editor-viewport='true']");
 const rowOf = (id) => window().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
@@ -52,7 +52,7 @@ async function step(edit, count = 1) {
   return rendered();
 }
 
-// A photo of the catalog in the Frame tool, as it is opened.
+// A photo of the catalog, the artboard's panel in the right card.
 async function open(photo = LANDSCAPE) {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
@@ -62,8 +62,7 @@ async function open(photo = LANDSCAPE) {
     (stem) => window.mediaWorkspace.browseImages({ status: "all", limit: 100, sort: "name-asc" }).then((rows) => rows.find((r) => r.stem === stem)),
     photo,
   );
-  await openEditorOn(window(), row);
-  await openTool(window(), "frame");
+  await openEditorOn(window(), row, "artboard");
 }
 
 // A template put on, once what it shows is there.
@@ -72,7 +71,7 @@ async function putOn(template, element = "model") {
   await expect.poll(async () => (await state()).artboardLayers.some((layer) => layer.element === element)).toBe(true);
 }
 
-// The photo in the Frame tool with `template` on, on a background of `color`.
+// The photo with `template` on, on a background of `color`.
 async function withTemplate(template, color) {
   await open();
   await putOn(template);
@@ -83,7 +82,7 @@ async function withTemplate(template, color) {
 async function onBackground(color) {
   await select(null);
   if ((await rendered()).canvasBg?.color === color) return state();
-  return step(() => framePanel().locator(`[data-frame-canvas] [data-bg-color="${color}"]`).click());
+  return step(() => cardPanel("artboard").locator(`[data-frame-canvas] [data-bg-color="${color}"]`).click());
 }
 
 // `id` selected, the keys the canvas's: no control has them.
@@ -232,7 +231,6 @@ test("what a template has on the photo is attached to it in no group, its wash u
 
 test("Detach Frame in the template's panel, from the keys: the focus goes on in the card; another template then leaves what was detached", async () => {
   await withTemplate("bar-id", "#ffffff");
-  await openTool(window(), "inspect");
   await select("frame");
   await expect(detachAll()).toBeEnabled();
   const looked = await pictures();
@@ -244,7 +242,6 @@ test("Detach Frame in the template's panel, from the keys: the focus goes on in 
   await expect.poll(() => window().evaluate(() => !!document.activeElement?.closest("[data-editor-panel]")), { message: "the keys are in the card" }).toBe(true);
   await expectSame(looked);
 
-  await openTool(window(), "frame");
   await select(null);
   await putOn("bar-full");
   const board = await boardNow();
@@ -275,7 +272,6 @@ test("a camera around the photo can't be detached: the menu and the panel are gr
   await expect(menuItem("detachFrame")).toBeDisabled();
   await expect(menuItem("detachFrame")).toHaveAttribute("title", why);
   await press("Escape");
-  await openTool(window(), "inspect");
   await select("frame");
   await expect(detachAll()).toBeDisabled();
   await expect(detachAll()).toHaveAttribute("title", why);

@@ -1,5 +1,5 @@
 // A frame on the web: its artboard is drawn in effects, so in dev mode, under
-// StrictMode, it is drawn, its camera too, and drawn again after another tool. And
+// StrictMode, it is drawn, its camera too, and drawn again after Crop. And
 // the templates' thumbnails are of the photo.
 const { test, expect } = require("@playwright/test");
 const { pickTool } = require("../e2e/helpers/app");
@@ -30,7 +30,7 @@ async function dropPhoto(page, name) {
   }, { name, ...SIZE });
 }
 
-// The editor open on the photo, in the crop tool.
+// The editor open on the photo, in Crop.
 async function openPhoto(page) {
   await page.goto("/web.html");
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
@@ -45,7 +45,7 @@ async function openPhoto(page) {
 const isRed = ([r, , b]) => r > 160 && b < 40;
 const isBlue = ([r, , b]) => b > 160 && r < 40;
 
-test("a frame's artboard is drawn, its camera too, and drawn again after another tool", async ({ page }) => {
+test("a frame's artboard is drawn, its camera too, and drawn again after Crop", async ({ page }) => {
   test.setTimeout(120_000);
   await openPhoto(page);
   // Points of the artboard's own canvas, as fractions of the photo's place on it.
@@ -70,7 +70,7 @@ test("a frame's artboard is drawn, its camera too, and drawn again after another
   }, { timeout: 10_000 }).toBe(true);
   const template = (id) => page.locator(`[data-frame-template="${id}"]`);
 
-  await pickTool(page, "frame");
+  await pickTool(page, "artboard");
   // The photo is in the thumbnails: on the left and on the right of a bar's.
   const thumb = template("bar-id").locator("img");
   await expect(thumb).toBeVisible({ timeout: 30_000 });
@@ -102,7 +102,7 @@ test("a frame's artboard is drawn, its camera too, and drawn again after another
 
   await pickTool(page, "crop");
   await expect(page.locator("canvas[data-frame-background]")).toHaveCount(0);
-  await pickTool(page, "frame");
+  await pickTool(page, "artboard");
   await expect(camera).toBeVisible({ timeout: 15_000 });
   await photoIsThere();
 });

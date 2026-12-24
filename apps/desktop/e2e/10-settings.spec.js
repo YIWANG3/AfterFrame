@@ -211,7 +211,7 @@ test("Settings opens over the editor and a collage, and keeps its keys to itself
   const photo = await w.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 20 }).then((rows) => rows.find((r) => r.asset_type !== "video")));
   await w.evaluate((item) => window.__afterframeTest.openEditor(item), photo);
   await waitForEditor(w, { preview: true });
-  await openTool(w, "text");
+  await openTool(w, "inspect");
   await w.evaluate(() => window.__afterframeTest.addTextLayer("keep me"));
   await w.keyboard.press("ControlOrMeta+,");
   await expect.poll(settingsOnTop).toBe(true);

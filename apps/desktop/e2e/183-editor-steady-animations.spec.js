@@ -1,4 +1,4 @@
-// While the Frame tool's template thumbnails are being drawn, and while a save runs,
+// While the artboard's panel's template thumbnails are being drawn, and while a save runs,
 // nothing in the editor is animated smoothly without end. An animation that changes every
 // frame has the GPU draw the window every frame; on a slow GPU (the macOS CI machine's, a
 // software one) the save's readback and the thumbnails' waited behind those frames, and
@@ -110,7 +110,7 @@ async function watchFrames() {
 
 test("while the template thumbnails are pending and while a save runs, no endless animation changes every frame", async () => {
   const watch = await watchFrames();
-  await openTool(window, "frame");
+  await openTool(window, "artboard");
   const cells = window.locator("[data-frame-template]");
   await expect(cells.first()).toBeVisible();
   await expect.poll(async () => (await watch.now()).pendingFrames, { message: "a frame with the thumbnails pending" }).toBeGreaterThan(0);

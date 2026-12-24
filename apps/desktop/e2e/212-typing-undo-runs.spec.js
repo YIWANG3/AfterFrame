@@ -151,10 +151,10 @@ const LAYER = {
   fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", shadow: false, glow: false,
 };
-// The photo open in the text tool with one text on it, "Hello": the edit's steps then.
+// The photo open in Properties with one text on it, "Hello": the edit's steps then.
 async function withText() {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   await backdoor("setTestLayers", [LAYER]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
@@ -895,7 +895,7 @@ const apartFromWhole = () => ctx.window.evaluate(async (s) => {
 
 test("26: with R5's layer canvas, a ⌘Z and a ⇧⌘Z of three of Chromium's steps inside a Caveat line: the canvas draws the box's words, the line shaped whole", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   const words = "Lake Tahoe at dusk";
   await backdoor("setTestLayers", [{ ...LAYER, text: words, fontFamily: "Caveat", fontSize: 96, align: "left" }]);
@@ -1089,7 +1089,7 @@ const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
 
 test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo (the box's runs a node split, a step Chromium redoes itself): the canvas draws the box's words as it drew them typed, and they are the document's once it is done", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "text");
+  await openTool(ctx.window, "inspect");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   // The window read: the text's box with words wider than any typed here, and 8 css px round it.
   await backdoor("setTestLayers", [{ ...LAYER, text: "Hello big world house" }]);

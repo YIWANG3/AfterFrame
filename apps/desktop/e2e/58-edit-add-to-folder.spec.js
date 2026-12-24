@@ -129,7 +129,7 @@ test("split panels join the folder; the panel's box is the same choice", async (
 });
 
 test("an AI repaint joins the folder (the job puts it there)", async () => {
-  await openTool(ctx.window, "ai");
+  await openTool(ctx.window, "repaint");
   const box = ctx.window.getByTestId("repaint-add-to-folder");
   await expect(box).toBeChecked();
   await ctx.window.getByPlaceholder("Enter a one-time prompt...").fill("make it dusk");

@@ -24,7 +24,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, insert, pickTool } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -114,25 +114,29 @@ async function drag(from, to) {
   await window().mouse.up();
 }
 
-// The editor on a photo, in a tool; the one open before, if any, closed first.
-async function open(file, tool = "frame") {
+// The editor on a photo, in a panel; the one open before, if any, closed first.
+async function open(file, key = "artboard") {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
   }
   const row = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file);
-  await openEditorOn(window(), row, tool);
+  await openEditorOn(window(), row, key);
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
 
-// In the crop tool, `edits`, then Done: back in the Frame tool, drawn.
+// Nothing selected: what adds to the frame, and the artboard's ratio, background and
+// camera, are in the artboard's panel, a text's words and look in its own. Drawn.
+const toArtboard = () => pickTool(window(), "artboard");
+
+// In Crop, `edits`, then Done, and on to the artboard's panel, drawn.
 async function cropped(edits) {
   await pickTool(window(), "crop");
   await edits();
   await window().getByTestId("crop-done").click();
-  await expect.poll(async () => (await state()).tool).toBe("frame");
-  return rendered();
+  await expect.poll(async () => (await state()).panel).toBe("image");
+  return toArtboard();
 }
 const press = (name) => step(() => window().getByRole("button", { name, exact: true }).click());
 
@@ -193,7 +197,7 @@ async function cameraLogo() {
   return { box: drawn.box, aspect: layer.naturalWidth / layer.naturalHeight };
 }
 
-// The brand's logo chosen in the Frame tool, as a user picks it.
+// The brand's logo chosen in the artboard's panel, as a user picks it.
 async function chooseBrandLogo(logoId) {
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   const picker = window().locator("[data-camera-logos] [data-logo-picker]");
@@ -376,9 +380,12 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   expect("v" in overrides.logo.place, `moved up or down: ${snapped}`).toBe(snapped);
   await mark();
 
-  // The user's own: a text and a logo of theirs from the panel.
+  // The user's own: a text and a logo of theirs from the artboard's panel, which each
+  // leaves for its own.
+  await toArtboard();
   await step(() => frameText().click());
   await mark();
+  await toArtboard();
   await step(() => myLogo().click());
   await expect.poll(async () => (await state()).artboardLayers.filter(({ kind }) => kind === "own").length).toBe(2);
   await mark();
@@ -408,6 +415,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   // red one to tell. Both undone: as it was.
   const ownText = kept.own.find(({ type }) => type === "text").id;
   const canvas = window().locator("[data-frame-canvas]");
+  await toArtboard();
   expect(await inkOf(ownText), "the user's text on white").toBeLessThan(0.3);
   await step(() => canvas.locator('[data-bg-color="#000000"]').click());
   expect(await inkOf(ownText), "the user's text on black").toBeGreaterThan(0.7);
@@ -439,6 +447,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await window().keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
   expect(ownIn(await documentNow()).find(({ id }) => id === ownText).autoColor, "picked").toBe(false);
+  await toArtboard();
   await step(async () => {
     await canvas.getByTitle("Edit color").click();
     await picker.getByTitle(RED, { exact: true }).click();
@@ -512,6 +521,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   const changed = await documentNow();
   expect(frameIn(changed).overrides).toEqual({ model: expect.objectContaining({ text: "Mine" }) });
   const other = (await state()).canvasMockup.id === "canon-eos-r1" ? "sony-a7-iv" : "canon-eos-r1";
+  await toArtboard();
   const anotherCamera = await step(() => window().locator("[data-frame-mockup-camera]").selectOption(other));
   expect((await state()).canvasMockup.id).toBe(other);
   expect(frameIn(anotherCamera).overrides).toEqual(frameIn(changed).overrides);
@@ -536,7 +546,9 @@ test("another template keeps the user's own, not what was changed of the one bef
   // The words, then the lens's line deleted.
   await writeInPanel("frame/model", "Mine", { stepped: true });
   await step(() => call("deleteLayer", "frame/lens"));
+  await toArtboard();
   await step(() => frameText().click());
+  await toArtboard();
   await step(() => myLogo().click());
   await call("selectLayers", ["frame/model"]);
   await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
@@ -544,6 +556,8 @@ test("another template keeps the user's own, not what was changed of the one bef
   expect(frameIn(before)).toMatchObject({ overrides: { model: { text: "Mine" } }, hidden: ["lens"] });
   expect(ownIn(before)).toHaveLength(2);
 
+  // From the templates' page, which keeps what is selected until one lands.
+  await insert(window(), "frame");
   const other = await step(() => template("bar-id").click());
   expect([frameIn(other).overrides, frameIn(other).hidden]).toEqual([{}, []]);
   expect(frameIn(other).component).not.toBe(frameIn(before).component);
@@ -555,6 +569,7 @@ test("another template keeps the user's own, not what was changed of the one bef
   expect(await documentNow()).toEqual(before);
 
   // Clear: no frame, no margins, and the user's own as they were.
+  await toArtboard();
   const cleared = await step(() => window().locator("[data-frame-templates]").getByRole("button", { name: "Clear", exact: true }).click());
   expect(frameIn(cleared)).toBeUndefined();
   expect(cleared.components).toEqual({});
@@ -612,6 +627,7 @@ test("a template put on fits the view, the same one too; an undo or redo across 
   await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
   const { historyIndex } = await rendered();
   await window().locator('[data-editor-section="Content"] textarea').fill("Typed");
+  await insert(window(), "frame");
   await template("bar-full").click();
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 2);
   await rendered();
@@ -719,6 +735,7 @@ test("photo info and logos added from the panel go in the margins the artboard h
   expect(await inkOf(id), "dark on the white band").toBeLessThan(0.3);
 
   // A logo of mine goes in the band too, not in the photo's corner.
+  await toArtboard();
   const withLogo = await step(() => myLogo().click());
   const logo = ownIn(withLogo).find((node) => node.id !== id);
   expect(logo?.type).toBe("image");
@@ -734,7 +751,7 @@ test("photo info and logos added from the panel go in the margins the artboard h
 
 test.describe("a save right after an edit", () => {
   test("of a LUT on a photo framed with itself writes the text in the colour it settles on", async () => {
-    test.skip(lacks("lut"), "no LUT tool in this build");
+    test.skip(lacks("lut"), "no LUTs in this build");
     test.setTimeout(90_000);
     await open(photos.dark);
     await step(() => call("applyFramePreset", "blur-card"));
@@ -770,7 +787,7 @@ test.describe("a save right after an edit", () => {
     expect(crop.cy + crop.h / 2).toBeGreaterThan(0.55);
     expect(crop.cy + crop.h / 2).toBeLessThan(0.64);
     await window().getByTestId("crop-done").click();
-    await expect.poll(async () => (await state()).tool).toBe("frame");
+    await expect.poll(async () => (await state()).panel).toBe("image");
     await overwriteAtOnce();
     await expectDarkExif(photos.split);
   });
@@ -805,19 +822,17 @@ test("a text pinned at its right is edited from there: it grows to the left and 
 
 // ── 7. Reset ─────────────────────────────────────────────────────────────────
 
-test("the Text tool's Reset leaves the frame and the depth; the Frame tool's takes the frame and leaves the user's own", async () => {
+test("what is on the photo, deleted, leaves the frame and the depth; the artboard panel's Reset takes the frame and leaves the user's own", async () => {
   const hasDepth = process.platform === "darwin" && !lacks("depth");
   await open(photos.next);
   await step(() => call("applyFramePreset", "bar-id"));
   await step(() => frameText().click());
-  await pickTool(window(), "text");
   await step(() => call("addTextLayer", "On the photo"));
   if (hasDepth) {
     await call("loadTestDepth", ramp);
-    // The depth's section is in the photo's panel in Properties.
+    // The depth's section is in the photo's panel.
     await call("openTool", "image");
     await expect(soft()).toBeVisible();
-    await pickTool(window(), "text");
     // A text on the artboard around the photo goes behind nothing: it has no place in
     // the depth. The photo's has, in its inspector.
     const { artboardLayers, attachedLayers } = await state();
@@ -832,18 +847,20 @@ test("the Text tool's Reset leaves the frame and the depth; the Frame tool's tak
   expect(photoIn(before).children).toHaveLength(1);
   expect(ownIn(before)).toHaveLength(1);
 
-  const textReset = await step(() => reset().click());
-  expect(photoIn(textReset).children).toEqual([]);
-  expect(frameIn(textReset)).toEqual(frameIn(before));
-  expect(textReset.components).toEqual(before.components);
-  expect(boardIn(textReset).size).toEqual(boardIn(before).size);
-  expect(ownIn(textReset)).toEqual(ownIn(before));
+  await call("selectLayers", [photoIn(before).children[0].id]);
+  await rendered();
+  const deleted = await step(() => window().keyboard.press("Delete"));
+  expect(photoIn(deleted).children).toEqual([]);
+  expect(frameIn(deleted)).toEqual(frameIn(before));
+  expect(deleted.components).toEqual(before.components);
+  expect(boardIn(deleted).size).toEqual(boardIn(before).size);
+  expect(ownIn(deleted)).toEqual(ownIn(before));
   if (hasDepth) {
     await call("openTool", "image");
     await expect(soft()).toBeVisible();
   }
 
-  await pickTool(window(), "frame");
+  await toArtboard();
   const frameReset = await step(() => reset().click());
   expect(frameIn(frameReset)).toBeUndefined();
   expect(frameReset.components).toEqual({});
@@ -867,7 +884,7 @@ test.describe("a save and a camera logo on its way", () => {
   test("an overwrite pressed while the camera logo is on its way writes it once it comes", async () => {
     test.setTimeout(90_000);
     const row = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
-    await openEditorOn(window(), row, "frame");
+    await openEditorOn(window(), row, "artboard");
     await call("applyFramePreset", "bar-id");
     await expect.poll(cameraLogo).not.toBeNull(); // Canon's own
     await call("waitForRender");

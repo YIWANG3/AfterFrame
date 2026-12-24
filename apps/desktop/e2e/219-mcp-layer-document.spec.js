@@ -8,7 +8,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, mcpCall, callToolOk, importAndWait, pickTool,
+  launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, mcpCall, callToolOk, importAndWait, insert, panelOf,
 } = require("./helpers/app");
 
 // Windows can't write over a file libvips holds.
@@ -124,9 +124,11 @@ test("words that say what the photo's data does are another photo's on that, and
   const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 }));
   await openEditorOn(ctx.window, rows.find(({ asset_id: id }) => id === wide));
   await waitForEditor(ctx.window);
-  await testApi("applyFramePreset", "margin-gold");
+  await insert(ctx.window, "frame");
+  await ctx.window.locator('[data-frame-template="margin-gold"] button').first().click();
+  // Its frame on, the templates give way to the artboard's panel.
+  await expect.poll(() => panelOf(ctx.window)).toBe("artboard");
   await testApi("waitForRender");
-  await pickTool(ctx.window, "frame");
   await ctx.window.locator("[data-token='lens_model']").click();
   await expect.poll(async () => JSON.stringify(await testApi("getDocument"))).toContain('"bind":{"content":"{lens_model}"');
   await testApi("saveAs", inDir("wide-lens.jpg"));
