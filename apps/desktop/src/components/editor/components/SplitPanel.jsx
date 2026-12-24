@@ -18,8 +18,9 @@ import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
 
 // The characters at the end of a path that are always shown (the folder name is what
-// matters): in a line too narrow for the whole of it, what is before them is cut.
-const PATH_END = 16;
+// matters): in a line too narrow for the whole of it, what is before them is cut. A
+// character is one with its marks (macOS may write an accent as one), or an emoji.
+const PATH_END = /(?:\P{M}\p{M}*){1,16}$/u;
 
 // "Custom" tile — the sixth cell of the ratio grid: dashed preview box (like
 // the crop tool's Free) plus two inline W:H inputs, styled like the collage
@@ -131,6 +132,7 @@ export default function SplitPanel({
   const coverage = region ? `${Math.round(region.w * 100)}% × ${Math.round(region.h * 100)}%` : "–";
   const panelSize = panelSizeLabel(windows) ?? "–";
   const folderPath = outputDir || "–";
+  const folderEnd = folderPath.search(PATH_END);
   // The web bridge has no file system: panels arrive as browser downloads.
   const hasFileSystem = api.can("fileSystem");
 
@@ -231,8 +233,8 @@ export default function SplitPanel({
                       data-testid="split-output-dir"
                       data-path={outputDir || ""}
                     >
-                      <span className="min-w-0 overflow-hidden text-ellipsis">{folderPath.slice(0, -PATH_END)}</span>
-                      <span className="flex-none">{folderPath.slice(-PATH_END)}</span>
+                      <span className="min-w-0 overflow-hidden text-ellipsis">{folderPath.slice(0, folderEnd)}</span>
+                      <span className="flex-none">{folderPath.slice(folderEnd)}</span>
                     </div>
                     <Button
                       variant="icon"

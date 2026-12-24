@@ -28,6 +28,14 @@ describe("the folder of the panels", () => {
     expect([line.title, line["data-path"]]).toEqual([path, path]);
   });
 
+  it("cuts it between two characters, never within one", () => {
+    // Of two code units; and as macOS may write an accent, a letter and its mark.
+    for (const [path, name] of [["/Users/me/Trips \u{1F5FD} New York 2026!", "\u{1F5FD} New York 2026!"], ["/Users/me/Cafe\u0301 New York 2026!", "e\u0301 New York 2026!"]]) {
+      const { head, end } = folderLine(path);
+      expect([head.children + end.children, end.children]).toEqual([path, name]);
+    }
+  });
+
   it("shows a short one whole, and a dash for none", () => {
     expect(folderLine("/tmp/out")).toMatchObject({ head: { children: "" }, end: { children: "/tmp/out" } });
     expect(folderLine(null)).toMatchObject({ line: { "data-path": "" }, head: { children: "" }, end: { children: "–" } });
