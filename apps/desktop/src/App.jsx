@@ -2022,7 +2022,6 @@ export default function App() {
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
         ) : null}
         <Sidebar
-          onQuickJump={workspace.info?.catalogPath ? openQuickJump : undefined}
           info={workspace.info}
           summary={workspace.summary}
           status={workspace.status}

@@ -46,7 +46,6 @@ export default function Sidebar({
   summary,
   status,
   setStatus,
-  onQuickJump,
   collections,
   activeCollectionId,
   activeSmartCollectionId,
@@ -112,8 +111,6 @@ export default function Sidebar({
   const { t, i18n } = useTranslation("nav");
   const { t: tc } = useTranslation("common");
   useShortcuts();
-  const jumpLabel = t("settings:shortcuts.actions.view.quickJump");
-  const jumpKey = shortcutLabel("view.quickJump");
   const targetKey = shortcutLabel("folder.addToTarget");
   const browse = navItems(summary);
   const featureViewMode = sidebarViews.some((view) => view.id === activeView);
@@ -502,21 +499,8 @@ export default function Sidebar({
       className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-border/40 bg-chrome px-3 py-3"
     >
       <div className="mb-5 shrink-0 px-1">
-        <div className="flex items-center gap-1">
-          <div className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[0.01em] text-text">
-            {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
-          </div>
-          {onQuickJump && (
-            <button
-              type="button"
-              aria-label={jumpLabel}
-              title={jumpKey ? `${jumpLabel} (${jumpKey})` : jumpLabel}
-              className="-my-1 shrink-0 rounded-md p-1 text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent"
-              onClick={onQuickJump}
-            >
-              <SearchCode className="h-4 w-4" />
-            </button>
-          )}
+        <div className="truncate text-[13px] font-semibold tracking-[0.01em] text-text">
+          {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
         </div>
         <div className="mt-1 text-[11px] text-muted2">
           {!info?.catalogPath

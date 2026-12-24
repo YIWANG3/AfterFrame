@@ -36,8 +36,8 @@
     "menu": "Menu"
   },
   "quickJump": {
-    "escape": "Esc",
-    "placeholder": "Find a place or action by name, pinyin or initials",
+    "placeholder": "Find collections, folders, tags, people, settings or actions",
+    "hint": "Type a name, pinyin or initials",
     "empty": "No matching places or actions",
     "action": "Action",
     "library": "Library",

@@ -126,7 +126,8 @@ test("search combines EXIF and filename, keeps phrases together and recovers fro
 test("Quick Jump on the web omits desktop destinations and can open shortcut settings", async ({ page }) => {
   await dropFiles(page, [FIXTURE]);
   await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
-  await page.getByRole("button", { name: "Quick Jump", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Quick Jump", exact: true })).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByTestId("quick-jump");
   await expect(dialog.getByRole("listbox")).toHaveAttribute("aria-busy", "false");
   await expect(dialog.getByRole("option").filter({ hasText: /People & Pets|Statistics|Integrations|Stickers/ })).toHaveCount(0);
