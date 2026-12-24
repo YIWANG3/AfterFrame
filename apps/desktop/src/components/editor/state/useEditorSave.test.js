@@ -112,7 +112,7 @@ function saveOf(i = 0) {
   const [doc, env, target] = saveDocument.mock.calls[i];
   return {
     layers: doc.layers, layout: env.layout, ...Object.values(env.sources)[0], savePath: target.savePath, originPath: target.originPath,
-    metadataPath: target.metadataPath, register: target.register, overwrite: target.overwrite,
+    metadataPath: target.metadataPath, register: target.register, overwrite: target.overwrite, tooLargeLabel: target.tooLargeLabel,
   };
 }
 const savesOf = () => saveDocument.mock.calls.map((_, i) => saveOf(i));
@@ -152,7 +152,7 @@ describe.each([["", false], [" in StrictMode", true]])("Overwrite%s", (_, strict
     expect(saveDocument).toHaveBeenCalledTimes(1);
     expect(saveOf(0)).toEqual({
       savePath: photo.image_path, pixelPath: "/held/1/a.jpg", version: null, layers: [layer("one")],
-      overwrite: { id: "1", restore: false, tooLargeLabel: "overlay.overwriteTooLarge" },
+      overwrite: { id: "1", restore: false }, tooLargeLabel: "overlay.overwriteTooLarge",
       picture: "picture", layout: "laid out", originPath: photo.image_path, register: "best-effort",
     });
     expect(onSaveComplete).toHaveBeenCalledWith(photo.image_path, null);

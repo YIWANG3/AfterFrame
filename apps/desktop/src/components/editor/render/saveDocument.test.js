@@ -82,7 +82,7 @@ const AS = { savePath: "/out/photo_edited.png" };
 const CROP = { x: expect.closeTo(0.1, 12), y: expect.closeTo(0.05, 12), width: expect.closeTo(0.7, 12), height: expect.closeTo(0.8, 12) };
 // The whole pixels the plan cuts of its 1200 × 800, which the main process holds the file's to.
 const LATTICE = { expected: { extract: { left: 120, top: 40, width: 840, height: 640 }, bounds: { width: 1200, height: 800 } } };
-const OVER = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+const OVER = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false }, tooLargeLabel: "too large" };
 
 describe("a document that is the photo turned and cut", () => {
   it("is cut by the main process out of the photo's own file, at the quality of the document", async () => {
@@ -471,7 +471,7 @@ describe("an edit on a picture that was made of the photo", () => {
   it.each([["the main process could cut", bare], ["is drawn on a canvas", text]])("that %s is not written over the photo", async (_, entry) => {
     const made = onRepaint(entry);
     for (const restore of [false, true]) {
-      const over = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore, tooLargeLabel: "too large" } };
+      const over = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore }, tooLargeLabel: "too large" };
       await expect(saveDocument(made.doc, envOf(made), over)).rejects.toMatchObject({ reason: "version" });
       expect(await saveDocument(entry.doc, envOf(entry), over)).toMatchObject({ assetId: "photo" }); // the photo's own is
     }
@@ -695,7 +695,7 @@ describe("a layer behind part of the photo", () => {
   });
 
   it("is drawn the same over the photo itself, and no other file is written", async () => {
-    const target = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+    const target = { savePath: "/photos/photo.jpg", overwrite: { id: "1", restore: false }, tooLargeLabel: "too large" };
     expect(await save({ quarterTurns: 1, target })).toMatchObject({ assetId: "photo" });
     const { seen } = check({ quarterTurns: 1, s1: { w: 90, h: 60 }, normalizedCrop: WHOLE }, { x: 0, y: 0, width: 60, height: 90 }, "overwrite");
     expect(Math.min(...seen)).toBeGreaterThan(100);

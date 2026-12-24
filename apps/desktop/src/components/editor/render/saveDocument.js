@@ -114,20 +114,20 @@ function leftOut(pictures) {
  *     one that was saved and is written over (overwrite's `from`), where the
  *     bridge has a library to store it in. sources: prepareEditRecipe's; provenance:
  *     createRecipe's
- *   overwrite: null, or { id, restore, tooLargeLabel, from }: write over the photo of the held
- *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
- *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written.
- *     An export of another size than the photo's own (the artboard's export scale, as it
- *     is saved) is not written over it: OverwriteRefused("size"). Nor is one whose photo is
- *     drawn from another version of it than the original, whatever is asked with it:
+ *   overwrite: null, or { id, restore, from }: write over the photo of the held copy `id`
+ *     (useHeldOriginal; the photo's pixelPath is the copy's), with the copy itself where
+ *     `restore`. An export of another size than the photo's own (the artboard's export scale,
+ *     as it is saved) is not written over it: OverwriteRefused("size"). Nor is one whose photo
+ *     is drawn from another version of it than the original, whatever is asked with it:
  *     OverwriteRefused("version")
  *     from: { version, metadataVersion }, where the file is one that was saved, edited again
  *     from its photo: what a new file would have is written over it, of any size, and the
  *     recipe with it. `version` is of the pixelPath from before it was loaded, null for the
  *     app's own picture of a RAW, whose date says nothing; metadataVersion of the
- *     metadataPath, where that is another file. tooLargeLabel is not read
- *   tooLargeLabel: why a new file smaller than the photo's own pixels make it is not written,
- *     where it is not to be; by default it is, and says so (`smaller`)
+ *     metadataPath, where that is another file
+ *   tooLargeLabel: why a file smaller than the photo's own pixels make it is not written. By
+ *     default only the photo itself is not written over with one: any other is written, and
+ *     says so (`smaller`)
  *   slices: null, or { savePaths, onProgress }: the artboard's slices instead of the one
  *     file (savePath is not read), one path a panel, left to right, the format the first
  *     one's; onProgress(n) after the nth is written and registered. Not with overwrite
@@ -270,7 +270,7 @@ export async function saveDocument(doc, env, target) {
   // with less of it; a new file is, and says so, but where the caller will have none.
   if (!picture) throw new Error("Image not loaded");
   const fits = !plan.size || fitsCanvas(plan.size, limit);
-  const whyWhole = overPhoto ? overwrite.tooLargeLabel ?? TOO_LARGE : tooLargeLabel;
+  const whyWhole = tooLargeLabel ?? (overPhoto ? TOO_LARGE : null);
   if (whyWhole && (picture.downsampled || !fits)) throw new Error(whyWhole);
   const drawn = fits ? plan : fitted(planOf, plan.size, limit);
   const { executor, reason } = selectExecutor(drawn.need, { capabilities });

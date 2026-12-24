@@ -244,7 +244,7 @@ describe("a save without a recipe", () => {
     bridge.has.mockReturnValue(true);
     expect(await save(bare, { recipe: null })).not.toHaveProperty("recipe");
     expect(registered()[1]).toEqual([AS.savePath, ORIGIN]);
-    await save(bare, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "" } });
+    await save(bare, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false } });
     expect(registered()).toHaveLength(2);
     expect(bridge.prepareEditRecipe).not.toHaveBeenCalled();
   });
@@ -298,7 +298,7 @@ describe("a file that was saved, written over from its photo", () => {
 
   it("is of any size, as a new file is: the photo itself is not there to be made smaller", async () => {
     const half = setExportScale(bare.doc, { mode: "long-edge", px: 420 });
-    const photo = { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+    const photo = { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false }, tooLargeLabel: "too large" };
     await expect(save({ ...bare, doc: half }, photo)).rejects.toThrow(OverwriteRefused);
     expect(await over({ ...bare, doc: half })).toMatchObject({ width: 420, height: 320 });
     const { picture, ...source } = envOf(text).sources.s1;
@@ -337,7 +337,7 @@ describe("what a save says it is without", () => {
   it("is the stickers that were not drawn, in one file, in slices and over the photo", async () => {
     const missing = { drawLayersToCtx: () => {}, missing: () => ({ stickers: ["a", "b"] }) };
     expect(await save(text, {}, { pictures: missing })).toMatchObject({ missing: 2 });
-    expect(await save(text, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "" } }, { pictures: missing })).toMatchObject({ missing: 2 });
+    expect(await save(text, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false } }, { pictures: missing })).toMatchObject({ missing: 2 });
     const env = envOf(text, { pictures: missing });
     expect(await saveDocument(setSliceCount(text.doc, 2, env.layout), env, { slices: { savePaths: ["/out/1.jpg", "/out/2.jpg"] } })).toMatchObject({ missing: 2 });
     expect(await save(text)).not.toHaveProperty("missing");

@@ -334,7 +334,7 @@ export function useEditorSave({
       const saved = await usingPicture(edit, original.overwrite(pressed, outputPath, outputVersion, (held) => writeDocument(edit, outputPath, again
         ? { held, options: { quality: again.quality } }
         // Every edit undone: the file as it was, not another encoding of it.
-        : { held, overwrite: { restore: sameOutput(written, UNEDITED), tooLargeLabel: t("overlay.overwriteTooLarge") } })));
+        : { held, overwrite: { restore: sameOutput(written, UNEDITED) }, options: { tooLargeLabel: t("overlay.overwriteTooLarge") } })));
       pressed.written = written;
       pressed.replaced = true;
       saySmaller(saved);
