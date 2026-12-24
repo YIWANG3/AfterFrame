@@ -341,7 +341,10 @@ async function save() {
   const file = path.join(tmp, `${saves += 1}.png`);
   await hook("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  await dismissToasts(); // that it is saved, over the corner the next screenshot is of
+  // That it is saved, over the corner the next screenshot is of. It comes once the library
+  // was read again.
+  await expect(window.getByTestId("toast-card")).not.toHaveCount(0);
+  await dismissToasts();
   return pixelsOf(file);
 }
 

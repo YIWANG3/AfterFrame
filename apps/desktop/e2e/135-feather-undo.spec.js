@@ -136,6 +136,7 @@ async function save(name) {
   const file = path.join(tmp, name);
   await hook("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  await expect(window.getByTestId("toast-card")).not.toHaveCount(0); // once the library was read again
   await dismissToasts(); // that it is saved
   return pixelsOf(fs.readFileSync(file));
 }

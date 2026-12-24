@@ -174,7 +174,9 @@ async function saved(name) {
   const file = path.join(tmp, `${name}.png`);
   await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  await clearToasts(); // they lie over the panel's lower controls
+  // That it is saved is said once the library was read again, and lies over the stage.
+  await expect(ctx.window.getByTestId("toast-card")).not.toHaveCount(0);
+  await clearToasts();
   return picture(file);
 }
 

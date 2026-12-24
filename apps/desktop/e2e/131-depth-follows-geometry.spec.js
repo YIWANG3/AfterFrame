@@ -186,8 +186,10 @@ async function save(name) {
   const file = path.join(tmp, `${name.replace(/[^a-z0-9]+/gi, "-")}.png`);
   await hook("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  // Its toast is over the corner the next screenshot is of. It may go by itself.
+  // Its toast is over the corner the next screenshot is of, and comes once the library was
+  // read again. It may go by itself.
   const toasts = window.getByTestId("toast-card");
+  await expect(toasts).not.toHaveCount(0);
   await expect.poll(async () => {
     if (await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 1000 }).catch(() => {});
     return toasts.count();

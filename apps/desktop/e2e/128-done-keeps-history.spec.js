@@ -1904,8 +1904,9 @@ test.describe("the LUT's page", () => {
     expect(s.outputRect.height).toBeGreaterThan(s.outputContentRect.height + 20);
     await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(1);
     const photoY = s.outputContentRect.height / s.outputRect.height;
-    // The white of the words, the only white on the photo.
-    const words = async () => find(await captureComposed(ctx.app, ctx.window), ([r, g, b]) => Math.min(r, g, b) > 240, { y1: photoY * 0.95 }).count;
+    // The white of the words, the only white on the photo: where they cover it whole, as the
+    // rim of a letter has some of the photo in it.
+    const words = async () => find(await captureComposed(ctx.app, ctx.window), ([r, g, b]) => Math.min(r, g, b) >= 253, { y1: photoY * 0.95, n: 640 }).count;
     await shows(0.2, photoY * 0.2, GREY, "the photo");
     await shows(0.5, (1 + photoY) / 2, 255, "the margin");
     const white = await words();
