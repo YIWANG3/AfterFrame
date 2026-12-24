@@ -141,7 +141,9 @@ import {
   canvasShapeEquals,
   hasPad,
   IDENTITY_VIEW_TRANSFORM,
+  LAYERS_PANEL_EDGE,
   padEquals,
+  PANEL_WIDTH,
   stageCenterX,
 } from "./editor/imageMath";
 
@@ -2196,7 +2198,10 @@ export default function EditorOverlay({
           onCollapse={collapseLayersPanel}
         />
 
-        <div className="pointer-events-none absolute bottom-2 right-2 top-2 z-20 flex w-[300px] flex-col gap-2">
+        <div
+          className="pointer-events-none absolute z-20 flex flex-col gap-2"
+          style={{ right: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE, bottom: LAYERS_PANEL_EDGE, width: PANEL_WIDTH }}
+        >
           <InsertBar
             isEnabled={canInsert}
             inSplit={mode === "split"}

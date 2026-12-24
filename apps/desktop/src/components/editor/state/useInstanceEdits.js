@@ -1,5 +1,5 @@
 // What the editor does to the template's instance, of its elements (docs/edit-document.md 3.9,
-// 7.4 and U2): what of them is changed and deleted, for the Frame panel's row; one shown in an
+// 7.4 and U2): what of them is changed and deleted, for the artboard's panel; one shown in an
 // inspector, whether it can be restored and detached; and those commands, each one step. A
 // detached one is a node of the user's own, and selected; so is everything of the template at
 // once (detachAll).

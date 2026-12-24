@@ -1,4 +1,4 @@
-// Putting things INTO the frame from the Frame panel: my logos, the camera's
+// Putting things INTO the frame from the artboard's panel: my logos, the camera's
 // logo, photo info / free text, a logo dropped in from Finder, a picture from a
 // file, and saving the look as a template. Each is one of the user's own on the
 // artboard, pinned to the edges it is nearest (doc/frameCommands.addPlaced), as a step

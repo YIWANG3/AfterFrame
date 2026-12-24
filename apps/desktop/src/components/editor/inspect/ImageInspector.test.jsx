@@ -25,12 +25,12 @@ const opened = (props) => elementsOf(hookHost(ImageInspector, props).tree);
 const rows = (props) => opened(props).filter((el) => el.type === ToolRow).map((el) => el.props);
 
 describe("the photo's panel", () => {
-  it("has Crop, the LUT's row with its name and strength, or None, Cut Out Subject and AI Repaint", () => {
+  it("has Crop, the LUT's row with its name, or None, Cut Out Subject and AI Repaint", () => {
     const [onCrop, onLut, onCutOut, onRepaint] = [() => {}, () => {}, () => {}, () => {}];
     const tools = { onCrop, onLut, cutout: { onOpen: onCutOut, locked: false, hint: "macOS 14" }, repaint: { onOpen: onRepaint, busy: false } };
     expect(rows({ hasLut: true, lut: { name: "Film", strength: 0.45 }, ...tools })).toEqual([
       { testId: "image-crop", label: "overlay.tools.crop", locked: false, onOpen: onCrop },
-      { testId: "image-lut", label: "image.lut", value: "Film · 45%", locked: false, onOpen: onLut },
+      { testId: "image-lut", label: "image.lut", value: "Film", locked: false, onOpen: onLut },
       { testId: "image-cutout", label: "image.cutOut", value: null, locked: false, onOpen: onCutOut },
       // The tool's own name.
       { testId: "image-repaint", label: "repaint:tool", value: null, locked: false, onOpen: onRepaint },
@@ -42,11 +42,10 @@ describe("the photo's panel", () => {
     expect(rows({ hasLut: false, lut: { name: "Film", strength: 1 } }).map((row) => row.testId)).toEqual(["image-crop", "image-cutout", "image-repaint"]);
   });
 
-  it("has the strength of the LUT that is on under its row, which then says its name alone, and what takes it off", () => {
+  it("has the strength of the LUT that is on under its row, and what takes it off", () => {
     const lut = { name: "Film", strength: 0.45, fault: "missing", onStrength() {}, onRemove() {} };
     const elements = opened({ hasLut: true, lut }).filter((el) => el.type === ToolRow || el.type === LutRow);
     expect(elements.map((el) => el.props.testId ?? "strength")).toEqual(["image-crop", "image-lut", "strength", "image-cutout", "image-repaint"]);
-    expect(elements[1].props.value).toBe("Film");
     const { name: _name, ...given } = lut;
     expect(elements[2].props).toEqual(given);
     const strengths = (props) => opened(props).filter((el) => el.type === LutRow).map((el) => el.props.strength);

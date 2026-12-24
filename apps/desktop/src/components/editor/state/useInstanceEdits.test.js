@@ -1,4 +1,4 @@
-// What the editor does to a template's elements (useInstanceEdits): what the Frame panel says
+// What the editor does to a template's elements (useInstanceEdits): what the artboard's panel says
 // is changed and deleted, what an inspector offers of one, and the steps restore and detach.
 
 import { describe, expect, it, vi } from "vitest";

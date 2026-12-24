@@ -24,9 +24,8 @@ import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 // too: with another photo, or the same one turned, what was found is let go of.
 //
 // A subject that goes on the photo is as the photo is seen: `lut` is the edit's LUT
-// now ({ id, strength }, or null), `grader` useLutTool's. `onPlace(cut, button)`
-// puts it there: { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode),
-// and the button it was asked with.
+// now ({ id, strength }, or null), `grader` useLutTool's. `onPlace(cut)` puts it there:
+// { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode).
 
 export default function StickerPanel({
   sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready, picture, lut, grader, onPlace,
@@ -84,7 +83,6 @@ function CreateNew({
   const previousScratchRef = useRef(null);
   // What the instances were found in (renderInput's), for where they are on the photo.
   const lookedAtRef = useRef(null);
-  const placeRef = useRef(null);
   // As it is by the time a subject's pixels are there.
   const nowRef = useRef(null);
   nowRef.current = { name, lut, grader, onPlace };
@@ -180,7 +178,7 @@ function CreateNew({
         if (!aliveRef.current) return;
       } while (!lutEquals(gradedBy, nowRef.current.lut));
       const given = nowRef.current.name === prefilledRef.current ? "" : nowRef.current.name.trim();
-      nowRef.current.onPlace({ ...cut, name: given || t("cutoutName") }, placeRef.current);
+      nowRef.current.onPlace({ ...cut, name: given || t("cutoutName") });
     } catch (err) {
       if (!aliveRef.current) return; // its PNG went with the panel
       console.error("[StickerPanel] placing failed", err);
@@ -321,7 +319,6 @@ function CreateNew({
 
             {/* Not `disabled`: from the keys, the focus stays on it until it is handed on. */}
             <button
-              ref={placeRef}
               type="button"
               data-testid="place-cutout"
               onClick={handlePlace}

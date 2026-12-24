@@ -12,7 +12,7 @@ import { LOCKED_HINT_KEY } from "../../DesktopOnly";
 import { Section } from "../text/controls";
 
 /** Whether this version can make a photo's depth. */
-export const canMakeDepth = () => api.has("computeDepth") && api.can("depth");
+const canMakeDepth = () => api.has("computeDepth") && api.can("depth");
 
 /**
  * @param {object} props

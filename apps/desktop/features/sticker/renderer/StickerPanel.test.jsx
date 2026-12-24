@@ -259,7 +259,7 @@ describe("putting a found subject on the photo", () => {
     await act(async () => fields.stickerName(" tabby "));
     await place();
     expect(cutout.cutoutPixels.mock.calls).toEqual([[{ ...LOOKED_AT, instance: TWO.instances[1], grade: "teal at 0.6" }]]);
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }]]);
     expect(api.stickerSave).not.toHaveBeenCalled();
   });
 
@@ -326,7 +326,7 @@ describe("putting a found subject on the photo", () => {
     expect(onPlace).not.toHaveBeenCalled();
     await act(async () => second.resolve(CUT));
     expect(cutout.cutoutPixels.mock.calls.map(([{ grade }]) => grade)).toEqual(["teal at 0.6", "teal at 1"]);
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cutoutName" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cutoutName" }]]);
   });
 
   it("has the name it was given meanwhile, and goes to the editor as it is by then", async () => {
@@ -340,7 +340,7 @@ describe("putting a found subject on the photo", () => {
     await show(props);
     await act(async () => cutting.resolve(CUT));
     expect(before).not.toHaveBeenCalled();
-    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }]]);
   });
 
   it("says that it could not, and can be asked again", async () => {

@@ -27,45 +27,44 @@ export default function PhotoStyleSection({ photo = null, onPhoto, onPhotoCommit
   const borderNeeds = cornersNeed ?? (hasMargin ? null : t("image.styleNeedsMargin"));
   const shadowNeeds = radius > 0 ? cornersNeed : borderNeeds;
   // Not pointer-events-none: a title takes the pointer. The cursor is over what the rows set
-  // themselves (a range's hand, a scrubbed number's arrows). A disabled range still has the
-  // pointer's events, and would commit as it is let go of. The rows are laid out by a box of
+  // themselves (a range's hand, a scrubbed number's arrows). The rows are laid out by a box of
   // their own: Chromium lays a fieldset out anew when a row comes into it, as the border's
   // sides do on the first move of its slider, and the drag would end there.
-  const rows = (needs, draw) => (
+  const rows = (needs, children) => (
     <fieldset
       disabled={!!needs}
       title={needs ?? undefined}
       className="min-w-0 disabled:opacity-35 [&:disabled_*]:!cursor-default"
     >
-      <div className="flex flex-col gap-1.5">{draw(needs ? undefined : onPhotoCommit)}</div>
+      <div className="flex flex-col gap-1.5">{children}</div>
     </fieldset>
   );
 
   return (
     <div className="flex flex-col gap-1.5" data-frame-photo-style="true">
-      {rows(cornersNeed, (onCommit) => (
+      {rows(cornersNeed, (
         <SliderRow
           compact
           label={t("border.radius")}
           min={0} max={100}
           value={radius}
           onChange={(value) => change({ radius: value })}
-          onCommit={onCommit}
+          onCommit={onPhotoCommit}
           testId="frame-photo-radius"
         />
       ))}
-      {rows(shadowNeeds, (onCommit) => (
+      {rows(shadowNeeds, (
         <SliderRow
           compact
           label={t("border.shadow")}
           min={0} max={100}
           value={shadow}
           onChange={(value) => change({ shadow: value })}
-          onCommit={onCommit}
+          onCommit={onPhotoCommit}
           testId="frame-photo-shadow"
         />
       ))}
-      {rows(borderNeeds, (onCommit) => <InnerBorderRows photo={photo} onPhoto={onPhoto} onPhotoCommit={onCommit} />)}
+      {rows(borderNeeds, <InnerBorderRows photo={photo} onPhoto={onPhoto} onPhotoCommit={onPhotoCommit} />)}
     </div>
   );
 }

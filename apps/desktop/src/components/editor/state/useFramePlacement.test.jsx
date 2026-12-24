@@ -1,4 +1,4 @@
-// What the Frame panel puts in the frame: one of the user's own on the artboard, where
+// What the artboard's panel puts in the frame: one of the user's own on the artboard, where
 // there is room on it as it is laid out, coloured by the photo as it is seen (waited for
 // while its LUT is being graded, and read before it is looked at) or by the margin.
 

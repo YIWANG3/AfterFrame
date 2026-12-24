@@ -18,7 +18,7 @@ import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { gathered } from "./doc/nodeTree";
 import { artboardLayersOf, asWritten, createEditorTestApi, framedLike, nodesOf, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
-import { getBasePlacement, getStageBounds } from "./imageMath";
+import { getBasePlacement, getStageBounds, layersInset } from "./imageMath";
 import { depthPlacement } from "./render/depthProjection";
 import { drawablesOf } from "./render/drawables";
 import { drawLayersOnCanvas } from "./render/drawLayers";
@@ -226,8 +226,10 @@ describe("the crop", () => {
   it("has the stage, and where it begins: right of the layers panel while it is open", () => {
     expect(opened().getState().stageBounds).toEqual({ ...getStageBounds(SIZE), left: 0 });
     const setLayersPanel = vi.fn();
-    const api = opened({ viewportSize: { ...SIZE, left: 264 }, layersPanel: { open: true, shown: true }, setLayersPanel });
-    expect(api.getState().stageBounds).toEqual({ width: 1440 - 264 - 356, height: 860 - 140, left: 264 });
+    const left = layersInset(true);
+    const api = opened({ viewportSize: { ...SIZE, left }, layersPanel: { open: true, shown: true }, setLayersPanel });
+    expect(api.getState().stageBounds).toEqual({ ...getStageBounds({ ...SIZE, left }), left });
+    expect(api.getState().stageBounds.width).toBe(getStageBounds(SIZE).width - left);
     expect(api.getState().layersPanel).toEqual({ open: true, shown: true });
     api.setLayersPanel(false);
     expect(setLayersPanel).toHaveBeenCalledWith(false);

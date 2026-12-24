@@ -57,16 +57,7 @@ describe("what of the photo's style is live", () => {
   });
 
   it("greys a row without taking the pointer from its title, and shows what it is set to all the same", () => {
-    const onPhotoCommit = () => {};
-    const commits = (elements) => [
-      ...elements.filter((el) => el.type === SliderRow).map((el) => el.props.onCommit),
-      elements.find((el) => el.type === InnerBorderRows).props.onPhotoCommit,
-    ];
-    const photo = { radius: 20, shadow: 40 };
-    const elements = opened({ photo, onPhotoCommit, isDrawn: false, hasMargin: false });
-    // The pointer's events reach a disabled range: let go of, it is no step.
-    expect(commits(elements)).toEqual([undefined, undefined, undefined]);
-    expect(commits(opened({ photo, onPhotoCommit }))).toEqual([onPhotoCommit, onPhotoCommit, onPhotoCommit]);
+    const elements = opened({ photo: { radius: 20, shadow: 40 }, isDrawn: false, hasMargin: false });
     for (const row of elements.filter((el) => el.type === "fieldset")) {
       expect(row.props.className).toContain("disabled:opacity-35");
       expect(row.props.className).not.toContain("pointer-events-none");

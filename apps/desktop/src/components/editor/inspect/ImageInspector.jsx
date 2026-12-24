@@ -15,8 +15,8 @@ import VersionsSection from "./VersionsSection";
 /**
  * @param {object} props
  *   canOpen: whether the rows can be pressed: once the edit has begun
- *   lut: the LUT on the photo ({ name, strength }) or null. With `onStrength(strength, { commit })`
- *     and `onRemove()` it is changed here too, `fault` why it can't be applied (LutRow)
+ *   lut: the LUT on the photo, or null: its name, and LutRow's props (its strength, what is
+ *     wrong with it, and what changes it and takes it off)
  *   hasLut: whether this version has LUTs (without them, no row)
  *   onCrop(button), onLut(button): open those; given the button pressed
  *   cutout: { onOpen(button), locked, hint }: locked where this version can't cut a subject
@@ -31,16 +31,12 @@ export default function ImageInspector({
   canOpen = true, lut = null, hasLut = false, onCrop, onLut, cutout = {}, repaint = {}, versions = null, style = null, depth = {},
 }) {
   const { t } = useTranslation("editor");
-  const strength = lut?.strength ?? 1;
-  const isLutHere = hasLut && !!lut?.onStrength;
-  // Its strength is said once: by the slider where there is one.
-  const lutValue = !lut ? t("image.lutNone") : isLutHere ? lut.name : `${lut.name} · ${Math.round(strength * 100)}%`;
   return (
     <>
       <div className="flex flex-col gap-1.5 border-b border-border/60 px-4 py-3">
         <ToolRow testId="image-crop" label={t("overlay.tools.crop")} locked={!canOpen} onOpen={onCrop} />
-        {hasLut && <ToolRow testId="image-lut" label={t("image.lut")} value={lutValue} locked={!canOpen} onOpen={onLut} />}
-        {isLutHere && <LutRow strength={strength} fault={lut.fault ?? null} onStrength={lut.onStrength} onRemove={lut.onRemove} />}
+        {hasLut && <ToolRow testId="image-lut" label={t("image.lut")} value={lut ? lut.name : t("image.lutNone")} locked={!canOpen} onOpen={onLut} />}
+        {hasLut && lut && <LutRow strength={lut.strength ?? 1} fault={lut.fault ?? null} onStrength={lut.onStrength} onRemove={lut.onRemove} />}
         <ToolRow
           testId="image-cutout"
           label={t("image.cutOut")}
