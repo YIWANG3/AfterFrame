@@ -16,7 +16,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
   if (!list.length) return null;
   return (
     <div
-      className={["flex w-[340px] flex-col gap-2", inline ? "" : "fixed bottom-4 right-4"].join(" ")}
+      className={["flex w-[340px] max-w-full flex-col gap-2", inline ? "" : "fixed bottom-4 right-4"].join(" ")}
       style={inline ? undefined : { zIndex: Z.dock }}
     >
       {list.map((job) => {

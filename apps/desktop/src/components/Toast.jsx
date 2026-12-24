@@ -76,7 +76,7 @@ function ToastItem({ toast, onDismiss }) {
       ref={ref}
       data-testid="toast-card"
       className={[
-        "floating-status-card pointer-events-auto relative w-[340px] overflow-hidden p-3 transition-all duration-200",
+        "floating-status-card pointer-events-auto relative w-[340px] max-w-full overflow-hidden p-3 transition-all duration-200",
         entered ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0",
       ].join(" ")}
     >
