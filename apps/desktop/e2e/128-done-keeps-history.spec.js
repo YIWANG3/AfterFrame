@@ -105,6 +105,9 @@ async function drag(from, to) {
   await ctx.window.mouse.up();
 }
 
+// The id of the photo in the document, as the selection has it.
+const photoId = () => ctx.window.evaluate(() => window.__afterframeTest.getDocument().artboards[0].driver);
+
 // How much of the photo's width the crop takes.
 const cropWidth = (s) => s.cropRectRendered.width / s.imageRect.width;
 
@@ -256,9 +259,10 @@ test("Done is no step and no cut: the history, the crop and the photo stay, save
   await expect(edited()).toHaveCount(1);
 
   // Nothing was selected: the photo is.
+  expect(cropped.selectedIds).toEqual([]);
   const finished = await clickDone();
   expect(work(finished)).toEqual(work(cropped));
-  expect(finished.mode).toBe("properties");
+  expect(finished.selectedIds).toEqual([await photoId()]);
   await expect(edited()).toHaveCount(1);
   await expectFitted();
   const greys = await ctx.window.evaluate(() => [0.125, 0.375, 0.625, 0.875].map((x) => window.__afterframeTest.sampleSourcePixel(x, 0.5)[0]));
@@ -731,7 +735,7 @@ test("another crop, another window size, an undo past the crop: fitted again eac
   expect(panned.x - fitted.x).toBeCloseTo(40, 0);
   expect(panned.y - fitted.y).toBeCloseTo(25, 0);
   expect((await pickTool(ctx.window, "artboard")).viewTransform).toEqual(panned);
-  expect((await pickTool(ctx.window, "inspect")).viewTransform).toEqual(panned);
+  expect((await pickTool(ctx.window, "image")).viewTransform).toEqual(panned);
   await pickTool(ctx.window, "crop");
   await pickTool(ctx.window, "inspect");
   await expectFitted();
@@ -1062,8 +1066,7 @@ test("in AI Repaint a drag, Space and a sideways wheel move the view, never the 
   }
   expect(edit(await rendered())).toEqual(edit(before));
 
-  // In the middle of the photo, where those have taken it.
-  const { x, y } = await middle(60 + 30 + 40, 40 - 25);
+  const { x, y } = await middle(50, 15);
   await ctx.window.mouse.dblclick(x, y);
   await expect.poll(async () => Math.abs((await photoBox()).x - fitted.x)).toBeLessThan(1);
   expectMoved(fitted, await photoBox(), 0, 0);
@@ -1245,9 +1248,8 @@ test.describe("Cut Out Subject", () => {
     await expect(unlimited()).toBeVisible();
     await expect(marquee()).toHaveCount(0);
 
-    // Without it, a box where it was drawn, on the photo where that has taken it, and no
-    // other view.
-    const from = await middle(60 - 40, 40 - 30);
+    // Without it, a box where it was drawn, and no other view.
+    const from = await middle(-40, -30);
     await dragBy(from, 80, 90);
     const drawn = await expectMarquee(from, 80, 90);
     expectMoved(moved, await photoBox(), 0, 0);
@@ -1932,6 +1934,9 @@ test.describe("the LUT's page", () => {
     await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
     const camera = ctx.window.locator('[data-frame-mockup][data-mockup-ready="true"]');
     await expect(camera).toHaveCount(1);
+    // In the display's middle, off what is read of it below.
+    await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("I"));
+    await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(1);
     const framed = await expectFitted();
     expect(framed.outputRect.width).toBeGreaterThan(framed.outputContentRect.width + 20);
 
@@ -1940,7 +1945,7 @@ test.describe("the LUT's page", () => {
     expect(s.outputRect).toEqual(framed.outputRect);
     expect(s.outputContentRect).toEqual(framed.outputContentRect);
     await expect(camera).toBeVisible();
-    await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(framed.layers.length);
+    await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(1);
     // A little right of the display's middle, where the crop's two columns meet.
     const { outputRect: out, outputContentRect: content } = s;
     const onDisplay = [(content.x + 0.6 * content.width - out.x) / out.width, (content.y + 0.5 * content.height - out.y) / out.height];

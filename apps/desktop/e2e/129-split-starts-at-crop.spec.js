@@ -11,7 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, pickTool } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, pickTool, waitForEditor } = require("./helpers/app");
 
 const W = 2400;
 const H = 800;
@@ -274,21 +274,43 @@ test("dragged, the region stays on the artboard; a crop of another shape gives t
   expect(reset.x + reset.width / 2).toBeCloseTo(0.5, 3);
 });
 
-test("a drag of the region is over once the editor closes: on the next photo the mouse moves nothing", async () => {
+test("Escape in the middle of a drag leaves a Split that was gone into alone, and closes the editor that opened in it: on the next photo the mouse moves nothing", async () => {
+  // The region taken by its middle and moved a little to the right.
+  const holdRegion = async () => {
+    const start = await splitShown();
+    const { rectPx } = await split();
+    const at = await viewport().boundingBox();
+    const middle = { x: at.x + rectPx.x + rectPx.width / 2, y: at.y + rectPx.y + rectPx.height / 2 };
+    await ctx.window.mouse.move(middle.x, middle.y);
+    await ctx.window.mouse.down();
+    await ctx.window.mouse.move(middle.x + 60, middle.y, { steps: 6 });
+    await expect.poll(async () => (await split()).rect.x).toBeGreaterThan(start.x + 0.02);
+    return middle;
+  };
   await open(photos.columns);
   await cropTo(0.48);
   await pickTool(ctx.window, "split");
   // Narrower than the artboard, so that it moves (two 3:4 panels are all of its width).
   await ctx.window.getByRole("button", { name: "9:16", exact: true }).click();
   await expect.poll(async () => (await split()).aspectKey).toBe("9:16");
-  const start = await splitShown();
-  const { rectPx } = await split();
-  const at = await viewport().boundingBox();
-  const middle = { x: at.x + rectPx.x + rectPx.width / 2, y: at.y + rectPx.y + rectPx.height / 2 };
-  await ctx.window.mouse.move(middle.x, middle.y);
-  await ctx.window.mouse.down();
-  await ctx.window.mouse.move(middle.x + 60, middle.y, { steps: 6 });
-  await expect.poll(async () => (await split()).rect.x).toBeGreaterThan(start.x + 0.02);
+  const { x, y } = await holdRegion();
+  const held = (await split()).rect;
+  await ctx.window.keyboard.press("Escape");
+  await ctx.window.mouse.move(x + 30, y, { steps: 6 });
+  await expect.poll(async () => (await split()).rect.x).toBeLessThan(held.x);
+  expect((await state()).panel).toBe("split");
+  await ctx.window.mouse.up();
+
+  // A panel of it opens in Split, which there is no way back from but out of the editor.
+  const folder = path.join(tmp, "held");
+  fs.mkdirSync(folder);
+  const [panel] = await ctx.window.evaluate((d) => window.__afterframeTest.exportSplit(d, false), folder);
+  await closeEditor(ctx.window);
+  await clearToasts();
+  expect(await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p, { from: "original" }), panel.path)).toMatchObject({ opened: true, editing: "original" });
+  await waitForEditor(ctx.window, { preview: true });
+  await expect.poll(async () => (await state()).panel).toBe("split");
+  const middle = await holdRegion();
   await ctx.window.keyboard.press("Escape");
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(false);
   await ctx.window.mouse.up();
