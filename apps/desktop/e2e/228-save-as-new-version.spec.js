@@ -1,8 +1,8 @@
 // Save as New Version: the photo with what is on it becomes a file of its own, a version of the
-// photo, and the edit goes on over that file, its frame live. And what else a save does of a
-// photo that is drawn from another picture of it than its file: whose camera a file says it is
-// of where the photo is gone, a RAW, a split whose editor is closed first. The repaints come
-// from a provider this spec serves (helpers/repaint.js).
+// photo, and the edit goes on over that file, its frame live; no other save is made until it
+// does. And what else a save does of a photo that is drawn from another picture of it than its
+// file: whose camera a file says it is of where the photo is gone, a RAW, a split whose editor
+// is closed first. The repaints come from a provider this spec serves (helpers/repaint.js).
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -136,6 +136,38 @@ const letWrite = () => ctx.app.evaluate(({ ipcMain }) => {
   resolve?.();
 });
 
+// Between holdDecode(name) and letDecode() the window doesn't get to see a picture whose file is
+// called so: it is on its way, and waits as it is decoded.
+const holdDecode = (name) => ctx.window.evaluate((called) => {
+  const real = HTMLImageElement.prototype.decode;
+  const held = { ...Promise.withResolvers(), begun: 0, real };
+  window.heldDecode = held;
+  HTMLImageElement.prototype.decode = async function decode() {
+    await real.call(this);
+    if (!decodeURIComponent(this.src).includes(called)) return;
+    held.begun += 1;
+    await held.promise;
+  };
+}, name);
+const isDecoding = () => expect.poll(() => ctx.window.evaluate(() => window.heldDecode.begun), { timeout: 30_000 }).toBeGreaterThan(0);
+const letDecode = () => ctx.window.evaluate(() => {
+  const { real, resolve } = window.heldDecode ?? {};
+  window.heldDecode = null;
+  if (real) HTMLImageElement.prototype.decode = real;
+  resolve?.();
+});
+
+// The system's dialog, answered with the name it is offered, or with `file`; and those names.
+const answerDialog = (file = null) => ctx.app.evaluate(({ dialog }, answer) => {
+  globalThis.offered = [];
+  dialog.showSaveDialog = async (...args) => {
+    const { defaultPath } = args.at(-1);
+    globalThis.offered.push(defaultPath);
+    return { canceled: false, filePath: answer ?? defaultPath };
+  };
+}, file);
+const offeredNames = async () => (await ctx.app.evaluate(() => globalThis.offered)).map((file) => path.basename(file));
+
 // What the stage shows of the artboard, on a grid of points, nothing selected.
 async function stageNow() {
   await openTool(ctx.window, "text");
@@ -165,6 +197,7 @@ test.beforeAll(async () => {
 
 test.afterEach(async () => {
   await letWrite();
+  await letDecode();
   await provider.settle(ctx.window);
   if (await call("getEditorOpen")) {
     await expectSoundDocument(ctx.window);
@@ -203,10 +236,10 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
 
   await newVersion();
   const [index, length] = before.at;
-  await expect(toastWith("quay_edited.jpg")).toContainText("Saved");
+  await expect(toastWith("quay_version.jpg")).toContainText("Saved");
   expect(await editNow()).toEqual({ sid: "s2", at: [index + 1, length + 1], texts: [] });
   const doc = await call("getDocument");
-  expect(doc.sources.s2).toMatchObject({ path: inDir("quay_edited.jpg"), s1Aspect: 1.5 });
+  expect(doc.sources.s2).toMatchObject({ path: inDir("quay_version.jpg"), s1Aspect: 1.5 });
   expect(photoNode(doc).sourceVersions).toMatchObject([{ source: { sid: "s2" }, via: "flatten" }]);
   // The photo whole and plain, and the frame the very one there was.
   expect(photoNode(doc)).toMatchObject({ adjustments: [], geometry: { angle: 0, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } } });
@@ -217,7 +250,7 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   expect(isSaved.max).toBeLessThan(4);
 
   // A version of the photo in the library, with its camera and its date, beside it.
-  const [original, made] = [await detailOf(photo), await detailOf(inDir("quay_edited.jpg"))];
+  const [original, made] = [await detailOf(photo), await detailOf(inDir("quay_version.jpg"))];
   expect(made).toMatchObject({ resource_set_id: original.resource_set_id, image_metadata: { width: 1200, height: 800 } });
   expect(original.resource_set_id).toBeTruthy();
   expect(cameraOf(made.image_path)).toEqual(CAMERA);
@@ -234,28 +267,28 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   // can still come to.
   await call("addTextLayer", "more");
   await newVersion();
-  await expect(toastWith("quay_edited 2.jpg")).toHaveCount(1);
+  await expect(toastWith("quay_version 2.jpg")).toHaveCount(1);
   await call("undo");
   expect(await editNow()).toMatchObject({ sid: "s2", texts: ["more"] });
   await call("undo");
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s1", at: [index, index + 4], texts: ["kept"] });
   expect(photoNode(await call("getDocument"))).toEqual(photoNode(before.doc));
-  fs.rmSync(inDir("quay_edited.jpg"));
+  fs.rmSync(inDir("quay_version.jpg"));
   await newVersion();
   const newest = async () => {
     const { sources } = await call("getDocument");
     return sources[await sidNow()].path;
   };
-  expect(await newest()).toBe(inDir("quay_edited 3.jpg"));
-  expect(fs.readdirSync(dir).filter((name) => name.startsWith("quay"))).toEqual(["quay.jpg", "quay_edited 2.jpg", "quay_edited 3.jpg"]);
+  expect(await newest()).toBe(inDir("quay_version 3.jpg"));
+  expect(fs.readdirSync(dir).filter((name) => name.startsWith("quay"))).toEqual(["quay.jpg", "quay_version 2.jpg", "quay_version 3.jpg"]);
 
   // By then no step has the first any more: its name is free, and the picture of that name is
   // the one that is written now.
   await call("undo");
   await call("setTestLayers", [...(await call("getState")).layers, { id: "wash", type: "overlay", mode: "solid", color: "#6e141e", opacity: 100, coverage: 1 }]);
   await newVersion();
-  expect(await newest()).toBe(inDir("quay_edited.jpg"));
+  expect(await newest()).toBe(inDir("quay_version.jpg"));
   expect(near(await call("sampleSourcePixel"), RED, 4)).toBe(true);
 });
 
@@ -293,7 +326,7 @@ test("what is done to the frame while the file is written stays, and a photo tha
   const on = await call("getDocument");
   expect([on.artboards[0].fill, photoNode(on).style]).toEqual([fill, style]);
   expect((await call("getState")).canvasPad).toMatchObject({ ...wide, bottom: 0.3 });
-  await expect(toastWith("mole_edited.jpg")).toHaveCount(1);
+  await expect(toastWith("mole_version.jpg")).toHaveCount(1);
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s1", at: [index, index + 2], texts: ["kept"] });
 
@@ -301,8 +334,8 @@ test("what is done to the frame while the file is written stays, and a photo tha
   // opened there: either way the file is there, is said, and is no picture of the edit.
   const { x } = await text();
   const cases = [
-    ["mole_edited 2.jpg", async () => {}, () => setText({ x: x + 0.1 })],
-    ["mole_edited 3.jpg", async () => { await call("setPad", { top: 0, right: 0, bottom: 0, left: 0 }); await setText({ x: 0 }); }, () => call("setPad", wide)],
+    ["mole_version 2.jpg", async () => {}, () => setText({ x: x + 0.1 })],
+    ["mole_version 3.jpg", async () => { await call("setPad", { top: 0, right: 0, bottom: 0, left: 0 }); await setText({ x: 0 }); }, () => call("setPad", wide)],
   ];
   for (const [name, prepare, change] of cases) {
     await prepare();
@@ -323,7 +356,7 @@ test("what is done to the frame while the file is written stays, and a photo tha
 test("a new version of a photo that is closed while it is written is saved, and the next photo is as it is", async () => {
   const [photo, next] = [await photoFor("weir"), await photoFor("lock")];
   const { resource_set_id: stackOfNext } = await detailOf(next);
-  for (const [name, over] of [["weir_edited.jpg", false], ["weir_edited 2.jpg", true]]) {
+  for (const [name, over] of [["weir_version.jpg", false], ["weir_version 2.jpg", true]]) {
     await openWithText(photo);
     await holdWrites();
     await pressNewVersion();
@@ -346,6 +379,97 @@ test("a new version of a photo that is closed while it is written is saved, and 
   expect((await detailOf(next)).resource_set_id).toBe(stackOfNext);
 });
 
+test("no other save is made until the edit is on the new version's file, but for one of the next photo", async () => {
+  test.setTimeout(120_000);
+  const [photo, next] = [await photoFor("wharf"), await photoFor("dyke")];
+  const header = ctx.window.locator("[data-layer='editor']");
+  const saveAs = header.getByRole("button", { name: /^Save As…$/ });
+  const overwrite = header.getByRole("button", { name: "Overwrite", exact: true });
+  const question = ctx.window.locator("[data-layer='confirm']");
+  await openWithText(photo);
+  await openTool(ctx.window, "split");
+  await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
+  await answerDialog();
+
+  // Written, and still to be read: the edit doesn't know the file as its own yet.
+  await holdDecode("wharf_");
+  await pressNewVersion();
+  await isDecoding();
+  const made = fs.readdirSync(dir).find((name) => name.startsWith("wharf_"));
+  const bytes = fs.readFileSync(inDir(made));
+  await expect(saveAs).toBeDisabled();
+  await expect(overwrite).toBeDisabled();
+  for (const keys of ["ControlOrMeta+s", "ControlOrMeta+Shift+s"]) await ctx.window.keyboard.press(keys);
+  await openTool(ctx.window, "split");
+  await expect(ctx.window.getByTestId("split-export")).toBeDisabled();
+  await ctx.window.waitForTimeout(500);
+  await expect(question).toHaveCount(0);
+  expect(await offeredNames()).toEqual([]);
+  expect(fs.readFileSync(inDir(made)).equals(bytes)).toBe(true);
+  await letDecode();
+  await expect.poll(editNow, { timeout: 15_000 }).toEqual({ sid: "s2", at: [2, 3], texts: [] });
+  await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
+
+  // From then on it is one: it is not what is offered, and is not written over.
+  expect(made).toBe("wharf_version.jpg");
+  await expect(saveAs).toBeEnabled();
+  await answerDialog(inDir(made));
+  await saveAs.click();
+  await expect(toastWith("This photo uses that file. Choose another name.")).toHaveCount(1, { timeout: 15_000 });
+  expect(await offeredNames()).toEqual(["wharf_edited.jpg"]);
+  expect(fs.readFileSync(inDir(made)).equals(bytes)).toBe(true);
+
+  // The photo left while the file is read: the next one is saved at once.
+  await call("addTextLayer", "more");
+  await holdDecode("wharf_version 2");
+  await pressNewVersion();
+  await isDecoding();
+  await openWithText(next);
+  await saveAsTo(inDir("dyke-post.jpg"));
+  expect(fs.existsSync(inDir("dyke-post.jpg"))).toBe(true);
+  await letDecode();
+  await ctx.window.waitForTimeout(500);
+  expect(await editNow()).toEqual({ sid: "s1", at: [1, 2], texts: ["kept"] });
+});
+
+test("the name Save As offers is not that of a file saved edits are on", async () => {
+  const photo = await photoFor("stile");
+  const offeredFor = async (file) => {
+    await openWithText(file);
+    await answerDialog();
+    await dismissToasts(ctx.window);
+    await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
+    await expect.poll(async () => (await offeredNames()).length).toBe(1);
+    const [name] = await offeredNames();
+    await expect(toastWith(name)).toHaveCount(1, { timeout: 30_000 });
+    await closeEditor(ctx.window);
+    return name;
+  };
+  expect(await offeredFor(photo)).toBe("stile_edited.jpg");
+  expect(await offeredFor(photo)).toBe("stile_edited.jpg"); // replaced, as ever
+  expect(await offeredFor(inDir("stile_edited.jpg"))).toBe("stile_edited 2.jpg"); // made of that file
+  expect(await offeredFor(photo)).toBe("stile_edited 3.jpg");
+});
+
+test("a new version in a folder that can't be written to is sent to Save As", async () => {
+  test.skip(process.platform === "win32", "a folder of another's is not made by its mode there");
+  const folder = inDir("locked");
+  fs.mkdirSync(folder);
+  const photo = await photoFor("locked/sill");
+  await openWithText(photo);
+  fs.chmodSync(folder, 0o555);
+  try {
+    await pressNewVersion();
+    await expect(toastWith("This folder can’t be written to. Use Save As to choose another.")).toContainText("Save failed", { timeout: 30_000 });
+    expect(await editNow()).toEqual({ sid: "s1", at: [1, 2], texts: ["kept"] });
+    await saveAsTo(inDir("sill-post.jpg"));
+    expect(fs.existsSync(inDir("sill-post.jpg"))).toBe(true);
+  } finally {
+    fs.chmodSync(folder, 0o755);
+  }
+  expect(fs.readdirSync(folder)).toEqual(["sill.jpg"]);
+});
+
 test("a repaint that is done while a new version is written comes first, and the file is only saved", async () => {
   await openWithText(await photoFor("spill"));
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
@@ -360,7 +484,7 @@ test("a repaint that is done while a new version is written comes first, and the
   await ctx.window.waitForTimeout(2500); // the editor has heard of it, and its picture is read
   expect(await editNow()).toEqual({ sid: "s1", at: [1, 2], texts: ["kept"] });
   await letWrite();
-  await expect(toastWith("Saved as spill_edited.jpg. This edit doesn’t use it.")).toHaveCount(1, { timeout: 15_000 });
+  await expect(toastWith("Saved as spill_version.jpg. This edit doesn’t use it.")).toHaveCount(1, { timeout: 15_000 });
   expect(await editNow()).toEqual({ sid: "s2", at: [2, 3], texts: ["kept"] });
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
 });
@@ -460,7 +584,7 @@ test("a new version of a RAW is a JPEG of the RAW's camera", async () => {
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [raws] })).status).toBe("succeeded");
   await openWithText(raw);
   await newVersion();
-  const file = path.join(raws, "late_edited.jpg");
+  const file = path.join(raws, "late_version.jpg");
   expect(await sharp(file).metadata()).toMatchObject({ format: "jpeg", width: 2048, height: 1152 });
   expect(cameraOf(file).slice(0, 2)).toEqual(["AfterFrame", "Synthetic DNG"]);
   const { sid, texts } = await editNow();

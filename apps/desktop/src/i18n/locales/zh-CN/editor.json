@@ -427,7 +427,8 @@
   },
   "newVersion": {
     "nothing": "照片上没有可存的改动",
-    "tooLarge": "照片太大，没法按原尺寸保存"
+    "tooLarge": "照片太大，没法按原尺寸保存",
+    "notWritable": "这个文件夹不能写入，请用另存为换个地方。"
   },
   "image": {
     "lut": "LUT",

@@ -257,7 +257,7 @@ describe("a split export", () => {
   });
 
   it("is not where it may not be", async () => {
-    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { originPath: null }]) {
+    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { originPath: null }, { isMakingVersion: true }]) {
       expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
     }
     expect(ready).not.toHaveBeenCalled();

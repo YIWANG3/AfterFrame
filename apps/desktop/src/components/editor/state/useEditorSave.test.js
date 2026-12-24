@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const api = vi.hoisted(() => ({
   platform: "darwin", has: vi.fn(), pickSavePath: vi.fn(), getAssetDetailById: vi.fn(),
   holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(), prepareExportDirectory: vi.fn(), exportSetTargets: vi.fn(),
-  fileVersion: vi.fn(),
+  fileVersion: vi.fn(), getAssetDetail: vi.fn(async (file) => ({ asset_id: file })), listEditOutputs: vi.fn(async () => []),
 }));
 const { saveDocument } = vi.hoisted(() => ({ saveDocument: vi.fn() }));
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -112,7 +112,7 @@ function saveOf(i = 0) {
   const [doc, env, target] = saveDocument.mock.calls[i];
   return {
     layers: doc.layers, layout: env.layout, ...Object.values(env.sources)[0], savePath: target.savePath, originPath: target.originPath,
-    metadataPath: target.metadataPath, register: target.register, overwrite: target.overwrite,
+    metadataPath: target.metadataPath, register: target.register, overwrite: target.overwrite, tooLargeLabel: target.tooLargeLabel,
   };
 }
 const savesOf = () => saveDocument.mock.calls.map((_, i) => saveOf(i));
@@ -152,7 +152,7 @@ describe.each([["", false], [" in StrictMode", true]])("Overwrite%s", (_, strict
     expect(saveDocument).toHaveBeenCalledTimes(1);
     expect(saveOf(0)).toEqual({
       savePath: photo.image_path, pixelPath: "/held/1/a.jpg", version: null, layers: [layer("one")],
-      overwrite: { id: "1", restore: false, tooLargeLabel: "overlay.overwriteTooLarge" },
+      overwrite: { id: "1", restore: false }, tooLargeLabel: "overlay.overwriteTooLarge",
       picture: "picture", layout: "laid out", originPath: photo.image_path, register: "best-effort",
     });
     expect(onSaveComplete).toHaveBeenCalledWith(photo.image_path, null);
@@ -1022,13 +1022,14 @@ describe("a save of an edit on a repaint", () => {
     expect(await Promise.all([REPAINT, photo.image_path, "/out/b.jpg"].map((file) => opened.result.whyNotTo(file, [REPAINT])))).toEqual(["overlay.pickedVersion", "overlay.pickedOriginal", null]);
   });
 
-  it("offers a name no file has, as its copy is likely there", async () => {
+  it("offers the name of the photo's copy as ever, there or not, and no file saved edits are on", async () => {
     api.exportSetTargets.mockImplementation(async ({ dir, names, keepBoth }) => (
       { existing: names, paths: names.map((name) => `${dir}${keepBoth ? name.replace(".", " 2.") : name}`) }
     ));
     await open().result.handleSaveAs();
-    await mount({ layers: [layer("one")] }).result.handleSaveAs(); // of the photo alone, as ever
-    expect(api.pickSavePath.mock.calls.map(([asked]) => asked.defaultPath)).toEqual([`/photos/a${files}_edited 2.jpg`, `/photos/a${files}_edited.jpg`]);
+    api.listEditOutputs.mockResolvedValueOnce([{ asset_id: "of another day" }]);
+    await open().result.handleSaveAs();
+    expect(api.pickSavePath.mock.calls.map(([asked]) => asked.defaultPath)).toEqual([`/photos/a${files}_edited.jpg`, `/photos/a${files}_edited 2.jpg`]);
   });
 
   // Saved on the fifth picture of the photo, the first let go of long ago.
@@ -1207,9 +1208,9 @@ describe("a save of an edit on a repaint", () => {
 // The photo with what is on it as a new file, and the edit gone on with over that. What the
 // file is saved of and what the edit is after are flattened.js's, here as the history has them.
 describe("Save as New Version", () => {
-  const NEW = () => `/photos/a${files}_edited.jpg`;
+  const NEW = () => `/photos/a${files}_version.jpg`;
   const said = () => pushToast.mock.calls.map(([toast]) => [toast.title, toast.message]);
-  const GOES_ON = () => `overlay.savedNotUsed a${files}_edited.jpg`;
+  const GOES_ON = () => `overlay.savedNotUsed a${files}_version.jpg`;
   const stored = { assetId: "new", recipe: { stored: true } };
   const AT = "2026-12-23T09:00:00.000Z";
   let history;
@@ -1282,7 +1283,7 @@ describe("Save as New Version", () => {
       history.commitLayers([createDefaultLayer({ id: "t2", text: "Hi" })]);
       saveDocument.mockResolvedValueOnce({ ...stored, path: "/photos/another took that.jpg" });
       await host.result.handleNewVersion();
-      expect(names()).toEqual([NEW(), `/photos/a${files}_edited 2.jpg`]);
+      expect(names()).toEqual([NEW(), `/photos/a${files}_version 2.jpg`]);
       expect(history.live.doc.sources.s3.path).toBe("/photos/another took that.jpg");
       expect(onSaveComplete).toHaveBeenLastCalledWith("/photos/another took that.jpg", null);
     });
@@ -1293,20 +1294,17 @@ describe("Save as New Version", () => {
       await host.result.handleNewVersion();
       history.undo();
       deleted = [NEW()];
-      api.pickSavePath.mockResolvedValueOnce(null);
-      await host.result.handleSaveAs(); // nor does Save As offer it
-      expect(api.pickSavePath).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: `/photos/a${files}_edited 2.jpg` }));
       await host.result.handleNewVersion();
-      expect([names(), said(), onIt()]).toEqual([[NEW(), `/photos/a${files}_edited 2.jpg`], [], "s3"]);
+      expect([names(), said(), onIt()]).toEqual([[NEW(), `/photos/a${files}_version 2.jpg`], [], "s3"]);
     });
   });
 
-  it("goes beside the file that was opened where the photo's folder is gone", async () => {
+  it("goes beside the file that was opened where the photo's folder is gone, under the photo's name", async () => {
     api.prepareExportDirectory.mockImplementation(async (dir) => (dir === "/photos/" ? null : dir));
     const host = open({ item: { ...photo, image_path: "/elsewhere/b_edited.jpg" }, source: photo, again: { versions: { s1: OF_ITS_FILE }, quality: 90, overwriteReason: null } });
     host.result.original.holds(host.result.original.stay, null);
     await host.result.handleNewVersion();
-    expect(saveOf(0).savePath).toBe("/elsewhere/b_edited.jpg");
+    expect(saveOf(0).savePath).toBe(`/elsewhere/a${files}_version.jpg`);
   });
 
   it("is of the edit as it is once what it is drawn with has come", async () => {
@@ -1390,32 +1388,109 @@ describe("Save as New Version", () => {
     expect([saveDocument.mock.calls.length, onIt(), onSaveComplete.mock.calls, joinFolder.mock.calls]).toEqual([2, "s1", [], []]);
   });
 
-  it("is one at a time with every save, and none is pressed again before the edit is on it", async () => {
-    let written;
-    let taken;
-    saveDocument.mockReturnValueOnce(new Promise((resolve) => { written = resolve; }));
-    pictures.take.mockReturnValueOnce(new Promise((resolve) => { taken = resolve; }));
-    const host = open();
-    const state = () => [host.result.saving, host.result.isBusy(), host.result.isMakingVersion];
-    const pressed = host.result.handleNewVersion();
-    await settled();
-    expect(state()).toEqual(["version", true, true]);
-    await Promise.all([host.result.handleNewVersion(), host.result.handleSaveAs(), host.result.handleOverwrite()]);
-    expect([saveDocument.mock.calls.length, api.pickSavePath.mock.calls]).toEqual([1, []]);
-    written(stored);
-    await settled();
-    // The file is there, and the edit not on it yet: that waits for a hand to leave the edit, and
-    // for the save's end. Another save may go on, another version not.
-    expect(state()).toEqual([null, false, true]);
-    await host.result.handleNewVersion();
-    expect(saveDocument).toHaveBeenCalledTimes(1);
-    await host.result.handleSaveAs();
-    expect(saveDocument).toHaveBeenCalledTimes(2);
-    taken("taken");
-    await pressed;
-    expect(state()).toEqual([null, false, false]);
-    await host.result.handleNewVersion();
-    expect(saveDocument).toHaveBeenCalledTimes(3);
+  // It is the one save that asks for no place: another has to be named.
+  it("sends to Save As where the photo's folder can't be written to, and says anything else as it is", async () => {
+    const why = (code) => new Error(`Error invoking remote method 'workspace:save-image': Error: ${code}: no, open '/photos/.afterframe-1.tmp'`);
+    for (const code of ["EACCES", "EPERM", "EROFS", "EIO"]) {
+      saveDocument.mockRejectedValueOnce(why(code));
+      await open().result.handleNewVersion();
+    }
+    saveDocument.mockRejectedValueOnce(why("EACCES"));
+    await open().result.handleSaveAs();
+    const as = (error) => ["overlay.saveFailed", error];
+    expect(said()).toEqual([...Array(3).fill(as("newVersion.notWritable")), as(why("EIO").message), as(why("EACCES").message)]);
+    expect([onIt(), onSaveComplete.mock.calls]).toEqual(["s1", []]);
+  });
+
+  describe("holds the other saves back until the edit is on it", () => {
+    const stateOf = ({ result }) => [result.saving, result.isBusy(), result.isMakingVersion];
+    // Every save there is but the split tool's (useSplitExport.test.js): pressed, and how many
+    // files were written and names asked for by then.
+    const pressed = async ({ result }) => {
+      await Promise.all([result.handleNewVersion(), result.handleSaveAs(), result.handleSave(), result.handleOverwrite()]);
+      return [saveDocument.mock.calls.length, api.pickSavePath.mock.calls.length, confirm.mock.calls.length];
+    };
+    // A take that is on its way until the test says what came of it.
+    const heldTake = () => {
+      const held = Promise.withResolvers();
+      pictures.take.mockReturnValueOnce(held.promise);
+      return held;
+    };
+
+    it("from the press on, and not from being used: that waits for the end of a save", async () => {
+      const written = Promise.withResolvers();
+      saveDocument.mockReturnValueOnce(written.promise);
+      const taken = heldTake();
+      const host = open();
+      const making = host.result.handleNewVersion();
+      await settled();
+      expect(stateOf(host)).toEqual(["version", true, true]);
+      expect(await pressed(host)).toEqual([1, 0, 0]);
+      written.resolve(stored);
+      await settled();
+      // The file is there, and nothing of the edit says so yet: a save could go over it.
+      expect(stateOf(host)).toEqual(["version", false, true]);
+      expect(await pressed(host)).toEqual([1, 0, 0]);
+      taken.resolve("taken");
+      await making;
+      expect(stateOf(host)).toEqual([null, false, false]);
+      await host.result.handleSaveAs();
+      expect(saveDocument).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["taken", "offered", "left", "unreadable", new Error("no")])("and no longer, where it comes to %s", async (end) => {
+      pictures.take.mockImplementationOnce(async () => {
+        if (end instanceof Error) throw end;
+        return end;
+      });
+      const host = open();
+      await host.result.handleNewVersion().catch(() => {});
+      expect(stateOf(host)).toEqual([null, false, false]);
+      await host.result.handleSaveAs();
+      expect(saveDocument).toHaveBeenCalledTimes(2);
+    });
+
+    it("for a minute at most: then it is said that the edit is not on it, and it never is", async () => {
+      vi.useFakeTimers();
+      try {
+        heldTake();
+        const host = open();
+        void host.result.handleNewVersion();
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect([stateOf(host), onSaveComplete.mock.calls]).toEqual([["version", false, true], []]);
+        const [[{ make }]] = pictures.take.mock.calls;
+        const { doc } = history.live;
+        const picture = { sid: "s2", source: { path: NEW(), assetId: "new", s1Aspect: 1.5 }, at: AT };
+        expect(sourceIdOf(make(doc, picture))).toBe("s2");
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect([stateOf(host), onSaveComplete.mock.calls]).toEqual([[null, false, false], [[NEW(), { title: GOES_ON() }]]]);
+        expect(make(doc, picture)).toBe(doc); // it comes to it after all
+        await host.result.handleSaveAs();
+        expect(saveDocument).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("of the photo it is of, not of the next one", async () => {
+      heldTake();
+      const host = open();
+      const making = host.result.handleNewVersion();
+      await settled();
+      host.render({ item: { ...photo, asset_id: "b" } });
+      expect(stateOf(host)).toEqual([null, false, false]);
+      await host.result.handleSaveAs();
+      expect(saveDocument).toHaveBeenCalledTimes(2);
+      // Which can have one of its own by the time the first is over.
+      const taken = heldTake();
+      const next = host.result.handleNewVersion();
+      await making;
+      expect(onSaveComplete.mock.calls).toContainEqual([NEW(), null]); // saved, which is all there is to say
+      expect(stateOf(host)).toEqual(["version", false, true]);
+      taken.resolve("taken");
+      await next;
+      expect(stateOf(host)).toEqual([null, false, false]);
+    });
   });
 });
 

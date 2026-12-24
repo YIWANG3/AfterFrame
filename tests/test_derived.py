@@ -92,6 +92,28 @@ class RegisterVersionTest(unittest.TestCase):
             self.assertEqual(sets[derived["asset_id"]], (sets[again["asset_id"]][0], "crop"))
             connection.close()
 
+    def test_a_new_version_goes_under_its_photo_by_its_name(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = ensure_catalog(root / "demo.afcatalog")
+            connection = connect(catalog.db_path)
+            init_db(connection)
+            set_catalog_path(connection, catalog.root)
+
+            # The names Save as New Version gives (src/components/editor/copyName.js), and a copy
+            # of one, in a library that knows nothing else of them. Then names a user might give.
+            of_the_photo = ["shot_version.jpg", "shot_version 2.jpg", "shot_version_edited.jpg", "shot_edited_version 3.jpg"]
+            others = ["shot_version2.jpg", "shot_version_final.jpg", "shot_versions.jpg"]
+            ids = {}
+            for name in ["shot.jpg", *of_the_photo, *others]:
+                _write_jpeg(root / name)
+                ids[name] = register_image_file(connection, catalog, root / name)["asset_id"]
+            repair_resource_sets(connection)
+            sets = dict(connection.execute("SELECT asset_id, set_id FROM resource_set_items").fetchall())
+            under = [name for name in [*of_the_photo, *others] if sets[ids[name]] == sets[ids["shot.jpg"]]]
+            self.assertEqual(under, of_the_photo)
+            connection.close()
+
     def test_register_with_version_kind_override(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

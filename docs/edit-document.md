@@ -1112,7 +1112,7 @@ R2 实现的（`render/renderPlan.js`，比上面的草图窄；R4 加了 `view`
 
 `saveDocument(doc, env, target)`（`render/saveDocument.js`）存一份文档：
 - `env = { layout, sources: { [sid]: { picture, pixelPath, version } }, depth, blobs, pictures, grade, mockupImage, api, capabilities }`。`layout` 由调用方排好给（编辑器给 `layoutRef.current`），没有 `layoutEnv`。
-- `target = { savePath, format, quality, originPath, metadataPath, register: "best-effort" | "required", overwrite: { id, restore, tooLargeLabel } | null, slices: { savePaths, onProgress } | null }`。格式取 `target.format` 或保存路径（`exportFormatForTarget`），不读 `doc.encode.format`；质量取 `target.quality ?? doc.encode.quality ?? 92`。
+- `target = { savePath, format, quality, originPath, metadataPath, register: "best-effort" | "required", overwrite: { id, restore } | null, tooLargeLabel, slices: { savePaths, onProgress } | null }`。格式取 `target.format` 或保存路径（`exportFormatForTarget`），不读 `doc.encode.format`；质量取 `target.quality ?? doc.encode.quality ?? 92`。
 - 返回 `{ assetId, asset, catalog, path, width, height, route: "sharp" | "canvas" | "original", encode, smaller }`。
 - 切片（R3，`target.slices`，`saveSlices`）：每片一个路径，从左到右，格式取第一个的；`onProgress(n)` 在第 n 片写完、登记完以后。和 `overwrite` 一起给抛 RangeError；没有图抛「Image not loaded」；窗口不到 1 px（`sliceWindows` 为 null）、路径数和片数不等也抛 RangeError。计划是 `{ kind: "export", native: true }`。能走 sharp（6.5）就交主进程切；失败、源文件换了，和另存为一样退到画布（D9，`console.error("[saveSlices] Native sharp cut failed, falling back to canvas:")`）。画布路画一次，超过画布上限时整张画小、窗口在画小的格子上按同一个区域和片数重算；每片经 `encodeOutput` 的 `rect` 只编那一块，再 `saveImage`（带 RAW 的 `exifPath`）。返回 `{ files: [{ path, width, height, index, assetId, asset }], route, windows, board, smaller, encode }`；sharp 路的 `board`、`windows` 是主进程按它自己的输出算的；`smaller` 是 `{ w, h, panel: { w: [最窄, 最宽], h } }`，图比原图小（降采样或画小了）时才有。
 - 走 sharp 的条件见 6.5；sharp 失败照旧退到画布（`console.error` 的文案照旧）。画布路径要的只有 `picture`。覆盖交给主进程（`overwriteOriginal`），画布路径没有退路。`register: "required"`（Agent 的）登记失败就抛错，`"best-effort"`（编辑器的）只警告。
@@ -1485,10 +1485,11 @@ U4 已做，下面写的是做出来的样子。照片能从几张图里挑一�
 - 服务商答的不是能读的图：算失败，不留文件，不登记。照片的文件夹不在时，先说，不发给服务商。
 
 **存为新版本**（`doc/flattened.js`、`state/useEditorSave.js` 的 `handleNewVersion`；13.3 第 17 项）：把照片现在的样子（裁剪、转向、LUT）连同照片上的图层存成一张新图，照片从此画这一张，边框和画板上的东西照旧是活的。入口是「版本」标题旁边的按钮和图层面板照片行的右键菜单；标题栏没有菜单，不加按钮。
-- 不弹对话框：存在照片旁边（照片的文件夹不在时存在打开的那个文件旁边），名字是 `<照片名>_edited`，有了就是 `_edited 2`，这份编辑用过的文件名也绕开（`copyName.js`）；JPEG、PNG、WebP 照原来的格式，别的写 JPEG，质量 100；登记成照片的一个版本，勾着「保存后加入」时也加进那个合集。这张新图自己也存着它那份编辑，单独打开它，还能把压进去的字找回来。
+- 不弹对话框：存在照片旁边（照片的文件夹不在时存在打开的那个文件旁边，还是用照片的名字），名字是 `<照片名>_version`，有了就是 `_version 2`，这份编辑用过的文件名也绕开（`copyName.js`）；不叫 `_edited`，那是「另存为」给的名字，同名的话下次另存为会劝人把它换掉。照片自己就叫 `X_version` 的，出来的是 `X_version 2`，不会叠成两遍。新图库里没有别的线索时，也按这个名字认回照片名下（`resource_sets.py` 的 `_infer_origin_stem`）；JPEG、PNG、WebP 照原来的格式，别的写 JPEG，质量 100；登记成照片的一个版本，勾着「保存后加入」时也加进那个合集。这张新图自己也存着它那份编辑，单独打开它，还能把压进去的字找回来。
 - 哪些不压进去：有留白、比例或者相机时，从最低的一个伸出照片边的图层起，它和它上面的都留在照片上，还是活的，不然伸进留白的一半就没了（13.3 第 26 项）。藏着的图层不画进去，也不留在编辑里：在新图自己的那份编辑里，撤销也回得来。
-- 存的几秒里不锁编辑。边框和画板上改的留着；照片或者照片上的东西动过，就只存成文件，提示「已存为 {{name}}，编辑仍用原来那张图。」。有贴纸没画上、没登记进图库、recipe 没存下，也是这样，而且这张图不进「版本」。
-- 做不了时灰着说原因：「照片上没有可存的改动」「照片太大，没法按原尺寸保存」（手里只有缩小解码的图，又有要画的东西）。
+- 存的几秒里不锁编辑，但别的保存都不开始：另存为、覆盖、⌘S 和拆图的导出要等编辑换到新图上，或者说了没换成，才放开（文件比编辑先到，这中间存到它上面，编辑随后就站在一张已经没了的图上）。最多等一分钟，还没换成就当没换成。换到下一张照片的，文件写完就能存，不等这一张。
+- 边框和画板上改的留着；照片或者照片上的东西动过，就只存成文件，提示「已存为 {{name}}，编辑仍用原来那张图。」。有贴纸没画上、没登记进图库、recipe 没存下，也是这样，而且这张图不进「版本」。
+- 做不了时灰着说原因：「照片上没有可存的改动」「照片太大，没法按原尺寸保存」（手里只有缩小解码的图，又有要画的东西）。照片的文件夹不能写入时，说「这个文件夹不能写入，请用另存为换个地方。」（`notWritable.js`）：它是唯一不问存到哪的保存。
 - 回到「原图」，是没裁、没字的原图加上现在的东西，不是回到存之前；回到存之前用撤销。
 - 画面有几处没法和存之前一样：
   - 照片的圆角现在也切掉压进去的字；模板压在照片上的字和蒙层，原来在用户的图层下面，现在在上面。
@@ -1505,7 +1506,7 @@ U1 已做，下面写的是做出来的样子。
 - 同今天：⌘Z / ⇧⌘Z（一条历史）；⌘S 覆盖，原图不能写回时另存为；⇧⌘S 另存为（桌面端；都在快捷键设置里，9.7）；⇧⌘E 导出，跟着工具：拆图里导出切片，别的工具里另存为（#596，全局的 `app.export`）；空格拖动；滚轮缩放；双击画布适配。
 - Esc（U1 改）：先关浮层；有选中时先取消选中，再按一次才关编辑器。原来一按就关；拼图、侧栏本来就是先放掉选择。
 - Delete、⌘C、⌘V（U1 改）：在拆图以外的所有工具里生效（R3 起按 `editorTools.locksLayers` 判，拆图里图层锁定，8.9），作用在选择上；原来只在文字、边框工具里。Delete 删掉选择里能删的（附着节点、画板节点、实例、元素，`layerCommands.deletable`），照片和画板留着、仍选中；什么都删不了时不成一步。键盘焦点在一行上时按 Delete 删掉它，焦点和选择交给下面一行，没有就是上面一行（`docs/focus-design.md`）。
-- Enter：裁剪模式里是「完成」，拆图工具里导出切片（`canExportSplit({ windows, exporting })` 守卫：有窗口、每片至少 1 px、不在导出中；R3 起有图层时也导出），其他地方不响应（PR1b）。
+- Enter：裁剪模式里是「完成」，拆图工具里导出切片（`canExportSplit({ windows, exporting, isMakingVersion })` 守卫：有窗口、每片至少 1 px、不在导出中、没有新版本正在存；R3 起有图层时也导出），其他地方不响应（PR1b）。
 - 新（U1）：⌘] 上移一层、⌘[ 下移一层、⇧⌘H 显示或隐藏、⇧⌘L 锁定或解锁（`editor.bringForward`、`editor.sendBackward`、`editor.toggleVisible`、`editor.toggleLock`）。
   - 都登记在应用统一的快捷键注册表 `shared/shortcuts.mjs`（`scope: "editor"`，`yields: true`：用户以前给全局动作配过同一个键时让给它），设置页里能改，按作用域的冲突检查也看得到；不直接写在编辑器的按键处理里。
   - 在拆图以外的工具里作用在选择上；按下总是 `preventDefault`，没有选中、在拆图里也是（网页里 ⌘[ 是后退）。
@@ -1794,7 +1795,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
 
 这一节说的「原图」是打开的那个文件。从原图再次编辑一个存过的输出时，要写的是那个输出，不一样的地方在本节末尾。
 
-编辑器头部两个按钮（13.3 第 29 项）：「另存为…」选路径写一个新文件，默认名字是原图旁的 `<名>_edited`，名字已经是这样的给 `<名>_edited 2`（`copyName.js`）；「覆盖」把编辑写回打开的那个文件，原图也一样，不备份，一张照片打开期间只在第一次覆盖前问一次（「覆盖 {{name}}？原来的照片会被替换，不能恢复。」）。⌘S 是覆盖，不能写回时是另存为，⇧⌘S 是另存为（`shared/shortcuts.mjs` 的 `editor.save`、`editor.saveAs`，后者的默认键已被占用时让出来）；都不看当前工具，拆图里也存整张图。网页版只有一个「保存」。能覆盖的是 JPEG、PNG、WebP；TIFF、HEIC、RAW、视频的「覆盖」灰掉，悬停写明原因，它们只有「另存为」。没有要写的改动时「覆盖」也灰掉；一次只有一个保存在做。
+编辑器头部两个按钮（13.3 第 29 项）：「另存为…」选路径写一个新文件，默认名字是原图旁的 `<名>_edited`，名字已经是这样的给 `<名>_edited 2`；那个文件上有存过的编辑（图库的 `listEditOutputs` 说的，半秒没答也算有），或者这份编辑用着它，也给下一个号（`copyName.js`）；「覆盖」把编辑写回打开的那个文件，原图也一样，不备份，一张照片打开期间只在第一次覆盖前问一次（「覆盖 {{name}}？原来的照片会被替换，不能恢复。」）。⌘S 是覆盖，不能写回时是另存为，⇧⌘S 是另存为（`shared/shortcuts.mjs` 的 `editor.save`、`editor.saveAs`，后者的默认键已被占用时让出来）；都不看当前工具，拆图里也存整张图。网页版只有一个「保存」。能覆盖的是 JPEG、PNG、WebP；TIFF、HEIC、RAW、视频的「覆盖」灰掉，悬停写明原因，它们只有「另存为」。没有要写的改动时「覆盖」也灰掉；一次只有一个保存在做。
 
 - **文件的版本**：载入照片之前记下文件的身份（`workspace:file-version`），复制副本前后各比一次，改名替换前再比一次（`replaceFile` 的 `beforeRename`），两次覆盖之间被别的程序改过也算换了一版。不是这一版就不写，提示重新打开再覆盖，或者用「另存为」；这时「另存为」存的是屏幕上的样子：`render/saveDocument.js` 的 `isAsLoaded` 对不上就走画布，不读换过的文件。
 - **原图的副本**（`electron/heldOriginals.js`，`workspace:hold-original`、`release-original`）：第一次覆盖前把原图复制到 `<userData>/edit-originals/<pid>/<id>/<文件名>`。之后读像素的都读副本（深度、保存、拆图导出、重绘的输入、对比）。一次打开有三个路径（`state/useOpening.js` 的 `filesOf`）：`pixelPath` 是读像素的，有副本就是副本；`originPath` 是源，EXIF 和版本归属按它；`outputPath` 是覆盖要写的、也是副本取名用的。副本的 `renditionKey` 是原图的（`identityOf`）。副本等读它的保存和导出做完才删，关编辑器、换照片、退出应用时都删，崩溃留下的下次启动删；重绘用过的副本留到下次启动（`pin`）。

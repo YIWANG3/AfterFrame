@@ -203,9 +203,9 @@ function documentSave(entry, transition, { blobs = entry.blobs, env: given = cor
       grade: photo.grader,
       measure: given.measure,
     };
-    const overwrite = held && { id: held.id, restore: held.restore, tooLargeLabel: held.label };
+    const overwrite = held && { id: held.id, restore: held.restore };
     if (entry.canvasArea) hooks().setCanvasAreaLimit(entry.canvasArea);
-    return saveDocument(entry.doc, env, { savePath: paths.savePath, originPath: paths.saveBasePath, register: "best-effort", overwrite });
+    return saveDocument(entry.doc, env, { savePath: paths.savePath, originPath: paths.saveBasePath, register: "best-effort", overwrite, tooLargeLabel: held?.label });
   };
 }
 

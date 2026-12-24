@@ -31,9 +31,10 @@ import { pad2 } from "../../../utils/math";
 import { exportExtension } from "../../../../shared/formats.mjs";
 
 // Whether the split can be exported now: there are at least two panels a pixel wide
-// or more (doc/slices.sliceWindows), and no export is running.
-export function canExportSplit({ windows, exporting }) {
-  return !exporting && !!windows && windows.length >= MIN_SPLIT_COUNT;
+// or more (doc/slices.sliceWindows), no export is running, and no new version of the photo is
+// being made, which holds every save back (useEditorSave).
+export function canExportSplit({ windows, exporting, isMakingVersion }) {
+  return !exporting && !isMakingVersion && !!windows && windows.length >= MIN_SPLIT_COUNT;
 }
 
 // The panels take the original's format where the browser can encode it,
@@ -69,14 +70,14 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
 /**
  * @param {object} options
  *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
- *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), writeSlices(save, slices):
- *     useEditorSave's
+ *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), writeSlices(save, slices),
+ *     isMakingVersion: useEditorSave's
  *   buildSave(): the edit as it is, to be written later (useEditorSave's takeEdit)
  *   getWindows(): the panels there are now
  *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, whyNotTo, usingPicture, writeSlices, buildSave, getWindows,
+  originPath, original, ready, whyNotTo, usingPicture, writeSlices, isMakingVersion, buildSave, getWindows,
   pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
@@ -90,7 +91,7 @@ export function useSplitExport({
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
   async function exportSplit(options) {
-    if (!originPath || !canExportSplit({ windows: getWindows(), exporting: exportingRef.current })) return null;
+    if (!originPath || !canExportSplit({ windows: getWindows(), exporting: exportingRef.current, isMakingVersion })) return null;
     // The edit as it was pressed on, for an editor closed meanwhile.
     const pressed = buildSave();
     return original.using(usingPicture(pressed, runExport(pressed, options)));
