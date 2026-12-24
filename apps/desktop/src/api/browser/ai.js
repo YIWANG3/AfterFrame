@@ -70,7 +70,7 @@ async function runRepaint(job, opts) {
   const outputAsset = await ingestFile(new File([outputBlob], name, { type: outputBlob.type || "image/png" }));
   if (!outputAsset) throw new Error("Could not decode the generated image.");
   const now = new Date();
-  const createdAt = now.toISOString().slice(0, 19).replace("T", " "); // panel appends "Z" itself
+  const createdAt = now.toISOString().slice(0, 19).replace("T", " "); // UTC and not saying so, as the desktop's library has it
   const row = {
     job_id: job.jobId,
     source_asset_id: source?.asset_id || null,

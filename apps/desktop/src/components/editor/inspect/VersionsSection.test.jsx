@@ -97,12 +97,10 @@ describe("the photo's versions", () => {
     expect([onUse.mock.calls, onCompare.mock.calls]).toEqual([[["s2"]], [["s2"]]]);
   });
 
-  it("is compared by its file: not where that is away, though it is held; where it is on its way it is", () => {
+  it("is compared by its file: not where that is away, though it is in use; where it is on its way it is", () => {
     const greyed = (row) => [opened({ rows: [ORIGINAL, { ...REPAINT, ...row }] })].map(({ use, compare }) => [!!use("s2")["aria-disabled"], !!compare("s2")["aria-disabled"]])[0];
-    expect(greyed({ state: "missing", canUse: true })).toEqual([false, true]);
-    expect(greyed({ state: "offline", inUse: true, canUse: false })).toEqual([false, true]);
-    expect(greyed({ state: "notInLibrary", canUse: true })).toEqual([false, false]);
-    expect(greyed({ state: "preparing", canUse: false })).toEqual([true, false]);
+    for (const state of AWAY) expect(greyed({ state, inUse: true, canUse: false }), state).toEqual([false, true]);
+    expect(greyed({ state: "preparing" })).toEqual([false, false]);
   });
 
   it("is compared with nothing where the original's file is away: an edit on a repaint is opened without it", () => {

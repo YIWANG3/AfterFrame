@@ -36,19 +36,16 @@
   "versions": "Versions",
   "useVersion": "Use this version",
   "versionState": {
-    "inUse": "In use",
-    "preparing": "Loading…",
-    "missing": "Missing",
-    "offline": "Not connected",
-    "notInLibrary": "Not in library",
-    "changed": "Changed"
+    "inUse": "In use"
   },
   "versionDetails": "Details",
   "fileColon": "File:",
   "createdColon": "Created:",
   "compareSide": "Compare side-by-side",
+  "compareSideOf": "Compare {{name}} side-by-side",
   "exitCompare": "Exit compare",
   "compareTopBottom": "Compare top/bottom",
+  "compareTopBottomOf": "Compare {{name}} top/bottom",
   "generate": "Generate",
   "generating": "Generating…",
   "photoRepainting": "This photo is being repainted",

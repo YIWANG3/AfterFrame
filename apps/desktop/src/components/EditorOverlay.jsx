@@ -305,7 +305,7 @@ export default function EditorOverlay({
   const [splitSubfolder, setSplitSubfolder] = usePref(SPLIT_SUBFOLDER_PREF, true, bool);
   const [splitDirSeen, setSplitDirSeen] = useState(null);
   const splitOutputDir = splitDirPref && splitDirSeen === splitDirPref ? splitDirPref : null;
-  const [compareState, setCompareState] = useState(null); // { afterPath, layout: "side"|"stack" }
+  const [compareState, setCompareState] = useState(null); // { afterPath, layout: "side"|"stack", name? }
   // Stored layers ⇄ the output on screen, for the Text tool's hook: set below,
   // once this render has derived the output.
   const displayBasisRef = useRef(null);
@@ -1953,7 +1953,8 @@ export default function EditorOverlay({
   })();
 
   // What a version is compared with: the photo itself, also where the edit is on another picture
-  // of it. And which of the versions that is; a repaint only the library has is none.
+  // of it. And which of the versions that is; a repaint only the library has is none, and is
+  // called as the panel that lists it does.
   const comparedWith = pixelPath ?? originalPicture.comparePath;
   const compared = versionRows.find(({ via, path }) => via && path === compareState?.afterPath);
 
@@ -2591,9 +2592,9 @@ export default function EditorOverlay({
                     originAssetId={source?.asset_id}
                     versions={versionRows.map((row) => ({
                       ...row,
-                      name: versionNameOf(row, t),
                       ...(!row.via && { previewPath: source?.preview_path ?? source?.image_preview_path }),
                     }))}
+                    unreadable={photoSources.unreadable}
                     onUse={pickVersion}
                     onStarted={repaintStarted}
                     onResult={takeRepaint}
@@ -2633,7 +2634,7 @@ export default function EditorOverlay({
           beforePath={comparedWith}
           afterPath={compareState.afterPath}
           layout={compareState.layout}
-          labels={compared && [versionNameOf({ via: null }, t), versionNameOf(compared, t)]}
+          labels={[versionNameOf({ via: null }, t), compared ? versionNameOf(compared, t) : compareState.name]}
           onClose={() => setCompareState(null)}
           onLayoutChange={(layout) => setCompareState((s) => s ? { ...s, layout } : s)}
         />

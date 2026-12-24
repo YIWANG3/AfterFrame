@@ -244,8 +244,6 @@
     }
   },
   "compare": {
-    "before": "之前",
-    "after": "之后",
     "sideBySide": "并排",
     "topBottom": "上 / 下",
     "close": "关闭 (Esc)",
@@ -440,6 +438,7 @@
       "title": "版本",
       "original": "原图",
       "repaint": "重绘 {{number}}",
+      "repaintAt": "重绘 {{at, datetime}}",
       "saved": "新版本 {{number}}",
       "compare": "和原图对比：{{name}}",
       "state": {

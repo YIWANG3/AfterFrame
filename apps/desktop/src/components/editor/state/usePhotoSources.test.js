@@ -474,6 +474,21 @@ describe("one the user picks", () => {
       ]);
     });
 
+    it("that can't be read is said once, and is known for one of those in this opening", async () => {
+      expect(host.result.unreadable).toEqual([]);
+      const failures = { old: new Error("no picture"), older: Object.assign(new Error("HTTP 404"), { isGone: true }) };
+      for (const [name, error] of Object.entries(failures)) {
+        const used = outcome(host.result.use(repaint(name)));
+        await tick();
+        reads[`/${name}.png`].fail(error);
+        await tick();
+        expect(used.is).toBe(false);
+      }
+      expect([host.result.unreadable, said, inUse(), at()]).toEqual([["old", "older"], ["unreadable", "unreadable"], "/b.png", [2, 3]]);
+      host.render({ stay: {} });
+      expect(host.result.unreadable).toEqual([]);
+    });
+
     // The photo itself may have none either: one that is not in the library.
     it("is no other's where the library has no name for it", async () => {
       does(() => edits.setPhoto({ s1: S1, source: { assetId: null, path: PHOTO } }));

@@ -246,8 +246,6 @@
     }
   },
   "compare": {
-    "before": "Before",
-    "after": "After",
     "sideBySide": "Side by side",
     "topBottom": "Top / Bottom",
     "close": "Close (Esc)",
@@ -442,6 +440,7 @@
       "title": "Versions",
       "original": "Original",
       "repaint": "Repaint {{number}}",
+      "repaintAt": "Repaint {{at, datetime}}",
       "saved": "New version {{number}}",
       "compare": "Compare {{name}} with the original",
       "state": {
