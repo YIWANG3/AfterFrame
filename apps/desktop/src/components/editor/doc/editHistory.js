@@ -6,11 +6,11 @@
 // no step, but a crop that an undo brings back at the zoom of another one would be a
 // box larger than the window.
 
-import { DEFAULT_FEATHER, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
+import { docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
-import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
 import { createCrossings } from "./crossings";
 import { regrouped, treesOf } from "./copiedTrees";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
@@ -554,15 +554,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** What went from the photo to the artboard or back, and how (doc/crossings.js). A
      *  command writes nothing in it: who made the step does (`note`), once there is one. */
     crossings,
-    /** The text panel's Reset: nothing is on the photo, as one step. The frame's layers
-     *  stay, and with `keepFeather` the softness; else it is the one a photo begins with. */
-    resetPhotoLayers({ keepFeather }) {
-      flushLayerCommit();
-      stashView();
-      const doc = photoOf(live.doc).children.reduce((left, { id }) => removeNode(left, id), live.doc);
-      setLive(patchFeather(doc, keepFeather ? featherOf(doc) : DEFAULT_FEATHER));
-      push();
-    },
     /** `signature`: the layer, and what of it. */
     commitLayersCoalesced: (layers, signature, options) => coalesce(signature, () => applyLayers(layers, options)),
     /** These moved by the arrow keys, which is what `make` makes of the document that is live

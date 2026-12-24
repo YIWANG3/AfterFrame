@@ -117,7 +117,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   const readingRef = useRef(0);
 
   // Start from the browse item, then upgrade to full detail (complete EXIF) —
-  // once per asset, not per tool activation.
+  // once per asset, not each time it is active.
   const [exif, setExif, exifRef] = useTracked(exifFromItem(item), AS_DATA);
   const detailRef = useRef(null); // the read of the detail, settled either way
   useEffect(() => { setExif(exifFromItem(item)); }, [item, setExif]);
@@ -175,7 +175,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     loadUserData();
     return () => { userDataRef.current = null; };
   }, [active, item?.asset_id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A frame laid out without the tool is laid out with them too.
+  // A frame laid out while no panel asks for them is laid out with them too.
   useEffect(() => {
     if (needed && !active) loadUserData();
   }, [needed, active, item?.asset_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -216,7 +216,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     loadLogos({ fresh: true });
   }
   useEffect(() => subscribeBrandLogos(reloadLogos), []); // eslint-disable-line react-hooks/exhaustive-deps
-  // The profile is read again on each visit to the tool: choices changed
+  // The profile is read again each time it is active anew: choices changed
   // where nothing announced them (a settings import) are picked up then.
   useEffect(() => {
     if (!logos || !profile) return;

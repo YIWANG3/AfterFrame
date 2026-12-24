@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
 import { shownView } from "../doc/testing/shownView";
-import { applyPreset, createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
 import { useLayerSelection } from "./useLayerSelection";
 import { useTextTool } from "./useTextTool";
 
@@ -149,7 +149,7 @@ describe("a new text", () => {
     show(RIGHT_HALF, { top: 0, right: 0, bottom: 0.5, left: 0 });
     const preset = PRESETS.find(({ style }) => style.rotation);
     const sticker = createStickerLayer({ stickerPath: "/leaf.png", naturalWidth: 300, naturalHeight: 200 });
-    for (const styled of [createDefaultLayer({ fontSize: 90, italic: true }), applyPreset(createDefaultLayer(), preset), sticker]) {
+    for (const styled of [createDefaultLayer({ fontSize: 90, italic: true }), createDefaultLayer({ ...preset.style, preset: preset.name }), sticker]) {
       host.tree.addLayer(styled);
       const layer = layers.at(-1);
       expect(layer).toEqual({ ...basis.current.fromDisplay([styled])[0], x: 0.75, y: 0.5 });

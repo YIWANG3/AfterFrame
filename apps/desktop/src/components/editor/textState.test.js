@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, newGroupId, PRESETS, pickTextStyle, skipIdsOf, TEXT_STYLE_KEYS,
+  applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, newGroupId, PRESETS, pickTextStyle, skipIdsOf, TEXT_STYLE_KEYS,
   toggledFill, toggledStroke, withDrawnFill, withStoredFill,
 } from "./textState";
 
+// A preset put on, as the panel does.
+const withPreset = (layer, { name, style }) => ({ ...layer, ...style, preset: name });
+
 describe("a text layer's remembered style", () => {
   it("keeps the look and leaves out the content, position and depth", () => {
-    const layer = applyPreset(createDefaultLayer({ text: "Hello", x: 0.2, y: 0.8, rotation: 12, zPosition: 0.4 }), PRESETS[0]);
+    const layer = withPreset(createDefaultLayer({ text: "Hello", x: 0.2, y: 0.8, rotation: 12, zPosition: 0.4 }), PRESETS[0]);
     const style = pickTextStyle(layer);
     expect(style.fontWeight).toBe(PRESETS[0].style.fontWeight);
     expect(style.textCase).toBe("upper");
@@ -83,10 +86,10 @@ describe("a text's fill", () => {
   });
 
   it("is off in Ghost, and on in every other preset put on over it", () => {
-    const hollow = applyPreset(red, ghost);
+    const hollow = withPreset(red, ghost);
     expect([hasFill(hollow), hollow.fillColor, hollow.strokeEnabled]).toEqual([false, "#ffffff", true]);
     for (const preset of PRESETS) {
-      if (preset !== ghost) expect(hasFill(applyPreset(hollow, preset)), preset.name).toBe(true);
+      if (preset !== ghost) expect(hasFill(withPreset(hollow, preset)), preset.name).toBe(true);
     }
   });
 });

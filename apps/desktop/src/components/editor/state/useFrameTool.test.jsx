@@ -259,7 +259,7 @@ describe("the thumbnails", () => {
     expect(plains.length).toBe(3);
   });
 
-  it("are made again for the author, which is read again on each visit to the tool", async () => {
+  it("are made again for the author, which is read again each time they are shown", async () => {
     await show();
     await later(300);
     await show({ active: false });

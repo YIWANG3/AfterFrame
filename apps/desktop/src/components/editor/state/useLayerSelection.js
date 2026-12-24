@@ -1,10 +1,10 @@
 // What is selected in the editor: one selection over the whole document (docs/edit-
-// document.md, 8.13), whichever tool or panel picks it, and across tools. Any row of the
+// document.md, 8.13), whatever picks it, and across modes and pages. Any row of the
 // layers panel can be: a hidden node, the photo, the artboard, the template's instance.
 //
 // Ids that name nothing any more (an undone add, a template taken away) are let go of
 // whenever the document changes. Not while it is not laid out: a template's elements
-// are none until it is, so one selected in another tool would be lost in that moment.
+// are none until it is, so one that is selected would be lost in that moment.
 // Letting go is the same however often it is done, so StrictMode's second run of the
 // effect changes nothing.
 

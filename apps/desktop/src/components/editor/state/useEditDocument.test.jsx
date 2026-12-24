@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, photoOf, removeNode, setNodeFields } from "../doc/commands";
+import { boardOf, featherOf, patchFeather, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
@@ -239,9 +239,12 @@ function operations(chance, plain) {
     undo: () => both((h) => h.undo()),
     redo: () => both((h) => h.redo()),
     flush: () => both((h) => h.flushLayerCommit()),
-    photoLayersReset() {
-      const keepFeather = pick([true, false]);
-      both((h) => h.resetPhotoLayers({ keepFeather }));
+    photoCleared() {
+      const keepsFeather = pick([true, false]);
+      both((h) => h.command((doc) => {
+        const bare = photoOf(doc).children.reduce((left, { id }) => removeNode(left, id), doc);
+        return patchFeather(bare, keepsFeather ? featherOf(bare) : DEFAULT_FEATHER);
+      }));
     },
     wait() {
       act(() => vi.advanceTimersByTime(351));
@@ -311,7 +314,7 @@ function operations(chance, plain) {
 
 const USUAL = [
   "record", "record", "commitLayers", "commitLayers", "coalesced", "coalesced", "softened", "live", "liveLayers", "recordStale",
-  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "photoLayersReset",
+  "dragged", "turned", "zoomed", "commitCurrent", "undo", "undo", "redo", "wait", "flush", "burst", "photoCleared",
   "browsed", "browsed", "browseEnds",
 ];
 
@@ -1097,18 +1100,6 @@ for (const strict of [false, true]) {
       run(softened(0.3));
       run(letGo);
       expect([at(), editor.depthFeather]).toEqual([[1, 2], 0.3]);
-    });
-
-    it.each([
-      ["goes", false, [DEFAULT_FEATHER, false]],
-      ["stays", true, [0.3, true]],
-    ])("%s at the text panel's Reset, and is rendered", (_what, keepFeather, left) => {
-      run((h) => h.commitLayers(() => TEXT));
-      run(softened(0.3));
-      run((h) => h.resetPhotoLayers({ keepFeather }));
-      expect([at(), editor.layers, editor.depthFeather, editor.edited]).toEqual([[3, 4], [], ...left]);
-      run((h) => h.undo());
-      expect([editor.layers, editor.depthFeather, editor.edited]).toEqual([TEXT, 0.3, true]);
     });
 
     it("is no other photo's", () => {

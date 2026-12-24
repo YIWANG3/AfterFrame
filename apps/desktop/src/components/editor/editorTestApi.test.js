@@ -922,7 +922,7 @@ describe("the split", () => {
 });
 
 describe("the thumbnails made", () => {
-  it("are the Frame tool's sets and the photo's row's pictures drawn so far", () => {
+  it("are the templates' sets and the photo's row's pictures drawn so far", () => {
     const hooks = createTestHooks();
     const api = buildEditorTestApi({}, () => ({}), hooks);
     expect([api.getFrameThumbsMade(), api.getLayerThumbsMade()]).toEqual([0, 0]);

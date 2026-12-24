@@ -455,7 +455,3 @@ export function toggledStroke(layer) {
   if (layer.strokeEnabled) return { strokeEnabled: false };
   return { strokeEnabled: true, ...(layer.strokeWidth > 0 ? null : { strokeWidth: 2 }) };
 }
-
-export function applyPreset(layer, preset) {
-  return { ...layer, ...preset.style, preset: preset.name };
-}

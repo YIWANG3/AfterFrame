@@ -91,7 +91,7 @@ describe("what is read", () => {
     expect(resources.logos).toBe(null);
   });
 
-  it("is the profile, the user's templates and the logos, once, when a frame is laid out without the tool", async () => {
+  it("is the profile, the user's templates and the logos, once, when a frame is laid out while no panel asks for them", async () => {
     strict = true;
     await show({ needed: true });
     await later();
@@ -101,7 +101,7 @@ describe("what is read", () => {
     expect(resources.logos).not.toBe(null);
   });
 
-  it("is the profile again on each visit to the tool, and the logos once", async () => {
+  it("is the profile again each time it is active anew, and the logos once", async () => {
     await show({ active: true });
     await later();
     await show({ active: false });

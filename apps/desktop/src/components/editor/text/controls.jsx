@@ -1,10 +1,9 @@
-// The text panel's small controls: section chrome, icon buttons, the
-// scrub-to-adjust number cells, segmented groups, link toggles and the preset
-// chip.
+// The inspectors' small controls: section chrome, the scrub-to-adjust number
+// cells, segmented groups, link toggles and the preset chip.
 
 import { Children, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Layers, Link, Unlink } from "lucide-react";
+import { Link, Unlink } from "lucide-react";
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
@@ -38,20 +37,6 @@ export const dottedRow = (row, dot, top = "mt-2") => (dot ? (
     <span className={`${top} flex flex-none`}>{dot}</span>
   </div>
 ) : row);
-
-export function IconBtn({ icon: Icon, onClick, title, disabled }) {
-  return (
-    <button
-      type="button"
-      className="flex h-5 w-5 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-40 disabled:pointer-events-none"
-      onClick={onClick}
-      title={title}
-      disabled={disabled}
-    >
-      <Icon className={["h-3.5 w-3.5", disabled && Icon === Layers ? "animate-pulse" : ""].join(" ")} />
-    </button>
-  );
-}
 
 // Scrub-to-adjust numeric field with its label underneath (Sketch-style
 // Size / Spacing / Line cells). `dot`: a RestoreDot, after the label.

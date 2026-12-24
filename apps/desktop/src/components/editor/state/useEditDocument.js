@@ -155,7 +155,6 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
       clearTimeout(session.layerCommitTimer);
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
-    resetPhotoLayers: rendering(edits.resetPhotoLayers),
     /** What a command of the document's makes of it (doc/commands.js, doc/frameCommands.js),
      *  as a step of its own. */
     command: rendering(edits.command),

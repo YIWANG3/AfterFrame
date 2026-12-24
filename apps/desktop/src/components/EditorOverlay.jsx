@@ -970,7 +970,7 @@ export default function EditorOverlay({
   // once a zoom, the window or the layers panel has been still (useStageWidth); meanwhile
   // the canvases are stretched over the layout's box, as before.
   const dpr = useDevicePixelRatio();
-  const latticeOn = framed && !!windowView && !!(s1?.w && s1?.h) 
+  const latticeOn = framed && !!windowView && !!(s1?.w && s1?.h)
     && !!viewportSize?.width && layerDensityOf(viewportSize, dpr) === dpr;
   const { width: stageW, settled: stageSettled } = useStageWidth({
     on: latticeOn, rect: screenOutputRect, dpr, scene: [openingKey, editLayout, dpr],
@@ -1903,8 +1903,9 @@ export default function EditorOverlay({
 
       {/* clip, not hidden: the view must never scroll (as body, index.css). hidden still lets
           the page scroll it: a caret taken past its edge (End, or typing, zoomed in) was
-          brought into view so, the floating panel went off the screen, and the layer canvas, drawn for the view where it is, went with them: the layers were gone
-          until the editor was closed. Where the view is, is the pan's alone. */}
+          brought into view so, the floating panel went off the screen, and the layer canvas,
+          drawn for the view where it is, went with it: the layers were gone until the editor
+          was closed. Where the view is, is the pan's alone. */}
       <div
         ref={viewportRef}
         data-editor-viewport="true"

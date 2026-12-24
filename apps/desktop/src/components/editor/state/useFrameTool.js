@@ -155,7 +155,7 @@ export function useFrameTool({
 
   // Small framed previews of every template, each what clicking it puts on, so the panel
   // shows what each looks like instead of a bare name list. Made again only for another
-  // key: a tool re-entry with the same photo, edit and EXIF reuses the existing map.
+  // key: shown again with the same photo, edit and EXIF, they are the ones there are.
   // Not while the LUT chosen is being graded: they'd be of the photo without it, and made
   // again in a moment.
   useEffect(() => {
