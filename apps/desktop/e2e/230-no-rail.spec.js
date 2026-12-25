@@ -29,11 +29,14 @@ const { isCameraLogo, isPersonalLogo, mockupOf } = require("./helpers/document")
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 
 // The gallery's own under the editor, which reads again what a save changed, and the timers';
-// what its card says of the photo that is selected, which can still be on its way.
+// what its card says of the photo that is selected, which can still be on its way; and the
+// passes over a library that has just been opened (App.jsx, useCatalogCatchUp), which on a slow
+// machine come after its first photos are there to be clicked.
 const LIBRARY = [
   "browseImages", "getInfo", "getSummary", "getCatalogRoots", "listCollections", "getFacetValues", "listFolders",
   "getWatchedDirs", "checkSources", "discoverCollections", "getActiveJobs", "getDevStaleness",
   "findSimilar", "getAnnotationSettings", "listTags", "tagShortcuts",
+  "startColorAnalysis", "startVisualAnalysis", "startOrientationScan",
 ];
 
 let ctx;
