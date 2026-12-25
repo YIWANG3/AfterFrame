@@ -36,10 +36,14 @@ concurrency:
 jobs:
   electron-e2e-full:
     runs-on: macos-15
-    # The suite runs on one runner here, instrumented: 85 minutes with 1273
-    # tests on 2026-12-13, and cancelled at the old limit of 90 the days before
-    # and after. It has over 1400 now.
-    timeout-minutes: 150
+    # The suite runs on one runner here, instrumented, so the job's time goes
+    # by the number of tests and by the Mac GitHub gives it. The same 1575 tests
+    # took 93 minutes on one and 119 on another (2026-12-21 and 22), and 1815
+    # took 147 on 2026-12-24, three minutes under the limit there was. About 50
+    # tests a day came in that December, near 4 minutes. The limit is for a run
+    # that hangs: when a good night gets close to it, split the suite rather
+    # than raise it again.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
