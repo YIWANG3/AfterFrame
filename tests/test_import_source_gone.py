@@ -16,6 +16,7 @@ import errno
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -275,7 +276,10 @@ class ImportJobTest(Base):
             waits.append((seconds, current["processed"], self.connection.in_transaction))
             spec(len(waits), job["job_id"])
 
-        with mock.patch.dict(os.environ, env), mock.patch("media_workspace.job_runner.time.sleep", side_effect=wait):
+        # Only job_runner's sleeps: time.sleep itself is also what subprocess
+        # polls with while an ExifTool process exits.
+        clock = mock.Mock(wraps=time, sleep=wait)
+        with mock.patch.dict(os.environ, env), mock.patch("media_workspace.job_runner.time", clock):
             try:
                 run_import_job(
                     self.connection, self.catalog.root, job["job_id"], [], list(folders),

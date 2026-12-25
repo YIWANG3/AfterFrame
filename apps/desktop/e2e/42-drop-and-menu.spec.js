@@ -67,7 +67,7 @@ test("Edit › Select All, Copy Name, Copy File Path, Delete act on the gallery 
 
   await clickMenu("Edit", "Delete");
   await expect(ctx.window.getByText("Remove from catalog")).toBeVisible({ timeout: 5_000 });
-  await ctx.window.getByRole("button", { name: "Cancel" }).click();
+  await ctx.window.locator("[data-top-layer]").getByRole("button", { name: "Cancel" }).click();
   await expect(ctx.window.getByText("Remove from catalog")).toHaveCount(0);
 });
 

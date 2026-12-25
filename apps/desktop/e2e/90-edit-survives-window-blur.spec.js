@@ -24,13 +24,27 @@ let cdp;
 const focusEmulation = (enabled) => cdp.send("Emulation.setFocusEmulationEnabled", { enabled });
 async function switchAway() {
   await focusEmulation(false);
-  await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].blur());
+  await ctx.app.evaluate(({ BrowserWindow }) => {
+    const [main] = BrowserWindow.getAllWindows();
+    main.blur();
+    // On Windows, blur() hands the focus to the window below, and on a desktop
+    // with nothing else open there is none to take it: this one stands in for
+    // the other app.
+    if (process.platform !== "win32") return;
+    globalThis.__otherApp = new BrowserWindow({ width: 240, height: 120, x: 0, y: 0 });
+    globalThis.__mainWindow = main;
+    globalThis.__otherApp.focus();
+  });
   // The page hears of it a moment later, longer on a slow machine; what
   // follows only means something once it has.
   await expect.poll(() => w().evaluate(() => document.hasFocus())).toBe(false);
 }
 async function comeBack() {
-  await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+  await ctx.app.evaluate(({ BrowserWindow }) => {
+    globalThis.__otherApp?.destroy();
+    globalThis.__otherApp = null;
+    (globalThis.__mainWindow ?? BrowserWindow.getAllWindows()[0]).focus();
+  });
   await focusEmulation(true);
 }
 

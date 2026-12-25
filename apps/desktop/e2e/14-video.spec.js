@@ -70,9 +70,10 @@ test.describe("Video assets", () => {
     // Chromium decodes HEVC with the system's decoder. Windows has none unless
     // the HEVC Video Extensions are installed: there the clip "plays" without
     // a picture, and the lightbox swaps in an H.264 proxy (1080p) that the
-    // sidecar makes with FFmpeg, in software, so it takes a while.
-    const proxied = process.platform === "win32";
-    test.setTimeout(proxied ? 180_000 : 30_000);
+    // sidecar makes with FFmpeg, in software, so it takes a while. GitHub's
+    // machines have none; the Windows PC does, and plays the original.
+    const windows = process.platform === "win32";
+    test.setTimeout(windows ? 180_000 : 30_000);
     const card = window.locator("[data-gallery-item='true'][data-asset-type='video']").first();
     await card.dblclick();
     const video = window.locator("[data-video-engine]");
@@ -92,10 +93,19 @@ test.describe("Video assets", () => {
       };
     });
 
+    let proxied = false;
+    if (windows) {
+      // Either the original's own picture, or the note that a proxy is made.
+      const preparing = window.getByText("Preparing video…", { exact: true });
+      await expect.poll(async () => {
+        proxied = await preparing.isVisible();
+        const now = await state();
+        return proxied || (now.ready && now.width === 3840);
+      }, { timeout: 15_000 }).toBe(true);
+    }
     if (proxied) {
       // While the proxy is made, the original (no picture) stays still and
       // silent: no sound, no scrubber running toward its end.
-      await expect(window.getByText("Preparing video…", { exact: true })).toBeVisible({ timeout: 15_000 });
       await window.waitForTimeout(2_000);
       const waiting = await window.evaluate(() => {
         const v = document.querySelector("[data-video-engine] video");

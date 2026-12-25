@@ -62,7 +62,8 @@ The root commands set the sidecar `PYTHONPATH` automatically. For changes
 to the app, Quality runs the whole Electron suite on macOS and Windows.
 The hosted jobs split files across four Macs and three Windows runners
 (one retry on Windows). The Mac mini runs the whole suite with three
-workers and one retry. Clipboard specs still run one at a time per machine.
+workers and one retry, the Windows PC with four and one. Clipboard specs
+still run one at a time per machine.
 
 Quality uses GitHub's Macs for forks and when `MAC_E2E_RUNNER` is unset.
 With `auto`, a busy mini or an earlier run still choosing a runner sends
@@ -74,6 +75,64 @@ Quality runs. A job cancelled after starting still counts as activity.
 One cancelled while waiting does not. A mini that goes offline can leave
 a job waiting. Later runs see the queue and use GitHub. Setting `mini`
 explicitly allows jobs to queue on the mini unless it is known to be offline.
+
+The Windows suite has the same choice, by `WINDOWS_E2E_RUNNER`: `auto`, `pc`
+for the PC always, or unset for GitHub's machines. The PC (label
+`afterframe-windows`) has real graphics, which GitHub's Windows machines
+don't. GitHub has enough of those, so the PC takes no overflow: with `auto`
+and no job on it within 24 hours, the suite goes to GitHub. Run one with
+`pc` to bring it back after it was off for a day.
+
+The PC is a development machine too, and its runner works in the signed-in
+desktop. A spec run by hand while CI is on it shares the screen, the focus
+and port 42100 with it. Stop the task "AfterFrame CI runner" first, or unset
+the variable, and start it again afterwards. Or run the spec with
+`npm run e2e:remote -- windows`, below, which takes its turn.
+
+#### E2E on another machine
+
+Every spec opens the app's window and takes the focus, which stops whoever is
+working at the computer. From `apps/desktop`:
+
+```bash
+npm run e2e:remote -- 227-cutout 173-preview    # on a Mac
+npm run e2e:remote -- windows 14-video          # on Windows
+npm run e2e:remote -- both 76-file -g "Trash"   # on each, side by side
+```
+
+It takes `git` and `gh`, signed in with write access to the repository; no SSH
+to the machines. It pushes the checkout to `refs/e2e/<id>`, starts
+`.github/workflows/e2e-on-request.yml`, prints the failures and the summary,
+and exits as the specs did. What they left, with the whole output, is in
+`e2e/.remote/<id>/` for three days.
+
+- **What is sent:** the commits, and the uncommitted changes to files git
+  tracks. It lists the untracked files under `apps/` and `services/` that it
+  leaves out. The repository is public, so anyone can read what is sent.
+  The ref is deleted when the run ends; the commit still opens at its address.
+- **Where it runs, Mac:** on the Mac mini. While the mini has a pull request's
+  suite (about 25 minutes) or is offline, the specs run on this Mac instead, as
+  `npm run e2e` runs them: nothing is sent, and the windows open here. Behind
+  another request, minutes long, it waits up to 5 minutes first. It doesn't
+  turn to GitHub's Macs, which often have no room.
+- **Where it runs, Windows:** on the PC when idle, at GitHub when not.
+- `--on ours` waits for our machine however long it takes and never runs here;
+  `--on github` goes there. On ours, the specs that skip themselves under CI
+  (`17-watched-dirs`, `23-map` and others) run.
+- **The desktop is never shared:** GitHub gives each of our machines one job at
+  a time, a pull request's suite included. These short runs don't count as
+  busy when a suite looks for a machine: it waits behind them.
+
+On a computer one works at, set `AFTERFRAME_E2E_REMOTE_FIRST=1` for the agents
+there, in `~/.claude/settings.json`:
+
+```json
+{ "env": { "AFTERFRAME_E2E_REMOTE_FIRST": "1" } }
+```
+
+Playwright then refuses to start by itself and names the command above, which
+can still end up running the specs here. `AFTERFRAME_E2E_HERE=1` starts it
+directly, for what the command can't run.
 
 To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
 for that command. The prefix picks the timing estimates. Playwright still
@@ -153,12 +212,13 @@ check)` runs `check` in CI's 1024×684 window and puts the window back after
 it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
 on the page and `clear`, the part of the viewport right of the panel; point
 at the photo through it rather than at fixed offsets from the viewport.
-A selection made through the editor's test API (`selectLayers`) comes from
-outside any event, so React draws it a task later and a key pressed at once
-can get there first (the dev build showed it in `150`). Wait for the row to
-show it (`aria-selected="true"`) before pressing a key. `tabindex="0"` is no
-sign on its own: with nothing selected the first row, the artboard, already
-has it.
+A selection made through the editor's test API (`selectLayers`) is drawn by the
+time the call returns, as after a click, so a key can be pressed right after
+it. What the other calls change comes from outside any event: React draws it a
+task later, and a key pressed at once can get there first. `waitForRender`
+before one that goes by it. To wait for a row to be selected, look for
+`aria-selected="true"`: `tabindex="0"` is no sign on its own, as with nothing
+selected the first row, the artboard, already has it.
 
 The app's and the editor's test back door, `window.__afterframeTest`, is there
 only for the launchers of the tests. `launchApp` (`e2e/helpers/app.js`, which
