@@ -75,9 +75,18 @@ export function logoRefOfPicture({ source, tint }) {
   return source?.kind === "brand-logo" ? { ...source.logoRef, color } : null;
 }
 
+/** What a picture is drawn of, as a path or a data: URL (pictureRef is the way back). */
+export const drawnPath = ({ source, pixels = source }, blobs) => (pixels.kind === "blob" ? blobs.get(pixels.sha1) : pixels.path);
+
+/** All of a node that another picture of the same is: the same logo or handwriting, drawn of
+ *  `drawn` (pictureRef's), or of any other picture what that refers to. */
+export const pictureLike = ({ source, tint, generation }, drawn) => (
+  pictureOf({ logoRef: logoRefOfPicture({ source, tint }), handwriting: generation && handwritingOf({ generation, tint }) }, drawn)
+);
+
 /** And back: the fields of a v1 sticker an image stands for. */
-export function pictureToLegacy({ source, pixels = source, tint, generation }, blobs) {
-  const picture = { stickerPath: pixels.kind === "blob" ? blobs.get(pixels.sha1) : pixels.path };
+export function pictureToLegacy({ source, pixels, tint, generation }, blobs) {
+  const picture = { stickerPath: drawnPath({ source, pixels }, blobs) };
   if (generation) picture.handwriting = handwritingOf({ generation, tint });
   const logoRef = logoRefOfPicture({ source, tint });
   if (logoRef) picture.logoRef = logoRef;

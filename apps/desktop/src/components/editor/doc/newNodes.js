@@ -65,17 +65,36 @@ export function contentPoint({ x, y }, { s2, s3, crop }) {
   return [x * s2.w - crop.cx + s3.w / 2, y * s2.h - crop.cy + s3.h / 2];
 }
 
-// And the point of the photo itself there. Without an angle the crop has no say in it, and the
+/** And back: the place in W of a point [x, y] of what the crop keeps. */
+export function placeOfContent([px, py], { s2, s3, crop }) {
+  return { x: (px - s3.w / 2 + crop.cx) / s2.w, y: (py - s3.h / 2 + crop.cy) / s2.h };
+}
+
+/** The frames to go between places in W and points of the photo itself by. How large the crop
+ *  is has no say in either, but in the last digit of it. */
+export function anchorFrames(geometry, s1) {
+  const { cx, cy } = geometry.crop;
+  return makeFrames({ ...geometry, crop: { cx, cy, w: 1, h: 1 } }, { s1 });
+}
+
+// The point of the photo itself there. Without an angle the crop has no say in it, and the
 // numbers go through no matrix: on a photo that is not turned they are the same to the last bit.
 function anchorAt(at, frames) {
   const [u, v] = frames.angle ? frames.P("S3", "S1n")(contentPoint(at, frames)) : d4MapNorm(d4Invert(frames.orient), at.x, at.y);
   return { u, v };
 }
 
-// The photo's width as it is turned, in widths of the photo: what W's sizes are times, to be
-// those of something attached. They are only multiplied where it is not 1, as everywhere: a
-// size a node has none of is the renderers' default, in whichever unit it is in.
-const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
+/** And back: the place in W of a point { u, v } of the photo. */
+export function placeOfAnchor({ u, v }, frames) {
+  if (frames.angle) return placeOfContent(frames.P("S1n", "S3")([u, v]), frames);
+  const [x, y] = d4MapNorm(frames.orient, u, v);
+  return { x, y };
+}
+
+/** The photo's width as it is turned, in widths of the photo: what W's sizes are times, to be
+ *  those of something attached. They are only multiplied where it is not 1, as everywhere: a
+ *  size a node has none of is the renderers' default, in whichever unit it is in. */
+export const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
 
 /** A node of newText's or newPicture's at a point of the photo, whole: its sizes, and a
  *  picture's `scale`, are of the photo's width already. It is as far behind the subject as it
@@ -115,9 +134,7 @@ export function attachNode(doc, node) {
 export function attachInMiddle(doc, node, ctx) {
   const { geometry } = photoOf(doc);
   const { cx, cy } = geometry.crop;
-  // How large the crop is has no say in where its middle is, but in the last digit of it.
-  const frames = makeFrames({ ...geometry, crop: { cx, cy, w: 1, h: 1 } }, { s1: ctx.frames.s1 });
-  return attachNode(doc, anchoredAt(sizedForPhoto(node, ctx), anchorAt({ x: cx, y: cy }, frames)));
+  return attachNode(doc, anchoredAt(sizedForPhoto(node, ctx), anchorAt({ x: cx, y: cy }, anchorFrames(geometry, ctx.frames.s1))));
 }
 
 // ── On the artboard ──────────────────────────────────────────────────────────

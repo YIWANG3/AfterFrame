@@ -1,7 +1,7 @@
-// How what is copied is grouped. The clipboard has the leaves (editHistory.copyNodes), each as
-// a layer: that is what is carried over to another photo, a crop or a mirror, and pasted as any
-// layer is. Which groups they were in is said beside them, by where each is among them, and the
-// groups are made again of what is pasted.
+// How what is copied is grouped. The clipboard has the leaves (clipboard.copyOf), each by itself:
+// that is what is carried over to another photo, a crop or a mirror, and pasted. Which groups they
+// were in is said beside them, by where each is among them, and the groups are made again of what
+// is pasted.
 
 import { createGroup } from "../../../../shared/editDocument.mjs";
 import { setNodeFields } from "./commands";
@@ -12,10 +12,11 @@ import { gathered, placeIn, topmost } from "./nodeTree";
  * them: { leaf, visible, locked }, `leaf` its place in `copies`, or { group: { name, opacity,
  * visible, locked }, children }. What was not copied (a logo with no picture) is in none, and
  * neither is a group that has nothing else.
- * @param {{ layer: object }[]} copies  editHistory.copiesOf's of the same nodes
+ * @param {{ node: object }[]} copies  clipboard.copyOf's items of the same nodes; or
+ *   editHistory.copiesOf's, which have a `layer` where they have no node
  */
 export function treesOf(doc, ids, copies) {
-  const leafOf = new Map(copies.map(({ layer }, i) => [layer.id, i]));
+  const leafOf = new Map(copies.map(({ node, layer }, i) => [(node ?? layer).id, i]));
   const treeOf = ({ id, type, name, opacity, visible, locked, children }) => {
     if (type !== "group") return leafOf.has(id) ? [{ leaf: leafOf.get(id), visible, locked }] : [];
     const trees = children.flatMap(treeOf);
