@@ -165,7 +165,7 @@ export default {
 
 做完后 EditorOverlay 剩下：两个 import、两个 hook 调用、`active: tool === "lut"`、面板渲染、把 `grader` 交给保存、把 `lutTool` 交给 testApi。十处以内。
 
-`editorStateModel.js` 的 `lut` 槽和 `lutEquals` **不动**：它是历史栈的一部分，是核心和处理器之间的契约。要不要泛化成 `processors: {}`，等 PR 2 看 AI 重绘（它不用槽）再定。
+`editorStateModel.js` 的 `lut` 槽和 `lutEquals` **不动**：它是历史栈的一部分，是核心和处理器之间的契约。要不要泛化成 `processors: {}`，等 PR 2 看 AI 重绘（它不用槽）再定。（现在没有这个槽和模块：LUT 是照片节点 `adjustments` 里的一项，契约是 `doc/canvasCommands.js` 的 `lutOf`、`setLut`，见 [edit-document.md](edit-document.md) 3.5、3.13。）
 
 验收：`67-lut` 三处 `getLutState` 读到的字段一个不少；`33-split` 里带 LUT 的切图导出；`06-save`。
 

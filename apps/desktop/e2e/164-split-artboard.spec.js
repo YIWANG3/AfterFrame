@@ -1350,7 +1350,7 @@ test("decoded from the file off the main thread, a tight crop in each EXIF orien
 // and blue swapped, at 50 %, as Save As writes it: plain, straightened, and in black
 // margins. The magenta disc is the one the swap leaves as it is (cyan and yellow both go a
 // light green at 50 %); in margins the photo is on whole pixels of the stage's picture and
-// of the file, up to half a pixel apart each (saveDocument.parity's K3), so its disc is
+// of the file, which round it each on their own, up to half a pixel apart, so its disc is
 // held to a pixel and a half there.
 test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save As writes it, plain, straightened and in margins", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");

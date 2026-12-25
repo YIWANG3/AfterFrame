@@ -198,7 +198,7 @@
 
 ### 5. 状态与历史
 
-- `editorStateModel.js` 的 `BASE_STATE` 加：`lut: { hash: null, name: null, strength: 1 }`。同步更新相等判断和克隆函数，撤销、重做和「已编辑」标记就都有了。
+- `editorStateModel.js` 的 `BASE_STATE` 加：`lut: { hash: null, name: null, strength: 1 }`。同步更新相等判断和克隆函数，撤销、重做和「已编辑」标记就都有了。（现在编辑是一份图层文档：LUT 是照片节点 `adjustments` 里的一项，读写是 `editor/doc/canvasCommands.js` 的 `lutOf`、`setLut`，没有 `editorStateModel.js` 了，见 [edit-document.md](edit-document.md) 3.5、3.13。）
 - LUT 不写进图像：它永远只在预览和保存的最后一步才套上。裁剪和文字的「应用」原来会把结果写回 `sourceImage`，2026-12 去掉了（edit-document 的 PR1b），编辑器里再没有烘焙。
 
 ### 6. 保存

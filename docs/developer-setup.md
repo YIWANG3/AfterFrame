@@ -242,6 +242,14 @@ null without the flag. A new switch or counter goes in that object, not in a
 module of the product. A unit test puts one in place with
 `testHooksInPlace()` (`src/testing/testHooksInPlace.js`).
 
+A spec reads and writes the edit as the document it is (`docs/edit-document.md`,
+section 3), through `e2e/helpers/document.js`: `leafOf(state, id)`, `photoIn(doc)`,
+`boardIn(doc)`, `nodeIn(doc, id)`, `onPhoto(state, id)` read; `putLayers`, `command`,
+`layOut`, `clearLayers`, `selectLayers`, `addTextLayer` write, and what they write is
+rendered when they return. The back door has no other form of it, and
+`src/components/editor/backdoorNames.test.js` fails where a spec or a bench script
+goes by a name it no longer has.
+
 A few of its methods exist for the
 specs that hold a save to what it must be (`159-save-document` and the frame
 specs), for the specs of the right card (`161-instance-overrides`,
@@ -254,6 +262,10 @@ taken by then):
 
 | Backdoor | What it does |
 | --- | --- |
+| `getDocument()` | The whole document of the edit as it is now, without the pixels (`editDocument.mjs` says its form). |
+| `getState().photo`, `.board`, `.frame`, `.leaves` | The photo's node and the artboard, each without its `children`; the template's instance as it is stored, a hidden one too, or null; and what the last render drew on them, the lowest first: each node as it is seen (the words, the logo and the colours the layout gives it, no `data:` URL), with `kind` (`"attached"` to the photo, `"own"` for the user's on the artboard, `"element"` of a template), `element`, `template`, `picture` (`"data"`, `"path"` or null) and `box`, in fractions of the artboard. |
+| `putLayers(nodes, { add = false })` | What the user has shown on the photo and on the artboard is these nodes, on each side in the order given: one step, done when it returns; the render follows. `add: true`: beside what there is. A node says only what it is of (`src/components/editor/doc/testing/givenNodes.js` fills in the rest, and throws on one that is none). Resolves to whether it was a step. |
+| `command(name, ...args)` | One of the document's commands by its name, `setNodeFields`, `setOcclusion`, `orderSiblings` or `deleteNodes` (`doc/commands.js`, `doc/layerCommands.js`), as a step; another name throws. Resolves to whether it was one. `commandInRun` is the same as a slider makes it: no step until no other has followed for a while. |
 | `loadDocument(doc)` | Writes a whole document of the open photo as one step, once rendered: for what no other backdoor sets to the decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). Its sources must be the open photo's (`getDocument()`'s) and it must be sound (`validateDoc`), or it throws and nothing changes. |
 | `loadRecipe(recipe)` | An `edit_asset` recipe made into a document the way the agent's save makes it (`src/agent/editRecipe.js`), then `loadDocument`: what the agent's save draws, in the editor. |
 | `failNextDecode()` | Set before the editor opens: the next photo loaded is taken for one the full decode fails on, once, so a spec reaches the smaller picture without a photo Chromium cannot decode. |
@@ -272,7 +284,7 @@ taken by then):
 | `getPlanCanvas()` | The stage's picture of the photo (`components/PlanCanvas.jsx`): `{ draws, lastDrawMs, tier, key, settled, width, height, failed }`. `draws` counts every draw of the stage's plan canvases, `key` is the draft's in a frame and the picture's without one, `settled` says the drawn key is the one last asked for, `failed` that a plan threw and the last good one is drawn. In a frame past the canvas's caps (R5's C6b) the window drawn over it, `canvas[data-plan-window]`: `windowDraws`, `lastWindowMs` and `window`, and `settled` waits for it too. |
 | `getLayerCanvas()` | The stage's layer canvas (R5, `LayerCanvas` in `components/PlanCanvas.jsx`), null where the stage does not show the output (Crop, Split, the cut-out and repaint pages): `{ draws, rasters, occlusionBuilds, settled, view, target, width, height, dpr, density, bytes, overBudget, drafts, provisional, transformed, nodes, failed }`. `draws` counts nodes placed, `rasters` pictures made, `occlusionBuilds` pictures made behind the subject; `settled` says what is seen is drawn at its density and content and nothing is held; `provisional` how many pictures kept were made before their font loaded; `nodes` each node of the last compose in drawing order, `{ id, box, drawn, density, occluded, piece, cut, covered, standIn, fits }` (`box` in css px of the page); `target` the output's box as last composed, in the canvas's px; `failed` that the plan's nodes could not be had (the layers go by the layout). Past a node's cap also `pieces`, `pieceBytes`, `standIns`, `standInBytes`, `margin`, `stillIn`, `pieceRasters`, `standInRasters`. |
 | `getLayerMask(id)` | What hid a layer behind the subject on the stage: `{ url, width, height }`, the occlusion the layer canvas's compositor drew it through, put on the output by its matrix and clip, at the stage's px, white where the layer shows (since R5; it read the layer's CSS mask before). The same URL for the same depth wherever the stage is panned to; null for a layer not composed behind the subject. |
-| `getLayerPicture(id)` | The URL of the picture the layer canvas draws a sticker from (the plan's node's `stickerPath`), or null. |
+| `getLayerPicture(id)` | The URL of the picture the layer canvas draws a sticker from (the drawn node's `src`), or null. |
 | `traceLayerCanvas(on)` | `true` starts writing down each compose of the layer canvas and returns each node's size now; `false` stops and returns `[{ rasters, held, sizes, texts, time }]`. It throws past `LAYER_TRACE_MOST` (512) composes. |
 | `renderStageLayers(area, { id, capped = false })` | One layer of the stage drawn again over `area` of the layer canvas at its density, uncapped (`capped`: with the stage's caps), not behind the subject and not as typed: `{ width, height, png }`. |
 | `getState().stageRect`, `getState().stageLattice` | Where the output is drawn on the stage: in a frame on the export's lattice `{ x, y, width, height, W, H, exact: true }` (its corner on the parent's px grid, and `windowed: true` past the canvas's caps), else, and during a zoom, `outputRect`; and the lattice, `{ W, H, density, exact, windowed, settled, width }`, null with it off. |
@@ -325,8 +337,8 @@ the same in every build of Node.
 
 `doc/editHistory.sequences.test.js` makes long random edits
 (`EDIT_FUZZ_RUNS=50`, `EDIT_FUZZ_SEED=1`). One that fails gets an answer in
-the code, never a wider number, and its number goes into the test's list of
-those that always run.
+the code, never a wider number, and a test of its own for what was wrong: the
+same seed is another edit as soon as `doc/testing/editOperations.js` changes.
 
 To click through the editor by hand without the dev server (port 5173 is
 `strictPort`, and a dev app may already be on it), build and start Electron on

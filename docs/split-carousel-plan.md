@@ -141,7 +141,7 @@ for i in 0..N-1:
 | `editor/splitMath.js` + `.test.js` | 新建 |
 | `editor/state/useSplitTool.js` | 新建 |
 | `editor/state/useSplitExport.js` | 新建 |
-| `editor/state/editorStateModel.js` | `BASE_STATE.split` |
+| `editor/state/editorStateModel.js` | `BASE_STATE.split`（现在没有这个文件：切片在 `editor/doc/slices.js`） |
 | `EditorOverlay.jsx` | 面板三元链、覆盖层门控、`showCropUi` 排除 split |
 | `electron/ipc/saveFile.js` | 写入前 `mkdir -p` 目标目录 |
 | `i18n/locales/{en,zh-CN}/editor.json` | 文案 |

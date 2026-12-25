@@ -1,6 +1,6 @@
 # AfterFrame 插件化：调研与计划
 
-> **状态（2026-11-01）**：方向已定（第 0 节），代码梳理完成（第 1、5 节，基于 main fa2e8b38 / #249），未动代码。
+> **状态（2026-11-01）**：方向已定（第 0 节），代码梳理完成（第 1、5 节，基于 main fa2e8b38 / #249），未动代码。那两节说的 `editorStateModel.js`、`render/saveImage.js`、`ToolRail.jsx` 后来都没有了：编辑是一份图层文档，见 [edit-document.md](edit-document.md)。
 > 实施计划在 [feature-modules-plan.md](feature-modules-plan.md)（四个准备 PR + PR 1 到 PR 3）。第 8 节是还没拍板的事。
 >
 > 2026-10-31 的调研稿是本文的前身：三种"插件化"的含义、同类软件对照保留在第 2、3 节。

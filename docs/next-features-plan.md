@@ -224,7 +224,7 @@ MCP：`search_assets` 和智能合集规则都接受 `rating_max`、`exclude`（
 > **2026-09-25 进度：第 1 到 6 步和第 8 步已实现（#103）；第 7 步「导入自己的 logo」2026-09-29 实现（分支 `feat/personal-logos`）。**
 >
 > - **档案**：`settings.watermarkProfile = {author}`，设置里新增「水印」页（作者名 + 我的边框模板列表，可删除）。web 版存 localStorage。
-> - **来源标记**：套用内置模板时，文字图层带 `tokenSource`（`{content}` 或 `{exif: {fields, labeled, sep}}`），logo 贴纸带 `logoRef: {variant, kind, strict, color}`。改了文字内容就丢掉 `tokenSource`，在编辑历史的 `applyLayers`（`doc/editHistory.js`，`dropEditedSources`）统一处理；撤销和重做不经过这一步。
+> - **来源标记**：套用内置模板时，文字图层带 `tokenSource`（`{content}` 或 `{exif: {fields, labeled, sep}}`），logo 贴纸带 `logoRef: {variant, kind, strict, color}`。改了文字内容就丢掉 `tokenSource`，在编辑历史的 `applyLayers`（`doc/editHistory.js`，`dropEditedSources`）统一处理；撤销和重做不经过这一步。（编辑换成图层文档以后：文字节点的来源是 `bind`，logo 的是 `source`；改了字就断开，由 `doc/fieldCommands.js` 的 `setWords` 写。见 [edit-document.md](edit-document.md) 3.13。）
 > - **插入照片信息**（计划外补的）：文字工具「图层」标题栏的 `{}` 按钮，插入机型 / 镜头 / 参数 / 日期 / 作者，文字按当前照片解析并带 `tokenSource`。否则 `{author}` 没有地方用得上：内置模板都不含它。
 > - **模板格式与跨宽高比**：`{id: "user:<uuid>", kind: "layers", version: 1, name, canvas: {pad, bg}, layers}`，存在 `userData/afterframe/frame-templates.json`。每个图层钉到离它最近的输出边（左 / 中 / 右，上 / 中 / 下），距离和尺寸都以内容短边为单位（和留白、内置模板的短边 ×1.5 基准一致）；文字重新解析后按贴边的那一侧重新测宽。这是机械的「最近边」约束，不是计划里排除的「从图层反推语义锚点」。logo 不存像素，套用时按新照片的相机重新匹配；只存在 data URL 里的贴纸（手写）不进模板，保存时提示跳过几个。逻辑在 `editor/frameUserTemplates.js`，单测覆盖同一张照片还原、横幅存竖幅用、token 和 logo 缺失。
 > - **界面**：边框区块「存为模板」；用户模板排在内置前面，显示名字，悬停可改名 / 复制 / 删除。改名不改 id。
