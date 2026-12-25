@@ -19,10 +19,12 @@ export const USAGE = `Runs Electron specs on another machine and prints what the
   npm run e2e:remote -- windows 14-video           on Windows
   npm run e2e:remote -- both 76-file -g "Trash"    on each
 
-It sends this checkout as it is: its commits and the changes to files git
-tracks. The Mac mini runs them, after what it is at (a whole suite takes 25
-minutes); on Windows the PC when idle, GitHub's machine when not. --on github
-and --on ours choose. The whole suite is what a pull request runs.`;
+The other machine gets this checkout as it is: its commits and the changes to
+files git tracks. For a Mac that is the Mac mini. While it runs a whole suite
+(25 minutes) or is offline, the specs run on this Mac instead, and their
+windows open here. For Windows it is the PC, and GitHub's machine when the PC
+is busy. --on ours waits for ours however long it takes, --on github goes
+there. The whole suite is what a pull request runs.`;
 
 export function parseArguments(argv) {
   const rest = [...argv];
@@ -44,20 +46,32 @@ export function parseArguments(argv) {
   return { systems, on, args };
 }
 
-// online / busy: of our machine of this system. A busy mini is waited for:
-// of 67 Mac jobs sent to GitHub, 28 never got a machine and a tenth of the
-// others waited over 28 minutes (2026-12-22 to 24). It has Windows machines
-// enough.
-export function chooseMachine(pool, { on, online, busy }) {
+// How long to stand in line for our machine before the specs run here.
+const PATIENCE_MS = 5 * 60_000;
+
+// online / busy: our machine of this system. suite: a pull request's run is on
+// it or waiting for it, so busy without one means specs like these, minutes
+// long. canRunHere: this computer has the same system.
+//
+// A Mac's specs don't go to GitHub by themselves: of 67 Mac jobs sent there, 28
+// never got a machine and a tenth of the others waited over 28 minutes
+// (2026-12-22 to 24). It has Windows machines enough.
+export function chooseMachine(pool, { on, online, busy, suite, canRunHere }) {
   const ours = { ours: true, runner: pool.label, name: pool.oursLong, args: pool.args.split(" ") };
   const github = { ours: false, runner: pool.hostedLabel, name: pool.hosted, args: ["--retries=1"] };
+  const scarce = pool.hostedLimit !== Infinity;
   if (on === "github") return github;
+  if (on === "any" && scarce && canRunHere) {
+    if (!online) return { here: true, why: `${pool.oursLong} is offline` };
+    if (suite) return { here: true, why: `${pool.oursLong} is busy with a whole suite` };
+    return { ...ours, patience: PATIENCE_MS, why: busy ? "busy with a few specs, so this waits for its turn" : undefined };
+  }
   if (!online) {
     if (on === "ours") throw new Error(`${pool.oursLong} is offline`);
     return { ...github, why: `${pool.oursLong} is offline` };
   }
-  if (!busy) return ours;
-  if (on === "ours" || pool.hostedLimit !== Infinity) return { ...ours, why: "busy, so this waits for its turn" };
+  if (!busy && !suite) return ours;
+  if (on === "ours" || scarce) return { ...ours, why: "busy, so this waits for its turn" };
   return { ...github, why: `${pool.oursLong} is busy` };
 }
 

@@ -17,17 +17,17 @@ const path = require("node:path");
 const { defineConfig } = require("@playwright/test");
 const { otherShards } = require("./scripts/lib/e2e-shards.cjs");
 
-// On a computer someone is working at, the specs run on another one: each opens
-// the app's window and takes the focus. Its owner sets this for the agents
-// there (docs/developer-setup.md, "E2E on another machine"); nothing in the
-// repository does.
-if (process.env.AFTERFRAME_E2E_REMOTE_ONLY === "1" && process.env.AFTERFRAME_E2E_HERE !== "1" && !process.argv.includes("--list")) {
+// On a computer someone is working at, the specs try another one first: each
+// opens the app's window and takes the focus. Its owner sets this for the
+// agents there (docs/developer-setup.md, "E2E on another machine"); nothing in
+// the repository does. The command below sets E2E_HERE when it falls back.
+if (process.env.AFTERFRAME_E2E_REMOTE_FIRST === "1" && process.env.AFTERFRAME_E2E_HERE !== "1" && !process.argv.includes("--list")) {
   throw new Error(
-    "E2E doesn't run on this computer: its windows would interrupt the person using it.\n" +
-    "Run the specs on another machine, from apps/desktop:\n\n" +
+    "Someone is working at this computer, and the specs' windows would interrupt them.\n" +
+    "Start the specs with this, from apps/desktop. It uses another machine, or this one when none is free:\n\n" +
     "  npm run e2e:remote -- <spec>            a Mac\n" +
     "  npm run e2e:remote -- windows <spec>    Windows\n\n" +
-    "Only when the user asks for a run here: AFTERFRAME_E2E_HERE=1.",
+    "What it can't run, such as a config of your own: AFTERFRAME_E2E_HERE=1.",
   );
 }
 

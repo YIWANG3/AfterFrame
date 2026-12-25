@@ -15,7 +15,23 @@ test("the arguments: a Mac unless told otherwise, and specs by any path", () => 
   assert.throws(() => parseArguments(["14-video", "--on", "studio"]), /--on takes/);
 });
 
-test("the machine: ours, waited for on the Mac; Windows goes to GitHub when the PC is busy", () => {
+test("the machine: a Mac's specs run here when the mini has a suite or is offline", () => {
+  const pick = (state) => chooseMachine(POOLS.mac, { on: "any", online: true, busy: false, suite: false, canRunHere: true, ...state });
+  assert.equal(pick().runner, "afterframe-mini");
+  assert.equal(pick({ busy: true, suite: true }).here, true);
+  assert.equal(pick({ suite: true }).here, true, "the suite waits for the mini");
+  assert.equal(pick({ online: false }).here, true);
+  // A few specs like these are on it: they take minutes, so stand in line.
+  assert.equal(pick({ busy: true }).runner, "afterframe-mini");
+  assert.ok(pick({ busy: true }).patience > 0);
+  // Asked for by name, it is waited for.
+  assert.equal(pick({ on: "ours", busy: true, suite: true }).runner, "afterframe-mini");
+  assert.equal(pick({ on: "ours", busy: true, suite: true }).patience, undefined);
+  assert.throws(() => pick({ on: "ours", online: false }), /offline/);
+  assert.equal(pick({ on: "github" }).runner, "macos-15");
+});
+
+test("the machine, where the specs can't run here", () => {
   const pick = (system, state) => chooseMachine(POOLS[system], { on: "any", online: true, busy: false, ...state }).runner;
   assert.equal(pick("mac"), "afterframe-mini");
   assert.equal(pick("mac", { busy: true }), "afterframe-mini");
@@ -23,6 +39,7 @@ test("the machine: ours, waited for on the Mac; Windows goes to GitHub when the 
   assert.equal(pick("mac", { on: "github" }), "macos-15");
   assert.equal(pick("windows"), "afterframe-windows");
   assert.equal(pick("windows", { busy: true }), "windows-latest");
+  assert.equal(pick("windows", { suite: true }), "windows-latest");
   assert.equal(pick("windows", { busy: true, on: "ours" }), "afterframe-windows");
   assert.throws(() => pick("mac", { on: "ours", online: false }), /offline/);
 });

@@ -104,30 +104,35 @@ It takes `git` and `gh`, signed in with write access to the repository; no SSH
 to the machines. It pushes the checkout to `refs/e2e/<id>`, starts
 `.github/workflows/e2e-on-request.yml`, prints the failures and the summary,
 and exits as the specs did. What they left, with the whole output, is in
-`e2e/.artifacts/remote/<id>/` for three days.
+`e2e/.remote/<id>/` for three days.
 
 - **What is sent:** the commits, and the uncommitted changes to files git
   tracks. It lists the untracked files under `apps/` and `services/` that it
   leaves out. The repository is public, so anyone can read what is sent.
   The ref is deleted when the run ends; the commit still opens at its address.
-- **Where it runs:** on the Mac mini, after whatever it is running (a whole
-  suite takes about 25 minutes), and at GitHub only when the mini is offline:
-  GitHub's Macs often have no room. On Windows, on the PC when idle and at
-  GitHub when not. `--on ours` and `--on github` choose. On ours, the specs
-  that skip themselves under CI (`17-watched-dirs`, `23-map` and others) run.
+- **Where it runs, Mac:** on the Mac mini. While the mini has a pull request's
+  suite (about 25 minutes) or is offline, the specs run on this Mac instead, as
+  `npm run e2e` runs them: nothing is sent, and the windows open here. Behind
+  another request, minutes long, it waits up to 5 minutes first. It doesn't
+  turn to GitHub's Macs, which often have no room.
+- **Where it runs, Windows:** on the PC when idle, at GitHub when not.
+- `--on ours` waits for our machine however long it takes and never runs here;
+  `--on github` goes there. On ours, the specs that skip themselves under CI
+  (`17-watched-dirs`, `23-map` and others) run.
 - **The desktop is never shared:** GitHub gives each of our machines one job at
   a time, a pull request's suite included. These short runs don't count as
   busy when a suite looks for a machine: it waits behind them.
 
-On a computer one works at, set `AFTERFRAME_E2E_REMOTE_ONLY=1` for the agents
+On a computer one works at, set `AFTERFRAME_E2E_REMOTE_FIRST=1` for the agents
 there, in `~/.claude/settings.json`:
 
 ```json
-{ "env": { "AFTERFRAME_E2E_REMOTE_ONLY": "1" } }
+{ "env": { "AFTERFRAME_E2E_REMOTE_FIRST": "1" } }
 ```
 
-Playwright then refuses to start, and names the command above.
-`AFTERFRAME_E2E_HERE=1` lets one run through.
+Playwright then refuses to start by itself and names the command above, which
+can still end up running the specs here. `AFTERFRAME_E2E_HERE=1` starts it
+directly, for what the command can't run.
 
 To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
 for that command. The prefix picks the timing estimates. Playwright still
