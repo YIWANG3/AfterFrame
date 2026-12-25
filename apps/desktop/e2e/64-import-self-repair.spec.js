@@ -107,10 +107,14 @@ test("while an import runs, the cards still waiting for their thumbnails are not
 // import's first photos in it, and the gallery made their thumbnails beside
 // the import's. Here the window is kept from knowing of the import until it
 // has asked for those thumbnails, which are not made beside the import either.
+// Kept from both ways it could hear of it: the answer to its own start, and
+// its job poll, which may still be running for the import of the test above.
+// On GitHub's Macs that test ended before the poll had seen its import end,
+// so the poll's next answer had this one in it and the gallery never asked.
 test("an import the window doesn't know of yet gets no thumbnail pass beside it either", async () => {
   test.setTimeout(180_000);
   const dir = await makeImportDir("unseen", { tiffs: 120, raws: 6 });
-  await ctx.app.evaluate(({ ipcMain }) => {
+  await ctx.app.evaluate(({ ipcMain }, prefix) => {
     // The import starts; its answer to the window waits until released.
     const startChannel = "workspace:import-start";
     const start = ipcMain._invokeHandlers.get(startChannel);
@@ -126,16 +130,24 @@ test("an import the window doesn't know of yet gets no thumbnail pass beside it 
       ipcMain.removeHandler(startChannel);
       ipcMain.handle(startChannel, start);
     };
-    // The gallery's requests for missing thumbnails, counted.
+    // The gallery's requests for this import's missing thumbnails, counted.
     globalThis.__thumbnailRequests = 0;
     const ensureChannel = "workspace:ensure-previews";
     const ensure = ipcMain._invokeHandlers.get(ensureChannel);
     ipcMain.removeHandler(ensureChannel);
     ipcMain.handle(ensureChannel, (event, paths) => {
-      globalThis.__thumbnailRequests += 1;
+      if (paths.some((file) => file.startsWith(prefix))) globalThis.__thumbnailRequests += 1;
       return ensure(event, paths);
     });
-  });
+    // Until the first of them, the job poll hears of no import.
+    const jobsChannel = "workspace:active-jobs";
+    const activeJobs = ipcMain._invokeHandlers.get(jobsChannel);
+    ipcMain.removeHandler(jobsChannel);
+    ipcMain.handle(jobsChannel, async (event) => {
+      const jobs = await activeJobs(event);
+      return globalThis.__thumbnailRequests ? jobs : jobs.filter((job) => job.jobType !== "import");
+    });
+  }, dir + path.sep);
   try {
     const started = Date.now();
     await importThroughToolbar(ctx.app, ctx.window, [dir]);

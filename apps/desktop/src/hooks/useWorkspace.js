@@ -116,6 +116,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   }, []);
   const [browserLoading, setBrowserLoading] = useState(false);
   const [browserReady, setBrowserReady] = useState(false);
+  // Which opening of a catalog the window shows: 1 for the one it started
+  // with, one more for each switch, back to a catalog opened before too. It
+  // moves when all of the new catalog is in; `browserReady` with `info` can't
+  // tell, as the first photos come before the new catalog's path does.
+  const [catalogOpening, setCatalogOpening] = useState(1);
+  const latestOpeningRef = useRef(1);
   const [browserLoadingMore, setBrowserLoadingMore] = useState(false);
   const [browserHasMore, setBrowserHasMore] = useState(true);
   const [browserOffset, setBrowserOffset] = useState(0);
@@ -141,6 +147,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // Supersession: every browse takes the next id; a response whose id is no
   // longer current is dropped. The later request always wins, whoever sent it.
   const browserRequestIdRef = useRef(0);
+  // The last browse to read a page rather than every row, unless its answer
+  // was the end of them: while it is the latest, more may be to come than
+  // browserHasMore, drawn before it landed, says. 0 for none.
+  const pageRequestRef = useRef(0);
   // Key of the scope the grid currently shows. The browse effect compares the
   // rendered scope against it; a reveal that loads a scope itself sets it
   // first so the effect does not browse the same destination again.
@@ -333,7 +343,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // must not discard selections or fetch the intervening pages.
   const browseCurrentScope = useEffectEvent(() => {
     if (scopeKey === loadedScopeRef.current) {
-      if (dense && indexedKey !== scopeKey && browserHasMore) {
+      // All there was may be loaded, and a refresh that began before the zoom
+      // still bring a first page of more.
+      const pageComing = pageRequestRef.current && pageRequestRef.current === browserRequestIdRef.current;
+      if (dense && indexedKey !== scopeKey && (browserHasMore || pageComing)) {
         // Zoom itself changes no photos. Keep any earlier invalidations.
         void loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds: [] });
       }
@@ -493,7 +506,19 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // answer lands, keep every changed ID. null invalidates the whole scope.
   const pendingChangesRef = useRef(new Set());
 
-  async function loadBrowser({ scope: target, append = false, preserveView = false, changedIds = null }) {
+  // A browse goes by the view as it is when the browse starts, not as it was
+  // in the render its caller comes from. Many a refresh waits for something
+  // first: how a job went, the counts, a check of the disk, a reveal. One
+  // that had begun before the user zoomed out to the contact sheet then read
+  // a single page of cards, in place of the read of every row the zoom had
+  // asked for, and the sheet stayed at its first 180 photos.
+  const browseViewRef = useRef(null);
+  browseViewRef.current = browseView;
+  function loadBrowser(options) {
+    return browseViewRef.current(options);
+  }
+
+  async function browseView({ scope: target, append = false, preserveView = false, changedIds = null }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -529,6 +554,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const refresh = preserveView && key === loadedScopeRef.current && !append;
       const expanding = refresh && dense && indexedKey !== key && browserHasMore;
       const expanded = !append && (dense || (refresh && indexedKey === key));
+      pageRequestRef.current = expanded ? 0 : requestId;
       // Imports add IDs. Targeted writes also invalidate the supplied IDs.
       // When the writer cannot name the rows it changed, reload metadata.
       if (refresh) {
@@ -572,7 +598,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
-      setBrowserHasMore(!expanded && served === (append ? PAGE_SIZE : pageLimit));
+      const more = !expanded && served === (append ? PAGE_SIZE : pageLimit);
+      if (!more) pageRequestRef.current = 0;
+      setBrowserHasMore(more);
       if (append) {
         setItems((current) => appendPage(current, payload));
       } else {
@@ -765,9 +793,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // loaded key is set first so the browse effect sees "already showing this".
   // `rows`: the rows the grid shows from now on, set in the same batch, and
   // `offset`, how far into the scope they reach; null when they come later.
-  function installLoadedScope(next, { keepRows = false, rows = null, offset = 0 } = {}) {
+  // `indexed`: they are every row, as the contact sheet has them.
+  function installLoadedScope(next, { keepRows = false, rows = null, offset = 0, indexed = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
-    if (!keepRows) setIndexedScope(null);
+    if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
     setTypedQuery(next.query);
     replaceScope(next);
@@ -895,50 +924,67 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
 
   // Agent-driven reveal (MCP show_in_app): reset to the unfiltered library,
   // page through until the requested ids are loaded (bounded scan), then
-  // select the first one. Returns {found, missing} for the agent's report.
+  // select the first one. In the contact sheet, which shows every photo and
+  // loads no further pages, every row is read instead, at once. Returns
+  // {found, missing} for the agent's report.
   async function revealAssets(assetIds) {
     const wanted = new Set((assetIds || []).filter(Boolean));
     if (!wanted.size) return { found: [], missing: [] };
     const target = { ...DEFAULT_SCOPE, sort: scopeRef.current.sort };
-    installLoadedScope(target);
+    const whole = dense;
+    installLoadedScope(target, { indexed: whole });
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
+    pageRequestRef.current = whole ? 0 : requestId;
+    const selections = relatedNavigationRef.current;
     const releaseReveal = holdReveal(requestId);
     setBrowserLoading(true);
     try {
       const MAX_PAGES = 12; // bounded: scans at most MAX_PAGES * PAGE_SIZE assets
-      const collected = [];
+      let collected = [];
+      let complete = collected; // those of them that came with everything in them
       const found = [];
+      const find = (rows) => {
+        for (const { asset_id: id } of rows) if (wanted.delete(id)) found.push(id);
+      };
       let offset = 0;
       let lastPageFull = false;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const payload = await api.browseImages({
-          status: "all",
-          limit: PAGE_SIZE,
-          offset,
-          sort: target.sort || undefined,
-        });
-        collected.push(...payload);
-        offset += payload.length;
-        for (const item of payload) {
-          if (wanted.has(item.asset_id)) {
-            wanted.delete(item.asset_id);
-            found.push(item.asset_id);
-          }
+      const browse = (options) => api.browseImages({ status: "all", sort: target.sort || undefined, offset, ...options });
+      if (whole) {
+        // isCurrent: to its end even when superseded, to tell the agent.
+        ({ rows: collected, complete, served: offset } = await readGalleryRows(
+          (read) => browse({ packedIndex: true, ...read }),
+          { limit: PAGE_SIZE, pageSize: PAGE_SIZE, expanded: true, dense: true, previous: null, isCurrent: () => true },
+        ));
+        find(collected);
+      } else {
+        for (let page = 0; page < MAX_PAGES; page += 1) {
+          const payload = await browse({ limit: PAGE_SIZE });
+          collected.push(...payload);
+          offset += payload.length;
+          find(payload);
+          lastPageFull = payload.length === PAGE_SIZE;
+          if (!wanted.size || !lastPageFull) break;
         }
-        lastPageFull = payload.length === PAGE_SIZE;
-        if (!wanted.size || !lastPageFull) break;
       }
+      const primary = found[0] || null;
       if (browserRequestIdRef.current !== requestId) {
+        // Superseded by another read of this same place, such as the zoom
+        // out to the contact sheet, which wants every row: that one brings the
+        // photo, and it is still to be selected. Unless a later reveal has the
+        // gallery, or something was selected or another place opened since.
+        const mine = revealRef.current === requestId && relatedNavigationRef.current === selections
+          && scopeKeyOf(scopeRef.current) === scopeKeyOf(target);
+        if (primary && mine) setSelectedAssetId(primary);
         return { found, missing: [...wanted] };
       }
-      seedAnnotations(collected);
-      seedTags(collected);
+      seedAnnotations(complete);
+      seedTags(complete);
       setItems(appendPage([], collected));
       setBrowserOffset(offset);
+      if (!lastPageFull) pageRequestRef.current = 0;
       setBrowserHasMore(lastPageFull);
       setBrowserReady(true);
-      const primary = found[0] || null;
       if (primary) {
         setSelectedAssetId(primary);
         await loadDetail(primary);
@@ -1162,6 +1208,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // restart the resident sidecar it has just started: seconds on a slow PC.
   async function switchCatalog(nextCatalogPath, { switched = null } = {}) {
     const importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+    const opening = ++latestOpeningRef.current;
     // Facet filters reference catalog-local entities (person groups, tags) —
     // carrying them across catalogs yields empty or nonsense views. The sort
     // goes back to the remembered one.
@@ -1184,6 +1231,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     resetJobs(importJobId ? { jobId: importJobId, jobType: "import" } : undefined);
     await refreshAll({ scope: fresh });
     pokeJobs();
+    // Switched again meanwhile: the later switch says when its catalog is in.
+    if (opening === latestOpeningRef.current) setCatalogOpening(opening);
   }
 
   // Initial load, once. The browse effect above does the first browse; this
@@ -1379,6 +1428,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     facetsReady: facetsFor === scopeKey,
     browserLoading,
     browserReady,
+    catalogOpening,
     browserLoadingMore,
     browserHasMore,
     loadMoreBrowser,

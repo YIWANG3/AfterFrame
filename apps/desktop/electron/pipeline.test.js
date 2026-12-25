@@ -46,6 +46,8 @@ function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, ca
     startVisualTask: async (options) => { calls.started.push(["visual", options]); return { jobId: "visual-1", running: true }; },
     startOrientationTask: async () => { calls.started.push(["orientation"]); return { running: false }; },
     startPreviewTask: async (kind) => { calls.started.push(["preview", kind]); return { jobId: "preview-1", running: true }; },
+    startWatchedScanTask: async (dirs) => { calls.started.push(["watched_scan", dirs]); return { jobId: "scan-1", running: true }; },
+    latestJobStatus: async () => ({ status: state.ended || "succeeded" }),
   };
   const people = {
     canIndex: () => canIndex,
@@ -339,6 +341,26 @@ test("analysis asked for during an import starts once imports are over", async (
   assert.deepEqual(calls.started, [["colors", { auto: true }], ["visual", { auto: true }], ["preview", "preview-hd"]]);
   await pipeline.sweep();
   assert.equal(calls.started.length, 3);
+});
+
+test("a check of the watched folders asked for during an import covers every folder asked for, and goes with a cancelled one", async () => {
+  const { pipeline, calls, state } = setup({ jobs: [{ job_id: "import-now", job_type: "import", status: "running" }] });
+  // The catalog was opened, then a drive connected.
+  pipeline.deferUntilImportsEnd("watched_scan", { dirs: ["/Exports", "/Phone"] });
+  pipeline.deferUntilImportsEnd("watched_scan", { dirs: ["/Volumes/Card"] });
+  await pipeline.sweep();
+  assert.deepEqual(calls.started, []);
+  state.jobs = [];
+  await pipeline.sweep();
+  assert.deepEqual(calls.started, [["watched_scan", ["/Exports", "/Phone", "/Volumes/Card"]]]);
+  assert.deepEqual(calls.announced, [["scan-1", "watched_scan"]]);
+
+  // Cancelled half-way: a check would bring in the rest of its folder.
+  pipeline.deferUntilImportsEnd("watched_scan", { dirs: ["/Exports"] });
+  state.ended = "cancelled";
+  await pipeline.sweep();
+  await pipeline.sweep();
+  assert.equal(calls.started.length, 1);
 });
 
 test("no catalog, no sweep", async () => {

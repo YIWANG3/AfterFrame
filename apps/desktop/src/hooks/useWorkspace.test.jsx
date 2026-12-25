@@ -1,0 +1,208 @@
+// The grid's reads against the view on screen: the whole hook over a stand-in
+// for the sidecar, with an answer held while the user zooms out to the contact
+// sheet, which needs every photo at once and asks for no further pages.
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import api from "../api";
+import useWorkspace from "./useWorkspace";
+
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../api", () => {
+  const nothing = async () => null;
+  const none = () => () => {};
+  return {
+    default: {
+      capabilities: {}, has: () => false, can: () => true,
+      getInfo: async () => ({ catalogPath: "/library.afcatalog" }),
+      getCatalogRoots: async () => [], listCollections: async () => [],
+      getFacetValues: async () => ({}), getAssetDetailById: nothing,
+      getActiveJobs: async () => [], getImportStatus: async (jobId) => ({ jobId, status: "succeeded" }),
+      getVerifyStatus: async () => ({ status: "succeeded" }),
+      getPreviewSettings: nothing, onCatalogChanged: none, onMenuAction: none,
+      getSummary: nothing, browseImages: nothing, locateImageAsset: async () => ({ index: 399 }),
+    },
+  };
+});
+
+let root;
+let workspace;
+let library; // how many photos the catalog holds
+const reads = [];
+function Host({ dense = false }) {
+  workspace = useWorkspace({ dense, pushToast: vi.fn() });
+  return null;
+}
+const show = (props) => act(async () => root.render(<Host {...props} />));
+const cards = () => workspace.filteredItems.length;
+const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+// The next answer of `method`, once `release` is called: as it was when asked.
+function hold(method) {
+  const answer = api[method].getMockImplementation?.() ?? api[method];
+  let release;
+  const asked = vi.fn();
+  vi.spyOn(api, method).mockImplementationOnce(async (...args) => {
+    asked();
+    const result = await answer(...args);
+    await new Promise((resolve) => { release = resolve; });
+    return result;
+  });
+  return { asked, release: () => act(async () => { release(); await vi.advanceTimersByTimeAsync(0); }) };
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  const events = { addEventListener() {}, removeEventListener() {} };
+  const documentElement = { dataset: {}, style: { setProperty() {} } };
+  const document = { ...events, nodeType: 9, hidden: false, documentElement };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", {
+    ...events, document, dispatchEvent: vi.fn(), HTMLIFrameElement: class {}, matchMedia: () => ({ ...events, matches: true }),
+    setTimeout: (...args) => setTimeout(...args),
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  library = 400;
+  reads.length = 0;
+  vi.spyOn(api, "getSummary").mockImplementation(async () => ({ browse_assets: library }));
+  vi.spyOn(api, "browseImages").mockImplementation(async ({ offset = 0, limit, ids }) => {
+    reads.push({ offset, limit, ids });
+    const all = Array.from({ length: library }, (_, index) => ({ asset_id: `photo-${library - index}` }));
+    if (ids) return all.filter((row) => ids.includes(row.asset_id));
+    return limit < 0 ? all : all.slice(offset, offset + limit);
+  });
+  root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
+  await show();
+  await settle();
+  expect(cards()).toBe(180);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+for (const [jobType, status] of [["import", "getImportStatus"], ["verify", "getVerifyStatus"]]) {
+  it(`shows the whole sheet when the zoom out comes while the window asks how a job (${jobType}) went`, async () => {
+    const answer = hold(status);
+    act(() => workspace.pokeJobs({ jobId: "job", jobType }));
+    await settle(300);
+    expect(answer.asked).toHaveBeenCalledTimes(1);
+    await show({ dense: true });
+    await answer.release();
+    expect(workspace.lastFinishedJob.jobId).toBe("job");
+    expect(cards()).toBe(400);
+  });
+}
+
+it("shows the whole sheet when the zoom out comes while an import's refresh asks for the counts", async () => {
+  vi.spyOn(api, "getActiveJobs").mockResolvedValue([{ jobId: "job", jobType: "import", running: true }]);
+  act(() => workspace.pokeJobs({ jobId: "job", jobType: "import" }));
+  await settle(300);
+  library = 405;
+  const answer = hold("getSummary");
+  await settle(4000);
+  expect(answer.asked).toHaveBeenCalledTimes(1);
+  await show({ dense: true });
+  const before = reads.length;
+  await answer.release();
+  expect(reads.length).toBeGreaterThan(before);
+  expect(cards()).toBe(405);
+});
+
+it("shows the whole sheet when the zoom out comes while a refresh waits for a photo to be revealed", async () => {
+  const answer = hold("locateImageAsset");
+  act(() => {
+    void workspace.revealAsset("photo-1");
+    void workspace.refreshAll({ preserveView: true });
+  });
+  await settle();
+  expect(answer.asked).toHaveBeenCalledTimes(1);
+  await show({ dense: true });
+  const before = reads.length;
+  await answer.release();
+  expect(reads.length).toBeGreaterThan(before);
+  expect(cards()).toBe(400);
+});
+
+it("shows the whole sheet when the zoom out comes while a refresh of a library of one page brings more", async () => {
+  library = 100;
+  await act(() => workspace.refreshAll());
+  expect(cards()).toBe(100);
+  library = 400;
+  const answer = hold("browseImages");
+  let refreshed;
+  act(() => { refreshed = workspace.refreshAll({ preserveView: true }); });
+  await settle();
+  expect(answer.asked).toHaveBeenCalledTimes(1);
+  await show({ dense: true });
+  await answer.release();
+  await act(() => refreshed);
+  expect(cards()).toBe(400);
+});
+
+// An agent shows photos (MCP show_in_app).
+const reveal = async (...ids) => {
+  let result;
+  await act(async () => { result = await workspace.revealAssets(ids); });
+  return result;
+};
+
+it("keeps every photo in the open sheet when an agent shows one, however far down", async () => {
+  library = 3000;
+  await show({ dense: true });
+  expect(cards()).toBe(3000);
+  expect(await reveal("photo-1", "gone")).toEqual({ found: ["photo-1"], missing: ["gone"] });
+  expect(cards()).toBe(3000);
+  expect(workspace.selectedAssetId).toBe("photo-1");
+});
+
+it("shows an agent's photo in the whole library from a sheet of another place still on its way", async () => {
+  await show({ dense: true });
+  const place = hold("browseImages");
+  act(() => workspace.browseTo({ status: "rated" }));
+  await settle();
+  expect(place.asked).toHaveBeenCalledTimes(1);
+  const answer = hold("browseImages");
+  let result;
+  act(() => { void workspace.revealAssets(["photo-300"]).then((value) => { result = value; }); });
+  await settle();
+  expect(answer.asked).toHaveBeenCalledTimes(1);
+  await answer.release();
+  await place.release();
+  expect(result).toEqual({ found: ["photo-300"], missing: [] });
+  expect(workspace.status).toBe("all");
+  expect(cards()).toBe(400);
+  expect(workspace.selectedAssetId).toBe("photo-300");
+});
+
+for (const [size, loaded] of [["more than a page", 400], ["one page, and has grown", 100]]) {
+  it(`shows the whole sheet on an agent's photo when the zoom out comes meanwhile (a library of ${size})`, async () => {
+    library = loaded;
+    await act(() => workspace.refreshAll());
+    library = 400;
+    const answer = hold("browseImages");
+    let result;
+    act(() => { void workspace.revealAssets(["photo-390"]).then((value) => { result = value; }); });
+    await settle();
+    expect(answer.asked).toHaveBeenCalledTimes(1);
+    await show({ dense: true });
+    await answer.release();
+    expect(result).toEqual({ found: ["photo-390"], missing: [] });
+    expect(cards()).toBe(400);
+    expect(workspace.selectedAssetId).toBe("photo-390");
+  });
+}
+
+it("leaves the photo the user picked while an agent's photo was on its way, in the sheet opened meanwhile", async () => {
+  const answer = hold("browseImages");
+  act(() => { void workspace.revealAssets(["photo-390"]); });
+  await settle();
+  await show({ dense: true });
+  act(() => workspace.setSelectedAssetId("photo-380"));
+  await answer.release();
+  expect(cards()).toBe(400);
+  expect(workspace.selectedAssetId).toBe("photo-380");
+});
