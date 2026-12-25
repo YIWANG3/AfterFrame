@@ -238,6 +238,40 @@ describe("what a new version is made of", () => {
     expect([outlined(5), outlined(40)]).toEqual([[], ["a"]]);
   });
 
+  // A thing's reach past its box is added up in 1/1920 of the photo's width as it is turned, a
+  // blur's to a whole one. Of a photo turned a quarter the sizes are stored against its other
+  // side: one taken for the other, or rounded there, is further off than the half that is told
+  // apart here.
+  const HALF = 96; // of a sticker a tenth of the photo wide, and as high
+  const square = (more) => createStickerLayer({ stickerPath: "/s.png", naturalWidth: 100, naturalHeight: 100 }, { id: "a", x: 0.5, scale: 0.1, ...more });
+  const line = (more) => text("a", { text: "O", lineHeight: 1, ...more }); // 40 high
+  describe.each([["upright", 0], ["turned a quarter", 1]])("of a photo %s", (_, quarterTurns) => {
+    const aspect = quarterTurns ? S1.h / S1.w : S1.w / S1.h;
+    const stays = (layer) => partOf(opened({ state: { quarterTurns, lut: LUT, canvas: { pad: PAD } }, layers: [layer] })).live.length > 0;
+    // With its middle so far under the photo's top edge.
+    const staysAt = (from, layer) => stays({ ...layer, y: (from * aspect) / 1920 });
+
+    it.each([
+      ["a sticker", HALF, square()],
+      ["a sticker by its outline", HALF + 76.8, square({ outlineWidth: 40 })], // px of its picture, which is drawn 192 wide
+      ["a sticker by its soft shadow", HALF + 81, square({ shadow: true, shadowY: 0, shadowBlur: 20 })],
+      ["a sticker by where its shadow falls", HALF + 107, square({ shadow: true, shadowY: 26, shadowBlur: 20 })],
+      ["a sticker by its glow", HALF + 69, square({ glow: true, glowBlur: 12, glowIntensity: 2 })],
+      ["a sticker by its glow about its outline", HALF + 69 + 76.8, square({ glow: true, glowBlur: 12, outlineWidth: 40 })],
+      ["a text by its stroke", 20 + 30, line({ strokeEnabled: true, strokeWidth: 30 })],
+      ["a text by its soft shadow, whose blur is half as wide", 20 + 41, line({ shadow: true, shadowY: 0, shadowBlur: 20 })],
+      ["a text by its glow", 20 + 69, line({ glow: true, glowBlur: 12 })],
+      ["a text by its background", 20 + 60, line({ bgMode: "solid", bgPadTop: 150 })],
+    ])("%s", (_name, reach, layer) => {
+      expect([staysAt(reach + 0.5, layer), staysAt(reach - 0.5, layer)]).toEqual([false, true]);
+    });
+
+    it("a wash never, wherever it paints", () => {
+      expect(stays(createOverlayLayer({ id: "wash" }))).toBe(false);
+      expect(stays(createOverlayLayer({ id: "wash", edge: "top", coverage: 0.3 }))).toBe(false);
+    });
+  });
+
   it("takes a group whole, or leaves it whole", () => {
     const h = opened({ state: { canvas: { pad: PAD } }, layers: [text("a"), text("b"), text("c"), text("over", { y: 1 })] });
     h.command((doc) => gathered(gathered(doc, ["a", "b"], createGroup({ id: "in" })), ["c", "over"], createGroup({ id: "out" })));

@@ -4,7 +4,7 @@ import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, offBoardIds, placedFields } from "./boardLayers";
 import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, patchOverride, placedOf } from "./frameCommands";
-import { createStickerLayer } from "../textState";
+import { createOverlayLayer, createStickerLayer } from "../textState";
 import { resolveArtboard } from "./layout";
 import { gathered } from "./nodeTree";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
@@ -173,6 +173,81 @@ describe("offBoardIds", () => {
     }
   });
 
+  // What is on the photo has its place and its sizes by the photo's own sides, as they are
+  // before it is turned; here it is past an edge of the photo as it is seen by a hair, or not.
+  const CUT = { angle: 6, crop: { cx: 0.5, cy: 0.45, w: 0.5, h: 0.6 } }; // to 0.75 of it, right and down
+  const TURNED = S1.h / S1.w;
+  it.each([
+    ["upright", {}, { edge: 1, aspect: 1.5 }],
+    ["turned a quarter", { orient: { q: 1, flop: false } }, { edge: 1, aspect: TURNED }],
+    ["turned round and mirrored", { orient: { q: 2, flop: true } }, { edge: 1, aspect: 1.5 }],
+    ["cropped at an angle", CUT, { edge: 0.75, aspect: 1.5 }],
+    ["turned a quarter, mirrored and cropped at an angle", { ...CUT, orient: { q: 3, flop: true } }, { edge: 0.75, aspect: TURNED }],
+  ])("is what is attached to a photo that is %s, where that puts it and as large as it is there", (_how, geometry, { edge, aspect }) => {
+    const isOff = (layer) => {
+      const edit = openBoard();
+      edit.geometry({ ...photoOf(edit.doc).geometry, ...geometry }).attach(layer);
+      return edit.board.offBoardOf(edit.doc).length > 0;
+    };
+    const words = { text: "wide words", fontSize: 60 };
+    const wide = measure(words.text, { fontPx: words.fontSize, weight: 400 }) / 1920;
+    const cat = { scale: 0.09, x: 0.5, y: 0.45 }; // three times as wide as high
+    const things = [
+      [wide / 2, (from) => ownText({ ...words, x: edge + from, y: 0.45 })],
+      [0.045, (from) => ownSticker({ ...cat, x: edge + from })],
+      [0.015 * aspect, (from) => ownSticker({ ...cat, y: edge + from })],
+    ];
+    for (const [half, at] of things) expect([half + 1e-4, half - 1e-4].map((from) => isOff(at(from)))).toEqual([true, false]);
+  });
+
+  // The shape it is drawn in: its file's as decoded, where that is another than it says; of
+  // handwriting the ink's, whatever the file is that was cut out of; of a logo the logo's.
+  it("is a picture attached to the photo by the shape it is drawn in", () => {
+    const LONG = { w: 300, h: 100 };
+    const offAt = (y, layer) => {
+      const edit = openBoard({ env: { pictureSize: () => LONG } }).attach(createStickerLayer(layer, { id: "mine", x: 0.5, y, scale: 0.1, ...layer }));
+      return edit.board.offBoardOf(edit.doc);
+    };
+    const square = { stickerPath: "/library/old.png", naturalWidth: 100, naturalHeight: 100 };
+    const HIGH = 0.1 * 1.5; // the photo is 1.5 as wide as high
+    const between = 1 + HIGH / 4; // off by the long one, on by the square one
+    expect(offAt(between, square)).toEqual(["mine"]);
+    expect(offAt(1 + HIGH / 6 - 1e-4, square)).toEqual([]);
+    const ink = { ...square, stickerPath: "data:image/png;base64,AAAA", handwriting: { rawPath: "/gen/raw.png", text: "a" } };
+    const logo = { ...square, stickerPath: "data:canon", logoRef: { variant: "symbol", kind: null, strict: false, color: null, scope: "brand" } };
+    for (const own of [ink, logo]) {
+      expect(offAt(between, own)).toEqual([]);
+      expect(offAt(1 + HIGH / 2 + 1e-4, own)).toEqual(["mine"]);
+    }
+  });
+
+  // What a document may say of a picture besides, and the app writes of none on a photo: a
+  // width of its own, which it is not drawn by, and pixels cut out of another picture, which
+  // it is drawn of. One that says nothing of how wide it is, is drawn two fifths of the photo's.
+  it("is a picture attached to the photo by what it is drawn at and of, whatever else is said of it", () => {
+    const SHAPES = { "/cut.png": { w: 300, h: 100 }, "/whole.png": { w: 100, h: 100 } };
+    const offAt = (at, fields) => {
+      const picture = { stickerPath: "/whole.png", naturalWidth: 100, naturalHeight: 100 };
+      const edit = openBoard({ env: { pictureSize: ({ path }) => SHAPES[path] ?? null } })
+        .attach(createStickerLayer(picture, { id: "mine", x: 0.5, y: 0.5, scale: 0.1, ...picture, ...at }));
+      edit.set(setNodeFields(edit.doc, "mine", fields));
+      return edit.board.offBoardOf(edit.doc);
+    };
+    for (const width of [0.01, 0.9]) {
+      expect([1.05 + 1e-4, 1.05 - 1e-4].map((x) => offAt({ x }, { width })), `a width of ${width}`).toEqual([["mine"], []]);
+    }
+    expect([1.2 + 1e-4, 1.2 - 1e-4].map((x) => offAt({ x }, { scale: undefined }))).toEqual([["mine"], []]);
+    const HIGH = 0.1 * 1.5; // the photo is 1.5 as wide as high
+    const cut = { pixels: { kind: "file", path: "/cut.png" } };
+    expect([1 + HIGH / 6 + 1e-4, 1 + HIGH / 6 - 1e-4].map((y) => offAt({ y }, cut))).toEqual([["mine"], []]);
+  });
+
+  it("is never a wash, nor anything attached on an artboard that goes round no photo", () => {
+    const edit = openBoard().attach(createOverlayLayer({ id: "wash", edge: "top", coverage: 0.2 })).attach(ownText({ x: 1.9, y: 0.5 }));
+    expect(offBoardIds(edit.doc, ctxOf(edit))).toEqual(["mine"]);
+    expect(offBoardIds(edit.doc, ctxOf(edit, { ...edit.board.layoutOf(edit.doc), photo: null }))).toEqual([]);
+  });
+
   // The env's measure is one function for as long as the editor is open; a font that comes
   // makes it answer otherwise, and the env another version, laid out anew.
   it("is told again of the same document when it is laid out again", () => {
@@ -233,6 +308,11 @@ describe("offBoardIds", () => {
     const edit = openBoard().attach(ownText({ text: words, x: 1.05, y: 0.5, fontSize: 60, textCase: "upper" }));
     expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: (text, { fontPx }) => wide(text, fontPx) })).toEqual([]);
     expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: (text, { fontPx }) => wide(text.toLowerCase(), fontPx) })).toEqual(["mine"]);
+    // And typed in capitals they are wider than they are shown: the box the layout has, of the
+    // words as they are typed, is still on it.
+    const small = openBoard().attach(ownText({ text: words.toUpperCase(), x: 1.05, y: 0.5, fontSize: 60, textCase: "lower" }));
+    expect(offBoardIds(small.doc, { ...ctxOf(small), measure: (text, { fontPx }) => wide(text, fontPx) })).toEqual([]);
+    expect(offBoardIds(small.doc, { ...ctxOf(small), measure: (text, { fontPx }) => wide(text.toLowerCase(), fontPx) })).toEqual(["mine"]);
   });
 });
 
