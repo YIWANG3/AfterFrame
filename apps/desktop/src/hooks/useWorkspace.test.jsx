@@ -142,3 +142,67 @@ it("shows the whole sheet when the zoom out comes while a refresh of a library o
   await act(() => refreshed);
   expect(cards()).toBe(400);
 });
+
+// An agent shows photos (MCP show_in_app).
+const reveal = async (...ids) => {
+  let result;
+  await act(async () => { result = await workspace.revealAssets(ids); });
+  return result;
+};
+
+it("keeps every photo in the open sheet when an agent shows one, however far down", async () => {
+  library = 3000;
+  await show({ dense: true });
+  expect(cards()).toBe(3000);
+  expect(await reveal("photo-1", "gone")).toEqual({ found: ["photo-1"], missing: ["gone"] });
+  expect(cards()).toBe(3000);
+  expect(workspace.selectedAssetId).toBe("photo-1");
+});
+
+it("shows an agent's photo in the whole library from a sheet of another place still on its way", async () => {
+  await show({ dense: true });
+  const place = hold("browseImages");
+  act(() => workspace.browseTo({ status: "rated" }));
+  await settle();
+  expect(place.asked).toHaveBeenCalledTimes(1);
+  const answer = hold("browseImages");
+  let result;
+  act(() => { void workspace.revealAssets(["photo-300"]).then((value) => { result = value; }); });
+  await settle();
+  expect(answer.asked).toHaveBeenCalledTimes(1);
+  await answer.release();
+  await place.release();
+  expect(result).toEqual({ found: ["photo-300"], missing: [] });
+  expect(workspace.status).toBe("all");
+  expect(cards()).toBe(400);
+  expect(workspace.selectedAssetId).toBe("photo-300");
+});
+
+for (const [size, loaded] of [["more than a page", 400], ["one page, and has grown", 100]]) {
+  it(`shows the whole sheet on an agent's photo when the zoom out comes meanwhile (a library of ${size})`, async () => {
+    library = loaded;
+    await act(() => workspace.refreshAll());
+    library = 400;
+    const answer = hold("browseImages");
+    let result;
+    act(() => { void workspace.revealAssets(["photo-390"]).then((value) => { result = value; }); });
+    await settle();
+    expect(answer.asked).toHaveBeenCalledTimes(1);
+    await show({ dense: true });
+    await answer.release();
+    expect(result).toEqual({ found: ["photo-390"], missing: [] });
+    expect(cards()).toBe(400);
+    expect(workspace.selectedAssetId).toBe("photo-390");
+  });
+}
+
+it("leaves the photo the user picked while an agent's photo was on its way, in the sheet opened meanwhile", async () => {
+  const answer = hold("browseImages");
+  act(() => { void workspace.revealAssets(["photo-390"]); });
+  await settle();
+  await show({ dense: true });
+  act(() => workspace.setSelectedAssetId("photo-380"));
+  await answer.release();
+  expect(cards()).toBe(400);
+  expect(workspace.selectedAssetId).toBe("photo-380");
+});
