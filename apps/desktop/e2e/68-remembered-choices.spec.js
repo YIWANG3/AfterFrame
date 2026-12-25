@@ -31,7 +31,7 @@ async function addTextWithButton() {
   const before = (await editorState()).leaves.length;
   await insertText(ctx.window);
   await expect.poll(async () => (await editorState()).leaves.length).toBe(before + 1);
-  return (await editorState()).layers.at(-1);
+  return (await editorState()).leaves.at(-1);
 }
 
 async function openCollage() {
@@ -98,7 +98,7 @@ test("the next text starts with the look of the last one styled", async () => {
   expect(second.fillColor).toBe("#efe8da");
   expect(second.fontSize).toBeCloseTo(130, 0);
   // Its position is a new layer's, not the styled one's.
-  expect([second.x, second.y]).toEqual([0.5, 0.5]);
+  expect(second.anchor).toEqual({ u: 0.5, v: 0.5 });
   await closeEditor();
 });
 
@@ -134,7 +134,7 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(async () => Math.round((await shownSize()) / 10)).toBe(26);
   expect((await editorState()).leaves).toHaveLength(1);
-  expect((await editorState()).layers[0].fontSize).toBe(text.fontSize);
+  expect((await editorState()).leaves[0].fontSize).toBe(text.fontSize);
   await closeEditor();
 
   await openEditor("inspect");

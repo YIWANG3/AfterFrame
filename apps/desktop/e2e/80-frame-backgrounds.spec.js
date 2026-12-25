@@ -359,7 +359,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await openTool(window, "artboard");
     const before = await state();
     expect(before.board.size.aspect ?? null).toBeNull();
-    expect(before.canvasBg?.mode ?? null).toBeNull();
+    expect(before.board.fill).toBeNull();
     const ratio = window.locator("[data-frame-aspect]");
     await ratio.getByRole("button", { name: "4:5" }).click();
     await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
@@ -831,7 +831,7 @@ test.describe("Frame backgrounds made from the photo", () => {
 
   const bgSwatch = () => window.locator("[data-frame-canvas]").getByTitle("Edit color", { exact: true });
   const bgPicker = () => window.getByTestId("color-picker-popover");
-  const bgNow = async () => (await state()).canvasBg;
+  const bgNow = async () => (await state()).board.fill;
   // The mouse pressed on an element and taken through `points`, [x, y] of its box each, the
   // background read at each; it is still down.
   async function dragOver(target, points) {
@@ -863,8 +863,8 @@ test.describe("Frame backgrounds made from the photo", () => {
 
     const seen = await dragOver(square(), [[0.2, 0.8], [0.4, 0.6], [0.7, 0.3], [0.9, 0.05], [1.2, -0.2]]);
     expect(new Set(seen).size, "each move shows").toBe(5);
-    const { mode, color } = await bgNow();
-    expect([mode, color]).toEqual(["solid", "#ff0000"]);
+    const { kind, color } = await bgNow();
+    expect([kind, color]).toEqual(["solid", "#ff0000"]);
     await expect.poll(async () => isNear(await onStage(0.5, -0.06), [255, 0, 0])).toBe(true); // the photo's shadow reaches here
     expect(await steps(), "none of them a step").toBe(before);
     await window.mouse.up();

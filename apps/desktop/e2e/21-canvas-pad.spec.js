@@ -122,18 +122,18 @@ test.describe("Canvas margin (pad) save", () => {
   test("adding a bottom border keeps an existing text layer centered on the photo", async () => {
     await window.evaluate(() => window.__afterframeTest.clearFramePreset?.());
     await window.evaluate(() => window.__afterframeTest.setPad({}));
-    const before = await window.evaluate(() => window.__afterframeTest.getState().layers[0]);
-    expect(before.x).toBeCloseTo(0.5, 5);
-    expect(before.y).toBeCloseTo(0.5, 5);
+    const before = await window.evaluate(() => window.__afterframeTest.getState().leaves[0]);
+    expect(before.anchor.u).toBeCloseTo(0.5, 5);
+    expect(before.anchor.v).toBeCloseTo(0.5, 5);
 
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(0.3, 5);
     // STORED coords are full-photo and basis-independent → unchanged by the border.
-    const after = await window.evaluate(() => window.__afterframeTest.getState().layers[0]);
-    expect(after.x).toBeCloseTo(0.5, 5);
-    expect(after.y).toBeCloseTo(0.5, 5);
+    const after = await window.evaluate(() => window.__afterframeTest.getState().leaves[0]);
+    expect(after.anchor.u).toBeCloseTo(0.5, 5);
+    expect(after.anchor.v).toBeCloseTo(0.5, 5);
     // The DERIVED (on-screen) position tracks the photo-content center: the photo
     // occupies the top 1 / 1.3 of the composed output, so display y = 0.5 / 1.3.
     const disp = await window.evaluate(() => window.__afterframeTest.getState().displayLayers[0]);
@@ -147,7 +147,7 @@ test.describe("Canvas margin (pad) save", () => {
   // storage the stored y is invariant, and the derived display y is stable too.
   test("repeated undo/redo of a margin change does not drift the text layer", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
-    const y0 = await window.evaluate(() => window.__afterframeTest.getState().layers[0].y);
+    const y0 = await window.evaluate(() => window.__afterframeTest.getState().leaves[0].anchor.v);
     expect(y0).toBeCloseTo(0.5, 3);
 
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
@@ -155,7 +155,7 @@ test.describe("Canvas margin (pad) save", () => {
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5000 })
       .toBeCloseTo(0.3, 5);
     // Stored y is full-photo → unchanged; display y tracks the content center.
-    expect(await window.evaluate(() => window.__afterframeTest.getState().layers[0].y)).toBeCloseTo(y0, 4);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().leaves[0].anchor.v)).toBeCloseTo(y0, 4);
     const dispY1 = await window.evaluate(() => window.__afterframeTest.getState().displayLayers[0].y);
     expect(dispY1).toBeCloseTo(0.5 / 1.3, 3);
 
@@ -171,7 +171,7 @@ test.describe("Canvas margin (pad) save", () => {
         .toBeCloseTo(dispY1, 4);
     }
     // Stored y never moved through all the cycling.
-    expect(await window.evaluate(() => window.__afterframeTest.getState().layers[0].y)).toBeCloseTo(y0, 4);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().leaves[0].anchor.v)).toBeCloseTo(y0, 4);
     await window.evaluate(() => window.__afterframeTest.setPad({})); // restore
   });
 

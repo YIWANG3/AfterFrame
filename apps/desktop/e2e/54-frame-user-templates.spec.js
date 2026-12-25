@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards, openTool, insert, insertText, panelOf } = require("./helpers/app");
+const { atPhoto, leafOf, putLayers } = require("./helpers/document");
 const { readRaw, difference } = require("./helpers/pixels");
 
 let app, window, userDataDir, mcpPort;
@@ -186,7 +187,7 @@ test("a click on a frame's text selects it; its row is shown, and it stays selec
   expect(id).not.toMatch(/^frame\//);
   expect(pasted.attachedLayers).toEqual(copied.attachedLayers);
   expect(pasted.artboardLayers.find((l) => l.id === id)?.kind).toBe("own");
-  expect(pasted.layers.find((l) => l.id === id)).toMatchObject({ text: "Canon EOS R6 Mark II", fromPreset: true, presetKey: null });
+  expect(leafOf(pasted, id)).toMatchObject({ text: "Canon EOS R6 Mark II", kind: "own", element: null });
   await closeEditor(window);
 });
 
@@ -204,7 +205,7 @@ test("with a frame on, a text on the photo is picked and dragged, and an undo pu
   await box.click();
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
 
-  const at = (s) => s.layers.find((l) => l.id === id);
+  const at = (s) => leafOf(s, id).anchor;
   const before = await rendered();
   const { x, y, width, height } = await box.boundingBox();
   await window.mouse.move(x + width / 2, y + height / 2);
@@ -213,15 +214,15 @@ test("with a frame on, a text on the photo is picked and dragged, and an undo pu
   await window.mouse.up();
   await expect.poll(async () => (await editorState()).historyIndex).toBe(before.historyIndex + 1);
   const moved = await rendered();
-  expect(at(moved).x).toBeGreaterThan(at(before).x);
-  expect(at(moved).y).toBeGreaterThan(at(before).y);
+  expect(at(moved).u).toBeGreaterThan(at(before).u);
+  expect(at(moved).v).toBeGreaterThan(at(before).v);
   expect(moved.attachedLayers).toContain(id);
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await editorState()).historyIndex).toBe(before.historyIndex);
   const back = await rendered();
-  expect(at(back).x).toBeCloseTo(at(before).x, 9);
-  expect(at(back).y).toBeCloseTo(at(before).y, 9);
+  expect(at(back).u).toBeCloseTo(at(before).u, 9);
+  expect(at(back).v).toBeCloseTo(at(before).v, 9);
   await closeEditor(window);
 });
 
@@ -386,16 +387,14 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
   // Settings is still open.
   await window.keyboard.press("Escape");
   await expect(window.locator("[data-settings-overlay]")).toHaveCount(0);
-  // 2400 px wide: the sticker 240 px, its shadow 96/1920 of that, 120 px.
+  // 2400×1600: the sticker 0.15 of the short side, 240 px, its shadow 144/1920 of it, 120 px.
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.setPad({ top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }));
-  await window.evaluate((sticker) => {
-    const shared = { fromPreset: true, opacity: 100, rotation: 0, zPosition: 1 };
-    window.__afterframeTest.setTestLayers([
-      { ...shared, id: "glow-text", type: "text", text: "Glow", fontFamily: "Inter", fontSize: 100, fontWeight: 600, align: "center", fillMode: "solid", fillColor: "#202020", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 0, shadowBlur: 0, glow: true, glowColor: "#00a000", glowOpacity: 100, glowBlur: 48, glowIntensity: 1, x: 0.25, y: 1.3 },
-      { ...shared, id: "shadow-sticker", type: "sticker", stickerPath: sticker, naturalWidth: 64, naturalHeight: 64, scale: 0.1, shadow: true, shadowColor: "#0000ff", shadowOpacity: 100, shadowX: 0, shadowY: 96, shadowBlur: 0, glow: false, glowBlur: 24, outlineWidth: 0, x: 0.5, y: 1.3 },
-    ]);
-  }, stickerPath);
+  const shared = { opacity: 100, rotation: 0 };
+  await putLayers(window, [
+    { ...shared, id: "glow-text", type: "text", text: "Glow", fontFamily: "Inter", fontSize: 150, fontWeight: 600, align: "center", fillMode: "solid", fillColor: "#202020", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 0, shadowBlur: 0, glow: true, glowColor: "#00a000", glowOpacity: 100, glowBlur: 72, glowIntensity: 1, at: await atPhoto(window, 0.25, 1.3) },
+    { ...shared, id: "shadow-sticker", type: "image", src: stickerPath, natural: { w: 64, h: 64 }, height: 0.15, shadow: true, shadowColor: "#0000ff", shadowOpacity: 100, shadowX: 0, shadowY: 144, shadowBlur: 0, glow: false, glowBlur: 36, outlineWidth: 0, at: await atPhoto(window, 0.5, 1.3) },
+  ]);
   // Its hit box, and the layer canvas has drawn it (R5's C4).
   await expect(window.locator('[data-editor-layer-wrapper="shadow-sticker"] > div').first()).toBeVisible();
   await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.nodes.some((node) => node.id === "shadow-sticker" && node.drawn) ?? false)).toBe(true);
@@ -432,16 +431,18 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
   // 2064×2400: the short side is 2064 px, not 1600.
   await openArtboardOn(PORTRAIT);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
-  const layerOf = async (type) => (await editorState()).layers.find((l) => l.type === type);
+  const layerOf = async (type) => (await editorState()).leaves.find((l) => l.type === type);
   await expect.poll(async () => (await layerOf("text"))?.text).toBe("Glow");
   const text = await layerOf("text");
   expect(text.glow).toBe(true);
-  // 100/1920 of 2400 px is 125 px, on a short side of 1600 px; here that is
-  // 161.25 px of 2064, 150/1920 of the photo's width.
-  expect(Math.abs(text.fontSize - 150)).toBeLessThan(0.5); // the preview is measured in whole px
-  expect(text.glowBlur / text.fontSize).toBeCloseTo(48 / 100, 6);
-  const sticker = await layerOf("sticker");
-  expect(sticker.shadowY / (sticker.scale * 1920)).toBeCloseTo(0.5, 6);
+  // 150/1920 of a short side of 1600 px is 125 px; here, of 2064 px, that is
+  // 161.25 px, 150/1920 of the photo's width, which is the short side here.
+  const { size, photo } = await window.evaluate(() => window.__afterframeTest.getLayout());
+  expect(Math.abs(text.fontSize / photo.w - 150)).toBeLessThan(0.5);
+  expect(text.glowBlur / text.fontSize).toBeCloseTo(72 / 150, 6);
+  const sticker = await layerOf("image");
+  // Against the width it is laid out at: its height is only what the template says.
+  expect(sticker.shadowY / (sticker.box.w * size.w * 1920)).toBeCloseTo(0.5, 6);
   const there = await savedColumn("shadow-portrait.png");
   expect(there.red).toBeGreaterThan(here.red * (2064 / 1600) - 4);
   expect(there.red).toBeLessThan(here.red * (2064 / 1600) + 4);

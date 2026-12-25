@@ -238,10 +238,10 @@ test.describe("Scene depth", () => {
       await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
       await waitForEditor(window, { preview: true, previewTimeout: 90_000 });
       expect((await lutState()).sourcePath).not.toMatch(/raw-edit-cache/);
-      await window.evaluate((stickerPath) => {
-        window.__afterframeTest.setTestLayers([{
-          id: "behind", type: "sticker", stickerPath, naturalWidth: 64, naturalHeight: 64,
-          scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+      await window.evaluate((src) => {
+        window.__afterframeTest.putLayers([{
+          id: "behind", type: "image", src, natural: { w: 64, h: 64 },
+          scale: 1, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
         }]);
       }, red);
       await openTool(window, "image");

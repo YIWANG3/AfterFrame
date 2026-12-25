@@ -11,6 +11,7 @@ const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool, insert, insertText } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
+const { leafOf } = require("./helpers/document");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
@@ -128,10 +129,7 @@ async function inkOnStage(app, window, id, color) {
   return count;
 }
 
-const placeOf = async (window, id) => {
-  const { x, y } = (await state(window)).layers.find((l) => l.id === id);
-  return { x, y };
-};
+const placeOf = async (window, id) => leafOf(await state(window), id).anchor;
 
 // How large a selected sticker is, wherever that is said: the size field (%), its hit box
 // and where the stage draws its picture (css px).
@@ -210,13 +208,12 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await expect.poll(() => layerCount(window), { timeout: 5_000 }).toBe(1);
 
     const s = await state(window);
-    const layer = s.layers[0];
-    expect(layer.type).toBe("sticker");
-    expect(layer.stickerPathKind).toBe("data");
-    expect(layer.handwriting?.text).toBe("让子弹飞");
-    expect(layer.handwriting?.provider).toBe("mock");
-    expect(layer.naturalWidth).toBeGreaterThan(0);
-    expect(layer.naturalHeight).toBeGreaterThan(0);
+    const layer = s.leaves[0];
+    expect(layer.type).toBe("image");
+    expect(layer.picture).toBe("data");
+    expect(layer.generation).toMatchObject({ kind: "handwriting", text: "让子弹飞", provider: "mock" });
+    expect(layer.natural.w).toBeGreaterThan(0);
+    expect(layer.natural.h).toBeGreaterThan(0);
   });
 
   test("by the keys: closed once it has made something, the focus is on its row again; added, in the sticker's panel", async () => {
@@ -260,7 +257,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await expect.poll(async () => (await heldGenerations(window)).waiting).toBe(1);
     await dragLayer(window, note, 0.1, 0.05);
     const moved = await placeOf(window, note);
-    expect(moved.x - before.place.x).toBeGreaterThan(0.05);
+    expect(moved.u - before.place.u).toBeGreaterThan(0.05);
     expect((await state(window)).historyIndex).toBe(before.step + 1);
 
     await releaseGenerations(window);
@@ -334,7 +331,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
   test("dropped into the margin it stays as large as it was, there and back", async () => {
     const id = await addHandwriting(window, "永");
     await sizeField(window).fill("8");
-    await expect.poll(async () => (await state(window)).layers.find((l) => l.id === id).scale).toBeCloseTo(0.08, 9);
+    await expect.poll(async () => leafOf(await state(window), id).scale).toBeCloseTo(0.08, 9);
     const { natural: { w: naturalWidth, h: naturalHeight } } = (await state(window)).leaves.find((l) => l.id === id);
     expect(naturalWidth / naturalHeight, "one character's ink").toBeLessThan(1.5);
     const onPhoto = await sizesOf(window, id);
@@ -364,13 +361,16 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await window.mouse.move(x + 12, y + 12, { steps: 6 });
     await window.mouse.up();
     await expect.poll(async () => (await state(window)).historyIndex).toBe(step + 1);
-    const { scale } = (await state(window)).layers.find((l) => l.id === id);
+    // The artboard is as wide as the photo, its one margin being below: so its box says how
+    // wide it is of the photo there too.
+    const widthInMargin = async () => leafOf(await state(window), id).box.w;
+    const scale = await widthInMargin();
     expect(scale).toBeGreaterThan(0.09);
     const resized = await sizesOf(window, id);
     expect(resized.field).toBe(Math.round(scale * 100));
     expectSizes(resized, onPhoto, "resized", scale / 0.08);
     await undo(window);
-    await expect.poll(async () => (await state(window)).layers.find((l) => l.id === id).scale).toBeCloseTo(0.08, 9);
+    await expect.poll(widthInMargin).toBeCloseTo(0.08, 9);
     expectSizes(await sizesOf(window, id), onPhoto, "the resize undone");
 
     await dragLayer(window, id, 0, -0.6);

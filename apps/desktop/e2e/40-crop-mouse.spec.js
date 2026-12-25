@@ -12,6 +12,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, openTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
+const { putLayers } = require("./helpers/document");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
@@ -326,7 +327,8 @@ test("a key released on the focused zoom slider keeps the redo steps, in a small
     await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
     // The photo is smaller on screen, and nothing of the edit is another.
     const smaller = await state();
-    for (const key of ["crop", "imageZoom", "freeAngle", "historyIndex", "historyLength"]) expect(smaller[key], key).toEqual(before[key]);
+    expect(smaller.photo.geometry, "geometry").toEqual(before.photo.geometry);
+    for (const key of ["imageZoom", "historyIndex", "historyLength"]) expect(smaller[key], key).toEqual(before[key]);
 
     await focusAfterDrag(slider);
     await ctx.window.keyboard.press("Shift");
@@ -694,11 +696,11 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   await expectWhole(nativeFile, "native");
 
   // A small text layer, in the middle: the canvas path.
-  await ctx.window.evaluate(() => window.__afterframeTest.setTestLayers([{
+  await putLayers(ctx.window, [{
     id: "canvas-path", type: "text", text: "Hm", fontFamily: "Inter", fontSize: 24, fontWeight: 800, align: "center",
     fillMode: "solid", fillColor: "#303030", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
-    opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: 0.5, y: 0.5,
-  }]));
+    opacity: 100, rotation: 0, glow: false, shadow: false, anchor: { u: 0.5, v: 0.5 },
+  }]);
   await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const canvasFile = path.join(narrowDir, "canvas.jpg");
   await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), canvasFile);

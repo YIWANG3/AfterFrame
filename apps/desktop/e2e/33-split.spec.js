@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, dismissToasts, pickTool } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 const { stitch, meanDiff, windowOf, spanOf, writeStriped, registerPhoto } = require("./helpers/slices");
 
 const W = 2400;
@@ -466,11 +467,11 @@ test.describe("Seamless split", () => {
     const s = await splitState(window);
     expect(s.count).toBe(2);
     // In the middle of the second panel.
-    await window.evaluate((layer) => window.__afterframeTest.setTestLayers([layer]), {
+    await putLayers(window, [{
       id: "words", type: "text", text: "HH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
       fillMode: "solid", fillColor: "#ff00ff", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
-      opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: s.rect.x + s.rect.width * 0.75, y: 0.5,
-    });
+      opacity: 100, rotation: 0, glow: false, shadow: false, anchor: { u: s.rect.x + s.rect.width * 0.75, v: 0.5 },
+    }]);
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
     await window.evaluate(() => window.__afterframeTest.waitForRender());
     const heicOut = path.join(tmp, "IMG_4021_split");

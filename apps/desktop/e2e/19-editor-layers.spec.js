@@ -5,6 +5,7 @@
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, openTool, pickTool, insert } = require("./helpers/app");
 const { captureElement, captureComposed, sampleComposedPixel } = require("./helpers/screenshot");
+const { ofFrame, putLayers, unplaced } = require("./helpers/document");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
@@ -27,7 +28,7 @@ test.describe("Depth-mask layer stacking", () => {
   const path = require("node:path");
   const sharp = require("sharp");
   let app, window, userDataDir, temp, textLayer;
-  const overlay = { id: "stack-overlay", type: "overlay", mode: "solid", color: "#000000", opacity: 100, coverage: 1 };
+  const overlay = { id: "stack-overlay", type: "shape", mode: "solid", color: "#000000", opacity: 100, coverage: 1 };
 
   test.beforeAll(async () => {
     temp = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-stack-"));
@@ -68,36 +69,36 @@ test.describe("Depth-mask layer stacking", () => {
 
   for (const kind of ["text", "sticker"]) {
     test(`${kind}: preview and export obey stack order with depth on/off and selection`, async () => {
-      const stickerPath = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64");
+      const red = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64");
       const layer = kind === "text"
-        ? { ...textLayer, id: "stack-text", type: "text", text: "MMMM", x: 0.5, y: 0.5,
+        ? { ...textLayer, id: "stack-text", type: "text", text: "MMMM", anchor: { u: 0.5, v: 0.5 },
             fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, opacity: 100,
             fontSize: 300, fontFamily: "Plus Jakarta Sans", fontWeight: 400, align: "center", rotation: 0 }
-        : { id: "stack-sticker", type: "sticker", stickerPath, naturalWidth: 64, naturalHeight: 64, scale: 0.3, x: 0.5, y: 0.5, rotation: 0, opacity: 100 };
-      for (const zPosition of [0.5, 1]) {
-        await window.evaluate(({ overlay, layer, zPosition }) => {
-          window.__afterframeTest.setTestLayers([overlay, { ...layer, zPosition }]);
+        : { id: "stack-sticker", type: "image", src: red, natural: { w: 64, h: 64 }, scale: 0.3, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100 };
+      for (const occlusion of [0.5, 1]) {
+        await window.evaluate(({ overlay, layer, occlusion }) => {
+          window.__afterframeTest.putLayers([overlay, { ...layer, occlusion }]);
           window.__afterframeTest.selectLayers([]);
-        }, { overlay, layer, zPosition });
+        }, { overlay, layer, occlusion });
         const wrapper = window.locator(`[data-editor-layer-wrapper='${layer.id}']`);
         await expect(wrapper).toBeVisible();
-        await expect.poll(() => masked(window, layer.id)).toBe(zPosition < 1);
+        await expect.poll(() => masked(window, layer.id)).toBe(occlusion < 1);
         await expect.poll(async () => (await redPixels(await captureElement(app, window, wrapper))).left).toBeGreaterThan(100);
         const shown = await redPixels(await captureElement(app, window, wrapper));
-        if (zPosition < 1) expect(shown.right).toBe(0);
+        if (occlusion < 1) expect(shown.right).toBe(0);
         else expect(shown.right).toBeGreaterThan(100);
 
         // Selecting must not lift a LOWER layer above the black overlay.
         await window.evaluate((id) => {
-          window.__afterframeTest.moveLayer(id, -1);
+          window.__afterframeTest.stepLayers([id], -1);
           window.__afterframeTest.selectLayers([id]);
         }, layer.id);
         await expect.poll(async () => (await redPixels(await captureElement(app, window, wrapper))).left).toBe(0);
-        await window.evaluate((id) => window.__afterframeTest.moveLayer(id, 1), layer.id);
+        await window.evaluate((id) => window.__afterframeTest.stepLayers([id], 1), layer.id);
         await expect.poll(async () => (await redPixels(await captureElement(app, window, wrapper))).left).toBeGreaterThan(100);
       }
       // Compare to the real export pipeline, with the depth mask active.
-      await window.evaluate(({ overlay, layer }) => window.__afterframeTest.setTestLayers([overlay, { ...layer, zPosition: 0.5 }]), { overlay, layer });
+      await putLayers(window, [overlay, { ...layer, occlusion: 0.5 }]);
       await expect.poll(() => masked(window, layer.id)).toBe(true);
       const exportPath = path.join(temp, `${kind}.png`);
       await window.evaluate((p) => window.__afterframeTest.saveAs(p), exportPath);
@@ -176,10 +177,10 @@ test.describe("Glow sizes", () => {
     const base = await window.evaluate(() => window.__afterframeTest.addTextLayer("I"));
     const square = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64");
     await window.evaluate(({ id, square, TEXT_Y, STICKER_Y }) => {
-      const glow = { glow: true, glowColor: "#0000ff", glowOpacity: 100, glowBlur: 72, glowIntensity: 1, shadow: false, rotation: 0, opacity: 100, zPosition: 1, x: 0.5 };
-      window.__afterframeTest.setTestLayers([
-        { ...glow, id, type: "text", text: "I", fontFamily: "Inter", fontSize: 420, fontWeight: 800, align: "center", fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadowX: 0, shadowY: 0, shadowBlur: 0, y: TEXT_Y },
-        { ...glow, id: "glow-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.15, shadowX: 0, shadowY: 0, shadowBlur: 0, y: STICKER_Y },
+      const glow = { glow: true, glowColor: "#0000ff", glowOpacity: 100, glowBlur: 72, glowIntensity: 1, shadow: false, rotation: 0, opacity: 100 };
+      window.__afterframeTest.putLayers([
+        { ...glow, id, type: "text", text: "I", fontFamily: "Inter", fontSize: 420, fontWeight: 800, align: "center", fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadowX: 0, shadowY: 0, shadowBlur: 0, anchor: { u: 0.5, v: TEXT_Y } },
+        { ...glow, id: "glow-sticker", type: "image", src: square, natural: { w: 64, h: 64 }, scale: 0.15, shadowX: 0, shadowY: 0, shadowBlur: 0, anchor: { u: 0.5, v: STICKER_Y } },
       ]);
       window.__afterframeTest.selectLayers([]);
     }, { id: base.id, square, TEXT_Y, STICKER_Y });
@@ -257,7 +258,7 @@ test.describe("Golden: text layers", () => {
 
   test("reorder: move first layer up one → order swaps", async () => {
     const before = (await state(window)).leaves.map((l) => l.id);
-    await window.evaluate((id) => window.__afterframeTest.moveLayer(id, +1), before[0]);
+    await window.evaluate((id) => window.__afterframeTest.stepLayers([id], +1), before[0]);
     await expect.poll(() => firstId(window), { timeout: 5000 }).toBe(before[1]);
     const after = (await state(window)).leaves.map((l) => l.id);
     expect(after).toEqual([before[1], before[0]]);
@@ -305,7 +306,7 @@ test.describe("Overlay layers", () => {
 
     const beforeOrder = (await state(window)).leaves.map((layer) => layer.id);
     expect((await state(window)).leaves.every((layer) => layer.type === "shape")).toBe(true);
-    await window.evaluate((id) => window.__afterframeTest.moveLayer(id, 1), beforeOrder[0]);
+    await window.evaluate((id) => window.__afterframeTest.stepLayers([id], 1), beforeOrder[0]);
     await expect.poll(async () => (await state(window)).leaves[0]?.id, { timeout: 5000 }).toBe(beforeOrder[1]);
 
     const sourcePixel = () => window.evaluate(() => window.__afterframeTest.sampleSourcePixel(0.5, 0.9));
@@ -508,9 +509,9 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
     await openEditorOn(window, row, "artboard");
-    const frame = async () => (await state(window)).layers.filter((l) => l.fromPreset);
+    const frame = async () => (await state(window)).leaves.filter(ofFrame);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
-    await expect.poll(async () => (await frame()).map((l) => l.type)).toEqual(["overlay", "sticker", "text"]);
+    await expect.poll(async () => (await frame()).map((l) => l.type)).toEqual(["shape", "image", "text"]);
     const [scrim, ...rest] = await frame();
     for (const { id } of rest) {
       await window.evaluate((i) => window.__afterframeTest.deleteLayer(i), id);
@@ -525,7 +526,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     await openTool(window, "artboard");
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state(window)).board.size.aspect).toBe("1:1");
-    expect(await frame()).toEqual([edited]);
+    expect((await frame()).map(unplaced)).toEqual([unplaced(edited)]);
   });
 });
 

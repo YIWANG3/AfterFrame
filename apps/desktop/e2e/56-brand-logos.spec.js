@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards, openTool } = require("./helpers/app");
+const { isCameraLogo, isPersonalLogo, leafOf, onPhoto } = require("./helpers/document");
 const { sqlite } = require("./helpers/sqlite");
 
 test.describe.configure({ mode: "serial" });
@@ -48,9 +49,14 @@ const profile = () => window.evaluate(() => window.mediaWorkspace.getWatermarkPr
 const importLogo = (options) => window.evaluate((o) => window.mediaWorkspace.importPersonalLogo(o), options).then((res) => res.logo);
 const stubDialog = (files) => app.evaluate(({ dialog }, picked) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: picked }); }, files);
 // Camera logo layers (not my custom ones), in the order placed.
-const cameraLogoLayers = async () => (await editorState()).layers.filter((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
+const cameraLogoLayers = async () => (await editorState()).leaves.filter(isCameraLogo);
 const cameraLogoLayer = async () => (await cameraLogoLayers())[0] || null;
-const aspectOf = (layer) => layer.naturalWidth / layer.naturalHeight;
+const aspectOf = ({ natural }) => natural.w / natural.h;
+// Where the middle of a layer is, in fractions of the photo, once what was done is drawn.
+const placeOf = async ({ id }) => {
+  await window.evaluate(() => window.__afterframeTest.waitForRender());
+  return onPhoto(await editorState(), id);
+};
 // The camera logos the user put on the artboard, as the document has them, drawn or not.
 const ownCameraLogos = () => window.evaluate(() => window.__afterframeTest.getDocument().artboards[0].children
   .filter((node) => node.place && node.source?.kind === "brand-logo"));
@@ -117,7 +123,8 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   await expect.poll(cameraLogoLayer).not.toBeNull();
   const canon = await cameraLogoLayer();
   expect(aspectOf(canon)).toBeGreaterThan(3); // the wordmark
-  const rightEdge = canon.x + canon.scale / 2;
+  // bar-id has no margins at the sides: the artboard is as wide as the photo.
+  const rightEdge = canon.box.x + canon.box.w;
   // Frame text names the camera as the app does: Canon's R6m2 is the R6 Mark II.
   expect((await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
 
@@ -141,12 +148,13 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", round.id);
   await expect.poll(async () => aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
   const mine = await cameraLogoLayer();
-  expect(mine.x + mine.scale / 2).toBeCloseTo(rightEdge, 3); // same right end
+  expect(mine.box.x + mine.box.w).toBeCloseTo(rightEdge, 3); // same right end
+  const middle = await placeOf(mine);
   expect((await profile()).brandLogos).toEqual({ canon: round.id });
 
   const out = path.join(tmp, "canon-mine.jpg");
   await window.evaluate(async (p) => { await window.__afterframeTest.saveAs(p); }, out);
-  expect(await darkAt(out, { x: mine.x * 2400, y: mine.y * 1600 })).toBe(true); // dark on the white bar
+  expect(await darkAt(out, { x: middle.x * 2400, y: middle.y * 1600 })).toBe(true); // dark on the white bar
 
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await choose(camera(), null);
@@ -162,7 +170,7 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
 test("every Canon photo gets the brand's logo, in the editor and through an agent's apply_frame", async () => {
   await openArtboardOn(OTHER_CANON, "bar-id");
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
-  const placed = await cameraLogoLayer();
+  const placed = await placeOf(await cameraLogoLayer());
   await closeEditor(window);
 
   const row = await rowFor(OTHER_CANON);
@@ -187,7 +195,7 @@ test("a model logo is that model's alone; a mark placed from the brand row stays
   await brandRow().locator("[data-place-camera-logo]").first().click();
   await expect.poll(async () => (await cameraLogoLayers()).length).toBe(2);
   const fromBrandRow = (await cameraLogoLayers())[1];
-  expect(fromBrandRow.logoRef.scope).toBe("brand");
+  expect(fromBrandRow.source.logoRef.scope).toBe("brand");
   expect(aspectOf(fromBrandRow)).toBeCloseTo(1, 1); // the brand's (round), not the model's
   await closeEditor(window);
 
@@ -270,7 +278,7 @@ test("custom logos: uploaded from their row, several at once, for every photo, n
   const before = (await profile()).brandLogos;
   await openArtboardOn(CANON);
   await customRow().locator("[data-import-my-logo]").click();
-  await expect.poll(async () => (await editorState()).layers.filter((l) => l.logoRef?.source === "personal").length).toBe(1); // placed
+  await expect.poll(async () => (await editorState()).leaves.filter(isPersonalLogo).length).toBe(1); // placed
   signature = (await window.evaluate(() => window.mediaWorkspace.listPersonalLogos())).logos.find((l) => l.name === "Signature");
   expect(signature).toMatchObject({ kind: "custom" });
   await openTool(window, "artboard"); // what was placed is selected
@@ -286,7 +294,7 @@ test("custom logos: uploaded from their row, several at once, for every photo, n
   await customRow().locator("[data-import-my-logo]").click();
   // Two SVGs through sharp: 4 s on a quick runner, past 15 s on a slow one.
   await expect(customRow().locator("[data-my-logo]")).toHaveCount(3, { timeout: 30_000 });
-  expect((await editorState()).layers.filter((l) => l.logoRef?.source === "personal")).toHaveLength(1);
+  expect((await editorState()).leaves.filter(isPersonalLogo)).toHaveLength(1);
   await closeEditor(window);
 });
 
@@ -294,17 +302,17 @@ test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the 
   await openArtboardOn(HASSELBLAD);
   await expect(brandRow().locator("[data-place-camera-logo]")).toHaveCount(3);
   await brandRow().locator('[data-place-camera-logo][data-mark="symbol"]').click();
-  await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("symbol");
+  await expect.poll(async () => (await cameraLogoLayer())?.source.logoRef.variant).toBe("symbol");
   expect(aspectOf(await cameraLogoLayer())).toBeLessThan(2); // the H
   await window.keyboard.press("Delete");
   await brandRow().locator('[data-place-camera-logo][data-mark="wordmark"]').click();
-  await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("wordmark");
+  await expect.poll(async () => (await cameraLogoLayer())?.source.logoRef.variant).toBe("wordmark");
   expect(aspectOf(await cameraLogoLayer())).toBeGreaterThan(5); // HASSELBLAD
   await window.keyboard.press("Delete");
   const christmas = brandRow().getByRole("button", { name: "Hasselblad Christmas watermark" });
   await expect(christmas).toHaveAttribute("data-mark", "christmas");
   await christmas.click();
-  await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("christmas");
+  await expect.poll(async () => (await cameraLogoLayer())?.source.logoRef.variant).toBe("christmas");
   expect(aspectOf(await cameraLogoLayer())).toBeCloseTo(1.718, 2);
   await openTool(window, "artboard"); // what was placed is selected
   const pixels = await christmas.locator("img").evaluate(async (img) => {
@@ -326,9 +334,10 @@ test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the 
   const out = path.join(tmp, "christmas.jpg");
   await window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
   const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
-  const w = placed.scale * info.width;
-  const x = Math.round(placed.x * info.width + (270 / 550 - 0.5) * w);
-  const y = Math.round(placed.y * info.height + (16 / 320 - 0.5) * w / aspectOf(placed));
+  // No margins: the artboard, which its box is in fractions of, is the photo and the file.
+  const w = placed.box.w * info.width;
+  const x = Math.round((placed.box.x + placed.box.w / 2) * info.width + (270 / 550 - 0.5) * w);
+  const y = Math.round((placed.box.y + placed.box.h / 2) * info.height + (16 / 320 - 0.5) * w / aspectOf(placed));
   const at = (y * info.width + x) * info.channels;
   expect(data[at]).toBeGreaterThan(150);
   expect(data[at] - data[at + 2]).toBeGreaterThan(55);
@@ -460,7 +469,7 @@ test("a camera logo of mine from the panel follows the camera's choice, as heavy
   await brandRow().locator("[data-place-camera-logo]").first().click();
   await expect.poll(async () => (await ownCameraLogos()).length).toBe(1);
   const [mine] = await ownCameraLogos();
-  const layerOf = async () => (await editorState()).layers.find((layer) => layer.id === mine.id) ?? null;
+  const layerOf = async () => leafOf(await editorState(), mine.id) ?? null;
   await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(1.2, 1);
   const before = await boxOf(mine.id);
 
