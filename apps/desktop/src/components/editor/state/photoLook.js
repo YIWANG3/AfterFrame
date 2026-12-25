@@ -3,11 +3,11 @@
 // of a background that is made of it. A picture is put in place of another only once all of
 // that is there, so that no frame has the one without the other.
 
-import { legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
 import { boardOf, photoOf } from "../doc/commands";
 import { fillToLegacy, lutToLegacy } from "../doc/legacy";
 import { leavesOn } from "../doc/nodeTree";
 import { sourceIdOf } from "../doc/photoSources";
+import { editOf } from "../render/editOf";
 import { turnedPreview } from "./photoPictures";
 
 const isBehind = ({ occlusion }) => !!occlusion && occlusion.z < 1;
@@ -22,11 +22,11 @@ const isBehind = ({ occlusion }) => !!occlusion && occlusion.z < 1;
  */
 export function lookOf(doc, { picture, pixelPath, wantsColors }) {
   const { geometry, adjustments } = photoOf(doc);
-  const { quarterTurns, flipX, flipY, freeAngle, overflow } = legacyFromGeometry(geometry);
+  const { quarterTurns, flipX, flipY, freeAngle } = editOf(geometry);
   return {
     sid: sourceIdOf(doc), picture, pixelPath,
     lut: lutToLegacy(adjustments),
-    turns: { quarterTurns, flipX, flipY, freeAngle, crop: geometry.crop, overflow },
+    turns: { quarterTurns, flipX, flipY, freeAngle, crop: geometry.crop, overflow: geometry.overflow },
     hasDepth: leavesOn(doc, "photo").some(isBehind),
     hasColors: wantsColors || fillToLegacy(boardOf(doc).fill)?.mode === "palette",
   };

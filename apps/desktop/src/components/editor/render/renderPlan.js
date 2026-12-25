@@ -7,15 +7,16 @@
 // Its whole pixels are latticeOf's (R2's C4).
 
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
-import { affine, d4Dims, d4Invert, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
+import { affine, d4Dims, d4Invert, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
 import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
 import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
 import { groupsAround, shownLeaves } from "../doc/nodeTree";
-import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
+import { canvasActive, canvasMockupAsset } from "../imageMath";
 import { steady } from "../../../utils/math";
+import { editOf } from "./editOf";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 const EDGES = ["top", "right", "bottom", "left"];
@@ -357,9 +358,6 @@ export function planDocument(doc, layout, target, env = {}) {
   refuseClips(board.children);
   const photo = photoOf(doc);
 
-  // The edit as the save before the plan has it (transition.state, savedEdit).
-  const { normalizedCrop: _box, aspectKey: _key, customAspect: _custom, ...turns } = legacyFromGeometry(photo.geometry);
-  const normalizedCrop = getNormalizedCrop({ ...turns, crop: photo.geometry.crop });
   const canvas = { pad: board.size.pad, aspect: board.size.aspect, mockup: layout.camera ?? null };
   const drawn = canvasActive(canvas);
   const asset = canvasMockupAsset(canvas);
@@ -389,7 +387,7 @@ export function planDocument(doc, layout, target, env = {}) {
   const behind = (!thumbnail || !!seenDepth) && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
   const adjust = adjustOf(photo);
 
-  const image = imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children });
+  const image = imagePlan({ photo, picture, s1, frames, lattice, drawn, adjust, children });
   if (behind) image.masks = { depth: { feather: featherOf(doc), ...(lattice && depthOf(image, drawn, seenDepth)) } };
 
   return {
@@ -437,8 +435,6 @@ function layerPlan(doc, layout, target, env) {
     throw new RangeError("planDocument: a plain layer is cut of a picture of the photo, turned: its { w, h } is the target's tier");
   }
   if (stage === "before-lut" && !(target.maxEdge > 0)) throw new RangeError("planDocument: a layer before its LUT is drawn `maxEdge` long");
-  const { normalizedCrop: _box, aspectKey: _key, customAspect: _custom, ...turns } = legacyFromGeometry(photo.geometry);
-  const normalizedCrop = getNormalizedCrop({ ...turns, crop: photo.geometry.crop });
   const picture = env.sources?.[photo.source.sid] ?? null;
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
 
@@ -454,14 +450,13 @@ function layerPlan(doc, layout, target, env) {
   }
   const size = drawn?.size ?? null;
   const adjust = stage === "plain" ? adjustOf(photo) : [];
-  const { quarterTurns, flipX, flipY, freeAngle } = turns;
   const image = {
     op: "image",
     id: photo.id,
     source: {
       sid: photo.source.sid,
       tier: s1 ? (picture.downsampled ? "preview" : "full") : null,
-      edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop },
+      edit: editOf(photo.geometry),
       cut: drawn?.cut ?? null,
       matrix: drawn?.matrix ?? null,
       exactBlit: false,
@@ -597,9 +592,10 @@ function thumbnailLattice(frames, layout, { board, s1, photo, maxEdge = Infinity
  *     subject (depthOf), else null: `matrix` the photo's own (source.matrix), `s1` a
  *     thumbnail's, of the photo the field is of
  */
-function imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children }) {
+function imagePlan({ photo, picture, s1, frames, lattice, drawn, adjust, children }) {
   const tier = s1 ? (picture.downsampled ? "preview" : "full") : null;
-  const { quarterTurns, flipX, flipY, freeAngle } = turns;
+  const edit = editOf(photo.geometry);
+  const { quarterTurns, freeAngle, flipX, flipY, normalizedCrop } = edit;
   const toTarget = lattice?.toTarget ?? null;
   const saved = frames && rasterize(frames, 1);
   return {
@@ -608,7 +604,7 @@ function imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice,
     source: {
       sid: photo.source.sid,
       tier,
-      edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop },
+      edit,
       sharp: { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop },
       lattice: frames ? fileLattice(frames, saved, tier) : { expected: null },
       cut: lattice?.cut ?? null,
