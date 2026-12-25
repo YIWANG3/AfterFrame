@@ -94,7 +94,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   const Editor = () => {
     const edits = useEditDocument(useEditorView());
     const {
-      edit, layout, editRef, apply, mapHistory, hasBegunRef, setPhoto, command, applyDoc, commitCurrent, historyIndexRef,
+      edit, layout, editRef, apply, mapHistory, hasBegunRef, setPhoto, command, applyDoc, commitCurrent, layoutOf, historyIndexRef,
     } = edits;
     const carried = useCarriedCrop({ previewSource: source, editRef, apply, mapHistory });
     useLayoutEffect(() => {
@@ -104,7 +104,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     const board = layout?.size ? exportPixelsOf(edit.doc, layout, { w: source.width, h: source.height }, { native: true }) : null;
     const split = useSplitTool({
       active: tool === "split", doc: edit.doc, layout, board, box,
-      history: { command, applyDoc, commitCurrent, live: () => editRef.current, index: () => historyIndexRef.current },
+      history: { command, applyDoc, commitCurrent, layoutOf, live: () => editRef.current, index: () => historyIndexRef.current },
       pointFromClient: (x, y) => ({ x, y }),
     });
     return { ...edits, split, carried, box };
@@ -138,6 +138,8 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     // The header's "Edited".
     get edited() { return now.edited; },
     selectTool: (next) => { tool = next; render(); },
+    // Several things done before the next render.
+    inOneTick: run,
     // Another rendition of the photo.
     show(next) {
       source = next;
@@ -331,6 +333,22 @@ describe("the split's own edits", () => {
     // About its centre, which is too near the left edge for that: at the edge.
     expect(small.x + small.width / 2).toBeLessThan(1000 / 2600);
     expect(editor.region.x).toBeCloseTo(0, 9);
+  });
+
+  it("a ratio or a count in the tick of an undo is of the artboard that is back by then, not of the one shown", () => {
+    for (const pick of [(e) => e.split.commitAspect("1:1"), (e) => e.split.commitCount(2)]) {
+      const [apart, together] = [(undo) => { editor.inOneTick(undo); editor.inOneTick(pick); }, (undo) => editor.inOneTick((e) => { undo(e); pick(e); })].map((run) => {
+        editor = openEditor();
+        editor.selectTool("split");
+        editor.dragRegion(-40);
+        editor.record(LEFT_HALF); // of another shape: the region is the default one
+        expect(editor.slices.auto).toBe(true);
+        run((e) => e.undo());
+        return editor.slices;
+      });
+      expect(apart).toMatchObject({ auto: false, region: expect.anything() });
+      expect(together).toEqual(apart);
+    }
   });
 
   it("Reset makes the region the default one again, and can be undone", () => {

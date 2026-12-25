@@ -43,7 +43,6 @@ import { attachNode } from "./editor/doc/newNodes";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
-import { shownBasisOf } from "./editor/doc/shownBasis";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { clampedGeometry, freedGeometry } from "./editor/render/editOf";
 import { plainCutOf } from "./editor/render/plainLayer";
@@ -257,8 +256,6 @@ export default function EditorOverlay({
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
     edit, editRef, geometryRef, edited: editIsEdited, onItsWay,
-    editorState,
-    layers,
     layout: editLayout, layoutRef, offBoard,
     depthFeather, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, hasBegunRef, untouchedGeometryRef, partsNow,
@@ -266,7 +263,7 @@ export default function EditorOverlay({
     changeSource, newSid, knowSource, knownSources, sourceFiles, getProblems: getDocumentProblems, blobs,
     copyNodes, canCopy, hasCopied, paste,
     mapHistory, apply: applyState, applyDoc: applyDocEdit, record: recordState, recordGeometry, commitCurrent,
-    browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, contextOf, crossings,
+    browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, layoutOf, contextOf, crossings,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
@@ -289,9 +286,6 @@ export default function EditorOverlay({
   const openingKey = openingOf({ output, source });
   const owner = open ? openingKey : null;
   const [compareState, setCompareState] = useState(null); // { afterPath, layout: "side"|"stack", name? }
-  // Stored layers ⇄ the output on screen, for what writes a layer's fields: set below,
-  // once this render has derived the output.
-  const displayBasisRef = useRef(null);
   // What is selected, of the whole document, whatever picks it.
   const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
   // What a group and several of them have in the right card.
@@ -720,13 +714,6 @@ export default function EditorOverlay({
     if (hasBegunRef.current && sourceImage && onOriginal) setEditedPhoto(editedPhoto());
   }, [sourceImage]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Layers are STORED on the whole photo; the canvas shows them on the output, the crop with
-  // its margins. The way between is read of the document (its photo's geometry, the pixels
-  // the history reads the layers with, the artboard's layout: doc/shownBasis.js), not of the
-  // preview.
-  const shownBasis = shownBasisOf({ geometry, s1: edit.transition.s1, layout: editLayout });
-  displayBasisRef.current = shownBasis;
-
   // What the inspector shows of a layer and writes of it, and the words typed on the canvas:
   // the document's own nodes and the template's elements. (So is what the canvas, the arrow
   // keys and the align bar move: useLayerGestures, useSelectionEdits.)
@@ -796,7 +783,7 @@ export default function EditorOverlay({
   const splitTool = useSplitTool({
     active: mode === "split", doc: edit.doc, layout: editLayout, board: splitBoard, box: splitBox,
     history: {
-      command: documentCommand, applyDoc: applyDocEdit, commitCurrent, live: () => editRef.current, index: () => historyIndexRef.current,
+      command: documentCommand, applyDoc: applyDocEdit, commitCurrent, layoutOf, live: () => editRef.current, index: () => historyIndexRef.current,
     },
     pointFromClient,
   });
@@ -1084,8 +1071,8 @@ export default function EditorOverlay({
   // Of the parts of an edit (useEditDocument's partsNow), the one there is or as it was opened.
   const savedOf = ({ doc, ...parts }) => ({
     ...savedEdit({
-      ...parts, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: !!recipe }),
-      exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), lutRevision: lutTool.versionOf(parts.state.lut?.id),
+      ...contextOf(doc), ...parts, doc, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: !!recipe }),
+      exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), lutRevision: lutTool.versionOf(lutOf(photoOf(doc).adjustments)?.id),
     }),
     depthField, rendition: savedPictureOf(doc),
   });
@@ -1110,7 +1097,7 @@ export default function EditorOverlay({
     source, originPath, original,
     shownEdit: {
       ...savedEdit({
-        state: editorState, layers, groups: savedGroups(edit.doc, { offBoard, isAgain: !!recipe }), depthFeather, layout: editLayout, offBoard,
+        ...contextOf(edit.doc), doc: edit.doc, layout: editLayout, offBoard, depthFeather, groups: savedGroups(edit.doc, { offBoard, isAgain: !!recipe }),
         exportScale: savedScale, lutRevision: lutTool.versionOf(lut?.id),
       }),
       depthField, rendition: savedPictureOf(edit.doc),
@@ -1184,7 +1171,7 @@ export default function EditorOverlay({
     sids: [...new Set([...Object.keys(edit.doc.sources), ...Object.keys(known)])],
     sizes: { ...known, ...(s1 && { [sid]: s1 }) },
     plain, whenGraded: lutTool.whenGraded,
-    envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
+    envRef: layoutEnvRef, layoutOf,
   });
 
   // What a picture of the photo is seen with, made for one before it is shown.
@@ -1274,7 +1261,7 @@ export default function EditorOverlay({
   // turn with the frame's changes that wait, which would otherwise land on it, and the view
   // fitted to its new shape.
   function rotateBoard() {
-    return frameTurns.take(() => changeFrame(() => documentCommand((doc) => rotateArtboard(doc, editRef.current.transition.layoutOf(doc)))));
+    return frameTurns.take(() => changeFrame(() => documentCommand((doc) => rotateArtboard(doc, layoutOf(doc)))));
   }
 
   // The size the artboard is exported at, as asked (artboardCommands.setExportScale): one step.
@@ -1469,7 +1456,7 @@ export default function EditorOverlay({
   testBagRef.current = testHooks() && {
     executeSaveRef, previewSource, editBegun, hasBegunRef, sourceImageRef,
     depthAdopting, card, panel, t, layersLocked,
-    edit, editRef, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand, commandCoalesced,
+    edit, editRef, contextOf, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand, commandCoalesced,
     cropView, cropViewRef, setCropView, artboardView,
     cropRect, shownNodes, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, photoBox: framed ? photoBox : screenOutputView?.contentRect ?? null, viewTransform: shownTransform, placement, viewportSize,

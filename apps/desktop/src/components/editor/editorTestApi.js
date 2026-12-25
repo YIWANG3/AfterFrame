@@ -812,7 +812,7 @@ export function createEditorTestApi(latest, hooks) {
     // the order given (doc/testing/givenNodes.js): in one step, done when it returns, as
     // command has it. `add`: with what there is, which stays where it is.
     putLayers: (h, nodes, { add = false } = {}) => (
-      isStep(h, (doc) => putNodes(doc, nodes, { ...h.editRef.current.transition.contextOf(doc), add }))
+      isStep(h, (doc) => putNodes(doc, nodes, { ...h.contextOf(doc), add }))
     ),
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
@@ -853,13 +853,13 @@ export function createEditorTestApi(latest, hooks) {
       const { cropRect, imageZoom, imageOffsetX, imageOffsetY } = cropOnStage(h);
       const doc = h.editRef?.current.doc;
       const layout = h.layoutRef?.current;
-      const { doc: shownDoc, transition } = h.edit ?? {};
+      const shownDoc = h.edit?.doc;
       return {
         // The edit as it is now, of its document: the photo's node and the artboard's, each
         // without what is in it, and the template's instance or null.
         ...(doc ? partsOf(doc) : NO_PARTS),
         // What was drawn on them by the last render (drawnLeavesOf).
-        leaves: transition ? drawnLeavesOf(shownDoc, transition.contextOf(shownDoc)) : [],
+        leaves: shownDoc ? drawnLeavesOf(shownDoc, h.contextOf(shownDoc)) : [],
         // What the right card is at (state/useRightCard.js): "properties", "crop" or "split",
         // and whether that was gone into from a panel, not what the photo was opened in; the
         // page open in Properties, or null; and what it shows (its data-editor-panel): the
@@ -1073,8 +1073,8 @@ export function createEditorTestApi(latest, hooks) {
     // The mean colour of the picture each of these is drawn of, as last rendered: { [id]:
     // [r, g, b] }, a logo's that is of one colour or tinted to one; null where there is none.
     inksOf: async (h, ids) => {
-      const { doc, transition } = h.edit;
-      const inks = await inksOf(seenLeaves(doc, transition.layoutOf(doc)).filter(({ id }) => ids.includes(id)), h.blobs);
+      const { doc } = h.edit;
+      const inks = await inksOf(seenLeaves(doc, h.contextOf(doc).layout).filter(({ id }) => ids.includes(id)), h.blobs);
       return Object.fromEntries(ids.map((id) => [id, inks[id] ?? null]));
     },
     // What a frame's resource of `kind` (logos, fonts, stickers, mockups) is asked for

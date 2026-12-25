@@ -87,9 +87,9 @@ function mount(patch = {}, strict = false) {
         output: item, outputPath, outputVersion: source === item ? "as loaded" : "as opened",
         source, originPath,
         original, onSaveComplete, pushToast, joinFolder,
-        shownEdit: { layers, rendition: renditionOf(sidNow()) }, shownSid: sidNow(),
+        shownEdit: { leaves: layers, rendition: renditionOf(sidNow()) }, shownSid: sidNow(),
         buildSave,
-        savedEdit: () => ({ layers: edit.layers, rendition: renditionOf(sidNow()) }),
+        savedEdit: () => ({ leaves: edit.layers, rendition: renditionOf(sidNow()) }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : values?.w ? `${key} ${values.w} × ${values.h}` : key),
         settle,
@@ -773,7 +773,7 @@ describe("a save of an edit that is opened again", () => {
   // As it is open, once it is known that the file holds `layers`.
   function reopen({ holds = [layer("one")], ...patch } = {}, strict = false) {
     const host = mount({ source: { ...photo, asset_id: "s", image_path: S }, layers: [layer("one")], again: AGAIN, ...patch }, strict);
-    host.result.original.holds(host.result.original.stay, holds && outputOf({ layers: holds }));
+    host.result.original.holds(host.result.original.stay, holds && outputOf({ leaves: holds }));
     return host;
   }
   const said = () => pushToast.mock.calls.map(([toast]) => [toast.title, toast.message]);
@@ -783,7 +783,7 @@ describe("a save of an edit that is opened again", () => {
     expect(host.result.hasChanges).toBe(false);
     await host.result.handleOverwrite();
     expect(confirm).not.toHaveBeenCalled();
-    host.result.original.holds(host.result.original.stay, outputOf({ layers: [layer("one")] }));
+    host.result.original.holds(host.result.original.stay, outputOf({ leaves: [layer("one")] }));
     expect(host.render({}).hasChanges).toBe(true);
     expect(host.render({ layers: [layer("one")] }).hasChanges).toBe(false);
     // What the file has is another picture than the edit makes by now: a LUT's file replaced.

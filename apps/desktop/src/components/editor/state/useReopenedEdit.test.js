@@ -9,7 +9,13 @@ vi.mock("../doc/layout", async (original) => ({ ...(await original()), needsReso
 // What of the document speaks against it: openRecipe.test.js.
 vi.mock("../openRecipe", async (original) => ({ ...(await original()), overwriteReasonOf: (recipe, { refused = null }) => refused }));
 
+import { createGroup } from "../../../../shared/editDocument.mjs";
 import { effectHost } from "../../../testing/effectHost";
+import { lutOf, setLut } from "../doc/canvasCommands";
+import { photoOf } from "../doc/commands";
+import { newText } from "../doc/newNodes";
+import { withChildren } from "../doc/nodeTree";
+import { blankDoc } from "../doc/photoDoc";
 import { OPENING_TOASTS } from "../openRecipe";
 import { outputOf } from "./savedOutput";
 import { useHeldOriginal } from "./useHeldOriginal";
@@ -18,8 +24,9 @@ import { useReopenedEdit } from "./useReopenedEdit";
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
 const FIELD = { renditionKey: "of s.jpg", modelKey: "m", canvas: {} };
 const PICTURE = { renditionKey: "of s.jpg" };
-const FRONT = { id: "front", type: "text", text: "front", zPosition: 1 };
-const BEHIND = { id: "behind", type: "text", text: "behind", zPosition: 0.5 };
+const ANCHOR = { u: 0.5, v: 0.5 };
+const FRONT = newText({ text: "front", anchor: ANCHOR }, { id: "front" });
+const BEHIND = newText({ text: "behind", anchor: ANCHOR, occlusion: { mask: "depth", invert: false, z: 0.5 } }, { id: "behind" });
 const LUT = { id: "l", name: "L", strength: 1 };
 const recipeOf = ({ maskKeys = null, ...more } = {}) => ({ recipe: { render: { maskKeys } }, missing: [], lut: null, ...more });
 const WITH_DEPTH = recipeOf({ maskKeys: { s1: {} } });
@@ -37,20 +44,29 @@ beforeEach(() => {
   toasts = [];
 });
 
-// The editor around it: `layers` and `lut` as they are by now, `opened` as they were opened.
+// The parts of an edit (useEditDocument's partsNow) with these on the photo, and what of them
+// goes into the file, as savedOf has it: enough of each to tell it by, and with its depth.
+const NOTHING_LAID_OUT = { texts: {}, logos: {}, resolved: {} };
+const partsOf = ({ nodes, lut, offBoard = [] }) => {
+  const doc = setLut(blankDoc({ s1: { w: 6000, h: 4000 } }), lut);
+  return { doc: withChildren(doc, photoOf(doc).id, nodes), layout: NOTHING_LAID_OUT, offBoard };
+};
+const savedOf = ({ doc }) => ({ leaves: photoOf(doc).children.map(({ id, occlusion }) => ({ id, z: occlusion?.z ?? 1 })), lut: lutOf(photoOf(doc).adjustments) });
+const outputWith = (nodes, more) => outputOf({ ...savedOf(partsOf({ nodes, lut: null })), ...more });
+
+// The editor around it: `nodes` and `lut` as they are by now, `opened` as they were opened.
 function mount(patch = {}) {
-  const asOpened = { layers: patch.layers ?? [FRONT], lut: patch.lut ?? null };
+  const asOpened = { nodes: patch.nodes ?? [FRONT], lut: patch.lut ?? null, offBoard: patch.offBoard };
   let host = null;
   host = effectHost(({ owner, recipe, doc = {}, depth, rendition = PICTURE, library = { luts: [] } }) => {
     const original = useHeldOriginal(owner, { reopens: !!recipe });
-    const parts = (of) => ({ layers: of.layers, state: { lut: of.lut }, offBoard: [] });
     const field = (!depth.cleared && depth.field) || null;
     return {
       original,
       ...useReopenedEdit({
         recipe, original, doc, rendition, envRef: { current: {} }, luts: { library, refresh },
         // Of the document there is by then, not the one of this render.
-        partsNow: ({ asOpened: first } = {}) => parts(first ? asOpened : { layers: [FRONT], lut: null, ...host?.props }),
+        partsNow: ({ asOpened: first } = {}) => partsOf(first ? asOpened : { nodes: [FRONT], lut: null, ...host?.props }),
         depth: {
           ...depth, field,
           compute: async () => {
@@ -60,7 +76,7 @@ function mount(patch = {}) {
           clear: () => host.render({ depth: { cleared: true } }),
         },
         settle: (...args) => settle(...args),
-        savedOf: ({ layers: drawn, state }) => ({ layers: drawn, lut: state.lut, depthField: field }),
+        savedOf: (parts) => ({ ...savedOf(parts), depthField: field }),
         pushToast: ({ key, title }) => toasts.push([key, title]), t: (key, values) => (values ? `${key} ${values.names}` : key),
       }),
     };
@@ -78,7 +94,7 @@ async function begun(patch, how = { isAsSaved: true }) {
 
 describe("a photo that is opened as it is", () => {
   it("is not waited for, nor asked anything about", async () => {
-    const host = mount({ recipe: null, depth: { field: FIELD }, layers: [BEHIND] });
+    const host = mount({ recipe: null, depth: { field: FIELD }, nodes: [BEHIND] });
     await settled();
     expect(host.result).toMatchObject({ lacksDepth: false, depthForSave: FIELD, overwriteReason: null });
     expect(host.result.keptBack()).toBe(null);
@@ -92,12 +108,12 @@ describe("what the file holds of an edit that is opened again", () => {
   it("is what was opened, once all it is drawn with has come", async () => {
     let come;
     settle = vi.fn(() => new Promise((resolve) => { come = () => resolve(true); }));
-    const host = await begun({ layers: [FRONT] });
+    const host = await begun({ nodes: [FRONT] });
     expect(written(host)).toBe(undefined);
-    host.render({ layers: [FRONT, BEHIND] }); // edited meanwhile
+    host.render({ nodes: [FRONT, BEHIND] }); // edited meanwhile
     come();
     await settled();
-    expect(written(host)).toEqual(outputOf({ layers: [FRONT] }));
+    expect(written(host)).toEqual(outputWith([FRONT]));
   });
 
   it("is nothing of it where opening it made it another", async () => {
@@ -112,7 +128,7 @@ describe("what the file holds of an edit that is opened again", () => {
     listed();
     await settled();
     await settled();
-    expect(written(host)).toEqual(outputOf({ layers: [FRONT], lut: LUT }));
+    expect(written(host)).toEqual(outputWith([FRONT], { lut: LUT }));
   });
 
   it("is not told of the opening before, nor is that waited for", async () => {
@@ -144,7 +160,7 @@ describe("the depth it was saved with", () => {
   it("is made by itself, once it is known of which picture, and saved with again", async () => {
     let made;
     compute = vi.fn(() => new Promise((resolve) => { made = () => resolve({ field: FIELD }); }));
-    const host = await begun({ recipe: WITH_DEPTH, layers: [BEHIND], rendition: null });
+    const host = await begun({ recipe: WITH_DEPTH, nodes: [BEHIND], rendition: null });
     expect([compute.mock.calls.length, host.result.lacksDepth]).toEqual([0, true]);
     host.render({ rendition: PICTURE });
     host.render();
@@ -155,40 +171,57 @@ describe("the depth it was saved with", () => {
     await settled();
     await settled();
     expect(host.result).toMatchObject({ lacksDepth: false, depthForSave: FIELD });
-    expect(written(host)).toEqual(outputOf({ layers: [BEHIND], depthField: FIELD }));
+    expect(written(host)).toEqual(outputWith([BEHIND], { depthField: FIELD }));
     expect(toasts).toEqual([]);
   });
 
   it("that can't be made is said once, and nothing is saved until it is cleared or nothing is behind the subject", async () => {
     compute = vi.fn(async () => null);
-    const host = await begun({ recipe: WITH_DEPTH, layers: [BEHIND] });
+    const host = await begun({ recipe: WITH_DEPTH, nodes: [BEHIND] });
     host.render();
     // In the card a save that waited for it says it in too (useEditorSave).
     expect([toasts, compute.mock.calls.length]).toEqual([[[OPENING_TOASTS.keptBack, "overlay.reedit.depth"]], 1]);
     expect(host.result.keptBack()).toBe("overlay.reedit.depth");
     expect(host.result.depthForSave).toBe(undefined);
     expect(written(host)).toBe(null); // there is another picture to write, whatever is done
-    host.render({ layers: [{ ...BEHIND, zPosition: 1 }] });
+    host.render({ nodes: [{ ...BEHIND, occlusion: null }] });
     expect(host.result.keptBack()).toBe(null);
-    host.render({ layers: [BEHIND], depth: { cleared: true } });
+    host.render({ nodes: [BEHIND], depth: { cleared: true } });
     expect([host.result.keptBack(), host.result.depthForSave, host.result.lacksDepth]).toEqual([null, null, false]);
   });
 
   it("cleared as it was saved is cleared again, and never made", async () => {
-    const host = await begun({ layers: [BEHIND], depth: { field: FIELD } }); // the photo's own is there already
+    const host = await begun({ nodes: [BEHIND], depth: { field: FIELD } }); // the photo's own is there already
     expect(host.props.depth).toEqual({ cleared: true });
     expect(compute).not.toHaveBeenCalled();
-    expect(written(host)).toEqual(outputOf({ layers: [BEHIND], depthField: null }));
+    expect(written(host)).toEqual(outputWith([BEHIND], { depthField: null }));
   });
 
   it("is left as the photo has it where nothing is behind the subject", async () => {
     for (const recipe of [recipeOf(), WITH_DEPTH]) {
-      const host = await begun({ recipe, layers: [FRONT], depth: { field: FIELD } });
+      const host = await begun({ recipe, nodes: [FRONT], depth: { field: FIELD } });
       expect(host.props.depth).toEqual({ field: FIELD });
       expect(host.result.lacksDepth).toBe(false);
     }
-    expect((await begun({ recipe: WITH_DEPTH, layers: [FRONT] })).result.lacksDepth).toBe(false);
+    expect((await begun({ recipe: WITH_DEPTH, nodes: [FRONT] })).result.lacksDepth).toBe(false);
     expect(compute).not.toHaveBeenCalled();
+  });
+
+  it("is left so too where what is behind the subject is not seen: hidden, in a hidden group, off the artboard, or at depth 1", async () => {
+    const depth = { field: FIELD };
+    for (const [what, unseen] of Object.entries({
+      hidden: { nodes: [FRONT, { ...BEHIND, visible: false }] },
+      "in a hidden group": { nodes: [FRONT, createGroup({ id: "g", visible: false, children: [BEHIND] })] },
+      "off the artboard": { nodes: [FRONT, BEHIND], offBoard: ["behind"] },
+      "at depth 1": { nodes: [FRONT, { ...BEHIND, occlusion: { ...BEHIND.occlusion, z: 1 } }] },
+    })) {
+      const host = await begun({ recipe: WITH_DEPTH, ...unseen });
+      expect([host.result.lacksDepth, host.result.keptBack()], what).toEqual([false, null]);
+      expect((await begun({ ...unseen, depth })).props.depth, what).toBe(depth);
+    }
+    expect(compute).not.toHaveBeenCalled();
+    const grouped = await begun({ nodes: [createGroup({ id: "g", children: [BEHIND] })], depth });
+    expect(grouped.props.depth).toEqual({ cleared: true });
   });
 });
 

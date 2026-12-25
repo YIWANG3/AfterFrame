@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { lutOf } from "../doc/canvasCommands";
 import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
@@ -19,8 +20,15 @@ import { useEditDocument } from "../state/useEditDocument";
 import { useEditorView } from "../state/useEditorView";
 import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK } from "../textState";
 import { layerDrawer } from "./drawLayers";
+import { drawnNode } from "./drawables";
 import { savedEdit, savedGroups } from "./saveArgs";
 import { corpusEnv } from "./testing/saveCorpus";
+
+// As it is, and counted: what a leaf is worked out by.
+vi.mock("./drawables", async (original) => {
+  const { drawnNode: own, ...others } = await original();
+  return { ...others, drawnNode: vi.fn(own) };
+});
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -35,15 +43,17 @@ function stubDocument() {
 // As EditorOverlay has it: buildSave, the document and what it is drawn with, and
 // savedEditNow, what of the same edit goes into the file.
 function Host() {
-  const {
-    editorState, editorStateRef, layers, layersRef, depthFeather, depthFeatherRef, layout, layoutRef, offBoard, offBoardRef, ...edits
-  } = useEditDocument(useEditorView(), hostRefs);
+  const view = useEditorView();
+  const { depthFeather, depthFeatherRef, layout, layoutRef, offBoard, offBoardRef, ...edits } = useEditDocument(view, hostRefs);
+  const savedOf = (doc, parts) => savedEdit({
+    ...edits.contextOf(doc), ...parts, doc, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: false }),
+    lutRevision: lutOf(photoOf(doc).adjustments) && "v2",
+  });
   editor = {
     ...edits,
-    layoutRef,
-    shown: savedEdit({
-      state: editorState, layers, groups: savedGroups(edits.edit.doc, { offBoard, isAgain: false }), depthFeather, layout, offBoard, lutRevision: editorState.lut && "v2",
-    }),
+    setCropView: view.setCropView, setArtboardView: view.setArtboardView,
+    layout, layoutRef, offBoard, offBoardRef,
+    shown: savedOf(edits.edit.doc, { layout, offBoard, depthFeather }),
     buildSave: () => {
       const { doc } = edits.editRef.current;
       const { sid } = photoOf(doc).source;
@@ -54,11 +64,7 @@ function Host() {
       };
     },
     savedEditNow: () => ({
-      ...savedEdit({
-        state: editorStateRef.current, layers: layersRef.current,
-        groups: savedGroups(edits.editRef.current.doc, { offBoard: offBoardRef.current, isAgain: false }), depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
-        lutRevision: editorStateRef.current.lut && "v2",
-      }),
+      ...savedOf(edits.editRef.current.doc, { layout: layoutRef.current, offBoard: offBoardRef.current, depthFeather: depthFeatherRef.current }),
       depthField: FIELD,
     }),
   };
@@ -122,7 +128,7 @@ describe("a save asked for in the tick of an edit", () => {
       editor.setDepthFeather(0.2);
       asked = { save: editor.buildSave(), edit: editor.savedEditNow() };
       alsoAsk();
-      expect(editor.shown).toMatchObject({ quarterTurns: 0, layers: [], lut: null, depthFeather: 0.08 }); // not rendered yet
+      expect(editor.shown).toMatchObject({ orient: { q: 0, flop: false }, leaves: [], lut: null, depthFeather: 0.08 }); // not rendered yet
     });
     return asked;
   }
@@ -136,44 +142,39 @@ describe("a save asked for in the tick of an edit", () => {
       ({ doc } = editor.editRef.current);
       layout = editor.layoutRef.current;
     });
-    const { transition } = editor.editRef.current;
     expect(save.doc).toBe(doc);
     expect(save.env.layout).toBe(layout);
-    expect(layout).toEqual(transition.layoutOf(doc));
+    expect(layout).toEqual(editor.layoutOf(doc));
     const { depthField, ...drawn } = edit;
-    expect(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout, lutRevision: "v2" })).toEqual(drawn);
+    expect(savedEdit({ ...editor.contextOf(doc), doc, offBoard: [], depthFeather: featherOf(doc), lutRevision: "v2" })).toEqual(drawn);
     expect(depthField).toBe(FIELD);
     expect(featherOf(doc)).toBe(0.2);
   });
 
   it("is given all of it, and what it is told of the photo", () => {
     const { save, edit } = editAndAsk();
-    const { normalizedCrop, layers, isLayerRenderable, ...rest } = edit;
+    const { crop, leaves, ...rest } = edit;
     expect(rest).toEqual({
       depthField: FIELD, depthFeather: 0.2,
-      quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
-      canvasPad: EDIT.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: { mode: "blur", blur: 40 },
-      canvasAspect: "4:5", canvasPhoto: EDIT.style, canvasMockup: frameOf(editor.edit.doc).params.mockup,
-      lut: LUT, lutRevision: "v2", groups: [], offBoard: [], // nothing of the user's is wholly off the artboard
+      orient: d4FromLegacy({ quarterTurns: 1, flipX: true }), angle: 7,
+      pad: EDIT.pad, fill: { ...EDIT.fill, from: photoOf(save.doc).id },
+      aspect: "4:5", style: EDIT.style, camera: frameOf(editor.edit.doc).params.mockup,
+      lut: LUT, lutRevision: "v2", groups: [],
       exportScale: null, // the photo's own size
     });
-    expect(rest.canvasMockup).toMatchObject(MOCKUP);
+    expect(editor.offBoardRef.current).toEqual([]); // nothing of the user's is wholly off the artboard
+    expect(rest.camera).toMatchObject(MOCKUP);
     // The margins the preview is laid out with: the user's, out from the camera's body and
     // widened to the ratio.
-    for (const edge of ["top", "right", "bottom", "left"]) expect(rest.layoutPad[edge]).toBeGreaterThan(EDIT.pad[edge]);
-    for (const [side, value] of Object.entries({ x: 0.15, y: 0.35, width: 0.5, height: 0.4 })) expect(normalizedCrop[side]).toBeCloseTo(value, 12);
+    for (const edge of ["top", "right", "bottom", "left"]) expect(save.env.layout.pad[edge]).toBeGreaterThan(EDIT.pad[edge]);
+    for (const [side, value] of Object.entries({ x: 0.15, y: 0.35, width: 0.5, height: 0.4 })) expect(crop[side]).toBeCloseTo(value, 12);
     // On a turned photo their places and sizes are worked out on the way to it and back.
     const about = (numbers) => Object.fromEntries(Object.entries(numbers).map(([key, value]) => [key, expect.closeTo(value, 12)]));
-    expect(layers).toEqual([
-      { ...TEXT_LOOK, id: "t", type: "text", text: "t", zPosition: 1, ...about({ ...PLACES.t, fontSize: TEXT_LOOK.fontSize }) },
-      {
-        ...PICTURE_LOOK, id: "s", type: "sticker", stickerPath: "data:s", sourceLabel: null, naturalWidth: 9, naturalHeight: 6, zPosition: 1,
-        ...about({ ...PLACES.s, scale: 0.1 }),
-      },
-      { ...WASH_LOOK, id: "o", type: "overlay", sourceLabel: "Overlay", mode: "solid", color: "#000000" },
-    ].map((layer) => expect.objectContaining(layer)));
-    expect(layers.map(isLayerRenderable)).toEqual([true, true, true]);
-    expect(isLayerRenderable({ type: "image" })).toBe(false);
+    expect(leaves).toEqual([
+      { ...TEXT_LOOK, id: "t", type: "text", text: "t", z: 1, ...about({ ...PLACES.t, fontSize: TEXT_LOOK.fontSize }) },
+      { ...PICTURE_LOOK, id: "s", type: "image", src: "data:s", logo: null, natural: { w: 9, h: 6 }, z: 1, ...about({ ...PLACES.s, scale: 0.1 }) },
+      { ...WASH_LOOK, id: "o", type: "shape", mode: "solid", color: "#000000" },
+    ].map((leaf) => expect.objectContaining(leaf)));
     // The photo, its depth, the pictures and the LUT's grade the file is drawn with.
     const { sid } = photoOf(save.doc).source;
     expect(save.photo).toEqual({ sid, picture: PICTURE, pixelPath: "/held/1/a.jpg" });
@@ -183,7 +184,7 @@ describe("a save asked for in the tick of an edit", () => {
     expect(photoOf(save.doc).adjustments).toEqual([expect.objectContaining({ lut: expect.objectContaining({ id: LUT.id }) })]);
   });
 
-  it("is with how its layers are grouped by now", () => {
+  it("is with how its leaves are grouped by now", () => {
     let edit;
     act(() => {
       add(TEXT, STICKER, WASH);
@@ -198,20 +199,20 @@ describe("a save asked for in the tick of an edit", () => {
   it("is of what is rendered next", () => {
     const { edit: { depthField, ...edit } } = editAndAsk();
     expect(editor.shown).toEqual(edit);
-    expect(editor.shown.layers).toBe(edit.layers);
+    expect(editor.shown.leaves.map((leaf, i) => leaf === edit.leaves[i])).toEqual([true, true, true]);
   });
 
   it("is not changed by what is edited after it", () => {
-    const { save, edit: { layers, normalizedCrop, canvasPad, lut, ...rest } } = editAndAsk();
-    const before = structuredClone({ layers, normalizedCrop, canvasPad, lut, doc: save.doc });
+    const { save, edit: { leaves, crop, pad, lut, ...rest } } = editAndAsk();
+    const before = structuredClone({ leaves, crop, pad, lut, doc: save.doc });
     act(() => {
       editor.record(having({ ...BARE, geometry: UPRIGHT, lut: { ...LUT, strength: 1 } }));
       remove("t", "s", "o");
       editor.undo();
       editor.end();
     });
-    expect({ layers, normalizedCrop, canvasPad, lut, doc: save.doc }).toEqual(before);
-    expect(rest).toMatchObject({ quarterTurns: 1, flipX: true, freeAngle: 7 });
+    expect({ leaves, crop, pad, lut, doc: save.doc }).toEqual(before);
+    expect(rest).toMatchObject({ orient: d4FromLegacy({ quarterTurns: 1, flipX: true }), angle: 7 });
   });
 
   // A template around a camera, hidden in the layers panel (U1): the artboard is the photo
@@ -221,19 +222,20 @@ describe("a save asked for in the tick of an edit", () => {
       editor.applyTemplate(CAMERA);
       editor.record(having({ ...BARE, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } }));
     });
-    const shown = editor.savedEditNow();
+    const asked = () => ({ edit: editor.savedEditNow(), layout: editor.buildSave().env.layout });
+    const shown = asked();
     act(() => editor.command((doc) => setNodeFields(doc, "frame", { visible: false })));
-    const hidden = editor.savedEditNow();
+    const hidden = asked();
     expect(frameOf(editor.edit.doc).params.mockup).toBeTruthy();
-    expect(shown.canvasMockup).toMatchObject({ layout: "screen" });
-    expect(hidden.canvasMockup).toBe(null);
-    expect(hidden.layoutPad).toBe(editor.layoutRef.current.pad);
-    expect(editor.buildSave().env.layout).toBe(editor.layoutRef.current);
+    expect(shown.edit.camera).toMatchObject({ layout: "screen" });
+    expect(hidden.edit.camera).toBe(null);
+    expect(hidden.layout).toBe(editor.layoutRef.current);
     for (const edge of ["top", "right", "bottom", "left"]) {
-      expect(hidden.layoutPad[edge]).toBeCloseTo(0.1, 12);
-      expect(shown.layoutPad[edge]).toBeGreaterThan(hidden.layoutPad[edge]);
+      expect(hidden.layout.pad[edge]).toBeCloseTo(0.1, 12);
+      expect(shown.layout.pad[edge]).toBeGreaterThan(hidden.layout.pad[edge]);
     }
-    expect(editor.shown).toMatchObject({ canvasMockup: null, layoutPad: hidden.layoutPad });
+    expect(editor.shown.camera).toBe(null);
+    expect(editor.layout).toBe(hidden.layout);
   });
 
   it("has the stickers' pictures there were, when the editor has let go of them", async () => {
@@ -241,11 +243,43 @@ describe("a save asked for in the tick of an edit", () => {
     const { save, edit } = editAndAsk();
     stickerImageCache.clear();
     // With no Image here to load one by.
-    await expect(save.env.pictures.loadLayerPictures(edit.layers)).resolves.toBeUndefined();
+    await expect(save.env.pictures.loadLayerPictures(edit.leaves)).resolves.toBeUndefined();
   });
 });
 
 describe("what goes into the file", () => {
+  const idsOf = ({ leaves }) => leaves.map(({ id }) => id);
+
+  // It is asked for in every render.
+  it("is worked out once for a node, the photo's geometry and the layout, and by no pan or zoom", () => {
+    const madeBy = (edit) => {
+      drawnNode.mockClear();
+      const { leaves } = editor.shown;
+      act(edit);
+      const made = drawnNode.mock.calls.map(([{ id }]) => id);
+      const kept = editor.shown.leaves.filter((leaf) => leaves.includes(leaf)).map(({ id }) => id);
+      return { made, kept };
+    };
+    const own = { ...newText({ text: "own" }, { id: "own" }), at: [0.5, 0.95] };
+    act(() => {
+      editor.record(having({ pad: { top: 0, right: 0, bottom: 0.3, left: 0 } }));
+      add(TEXT, STICKER, WASH);
+      put(editor, [own]);
+    });
+    const all = ["t", "s", "o", "own"];
+    expect(idsOf(editor.shown)).toEqual(all);
+    const looks = [2, 3, 1].flatMap((zoom) => [() => editor.setCropView({ zoom }), () => editor.setArtboardView({ scale: zoom, x: 30 * zoom, y: 4 })]);
+    for (const look of looks) expect(madeBy(look)).toEqual({ made: [], kept: all });
+    expect(madeBy(() => root.render(<Host />))).toEqual({ made: [], kept: all });
+    expect(madeBy(() => editor.setDepthFeather(0.3))).toEqual({ made: [], kept: all });
+    // A drag of one, a move of it: that one.
+    expect(madeBy(() => drag(editor, ["t"], { dx: 0.01, dy: 0 }))).toEqual({ made: ["t"], kept: ["s", "o", "own"] });
+    expect(madeBy(() => editor.undo())).toEqual({ made: [], kept: all.slice(1) });
+    // The layout is what is on the artboard's, and the geometry everything's.
+    expect(madeBy(() => editor.record(having({ pad: { top: 0, right: 0, bottom: 0.4, left: 0 } })))).toEqual({ made: ["own"], kept: ["t", "s", "o"] });
+    expect(madeBy(() => editor.record(having({ geometry: { angle: 3 } })))).toEqual({ made: all, kept: [] });
+  });
+
   it("is nothing but the photo, unedited", () => {
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
     act(() => add(TEXT, STICKER, WASH));
@@ -260,12 +294,12 @@ describe("what goes into the file", () => {
     act(() => drag(editor, ["t"], { dx: 1.6, dy: 0 }));
     const { doc } = editor.editRef.current;
     expect(photoOf(doc).children.map(({ id, anchor }) => [id, anchor.u])).toEqual([["t", expect.closeTo(1.9, 12)]]);
-    expect(editor.shown.offBoard).toEqual(["t"]);
+    expect([editor.offBoard, idsOf(editor.shown)]).toEqual([["t"], []]);
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
     expect(sameOutput(outputOf(editor.savedEditNow()), UNEDITED)).toBe(true);
     // Back on it, a little: in the file.
     act(() => drag(editor, ["t"], { dx: 0.98 - 1.9, dy: 0 }));
-    expect(editor.shown.offBoard).toEqual([]);
+    expect([editor.offBoard, idsOf(editor.shown)]).toEqual([[], ["t"]]);
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
   });
 
@@ -284,11 +318,11 @@ describe("what goes into the file", () => {
         editor.seed({ s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
       });
       act(() => put(editor, [newText({ text: "WORDS ACROSS THE EDGE", anchor: { u: 1.04, v: 0.5 } }, { id: "w" })]));
-      expect(editor.shown.offBoard).toEqual([]);
-      expect(editor.savedEditNow().offBoard).toEqual([]);
+      expect([editor.offBoard, idsOf(editor.shown)]).toEqual([[], ["w"]]);
+      expect([editor.offBoardRef.current, idsOf(editor.savedEditNow())]).toEqual([[], ["w"]]);
       act(() => drag(editor, ["w"], { dx: 1.9 - 1.04, dy: 0 }));
-      expect(editor.shown.offBoard).toEqual(["w"]);
-      expect(editor.savedEditNow().offBoard).toEqual(["w"]);
+      expect([editor.offBoard, idsOf(editor.shown)]).toEqual([["w"], []]);
+      expect([editor.offBoardRef.current, idsOf(editor.savedEditNow())]).toEqual([["w"], []]);
     } finally {
       hostRefs = { envRef: ENV_REF };
     }

@@ -41,8 +41,8 @@ const sameRegion = (a, b) => !!a && !!b && ["x", "y", "w", "h"].every((side) => 
  *   board: the artboard's whole pixels at the photo's own size ({ w, h },
  *     exportPixelsOf(…, { native: true })), which the panels are cut on; or null
  *   box: the artboard on screen ({ x, y, width, height }), or null
- *   history: command, applyDoc, commitCurrent (doc/editHistory.js), live(): the live
- *     { doc, transition }, and index(): the step it is on
+ *   history: command, applyDoc, commitCurrent, layoutOf (doc/editHistory.js), live(): the
+ *     live { doc }, and index(): the step it is on
  *   pointFromClient: (clientX, clientY) => the point on the stage
  */
 export function useSplitTool({ active, doc, layout, board, box, history, pointFromClient }) {
@@ -69,7 +69,7 @@ export function useSplitTool({ active, doc, layout, board, box, history, pointFr
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A command on the live document, with its own layout.
-  const command = (make) => history.command((now) => make(now, history.live().transition.layoutOf(now)));
+  const command = (make) => history.command((now) => make(now, history.layoutOf(now)));
 
   /** Panels of another ratio. `custom` ({ width, height }) with "custom": the panel's W:H. */
   function commitAspect(aspectKey, given) {

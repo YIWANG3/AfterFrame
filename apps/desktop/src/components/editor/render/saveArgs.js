@@ -3,21 +3,14 @@
 // rendered can be a step behind the edit, and while a save waits (for a font, a
 // picture, a copy of the photo) the edit goes on.
 
-import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
-import { isOffBoard } from "../doc/boardLayers";
-import { boardOf } from "../doc/commands";
+import { lutOf } from "../doc/canvasCommands";
+import { boardOf, photoOf } from "../doc/commands";
 import { cameraOf } from "../doc/layout";
 import { shownLeaves } from "../doc/nodeTree";
-import { getNormalizedCrop } from "../imageMath";
-import { isOverlayLayer, isStickerLayer, isTextLayer } from "../layerStack";
-
-const isLayerRenderable = (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer);
-
-// What the user put on the artboard and moved wholly off it: nothing of it is drawn. A
-// template's element is the template's, wherever it is.
-const offBoardOf = (layout, layers) => layers
-  .filter(({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`))
-  .map(({ id }) => id);
+import { handwritingOf, logoRefOfPicture } from "../doc/pictures";
+import { saidOf, seenLeaves } from "../doc/seenNodes";
+import { drawnNode } from "./drawables";
+import { editOf } from "./editOf";
 
 const shownGroupsIn = (nodes) => nodes.filter(({ visible }) => visible).flatMap((node) => [
   ...(node.type === "group" ? [node] : []), ...shownGroupsIn(node.children ?? []),
@@ -28,7 +21,7 @@ const shownGroupsIn = (nodes) => nodes.filter(({ visible }) => visible).flatMap(
 const asStored = (node) => (node.children
   ? { ...node, id: node.type === "group" ? null : node.id, children: node.children.map(asStored) } : node);
 
-/** How the layers of an edit are grouped, for savedEdit, each group before those in it. A
+/** How the leaves of an edit are grouped, for savedEdit, each group before those in it. A
  *  group changes the picture only by being seen through: those that are, with what is drawn in
  *  them. An edit made again from its original (`isAgain`) is kept with its file as the document
  *  it is, and closing it loses what was changed of that, seen or not (what is in a hidden
@@ -41,35 +34,70 @@ export function savedGroups(doc, { offBoard, isAgain }) {
     .filter(({ opacity, leaves }) => opacity < 100 && leaves.length > 0);
 }
 
-/** What of an edit goes into the file, by the names outputOf (savedOutput.js) has for it,
- *  the save's before the render plan. `layout`: the document's (doc/layout.js), whose
- *  margins and camera the preview is drawn with: the file has the same ones. `offBoard`:
- *  the ids of what is wholly off the artboard (transition.offBoardOf), what is attached to
- *  the photo with them; by the layout's boxes where it is not given, which have none of
- *  that. `groups`: savedGroups's. `exportScale`: the artboard's export scale as it is saved
- *  (renderPlan.savedScaleOf), not as it is stored: one asked past the photo's own size is that
- *  size, and no change. `lutRevision`: which version of its LUT's file it is graded by
+const WHOLE = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
+
+// A leaf as it is told from another: the drawn node of it on the whole photo as it is turned
+// (render/drawables.js), whatever the crop, the margins and the size it is saved at, which
+// count by themselves. So one that stays where it is on the photo is the same one under a crop
+// that is, and a wash is on all of the photo. Beside it what an edit is changed by though it is
+// drawn the same: what its words are bound to, the look it is of, which logo it is and how
+// its handwriting was made.
+function savedLeaf(node, { frames, layout, blobs }) {
+  const { type } = node;
+  const { bind, preset } = saidOf(node);
+  const leaf = drawnNode(node, {
+    frames, toTarget: frames.M("S3", "W"), target: frames.s2, layout, blobs, rect: WHOLE, k: 1,
+    asStored: frames.s2.w === frames.s1.w,
+  });
+  // A text or a picture without a depth is in front, as at 1. A wash says only the one it has.
+  if (type !== "shape") leaf.z ??= 1;
+  if (bind !== undefined) leaf.bind = bind;
+  if (preset !== undefined) leaf.preset = preset;
+  if (type === "image") {
+    leaf.logo = logoRefOfPicture(node);
+    if (node.generation) leaf.handwriting = handwritingOf(node);
+  }
+  return leaf;
+}
+
+// This is asked for in every render, and a leaf is of its node, the photo's geometry and, on the
+// artboard, the layout: it is worked out again for those, and not for a pan, a zoom or
+// another leaf's drag. A node as it is seen is the same object while it says the same.
+const leavesLast = new WeakMap(); // node as it is seen → { of, leaf }
+
+function leafOf(node, geometry, { frames, layout, blobs }) {
+  const of = [geometry, frames.s1.w, frames.s1.h, blobs, node.place ? layout : null];
+  const last = leavesLast.get(node);
+  if (last && last.of.every((one, i) => one === of[i])) return last.leaf;
+  const leaf = savedLeaf(node, { frames, layout, blobs });
+  leavesLast.set(node, { of, leaf });
+  return leaf;
+}
+
+/** What of an edit goes into the file, by the names outputOf (savedOutput.js) has for it.
+ *  `layout`, `frames`, `blobs`: the history's contextOf(doc). The layout has the camera the
+ *  preview is drawn with: the file has the same one. `offBoard`: the ids of what is wholly off
+ *  the artboard (the history's offBoardOf), which is not seen, what is attached to the photo
+ *  with them. `groups`: savedGroups's. `exportScale`: the artboard's export scale as it is
+ *  saved (renderPlan.savedScaleOf), not as it is stored: one asked past the photo's own size is
+ *  that size, and no change. `lutRevision`: which version of its LUT's file it is graded by
  *  (useLutTool.versionOf). */
-export function savedEdit({ state, layers, groups = [], depthFeather, layout = null, offBoard = null, exportScale = null, lutRevision = null }) {
-  const { quarterTurns, freeAngle, flipX, flipY, canvas, lut } = state;
+export function savedEdit({ doc, layout, frames, blobs, offBoard, groups = [], depthFeather, exportScale = null, lutRevision = null }) {
+  const { size: { pad, aspect }, fill } = boardOf(doc);
+  const { geometry, adjustments, style } = photoOf(doc);
   return {
-    quarterTurns,
-    freeAngle,
-    flipX,
-    flipY,
-    normalizedCrop: getNormalizedCrop(state),
-    canvasPad: canvas.pad,
-    layoutPad: layout?.pad ?? null,
-    canvasBg: canvas.bg,
-    canvasAspect: canvas.aspect,
-    canvasPhoto: canvas.photo,
-    canvasMockup: layout ? cameraOf(layout) : canvas.mockup,
-    layers,
+    orient: geometry.orient,
+    angle: geometry.angle,
+    crop: editOf(geometry).normalizedCrop,
+    pad,
+    aspect,
+    fill,
+    style,
+    camera: cameraOf(layout),
+    leaves: seenLeaves(doc, layout).filter(({ id }) => !offBoard.includes(id)).map((node) => leafOf(node, geometry, { frames, layout, blobs })),
     groups,
-    isLayerRenderable,
-    offBoard: offBoard ?? (layout ? offBoardOf(layout, layers) : []),
     depthFeather,
-    lut,
+    lut: lutOf(adjustments),
     lutRevision,
     exportScale,
   };

@@ -1,31 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { d4FromLegacy, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { setExportScale } from "../doc/artboardCommands";
-import { boardOf, setBoardChildren, setNodeFields } from "../doc/commands";
+import { createBoardLayout } from "../doc/boardLayout";
+import { DEPTH_MASK_ID, boardOf, photoOf, setBoardChildren, setNodeFields } from "../doc/commands";
 import { detachFrame, setHidden } from "../doc/frameCommands";
+import { anchoredAt, attachNode, newPicture, newText, newWash } from "../doc/newNodes";
 import { gathered } from "../doc/nodeTree";
 import { attachToImage, detachFromImage } from "../doc/reparent";
 import { setSliceCount } from "../doc/slices";
 import { savedScaleOf } from "../render/renderPlan";
-import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
+import { framed, openBoard, ownSticker, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createCrossings } from "../doc/crossings";
 import { resolveArtboard } from "../doc/layout";
-import { createTransition } from "../doc/transition";
 import { savedEdit, savedGroups } from "../render/saveArgs";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 
 const CAMERA = { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" };
 const PAD = { top: 0, right: 0, bottom: 0.1, left: 0 };
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
-const text = (patch) => ({ id: "t1", type: "text", text: "hi", x: 0.5, y: 0.5, style: { size: 40 }, ...patch });
+const text = (patch) => ({ id: "t1", type: "text", text: "hi", x: 0.5, y: 0.5, style: { size: 40 }, z: 1, ...patch });
+const turned = (patch) => ({ orient: d4FromLegacy(patch) });
 
 // What the editor gives Overwrite of a photo as it was opened (savedEdit, with the depth field).
 const opened = {
-  quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, normalizedCrop: { x: 0, y: 0, width: 1, height: 1 },
-  canvasPad: NO_PAD, canvasBg: { mode: "solid", color: "#ffffff" }, canvasAspect: null,
-  canvasPhoto: null, canvasMockup: null, layers: [], isLayerRenderable: () => true,
+  orient: { q: 0, flop: false }, angle: 0, crop: { x: 0, y: 0, width: 1, height: 1 },
+  pad: NO_PAD, fill: { color: "#ffffff", kind: "solid" }, aspect: null, style: null, camera: null, leaves: [],
   depthField: null, depthFeather: 0.3, lut: null,
 };
 const field = () => ({ canvas: {}, fw: 4, fh: 4 });
@@ -34,22 +35,22 @@ const isUnedited = (patch) => sameOutput(outputOf({ ...opened, ...patch }), UNED
 describe("what a save puts in the file", () => {
   it("is the photo's own picture before anything is edited", () => {
     expect(isUnedited({})).toBe(true);
-    expect(isUnedited({ normalizedCrop: null })).toBe(true);
+    expect(isUnedited({ crop: null })).toBe(true);
   });
 
   for (const [name, patch] of [
-    ["a turn", { quarterTurns: 1 }],
-    ["a mirror", { flipX: true }],
-    ["an angle", { freeAngle: 0.1 }],
-    ["a crop", { normalizedCrop: { x: 0, y: 0, width: 0.99, height: 1 } }],
-    ["a crop of a thousandth", { normalizedCrop: { x: 0, y: 0, width: 0.999, height: 1 } }],
-    ["a margin", { canvasPad: PAD }],
-    ["a camera, its margins its own", { canvasMockup: CAMERA }],
-    ["a canvas ratio", { canvasAspect: "1:1" }],
-    ["an artboard turned, its ratio in numbers", { canvasAspect: { w: 1, h: 1.5 } }],
-    // A template's scrim is a wash on the photo by now (doc/legacy.js).
-    ["a scrim", { layers: [{ id: "scrim", type: "overlay", mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 }] }],
-    ["a layer", { layers: [text()] }],
+    ["a turn", turned({ quarterTurns: 1 })],
+    ["a mirror", turned({ flipX: true })],
+    ["an angle", { angle: 0.1 }],
+    ["a crop", { crop: { x: 0, y: 0, width: 0.99, height: 1 } }],
+    ["a crop of a thousandth", { crop: { x: 0, y: 0, width: 0.999, height: 1 } }],
+    ["a margin", { pad: PAD }],
+    ["a camera, its margins its own", { camera: CAMERA }],
+    ["a canvas ratio", { aspect: "1:1" }],
+    ["an artboard turned, its ratio in numbers", { aspect: { w: 1, h: 1.5 } }],
+    // A template's scrim is a wash on the photo.
+    ["a scrim", { leaves: [{ id: "scrim", type: "shape", mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 }] }],
+    ["a leaf", { leaves: [text()] }],
     ["a LUT", { lut: { id: "warm", strength: 1 } }],
     ["a faint LUT", { lut: { id: "warm", strength: 0.01 } }],
   ]) {
@@ -57,57 +58,54 @@ describe("what a save puts in the file", () => {
   }
 
   for (const [name, patch] of [
-    ["four quarter turns", { quarterTurns: 4 }],
-    ["a half turn and both mirrors", { quarterTurns: 2, flipX: true, flipY: true }],
-    ["a crop laid out again", { normalizedCrop: { x: 1e-7, y: 0, width: 1 - 2e-7, height: 1 } }],
-    ["a background with no margin", { canvasBg: { mode: "blur", color: "#000000" } }],
+    ["four quarter turns", turned({ quarterTurns: 4 })],
+    ["a half turn and both mirrors", turned({ quarterTurns: 2, flipX: true, flipY: true })],
+    ["a crop laid out again", { crop: { x: 1e-7, y: 0, width: 1 - 2e-7, height: 1 } }],
+    ["a background with no margin", { fill: { color: "#000000", kind: "derived", from: "photo", mode: "blur" } }],
     ["a LUT at zero", { lut: { id: "warm", strength: 0 } }],
-    ["a layer that is not drawn", { layers: [text()], isLayerRenderable: () => false }],
-    ["a depth map nothing uses", { depthField: field(), layers: [] }],
+    ["a depth map nothing uses", { depthField: field(), leaves: [] }],
   ]) {
     it(`is the same with ${name}`, () => expect(isUnedited(patch)).toBe(true));
   }
 
   const same = (a, b) => sameOutput(outputOf({ ...opened, ...a }), outputOf({ ...opened, ...b }));
 
-  it("goes by the layers' values, in their order", () => {
-    expect(same({ layers: [text()] }, { layers: [text()] })).toBe(true);
-    expect(same({ layers: [text({ rotation: undefined })] }, { layers: [text()] })).toBe(true);
-    expect(same({ layers: [text()] }, { layers: [text({ style: { size: 41 } })] })).toBe(false);
-    expect(same({ layers: [text({ id: "a" }), text({ id: "b" })] }, { layers: [text({ id: "b" }), text({ id: "a" })] })).toBe(false);
+  it("goes by the leaves' values, in their order", () => {
+    expect(same({ leaves: [text()] }, { leaves: [text()] })).toBe(true);
+    for (const none of [undefined, null]) expect(same({ leaves: [text({ rotation: none })] }, { leaves: [text()] })).toBe(true);
+    expect(same({ leaves: [text()] }, { leaves: [text({ style: { size: 41 } })] })).toBe(false);
+    expect(same({ leaves: [text({ id: "a" }), text({ id: "b" })] }, { leaves: [text({ id: "b" }), text({ id: "a" })] })).toBe(false);
   });
 
-  // A layer's name is the panel's, and drawn nowhere: a renamed one is the same output.
-  it("not by a layer's name", () => {
-    const sticker = text({ type: "sticker", stickerPath: "/cat.png", sourceLabel: "猫" });
-    expect(same({ layers: [sticker] }, { layers: [{ ...sticker, sourceLabel: "Mine" }] })).toBe(true);
-    expect(same({ layers: [sticker] }, { layers: [{ ...sticker, sourceLabel: null }] })).toBe(true);
-    expect(same({ layers: [text({ sourceLabel: "Sky" })] }, { layers: [text()] })).toBe(true);
-    expect(same({ layers: [sticker] }, { layers: [{ ...sticker, stickerPath: "/dog.png" }] })).toBe(false);
-    expect(isUnedited({ layers: [text({ sourceLabel: "Sky" })], isLayerRenderable: () => false })).toBe(true);
-  });
-
-  // Turned there and back, or undone and done again, a layer is read off its place on the photo.
-  it("takes a layer's number that ends in another digit for the same one", () => {
-    const layer = text({ fontSize: 97, x: 0.3 });
-    expect(same({ layers: [layer] }, { layers: [{ ...layer, fontSize: 96.99999999999999, x: 0.30000000000000004 }] })).toBe(true);
-    const [edge, large] = [{ ...layer, x: 0 }, { ...layer, fontSize: 30000 }];
-    expect(same({ layers: [edge] }, { layers: [{ ...edge, x: 1e-17 }] })).toBe(true);
-    expect(same({ layers: [large] }, { layers: [{ ...large, fontSize: 30000.00001 }] })).toBe(true);
-    expect(same({ layers: [layer] }, { layers: [{ ...layer, fontSize: 97.00001 }] })).toBe(false);
-    expect(same({ layers: [layer] }, { layers: [{ ...layer, x: 0.30000001 }] })).toBe(false);
-    expect(same({ layers: [layer] }, { layers: [{ ...layer, x: NaN }] })).toBe(false);
+  // Turned there and back, or undone and done again, a leaf is worked out from its place on the photo.
+  it("takes a leaf's number that ends in another digit for the same one", () => {
+    const leaf = text({ fontSize: 97, x: 0.3 });
+    expect(same({ leaves: [leaf] }, { leaves: [{ ...leaf, fontSize: 96.99999999999999, x: 0.30000000000000004 }] })).toBe(true);
+    const [edge, large] = [{ ...leaf, x: 0 }, { ...leaf, fontSize: 30000 }];
+    expect(same({ leaves: [edge] }, { leaves: [{ ...edge, x: 1e-17 }] })).toBe(true);
+    expect(same({ leaves: [large] }, { leaves: [{ ...large, fontSize: 30000.00001 }] })).toBe(true);
+    expect(same({ leaves: [leaf] }, { leaves: [{ ...leaf, fontSize: 97.00001 }] })).toBe(false);
+    expect(same({ leaves: [leaf] }, { leaves: [{ ...leaf, x: 0.30000001 }] })).toBe(false);
+    expect(same({ leaves: [leaf] }, { leaves: [{ ...leaf, x: NaN }] })).toBe(false);
   });
 
   it("counts the background and the photo's corners once there is a margin", () => {
-    expect(same({ canvasPad: PAD }, { canvasPad: PAD, canvasBg: { mode: "solid", color: "#000000" } })).toBe(false);
-    expect(same({ canvasPad: PAD, canvasPhoto: { radius: 0.02 } }, { canvasPad: PAD, canvasPhoto: { radius: 0.04 } })).toBe(false);
-    expect(same({ canvasPhoto: { radius: 0.02 } }, { canvasPhoto: { radius: 0.04 } })).toBe(true);
+    expect(same({ pad: PAD }, { pad: PAD, fill: { color: "#000000", kind: "solid" } })).toBe(false);
+    expect(same({ pad: PAD, style: { radius: 0.02 } }, { pad: PAD, style: { radius: 0.04 } })).toBe(false);
+    expect(same({ style: { radius: 0.02 } }, { style: { radius: 0.04 } })).toBe(true);
+  });
+
+  it("goes by what a background is, not by whose photo it says it is made of", () => {
+    const blurred = (patch) => ({ pad: PAD, fill: { blur: 40, kind: "derived", from: "photo", mode: "blur", ...patch } });
+    expect(same(blurred(), blurred({ from: "another" }))).toBe(true);
+    expect(same(blurred(), blurred({ mode: "palette" }))).toBe(false);
+    expect(same(blurred(), blurred({ blur: 41 }))).toBe(false);
+    expect(same(blurred(), { pad: PAD, fill: null })).toBe(false);
   });
 
   it("takes a ratio in numbers for the one in words", () => {
-    expect(same({ canvasAspect: { w: 1, h: 1.5 } }, { canvasAspect: "1:1.5" })).toBe(true);
-    expect(same({ canvasAspect: { w: 1, h: 1.5 } }, { canvasAspect: { w: 1.5, h: 1 } })).toBe(false);
+    expect(same({ aspect: { w: 1, h: 1.5 } }, { aspect: "1:1.5" })).toBe(true);
+    expect(same({ aspect: { w: 1, h: 1.5 } }, { aspect: { w: 1.5, h: 1 } })).toBe(false);
   });
 
   it("counts the LUT's strength", () => {
@@ -123,17 +121,18 @@ describe("what a save puts in the file", () => {
   });
 
   it("counts how the camera shows it", () => {
-    expect(same({ canvasMockup: CAMERA }, { canvasMockup: { ...CAMERA, layout: "stack" } })).toBe(false);
+    expect(same({ camera: CAMERA }, { camera: { ...CAMERA, layout: "stack" } })).toBe(false);
   });
 
-  it("counts the depth map and its softness for a layer behind something", () => {
-    const layers = [text({ zPosition: 0.5 })];
+  it("counts the depth map and its softness for a leaf behind something", () => {
+    const leaves = [text({ z: 0.5 })];
     const depthField = field();
-    expect(same({ layers, depthField }, { layers, depthField })).toBe(true);
-    expect(same({ layers, depthField }, { layers })).toBe(false);
-    expect(same({ layers, depthField }, { layers, depthField: field() })).toBe(false);
-    expect(same({ layers, depthField }, { layers, depthField, depthFeather: 0.6 })).toBe(false);
+    expect(same({ leaves, depthField }, { leaves, depthField })).toBe(true);
+    expect(same({ leaves, depthField }, { leaves })).toBe(false);
+    expect(same({ leaves, depthField }, { leaves, depthField: field() })).toBe(false);
+    expect(same({ leaves, depthField }, { leaves, depthField, depthFeather: 0.6 })).toBe(false);
     expect(same({ depthField }, { depthField, depthFeather: 0.6 })).toBe(true);
+    expect(same({ leaves: [text()], depthField }, { leaves: [text()], depthField: field(), depthFeather: 0.6 })).toBe(true); // in front
   });
 });
 
@@ -147,10 +146,12 @@ describe("what a save of a document puts in the file", () => {
     env = { ...envOf(EXIF["Canon R5"]), version: 1 };
   });
   afterEach(() => vi.unstubAllGlobals());
-  const outputOfDoc = (edit, transition = createTransition({ s1, blobs: edit.blobs, env: () => env })) => {
-    const { doc } = edit;
-    return outputOf(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: 0.3, layout: transition.layoutOf(doc) }));
+  const boardLayoutOf = (edit) => createBoardLayout({ s1, blobs: edit.blobs, env: () => env });
+  const savedOf = ({ doc }, board, { isAgain = false } = {}) => {
+    const offBoard = board.offBoardOf(doc);
+    return savedEdit({ ...board.contextOf(doc), doc, offBoard, groups: savedGroups(doc, { offBoard, isAgain }), depthFeather: 0.3 });
   };
+  const outputOfDoc = (edit, board = boardLayoutOf(edit)) => outputOf(savedOf(edit, board));
 
   it("is the photo's own picture once every element of a template over the photo is deleted", () => {
     const edit = framed("overlay-exif");
@@ -166,20 +167,109 @@ describe("what a save of a document puts in the file", () => {
     expect(sameOutput(outputOfDoc(edit.change("mine", { y: 1.3 })), margins)).toBe(false);
   });
 
+  // A name is the panel's, and drawn nowhere: a renamed layer is the same output.
+  it("is the same with another name, and what is hidden is nothing of it", () => {
+    const edit = openBoard().attach(ownText({ id: "a", y: 0.5 })).attach(ownSticker({ y: 0.5 }));
+    const before = outputOfDoc(edit);
+    expect(before.leaves.map(({ id }) => id)).toEqual(["a", "cat"]);
+    for (const name of ["Mine", null]) expect(sameOutput(outputOfDoc(edit.run((doc) => setNodeFields(doc, "cat", { name }))), before)).toBe(true);
+    expect(sameOutput(outputOfDoc(edit.run((doc) => setNodeFields(doc, "a", { name: "Sky" }))), before)).toBe(true);
+    const another = edit.run((doc) => setNodeFields(doc, "cat", { source: { kind: "file", path: "/dog.png" } }));
+    expect(sameOutput(outputOfDoc(another), before)).toBe(false);
+    for (const id of ["a", "cat"]) edit.run((doc) => setNodeFields(doc, id, { visible: false }));
+    expect(sameOutput(outputOfDoc(edit), UNEDITED)).toBe(true);
+  });
+
+  // Drawn the same, and an edit all the same: closing would lose what it was made of.
+  it("counts what words are bound to, which logo a picture is and how handwriting was made, though all are drawn the same", () => {
+    const outputWith = (node) => outputOfDoc(openBoard().attach({ x: 0.5, y: 0.5, ...node }));
+    const says = (node, patch) => sameOutput(outputWith(node), outputWith({ ...node, ...patch }));
+    const words = { ...newText({ text: "EOS R5" }, { id: "a" }), bind: { content: "{camera_model}", from: "photo", resolved: "EOS R5" } };
+    expect(outputWith(words).leaves[0].text).toBe("Canon EOS R5"); // as they are laid out, and not the ones it says
+    expect(says({ ...words, text: "Canon EOS R5" }, { bind: null })).toBe(false);
+    expect(says(words, { text: "Another", bind: { ...words.bind, from: "driver", resolved: "Another" } })).toBe(true);
+    const drawn = { pixels: { kind: "file", path: "/drawn.png" }, natural: { w: 9, h: 6 } };
+    const picture = (more) => ({ ...newPicture({ src: "/drawn.png", natural: drawn.natural }, {}, { id: "p" }), ...drawn, ...more });
+    const logo = picture({ source: { kind: "brand-logo", logoRef: { key: "canon", variant: "wordmark" }, bind: "driver" } });
+    expect(says(logo, { source: { ...logo.source, logoRef: { key: "canon", variant: "symbol" } } })).toBe(false);
+    expect(says(logo, { source: drawn.pixels })).toBe(false);
+    expect(says(logo, { tint: { color: "#ffffff" } })).toBe(false);
+    expect(says(logo, { tint: { color: null } })).toBe(true);
+    const ink = picture({ source: { kind: "file", path: "/raw.png" }, tint: { fill: { mode: "solid", color: "#ffffff" } }, generation: { kind: "handwriting", rawPath: "/raw.png", text: "hello" } });
+    expect(says(ink, { tint: structuredClone(ink.tint), generation: { ...ink.generation } })).toBe(true);
+    expect(says(ink, { tint: { fill: { mode: "solid", color: "#000000" } } })).toBe(false);
+    expect(says(ink, { generation: { ...ink.generation, text: "hullo" } })).toBe(false);
+  });
+
+  // As the saves before had it: a depth of 1 is what a text without one has, and a wash's own;
+  // a number that is not said is not one that is 0.
+  it("tells a depth and a number that are said from those that are not, as each kind has them", () => {
+    const put = (node) => (node.type === "shape" ? node : anchoredAt(node, { u: 0.5, v: 0.5 }));
+    const outputWith = (node) => outputOfDoc(openBoard().run((doc) => attachNode(doc, put(node))));
+    const says = (node, patch) => sameOutput(outputWith(node), outputWith({ ...node, ...patch }));
+    const atFront = { occlusion: { mask: DEPTH_MASK_ID, invert: false, z: 1 } };
+    const words = newText({ text: "EOS R5" }, { id: "a" });
+    expect(says(words, atFront)).toBe(true);
+    expect(says(words, { occlusion: { ...atFront.occlusion, z: 0.9 } })).toBe(false);
+    expect(says(newWash({ mode: "solid", color: "#000000" }, { id: "w" }), atFront)).toBe(false);
+    const { shadowX: _x, ...plain } = { ...words, shadowX: 0 };
+    expect(says(plain, { shadowX: 0 })).toBe(false);
+  });
+
+  it("counts how deep in the photo something is, and the depth map and its softness for what is behind the subject", () => {
+    const depthField = field();
+    const at = (z, more) => {
+      const edit = openBoard().attach(ownText({ id: "a", y: 0.5, depth: z }));
+      return outputOf({ ...savedOf(edit, boardLayoutOf(edit)), depthField, ...more });
+    };
+    expect(at(0.4).leaves.map(({ z }) => z)).toEqual([0.4]);
+    expect(sameOutput(at(0.4), at(0.4))).toBe(true);
+    for (const z of [0, 0.5, 1]) expect(sameOutput(at(0.4), at(z)), `${z}`).toBe(false);
+    for (const more of [{ depthFeather: 0.6 }, { depthField: field() }]) {
+      expect([sameOutput(at(0.4), at(0.4, more)), sameOutput(at(1), at(1, more))]).toEqual([false, true]);
+    }
+  });
+
+  // A leaf is where it is on the photo as it is turned: the crop counts by itself.
+  it("has the same leaves under another crop, and others on a photo of another shape", () => {
+    const edit = openBoard().attach(ownText({ id: "a", y: 0.5 })).attach({ ...newWash({ mode: "solid", color: "#000000" }, { id: "w" }) });
+    const cropped = (by) => ({ ...photoOf(edit.doc).geometry, crop: { cx: 0.5, cy: 0.5, w: 0.5 * (1 - by), h: 0.5 } });
+    const [before, near, far] = [0, 4e-6, 4e-2].map((by) => outputOfDoc(edit.geometry(cropped(by))));
+    expect([sameOutput(near, before), sameOutput(far, before)]).toEqual([true, false]);
+    expect(sameOutput({ ...far, crop: before.crop }, before)).toBe(true);
+    // Straightened, the photo is turned about the middle of its crop.
+    const [left, right] = [0.45, 0.55].map((cx) => outputOfDoc(edit.geometry({ ...cropped(0), angle: 10, crop: { cx, cy: 0.5, w: 0.4, h: 0.4 } })));
+    expect(sameOutput({ ...right, crop: left.crop }, left)).toBe(false);
+    edit.geometry({ ...cropped(0), angle: 0 });
+    edit.geometry({ ...photoOf(edit.doc).geometry, orient: { q: 1, flop: false } });
+    // Another rendition is as wide and higher, or as high and narrower.
+    const [wide, higher, narrower] = [s1, { w: 6000, h: 5000 }, { w: 4000, h: 5000 }].map((size) => (
+      outputOfDoc(edit, createBoardLayout({ s1: size, blobs: edit.blobs, env: () => env })).leaves[0].fontSize
+    ));
+    expect([higher / wide, narrower / wide]).toEqual([4 / 5, (4 / 5) * (4 / 6)].map((ratio) => expect.closeTo(ratio, 9)));
+  });
+
+  // Pinned by its left edge, it goes on to the right for as far as its words are wide.
+  it("is another once a font has come that a text on the artboard is wider in, the document and the artboard's size as they were", () => {
+    const edit = openBoard().margins({ bottom: 0.3 }).add(ownText({ x: 0.1 }));
+    const board = boardLayoutOf(edit);
+    const before = outputOfDoc(edit, board);
+    const { size } = board.layoutOf(edit.doc);
+    const { measure } = env;
+    env = { ...env, version: 2, measure: (...words) => 2 * measure(...words) };
+    const wider = outputOfDoc(edit, board);
+    expect(board.layoutOf(edit.doc).size).toEqual(size);
+    expect(wider.leaves[0].x).toBeGreaterThan(before.leaves[0].x + 0.01);
+    expect(sameOutput(wider, before)).toBe(false);
+  });
+
   // On the photo `a`, `b` and in a group in theirs `c`; in the margin `d`, and `off` wholly off it.
   describe("with groups", () => {
     const flat = () => openBoard().margins({ bottom: 0.3 })
       .attach(ownText({ id: "a", x: 0.2, y: 0.5 })).attach(ownText({ id: "b", x: 0.5, y: 0.5 })).attach(ownText({ id: "c", x: 0.8, y: 0.5 }))
       .add(ownText({ id: "d" }), ownText({ id: "off", y: 3 }));
     const grouped = (g, h) => (doc) => gathered(gathered(doc, ["c"], createGroup({ id: "h", ...h })), ["a", "b", "h"], createGroup({ id: "g", ...g }));
-    const grouping = (edit, isAgain) => {
-      const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });
-      const { doc } = edit;
-      const offBoard = transition.offBoardOf(doc);
-      return outputOf(savedEdit({
-        state: transition.state(doc), layers: transition.layers(doc), groups: savedGroups(doc, { offBoard, isAgain }), depthFeather: 0.3, layout: transition.layoutOf(doc), offBoard,
-      }));
-    };
+    const grouping = (edit, isAgain) => outputOf(savedOf(edit, boardLayoutOf(edit), { isAgain }));
     const same = (one, other, { isAgain = false } = {}) => sameOutput(grouping(flat().run(one), isAgain), grouping(flat().run(other), isAgain));
     const none = (doc) => doc;
     const fields = (id, patch) => (doc) => setNodeFields(grouped()(doc), id, patch);
@@ -281,11 +371,9 @@ describe("what a save of a document puts in the file", () => {
   // U2: the size it is saved at, as it is saved (renderPlan.savedScaleOf), which EditorOverlay
   // gives savedEdit: Overwrite tells a change of size alone.
   const scaledOutputOf = (edit) => {
-    const { doc } = edit;
-    const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });
-    const layout = transition.layoutOf(doc);
-    const exportScale = savedScaleOf(doc, layout, s1);
-    return outputOf(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: 0.3, layout, exportScale }));
+    const board = boardLayoutOf(edit);
+    const exportScale = savedScaleOf(edit.doc, board.layoutOf(edit.doc), s1);
+    return outputOf({ ...savedOf(edit, board), exportScale });
   };
   const LONG = (px) => ({ mode: "long-edge", px });
 
@@ -335,12 +423,12 @@ describe("what a save of a document puts in the file", () => {
 
   it("is another when the camera's logo is another, which the document is not", () => {
     const edit = framed("bar-id");
-    const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });
-    const before = outputOfDoc(edit, transition);
+    const board = boardLayoutOf(edit);
+    const before = outputOfDoc(edit, board);
     const doc = edit.doc;
     env = { ...env, version: 2, logoImage: (need) => ({ ...logoOfNeed(need), src: "data:another" }) };
     expect(edit.doc).toBe(doc);
-    expect(sameOutput(outputOfDoc(edit, transition), before)).toBe(false);
-    expect(sameOutput(outputOfDoc(edit, transition), outputOfDoc(edit, transition))).toBe(true);
+    expect(sameOutput(outputOfDoc(edit, board), before)).toBe(false);
+    expect(sameOutput(outputOfDoc(edit, board), outputOfDoc(edit, board))).toBe(true);
   });
 });

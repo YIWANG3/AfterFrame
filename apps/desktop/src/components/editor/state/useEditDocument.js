@@ -115,7 +115,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     layers: edit.transition.layers(edit.doc),
     /** Where everything on the artboard is, with the colours the app gives it, but what
      *  is attached to the photo (doc/layout.js): what the layers are read of. */
-    layout: edit.transition.layoutOf(edit.doc),
+    layout: edits.layoutOf(edit.doc),
     /** That of any document of this edit. */
     layoutOf: edits.layoutOf,
     /** What a command that takes something from the photo to the artboard or back goes by, of
@@ -125,7 +125,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     crossings: edits.crossings,
     /** The ids of what the user moved wholly off the artboard, attached to the photo or not:
      *  no save draws it (boardLayers.offBoardIds). */
-    offBoard: edit.transition.offBoardOf(edit.doc),
+    offBoard: edits.offBoardOf(edit.doc),
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
@@ -232,8 +232,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     partsNow: ({ asOpened = false } = {}) => {
       const at = asOpened ? edits.baseline : edits.live;
       return {
-        doc: at.doc, state: edits.stateOf(at), layers: edits.layersOf(at), depthFeather: featherOf(at.doc),
-        layout: edits.layoutOf(at.doc), offBoard: edits.offBoardOf(at.doc),
+        doc: at.doc, layout: edits.layoutOf(at.doc), offBoard: edits.offBoardOf(at.doc), depthFeather: featherOf(at.doc),
       };
     },
     getProblems: () => edits.problems,

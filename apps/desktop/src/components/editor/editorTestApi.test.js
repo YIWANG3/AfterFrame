@@ -570,7 +570,7 @@ describe("the edit", () => {
     const { edits, viewNow } = opening(S1);
     const bag = {
       lutTool: {}, stickerTool: {}, command: (make) => edits.command(make),
-      editRef: { get current() { return edits.live; } }, get edit() { return edits.live; },
+      editRef: { get current() { return edits.live; } }, get edit() { return edits.live; }, contextOf: edits.contextOf,
       cropViewRef: { get current() { return viewNow(); } }, get cropView() { return viewNow(); },
     };
     return { edits, api: buildEditorTestApi(bag, () => bag) };
@@ -804,7 +804,7 @@ describe("the nodes, as the specs read and write them", () => {
     const { edits } = opening({ w: 6000, h: 4000 }, { env: () => ({ ...envOf(exif), version: 1 }) });
     if (component) edits.applyTemplate(component, { exif });
     const handles = {
-      lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, commandCoalesced: edits.commandCoalesced, blobs: edits.blobs, edit: edits.live,
+      lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, commandCoalesced: edits.commandCoalesced, blobs: edits.blobs, edit: edits.live, contextOf: edits.contextOf,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
@@ -1195,7 +1195,7 @@ describe("the stage's picture of the photo", () => {
       const turned = geometry.orient.q % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
       const handles = {
         lutTool: { shown: false, strength: 1 }, stickerTool: {},
-        edit: edits.live, editRef: { get current() { return edits.live; } },
+        edit: edits.live, editRef: { get current() { return edits.live; } }, contextOf: edits.contextOf,
         layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
         cropView: viewNow(), cropViewRef: { get current() { return viewNow(); } },
         sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: rec.picture("source", PREVIEW.width, PREVIEW.height),

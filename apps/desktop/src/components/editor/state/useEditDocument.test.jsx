@@ -110,8 +110,8 @@ function withPixels(value, blobs) {
   return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, withPixels(one, blobs)]));
 }
 
-// What the edit was opened as (the baseline), as the tools' state.
-const openedAs = () => editor.partsNow({ asOpened: true }).state;
+// What the edit was opened as (the baseline).
+const openedAs = () => partsOf(editor.partsNow({ asOpened: true }).doc);
 
 // The photo in each of its renditions: of one shape, nearly, and not at all.
 const RENDITIONS = [{ w: 6048, h: 4024 }, { w: 3024, h: 2012 }, { w: 1620, h: 1080 }, { w: 800, h: 1200 }, { w: 900, h: 900 }];
@@ -705,7 +705,6 @@ for (const strict of [false, true]) {
 
     it("of an edit that was saved is that, opened again, and gives what the file is made of, as opened and as it is", () => {
       const TURNED = { geometry: { ...HALF.geometry, orient: { q: 1, flop: false } } };
-      const TURNED_STATE = { ...BASE_STATE, ...HALF.geometry, quarterTurns: 1 };
       run((h) => {
         h.record(having(TURNED));
         put(h, [atPlace(h, TEXT, { x: 0.5, y: 0.5 })]);
@@ -717,15 +716,18 @@ for (const strict of [false, true]) {
       });
       expect([partsOf(editor.edit.doc), nodesNow(), editor.historyIndex, editor.history.length]).toEqual([withParts(OPENED, TURNED), photoOf(saved).children, 0, 1]);
       expect(imagesOf(editor.edit)[0][0]).toBe("/moved.jpg");
-      expect(openedAs()).toEqual(TURNED_STATE);
+      expect(openedAs()).toEqual(withParts(OPENED, TURNED));
       expect(editor.untouchedGeometryRef.current).toEqual(UPRIGHT);
       const asSaved = editor.partsNow();
       expect(asSaved).toEqual({
-        doc: editor.edit.doc, state: TURNED_STATE, layers: [layerAt(0.5, 0.5)], depthFeather: editor.depthFeatherRef.current,
-        layout: editor.layoutRef.current, offBoard: editor.offBoardRef.current,
+        doc: editor.edit.doc, layout: editor.layoutRef.current, offBoard: editor.offBoardRef.current, depthFeather: editor.depthFeatherRef.current,
       });
-      run((h) => h.command((doc) => deleteNodes(doc, [TEXT.id])));
-      expect([photoOf(editor.partsNow().doc).children, editor.partsNow().layers]).toEqual([[], []]);
+      run((h) => {
+        h.command((doc) => deleteNodes(doc, [TEXT.id]));
+        h.setDepthFeather(0.3);
+        expect(h.partsNow()).toMatchObject({ doc: h.editRef.current.doc, depthFeather: 0.3 }); // not rendered yet
+      });
+      expect(photoOf(editor.partsNow().doc).children).toEqual([]);
       expect(editor.partsNow({ asOpened: true })).toEqual(asSaved);
       run((h) => {
         h.end();
@@ -1605,7 +1607,7 @@ for (const strict of [false, true]) {
       zoomTo(3);
       run((h) => h.seed(photo(OTHER_SHAPE)));
       expect([docs(), at(), editor.edited, editor.untouchedGeometryRef.current]).toEqual(before);
-      expect([editor.cropView, openedAs()]).toEqual([{ zoom: 1 }, BASE_STATE]);
+      expect([editor.cropView, openedAs()]).toEqual([{ zoom: 1 }, OPENED]);
     });
 
     it("is changed by a command as by a state, live and as a step, and laid out in any of its documents", () => {
