@@ -186,7 +186,7 @@ export async function saveDocument(doc, env, target) {
   // The slices at the photo's own size, whatever the export's (D5).
   const planOf = (shrink) => planDocument(doc, layout, { kind: "export", native: !!slices }, {
     sources: known ? { [sid]: { w: known.width, h: known.height, downsampled: !!picture.downsampled } } : {},
-    shrink, measure, blobs, pictureSize,
+    shrink, measure, pictureSize,
   });
   const plan = planOf(1);
   // Over the photo it is at its own size: one made smaller is a Save As.

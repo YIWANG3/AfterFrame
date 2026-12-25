@@ -311,10 +311,9 @@ function boardNodesOf(doc, photo, layout) {
  *     is its own
  *   measure: a text's width, as resolveArtboard's env has it, by which what is attached to
  *     the photo and wholly off the artboard is left out (boardLayers.offBoardIds); without
- *     it, that is drawn, out of sight. blobs: the document's pixels. pictureSize: as
- *     resolveArtboard's env has it, by which a sticker attached to the photo is the
- *     shape it is drawn in there, as on the stage: its picture's, but handwriting's is
- *     its ink (boardLayers.quadOfLayer)
+ *     it, that is drawn, out of sight. pictureSize: as resolveArtboard's env has it, by
+ *     which a sticker attached to the photo is the shape it is drawn in there, as on the
+ *     stage: its picture's, but handwriting's is its ink (boardLayers.quadOfNode)
  *   depth: a thumbnail's only, where the photo has a depth field: { s1, toS1 }, the size
  *     of the photo the field is of and M(its px → the small picture's) (thumbnailDoc's
  *     thumbnailDepth); without it, what is behind the subject on a thumbnail is in front
@@ -377,7 +376,7 @@ export function planDocument(doc, layout, target, env = {}) {
   }
 
   const { onPhoto, order } = boardNodesOf(doc, photo, layout);
-  const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null, pictureSize: env.pictureSize }) : []);
+  const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, pictureSize: env.pictureSize }) : []);
   const attached = shownLeaves(photo.children).filter(({ id }) => !away.has(id)).map((node) => inGroups(doc, { id: node.id, from: "attached", node }));
   const children = [...onPhoto, ...attached];
   // A thumbnail's photo is a small picture of what is seen, whose depth is the photo's

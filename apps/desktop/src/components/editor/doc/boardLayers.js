@@ -1,6 +1,7 @@
 // What is on the artboard as today's tools have it, layers ("v1" here): a template's
-// elements and what the user put there (docs/edit-document.md, 3.13). And what a change
-// of such a layer is in the document: fields of an element's override, or of a node.
+// elements and what the user put there (docs/edit-document.md, 3.13). What of the nodes is off
+// the artboard, and where one attached to the photo is on it. And what a change of a v1 layer
+// is in the document: fields of an element's override, or of a node.
 
 import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
@@ -9,10 +10,11 @@ import { layerSize, scaledSizes } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { withLaidOutWords } from "./bindings";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
-import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode } from "./legacyLayers";
+import { boardOf as boardBox, centreOnBoard, legacyFromNode } from "./legacyLayers";
 import { pictureShapeOf } from "./layout";
+import { scaledNodeSizes } from "./nodeSizes";
 import { leavesOn, shownLeaves } from "./nodeTree";
-import { logoPicture, pictureFromLegacy } from "./pictures";
+import { logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
 import { samePin } from "./transformNodes";
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -54,17 +56,16 @@ export function isOffBoard(layout, id) {
   return !!box && apart(box.quad, quadOfBox({ x: 0, y: 0, ...layout.size }));
 }
 
-/** Is nothing of a v1 text or sticker attached to the photo on the artboard? Where the photo
- *  puts it (quadOfLayer), by its words as they are shown and as they are typed, a sticker
- *  by the shape it is drawn in: the history lays the artboard out without what is attached
- *  (boardLayout.js layoutOf), so it has no box there to go by (isOffBoard). A wash covers
- *  the photo. */
-export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize, blobs }) {
-  if (!layout?.photo || typeof measure !== "function" || (layer.type !== "text" && layer.type !== "sticker")) return false;
+/** Is nothing of a text or a picture attached to the photo on the artboard? Where the photo puts
+ *  it (quadOfNode), by its words as they are shown and as they are typed: the history lays the
+ *  artboard out without what is attached (boardLayout.js layoutOf), so it has no box there to go
+ *  by (isOffBoard). A wash covers the photo. */
+export function isAttachedOffBoard(node, ctx) {
+  const { layout, measure } = ctx;
+  if (!layout?.photo || typeof measure !== "function" || (node.type !== "text" && node.type !== "image")) return false;
   const board = quadOfBox({ x: 0, y: 0, ...layout.size });
-  const ctx = { frames, layout, measure, pictureSize, blobs };
-  const typed = layer.type === "text" && layer.textCase ? { ...layer, textCase: null } : layer;
-  return apart(quadOfLayer(layer, ctx), board) && apart(quadOfLayer(typed, ctx), board);
+  const typed = node.type === "text" && node.textCase ? { ...node, textCase: null } : node;
+  return apart(quadOfNode(node, ctx), board) && apart(quadOfNode(typed, ctx), board);
 }
 
 /** The ids of what the user moved wholly off the artboard: nothing of it is drawn, and a save
@@ -73,18 +74,58 @@ export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize
  *  puts it (isAttachedOffBoard), which `measure` is needed for. What is in a group goes each
  *  by itself: the others in it may be on the artboard. A template's element is the
  *  template's, wherever it is.
- * @param {object} ctx
+ * @param {object} ctx  the history's (boardLayout.js contextOf), or of it
  *   frames: makeFrames() of the photo, at any size; layout: resolveArtboard's of the
- *   document, with what is attached or without it; measure: a text's width, as
- *   resolveArtboard's env has it; blobs: the document's pixels; pictureSize: the env's, a
- *   sticker's picture's size as decoded, by which it is the shape it is drawn in
- *   (pictureShapeOf) */
-export function offBoardIds(doc, { frames, layout, measure, blobs, pictureSize }) {
+ *   document, with what is attached or without it; measure, pictureSize: as resolveArtboard's
+ *   env has them, a text's width and a picture's size as decoded */
+export function offBoardIds(doc, ctx) {
+  const { layout } = ctx;
   const placed = leavesOn(doc, "board").filter((node) => isLayer(node) && isOffBoard(layout, node.id));
-  const attached = leavesOn(doc, "photo").filter((node) => (layout.boxes[node.id]
-    ? isOffBoard(layout, node.id)
-    : isAttachedOffBoard(legacyFromAttached(withLaidOutWords(node, layout.texts), frames, { blobs }), { frames, layout, measure, pictureSize, blobs })));
+  const attached = leavesOn(doc, "photo").filter((node) => (layout.boxes[node.id] ? isOffBoard(layout, node.id) : isAttachedOffBoard(node, ctx)));
   return [...placed, ...attached].map(({ id }) => id);
+}
+
+// How wide a picture is drawn that says nothing of it, of the photo's width.
+const NO_SCALE = 0.4;
+
+function timesAsLarge(node, k) {
+  const sized = { ...node, ...scaledNodeSizes(node, k) };
+  return node.type === "image" ? { ...sized, scale: (node.scale ?? NO_SCALE) * k } : sized;
+}
+
+/** What is attached to the photo with its sizes against the photo's width as it is turned, and
+ *  not as it is stored: how far something is drawn past its box is rounded in px of that. */
+export function sizedAsTurned(node, { s1, s2 }) {
+  const k = 1 / (s2.w / s1.w);
+  return k === 1 ? node : timesAsLarge(node, k);
+}
+
+/** The corners of what a text or a picture attached to the photo is drawn in on the artboard, in
+ *  R, turned as it is, and not what a background, an outline or a shadow draws past them. The
+ *  words are those it is laid out with, as they are shown, in capitals where they are (the layout
+ *  measures them as they are typed, 4.7). A picture is as wide as its `scale`, which is what it is
+ *  drawn at there, and of the shape of what is drawn, its own pixels where it has them, as the
+ *  layout has it (pictureShapeOf): an old library entry's file, its outline baked around it, and
+ *  of handwriting the ink. A logo is of the logo's, which its `natural` is.
+ * @param {object} ctx  as offBoardIds has it */
+export function quadOfNode(node, { frames, layout, measure, pictureSize }) {
+  const inR = timesAsLarge(sizedAsTurned(node, frames), widthInR(frames));
+  const shown = node.type === "text"
+    ? { ...inR, text: applyTextCase(withLaidOutWords(node, layout.texts).text, node.textCase) }
+    : { ...inR, width: inR.scale };
+  const shape = node.type === "image" && !logoRefOfPicture(node)
+    ? pictureShapeOf({ ...node, source: node.pixels ?? node.source }, { pictureSize }) : node.natural;
+  const size = nodeSize(shown, { measure, aspect: shape?.w > 0 && shape.h > 0 ? shape.w / shape.h : 1 });
+  return boxAbout(attachedCentre(node, frames, layout), size, node.rotation).quad;
+}
+
+// Its point of the photo, on the artboard. By `frames`, as its sizes, and not by the layout's
+// photo.toS1n: that can be of the photo at another size, and as sides are whole pixels the two
+// are not quite of one shape.
+function attachedCentre({ anchor }, frames, { photo: { box } }) {
+  const { s3 } = frames;
+  const [x, y] = frames.P("S1n", "S3")([anchor.u, anchor.v]).map((px) => px / Math.min(s3.w, s3.h));
+  return { x: box.x + x, y: box.y + y };
 }
 
 /** Whether two rectangles, each by its corners in order and turned as it may be, have no

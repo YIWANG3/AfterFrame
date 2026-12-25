@@ -170,7 +170,7 @@ describe("what it is drawn from", () => {
     edit.attach(createStickerLayer({ stickerPath: `/library/${"0123456789".repeat(4)}.png`, naturalWidth: 40, naturalHeight: 120 }, { id: "old", x: 0.5, y, scale: 0.05 }));
     expect(photoOf(edit.doc).children.map(({ id }) => id)).toEqual(["old"]);
     const planned = (more) => stagePlanOf(edit.doc, edit.board.layoutOf(edit.doc), {
-      long: 1000, preview: PREVIEW, source: SOURCE, measure: (words) => words.length, blobs: edit.blobs, ...more,
+      long: 1000, preview: PREVIEW, source: SOURCE, measure: (words) => words.length, ...more,
     }).plan;
     expect(drawOrder(planned({ pictureSize: onLibrary }))).not.toContain("old");
     expect(drawOrder(planned({}))).toContain("old");
