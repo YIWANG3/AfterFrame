@@ -1,8 +1,11 @@
 // Shared helpers for measuring the editor in the built app (apps/desktop/dist).
 // Uses the e2e launch helper: a throwaway user-data dir and the seeded catalog
 // copy, never the user's catalog.
+const crypto = require("node:crypto");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 const REPO = path.resolve(__dirname, "../..");
 // Where make-photos.js writes the test photos and the other scripts read them.
 const PHOTOS = process.env.BENCH_EDITOR_PHOTOS || path.join(os.tmpdir(), "afterframe-bench-editor-photos");
@@ -12,10 +15,15 @@ const DESKTOP = process.env.BENCH_EDITOR_APP ? path.resolve(process.env.BENCH_ED
 // The bench's renderer, and only the bench's, is launched with --js-flags=--expose-gc
 // (R5's C4b), so that what canvases hold can be read after a forced GC (canvasMemory):
 // Playwright's Electron launch, which the e2e helper calls, is wrapped before the helper
-// is loaded. Neither the app nor the e2e specs get the flag.
+// is loaded. Neither the app nor the e2e specs get the flag. The app launched last is kept
+// for cost(), which asks it for its processes.
 const playwright = require(path.join(DESKTOP, "node_modules/@playwright/test"));
 const launchElectron = playwright._electron.launch.bind(playwright._electron);
-playwright._electron.launch = (options = {}) => launchElectron({ ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] });
+let launched = null;
+playwright._electron.launch = async (options = {}) => {
+  launched = await launchElectron({ ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] });
+  return launched;
+};
 const helpers = require(path.join(DESKTOP, "e2e/helpers/app.js"));
 
 // Frame sampler + long tasks, and the marks of an opening, installed in the page.
@@ -198,17 +206,72 @@ async function wiggle(window, at, dx, dy, rounds = 2, steps = 60) {
   await window.mouse.up();
 }
 
-// Main-thread time spent during fn, from CDP's cumulative counters.
+// cpu-counters.c, built once for its source into the temporary folder; null where there is
+// none (not macOS, no clang), said once.
+let countersTool;
+function cpuCountersTool() {
+  if (countersTool !== undefined) return countersTool;
+  countersTool = null;
+  if (process.platform !== "darwin") return countersTool;
+  const source = path.join(__dirname, "cpu-counters.c");
+  const hash = crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex").slice(0, 12);
+  const tool = path.join(os.tmpdir(), `afterframe-bench-cpu-counters-${hash}`);
+  try {
+    if (!fs.existsSync(tool)) {
+      const building = `${tool}.${process.pid}`;
+      execFileSync("xcrun", ["clang", "-O2", "-o", building, source], { stdio: "pipe" });
+      fs.renameSync(building, tool);
+    }
+    countersTool = tool;
+  } catch (error) {
+    console.log("no instruction counts:", String(error.stderr || error.message).trim().split("\n")[0]);
+  }
+  return countersTool;
+}
+
+// The window's renderer and the GPU process, and what each has executed so far:
+// { tab, gpu }, each { ms, instructions, cycles }; null where it can't be read.
+async function cpuPids(window) {
+  if (!launched || !cpuCountersTool()) return null;
+  const tab = await (await launched.browserWindow(window)).evaluate((w) => w.webContents.getOSProcessId());
+  const gpu = await launched.evaluate(({ app }) => app.getAppMetrics().find((m) => m.type === "GPU")?.pid ?? null);
+  return gpu ? [tab, gpu] : null;
+}
+function cpuCounters(pids) {
+  if (!pids) return null;
+  try {
+    const [tab, gpu] = execFileSync(cpuCountersTool(), pids.map(String), { encoding: "utf8", stdio: "pipe" }).trim().split("\n")
+      .map((line) => line.split(" ").map(Number)).map(([, ms, instructions, cycles]) => ({ ms, instructions, cycles }));
+    // A virtual machine may keep no such counters: they are 0 then.
+    return tab.instructions && gpu.instructions ? { tab, gpu } : null;
+  } catch { return null; } // one of the two is gone
+}
+
+// Main-thread time spent during fn, from CDP's cumulative counters, and what the renderer
+// (all its threads) and the GPU process executed in it, in millions of instructions
+// (`instrM`, `gpuInstrM`; `perEventMInstr` is the renderer's), with the renderer's average
+// clock (`ghz`): null each where they can't be read. The times grow when the clock falls,
+// and macOS lowers it for a lighter app, so a build that draws less can take more ms for
+// the same work; the instructions don't change with it.
 // `events`: how many fn sends, or a function that says it once fn is done.
 async function cost(cdp, window, fn, events) {
   const read = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+  const pids = await cpuPids(window);
+  const c0 = cpuCounters(pids);
   const a = await read();
   const s = await sample(window, fn);
   const b = await read();
+  const c1 = c0 && cpuCounters(pids);
   const ms = (k) => Math.round((b[k] - a[k]) * 1000);
   const task = ms("TaskDuration");
   const n = typeof events === "function" ? events() : events;
-  return { wallMs: s.wallMs, frames: s.frames, taskMs: task, scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), events: n, perEventMs: n ? +(task / n).toFixed(2) : null, p95: s.p95 && +s.p95.toFixed(1), max: s.max && +s.max.toFixed(1), over33: s.over33, longtasks: s.longtasks, longestTask: s.longestTask, loaf: s.loaf.map((l) => `${l.dur}ms(block ${l.block}) ${l.scripts.join(" ; ")}`).slice(0, 3) };
+  const ran = (who, what) => (c1 ? c1[who][what] - c0[who][what] : null);
+  const instr = ran("tab", "instructions");
+  const cpu = {
+    instrM: c1 && Math.round(instr / 1e6), gpuInstrM: c1 && Math.round(ran("gpu", "instructions") / 1e6),
+    perEventMInstr: c1 && n ? +(instr / 1e6 / n).toFixed(2) : null, ghz: c1 && +(ran("tab", "cycles") / ran("tab", "ms") / 1e6).toFixed(2),
+  };
+  return { wallMs: s.wallMs, frames: s.frames, taskMs: task, scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), events: n, perEventMs: n ? +(task / n).toFixed(2) : null, ...cpu, p95: s.p95 && +s.p95.toFixed(1), max: s.max && +s.max.toFixed(1), over33: s.over33, longtasks: s.longtasks, longestTask: s.longestTask, loaf: s.loaf.map((l) => `${l.dur}ms(block ${l.block}) ${l.scripts.join(" ; ")}`).slice(0, 3) };
 }
 
 // The editor opened on a gallery row, once it can be edited, and closed.
