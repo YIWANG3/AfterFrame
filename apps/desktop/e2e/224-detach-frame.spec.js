@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, galleryCards } = require("./helpers/app");
+const { leafOf } = require("./helpers/document");
 const { captureElement } = require("./helpers/screenshot");
 const { crop, difference, readRaw } = require("./helpers/pixels");
 
@@ -36,7 +37,6 @@ const rowOf = (id) => window().locator(`[data-testid="layers-panel"] [data-layer
 const menuItem = (key) => window().getByTestId("layer-menu").locator(`[data-menu-item="${key}"]`);
 const detachAll = () => window().getByTestId("instance-detach-all");
 const press = (keys) => window().keyboard.press(keys);
-const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
 const boxOf = (s, element) => s.artboardLayers.find((layer) => layer.element === element).box;
 
 async function rendered() {
@@ -121,7 +121,7 @@ async function pictures() {
 }
 
 // The colour a text or a logo is seen in, and what the document has of a node.
-const colorOf = (s, id) => { const { type, fillColor, logoRef } = layerOf(s, id); return type === "text" ? fillColor : logoRef.color; };
+const colorOf = (s, id) => { const { type, fillColor, tint } = leafOf(s, id); return type === "text" ? fillColor : tint.color; };
 const nodeOf = async (id) => (await call("getDocument")).artboards[0].children.find((node) => node.id === id);
 
 // The stage and the saved file as they were.
@@ -217,8 +217,9 @@ test("what was detached says the data of the photo it is on: pasted onto another
 test("what a template has on the photo is attached to it in no group, its wash under its words and its logo and all of it under the user's own; the picture is as it was", async () => {
   await open();
   await putOn("overlay-exif", "exif");
-  const s = await rendered();
-  await step(() => call("setTestLayers", [...s.layers, { ...layerOf(s, "frame/exif"), id: "mine", text: "Mine", fromPreset: false, presetId: null, presetKey: null, y: 0.3 }]));
+  // The user's own looks as the template's line does.
+  const { kind, element, template, picture, box, ...look } = leafOf(await rendered(), "frame/exif");
+  await step(() => call("putLayers", [{ ...look, id: "mine", text: "Mine", anchor: { ...look.anchor, v: 0.3 } }], { add: true }));
   const looked = await pictures();
   await step(detachFromMenu);
   const board = await boardNow();

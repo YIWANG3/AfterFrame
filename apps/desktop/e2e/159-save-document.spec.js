@@ -36,6 +36,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, callToolOk, waitForMcp, openTool } = require("./helpers/app");
+const { atPhoto, putLayers } = require("./helpers/document");
 const { previewRaw } = require("./helpers/parity");
 const { readRaw, pixelAt, crop, meanOf, difference } = require("./helpers/pixels");
 
@@ -241,10 +242,10 @@ async function layOut(change) {
 const rowsWhere = (raw, check) => Array.from({ length: raw.height }, (_, y) => y).filter((y) => check(y));
 const columnsWhere = (raw, check) => Array.from({ length: raw.width }, (_, x) => x).filter((x) => check(x));
 
-// These layers, and those there are (a template's elements).
+// These layers over those there are (a template's elements).
 async function addLayers(...layers) {
-  const { layers: there } = await state();
-  await backdoor("setTestLayers", [...there, ...layers]);
+  const { leaves: there } = await state();
+  await putLayers(ctx.window, layers, { add: true });
   await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
@@ -257,9 +258,10 @@ async function applyTemplate(id) {
   await backdoor("waitForRender");
 }
 
-const plain = { opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false };
-const text = (id, rest) => ({
-  ...plain, id, type: "text", text: "HHHHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
+const plain = { opacity: 100, rotation: 0, glow: false, shadow: false };
+// A text on the photo, its middle at x, y of it.
+const text = (id, { x, y, ...rest }) => ({
+  ...plain, id, type: "text", anchor: { u: x, v: y }, text: "HHHHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
   fillMode: "solid", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, ...rest,
 });
 const solidSticker = async (colour) => `data:image/png;base64,${(await sharp({
@@ -330,7 +332,7 @@ test("a white text on overlay-exif's scrim is white", async () => {
 test("overlay-exif's logo on the photo has its soft shadow in the file", async () => {
   await openCamera("artboard");
   await applyTemplate("overlay-exif");
-  const logoOf = async () => (await state()).layers.find((l) => l.presetKey === "logo") ?? null;
+  const logoOf = async () => (await state()).leaves.find((l) => l.element === "logo") ?? null;
   await expect.poll(logoOf).not.toBeNull();
   expect(await logoOf()).toMatchObject({ shadow: true, shadowX: 0, shadowY: 0 });
   const shadowed = await readRaw(await saveTo("logo-shadow.png"));
@@ -358,8 +360,8 @@ test("a sticker on camera-screen's artboard is drawn over the camera", async () 
   // Square, as wide as the photo, in the middle of it: over the display and past it,
   // onto the camera above and below.
   await addLayers({
-    ...plain, id: "over", type: "sticker", fromPreset: true, stickerPath: await solidSticker(MAGENTA),
-    naturalWidth: 64, naturalHeight: 64, scale: 1, outlineWidth: 0, x: 0.5, y: 0.5,
+    ...plain, id: "over", type: "image", src: await solidSticker(MAGENTA), natural: { w: 64, h: 64 },
+    at: await atPhoto(ctx.window, 0.5, 0.5), height: 1600 / 1000, outlineWidth: 0,
   });
   const doc = await backdoor("getDocument");
   expect(doc.artboards[0].children.map(({ id }) => id)).toContain("over");

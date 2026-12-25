@@ -12,6 +12,7 @@ const { test, expect } = require("@playwright/test");
 const {
   launchApp, closeApp, openEditorOn, openTool, insert, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait, expectSoundDocument, lacks,
 } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 const { clickLightboxControl } = require("./helpers/lightbox");
 const { sqlite } = require("./helpers/sqlite");
 const { writeGradient } = require("./helpers/parity");
@@ -575,11 +576,11 @@ test("an edit opened after another, or over it, shows nothing of that one's", as
   // another time (those nearest the middle first).
   const put = async (name, word, fillColor, turn) => {
     await openPhoto("quay.jpg");
-    await call("setTestLayers", Array.from({ length: 12 }, (_, i) => {
+    await putLayers(ctx.window, Array.from({ length: 12 }, (_, i) => {
       const at = (i + turn) % 12;
       return {
         id: `same-${i}`, type: "text", text: `${word} ${i}`, fontFamily: "Inter", fontWeight: 800, fontSize: 150, fillColor,
-        x: 0.2 + 0.3 * (at % 3), y: 0.15 + 0.23 * Math.floor(at / 3), rotation: 0, opacity: 100, zPosition: 1,
+        anchor: { u: 0.2 + 0.3 * (at % 3), v: 0.15 + 0.23 * Math.floor(at / 3) }, rotation: 0, opacity: 100,
       };
     }));
     await expect(await saveAs(name)).toContainText(name);
@@ -857,9 +858,9 @@ const depthButton = (name) => ctx.window.getByRole("button", { name });
 const sticker = async (color) => `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: color } }).png().toBuffer()).toString("base64")}`;
 // A sticker over most of the photo, half way into its depth.
 async function putHalfWay() {
-  await call("setTestLayers", [{
-    id: "behind", type: "sticker", stickerPath: await sticker("#ff0000"), naturalWidth: 64, naturalHeight: 64,
-    scale: 0.6, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  await putLayers(ctx.window, [{
+    id: "behind", type: "image", src: await sticker("#ff0000"), natural: { w: 64, h: 64 },
+    scale: 0.6, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
   }]);
   expect((await rendered()).leaves).toHaveLength(1);
 }

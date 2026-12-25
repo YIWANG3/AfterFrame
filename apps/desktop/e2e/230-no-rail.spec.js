@@ -25,7 +25,7 @@ const { markCentroid, pixelAt, readRaw } = require("./helpers/pixels");
 const { registerPhoto } = require("./helpers/slices");
 const { stageBox } = require("./helpers/stage");
 const { addSwapLut } = require("./helpers/swapLut");
-const { mockupOf } = require("./helpers/document");
+const { isCameraLogo, isPersonalLogo, mockupOf } = require("./helpers/document");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 
 // The gallery's own under the editor, which reads again what a save changed, and the timers';
@@ -240,8 +240,8 @@ async function chooseMoonFile() {
   await sharp({ create: { width: 60, height: 40, channels: 3, background: "#000000" } }).png().toFile(file);
   await answerDialog(file);
 }
-// Those of the layers that are a picture of the user's: not the template's, no logo.
-const picturesIn = ({ layers }) => layers.filter(({ type, logoRef, presetId }) => type === "sticker" && !logoRef && !presetId);
+// What is drawn that is a picture of the user's: not the template's, no logo.
+const picturesIn = ({ leaves }) => leaves.filter((leaf) => leaf.type === "image" && !leaf.template && !isCameraLogo(leaf) && !isPersonalLogo(leaf));
 // The LUT "Swap", there from the first test that needs it; and more of them than their list
 // shows at once, each of which changes next to nothing. An open editor reads them once.
 const readLutsAgain = async () => { if (await editorIsOpen()) await call("refreshLuts"); };
@@ -1186,7 +1186,7 @@ test("a picture from outside the library: a file that is none says so, a templat
 
   await answerDialog(picture);
   const [layer] = picturesIn(await steps(1, "the picture", () => insert(ctx.window, "image")));
-  expect([layer.naturalWidth, layer.naturalHeight]).toEqual([400, 600]);
+  expect(layer.natural).toEqual({ w: 400, h: 600 });
 
   await openTool(ctx.window, "artboard");
   await card("artboard").locator("[data-save-frame-template]").click();

@@ -37,6 +37,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
+const { command, leafOf, putLayers: putNodes } = require("./helpers/document");
 const { registerPhoto } = require("./helpers/slices");
 const { previewRaw } = require("./helpers/parity");
 const { captureElement } = require("./helpers/screenshot");
@@ -97,10 +98,10 @@ test.afterEach(async () => {
 async function withText(words) {
   await openEditorOn(ctx.window, photo);
   await openTool(ctx.window, "inspect");
-  await backdoor("setTestLayers", [{
+  await putNodes(ctx.window, [{
     id: "words", type: "text", text: words, fontFamily: "Inter", fontSize: 120, fontWeight: 400, bold: false, italic: false,
     underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-    fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+    fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, anchor: { u: 0.5, v: 0.5 },
     strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", shadow: false, glow: false,
   }]);
   await backdoor("selectLayers", []);
@@ -112,7 +113,7 @@ const steps = async () => {
   const { historyIndex, historyLength } = await state();
   return { historyIndex, historyLength };
 };
-const wordsOf = async () => (await state()).leaves.find(({ id }) => id === "words").text;
+const wordsOf = async () => leafOf(await state(), "words").text;
 
 // The jobs registering a photo starts (its colours, its look-alikes) over, and the window done
 // with them: nothing taken out of the page for QUIET_MS. The window's poll of the jobs (every
@@ -179,15 +180,15 @@ test("2: Escape while typing leaves the text as it was, and no step", async () =
 
 // ── 3: the words as wide in the file's drawing as on the page ─────────────────
 
-const text = (id, rest) => ({
+const text = (id, { x = 0.5, y = 0.5, ...rest }) => ({
   id, type: "text", text: "Words", fontFamily: "Inter", fontSize: 120, fontWeight: 400, bold: false, italic: false,
   underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, anchor: { u: x, v: y },
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#ff00ff", bgOpacity: 100,
   bgPadTop: 0, bgPadRight: 0, bgPadBottom: 0, bgPadLeft: 0, bgRadius: 0, shadow: false, glow: false, ...rest,
 });
 async function putLayers(layers) {
-  await backdoor("setTestLayers", layers);
+  await putNodes(ctx.window, layers);
   await backdoor("selectLayers", []);
   for (const { id } of layers) await expect(ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`)).toBeAttached();
   await ctx.window.mouse.move(2, 2);
@@ -535,7 +536,7 @@ test("5: the caret is between the glyphs the canvas draws: seven fonts, tracking
 
   // Behind the subject (C5's skeptics: the editor was not moved to where the canvas put it).
   await backdoor("loadTestDepth", await nearOnTheRight(64));
-  const behind = text("t", { align: "left", fontSize: 96, text: "Hamburgefonstiv quick", x: 0.2537, y: 0.4313, zPosition: 0.5 });
+  const behind = text("t", { align: "left", fontSize: 96, text: "Hamburgefonstiv quick", x: 0.2537, y: 0.4313, occlusion: 0.5 });
   await putLayers([behind]);
   await expect.poll(async () => !!(await backdoor("getLayerMask", "t")), { timeout: 15_000 }).toBe(true);
   await typeIn("t");
@@ -904,12 +905,12 @@ test("7: a size, a font and a zoom while typing move the canvas's words and the 
   await ctx.window.mouse.move(from.x + 40, from.y, { steps: 12 });
   await ctx.window.mouse.up();
   await ctx.window.mouse.move(2, 2);
-  layer = { ...layer, fontSize: (await state()).layers.find(({ id }) => id === "t").fontSize };
+  layer = { ...layer, fontSize: leafOf(await state(), "t").fontSize };
   expect(layer.fontSize, "scrubbed larger").toBeGreaterThan(110);
   const larger = await check(`its size scrubbed to ${layer.fontSize}`);
   expect(larger.width / first.width).toBeCloseTo(layer.fontSize / 96, 1);
   layer = { ...layer, fontFamily: "Playfair Display" };
-  await backdoor("setTestLayers", [layer]);
+  await command(ctx.window, "setNodeFields", "t", { fontFamily: layer.fontFamily });
   await check("in Playfair Display");
   const was = await hitBoxOf("t").boundingBox();
   await zoomAt({ x: was.x + was.width / 2, y: was.y + was.height / 2 }, 1.6);
@@ -1055,7 +1056,7 @@ test("11: a text ending in a line break: its box as tall as the canvas's block, 
   await doneWith("t");
   await backdoor("selectLayers", []);
   await ctx.window.mouse.move(2, 2);
-  expect((await state()).leaves.find(({ id }) => id === "t").text).toBe("Hello\n");
+  expect(leafOf(await state(), "t").text).toBe("Hello\n");
   await against("an Enter typed at its end, done");
 });
 
@@ -1085,7 +1086,7 @@ test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's 
   const asDrawn = async (id, layer) => {
     const { sizes } = await backdoor("traceLayerCanvas", true);
     await backdoor("traceLayerCanvas", false);
-    return { ...layer, fontSize: sizes[id], fontWeight: layer.fontWeight ?? (layer.bold ? 700 : 400), lineHeight: layer.lineHeight ?? 1.2 };
+    return { fontWeight: 400, lineHeight: 1.2, ...layer, fontSize: sizes[id] };
   };
   const read = async (what, id, put) => {
     const layer = await asDrawn(id, put);
@@ -1111,7 +1112,7 @@ test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's 
   await backdoor("selectLayers", []);
   await ctx.window.mouse.move(2, 2);
   await settled();
-  const layer = (await backdoor("getFrameLayers")).find(({ id }) => id === model);
+  const layer = leafOf(await state(), model);
   await read("bar-id's model line", model, layer);
   await closeEditor(ctx.window);
 
@@ -1211,7 +1212,7 @@ const inkAt = async (what, area) => {
 const allThere = (ink, what) => {
   for (const effect of ["shadow", "glow", "stroke"]) expect(ink[effect], `${what}: its ${effect}`).toBeGreaterThan(0);
 };
-const layerOf = async (id) => (await state()).layers.find((layer) => layer.id === id);
+const layerOf = async (id) => leafOf(await state(), id);
 
 test("14: a text typed in is drawn without its shadow, glow and stroke from the moment it is, typed or not; with them once it is done (a click out) or left (Escape)", async () => {
   test.setTimeout(90_000);
@@ -1313,7 +1314,7 @@ test("16: effects turned on while a text is typed in are in the document at once
     // As an agent (MCP) would: the text keeps the focus. A click on the panel's switch takes
     // it, which ends the typing; a panel number scrubbed does not (18). ⌘Z and ⇧⌘Z are the
     // editor's own while it is typed in (they take back its words, 1).
-    await backdoor("setTestLayers", [{ ...plain, ...FX }]);
+    await command(ctx.window, "setNodeFields", "t", FX);
     await ctx.window.mouse.move(2, 2);
     await settled();
     await expect(editorOf("t"), "still typed in").toBeFocused();
@@ -1720,7 +1721,7 @@ test("22: a misspelt word typed in is not drawn in the accent over the canvas's 
 
 // ── 24: a text taken out while it is typed in, and put back ──────────────────
 
-// The text typed in taken out of the document (an agent's: setTestLayers) while words are
+// The text typed in taken out of the document (an agent's: putLayers) while words are
 // typed or composed in it, and put back as it was (an undo's look): its editor is taken down
 // with it and, put back, up again with the document's words, as on `main` (the text is still
 // the one typed in). The canvas draws those words, as it drew them before any key, in every
@@ -1755,13 +1756,13 @@ test("24: a text taken out while it is typed in (an agent's) and put back as it 
       else await cdp.send("Input.imeSetComposition", { text: words, selectionStart: words.length, selectionEnd: words.length });
       await expect.poll(async () => (await layerCanvas()).drafts.t ?? "", { message: `${how}: the words drawn` }).toBe(`Hello${words}`);
       // Taken out: its editor with it.
-      await backdoor("setTestLayers", [u]);
+      await putNodes(ctx.window, [u]);
       await expect(wrapper("t")).toHaveCount(0);
       await settled();
       const out = (await layerCanvas()).drafts;
       // Put back as it was.
       await backdoor("traceLayerCanvas", true);
-      await backdoor("setTestLayers", [t, u]);
+      await putNodes(ctx.window, [t, u]);
       await expect(editorOf("t"), `${how}: its editor up again`).toBeFocused();
       await expect(editorOf("t")).toHaveText("Hello");
       await ctx.window.keyboard.press("End");
@@ -1798,7 +1799,7 @@ test("24: a text taken out while it is typed in (an agent's) and put back as it 
 
 // ── 25: the words of the text typed in changed by an agent ───────────────────
 
-// The words of the text typed in changed by an agent (setTestLayers) while it is typed in: its
+// The words of the text typed in changed by an agent (setNodeFields) while it is typed in: its
 // editor keeps its own words, as `main`'s did (written in once, as it is put up), and the
 // canvas draws those, a key typed or none, as it drew them just before, in every frame (the
 // compose of the agent's words before the editor tells its own is in the same task: no frame
@@ -1835,7 +1836,7 @@ test("25: the words of the text typed in changed by an agent: its editor keeps i
         requestAnimationFrame(each);
       });
       await backdoor("traceLayerCanvas", true);
-      await backdoor("setTestLayers", [{ ...t, text: "Agent" }, u]);
+      await command(ctx.window, "setNodeFields", "t", { text: "Agent" });
       await expect.poll(async () => (await layerOf("t")).text).toBe("Agent");
       await settled();
       const composes = await backdoor("traceLayerCanvas", false);

@@ -12,6 +12,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, expectSoundDocument } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 const { readRaw, bestOffset, difference } = require("./helpers/pixels");
 
 const W = 1600;
@@ -28,10 +29,10 @@ const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterfr
 
 const textAt = (x) => ({
   id: "words", type: "text", text: "Harbour 1/250", fontFamily: "Inter", fontSize: 64, fontWeight: 400, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, bgMode: "none",
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, bgMode: "none",
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
   shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2, shadowBlur: 8, shadowOpacity: 60,
-  x, y: 0.5,
+  anchor: { u: x, v: 0.5 },
 });
 
 // The photo turned by `angle` in the box, saved with a long edge of LONG_EDGE.
@@ -46,8 +47,7 @@ async function straighten(angle) {
 }
 
 async function saved(name, x) {
-  await call("setTestLayers", [textAt(x)]);
-  await call("waitForRender");
+  await putLayers(ctx.window, [textAt(x)]);
   const file = path.join(tmp, `${name}.png`);
   await call("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);

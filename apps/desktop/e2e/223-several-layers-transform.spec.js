@@ -16,6 +16,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, atCiWindow, closeApp, openEditorOn, closeEditor, dismissToasts, expectSoundDocument } = require("./helpers/app");
+const { atPhoto } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -76,21 +77,25 @@ async function settled() {
 
 // ── Layers ───────────────────────────────────────────────────────────────────
 
-const square = (id, colour, over = {}) => ({
-  id, type: "sticker", stickerPath: squares[colour], naturalWidth: 64, naturalHeight: 64,
-  scale: 0.08, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, shadow: false, glow: false, ...over,
+// A square and a text, their middle at x, y of the photo they are on; or the user's own on the
+// artboard, `at` that place of it. They are as large on either: `scale` and the text's size are
+// against the photo's width there, and against its shorter side on the artboard.
+const square = (id, colour, { x = 0.5, y = 0.5, at, scale = 0.08, ...over } = {}) => ({
+  id, type: "image", src: squares[colour], natural: { w: 64, h: 64 },
+  ...(at ? { at, height: (scale * W) / H } : { anchor: { u: x, v: y }, scale }),
+  rotation: 0, opacity: 100, outlineWidth: 0, shadow: false, glow: false, ...over,
 });
-const words = (id, over = {}) => ({
-  id, type: "text", text: "Words", x: 0.5, y: 0.5, zPosition: 1, rotation: 0, opacity: 100, align: "center",
-  fontFamily: "Plus Jakarta Sans", fontSize: 60, fontWeight: 400, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100,
+const words = (id, { x = 0.5, y = 0.5, at, ...over } = {}) => ({
+  id, type: "text", text: "Words", ...(at ? { at } : { anchor: { u: x, v: y } }), rotation: 0, opacity: 100, align: "center",
+  fontFamily: "Plus Jakarta Sans", fontSize: at ? (60 * W) / H : 60, fontWeight: 400, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100,
   bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false, ...over,
 });
-// The user's own on the artboard; else on the photo.
-const own = (layer) => ({ ...layer, fromPreset: true });
+// `at` of what has its middle at x, y of the photo, with the margins there are now.
+const overPhoto = (x, y) => atPhoto(window(), x, y);
 
 // These on it, nothing selected.
 async function put(...layers) {
-  await step(() => call("setTestLayers", layers));
+  await step(() => call("putLayers", layers));
   await call("selectLayers", []);
   for (const { id } of layers) await expect(boxed(id)).toBeAttached();
   return settled();
@@ -238,7 +243,7 @@ test("several dragged by one of them go as far, as one step, and nothing is draw
 
 test("one in a group and one outside it are dragged together, with ⌘ click (Ctrl on Windows) and ⇧ click; a click on it again leaves it alone", async () => {
   await open();
-  await put(...["a", "b"].map((id, i) => own(square(id, "red", { x: 0.2 + 0.2 * i, y: 0.3 }))), own(words("t", { x: 0.65, y: 0.6 })));
+  await put(...["a", "b"].map((id, i) => square(id, "red", { at: [0.2 + 0.2 * i, 0.3] })), words("t", { at: [0.65, 0.6] }));
   await grouped("g", ["a", "b"]);
   // The group first; what is in it by ⌘, and by a double click.
   await click("a");
@@ -274,7 +279,7 @@ test("one in a group and one outside it are dragged together, with ⌘ click (Ct
 test("selected with a template, a text is dragged and the template stays; selected with a locked layer, that stays", async () => {
   await open();
   await step(() => call("applyFramePreset", "bar-id"));
-  await step(async () => call("setTestLayers", [...(await state()).layers, words("t", { x: 0.3, y: 0.4 }), square("locked", "red", { x: 0.6, y: 0.4 })]));
+  await step(() => call("putLayers", [words("t", { x: 0.3, y: 0.4 }), square("locked", "red", { x: 0.6, y: 0.4 })], { add: true }));
   await edited((doc) => { photoIn(doc).children.find((node) => node.id === "locked").locked = true; });
   const frame = async () => (await call("getDocument")).artboards[0].children.find((node) => node.type === "instance");
   const before = await frame();
@@ -323,7 +328,7 @@ test("one on the photo and one on the artboard are dragged into the margin and b
   await open();
   await call("loadTestDepth", depth);
   const { photo: p, board } = await withMargin();
-  await put(square("on", "red", { x: 0.3, y: 0.85, zPosition: 0.5 }), own(square("own", "blue", { x: 0.6, y: 1.12 })));
+  await put(square("on", "red", { x: 0.3, y: 0.85, occlusion: 0.5 }), square("own", "blue", { at: await overPhoto(0.6, 1.12) }));
   expect((await nodesNow()).on.occlusion?.z).toBe(0.5);
   await click("own");
   await click("on", "Shift");
@@ -350,7 +355,7 @@ test("what is locked or hidden in a group goes with it, and is where the group i
   await open();
   await call("setLayersPanel", true);
   try {
-    await put(...["a", "b", "c"].map((id, i) => own(square(id, "red", { x: 0.25 + 0.12 * i, y: 0.3 + 0.1 * i }))));
+    await put(...["a", "b", "c"].map((id, i) => square(id, "red", { at: [0.25 + 0.12 * i, 0.3 + 0.1 * i] })));
     await grouped("g", ["a", "b", "c"]);
     const from = await placesOf(["a", "b", "c"]);
     await edited((doc) => {
@@ -431,7 +436,7 @@ test("a drag that is undone into, or held still for a while, is one step", async
 test("the user's own on the artboard is the photo's once it is dragged wholly onto it: not by half, not what says the photo's data, and not where it goes on into another margin", async () => {
   await open();
   const { photo: p } = await withMargin({ top: 0.4, bottom: 0.4 });
-  await put(own(words("t", { x: 0.35, y: 1.12 })), own(words("bound", { x: 0.7, y: 1.12 })));
+  await put(words("t", { at: await overPhoto(0.35, 1.12) }), words("bound", { at: await overPhoto(0.7, 1.12) }));
   await edited((doc) => {
     const [t, bound] = ["t", "bound"].map((id) => doc.artboards[0].children.find((node) => node.id === id));
     t.autoColor = true;
@@ -545,7 +550,7 @@ test("pulled by a corner all of it is scaled from the one across: places, sizes,
   const ids = ["a", "b", "own", "t"];
   await put(
     square("a", "red", { x: 0.2, y: 0.3 }), square("b", "blue", { x: 0.5, y: 0.8, shadow: true, shadowX: 0, shadowY: 6, shadowBlur: 9 }),
-    words("t", { x: 0.45, y: 0.45, strokeEnabled: true, strokeWidth: 3, strokeColor: "#202020", glow: true, glowBlur: 8 }), own(square("own", "green", { x: 0.35, y: 0.6 })),
+    words("t", { x: 0.45, y: 0.45, strokeEnabled: true, strokeWidth: 3, strokeColor: "#202020", glow: true, glowBlur: 8 }), square("own", "green", { at: await overPhoto(0.35, 0.6) }),
   );
   await call("selectLayers", ids);
   const [before, from, was] = [await box().boundingBox(), await placesOf(ids), await nodesNow()];
@@ -676,7 +681,7 @@ test("a group is lined up as one, by the edges of what is seen of it, what is lo
 test("lined up with what is in the margin, one on the photo is the artboard's from then on; one on the artboard lined up onto the photo stays the artboard's", async () => {
   await open();
   await withMargin();
-  await put(square("on", "red", { x: 0.3, y: 0.7 }), own(square("own", "blue", { x: 0.6, y: 1.2, scale: 0.12 })));
+  await put(square("on", "red", { x: 0.3, y: 0.7 }), square("own", "blue", { at: await overPhoto(0.6, 1.2), scale: 0.12 }));
   await call("selectLayers", ["on", "own"]);
   const from = await placesOf(["on", "own"]);
   await step(() => alignBy("top"));

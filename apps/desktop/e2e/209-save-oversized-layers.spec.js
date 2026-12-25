@@ -37,6 +37,7 @@ const crypto = require("node:crypto");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, openTool, closeEditor, expectSoundDocument, callTool, callToolOk, waitForMcp } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -62,17 +63,17 @@ const confirmQuestion = () => ctx.window.locator("[data-layer='confirm']");
 const toast = (text) => ctx.window.getByTestId("toast-card").filter({ hasText: text });
 const hashOf = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
-const plain = { opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false };
+const plain = { opacity: 100, rotation: 0, anchor: { u: 0.5, v: 0.5 }, glow: false, shadow: false };
 const text = (words, rest = {}) => ({
   ...plain, id: "words", type: "text", text: words, fontFamily: "Inter", fontSize: 120, fontWeight: 400, align: "center", tracking: 0,
   lineHeight: 1.2, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
-  x: 0.5, y: 0.5, ...rest,
+  ...rest,
 });
 // A red picture 64 × 96, `scale` of the file's width wide: at 1.5 its canvas is 12,008 ×
 // 18,008 (it fits), at 2.0 16,008 × 24,008, 384 million px (it does not). Either covers the
 // whole file. Or `picture` { data, width, height }, of that shape.
 const sticker = (scale, picture = { data: stickerData, width: 64, height: 96 }) => ({
-  ...plain, id: "red", type: "sticker", stickerPath: picture.data, naturalWidth: picture.width, naturalHeight: picture.height, scale, outlineWidth: 0, x: 0.5, y: 0.5,
+  ...plain, id: "red", type: "image", src: picture.data, natural: { w: picture.width, h: picture.height }, scale, outlineWidth: 0,
 });
 
 // Of a file: how many of its pixels are red, of how many, and how much red there is in all
@@ -137,7 +138,7 @@ async function dismissToasts() {
 
 // The one layer there is.
 async function put(layer) {
-  await backdoor("setTestLayers", [layer]);
+  await putLayers(ctx.window, [layer]);
   await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual([layer.id]);
   await expect(ctx.window.locator(`[data-editor-layer-wrapper="${layer.id}"]`)).toBeAttached();
   await backdoor("waitForRender");

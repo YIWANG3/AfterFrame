@@ -24,7 +24,7 @@ const {
   writeBlocks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw, gridDiff, laplacianRms, discShift, over, meanDiff,
   EDGE_BAND,
 } = require("./helpers/parity");
-const { mockupOf } = require("./helpers/document");
+const { mockupOf, putLayers } = require("./helpers/document");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
 const HEIC_SIZE = { width: 800, height: 533 }; // as 159-save-document has it
@@ -192,7 +192,10 @@ async function marginsOf(mode) {
   await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
   if (mode === "solid") await ctx.window.locator('[data-bg-color="#000000"]').click();
   else await ctx.window.locator(`[data-bg-mode="${mode}"]`).click();
-  await expect.poll(async () => (await state()).canvasBg?.mode ?? "solid").toBe(mode);
+  await expect.poll(async () => {
+    const { fill } = (await state()).board;
+    return fill?.mode ?? fill?.kind;
+  }).toBe(mode);
   await expect(ctx.window.locator(`canvas[data-frame-background="${mode}"]`)).toHaveCount(1);
   await settled();
 }
@@ -397,9 +400,9 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
 
   // A dark grey sticker over all of the photo, behind what is near.
   const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
-  await backdoor("setTestLayers", [{
-    id: "behind", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64,
-    scale: 1.7, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  await putLayers(ctx.window, [{
+    id: "behind", type: "image", src: square, natural: { w: 64, h: 64 },
+    scale: 1.7, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
   }]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="behind"]')).toBeAttached();
@@ -443,12 +446,13 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
 
 // ── 9b: the layers, drawn as the file draws them (R5's C0) ───────────────────
 
-// A text layer of the editor's (createDefaultLayer's fields), dark on the greys.
-const textLayer = (id, rest) => ({
-  id, type: "text", text: "Hm", fontFamily: "Inter", fontSize: 110, fontWeight: 800, bold: false, italic: false,
+// A text on the photo with all the fields the editor gives one (createDefaultLayer's), dark on
+// the greys, its middle at x, y of it.
+const textLayer = (id, { x, y, ...rest }) => ({
+  id, type: "text", anchor: { u: x, v: y }, text: "Hm", fontFamily: "Inter", fontSize: 110, fontWeight: 800, bold: false, italic: false,
   underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
   fillMode: "solid", fillColor: "#202020", fillOpacity: 100, gradientFrom: "#202020", gradientFromOpacity: 100,
-  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1,
+  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0,
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80,
   bgPadTop: 15, bgPadRight: 25, bgPadBottom: 15, bgPadLeft: 25,
   shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4, shadowBlur: 8,
@@ -461,17 +465,17 @@ test("9b: renderPreviewAt's layers are the file's: glows, shadows, outlines, a g
   await open(photos.greys);
   await backdoor("loadTestDepth", await nearOnTheRight());
   const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
-  const sticker = (id, rest) => ({
-    id, type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.5, y: 0.5,
-    rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, glow: false, shadow: false, ...rest,
+  const sticker = (id, { x, y, ...rest }) => ({
+    id, type: "image", src: square, natural: { w: 64, h: 64 }, scale: 0.08, anchor: { u: x, v: y },
+    rotation: 0, opacity: 100, outlineWidth: 0, glow: false, shadow: false, ...rest,
   });
-  await backdoor("setTestLayers", [
+  await putLayers(ctx.window, [
     textLayer("glowing", { text: "Glow", x: 0.22, y: 0.2, strokeEnabled: true, strokeColor: "#f0f0f0", strokeWidth: 6, ...glowOf(24, 2), ...shadowOf(0, 30, 8) }),
     textLayer("gradient", { text: "Fade", x: 0.22, y: 0.5, rotation: -12, fillMode: "gradient", strokeEnabled: true, strokeWidth: 4, ...shadowOf(20, 24, 10) }),
     sticker("outlined", { x: 0.22, y: 0.8, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10) }),
     // Over the far half and the near one, behind what is near (the right half).
-    textLayer("behind-text", { text: "Behind", x: 0.62, y: 0.3, fontSize: 160, zPosition: 0.5, ...shadowOf(0, 20, 6) }),
-    sticker("behind-sticker", { x: 0.55, y: 0.72, scale: 0.3, zPosition: 0.5, outlineWidth: 8, outlineColor: "#f0f0f0", outlineOpacity: 100 }),
+    textLayer("behind-text", { text: "Behind", x: 0.62, y: 0.3, fontSize: 160, occlusion: 0.5, ...shadowOf(0, 20, 6) }),
+    sticker("behind-sticker", { x: 0.55, y: 0.72, scale: 0.3, occlusion: 0.5, outlineWidth: 8, outlineColor: "#f0f0f0", outlineOpacity: 100 }),
   ]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="behind-sticker"]')).toBeAttached();

@@ -15,6 +15,7 @@ const {
   launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks, pickTool,
   wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
+const { isCameraLogo, putLayers } = require("./helpers/document");
 const { readRaw, difference, markCentroid, meanOf, pixelAt } = require("./helpers/pixels");
 const { resizedRaw } = require("./helpers/parity");
 const { writeSyntheticDng } = require("./helpers/images");
@@ -218,17 +219,17 @@ function expectTiled(windows, board) {
   expect(windows[0].top + windows[0].height).toBeLessThanOrEqual(board.h);
 }
 
-// A text layer as the specs write them (159's).
-const text = (id, rest) => ({
-  opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false,
-  id, type: "text", text: "HHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
+// A text on the photo as the specs write them (159's), its middle at x, y of it.
+const text = (id, { x, y, ...rest }) => ({
+  opacity: 100, rotation: 0, glow: false, shadow: false,
+  id, type: "text", anchor: { u: x, v: y }, text: "HHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
   fillMode: "solid", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, ...rest,
 });
 
-// These layers, and those there are: a step.
+// These layers over those there are: a step.
 async function addLayers(...layers) {
-  const { layers: there } = await state();
-  await backdoor("setTestLayers", [...there, ...layers]);
+  const { leaves: there } = await state();
+  await putLayers(ctx.window, layers, { add: true });
   await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
@@ -1029,12 +1030,12 @@ test("a LUT, a text in front and one behind, a sticker and a wash: in the panels
   const orange = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 255, g: 140, b: 0, alpha: 1 } } }).png().toBuffer()).toString("base64")}`;
   await addLayers(
     text("front", { text: "HH", fontSize: 200, fillColor: "#ff0080", x: 0.125, y: 0.3 }),
-    text("behind", { text: "HH", fontSize: 200, fillColor: "#80ff00", x: 0.75, y: 0.3, zPosition: 0.5 }),
+    text("behind", { text: "HH", fontSize: 200, fillColor: "#80ff00", x: 0.75, y: 0.3, occlusion: 0.5 }),
     {
-      opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, id: "orange", type: "sticker", stickerPath: orange,
-      naturalWidth: 64, naturalHeight: 64, scale: 0.08, outlineWidth: 0, x: 0.375, y: 0.3,
+      opacity: 100, rotation: 0, glow: false, shadow: false, id: "orange", type: "image", src: orange,
+      natural: { w: 64, h: 64 }, scale: 0.08, outlineWidth: 0, anchor: { u: 0.375, v: 0.3 },
     },
-    { id: "wash", type: "overlay", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.2 },
+    { id: "wash", type: "shape", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.2 },
   );
   await expect.poll(() => backdoor("getLayerMask", "behind"), { timeout: 10_000 }).not.toBeNull();
   await backdoor("waitForRender");
@@ -1189,8 +1190,8 @@ test("the export waits for a logo on its way, and the panels have it", async () 
   // fills its box once its transparent margin is trimmed, π/4 of it less its soft edge (140's).
   const st = await state();
   const drawn = st.artboardLayers.find(({ element }) => element === "logo");
-  const layer = st.layers.find((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
-  expect(layer.naturalWidth / layer.naturalHeight).toBeCloseTo(1, 1);
+  const { natural } = st.leaves.find(isCameraLogo);
+  expect(natural.w / natural.h).toBeCloseTo(1, 1);
   const span = spanOf(last.windows);
   const box = {
     left: Math.round(drawn.box.x * last.board.w) - span.left, top: Math.round(drawn.box.y * last.board.h) - span.top,

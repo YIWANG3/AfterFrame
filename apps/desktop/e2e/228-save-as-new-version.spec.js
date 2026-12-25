@@ -12,6 +12,7 @@ const {
   launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait, lacks,
 } = require("./helpers/app");
 const { standInForDetect } = require("./helpers/detection");
+const { command } = require("./helpers/document");
 const { writeExif, readExif, writeSyntheticDng } = require("./helpers/images");
 const { DISCS, writeBlocks, gridDiff } = require("./helpers/parity");
 const { readRaw } = require("./helpers/pixels");
@@ -281,7 +282,7 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   // By then no step has the first any more: its name is free, and the picture of that name is
   // the one that is written now.
   await call("undo");
-  await call("setTestLayers", [...(await call("getState")).layers, { id: "wash", type: "overlay", mode: "solid", color: "#6e141e", opacity: 100, coverage: 1 }]);
+  await call("putLayers", [{ id: "wash", type: "shape", mode: "solid", color: "#6e141e", opacity: 100, coverage: 1 }], { add: true });
   await newVersion();
   expect(await newest()).toBe(inDir("quay_version.jpg"));
   expect(near(await call("sampleSourcePixel"), RED, 4)).toBe(true);
@@ -291,11 +292,6 @@ test("what is done to the frame while the file is written stays, and a photo tha
   test.setTimeout(120_000);
   const photo = await photoFor("mole");
   await openWithText(photo);
-  const text = async () => (await call("getState")).layers.find(({ text: words }) => words === "kept");
-  const setText = async (fields) => {
-    await call("setTestLayers", (await call("getState")).layers.map((layer) => (layer.text === "kept" ? { ...layer, ...fields } : layer)));
-    await call("waitForRender");
-  };
   const wide = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
   await call("setPad", wide);
 
@@ -328,10 +324,11 @@ test("what is done to the frame while the file is written stays, and a photo tha
 
   // The text moved; and, over the photo's edge where there was no room beside it, margins
   // opened there: either way the file is there, is said, and is no picture of the edit.
-  const { x } = await text();
+  const { id, anchor } = (await call("getState")).leaves.find(({ text }) => text === "kept");
+  const moveTo = (u) => command(ctx.window, "setNodeFields", id, { anchor: { ...anchor, u } });
   const cases = [
-    ["mole_version 2.jpg", async () => {}, () => setText({ x: x + 0.1 })],
-    ["mole_version 3.jpg", async () => { await call("setPad", { top: 0, right: 0, bottom: 0, left: 0 }); await setText({ x: 0 }); }, () => call("setPad", wide)],
+    ["mole_version 2.jpg", async () => {}, () => moveTo(anchor.u + 0.1)],
+    ["mole_version 3.jpg", async () => { await call("setPad", { top: 0, right: 0, bottom: 0, left: 0 }); await moveTo(0); }, () => call("setPad", wide)],
   ];
   for (const [name, prepare, change] of cases) {
     await prepare();

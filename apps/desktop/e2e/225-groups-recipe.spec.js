@@ -14,6 +14,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
+const { atPhoto, isCameraLogo } = require("./helpers/document");
 const { fileRaw, gridDiff, writeGradient } = require("./helpers/parity");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -22,6 +23,7 @@ const OF_RC1 = JSON.parse(fs.readFileSync(path.join(FIXTURES, "rc1-recipe.json")
 
 let ctx;
 let dir;
+const [W, H] = [1200, 800]; // the photos'
 const inDir = (name) => path.join(dir, name);
 const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const assetOf = (file) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((detail) => detail?.asset_id ?? null), file);
@@ -34,7 +36,7 @@ test.beforeAll(async () => {
   fs.mkdirSync(dir);
   // The photo that recipe is of, as it was made for it: its template says the camera's data.
   const gradient = path.join(ctx.userDataDir, "gradient.png");
-  await writeGradient(gradient, { width: 1200, height: 800 });
+  await writeGradient(gradient, { width: W, height: H });
   await sharp(gradient).withExif({
     IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
     IFD2: { LensModel: "RF50mm F1.8 STM", FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400", FocalLength: "50/1" },
@@ -67,13 +69,23 @@ const rendered = async () => {
   return call("getState");
 };
 // With the sizes a text of the editor's own always has: one put on the other side of the
-// photo's edge is given them, which would be a change of its own.
-const text = (id, over = {}) => ({
-  id, type: "text", text: id, fontFamily: "Inter", fontSize: 70, fontWeight: 600, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
-  bgMode: "none", strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
-  shadow: false, shadowX: 0, shadowY: 4, shadowBlur: 12, glow: false, glowBlur: 24, ...over,
-});
+// photo's edge is given them, which would be a change of its own. Its middle is at x, y of the
+// photo it is on, or on the artboard `at` that place of it, where it is as large: its sizes are
+// against the photo's width there, and against its shorter side on the artboard.
+const text = (id, { x = 0.5, y = 0.5, at, ...over } = {}) => {
+  const k = at ? W / H : 1;
+  return {
+    id, type: "text", text: id, fontFamily: "Inter", fontSize: 70 * k, fontWeight: 600, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+    fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, ...(at ? { at } : { anchor: { u: x, v: y } }),
+    bgMode: "none", strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
+    shadow: false, shadowX: 0, shadowY: 4 * k, shadowBlur: 12 * k, glow: false, glowBlur: 24 * k, ...over,
+  };
+};
+// `at` of what has its middle at x, y of the photo, with the margins there are now.
+async function overPhoto(x, y) {
+  await rendered();
+  return atPhoto(page(), x, y);
+}
 const nodeIn = (doc, id) => {
   const find = (node) => (node.id === id ? node : (node.children ?? []).map(find).find(Boolean));
   return find(doc.artboards[0]);
@@ -82,11 +94,11 @@ const idsIn = (node) => node.children.map(({ id }) => id);
 // The artboard but for the panels' ratio, which is the last one picked where it has none.
 const contentsOf = ({ artboards: [board] }) => ({ ...board, slices: null });
 
-// These on the photo, and saved as `name` beside it.
+// `layers`, or what it gives with the margins there, on the photo, and saved as `name` beside it.
 async function savedWith(name, layers, edit = async () => {}, photo = "photo.jpg") {
   await openEditorOn(page(), await rowOf(await assetOf(inDir(photo))), "artboard");
   await call("setPad", { bottom: 0.3 });
-  await call("setTestLayers", layers);
+  await call("putLayers", typeof layers === "function" ? await layers() : layers);
   await edit();
   await rendered();
   const doc = await call("getDocument");
@@ -121,8 +133,8 @@ async function overwrite(name) {
 test("an edit with groups on the photo and beside it opens again from its original with all of them as they were, and is saved again to the byte", async () => {
   test.setTimeout(120_000);
   const layers = ["a", "b", "hidden", "c"].map((id, i) => text(id, { x: 0.35 + i * 0.1, y: 0.3 + i * 0.1 }));
-  const beside = ["x", "y"].map((id, i) => text(id, { fromPreset: true, x: 0.4 + i * 0.2, y: 1.15, fillColor: "#404040" }));
-  const doc = await savedWith("grouped.jpg", [...layers, ...beside], async () => {
+  const beside = () => Promise.all(["x", "y"].map(async (id, i) => text(id, { at: await overPhoto(0.4 + i * 0.2, 1.15), fillColor: "#404040" })));
+  const doc = await savedWith("grouped.jpg", async () => [...layers, ...await beside()], async () => {
     const group = async (ids) => {
       await call("groupLayers", ids);
       return (await rendered()).selectedIds[0];
@@ -167,7 +179,7 @@ test("layers of an edit opened again put in a group, which changes nothing of th
 
 test("a layer of an edit opened again taken off the photo by its row's menu, or put on it, looks as it did and is written over it: the recipe has it on that side", async () => {
   test.setTimeout(120_000);
-  await savedWith("sides.jpg", [text("on", { y: 0.4 }), text("beside", { y: 0.7, fromPreset: true })]);
+  await savedWith("sides.jpg", async () => [text("on", { y: 0.4 }), text("beside", { at: await overPhoto(0.5, 0.7) })]);
   fs.copyFileSync(inDir("sides.jpg"), inDir("before.jpg"));
   await openAgain("sides.jpg");
   await call("setLayersPanel", true);
@@ -279,7 +291,7 @@ test("a camera's logo on the photo is, where an agent draws the recipe on a phot
   const logoOn = async (name, side) => {
     const doc = await savedWith(name, [], async () => {
       await page().locator('[data-editor-panel="artboard"] [data-place-camera-logo]').first().click();
-      await expect.poll(async () => (await rendered()).layers.filter(({ logoRef }) => logoRef)).toHaveLength(1);
+      await expect.poll(async () => (await rendered()).leaves.filter(isCameraLogo)).toHaveLength(1);
       if (side === "photo") await call("attachLayers", (await rendered()).leaves.map(({ id }) => id));
     });
     const [node] = side === "photo" ? nodeIn(doc, "photo").children : doc.artboards[0].children.slice(1);

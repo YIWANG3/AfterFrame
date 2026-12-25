@@ -230,13 +230,17 @@ const photoIn = ({ artboards: [board] }) => board.children.find(({ id }) => id =
 
 // A text on the photo from one side of the subjects to the other, on a ground of its own that
 // nothing is seen through. Yellow on white, so that no letter's edge has a colour the photo
-// has too. It is as wide on every photo here: its size goes by the width of what is on screen.
+// has too. It is as wide on every photo here: its size goes by the width of what is on screen,
+// which on a photo turned to its side is the height of the photo its sizes are against.
 async function writeOver({ lines = 5 } = {}) {
-  await call("setTestLayers", [{
-    id: "over", type: "text", text: Array(lines).fill("WRITTEN BEHIND IT").join("\n"), fontFamily: "Inter", fontSize: 150, fontWeight: 800, tracking: 0, lineHeight: 1.2,
-    textCase: "none", align: "center", fillMode: "solid", fillColor: "#ffff00", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+  const doc = await call("getDocument");
+  const { geometry: { orient }, source: { sid } } = photoIn(doc);
+  const k = orient.q % 2 ? 1 / doc.sources[sid].s1Aspect : 1;
+  await call("putLayers", [{
+    id: "over", type: "text", text: Array(lines).fill("WRITTEN BEHIND IT").join("\n"), fontFamily: "Inter", fontSize: 150 * k, fontWeight: 800, tracking: 0, lineHeight: 1.2,
+    textCase: "none", align: "center", fillMode: "solid", fillColor: "#ffff00", fillOpacity: 100, opacity: 100, rotation: 0, anchor: { u: 0.5, v: 0.5 },
     bgMode: "solid", bgColor: "#ffffff", bgOpacity: 100, bgPadTop: 20, bgPadRight: 60, bgPadBottom: 20, bgPadLeft: 60,
-    strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 4, shadowBlur: 12, glow: false, glowBlur: 24,
+    strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 4 * k, shadowBlur: 12 * k, glow: false, glowBlur: 24 * k,
   }]);
   await rendered();
 }

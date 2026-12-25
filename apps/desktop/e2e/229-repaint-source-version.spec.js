@@ -365,7 +365,7 @@ test("a repaint is what the photo is drawn from, in one step, with the edit as i
   const photo = await photoFor("gulls");
   const bytes = fs.readFileSync(photo);
   await openEdited(photo);
-  const { layers: [text] } = await call("getState");
+  const { leaves: [text] } = await call("getState");
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
   provider.hold();
   await startRepaint(ctx.window, "make it dusk");
@@ -383,7 +383,7 @@ test("a repaint is what the photo is drawn from, in one step, with the edit as i
   expect(title).toMatch(/^gulls\.jpg.*Edited.*1536 × 1024/s);
   const state = await call("getState");
   expect(state).toMatchObject({ page: null, panel: "layer", selectedIds: [text.id] });
-  expect(state.layers).toMatchObject([{ id: text.id, text: "kept", x: text.x, y: text.y }]);
+  expect(state.leaves).toMatchObject([{ id: text.id, text: "kept", anchor: text.anchor }]);
   const file = await saved();
   expect(await sizeOf(file)).toEqual({ width: 1536, height: 1024 });
   // Over the text, which is in the middle, every pixel is the repaint's own.
@@ -804,7 +804,7 @@ test("a repaint that is done while a text is dragged waits for it to be let go o
   provider.hold();
   await startRepaint(ctx.window, "make it dusk");
   await openTool(ctx.window, "inspect");
-  const [{ id, x }] = (await call("getState")).layers;
+  const [{ id, anchor: { u } }] = (await call("getState")).leaves;
   const box = await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
   const { mouse } = ctx.window;
   await mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -818,14 +818,14 @@ test("a repaint that is done while a text is dragged waits for it to be let go o
   await mouse.up();
   await expect.poll(sidNow).toBe("s2");
   expect(await stepsNow()).toEqual([3, 4]);
-  const moved = (await call("getState")).layers[0].x;
-  expect(moved).toBeGreaterThan(x + 0.03);
+  const moved = (await call("getState")).leaves[0].anchor.u;
+  expect(moved).toBeGreaterThan(u + 0.03);
   await call("undo");
   await call("waitForRender");
-  expect([await sidNow(), (await call("getState")).layers[0].x]).toEqual(["s1", moved]);
+  expect([await sidNow(), (await call("getState")).leaves[0].anchor.u]).toEqual(["s1", moved]);
   await call("undo");
   await call("waitForRender");
-  expect((await call("getState")).layers[0].x).toBeCloseTo(x, 9);
+  expect((await call("getState")).leaves[0].anchor.u).toBeCloseTo(u, 9);
 });
 
 test("a repaint that is done while a text is typed waits until it is left", async () => {
@@ -1119,7 +1119,7 @@ test("a subject found in the repaint in use is placed on the photo, over itself 
   const photo = await photoFor("cliff");
   await openEditorOn(ctx.window, photo, "repaint");
   await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
-  await call("setTestLayers", [{ id: "wash", type: "overlay", mode: "solid", color: "#000000", opacity: 100, coverage: 1 }]);
+  await call("putLayers", [{ id: "wash", type: "shape", mode: "solid", color: "#000000", opacity: 100, coverage: 1 }]);
   await call("waitForRender");
   const steps = await stepsNow();
 
@@ -1167,9 +1167,9 @@ test("a layer behind the subject is behind the repaint's from the frame that sho
   const red = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
 
   await openEditorOn(ctx.window, photo);
-  await call("setTestLayers", [{
-    id: "behind", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,
-    scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  await call("putLayers", [{
+    id: "behind", type: "image", src: `data:image/png;base64,${red.toString("base64")}`, natural: { w: 64, h: 64 },
+    scale: 1, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
   }]);
   await openTool(ctx.window, "image");
   await ctx.window.getByRole("button", { name: /Generate scene depth/i }).click();

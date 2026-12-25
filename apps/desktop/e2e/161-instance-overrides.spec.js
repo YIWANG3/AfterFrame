@@ -52,7 +52,12 @@ const changedCount = () => cardPanel("artboard").getByTestId("instance-changed")
 const removedMenu = () => cardPanel("artboard").getByTestId("instance-removed");
 const restoreAll = () => cardPanel("artboard").getByTestId("instance-restore-all");
 const inspectorOf = (id) => cardPanel("layer").locator(`[data-layer-inspector="${id}"]`);
-const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
+const layerOf = (s, id) => s.leaves.find((layer) => layer.id === id);
+// Where the middle of an element is across the artboard, in fractions of it.
+const acrossOf = async (id) => {
+  const { x, w } = layerOf(await state(), id).box;
+  return x + w / 2;
+};
 const boardNow = async () => (await call("getDocument")).artboards[0];
 const frameNow = async () => (await boardNow()).children.find(({ type }) => type === "instance");
 // What the user put on the artboard: neither the photo nor the template's instance.
@@ -207,9 +212,9 @@ test("an element moved is changed, its eye turned off is not; Restore all leaves
   await withTemplate();
   // Moved by an arrow, a step once it is let go of.
   await select("frame/lens");
-  const at = layerOf(await state(), "frame/lens").x;
+  const at = await acrossOf("frame/lens");
   await step(() => window().keyboard.press("ArrowRight"));
-  expect(layerOf(await state(), "frame/lens").x).toBeGreaterThan(at);
+  expect(await acrossOf("frame/lens")).toBeGreaterThan(at);
   await expect(rowOf("frame/lens").getByTestId("instance-override")).toBeVisible();
 
   await step(() => rowOf("frame/model").getByTestId("layer-visibility").click());
@@ -222,7 +227,7 @@ test("an element moved is changed, its eye turned off is not; Restore all leaves
   await step(() => restoreAll().click());
   await expect(dots()).toHaveCount(0);
   await expect(instanceRow().getByTestId("instance-overridden")).toHaveCount(0);
-  expect(layerOf(await state(), "frame/lens").x).toBe(at);
+  expect(await acrossOf("frame/lens")).toBe(at);
   expect((await frameNow()).overrides).toEqual({ model: { visible: false } });
   await expect(rowOf("frame/model").getByTestId("layer-visibility")).toHaveAttribute("aria-pressed", "true");
 });

@@ -7,6 +7,7 @@
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { openTool } = require("../e2e/helpers/app");
+const { putLayers } = require("../e2e/helpers/document");
 
 // Its sides are whole pixels in the 2200 px preview as well. Red on the left, blue
 // on the right.
@@ -83,8 +84,8 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
 
   await openTool(page, "inspect");
   const id = "web-words";
-  await api(page, "setTestLayers", [{
-    id, type: "text", text: "WEB", x: 0.5, y: 0.5, rotation: 0, opacity: 100, align: "center",
+  await putLayers(page, [{
+    id, type: "text", text: "WEB", anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, align: "center",
     fontFamily: "Plus Jakarta Sans", fontSize: 300, fontWeight: 700, fillMode: "solid", fillColor: GREEN, fillOpacity: 100,
     bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
   }]);
@@ -134,8 +135,8 @@ test("the tools tour's title behind the subject: the photo where the subject is,
   expect(box.y + box.height, "all of it on the photo").toBeLessThan(onPhoto.y + onPhoto.height);
   const shown = await stage(page);
 
-  // It in front of everything (the document as it is, but with nothing hiding it: its
-  // occlusion, which the stage's zPosition is the z of), and the photo without it.
+  // It in front of everything (the document as it is, but with nothing hiding it: no
+  // occlusion), and the photo without it.
   await page.evaluate(async (given) => {
     const t = window.__afterframeTest;
     const doc = t.getDocument();

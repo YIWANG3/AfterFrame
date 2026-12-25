@@ -39,6 +39,7 @@ const sharp = require("sharp");
 const {
   launchApp, closeApp, closeEditor, insert, openEditorOn, openTool, expectSoundDocument, sizeWindow, wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
+const { atPhoto, clearLayers, leafOf, putLayers: putNodes } = require("./helpers/document");
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
@@ -169,12 +170,13 @@ async function open(file, key = "inspect", { record = false } = {}) {
   await backdoor("waitForRender");
 }
 
-// A text layer with every field the editor gives one (textState.createDefaultLayer's).
-const text = (id, rest) => ({
-  id, type: "text", text: "Hm", fontFamily: "Inter", fontSize: 90, fontWeight: 400, bold: false, italic: false,
+// A text with every field the editor gives one (textState.createDefaultLayer's), its middle at
+// x, y of the photo, or `at` that of the artboard.
+const text = (id, { x, y, at, ...rest }) => ({
+  id, type: "text", ...(at ? { at } : { anchor: { u: x, v: y } }), text: "Hm", fontFamily: "Inter", fontSize: 90, fontWeight: 400, bold: false, italic: false,
   underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
   fillMode: "solid", fillColor: "#202020", fillOpacity: 100, gradientFrom: "#202020", gradientFromOpacity: 100,
-  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1,
+  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0,
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80,
   bgPadTop: 15, bgPadRight: 25, bgPadBottom: 15, bgPadLeft: 25,
   shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4, shadowBlur: 8,
@@ -183,11 +185,13 @@ const text = (id, rest) => ({
 const glowOf = (blur, passes) => ({ glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: blur, glowIntensity: passes });
 const shadowOf = (x, y, blur) => ({ shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: x, shadowY: y, shadowBlur: blur });
 
-// The layers on, none selected, their fonts loaded and drawn; the pointer off the stage.
+// The layers on, beside a template's elements where one is on, none selected, their fonts
+// loaded and drawn; the pointer off the stage.
 async function putLayers(layers) {
-  await backdoor("setTestLayers", layers);
+  await putNodes(ctx.window, layers);
   await backdoor("selectLayers", []);
-  for (const { id } of layers) await expect(ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`)).toBeAttached();
+  const ids = [...layers, ...(await state()).leaves].map(({ id }) => id);
+  for (const id of new Set(ids)) await expect(ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`)).toBeAttached();
   await settle();
 }
 // From R5's C4 the stage's layers are the layer canvas's: settled once it draws every node
@@ -450,8 +454,8 @@ for (const framed of [false, true]) {
       text("fx-outlined", { text: "Glow", fontWeight: 800, fontSize: 120 * k, x: 1 / 6, y: 0.5, strokeEnabled: true, strokeColor: "#101010", strokeWidth: 6 * k, fillColor: "#f0f0f0", ...glowOf(20 * k, 2), ...shadowOf(0, 24 * k, 8 * k) }),
       text("fx-gradient", { text: "Fade", fontWeight: 800, fontSize: 120 * k, x: 3 / 6, y: 0.5, fillMode: "gradient", ...glowOf(16 * k, 2), ...shadowOf(20 * k, 24 * k, 10 * k) }),
       {
-        id: "fx-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 5 / 6, y: 0.5,
-        rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16 * k, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16 * k, 3), ...shadowOf(30 * k, 30 * k, 10 * k),
+        id: "fx-sticker", type: "image", src: square, natural: { w: 64, h: 64 }, scale: 0.08, anchor: { u: 5 / 6, v: 0.5 },
+        rotation: 0, opacity: 100, outlineWidth: 16 * k, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16 * k, 3), ...shadowOf(30 * k, 30 * k, 10 * k),
       },
     ];
     await putLayers(layers);
@@ -512,7 +516,7 @@ for (const framed of [false, true]) {
     for (const layer of layers) {
       // The mean difference of two pictures over the layer's third of the photo, INSET px
       // in, where either has ink (helpers/pixels.js's inkApart).
-      const x0 = photo.x + Math.round((layer.x - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.x + 1 / 6) * photo.w) - INSET;
+      const x0 = photo.x + Math.round((layer.anchor.u - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.anchor.u + 1 / 6) * photo.w) - INSET;
       const third = { area: { x: x0, y: photo.y + INSET, w: x1 - x0, h: photo.h - 2 * INSET }, ground: MID };
       const [mean, fromPlan] = [inkApart(screen, saved, third), inkApart(atPlan, planned, third)];
       note(`${name} ${layer.id}: mean difference where there is ink, unmoved, from the file at the output's width and from the plan drawn where the stage has the output`, {
@@ -561,7 +565,9 @@ for (const how of ["attached to the photo", "on the artboard"]) {
       await backdoor("setPad", { top: 0.04, right: 0.04, bottom: 0.04, left: 0.04 });
       await expect.poll(async () => (await state()).board.size.pad.right).toBe(0.04);
     }
-    await putLayers([text("away", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, ...(onBoard ? { fromPreset: true } : null) })]);
+    // (As large on either: the photo is a portrait one, its width its shorter side.)
+    const place = onBoard ? { at: await atPhoto(ctx.window, 0.7, 0.4) } : { x: 0.7, y: 0.4 };
+    await putLayers([text("away", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, ...place })]);
     expect((await state()).artboardLayers.some(({ id }) => id === "away"), "on the artboard").toBe(onBoard);
     // Beside the artboard on the side with more of the stage, clear of where the canvas snaps
     // and wholly on the stage: in a small window a portrait photo leaves little room, and the
@@ -609,7 +615,7 @@ test("4b: a text behind the subject dragged half off the artboard, then wholly, 
   test.setTimeout(90_000);
   await open(photos.tall);
   await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
-  await putLayers([text("behind-off", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, zPosition: 0.5 })]);
+  await putLayers([text("behind-off", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, occlusion: 0.5 })]);
   await expect.poll(async () => !!(await backdoor("getLayerMask", "behind-off")), { timeout: 15_000 }).toBe(true);
   const view = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
   let s, board, room, side, width;
@@ -664,7 +670,7 @@ test("4b: a text behind the subject dragged half off the artboard, then wholly, 
   const saved = await savedMagenta("behind-off");
   note("4b: magenta pixels in the file", saved);
   expect(saved.count, "in no file").toBe(0);
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // ── 5: a hidden layer ────────────────────────────────────────────────────────
@@ -878,8 +884,8 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   test.setTimeout(90_000);
   await open(photos.paper);
   const outlined = {
-    id: "outlined", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.7, y: 0.5,
-    rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
+    id: "outlined", type: "image", src: await squareOf("#303030"), natural: { w: 64, h: 64 }, scale: 0.08, anchor: { u: 0.7, v: 0.5 },
+    rotation: 0, opacity: 100, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
   };
   await putLayers([
     text("moved", { text: "Moved", fontSize: 90, x: 0.3, y: 0.3 }), outlined,
@@ -925,14 +931,14 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   await backdoor("selectLayers", ["moved"]);
   await settle();
   before = (await layerCanvas()).rasters;
-  const startSize = (await state()).layers.find((layer) => layer.id === "moved").fontSize;
+  const startSize = leafOf(await state(), "moved").fontSize;
   const grown = await traced(await cornerOf("moved").boundingBox(), 40, 30, 8);
   // Those it had not been at before: the one it was at was made.
   const sizes = [...new Set(grown.map((c) => c.sizes.moved))].filter((size) => size !== grown.sizes.moved);
   await settle();
   const afterGrow = (await layerCanvas()).rasters;
   const during = grown.length ? grown.at(-1).rasters - before : 0;
-  const endSize = (await state()).layers.find((layer) => layer.id === "moved").fontSize;
+  const endSize = leafOf(await state(), "moved").fontSize;
   note("8 text: composes, the sizes it was composed at (on the output), held, the pictures made while it was resized and once still; its font size before and after", {
     composes: grown.length, sizes: sizes.map((v) => round(v, 3)), held: grown.filter((c) => c.held === true || c.held?.includes("moved")).length,
     during, after: afterGrow - before, fontSize: [startSize, endSize],
@@ -969,7 +975,7 @@ test("8b: a group at 50 % dragged is drawn from the canvas it has; one of its la
   await open(photos.paper);
   await putLayers([
     text("a", { text: "Over", fontSize: 120, x: 0.3, y: 0.3 }), text("b", { text: "lapping", fontSize: 90, x: 0.36, y: 0.34, ...glowOf(16, 2) }),
-    { id: "c", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.42, y: 0.42, rotation: 0, opacity: 100, zPosition: 1 },
+    { id: "c", type: "image", src: await squareOf("#303030"), natural: { w: 64, h: 64 }, scale: 0.08, anchor: { u: 0.42, v: 0.42 }, rotation: 0, opacity: 100 },
     text("beside", { x: 0.75, y: 0.7 }),
   ]);
   const doc = await backdoor("getDocument");
@@ -1099,14 +1105,14 @@ test("10: a sticker whose picture comes late is not drawn, then drawn when it co
     .composite([{ input: { create: { width: 2400, height: 1600, channels: 4, noise: { type: "gaussian", mean: 128, sigma: 60 } } }, blend: "multiply" }])
     .png({ compressionLevel: 1 }).toFile(file);
   const late = {
-    id: "late", type: "sticker", stickerPath: file, naturalWidth: 2400, naturalHeight: 1600, scale: 0.3, x: 0.5, y: 0.5,
-    rotation: 0, opacity: 100, zPosition: 1,
+    id: "late", type: "image", src: file, natural: { w: 2400, h: 1600 }, scale: 0.3, anchor: { u: 0.5, v: 0.5 },
+    rotation: 0, opacity: 100,
   };
   // From the commit the layers are put in until it is drawn, as each draw had it.
   const seen = await ctx.window.evaluate(async (layer) => {
     const t = window.__afterframeTest;
     const records = [];
-    t.setTestLayers([layer]);
+    t.putLayers([layer]);
     const start = performance.now();
     while (performance.now() - start < 15_000) {
       const node = t.getLayerCanvas()?.nodes.find((n) => n.id === layer.id);
@@ -1158,7 +1164,7 @@ const INK_WIDTH = 0.5;
 async function firstDrawn(layer, face) {
   return ctx.window.evaluate(async ([given, font]) => {
     const t = window.__afterframeTest;
-    t.setTestLayers([given]);
+    t.putLayers([given]);
     const start = performance.now();
     while (performance.now() - start < 5_000) {
       const stats = t.getLayerCanvas();
@@ -1198,7 +1204,7 @@ test("11 with no frame: a text whose font comes late is drawn again when it come
   });
   expect(Math.abs(onStage.width - inPlan.width), "drawn in its face").toBeLessThanOrEqual(INK_WIDTH);
   expect(apart, "drawn in its face, glyph for glyph").toBeLessThanOrEqual(limitOf("11 with no frame", PLAN_LIMIT));
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 test("11: a text whose font comes late is drawn again when it comes; a font menu opened makes nothing again", async () => {
@@ -1259,7 +1265,7 @@ test("12: a pan makes nothing behind the subject again; getLayerMask's mask is t
   test.setTimeout(90_000);
   await open(photos.mid);
   await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
-  await putLayers([text("behind", { text: "Behind it", fontSize: 160, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5, zPosition: 0.5 })]);
+  await putLayers([text("behind", { text: "Behind it", fontSize: 160, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5, occlusion: 0.5 })]);
   await expect.poll(async () => !!(await backdoor("getLayerMask", "behind")), { timeout: 15_000 }).toBe(true);
   await settle();
   const mask = await backdoor("getLayerMask", "behind");
@@ -1293,7 +1299,7 @@ test("12: a pan makes nothing behind the subject again; getLayerMask's mask is t
   await ctx.window.mouse.wheel(40, 0);
   await check("a sideways scroll");
   note("12: per pan, occluded pictures made, the mask the same, the hit box moved by, the block's move from the hit box's (css px)", readings);
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // R5's C4b (audit R5H-18): without a frame the output's corner is where the photo is, a part
@@ -1315,7 +1321,7 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
   const look = { text: "Behind it", fontSize: 80, fontWeight: 800, fillColor: MAGENTA };
   const pairs = [0, 1, 2, 3].map((k) => ({ k, x: 0.55 + (k * 0.25) / width }));
   await putLayers(pairs.flatMap(({ k, x }) => [
-    text(`behind${k}`, { ...look, x, y: 0.4 + k * 0.1, zPosition: 0.5 }), text(`twin${k}`, { ...look, x, y: 0.35 + k * 0.1 }),
+    text(`behind${k}`, { ...look, x, y: 0.4 + k * 0.1, occlusion: 0.5 }), text(`twin${k}`, { ...look, x, y: 0.35 + k * 0.1 }),
   ]));
   await expect.poll(async () => !!(await backdoor("getLayerMask", "behind0")), { timeout: 15_000 }).toBe(true);
   await settle();
@@ -1352,7 +1358,7 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
   }
   note("12b: per sideways scroll (css px), the hit box moved by, made again, each pair's block x off the twin's (the screen's px)", readings);
   expect(readings.some(({ moved }) => Math.abs(moved - Math.round(moved)) > 0.1), "a pan by a part of a screen px").toBe(true);
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // ── 13: past the cap, a piece of the view (R5's C6) ──────────────────────────
@@ -1694,7 +1700,7 @@ for (const kind of ["glyphs", "effects"]) {
     await expectPiece("past", "once still after a pan past the margin");
     await expectSharp("past", kind, "once still after a pan past the margin");
     expect(done.bytes).toBeLessThanOrEqual(layerBytesOf(done));
-    await backdoor("setTestLayers", []);
+    await clearLayers(ctx.window);
   });
 }
 
@@ -1703,7 +1709,7 @@ test("13 (turned): past the cap, a text turned 30° is a piece of the view, shar
   await pastTheCap((k) => [glyphsText("past", k, { rotation: 30 })]);
   await expectPiece("past", "turned, zoomed in", { turned: true });
   await expectSharp("past", "glyphs", "turned, zoomed in");
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // A face that has not loaded when a node past its cap is first drawn: its piece laid out by
@@ -1727,7 +1733,7 @@ test("13 (late face): past the cap, a text whose face comes late is measured aga
   expect((await layerCanvas()).provisional, "none kept of the face that stood in").toBe(0);
   await expectPiece("late", "its face come late");
   await expectSharp("late", "glyphs", "its face come late");
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // The Riso preset (textState.js PRESETS): a near-white fill over a hard red shadow, 5, 5, no
@@ -1739,7 +1745,7 @@ test("13 (Riso): past the cap, a text with a hard shadow is a piece of the view,
   await pastTheCap((k) => [glyphsText("past", k, { ...RISO, shadowX: 5 * k, shadowY: 5 * k })]);
   await expectPiece("past", "Riso, zoomed in");
   await expectSharp("past", "glyphs", "Riso, zoomed in");
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // A sticker drawn as many px as its picture has (PAST_W / W of the stage's width), so that
@@ -1762,13 +1768,13 @@ test("13 (sticker): past the cap, a sticker with an outline is a piece of the vi
   test.setTimeout(180_000);
   const picture = await checkerSticker();
   await pastTheCap((k) => [{
-    id: "past", type: "sticker", stickerPath: picture, naturalWidth: CHECKER.width, naturalHeight: CHECKER.height,
-    scale: (CHECKER.width / PAST_W) * k, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1,
+    id: "past", type: "image", src: picture, natural: { w: CHECKER.width, h: CHECKER.height },
+    scale: (CHECKER.width / PAST_W) * k, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100,
     outlineWidth: 24, outlineColor: "#ffffff", outlineOpacity: 100,
   }]);
   await expectPiece("past", "a sticker, zoomed in");
   await expectSharp("past", "glyphs", "a sticker, zoomed in");
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 test("13 (dragged): past the cap, a text dragged by hand makes no piece while it moves and one once still, its block where its hit box is", async () => {
@@ -1807,13 +1813,13 @@ test("13 (dragged): past the cap, a text dragged by hand makes no piece while it
   expect(now.pieceRasters - start.pieceRasters).toBe(1);
   await expectPiece("past", "once still after the drag");
   for (const [axis, d] of Object.entries(off)) expect(Math.abs(d), `its block moved as its hit box, ${axis}`).toBeLessThanOrEqual(1 / start.dpr + 0.01);
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 test("13 (behind the subject): past the cap, a text behind the subject is cut to the piece; a pan within the margin builds none, one past it builds one once still", async () => {
   test.setTimeout(180_000);
   const field = await nearOnTheRight(FIELD);
-  const { lc: start } = await pastTheCap((k) => [glyphsText("past", k, { zPosition: 0.5 })], () => backdoor("loadTestDepth", field));
+  const { lc: start } = await pastTheCap((k) => [glyphsText("past", k, { occlusion: 0.5 })], () => backdoor("loadTestDepth", field));
   await expect.poll(async () => !!(await backdoor("getLayerMask", "past")), { timeout: 15_000 }).toBe(true);
   await settle();
   const first = await layerCanvas();
@@ -1853,7 +1859,7 @@ test("13 (behind the subject): past the cap, a text behind the subject is cut to
   expect(nodesOf(done, "past")[0]).toEqual(expect.objectContaining({ drawn: true, occluded: true, cut: true, covered: true }));
   expect(done.bytes).toBeLessThanOrEqual(layerBytesOf(done));
   expect(start.overBudget).toBe(false);
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // ── 13b: a frame past its caps, its window (R5's C6, the plan's 2.13) ─────────
@@ -1973,7 +1979,6 @@ async function framedZoom(what) {
 test("13b: in a frame past its caps, what is seen is drawn at the stage's density: the bar's edge sharp, a text a piece over it, a pan past its margin drawn once still", async () => {
   test.setTimeout(240_000);
   await wideStage(ctx.window);
-  let framed = null;
   const opened = async () => {
     await open(photos.midCamera, "artboard", { record: true });
     await expect.poll(async () => {
@@ -1982,14 +1987,13 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
     }, { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
     await openTool(ctx.window, "inspect");
-    framed = (await state()).leaves.filter((l) => l.kind !== "attached");
   };
   await opened();
   await stageSettled();
   const { dpr, zoom } = await framedZoom("13b");
 
   // A text past its cap in the frame, on the photo: a piece, sharp, over the window.
-  await pastTheCap((k) => [glyphsText("past", k), ...framed], null, { opened: () => undefined, zoom });
+  await pastTheCap((k) => [glyphsText("past", k)], null, { opened: () => undefined, zoom });
   await stageSettled();
   let plan = await backdoor("getPlanCanvas");
   const out = (await state()).outputRect;
@@ -2003,7 +2007,7 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
   // The photo's bottom edge on the bar at the stage's middle: as sharp as on the screen's px;
   // the window hidden, the canvas stretched, not. Its steps in it where the canvas under the
   // window has them.
-  await putLayers(framed);
+  await putLayers([]);
   const clear = await stageClear();
   await bringEdgeTo({ x: clear.x + clear.width / 2, y: clear.y + clear.height / 2 });
   await stageSettled();
@@ -2255,9 +2259,9 @@ test("13d: past 16 MP of viewport the compositor keeps more: beside a text past 
     // The output's height in the stage's px at k (mid's photo, 1600 × 1000).
     const outputH = (k) => (PAST_W / k) * (1000 / 1600);
     const { lc } = await pastTheCap((k) => [glyphsText("past", k), {
-      id: "stk", type: "sticker", stickerPath: picture, naturalWidth: STICKER_13D.width, naturalHeight: STICKER_13D.height,
-      scale: (STICKER_13D.width / PAST_W) * k, x: 0.5, y: 0.5 - (STICKER_13D.height / 2 + STICKER_GAP) / outputH(k),
-      rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 24, outlineColor: "#ffffff", outlineOpacity: 100,
+      id: "stk", type: "image", src: picture, natural: { w: STICKER_13D.width, h: STICKER_13D.height },
+      scale: (STICKER_13D.width / PAST_W) * k, anchor: { u: 0.5, v: 0.5 - (STICKER_13D.height / 2 + STICKER_GAP) / outputH(k) },
+      rotation: 0, opacity: 100, outlineWidth: 24, outlineColor: "#ffffff", outlineOpacity: 100,
     }], null, { zoom: 4 });
     const MiB = (v) => round(v / 2 ** 20, 2);
     const [sticker] = nodesOf(lc, "stk");
@@ -2284,7 +2288,7 @@ test("13d: past 16 MP of viewport the compositor keeps more: beside a text past 
     await cdp.send("Emulation.clearDeviceMetricsOverride");
     await cdp.detach();
   }
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
 });
 
 // ── 13e to 13g: the window while a panel's control moves (R5's C6d) ──────────
@@ -2812,7 +2816,7 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   test.setTimeout(90_000);
   await open(photos.camera, "inspect", { record: true });
   await putLayers([text("bound", {
-    text: "Leica Q3", tokenSource: { content: "{camera_model}" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4,
+    text: "Leica Q3", bind: { content: "{camera_model}", from: "driver", resolved: "Leica Q3" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4,
     bgMode: "solid", bgColor: BLOCK, bgOpacity: 100, bgPadTop: 0, bgPadRight: 0, bgPadBottom: 0, bgPadLeft: 0, bgRadius: 0,
   })]);
   const box = ctx.window.locator('[data-editor-layer-wrapper="bound"] > div').first();
@@ -2930,7 +2934,7 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   hold("the hot zone", hotOff);
 
   // A wash over its lower half.
-  await backdoor("setTestLayers", [{ id: "wash", type: "overlay", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.5 }]);
+  await putNodes(ctx.window, [{ id: "wash", type: "shape", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.5 }]);
   await backdoor("selectLayers", []);
   await settle();
   let shot = await viewShot();
@@ -2946,9 +2950,9 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   // A layer behind the subject, which is the right half of the photo.
   await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
   const red = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
-  await backdoor("setTestLayers", [{
-    id: "behind", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,
-    scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  await putNodes(ctx.window, [{
+    id: "behind", type: "image", src: `data:image/png;base64,${red.toString("base64")}`, natural: { w: 64, h: 64 },
+    scale: 1, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
   }]);
   await backdoor("selectLayers", []);
   await expect.poll(async () => !!(await backdoor("getLayerMask", "behind")), { timeout: 15_000 }).toBe(true);
@@ -2963,7 +2967,7 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   expect(cut.stage, "the layer on the stage, red").not.toBe(null);
   expect(cut.drawn, "the layer drawn, red").not.toBe(null);
   hold("the depth's cut", { across: round(cut.stage - cut.drawn) });
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
   expect(problems).toEqual([]);
 });
 
@@ -3056,12 +3060,10 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
   }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
   await openTool(ctx.window, "inspect");
-  const framed = (await state()).leaves.filter((l) => l.kind !== "attached");
   await putLayers([
-    ...framed,
     {
-      id: "glowing", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.7, y: 0.4,
-      rotation: 0, opacity: 100, zPosition: 1, ...glowOf(16, 2),
+      id: "glowing", type: "image", src: await squareOf("#303030"), natural: { w: 64, h: 64 }, scale: 0.08, anchor: { u: 0.7, v: 0.4 },
+      rotation: 0, opacity: 100, ...glowOf(16, 2),
     },
     text("words", { text: "Lattice", fontSize: 120, x: 0.3, y: 0.4 }),
   ]);

@@ -35,6 +35,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, importThroughToolbar, expectSoundDocument, wideStage, layersPanelAsLaunched } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 const { registerPhoto } = require("./helpers/slices");
 const { captureElement } = require("./helpers/screenshot");
 const { readRaw, difference } = require("./helpers/pixels");
@@ -149,14 +150,14 @@ test.afterEach(async () => {
 const LAYER = {
   id: "words", type: "text", text: "Hello", fontFamily: "Inter", fontSize: 100, fontWeight: 400, bold: false, italic: false,
   underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, anchor: { u: 0.5, v: 0.5 },
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", shadow: false, glow: false,
 };
 // The photo open in Properties with one text on it, "Hello": the edit's steps then.
 async function withText() {
   await openEditorOn(ctx.window, photo);
   await openTool(ctx.window, "inspect");
-  await backdoor("setTestLayers", [LAYER]);
+  await putLayers(ctx.window, [LAYER]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
   await backdoor("waitForRender");
@@ -415,8 +416,7 @@ async function underField(label, keys, typed, presses, { allSelected = false, la
   await expect(box()).toHaveCount(0);
   await typeInField("abc");
   const field = await fieldValue();
-  await backdoor("setTestLayers", [layer]);
-  await backdoor("waitForRender");
+  await putLayers(ctx.window, [layer]);
   if (allSelected) {
     await backdoor("selectLayers", []);
     await ctx.window.locator('[data-editor-layer-wrapper="words"] > div').first().dblclick();
@@ -903,7 +903,7 @@ test("26: with R5's layer canvas, a ⌘Z and a ⇧⌘Z of three of Chromium's st
   await openTool(ctx.window, "inspect");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   const words = "Lake Tahoe at dusk";
-  await backdoor("setTestLayers", [{ ...LAYER, text: words, fontFamily: "Caveat", fontSize: 96, align: "left" }]);
+  await putLayers(ctx.window, [{ ...LAYER, text: words, fontFamily: "Caveat", fontSize: 96, align: "left" }]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
   await backdoor("waitForRender");
@@ -1097,13 +1097,13 @@ test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo
   await openTool(ctx.window, "inspect");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   // The window read: the text's box with words wider than any typed here, and 8 css px round it.
-  await backdoor("setTestLayers", [{ ...LAYER, text: "Hello big world house" }]);
+  await putLayers(ctx.window, [{ ...LAYER, text: "Hello big world house" }]);
   await backdoor("selectLayers", []);
   await ctx.window.mouse.move(2, 2);
   await canvasSettled();
   const wide = await ctx.window.locator('[data-editor-layer-wrapper="words"] > div').first().boundingBox();
   const area = { x: wide.x - 8, y: wide.y - 8, width: wide.width + 16, height: wide.height + 16 };
-  await backdoor("setTestLayers", [LAYER]);
+  await putLayers(ctx.window, [LAYER]);
   await backdoor("selectLayers", []);
   await backdoor("waitForRender");
   const before = await steps();
