@@ -19,6 +19,9 @@ test("an unpackaged launch skips the app path too", () => {
   const argv = ["electron.exe", photos, "--remote-debugging-port=9222", a];
   assert.deepEqual(launchPaths(argv, { defaultApp: true, cwd: photos, exists }), [a]);
   assert.deepEqual(launchPaths(["electron.exe", "."], { defaultApp: true, exists: () => true }), []);
+  // With a switch before it, as an e2e run at a fixed scale launches.
+  assert.deepEqual(launchPaths(["electron.exe", "--force-device-scale-factor=1", photos], { defaultApp: true, cwd: photos, exists }), []);
+  assert.deepEqual(launchPaths(["electron.exe", "--force-device-scale-factor=1", photos, a], { defaultApp: true, cwd: photos, exists }), [a]);
 });
 
 function fakeApp({ locked }) {

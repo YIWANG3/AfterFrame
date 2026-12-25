@@ -62,7 +62,8 @@ The root commands set the sidecar `PYTHONPATH` automatically. For changes
 to the app, Quality runs the whole Electron suite on macOS and Windows.
 The hosted jobs split files across four Macs and three Windows runners
 (one retry on Windows). The Mac mini runs the whole suite with three
-workers and one retry. Clipboard specs still run one at a time per machine.
+workers and one retry, the Windows PC with four and one. Clipboard specs
+still run one at a time per machine.
 
 Quality uses GitHub's Macs for forks and when `MAC_E2E_RUNNER` is unset.
 With `auto`, a busy mini or an earlier run still choosing a runner sends
@@ -74,6 +75,18 @@ Quality runs. A job cancelled after starting still counts as activity.
 One cancelled while waiting does not. A mini that goes offline can leave
 a job waiting. Later runs see the queue and use GitHub. Setting `mini`
 explicitly allows jobs to queue on the mini unless it is known to be offline.
+
+The Windows suite has the same choice, by `WINDOWS_E2E_RUNNER`: `auto`, `pc`
+for the PC always, or unset for GitHub's machines. The PC (label
+`afterframe-windows`) has real graphics, which GitHub's Windows machines
+don't. GitHub has enough of those, so the PC takes no overflow: with `auto`
+and no job on it within 24 hours, the suite goes to GitHub. Run one with
+`pc` to bring it back after it was off for a day.
+
+The PC is a development machine too, and its runner works in the signed-in
+desktop. A spec run by hand while CI is on it shares the screen, the focus
+and port 42100 with it. Stop the task "AfterFrame CI runner" first, or unset
+the variable, and start it again afterwards.
 
 To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
 for that command. The prefix picks the timing estimates. Playwright still

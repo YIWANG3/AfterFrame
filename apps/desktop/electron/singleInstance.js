@@ -11,11 +11,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 // The files and folders a launch names: the arguments after the executable
-// (and, unpackaged, after the app path) that aren't switches and exist.
+// (and, unpackaged, after the app path) that aren't switches and exist. The
+// app path is the first of them that isn't a switch, wherever it stands:
+// `electron --some-switch .` imported the app's own folder.
 function launchPaths(argv, { defaultApp = false, cwd = process.cwd(), exists = fs.existsSync } = {}) {
   return argv
-    .slice(defaultApp ? 2 : 1)
+    .slice(1)
     .filter((arg) => typeof arg === "string" && arg && !arg.startsWith("-"))
+    .slice(defaultApp ? 1 : 0)
     .map((arg) => path.resolve(cwd, arg))
     .filter((file) => exists(file));
 }

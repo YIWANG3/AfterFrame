@@ -297,7 +297,7 @@ test.describe("removed from the library, deleted from disk, changed while the ap
   test("Delete from Disk: Cancel changes nothing, Move to Trash removes the file and the record", async () => {
     const before = await h.assetCount();
     await contextMenu(files.trash, "Delete from Disk…");
-    await ctx.window.getByRole("button", { name: "Cancel" }).click();
+    await ctx.window.locator("[data-top-layer]").getByRole("button", { name: "Cancel" }).click();
     expect(fs.existsSync(files.trash)).toBe(true);
     expect((await h.rowAt(files.trash)).app_rating).toBe(2);
     expect(await h.folderMembers(folderId)).toContain(ids.trash);
