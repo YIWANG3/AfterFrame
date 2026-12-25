@@ -94,11 +94,11 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   const Editor = () => {
     const edits = useEditDocument(useEditorView());
     const {
-      edit, layout, editRef, apply, mapHistory, baseSnapshotRef, setPhoto, command, applyDoc, commitCurrent, historyIndexRef,
+      edit, layout, editRef, apply, mapHistory, hasBegunRef, setPhoto, command, applyDoc, commitCurrent, historyIndexRef,
     } = edits;
     const carried = useCarriedCrop({ previewSource: source, editRef, apply, mapHistory });
     useLayoutEffect(() => {
-      if (baseSnapshotRef.current) setPhoto(photoNow());
+      if (hasBegunRef.current) setPhoto(photoNow());
     }, [source]); // eslint-disable-line react-hooks/exhaustive-deps
     const box = layout?.size ? splitBoxOf(layout.size, viewport, getBasePlacement(viewport, source)) : null;
     const board = layout?.size ? exportPixelsOf(edit.doc, layout, { w: source.width, h: source.height }, { native: true }) : null;

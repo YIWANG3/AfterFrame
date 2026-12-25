@@ -3,7 +3,7 @@ import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocum
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { aspectCrop } from "../state/cropGestures";
 import {
-  backgroundMode, isOfPhoto, lutOf, sameEditState, sameFill, sameGeometryAs, sameOutputShape,
+  backgroundMode, isOfPhoto, lutOf, sameEditAs, sameEditState, sameFill, sameGeometryAs, sameOutputShape,
   setBackground, setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio,
 } from "./canvasCommands";
 import { boardOf, featherOf, frameOf, patchBoard, patchFeather, patchPhoto, photoOf, setGeometry, setNodeFields } from "./commands";
@@ -454,6 +454,36 @@ describe("the very same photo and artboard", () => {
     }
     expect(sameEditState(doc, mockupWith({ reflection: !frameOf(doc).params.mockup.reflection }))).toBe(false);
     expect(sameEditState(doc, setNodeFields(doc, frameOf(doc).id, { visible: false }))).toBe(false);
+  });
+});
+
+// Whether a drag, let go of, has changed anything.
+describe("an edit that says the same of the photo and the artboard", () => {
+  const { doc } = framed("camera-screen");
+  const withMockup = (patch) => setNodeFields(doc, frameOf(doc).id, { params: { mockup: { ...frameOf(doc).params.mockup, ...patch } } });
+  const withGeometry = (patch) => setGeometry(EVERYTHING, { ...geometryIn(EVERYTHING), ...patch });
+
+  it("is that whichever objects say it, and whatever is on them", () => {
+    expect(sameEditAs(EVERYTHING, structuredClone(EVERYTHING))).toBe(true);
+    expect(sameEditAs(doc, structuredClone(doc))).toBe(true);
+    expect(sameEditAs(doc, setNodeFields(doc, frameOf(doc).id, { locked: true }))).toBe(true);
+    expect(sameEditAs(doc, patchFeather(doc, 0.3))).toBe(true);
+    expect(sameEditAs(EVERYTHING, withGeometry({ overflow: !geometryIn(EVERYTHING).overflow }))).toBe(true);
+  });
+
+  it.each([
+    ["the geometry", EVERYTHING, withGeometry({ angle: geometryIn(EVERYTHING).angle + 1e-9 })],
+    ["the margins", EVERYTHING, setMargins(EVERYTHING, { ...boardOf(EVERYTHING).size.pad, top: 0.7 })],
+    ["the ratio", blank, setRatio(blank, "4:5")],
+    ["the background", blank, setFill(blank, SOLID)],
+    ["the photo's style", blank, setPhotoStyle(blank, { radius: 10, shadow: 0 })],
+    ["the LUT", blank, setLut(blank, LUT)],
+    ["its strength", setLut(blank, LUT), setLut(blank, { ...LUT, strength: LUT.strength / 2 })],
+    ["the camera", doc, withMockup({ reflection: !frameOf(doc).params.mockup.reflection })],
+    ["whether the camera is seen", doc, setNodeFields(doc, frameOf(doc).id, { visible: false })],
+  ])("is another by %s", (_what, one, other) => {
+    expect(sameEditAs(one, other)).toBe(false);
+    expect(sameEditAs(other, one)).toBe(false);
   });
 });
 

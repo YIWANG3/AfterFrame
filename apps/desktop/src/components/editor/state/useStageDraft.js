@@ -8,7 +8,7 @@ import { createDraftStore, planDraft } from "../render/stageDraft";
  * @param {object} o
  *   open: whether the editor is
  *   pictures: pickPicture's input (EditorOverlay's)
- *   edit: the state's { quarterTurns, flipX, flipY, freeAngle, crop, overflow }
+ *   geometry: the photo's
  *   strength, gradedRevision, gradeCurrent: useLutTool's
  * @returns {object}
  *   key, tier, lutId: planDraft's, null without a picture
@@ -16,10 +16,10 @@ import { createDraftStore, planDraft } from "../render/stageDraft";
  *   get(): the draft as it is now; at(tier): of that tier ("auto", "preview", "roi"), null
  *     where there is none. A canvas given may be released by the next call: draw it at once
  */
-export function useStageDraft({ open, pictures, edit, strength = 1, gradedRevision = null, gradeCurrent = true }) {
-  const plan = open ? planDraft({ pictures, edit, strength, gradedRevision }) : null;
+export function useStageDraft({ open, pictures, geometry, strength = 1, gradedRevision = null, gradeCurrent = true }) {
+  const plan = open ? planDraft({ pictures, geometry, strength, gradedRevision }) : null;
   const latest = useRef(null);
-  latest.current = { plan, pictures, edit, strength, gradedRevision };
+  latest.current = { plan, pictures, geometry, strength, gradedRevision };
 
   const [store] = useState(() => createDraftStore());
   // Of another photo nothing is kept, nor once the editor is closed.
@@ -30,8 +30,8 @@ export function useStageDraft({ open, pictures, edit, strength = 1, gradedRevisi
     return now && store.content(now);
   }, [store]);
   const at = useCallback((tier) => {
-    const { pictures: p, edit: e, strength: s, gradedRevision: revision } = latest.current;
-    const made = planDraft({ pictures: p, edit: e, strength: s, gradedRevision: revision, tier });
+    const { pictures: p, geometry: of, strength: s, gradedRevision: revision } = latest.current;
+    const made = planDraft({ pictures: p, geometry: of, strength: s, gradedRevision: revision, tier });
     return made && store.content(made);
   }, [store]);
 

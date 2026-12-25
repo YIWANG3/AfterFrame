@@ -3,9 +3,10 @@
 
 import {
   canvasActive, CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getOutputView,
-  getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, outputShapeEquals, transformOutputView,
+  getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, transformOutputView,
 } from "../imageMath";
 import { clamp } from "../../../utils/math";
+import { sameOutputShape } from "../doc/canvasCommands";
 import { screenCrop } from "./cropGestures";
 
 /**
@@ -81,10 +82,11 @@ export function zoomFor(kind, cropZoom) {
 }
 
 // The edit on the stage at that zoom, before the view transform: the crop box, the
-// photo under it, and the two in their margins (imageMath.getOutputView). `pad`: the
-// margins the document is laid out with (doc/layout.js); without it there are none.
-export function placeEdit({ crop, freeAngle, pad = null }, zoom, preview, placement) {
-  const px = screenCrop({ crop, zoom, angle: freeAngle }, preview, placement);
+// photo under it, and the two in their margins (imageMath.getOutputView). `crop`, `angle`: the
+// photo's geometry's; `pad`: the margins the document is laid out with (doc/layout.js);
+// without it there are none.
+export function placeEdit({ crop, angle, pad = null }, zoom, preview, placement) {
+  const px = screenCrop({ crop, zoom, angle }, preview, placement);
   const on = { cropRect: px.cropRect, imageRect: getImageRect(px, preview, placement) };
   return { ...on, outputView: getOutputView(pad, on) };
 }
@@ -109,11 +111,11 @@ export function fitTransformFor(kind, edit, { transformedPreview, viewportSize, 
   return fitViewTransformToStage(baseViewFor(kind, outputView).rect, viewportSize, placement);
 }
 
-// The view transform once an undo or redo has put the state `after` in place of
+// The view transform once an undo or redo has put the document `after` in place of
 // `before`: `fitted`, the one that fits it, for an output of another shape. Otherwise
 // the view stays as it is.
 export function viewAfterStep(view, before, after, fitted) {
-  return outputShapeEquals(before, after) ? view : fitted;
+  return sameOutputShape(before, after) ? view : fitted;
 }
 
 // The same once another picture of the photo is in the place of one: `before` and `after`,

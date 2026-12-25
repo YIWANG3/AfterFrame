@@ -3,13 +3,12 @@ import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, aspectWords, CANVAS_ASPECTS, canvasActive, canvasShapeEquals, fitViewTransformToStage,
   CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, outputShapeEquals, padEquals,
+  layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, padEquals,
   PANEL_WIDTH, resolveCanvasPad, stageCenterX,
   transformOutputView,
 } from "./imageMath";
 import { getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
-import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
-import { BASE_STATE } from "./doc/testing/v1Edit";
+import { panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { placeEdit } from "./state/editorView";
 
 // Turned, an artboard has its ratio in numbers (doc/artboardCommands.js rotateArtboard).
@@ -44,14 +43,13 @@ describe("the crop box as fractions of the photo", () => {
   const placement = getBasePlacement({ width: 1440, height: 900 }, photo);
 
   // What the crop tool makes of a box `width` × `height` (shares of the photo's
-  // height), the photo turned by `freeAngle`, pushed by (dx, dy) of its pixels
+  // height), the photo turned by `angle`, pushed by (dx, dy) of its pixels
   // and its scale slider at the minimum, or at `zoom`.
-  function boxOf({ width, height, freeAngle, dx = 0, dy = 0, zoom = 0 }, of = photo) {
+  function boxOf({ width, height, angle, dx = 0, dy = 0, zoom = 0 }, of = photo) {
     const short = Math.min(of.width, of.height);
     const upright = { crop: { cx: 0.5, cy: 0.5, w: (width * short) / of.width, h: (height * short) / of.height }, zoom: 1, angle: 0 };
-    const { crop } = panCrop(zoomCrop(straighten(upright, freeAngle, of), zoom, of), dx * placement.fitScale, dy * placement.fitScale, of, placement);
-    const state = { crop, freeAngle };
-    return { ...placeEdit(state, 1, of, placement), box: getNormalizedCrop(state) };
+    const { crop } = panCrop(zoomCrop(straighten(upright, angle, of), zoom, of), dx * placement.fitScale, dy * placement.fitScale, of, placement);
+    return { ...placeEdit({ crop, angle }, 1, of, placement), box: getNormalizedCrop({ crop, freeAngle: angle }) };
   }
 
   function expectBox(box, expected) {
@@ -61,23 +59,23 @@ describe("the crop box as fractions of the photo", () => {
   it("a straightened photo's narrow box keeps its whole length", () => {
     // Full height × 1:5 at 45°: 235 × 1175 pixels of a photo 1000 high.
     // electron/ipc/saveFile.test.js saves this very box.
-    const { box } = boxOf({ width: 0.2, height: 1, freeAngle: 45, dx: 478.7234 });
+    const { box } = boxOf({ width: 0.2, height: 1, angle: 45, dx: 478.7234 });
     expectBox(box, { x: 0.273338, y: -0.087488, width: 0.078332, height: 1.174976 });
     expect(box.y + box.height / 2).toBeCloseTo(0.5, 9); // as much past the top as past the bottom
   });
 
   it("the same for a flat box on an upright photo, whichever way it is turned", () => {
-    for (const freeAngle of [45, -45]) {
-      const { box } = boxOf({ width: 1, height: 0.2, freeAngle }, { width: 1000, height: 3000 });
-      expect(box.width, `${freeAngle}°`).toBeGreaterThan(1.1);
-      expect(box.x, `${freeAngle}°`).toBeCloseTo((1 - box.width) / 2, 9);
+    for (const angle of [45, -45]) {
+      const { box } = boxOf({ width: 1, height: 0.2, angle }, { width: 1000, height: 3000 });
+      expect(box.width, `${angle}°`).toBeGreaterThan(1.1);
+      expect(box.x, `${angle}°`).toBeCloseTo((1 - box.width) / 2, 9);
     }
   });
 
   it("a straightened box past one edge of the photo stays where it is", () => {
     // Shorter than the photo, the photo pushed down until the turned box
     // touches its top: the upright box starts above it.
-    const { box, cropRect, imageRect } = boxOf({ width: 0.1, height: 0.8, freeAngle: 45, dy: 1300, zoom: 1 });
+    const { box, cropRect, imageRect } = boxOf({ width: 0.1, height: 0.8, angle: 45, dy: 1300, zoom: 1 });
     expect(box.y).toBeLessThan(-0.05);
     expect(box.height).toBeCloseTo(0.8, 9);
     expect(imageRect.y + box.y * imageRect.height).toBeCloseTo(cropRect.y, 9);
@@ -86,7 +84,7 @@ describe("the crop box as fractions of the photo", () => {
   it("the same for a panorama's whole crop, panned to its left end", () => {
     // No handle touched: the box is the photo's own shape, and long enough to
     // start before the photo does.
-    const { box, cropRect, imageRect } = boxOf({ width: 3, height: 1, freeAngle: 45, dx: 1e4 });
+    const { box, cropRect, imageRect } = boxOf({ width: 3, height: 1, angle: 45, dx: 1e4 });
     expect(box.x).toBeLessThan(-0.009);
     expect(box.width).toBeLessThan(1);
     expect(imageRect.x + box.x * imageRect.width).toBeCloseTo(cropRect.x, 9);
@@ -121,7 +119,7 @@ describe("the output", () => {
   function opened(preview, viewport, box = { x: 0, y: 0, width: 1, height: 1 }, canvas = NO_CANVAS) {
     const placement = getBasePlacement(viewport, preview);
     const crop = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
-    const { outputView: view, ...on } = placeEdit(laidOut({ crop, freeAngle: 0, canvas }, preview), 1, preview, placement);
+    const { outputView: view, ...on } = placeEdit(laidOut({ crop, angle: 0, canvas }, preview), 1, preview, placement);
     return { ...on, placement, view };
   }
 
@@ -224,46 +222,11 @@ describe("the output", () => {
   });
 });
 
-// Which steps an undo or redo fits the view anew for (viewAfterStep in
-// state/editorView.js).
-describe("outputs of one shape", () => {
-  const base = {
-    quarterTurns: 0, crop: { cx: 0.4, cy: 0.5, w: 0.6, h: 0.4 },
-    canvas: { pad: { top: 0, right: 0, bottom: 0, left: 0 }, aspect: null, mockup: null },
-  };
-  const same = (patch) => outputShapeEquals(base, { ...base, ...patch });
-  const box = (w, h) => same({ crop: { ...base.crop, w, h } });
-
-  it("where the box is, its angle and what is done to the photo do not count", () => {
-    expect(same({})).toBe(true);
-    expect(same({ flipX: true, freeAngle: 4, lut: { id: "a" } })).toBe(true);
-    expect(same({ crop: { ...base.crop, cx: 0.7, cy: 0.3 } })).toBe(true);
-  });
-
-  it("a smaller crop, or another ratio, does", () => {
-    for (const [w, h] of [[0.3, 0.4], [0.6, 0.3], [0.4, 0.4], [0.3, 0.2]]) expect(box(w, h)).toBe(false);
-  });
-
-  it("one that is off by less than half a percent does not", () => {
-    expect(box(0.6 * 1.0027, 0.4 * 1.0027)).toBe(true);
-    expect(box(0.6 * 1.006, 0.4 * 1.006)).toBe(false);
-    // A preview of 2200×1467, as a camera's 3:2 comes out: 3:2 is 1466.67 of it high.
-    const photo = { width: 2200, height: 1467 };
-    const whole = { ...base, crop: BASE_STATE.crop };
-    const { crop } = aspectCrop({ crop: whole.crop, zoom: 1, angle: 0 }, "3:2", photo);
-    expect(crop).not.toEqual(whole.crop);
-    expect(outputShapeEquals(whole, { ...whole, crop })).toBe(true);
-  });
-
-  it("a turn onto its side does, half a turn does not", () => {
-    for (const [quarterTurns, equal] of [[1, false], [-1, false], [2, true], [-2, true], [3, false]]) {
-      expect(same({ quarterTurns }), `${quarterTurns}`).toBe(equal);
-    }
-    expect(outputShapeEquals({ ...base, quarterTurns: 1 }, { ...base, quarterTurns: -1 })).toBe(true);
-  });
-
-  it("margins, a ratio and a camera do; its colours do not", () => {
-    const canvas = (patch) => same({ canvas: { ...base.canvas, ...patch } });
+// The output's shape is doc/canvasCommands.test.js's; this is the canvas's part of it.
+describe("canvases of one shape", () => {
+  it("margins, a ratio and a camera make another; its colours do not", () => {
+    const base = { canvas: { pad: { top: 0, right: 0, bottom: 0, left: 0 }, aspect: null, mockup: null } };
+    const canvas = (patch) => canvasShapeEquals(base.canvas, { ...base.canvas, ...patch });
     expect(canvas({ pad: { bottom: 0.1 } })).toBe(false);
     expect(canvas({ aspect: "1:1" })).toBe(false);
     expect(canvas({ mockup: { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" } })).toBe(false);

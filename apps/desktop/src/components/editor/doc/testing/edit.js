@@ -2,7 +2,7 @@
 // the test begins, each a step made as the editor's own are. These add, and take nothing away:
 // a test of a change makes it by the command it is a test of. Only tests import this.
 
-import { affine, geometryFromLegacy, legacyFromGeometry } from "../../../../../shared/editGeometry.mjs";
+import { affine } from "../../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
 import { setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "../canvasCommands";
 import { shapeChange } from "../carriedCrop";
@@ -195,10 +195,7 @@ export function copiedOf(h) {
  *  the photo is the other one. `isFirst`: it is the first since the photo was opened. */
 export function carryOver(h, from, to, { isFirst = true } = {}) {
   const [was, is] = [from, to].map(({ w, h: height }) => ({ width: w / 4, height: height / 4 }));
-  const mapGeometry = (geometry) => {
-    const { normalizedCrop: _box, ...turns } = legacyFromGeometry(geometry);
-    return geometryFromLegacy(carryCrop({ ...turns, crop: geometry.crop }, was, is, isFirst));
-  };
+  const mapGeometry = (geometry) => carryCrop(geometry, was, is, isFirst);
   const live = mapGeometry(photoOf(docOf(h)).geometry);
   h.mapHistory({ mapGeometry, mapNode: carriedNodes(was, is, isFirst), by: shapeChange(was, is, isFirst) ?? [1, 1] });
   h.apply((doc, { head }) => setCrop(doc, live, { head, carried: true }), { stash: false, carried: true });

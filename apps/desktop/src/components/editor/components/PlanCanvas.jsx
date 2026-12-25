@@ -17,8 +17,9 @@
 // anew (back from Crop or a page) is drawn before it is seen. Panning moves the element.
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { backgroundMode } from "../doc/canvasCommands";
+import { UPRIGHT } from "../doc/photoDoc";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
@@ -450,20 +451,20 @@ function PhotoCanvas({ rect, view, hit = null, stage = false, onDraw, ref }) {
  * pixels, again only for another field, turn or mirror: not by the backing, nor by a zoom.
  * The caller puts it in the photo's box, where its window clips it (丙 8).
  * @param {object} p  field: the depth field; preview: the preview's size { w, h }, not
- *   turned; turn: { quarterTurns, flipX, flipY }; style: its box and the rest
+ *   turned; orient: how the photo is turned and mirrored, its geometry's { q, flop }; style:
+ *   its box and the rest
  */
-export function PlanDepthMap({ field, preview, turn, style }) {
+export function PlanDepthMap({ field, preview, orient: { q, flop }, style }) {
   const canvasRef = useRef(null);
-  const { quarterTurns = 0, flipX = false, flipY = false } = turn;
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !field || !(preview?.w > 0 && preview?.h > 0)) return;
     const s1 = { w: preview.w, h: preview.h };
-    const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY }), { s1 });
+    const frames = makeFrames({ ...UPRIGHT, orient: { q, flop } }, { s1 });
     canvas.width = frames.s2.w;
     canvas.height = frames.s2.h;
     drawDepthField(canvas.getContext("2d"), field, depthPlacement(field, s1), frames.M("S1", "S2"));
-  }, [field, preview?.w, preview?.h, quarterTurns, flipX, flipY]);
+  }, [field, preview?.w, preview?.h, q, flop]);
   return <canvas ref={canvasRef} data-depth-map="true" className="pointer-events-none absolute block select-none" style={style} />;
 }
 

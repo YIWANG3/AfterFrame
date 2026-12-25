@@ -7,7 +7,7 @@ import { createGroup, deepFreeze, validateDoc } from "../../../shared/editDocume
 import { testHooks } from "../../testHooks";
 import { createTestHooks } from "../../testing/createTestHooks";
 import { testHooksInPlace } from "../../testing/testHooksInPlace";
-import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { setBackground, setLut, setMargins } from "./doc/canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
@@ -81,11 +81,7 @@ function opening(s1, options) {
   edits.seed({ s1, source: { assetId: 7, path: "/a.jpg" } });
   return { edits, viewNow: () => view };
 }
-// The crop, the angle and the turns of a document, as the crop tools have them.
-const cropStateOf = (doc) => {
-  const { geometry } = photoOf(doc);
-  return { ...legacyFromGeometry(geometry), crop: geometry.crop };
-};
+const geometryRefOf = (edits) => ({ get current() { return photoOf(edits.live.doc).geometry; } });
 const text = (id, look) => newText({ text: id, ...look }, { id });
 // One of the user's under the photo, in the margin of a template's bar.
 const inTheBar = (id, { x = 0.5, ...look } = {}) => ({ ...text(id, { fontSize: 20, ...look }), at: [x, 0.95] });
@@ -217,17 +213,17 @@ describe("sampleDisplayPixel", () => {
 
 describe("the crop", () => {
   const SIZE = { width: 1440, height: 860 };
-  const CROPPED = { angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const TILTED = { ...UPRIGHT, angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
   const cropped = () => {
     const { edits } = opening({ w: 6000, h: 4000 });
-    edits.record(withGeometry(CROPPED));
+    edits.record(withGeometry(TILTED));
     return edits;
   };
   const opened = (patch = {}, edits = cropped()) => {
     const handles = {
       lutTool: {}, stickerTool: {}, editBegun: true,
-      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return cropStateOf(edits.live.doc); } }, displayLayers: [], selectedIds: [],
-      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref({}),
+      editRef: { get current() { return edits.live; } }, geometryRef: geometryRefOf(edits), displayLayers: [], selectedIds: [],
+      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(true),
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
     };
@@ -239,15 +235,15 @@ describe("the crop", () => {
   it("is of the state as it is now, not of the one last rendered", () => {
     const edits = cropped();
     const api = opened({}, edits);
-    const { freeAngle, ...px } = on(CROPPED, 1, { width: 2200, height: 1467 });
+    const { angle, ...px } = on(TILTED, 1, { width: 2200, height: 1467 });
     expect(px.cropRect).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
-    expect(api.getState()).toMatchObject({ ...px, photo: { geometry: { angle: freeAngle, crop: CROPPED.crop } } });
-    const turned = { ...CROPPED, orient: { q: 3, flop: false }, angle: 0 };
+    expect(api.getState()).toMatchObject({ ...px, photo: { geometry: { angle, crop: TILTED.crop } } });
+    const turned = { ...TILTED, orient: { q: 3, flop: false }, angle: 0 };
     edits.apply(withGeometry(turned));
     api.setView({ zoom: 2.5 });
     const now = api.getState();
-    const { freeAngle: angle, ...turnedPx } = on(turned, 2.5, { width: 1467, height: 2200 });
-    expect(now).toMatchObject({ ...turnedPx, photo: { geometry: { orient: { q: 3 }, angle, crop: turned.crop } }, imageZoom: 2.5 });
+    const { angle: none, ...turnedPx } = on(turned, 2.5, { width: 1467, height: 2200 });
+    expect(now).toMatchObject({ ...turnedPx, photo: { geometry: { orient: { q: 3 }, angle: none, crop: turned.crop } }, imageZoom: 2.5 });
     expect([now.historyIndex, now.historyLength]).toEqual([1, 2]);
   });
 
@@ -274,15 +270,15 @@ describe("the crop", () => {
   });
 
   it("is nowhere before the photo is opened and the stage measured", () => {
-    for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
-      expect(opened(patch).getState()).toMatchObject({ cropRect: null, imageZoom: 1, photo: { geometry: { crop: CROPPED.crop } } });
+    for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { hasBegunRef: ref(false) }]) {
+      expect(opened(patch).getState()).toMatchObject({ cropRect: null, imageZoom: 1, photo: { geometry: { crop: TILTED.crop } } });
     }
   });
 
   it("the preview is there when it is decoded, and is edited once the photo's first step is made", () => {
     expect([opened().getPreviewReady(), opened().getEditReady()]).toEqual([true, true]);
     expect([opened({ previewSource: null }).getPreviewReady(), opened({ previewSource: null }).getEditReady()]).toEqual([false, false]);
-    const unseeded = opened({ baseSnapshotRef: ref() });
+    const unseeded = opened({ hasBegunRef: ref(false) });
     expect([unseeded.getPreviewReady(), unseeded.getEditReady()]).toEqual([true, false]);
     expect(opened({ editBegun: false }).getEditReady()).toBe(false);
   });
@@ -344,7 +340,7 @@ describe("the right card opened by a key", () => {
     const calls = [];
     const handles = {
       lutTool: {}, stickerTool: {}, panel: "crop", editBegun,
-      editorStateRef: ref(cropStateOf(doc)), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      cropViewRef: ref({ zoom: 1 }), geometryRef: ref(photoOf(doc).geometry), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
       displayLayers: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
       editRef: ref({ doc }),
     };
@@ -479,7 +475,7 @@ describe("the edit", () => {
     const { edits, viewNow } = opening(S1);
     const api = buildEditorTestApi({
       lutTool: {}, stickerTool: {},
-      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return cropStateOf(edits.live.doc); } },
+      editRef: { get current() { return edits.live; } }, geometryRef: geometryRefOf(edits),
       cropViewRef: { get current() { return viewNow(); } }, getDocumentProblems: () => edits.problems,
       sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
       card: { mode: "properties", page: null }, selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
@@ -717,7 +713,7 @@ describe("what the specs read of the layers", () => {
   // The editor of this edit, as getState reads it.
   const opened = (edits) => buildEditorTestApi({
     lutTool: {}, stickerTool: {},
-    editorStateRef: { get current() { return cropStateOf(edits.live.doc); } }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+    geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
     displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
     editRef: { get current() { return { doc: edits.live.doc }; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
   });
@@ -811,7 +807,7 @@ describe("the nodes, as the specs read and write them", () => {
       lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, blobs: edits.blobs, edit: edits.live,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
-      editorStateRef: { get current() { return cropStateOf(edits.live.doc); } }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
       displayLayers: [], selectedIds: [],
     };
     const api = buildEditorTestApi(handles, () => handles);
@@ -1125,8 +1121,8 @@ describe("the stage's picture of the photo", () => {
 
   it("getState's planTier is the tier the stage shows", () => {
     const state = (patch) => buildEditorTestApi({
-      lutTool: {}, stickerTool: {}, editorStateRef: ref({ crop: UPRIGHT.crop, freeAngle: 0 }), cropViewRef: ref({ zoom: 1 }),
-      baseSnapshotRef: ref(), displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
+      lutTool: {}, stickerTool: {}, cropViewRef: ref({ zoom: 1 }),
+      geometryRef: ref(UPRIGHT), hasBegunRef: ref(false), displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
       viewportSize: { width: 0, height: 0 }, ...patch,
     }).getState().planTier;
     expect(state({})).toBe(null);

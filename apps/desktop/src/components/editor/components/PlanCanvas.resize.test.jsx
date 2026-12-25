@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const composed = vi.hoisted(() => []);
 vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
 
+import { UPRIGHT } from "../doc/photoDoc";
 import { transformOutputView } from "../imageMath";
 import { plainCutOf } from "../render/plainLayer";
 import { recorder } from "../render/testing/recordingContext";
-import { BASE_STATE } from "../doc/testing/v1Edit";
 import { fitTransformFor } from "../state/editorView";
 import { useArtboardFit } from "../state/useArtboardFit";
 import { useEditorViewport } from "../state/useEditorViewport";
@@ -55,23 +55,22 @@ function planOf({ rect, contentRect }) {
   };
 }
 let resized; // the stage's ResizeObserver
-function Editor({ size, base, state }) {
-  const { viewportRef, viewportSize, placement, normalizedCrop: crop, outputView } = useEditorViewport({
-    open: true, transformedPreview: base, editorState: state, kind: "artboard", cropZoom: 1, pad: PAD,
+function Editor({ size, base, geometry }) {
+  const { viewportRef, viewportSize, placement, outputView } = useEditorViewport({
+    open: true, transformedPreview: base, geometry, kind: "artboard", cropZoom: 1, pad: PAD,
   });
   useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   useArtboardFit({
     kind: "artboard", picture: { sid: "s1", preview: base }, rect: null, viewportSize, turned: false,
-    fit: () => setView(fitTransformFor("artboard", { ...state, pad: PAD }, { transformedPreview: base, viewportSize, placement })),
+    fit: () => setView(fitTransformFor("artboard", { ...geometry, pad: PAD }, { transformedPreview: base, viewportSize, placement })),
   });
   const s1 = { w: 6000, h: 4000 };
-  const edit = { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: crop };
   const plain = useStageDraft({
-    open: true, gradeCurrent: true, pictures: { preview: base, transformedPreview: base, s1 }, edit,
+    open: true, gradeCurrent: true, pictures: { preview: base, transformedPreview: base, s1 }, geometry,
   });
   const shown = outputView && transformOutputView(outputView, view);
-  const planView = outputView && framedViewOf(planOf(outputView), { draft: plain, contentDims: plainCutOf(edit, { s1, base }) });
+  const planView = outputView && framedViewOf(planOf(outputView), { draft: plain, contentDims: plainCutOf(geometry, { s1, base }) });
   return (
     <div ref={viewportRef}>
       {shown && (
@@ -84,11 +83,11 @@ function Editor({ size, base, state }) {
 let root;
 let size;
 let base;
-let state;
+let geometry;
 let strict;
 const show = (next) => {
   size = next;
-  const stage = <Editor size={size} base={base} state={state} />;
+  const stage = <Editor size={size} base={base} geometry={geometry} />;
   return act(async () => root.render(strict ? <StrictMode>{stage}</StrictMode> : stage));
 };
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -119,10 +118,7 @@ describe.each([["plain", false], ["StrictMode", true]])("a window dragged larger
     ["a part of it, smaller", [0.2, 0.2, 0.6, 0.6], -6],
   ])("draws the artboard once, at its new size, when it is still: %s", async (name, [x, y, width, height], by) => {
     strict = isStrict;
-    state = {
-      ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: PAD },
-      crop: { cx: x + width / 2, cy: y + height / 2, w: width, h: height },
-    };
+    geometry = { ...UPRIGHT, crop: { cx: x + width / 2, cy: y + height / 2, w: width, h: height } };
     await show({ width: 1440, height: 900 });
     await wait(1000);
     const [drawings, cutsMade] = [composed.length, cuts().length];

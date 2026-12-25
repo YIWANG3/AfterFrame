@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { createBlobStore } from "../doc/blobStore";
 import { rotateArtboard } from "../doc/artboardCommands";
-import { boardOf, setNodeFields } from "../doc/commands";
+import { setLut, setMargins } from "../doc/canvasCommands";
+import { boardOf, patchBoard, photoOf, setGeometry, setNodeFields } from "../doc/commands";
 import { applyTemplate, frameOf } from "../doc/frameCommands";
+import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { builtin, openBoard } from "../doc/testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
-import { BASE_STATE, docFromLegacy } from "../doc/testing/v1Edit";
 import { createTransition } from "../doc/transition";
 import {
   fitViewTransformToStage, getBasePlacement, getImageRect, getStageBounds, IDENTITY_VIEW_TRANSFORM,
@@ -29,10 +30,12 @@ const transformedPreview = { width: 1600, height: 1000 };
 const placement = getBasePlacement(viewportSize, transformedPreview);
 const geometry = { transformedPreview, viewportSize, placement };
 
-// The photo cropped to `box` (fractions of it).
+// The photo's geometry, cropped to `box` (fractions of it), and the canvas it is in.
 const cropped = ({ x, y, width, height }, canvas = PLAIN) => ({
-  ...BASE_STATE, canvas, crop: { cx: x + width / 2, cy: y + height / 2, w: width, h: height },
+  ...UPRIGHT, crop: { cx: x + width / 2, cy: y + height / 2, w: width, h: height }, canvas,
 });
+// The document of them, in a canvas of margins.
+const docOf = ({ canvas, ...geometry }) => setMargins(setGeometry(blankDoc({ s1: { w: 6400, h: 4000 } }), geometry), canvas.pad);
 // In the margins it is laid out with.
 const laid = (state) => laidOut(state, transformedPreview);
 const outputOf = (state, zoom = 1) => placeEdit(laid(state), zoom, transformedPreview, placement).outputView;
@@ -118,7 +121,7 @@ describe("what each mode and page of the right card shows", () => {
 });
 
 describe("the crop tool's zoom, in each view", () => {
-  const state = { ...cropped({ x: 0.2, y: 0.1, width: 0.4, height: 0.6 }, FRAMED), freeAngle: 3 };
+  const state = { ...cropped({ x: 0.2, y: 0.1, width: 0.4, height: 0.6 }, FRAMED), angle: 3 };
 
   it("the output goes by none of it, the whole photo by all", () => {
     expect(["workspace", "split", "browse", "artboard"].map((kind) => zoomFor(kind, 2.2))).toEqual([2.2, 2.2, 2.2, 1]);
@@ -177,7 +180,7 @@ describe("fitting the view to the stage", () => {
 
 describe("the view after an undo or a redo", () => {
   const fitFor = (state) => fitOf("artboard", state);
-  const step = (view, before, after) => viewAfterStep(view, before, after, fitFor(after));
+  const step = (view, before, after) => viewAfterStep(view, docOf(before), docOf(after), fitFor(after));
   // Where the output is on screen, the crop tool zoomed in this far.
   const shown = (state, transform, cropZoom) => transformOutputView(outputOf(state, zoomFor("artboard", cropZoom)), transform);
   const TIGHT = { x: 0.6, y: 0.1, width: 0.3, height: 0.2 };
@@ -193,7 +196,7 @@ describe("the view after an undo or a redo", () => {
     for (const canvas of [PLAIN, FRAMED]) {
       const before = cropped(TIGHT, canvas);
       const { crop } = panCrop(editOf(before, { zoom: 1 }), 90, -40, transformedPreview, placement);
-      const others = [{ ...before, crop }, { ...before, flipX: true, crop: { ...before.crop, cx: 1 - before.crop.cx } }, { ...before, freeAngle: 4 }];
+      const others = [{ ...before, crop }, { ...before, orient: { q: 0, flop: true }, crop: { ...before.crop, cx: 1 - before.crop.cx } }, { ...before, angle: 4 }];
       for (const after of others) {
         for (const view of [fitFor(before), { scale: 3, x: 40, y: -90 }]) {
           const undone = step(view, after, before);
@@ -211,7 +214,8 @@ describe("the view after an undo or a redo", () => {
     const state = cropped(TIGHT, FRAMED);
     const fit = fitFor(state);
     for (const view of [fit, { ...fit, x: fit.x + 40 }, { scale: 3, x: 40, y: -90 }]) {
-      expect(step(view, state, { ...state, lut: { id: "a" } })).toBe(view);
+      const doc = docOf(state);
+      expect(viewAfterStep(view, doc, setLut(doc, { id: "a", name: "A", strength: 1 }), fit)).toBe(view);
     }
   });
 });
@@ -220,12 +224,12 @@ describe("the view after an undo or a redo", () => {
 describe("an artboard turned the other way round, with no margins", () => {
   const fitted = { scale: 0.5, x: 1, y: 2 };
   const view = { scale: 3, x: 40, y: -90 };
-  const whole = (size) => ({ ...cropped(WHOLE), canvas: size });
 
   it("has a frame, and the view is fitted as it is turned, and not again while it stays so", () => {
     vi.stubGlobal("document", stubbedDocument());
     const edit = openBoard();
     const { size } = boardOf(rotateArtboard(edit.doc, edit.board.layoutOf(edit.doc)));
+    const whole = (as) => patchBoard(edit.doc, { size: as });
     vi.unstubAllGlobals();
     expect(size).toMatchObject({ pad: NO_PAD, aspect: { w: 1, h: 1.5 } });
     expect(showsFrame("artboard", size)).toBe(true);
@@ -251,12 +255,11 @@ describe("a camera's template hidden", () => {
   function edit() {
     const blobs = createBlobStore();
     const T = createTransition({ s1: S1, blobs, env: () => ENV });
-    const bare = docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1: S1, blobs, env: ENV });
-    const shown = deepFreeze(applyTemplate(bare, builtin("camera-screen"), { exif: ENV.exif.s1 }));
+    const shown = deepFreeze(applyTemplate(blankDoc({ s1: S1 }), builtin("camera-screen"), { exif: ENV.exif.s1 }));
     const hidden = deepFreeze(setNodeFields(shown, frameOf(shown).id, { visible: false }));
     return { T, shown, hidden };
   }
-  const editedBy = (T, doc) => ({ ...T.state(doc), pad: T.layoutOf(doc).pad });
+  const editedBy = (T, doc) => ({ ...photoOf(doc).geometry, pad: T.layoutOf(doc).pad });
   const fitFor = (T, doc) => fitTransformFor("artboard", editedBy(T, doc), geometry);
   // The artboard where the stage draws it, under the view.
   const drawnAt = (T, doc, view) => {
@@ -280,7 +283,7 @@ describe("a camera's template hidden", () => {
   it("an undo or a redo of the hiding fits the view again", () => {
     const { T, shown, hidden } = edit();
     for (const [before, after] of [[shown, hidden], [hidden, shown]]) {
-      const view = viewAfterStep(fitFor(T, before), T.state(before), T.state(after), fitFor(T, after));
+      const view = viewAfterStep(fitFor(T, before), before, after, fitFor(T, after));
       expectFitted(drawnAt(T, after, view));
     }
   });
@@ -524,9 +527,9 @@ describe("the split tool's box", () => {
   };
 
   it.each([
-    ["the photo", BASE_STATE],
-    ["a crop", { ...BASE_STATE, crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.8 } }],
-    ["margins", { ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { ...NO_PAD, top: 0.2, bottom: 0.2 } } }],
+    ["the photo", cropped(WHOLE)],
+    ["a crop", { ...cropped(WHOLE), crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.8 } }],
+    ["margins", cropped(WHOLE, { pad: { ...NO_PAD, top: 0.2, bottom: 0.2 } })],
   ])("is the whole artboard where the artboard view fits it: %s", (_what, state) => {
     const rect = fitted(state);
     const box = splitBoxOf({ w: rect.width * 7, h: rect.height * 7 }, viewportSize, placement);

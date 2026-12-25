@@ -4,7 +4,9 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { cropOfBox } from "../../../testing/cropOfBox";
+import { UPRIGHT } from "../doc/photoDoc";
 import { recorder } from "../render/testing/recordingContext";
 import { usePlainLayer } from "./usePlainLayer";
 
@@ -27,6 +29,7 @@ vi.mock("../render/inMemoryCopy", () => ({
 
 const S1 = { w: 6000, h: 4000 };
 const CROP = { x: 0.1, y: 0.1, width: 0.5, height: 0.6 };
+const CROPPED = { ...UPRIGHT, crop: cropOfBox(CROP) };
 
 let r;
 function stubDocument() {
@@ -55,8 +58,7 @@ const show = (patch = {}) => {
   const host = <Host {...props} />;
   return act(async () => root.render(strict ? <StrictMode>{host}</StrictMode> : host));
 };
-const edit = (patch = {}) => ({ quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: CROP, ...patch });
-const cut = (width) => edit({ normalizedCrop: { ...CROP, width } });
+const cut = (width) => ({ ...UPRIGHT, crop: cropOfBox({ ...CROP, width }) });
 const picturesOf = ({ lut = false } = {}) => ({
   preview: r.picture("preview", 2200, 1467),
   transformedPreview: r.picture("turned", 2200, 1467),
@@ -64,7 +66,7 @@ const picturesOf = ({ lut = false } = {}) => ({
   gradedTransformed: lut ? r.picture("graded turned", 2200, 1467) : null,
   gradedId: lut ? "lut" : null,
   lutShown: lut,
-  frames: makeFrames(geometryFromLegacy(edit()), { s1: S1 }),
+  frames: makeFrames(CROPPED, { s1: S1 }),
   s1: S1,
 });
 
@@ -75,7 +77,7 @@ beforeEach(() => {
   copies.asked = 0;
   copies.fails = false;
   root = createRoot(stubDocument());
-  props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true, strength: 1, gradedRevision: "1" };
+  props = { open: true, pictures: picturesOf(), geometry: CROPPED, gradeCurrent: true, strength: 1, gradedRevision: "1" };
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -114,11 +116,11 @@ describe("the plain layer", () => {
     await show({ pictures, strength: 0.5 });
     const key = plain.key;
     const draw = plain.draw;
-    const changed = [{ strength: 0.6 }, { edit: edit({ freeAngle: 1 }) }, { edit: edit({ normalizedCrop: { ...CROP, x: 0.2 } }) }, { gradedRevision: "2" }];
+    const changed = [{ strength: 0.6 }, { geometry: { ...CROPPED, angle: 1 } }, { geometry: { ...UPRIGHT, crop: cropOfBox({ ...CROP, x: 0.2 }) } }, { gradedRevision: "2" }];
     for (const patch of changed) {
       await show(patch);
       expect(plain.key).not.toBe(key);
-      await show({ strength: 0.5, edit: edit(), gradedRevision: "1" });
+      await show({ strength: 0.5, geometry: CROPPED, gradedRevision: "1" });
       expect(plain.key).toBe(key);
     }
     expect(plain.draw).toBe(draw); // the same function, of the latest render
@@ -197,7 +199,7 @@ describe("its colours", () => {
       expect([copies.asked, plain.palette.ready]).toEqual([1, true]);
       await act(async () => vi.advanceTimersByTime(1000));
       for (let i = 1; i <= 30; i += 1) {
-        await show({ edit: cut(0.5 - i * 0.005) });
+        await show({ geometry: cut(0.5 - i * 0.005) });
         await act(async () => vi.advanceTimersByTime(8));
       }
       // The first step was one on its own, as far as could be told; none of the others yet.
@@ -207,10 +209,10 @@ describe("its colours", () => {
       expect([copies.asked, plain.palette.ready]).toEqual([3, true]);
       // Back to a cut read before (an undo): nothing to read. Another on its own: at once.
       await act(async () => vi.advanceTimersByTime(1000));
-      await show({ edit: edit() });
+      await show({ geometry: CROPPED });
       expect([copies.asked, plain.palette.ready]).toEqual([3, true]);
       await act(async () => vi.advanceTimersByTime(1000));
-      await show({ edit: cut(0.3) });
+      await show({ geometry: cut(0.3) });
       expect(copies.asked).toBe(4);
       await act(async () => {});
       expect(plain.palette.ready).toBe(true);
@@ -227,7 +229,7 @@ describe("its colours", () => {
       await show({ paletteWanted: false });
       await act(async () => vi.advanceTimersByTime(1000));
       for (let i = 1; i <= 30; i += 1) {
-        await show({ edit: cut(0.5 - i * 0.005) });
+        await show({ geometry: cut(0.5 - i * 0.005) });
         await act(async () => vi.advanceTimersByTime(8));
       }
       await act(async () => vi.advanceTimersByTime(10_000));
@@ -274,7 +276,7 @@ describe("the colours of pictures that come and go", () => {
 
   it("are still there with two cuts and two LUTs of each of four pictures", async () => {
     const all = [...three({ lut: true }), ...three({ lut: true })].slice(0, 4);
-    const looks = [edit(), cut(0.3)].flatMap((e) => [{ edit: e, gradedRevision: "1" }, { edit: e, gradedRevision: "2" }]);
+    const looks = [CROPPED, cut(0.3)].flatMap((geometry) => [{ geometry, gradedRevision: "1" }, { geometry, gradedRevision: "2" }]);
     vi.useFakeTimers({ toFake: ["performance"] });
     for (const pictures of all) {
       for (const look of looks) {
@@ -311,8 +313,8 @@ describe("the colours of pictures that come and go", () => {
     await act(async () => {
       for (let n = 0; n < 25; n += 1) {
         const under = { ...turnedOf(two), grade: { ...turnedOf(two).grade, revision: `lut ${n}` } };
-        await plain.prepare(under, edit());
-        expect(plain.isReady(under, edit())).toBe(true);
+        await plain.prepare(under, CROPPED);
+        expect(plain.isReady(under, CROPPED)).toBe(true);
       }
     });
     expect(copies.asked).toBe(2 + 26); // the one without the LUT once
@@ -321,10 +323,10 @@ describe("the colours of pictures that come and go", () => {
   it("are read before it is shown, and there as it comes, the same as if read then", async () => {
     const [one, two] = three({ lut: true });
     await first(one, { strength: 0.5 });
-    expect([plain.isReady(turnedOf(one), edit()), plain.isReady(turnedOf(two), edit())]).toEqual([true, false]);
-    await act(async () => { await plain.prepare(turnedOf(two), edit()); });
+    expect([plain.isReady(turnedOf(one), CROPPED), plain.isReady(turnedOf(two), CROPPED)]).toEqual([true, false]);
+    await act(async () => { await plain.prepare(turnedOf(two), CROPPED); });
     expect(copies.asked).toBe(4);
-    expect(plain.isReady(turnedOf(two), edit())).toBe(true);
+    expect(plain.isReady(turnedOf(two), CROPPED)).toBe(true);
     expect(plain.isReady(turnedOf(two), cut(0.3))).toBe(false); // another cut of it is another
     expect(await first(two)).toBe(true);
     expect(copies.asked).toBe(4);
@@ -340,8 +342,8 @@ describe("the colours of pictures that come and go", () => {
     await first(one);
     const { prepare, isReady } = plain;
     await act(async () => {
-      await prepare(turnedOf(two), edit());
-      expect(isReady(turnedOf(two), edit())).toBe(true);
+      await prepare(turnedOf(two), CROPPED);
+      expect(isReady(turnedOf(two), CROPPED)).toBe(true);
     });
   });
 
@@ -349,10 +351,10 @@ describe("the colours of pictures that come and go", () => {
     const [one, two] = three({ lut: true });
     await first(one);
     const without = { ...turnedOf(two), grade: null };
-    await act(async () => { await plain.prepare(without, edit()); });
+    await act(async () => { await plain.prepare(without, CROPPED); });
     expect(copies.asked).toBe(3);
-    expect(plain.isReady(turnedOf(two), edit())).toBe(false);
-    await act(async () => { await plain.prepare(turnedOf(two), edit()); });
+    expect(plain.isReady(turnedOf(two), CROPPED)).toBe(false);
+    await act(async () => { await plain.prepare(turnedOf(two), CROPPED); });
     expect(copies.asked).toBe(4);
   });
 
@@ -361,11 +363,11 @@ describe("the colours of pictures that come and go", () => {
     const [one, two] = three();
     await first(one);
     copies.fails = true;
-    await act(async () => { await plain.prepare(turnedOf(two), edit()); });
-    expect(plain.isReady(turnedOf(two), edit())).toBe(true);
+    await act(async () => { await plain.prepare(turnedOf(two), CROPPED); });
+    expect(plain.isReady(turnedOf(two), CROPPED)).toBe(true);
     const none = { base: { width: 0, height: 0 }, s1: S1, grade: null }; // let go of
-    await plain.prepare(none, edit());
-    expect(plain.isReady(none, edit())).toBe(true);
+    await plain.prepare(none, CROPPED);
+    expect(plain.isReady(none, CROPPED)).toBe(true);
     vi.restoreAllMocks();
   });
 });

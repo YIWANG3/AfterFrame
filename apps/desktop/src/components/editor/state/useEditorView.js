@@ -8,6 +8,7 @@
 // tick it was written in.
 
 import { useRef, useState } from "react";
+import { sameEditState } from "../doc/canvasCommands";
 import { IDENTITY_VIEW_TRANSFORM } from "../imageMath";
 import { viewAfterStep } from "./editorView";
 
@@ -23,17 +24,18 @@ export function useEditorView() {
     setCropViewState(next);
   }
 
-  // `step`, an undo or redo of the state in `stateRef`, and the artboard's view after it;
-  // `fit()` is the one that fits what there is then, laid out as the step has it; null where
-  // the step has another picture of the photo, by which it is found once that is shown
-  // (useArtboardFit).
-  // A step of nothing does not set the view, to itself: React can keep such an update for
-  // a later render, where a fit made while rendering (useArtboardFit) would be lost to it.
-  function stepWithView(step, stateRef, fit) {
-    const before = stateRef.current;
+  // `step`, an undo or redo of the edit in `editRef` (useEditDocument's), and the artboard's
+  // view after it; `fit()` is the one that fits what there is then, laid out as the step has
+  // it; null where the step has another picture of the photo, by which it is found once that
+  // is shown (useArtboardFit).
+  // A step of nothing, or of the layers alone, does not set the view, to itself: React can keep
+  // such an update for a later render, where a fit made while rendering (useArtboardFit) would
+  // be lost to it.
+  function stepWithView(step, editRef, fit) {
+    const { doc: before } = editRef.current;
     step();
-    const after = stateRef.current;
-    if (after === before) return;
+    const { doc: after } = editRef.current;
+    if (sameEditState(before, after)) return;
     const fitted = fit();
     if (!fitted) return;
     setArtboardView((current) => viewAfterStep(current, before, after, fitted));

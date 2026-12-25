@@ -200,6 +200,17 @@ export function sameEditState(a, b) {
   return partsOf(a).every((part, i) => part === others[i]);
 }
 
+/** Whether two documents say the same of the photo and the artboard, whatever is on them and
+ *  whichever objects say it: whether a drag, or the ruler, has changed anything. */
+export function sameEditAs(a, b) {
+  if (sameEditState(a, b)) return true;
+  const [{ size: one, fill }, { size: other, fill: otherFill }] = [a, b].map(boardOf);
+  const [from, to] = [a, b].map(photoOf);
+  return sameGeometryAs(from.geometry, to.geometry) && padEquals(one.pad, other.pad) && aspectWords(one.aspect) === aspectWords(other.aspect) &&
+    sameFill(fill, otherFill) && photoStyleEquals(from.style, to.style) && sameLut(lutOf(from.adjustments), lutOf(to.adjustments)) &&
+    valueEquals(shownCameraOf(a), shownCameraOf(b));
+}
+
 const cameraShape = (camera) => camera && [camera.id, camera.fit, camera.rotation, camera.layout].join("|");
 
 /**

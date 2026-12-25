@@ -14,6 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
+import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
 import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
 import { IN_MEMORY, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
 import { paint } from "../../../src/components/editor/render/executors/canvas2d";
@@ -78,15 +79,13 @@ const listOf = (stay) => ({ stay, query: "", collapsed: new Set(), scrollTop: { 
 // photo before is not this one's. `apply` shows a state, `record` makes it a step; `browse`
 // and `endBrowse` are useEditDocument's, for the arrow keys. `prepareSource`: useLutSource's
 // prepare. `base` and `baseReady` come from useLutSource (what the LUT grades, and
-// whether that picture is on screen yet); `discreteRotationDeg`, `flipX`
-// and `flipY` turn the graded preview like the photo, and with `freeAngle` and
-// `normalizedCrop` the thumbnails too; `roi` is the sharp raster laid over the
-// preview, if there is one (useRoiRaster), and is not graded while the pointer
-// holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`).
+// whether that picture is on screen yet); `geometry`, the photo's as its thumbnails are cut
+// (render/editOf.js clampedGeometry), turns the graded preview like the photo; `roi` is the
+// sharp raster laid over the preview, if there is one (useRoiRaster), and is not graded while
+// the pointer holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`).
 export function useLutTool({
   open, opening, active, previewSource, editorStateRef, lut,
-  base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
-  freeAngle = 0, normalizedCrop = null, roi = null, roiBusy = false, viewTransform = null,
+  base = null, baseReady = true, geometry = UPRIGHT, roi = null, roiBusy = false, viewTransform = null,
   apply, record, browse, endBrowse, prepareSource, pushToast,
 }) {
   const { t } = useTranslation("lut");
@@ -335,7 +334,7 @@ export function useLutTool({
   // The preview graded at full strength, turned like the photo, for the
   // editor to mix with it at the chosen strength — the same mix the save
   // computes, so the slider costs a redraw, not a regrade.
-  const gradedTransformed = current && grades.turned(current, { discreteRotationDeg, flipX, flipY });
+  const gradedTransformed = current && grades.turned(current, geometry.orient);
   const strength = lut?.strength ?? 1;
   const shown = !!(lut && gradedTransformed && !comparing && strength > 0);
 
@@ -367,8 +366,8 @@ export function useLutTool({
   //     is then, as one on screen is. Never rejects
   //   isReady(preview, chosen): whether there is nothing to prepare, or it was tried in vain,
   //     or the editor is closed
-  //   gradeOf(preview, chosen, { discreteRotationDeg, flipX, flipY }): that grade turned
-  //     and mirrored, { canvas, id, revision }, null where there is none
+  //   gradeOf(preview, chosen, orient): that grade turned and mirrored as a geometry's
+  //     `orient` says, { canvas, id, revision }, null where there is none
   //   forget(preview): the picture is let go of, and its grades with it
   const openRef = useRef(open);
   openRef.current = open;
@@ -379,9 +378,9 @@ export function useLutTool({
   const isReady = useCallback((preview, chosen) => (
     !openRef.current || !chosen || chosen.strength === 0 || grades.isSettled(preview, { id: chosen.id, revision: revisionOf(chosen.id) })
   ), [grades]);
-  const gradeOf = useCallback((preview, chosen, turn) => {
+  const gradeOf = useCallback((preview, chosen, orient) => {
     const grade = chosen && grades.get(preview, { id: chosen.id, revision: revisionOf(chosen.id) });
-    return grade ? { canvas: grades.turned(grade, turn), id: grade.key, revision: grade.revision } : null;
+    return grade ? { canvas: grades.turned(grade, orient), id: grade.key, revision: grade.revision } : null;
   }, [grades]);
 
   // ── the sharp raster ────────────────────────────────────────────────────
@@ -396,10 +395,12 @@ export function useLutTool({
   const roiFailedRef = useRef(null); // a key not to try again
   const roiWanted = roi && current ? roiGradeKey(roi.key, { id: current.key, revision: current.revision }) : null;
   const gradedRoi = roiWanted && roiGrade?.key === roiWanted ? roiGrade : null;
+  // Where the crop is, by its numbers: a turn that leaves them as they are moves nothing.
+  const cropKey = [geometry.crop.cx, geometry.crop.cy, geometry.crop.w, geometry.crop.h, geometry.angle].join();
   const stillSinceRef = useRef(0); // since when the same grade is seen, in the same view
   useLayoutEffect(() => {
     stillSinceRef.current = performance.now();
-  }, [current, viewTransform, normalizedCrop, strength]);
+  }, [current, viewTransform, cropKey, strength]);
   useLayoutEffect(() => {
     if (!roiWanted) return undefined;
     const { key: id, revision } = current;
@@ -429,7 +430,7 @@ export function useLutTool({
     const timer = setTimeout(grade, Math.max(0, stillSinceRef.current + ROI_SETTLE_MS - performance.now()));
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roiWanted, gradeKey, roiGrading, library, roiBusy, viewTransform, normalizedCrop, strength]);
+  }, [roiWanted, gradeKey, roiGrading, library, roiBusy, viewTransform, cropKey, strength]);
   // What is seen, or is about to be, and what is being graded stay in the store.
   useLayoutEffect(() => {
     roi?.store.pin(roi.key, roiWanted, roiGrading);
@@ -464,10 +465,9 @@ export function useLutTool({
   // Opening the tool, another picture, a turn or a mirror show at once, with
   // the crop as it is then; another crop or angle once it has been still.
   const thumbSource = open && active && baseReady ? previewSource : null;
-  const thumbTurn = thumbSource ? `${discreteRotationDeg}|${flipX}|${flipY}` : null;
-  const thumbGeometry = { quarterTurns: discreteRotationDeg / 90, flipX, flipY, freeAngle, normalizedCrop };
-  const thumbKey = thumbSource ? lutThumbKey(thumbSource, thumbGeometry) : null;
-  const thumbNow = { source: thumbSource, turn: thumbTurn, key: thumbKey, geometry: thumbGeometry };
+  const thumbTurn = thumbSource ? `${geometry.orient.q}|${geometry.orient.flop}` : null;
+  const thumbKey = thumbSource ? lutThumbKey(thumbSource, geometry) : null;
+  const thumbNow = { source: thumbSource, turn: thumbTurn, key: thumbKey, geometry };
   const [thumbSettled, setThumbSettled] = useState(thumbNow);
   let thumbPicture = thumbSettled;
   if (thumbSettled.source !== thumbSource || thumbSettled.turn !== thumbTurn) {
@@ -482,8 +482,8 @@ export function useLutTool({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stillMoving, thumbSource, thumbTurn, thumbKey]);
   const thumbPlan = useMemo(() => {
-    const { source, geometry, key } = thumbPicture;
-    return source ? { key, source, plan: lutThumbPlan(source, geometry) } : null;
+    const { source, geometry: of, key } = thumbPicture;
+    return source ? { key, source, plan: lutThumbPlan(source, of) } : null;
   }, [thumbPicture]);
   // Its pixels, { key, width, height, pixels }, once read: none of another picture's.
   const [thumbRead, setThumbRead] = useState(null);

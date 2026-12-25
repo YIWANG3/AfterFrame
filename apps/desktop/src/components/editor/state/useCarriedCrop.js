@@ -1,6 +1,6 @@
 // A photo's other rendition (the LUT tool's own render of a RAW, in place of the
 // camera's JPEG) can be of another shape, and fractions of the one are not those of
-// the other: the crop of the state, of every step and of Reset's baseline goes on
+// the other: the crop of the edit there is, of every step and of Reset's baseline goes on
 // over the same of the picture (cropGestures.carryCrop), and so does what is attached
 // to the photo (carriedNodes). No step of its own.
 //
@@ -11,7 +11,9 @@
 // that its steps are on.
 
 import { useLayoutEffect, useRef } from "react";
+import { setCrop } from "../doc/canvasCommands";
 import { shapeChange } from "../doc/carriedCrop";
+import { photoOf } from "../doc/commands";
 import { ORIGINAL, previewSize, sourceEntry } from "../doc/photoSources";
 import { carriedNodes, carryCrop } from "./cropGestures";
 
@@ -44,13 +46,12 @@ export function useCarriedCrop({ previewSource, editRef, apply, mapHistory }) {
     sizesRef.current = { first, last: to };
     if (sameSize(from, to)) return;
     const isFirst = sameSize(from, first);
-    // Every state by its own turns, which are none of the preview's.
-    const carry = (state) => carryCrop(state, from, to, isFirst);
-    mapHistory(carry, carriedNodes(from, to, isFirst), shapeChange(from, to, isFirst) ?? [1, 1]);
-    const { doc, transition } = editRef.current;
-    const state = transition.state(doc);
-    const carried = carry(state);
-    if (carried !== state) apply(carried, { carried: true });
+    // Every geometry by its own turns, which are none of the preview's.
+    const mapGeometry = (geometry) => carryCrop(geometry, from, to, isFirst);
+    mapHistory({ mapGeometry, mapNode: carriedNodes(from, to, isFirst), by: shapeChange(from, to, isFirst) ?? [1, 1] });
+    const { geometry } = photoOf(editRef.current.doc);
+    const carried = mapGeometry(geometry);
+    if (carried !== geometry) apply((doc, { head }) => setCrop(doc, carried, { head, carried: true }), { carried: true });
   }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {

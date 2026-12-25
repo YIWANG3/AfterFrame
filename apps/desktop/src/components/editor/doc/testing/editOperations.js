@@ -6,7 +6,7 @@
 // tests import this.
 
 import { DEFAULT_FEATHER, LAYER_SIZE_FIELDS, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
-import { cropFits, d4Dims, d4FromLegacy, d4ToLegacy, legacyFromGeometry, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
+import { cropFits, d4Dims, d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { aspectWords } from "../../imageMath";
 import { MOCKUPS } from "../../mockups";
@@ -519,10 +519,7 @@ function operations(chance, sides, expectMoves) {
   const carryTo = (s1 = pick(RENDITIONS)) => {
     const [from, to] = [photo.s1, s1].map(({ w, h }) => ({ width: w / 4, height: h / 4 }));
     const first = random() < 0.5;
-    const mapGeometry = (own) => {
-      const { crop } = carryCrop({ ...own, ...legacyFromGeometry(own) }, from, to, first);
-      return crop === own.crop ? own : { ...own, crop };
-    };
+    const mapGeometry = (own) => carryCrop(own, from, to, first);
     const carried = mapGeometry(geometryNow());
     const were = [history.live, ...history.steps];
     history.mapHistory({ mapGeometry, mapNode: carriedNodes(from, to, first), by: shapeChange(from, to, first) ?? [1, 1] });

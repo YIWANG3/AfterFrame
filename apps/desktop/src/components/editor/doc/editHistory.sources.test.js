@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { carriedNodes, carryCrop } from "../state/cropGestures";
+import { carriedNodes } from "../state/cropGestures";
 import { rotateArtboard } from "./artboardCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
 import { shapeChange } from "./carriedCrop";
@@ -20,6 +20,7 @@ import { seenLeaves } from "./seenNodes";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { carryOver, copiedOf, movedTo, numbersOf, onTurned, put, settingsOf, withGeometry } from "./testing/edit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { carryState } from "./testing/v1Edit";
 
 const S1 = { w: 6000, h: 4000 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };
@@ -74,7 +75,7 @@ function shown(s1 = S1, from = S1, isFirst = true) {
 // The same, of v1's states.
 function shownByState(s1 = S1, from = S1, isFirst = true) {
   const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 3, height: height / 3 }));
-  const carry = (state) => carryCrop(state, was, is, isFirst);
+  const carry = (state) => carryState(state, was, is, isFirst);
   const live = carry(h.state);
   h.mapHistory(carry, carriedNodes(was, is, isFirst), shapeChange(was, is, isFirst) ?? [1, 1]);
   h.apply(live, { stash: false, carried: true });

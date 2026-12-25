@@ -15,7 +15,7 @@ import { createEditHistory } from "./editHistory";
 import { frameOf } from "./frameCommands";
 import { isOnOriginal, switchSource, takeSource } from "./photoSources";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE, cloneState } from "./testing/v1Edit";
+import { BASE_STATE, carryState, cloneState } from "./testing/v1Edit";
 import { createDefaultLayer } from "../textState";
 
 const S1 = { w: 6048, h: 4024 };
@@ -83,14 +83,11 @@ function pair() {
       const [was, is] = [rendition, at].map((i) => ({ width: RENDITIONS[i].w / 4, height: RENDITIONS[i].h / 4 }));
       const mapNode = carriedNodes(was, is, true);
       const by = shapeChange(was, is, true) ?? [1, 1];
-      const mapState = (state) => carryCrop(state, was, is, true);
+      const mapState = (state) => carryState(state, was, is, true);
       const state = mapState(v1.history.state);
       v1.history.mapHistory(mapState, mapNode, by);
       v1.history.apply(state, { stash: false, carried: true });
-      const mapGeometry = (geometry) => {
-        const { normalizedCrop: _box, ...turns } = legacyFromGeometry(geometry);
-        return geometryOf(carryCrop({ ...turns, crop: geometry.crop }, was, is, true));
-      };
+      const mapGeometry = (geometry) => carryCrop(geometry, was, is, true);
       const geometry = mapGeometry(photoOf(now.history.live.doc).geometry);
       now.history.mapHistory({ mapGeometry, mapNode, by });
       now.history.apply((doc, { head }) => setCrop(doc, geometry, { head, carried: true }), { stash: false, carried: true });

@@ -66,8 +66,7 @@ function stubDocument() {
 let root, editor, begins;
 function Editor({ output, source = output, sourcePath, picture }) {
   const edits = useEditDocument(useEditorView());
-  const { editRef, historyRef, apply, mapHistory, end, seed, setPhoto } = edits;
-  const isOpen = () => historyRef.current.length > 0; // its first step is the photo as it was opened
+  const { editRef, apply, mapHistory, hasBegunRef, end, seed, setPhoto } = edits;
   const carried = useCarriedCrop({ previewSource: picture, editRef, apply, mapHistory });
   const begun = useOpening({
     open: !!output, opening: openingOf({ output, source }), sourcePath,
@@ -82,12 +81,12 @@ function Editor({ output, source = output, sourcePath, picture }) {
     source: { assetId: source.asset_id, path: filesOf({ output, source, sourcePath, copyPath: null }).originPath },
   });
   useEffect(() => {
-    if (!begun || !picture || isOpen()) return;
+    if (!begun || !picture || hasBegunRef.current) return;
     seed({ ...photo(), slices: null });
     carried.begin(picture);
   }, [begun, picture]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    if (isOpen() && picture) setPhoto(photo());
+    if (hasBegunRef.current && picture) setPhoto(photo());
   }, [picture]); // eslint-disable-line react-hooks/exhaustive-deps
   editor = { ...edits, begun };
   return null;

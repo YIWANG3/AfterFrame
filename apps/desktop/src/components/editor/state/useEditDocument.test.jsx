@@ -110,6 +110,9 @@ function withPixels(value, blobs) {
   return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, withPixels(one, blobs)]));
 }
 
+// What the edit was opened as (the baseline), as the tools' state.
+const openedAs = () => editor.partsNow({ asOpened: true }).state;
+
 // The photo in each of its renditions: of one shape, nearly, and not at all.
 const RENDITIONS = [{ w: 6048, h: 4024 }, { w: 3024, h: 2012 }, { w: 1620, h: 1080 }, { w: 800, h: 1200 }, { w: 900, h: 900 }];
 const photo = (s1, path = "/a.jpg") => ({ s1, source: { assetId: 1, path } });
@@ -709,8 +712,8 @@ for (const strict of [false, true]) {
       });
       expect([partsOf(editor.edit.doc), nodesNow(), editor.historyIndex, editor.history.length]).toEqual([withParts(OPENED, TURNED), photoOf(saved).children, 0, 1]);
       expect(imagesOf(editor.edit)[0][0]).toBe("/moved.jpg");
-      expect(editor.baseSnapshotRef.current).toEqual(TURNED_STATE);
-      expect(editor.untouchedRef.current).toEqual(BASE_STATE);
+      expect(openedAs()).toEqual(TURNED_STATE);
+      expect(editor.untouchedGeometryRef.current).toEqual(UPRIGHT);
       const asSaved = editor.partsNow();
       expect(asSaved).toEqual({
         doc: editor.edit.doc, state: TURNED_STATE, layers: [layerAt(0.5, 0.5)], depthFeather: editor.depthFeatherRef.current,
@@ -772,12 +775,12 @@ for (const strict of [false, true]) {
         h.apply((doc, { head }) => setCrop(doc, began, { head, carried: true }), { carried: true });
         h.record(having({ geometry: { aspect: "1:1", crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.8 } } }));
       });
-      expect(editor.untouchedRef.current.crop).toEqual(began.crop);
+      expect(editor.untouchedGeometryRef.current.crop).toEqual(began.crop);
       const source = { assetId: 2, path: "/r.png", s1Aspect: 1 };
       run((h) => h.changeSource((now) => takeSource(now, { sid: h.newSid(), source, via: "repaint", at: "2026-12-23T09:00:00.000Z" })));
-      const { crop } = editor.untouchedRef.current;
+      const { crop } = editor.untouchedGeometryRef.current;
       expect(crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: expect.closeTo(0.9 / 1.6, 9) });
-      run((h) => h.record(having({ geometry: { ...UPRIGHT, crop } })));
+      run((h) => h.record((doc, { head }) => setCrop(doc, h.untouchedGeometryRef.current, { head })));
       expect(photoOf(editor.edit.doc).geometry).toMatchObject({ aspect: "free", crop });
     });
 
@@ -1558,7 +1561,7 @@ for (const strict of [false, true]) {
       expect(editor.getProblems()).toEqual([{ code: "crop-fits", path: expect.any(String) }]);
       run((h) => h.end());
       expect([at(), partsOf(editor.edit.doc), nodesNow(), editor.cropView]).toEqual([[-1, 0], OPENED, [], { zoom: 1 }]);
-      expect([editor.history, editor.historyIndex, editor.baseSnapshotRef.current, editor.getProblems()]).toEqual([[], -1, null, []]);
+      expect([editor.history, editor.historyIndex, editor.hasBegunRef.current, editor.untouchedGeometryRef.current, editor.getProblems()]).toEqual([[], -1, false, null, []]);
       run((h) => h.undo());
       expect(at()).toEqual([-1, 0]);
     });
@@ -1570,6 +1573,7 @@ for (const strict of [false, true]) {
       run((h) => h.seed(photo(OTHER_SHAPE)));
       const [{ doc: first }] = editor.history;
       expect([at(), partsOf(editor.edit.doc), nodesNow(), editor.cropView]).toEqual([[0, 1], OPENED, [TEXT], { zoom: 1 }]);
+      expect(editor.hasBegunRef.current).toBe(true);
       const { doc: opened } = editor.partsNow({ asOpened: true });
       expect([partsOf(opened), photoOf(opened).children]).toEqual([OPENED, []]);
       expect([partsOf(first), photoOf(first).children, featherOf(first)]).toEqual([OPENED, [TEXT], DEFAULT_FEATHER]);
@@ -1581,13 +1585,13 @@ for (const strict of [false, true]) {
       const docs = () => [editor.edit, ...editor.history].map(({ doc }) => doc);
       run(early);
       run((h) => h.seed(BASE_STATE, photo(OTHER_SHAPE)));
-      const before = [docs(), at(), editor.edited, editor.untouchedRef.current];
+      const before = [docs(), at(), editor.edited, editor.untouchedGeometryRef.current];
       run((h) => h.end());
       run(early);
       zoomTo(3);
       run((h) => h.seed(photo(OTHER_SHAPE)));
-      expect([docs(), at(), editor.edited, editor.untouchedRef.current]).toEqual(before);
-      expect([editor.cropView, editor.baseSnapshotRef.current]).toEqual([{ zoom: 1 }, BASE_STATE]);
+      expect([docs(), at(), editor.edited, editor.untouchedGeometryRef.current]).toEqual(before);
+      expect([editor.cropView, openedAs()]).toEqual([{ zoom: 1 }, BASE_STATE]);
     });
 
     it("is changed by a command as by a state, live and as a step, and laid out in any of its documents", () => {

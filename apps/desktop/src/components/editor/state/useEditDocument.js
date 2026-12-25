@@ -53,9 +53,11 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
       depthFeatherRef: { get current() { return edits.feather; } },
       historyRef: { get current() { return edits.steps; } },
       historyIndexRef: { get current() { return edits.index; } },
-      baseSnapshotRef: { get current() { return edits.baseline && edits.stateOf(edits.baseline); } },
-      // The crop panel's Reset puts this crop back: it is of the picture there is.
-      untouchedRef: { get current() { return edits.untouched && edits.stateOf({ doc: onPictureOf(edits.untouched.doc, edits.live.doc) }); } },
+      // Whether a photo is open, its first step made.
+      hasBegunRef: { get current() { return !!edits.baseline; } },
+      // The crop panel's Reset puts this geometry back: it is of the picture there is. Null
+      // where nothing is open.
+      untouchedGeometryRef: { get current() { return edits.untouched && photoOf(onPictureOf(edits.untouched.doc, edits.live.doc)).geometry; } },
     },
   });
 }

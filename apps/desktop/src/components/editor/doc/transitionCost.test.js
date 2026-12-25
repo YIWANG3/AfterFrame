@@ -5,14 +5,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { carriedNodes, carryCrop } from "../state/cropGestures";
+import { carriedNodes } from "../state/cropGestures";
 import { photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
 import { setSliceRegion } from "./slices";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
-import { BASE_STATE } from "./testing/v1Edit";
+import { BASE_STATE, carryState } from "./testing/v1Edit";
 import { startGesture, transformed } from "./transformNodes";
 
 const { calls, counted } = vi.hoisted(() => {
@@ -220,7 +220,7 @@ describe("what is made to every step", () => {
     const [from, to] = [{ width: 2200, height: 1464 }, { width: 2200, height: 1238 }];
     const attached = () => new Set(h.steps.flatMap(({ doc }) => photoOf(doc).children));
     expect(attached().size).toBe(45 + 10);
-    const carry = (state) => carryCrop(state, from, to, true);
+    const carry = (state) => carryState(state, from, to, true);
     const cost = costOf(() => {
       h.mapHistory(carry, carriedNodes(from, to, true));
       h.apply(carry(h.state));

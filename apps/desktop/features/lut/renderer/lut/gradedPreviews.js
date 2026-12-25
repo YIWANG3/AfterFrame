@@ -31,8 +31,8 @@ function recent(map, key) {
  *   standIn(preview, id): the grade by another version of that LUT's file last asked for,
  *     as get gives one, to show until the one by this version is made; null without one
  *   isSettled(preview, lut): it is there, or the last try failed
- *   turned(grade, { discreteRotationDeg, flipX, flipY }): its canvas turned and mirrored as the
- *     photo is, the same one each time
+ *   turned(grade, orient): its canvas turned and mirrored as the photo is (its geometry's
+ *     `orient`), the same one each time
  *   forget(preview): its grades go with it, and what is still being made for it
  *   forgetLut(id): nothing graded by that LUT is there any more (it was deleted)
  *   clear(): all of them, let go of
@@ -84,10 +84,10 @@ export function createGradedPreviews(grade) {
       const slot = pictures.get(preview)?.get(keyOf(lut));
       return !!slot && (!!slot.grade || slot.failed);
     },
-    turned({ canvas, turns }, { discreteRotationDeg, flipX, flipY }) {
-      const turn = `${discreteRotationDeg}|${flipX}|${flipY}`;
+    turned({ canvas, turns }, { q, flop }) {
+      const turn = `${q}|${flop}`;
       if (!turns.has(turn)) {
-        turns.set(turn, buildTransformedCanvas(canvas, canvas.width, canvas.height, discreteRotationDeg, flipX, flipY));
+        turns.set(turn, buildTransformedCanvas(canvas, canvas.width, canvas.height, q * 90, flop, false));
         for (const key of [...turns.keys()].slice(0, -KEPT)) turns.delete(key);
       }
       return recent(turns, turn);

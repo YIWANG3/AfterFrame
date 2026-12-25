@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_FEATHER, createGroup, createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { patchPhotoStyle } from "../photoStyle";
-import { carriedNodes, carryCrop, turnEdit } from "../state/cropGestures";
+import { carriedNodes, turnEdit } from "../state/cropGestures";
 import { resolveTokens } from "../render/frameRender";
 import { newGroupId } from "../textState";
 import { rotateArtboard, setExportScale } from "./artboardCommands";
@@ -31,7 +31,7 @@ import { startGesture, transformed } from "./transformNodes";
 import { adding, carryOver, copiedOf, movedTo, numbersOf, onOutput, onTurned, put, settingsOf, withGeometry } from "./testing/edit";
 import { putNodes } from "./testing/givenNodes";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE, cloneState } from "./testing/v1Edit";
+import { BASE_STATE, carryState, cloneState } from "./testing/v1Edit";
 
 const S1 = { w: 6048, h: 4024 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };
@@ -127,7 +127,7 @@ const copied = () => copiedOf(h);
 // v1's ways, for the few cases that hold the two against each other, and go with them.
 function carryStateTo(s1, from = S1) {
   const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 4, height: height / 4 }));
-  const carry = (state) => carryCrop(state, was, is, true);
+  const carry = (state) => carryState(state, was, is, true);
   const live = carry(h.state);
   h.mapHistory(carry, carriedNodes(was, is, true));
   h.apply(live, { stash: false, carried: true });

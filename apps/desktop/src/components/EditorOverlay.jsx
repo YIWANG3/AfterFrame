@@ -29,6 +29,7 @@ import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
 import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
+import { lutOf, sameGeometryAs, sameOutputShape, setCrop } from "./editor/doc/canvasCommands";
 import { addAttached, boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
@@ -42,6 +43,7 @@ import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
+import { clampedGeometry, freedGeometry } from "./editor/render/editOf";
 import { plainCutOf } from "./editor/render/plainLayer";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
 import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
@@ -69,7 +71,7 @@ import SplitPicture, { SplitSoft } from "./editor/components/SplitPicture";
 import { Panel as LutPanel, PanelActions as LutActions, useTool as useLutTool } from "../../features/lut/renderer/index.js";
 import { Panel as StickerPanel, cutoutNode, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures, layerSources } from "../../features/index.js";
-import { BASE_STATE, withGeometryOf } from "./editor/state/editorStateModel";
+import { BASE_STATE } from "./editor/state/editorStateModel";
 import { useEditDocument } from "./editor/state/useEditDocument";
 import { useLayerGestures } from "./editor/state/useLayerGestures";
 import { useEditorView } from "./editor/state/useEditorView";
@@ -118,7 +120,7 @@ import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
   showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, viewOnPicture, zoomViewBy,
 } from "./editor/state/editorView";
-import { editOf, minZoomOf } from "./editor/state/cropGestures";
+import { editOf, minZoomOf, turnedSize } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
@@ -133,7 +135,7 @@ import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { Z } from "../ui";
 import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { matchShortcut } from "../shortcuts/store";
-import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
+import { d4SwapsAxes, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { PHOTO_ID } from "../../shared/editRecipe.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
@@ -207,11 +209,6 @@ function sizeOfSource(source) {
   return width > 0 && height > 0 ? { w: width, h: height } : null;
 }
 
-// What a photo is opened with: all of it, and nothing on it. An edit that differs from
-// it is Edited. The crop panel's Reset goes back to its geometry, and so does that of an
-// edit opened again.
-const createInitialSnapshot = () => ({ ...BASE_STATE });
-
 // The item the editor is opened on is the output: the file that is named, overwritten and
 // shown until there is a picture. The source is the photo that is edited, whose pixels, EXIF,
 // asset and depth are read: the same file, unless an output is edited again from its original.
@@ -263,7 +260,7 @@ export default function EditorOverlay({
     layers, layersRef,
     layout: editLayout, layoutRef, offBoard,
     depthFeather, setDepthFeather,
-    history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef, untouchedRef, partsNow,
+    history, historyIndex, historyRef, historyIndexRef, hasBegunRef, untouchedGeometryRef, partsNow,
     end: endEdit, seed: seedEdit, reopen: reopenEdit, setPhoto: setEditedPhoto,
     changeSource, newSid, knowSource, knownSources, sourceFiles, getProblems: getDocumentProblems, blobs,
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard, getCopiedTrees,
@@ -461,16 +458,17 @@ export default function EditorOverlay({
   // The title names the output, a sticker cut out of the photo the source: by the file
   // itself, not by the picture a RAW is edited from (its HD preview, a render in a cache).
   const labelOf = (item) => fileName(item?.image_path) || fileName(sourcePath) || item?.stem || "Selected asset";
-  const {
-    aspectKey,
-    freeAngle,
-    quarterTurns,
-    flipX,
-    flipY,
-    crop,
-    overflow,
-  } = editorState;
-  const discreteRotationDeg = quarterTurns * 90;
+  // How the photo is turned, straightened and cropped.
+  const { geometry } = photoOf(edit.doc);
+  const { orient, angle, crop } = geometry;
+  // By what its pixels are cut and turned by, the same object while that is the same: nothing
+  // of the photo is made anew for another ratio the same crop is held to. And that held inside
+  // the photo, which the sharp raster, the LUTs' thumbnails and the cut-out go by.
+  const cutGeometry = useMemo(
+    () => freedGeometry(geometry),
+    [orient.q, orient.flop, angle, crop.cx, crop.cy, crop.w, crop.h, geometry.overflow], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const heldGeometry = clampedGeometry(cutGeometry);
   // What the stage shows of the edit (editorView.js): what is saved, the cropped content in
   // its margins, through a window with the layers over it, or the plain crop-space photo.
   const view = viewKind(card);
@@ -481,7 +479,7 @@ export default function EditorOverlay({
   // picture to fit: useArtboardFit makes the view right once there is one.
   function fitTransform() {
     if (!transformedPreview) return null;
-    const edited = { ...editorStateRef.current, pad: layoutRef.current.pad };
+    const edited = { ...geometryRef.current, pad: layoutRef.current.pad };
     return fitTransformFor(view, edited, { transformedPreview, viewportSize, placement });
   }
 
@@ -584,7 +582,7 @@ export default function EditorOverlay({
     flushZoomSlider();
     const template = frameOf(editRef.current.doc)?.component;
     const was = sourceIdOf(editRef.current.doc);
-    stepWithView(step, editorStateRef, () => (sourceIdOf(editRef.current.doc) === was ? fitTransform() : null));
+    stepWithView(step, editRef, () => (sourceIdOf(editRef.current.doc) === was ? fitTransform() : null));
     if (frameOf(editRef.current.doc)?.component !== template) letGoOfFrameElements();
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
@@ -658,7 +656,7 @@ export default function EditorOverlay({
   // Photo + rotation/flip — bridges the loaded image and the transform state;
   // feeds the viewport geometry, save, and the templates' thumbnails. The same canvas for a
   // picture that comes back in the same turn: what is made of it is kept with it.
-  const transformedPreview = previewSource && turnedPreview(previewSource, { quarterTurns, flipX, flipY });
+  const transformedPreview = previewSource && turnedPreview(previewSource, orient);
 
   // The margins as the document is laid out: the user's, out from the camera's body when
   // the photo plays back on one, widened to the canvas ratio. The file is saved with the
@@ -675,7 +673,7 @@ export default function EditorOverlay({
   // Viewport geometry (ref, measured size, placement, crop and image rect,
   // normalized crop, composed output view, coord mapping).
   const { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
-    useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom, pad: layoutPad, inset: layersPanel.insetOf });
+    useEditorViewport({ open, transformedPreview, geometry, kind: view, cropZoom: cropView.zoom, pad: layoutPad, inset: layersPanel.insetOf });
   // The panel shows open where the stage gives up its left to it.
   const layersShown = viewportSize.left > 0;
   function collapseLayersPanel() {
@@ -694,15 +692,16 @@ export default function EditorOverlay({
     return { s1: size ?? { w: saved.s1Aspect, h: 1 }, source: { ...saved, assetId: source?.asset_id ?? null, path: originPath } };
   }
 
-  // Once there is a photo and a stage to put it on, what it opens with is recorded,
-  // the first step of the history and what Edited and Reset go by. Until the opening has
-  // begun, the picture there is can be the last one's.
+  // Once there is a photo and a stage to put it on, what it opens with is recorded: all of
+  // it and nothing on it, or the edit that was saved. That is the first step of the history
+  // and what Edited goes by; Reset goes back to the geometry of all of it. Until the opening
+  // has begun, the picture there is can be the last one's.
   useEffect(() => {
-    if (!editBegun || !transformedPreview || !placement || baseSnapshotRef.current) return;
+    if (!editBegun || !transformedPreview || !placement || hasBegunRef.current) return;
     // The slices it opens with: the panels' ratio last picked (useSplitTool).
     const photo = { ...editedPhoto(), slices: rememberedSlices() };
     if (recipe) reopen(photo);
-    else seedEdit(createInitialSnapshot(), photo);
+    else seedEdit(photo);
     carriedCrop.begin(onOriginal ? previewSource : null);
     setInHistoryOf(original.stay);
   }, [editBegun, placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -722,7 +721,7 @@ export default function EditorOverlay({
   // Another rendition of it (useOpening), in the commit that shows it, as useCarriedCrop does.
   // A picture that was made of it is none: it comes by a step (usePhotoSources).
   useLayoutEffect(() => {
-    if (baseSnapshotRef.current && sourceImage && onOriginal) setEditedPhoto(editedPhoto());
+    if (hasBegunRef.current && sourceImage && onOriginal) setEditedPhoto(editedPhoto());
   }, [sourceImage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Layers are STORED on the whole photo; the panels and the canvas show them on the
@@ -732,7 +731,7 @@ export default function EditorOverlay({
   // field (layerEdits), so a field that was not edited keeps its stored value. Its
   // `contentCentre` is the middle of what the crop keeps, as a layer's place is stored: an
   // angle turns the photo about it.
-  const shownBasis = shownBasisOf({ geometry: photoOf(edit.doc).geometry, s1: edit.transition.s1, layout: editLayout });
+  const shownBasis = shownBasisOf({ geometry, s1: edit.transition.s1, layout: editLayout });
   const displayLayers = useMemo(() => shownBasis.toDisplay(layers), [layers, shownBasis]);
   displayBasisRef.current = shownBasis;
   // What the sizes the panels show depend on, to tell one that was changed from the same
@@ -820,7 +819,7 @@ export default function EditorOverlay({
     flushWheelCommit,
   } = useCropTool({
     open: open && mode !== "split", previewSource, transformedPreview, viewportSize, placement,
-    viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
+    viewportRef, cropViewRef, setCropView, pointFromClient,
     apply: applyState, record: recordState, recordGeometry, commitCurrent, geometryRef, editRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
@@ -860,12 +859,11 @@ export default function EditorOverlay({
   // What the photo is taken hold of by where it is the stage itself (Crop, the cut-out and
   // repaint pages): in the window view the window over it is.
   const photoHit = { onPointerDown: beginPan, onDoubleClick: onPhotoDoubleClick, cursor: photoCursor };
-  // The depth map's: the preview's size, and the photo's turn and mirror.
+  // The depth map's: the preview's size.
   const previewSize = useMemo(() => previewSource && { w: previewSource.width, h: previewSource.height }, [previewSource]);
-  const photoTurn = useMemo(() => ({ quarterTurns, flipX, flipY }), [quarterTurns, flipX, flipY]);
 
   useArtboardFit({
-    stay: original.stay, kind: view, picture: { sid, preview: previewSource }, rect: baseView?.rect ?? null, viewportSize, turned: quarterTurns % 2 === 1,
+    stay: original.stay, kind: view, picture: { sid, preview: previewSource }, rect: baseView?.rect ?? null, viewportSize, turned: d4SwapsAxes(orient),
     fit: resetViewToFit,
     onPicture: (before, after) => setArtboardView((current) => viewOnPicture(current, before, after, fitTransform())),
   });
@@ -880,8 +878,8 @@ export default function EditorOverlay({
   // preview is all of the photo at 2200 px, so a tight crop of it is soft.
   const roiBusy = viewPanning || !!activeInteraction;
   const { roi, frames, kept: keptRoi } = useRoiRaster({
-    open, active: open && inWindow, busy: roiBusy,
-    source: sourceImage, previewSource, viewTransform: artboardView, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
+    open, active: open && inWindow && !!placement, busy: roiBusy,
+    source: sourceImage, previewSource, viewTransform: artboardView, geometry: heldGeometry,
   });
 
   // The LUT (docs/lut-plan.md): the graded preview is drawn over the photo
@@ -890,7 +888,7 @@ export default function EditorOverlay({
     open, opening: openingKey, active: page === "lut", previewSource, editorStateRef, lut: editorState.lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
-    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform: artboardView,
+    geometry: heldGeometry, roi, roiBusy, viewTransform: artboardView,
     apply: applyState, record: recordState, browse, endBrowse, prepareSource: lutSource.prepare, pushToast,
   });
 
@@ -920,14 +918,10 @@ export default function EditorOverlay({
     transformedPreview, gradedTransformed: lutTool.gradedTransformed,
     roi, gradedRoi: lutTool.gradedRoi, lutShown: lutTool.shown, frames, s1,
   };
-  const turns = useMemo(
-    () => ({ quarterTurns, flipX, flipY, freeAngle, crop, overflow }),
-    [quarterTurns, flipX, flipY, freeAngle, crop, overflow],
-  );
   const grading = {
     strength: lutTool.strength, gradedRevision: lutTool.gradedRevision, gradeCurrent: lutTool.gradeCurrent,
   };
-  const stageDraft = useStageDraft({ open, pictures, edit: turns, ...grading });
+  const stageDraft = useStageDraft({ open, pictures, geometry: cutGeometry, ...grading });
   // The photo as it is seen, cropped, straightened and graded, of the preview (the photo's
   // plain layer): what the photo's row, the layout's samples and the templates' thumbnails
   // are made of. Its colours, for the artboard's swatch of them and a palette background
@@ -935,7 +929,7 @@ export default function EditorOverlay({
   // do not change when it comes; given to what draws them, not read off the picture drawn
   // (丙 9). Read while a panel of the frame's is shown, or the background is of them.
   const plain = usePlainLayer({
-    open, pictures, edit: turns, ...grading,
+    open, pictures, geometry: cutGeometry, ...grading,
     paletteWanted: framesShown || editorState.canvas?.bg?.mode === "palette",
   });
   const bgPalette = useSettledPalette(framesShown, plain.palette);
@@ -949,8 +943,8 @@ export default function EditorOverlay({
   };
   // The size of the photo as it is seen, the plain layer's.
   const contentDims = useMemo(
-    () => (transformedPreview ? plainCutOf(turns, { s1, base: transformedPreview }) : null),
-    [transformedPreview, turns, s1],
+    () => (transformedPreview ? plainCutOf(cutGeometry, { s1, base: transformedPreview }) : null),
+    [transformedPreview, cutGeometry, s1],
   );
 
   // The stage's plan is made once (usePlanView): in a frame it is drawn; without one the
@@ -986,11 +980,7 @@ export default function EditorOverlay({
   // Cut Out Subject: the part of the photo that is selected, and the picture of it
   // that detection looks at, held as on screen. No geometry until there is a photo and
   // a measured stage.
-  const geometry = useMemo(
-    () => (normalizedCrop ? geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }) : null),
-    [quarterTurns, flipX, flipY, freeAngle, normalizedCrop],
-  );
-  const stickerTool = useStickerTool({ itemKey: openingKey, source: sourceImage, previewSource, geometry });
+  const stickerTool = useStickerTool({ itemKey: openingKey, source: sourceImage, previewSource, geometry: placement ? heldGeometry : null });
 
   // The feature modules' hooks by page, for what the open one draws over the canvas
   // (each hook is called above by name — rules of hooks).
@@ -1071,17 +1061,16 @@ export default function EditorOverlay({
   // The crop panel's Reset, of what is set there. The margins, the split and the LUT are
   // other panels' to clear.
   function handleReset() {
-    if (!untouchedRef.current) return;
+    const untouched = untouchedGeometryRef.current;
+    if (!untouched) return;
     // A wheel pan or the zoom slider still going is its own step first, or the undo of the
     // reset would not bring it back.
     flushWheelCommit?.();
     flushZoomSlider();
-    const now = editorStateRef.current;
-    const next = withGeometryOf(now, untouchedRef.current);
     // With nothing to reset only the zoom goes back. recordState would compare with the
     // current step, which can differ in what Reset leaves alone.
-    if (next === now) setCropView({ zoom: 1 });
-    else recordState(next, { zoom: 1 });
+    if (sameGeometryAs(geometryRef.current, untouched)) setCropView({ zoom: 1 });
+    else recordState((doc, { head }) => setCrop(doc, untouched, { head }), { zoom: 1 });
   }
 
   // Save / export pipeline (render/saveDocument.js). buildSave gives the document as it
@@ -1163,7 +1152,7 @@ export default function EditorOverlay({
     exportNative: isNativeScale(savedScale),
     buildSave,
     savedEdit: () => savedOf(partsNow()),
-    canSave: () => loadState === "ready" && !!normalizedCrop,
+    canSave: () => loadState === "ready" && !!placement,
     onSaveComplete,
     pushToast,
     t,
@@ -1248,7 +1237,7 @@ export default function EditorOverlay({
     edits: { editRef, historyRef, historyIndexRef, changeSource, newSid, knowSource, knownSources },
     setOriginalSize: (size) => setEditedPhoto(editedPhoto(size)),
     lookFor, tools: lookTools,
-    wantsRender: () => page === "lut" || editorStateRef.current.lut?.strength > 0 || recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral",
+    wantsRender: () => page === "lut" || lutOf(photoOf(editRef.current.doc).adjustments)?.strength > 0 || recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral",
     isLaidOut: (of) => !layoutEnvRef.current || !!layoutEnvRef.current.renditions?.[of],
     isIdle: isNothingInHand,
     settle: commitWhatIsLive,
@@ -1306,10 +1295,9 @@ export default function EditorOverlay({
   // shape and lets go of the elements that were selected; the pointer's outline goes with the
   // panel it was over. `onPut`: once it is.
   function changeFrame(command, { put = false, onPut = null } = {}) {
-    const before = editorStateRef.current;
+    const { doc: before } = editRef.current;
     command();
-    const after = editorStateRef.current;
-    if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit();
+    if (put || !sameOutputShape(before, editRef.current.doc)) resetViewToFit();
     if (!put) return;
     letGoOfFrameElements();
     setHover(null);
@@ -1513,14 +1501,14 @@ export default function EditorOverlay({
   // What the test api's methods read (editorTestApi.js), this render's: none in the product.
   const testBagRef = useRef(null);
   testBagRef.current = testHooks() && {
-    executeSaveRef, previewSource, editBegun, baseSnapshotRef, sourceImageRef,
+    executeSaveRef, previewSource, editBegun, hasBegunRef, sourceImageRef,
     addTextLayer, depthAdopting, card, panel, t, layersLocked,
-    edit, editRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
+    edit, editRef, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
     editorState, editorStateRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, photoBox, viewTransform: shownTransform, placement, viewportSize,
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
-    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
+    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     stepLayers: stepRows, groupLayers: treeEdits.group, attachLayers: treeEdits.attach, detachFrame: treeEdits.detachFrame,
@@ -1708,7 +1696,7 @@ export default function EditorOverlay({
   const exportPixels = exportPixelsOf(edit.doc, editLayout, s1);
   const exportLimit = exportLimitOf(edit.doc, editLayout, s1);
   // The photo as Crop turns it.
-  const turnedSize = s1 && (quarterTurns % 2 ? { width: s1.h, height: s1.w } : { width: s1.w, height: s1.h });
+  const turnedPhoto = s1 && turnedSize(geometry, { width: s1.w, height: s1.h });
   // Which ratio cell the artboard is, the other way round or not; none where it does not
   // hug the photo, and has no ratio to turn.
   const orientation = boardOf(edit.doc).size.mode === "hug" && editLayout?.photo ? orientationOf(edit.doc, editLayout) : null;
@@ -1740,8 +1728,8 @@ export default function EditorOverlay({
     // the same (8.1).
     if (mode !== "crop") return `· ${exportSize ?? dims}`;
     // The free angle is a rotation about the crop's centre and does not change the scale.
-    const scale = imageRect && turnedSize.width / imageRect.width;
-    const box = scale ? [cropRect.width * scale, cropRect.height * scale] : [crop.w * turnedSize.width, crop.h * turnedSize.height];
+    const scale = imageRect && turnedPhoto.width / imageRect.width;
+    const box = scale ? [cropRect.width * scale, cropRect.height * scale] : [crop.w * turnedPhoto.width, crop.h * turnedPhoto.height];
     return `· ${dims} · ${t("overlay.tools.crop")} ${box.map(Math.round).join(" × ")}`;
   })();
 
@@ -1967,7 +1955,7 @@ export default function EditorOverlay({
                   >
                     <div
                       className="absolute inset-0"
-                      style={freeAngle ? { transform: `rotate(${freeAngle}deg)` } : undefined}
+                      style={angle ? { transform: `rotate(${angle}deg)` } : undefined}
                     >
                       {/* The whole photo, turned, in this window: the preview, or the sharp
                           raster of the crop where it serves, each in its own part of it. */}
@@ -1985,7 +1973,7 @@ export default function EditorOverlay({
                         <PlanDepthMap
                           field={depthField}
                           preview={previewSize}
-                          turn={photoTurn}
+                          orient={orient}
                           style={{
                             left: `${wholeInWindow.x}px`,
                             top: `${wholeInWindow.y}px`,
@@ -2008,7 +1996,7 @@ export default function EditorOverlay({
                   className="absolute inset-0"
                   style={{
                     // About the middle of what the crop keeps.
-                    transform: `rotate(${freeAngle}deg)`,
+                    transform: `rotate(${angle}deg)`,
                     transformOrigin: `${photoBox.x + photoBox.width / 2}px ${photoBox.y + photoBox.height / 2}px`,
                     ...(mode === "split" ? { visibility: "hidden" } : null),
                   }}
@@ -2030,7 +2018,7 @@ export default function EditorOverlay({
                     <PlanDepthMap
                       field={depthField}
                       preview={previewSize}
-                      turn={photoTurn}
+                      orient={orient}
                       style={{
                         left: `${wholeBox.x}px`,
                         top: `${wholeBox.y}px`,
@@ -2218,12 +2206,12 @@ export default function EditorOverlay({
                 {mode === "crop" ? (
                   <CropPanel
                     t={t}
-                    aspectKey={aspectKey}
+                    aspectKey={geometry.aspect}
                     onCommitAspect={commitAspect}
-                    onTurn={(dir) => turnPhoto((geometry) => turnGeometry(geometry, dir))}
-                    onMirror={(axis) => turnPhoto((geometry) => mirrorGeometry(geometry, axis))}
+                    onTurn={(dir) => turnPhoto((now) => turnGeometry(now, dir))}
+                    onMirror={(axis) => turnPhoto((now) => mirrorGeometry(now, axis))}
                     imageZoom={cropView.zoom}
-                    minZoom={turnedSize ? minZoomOf(editOf(editorState, cropView), transformedPreview ?? turnedSize) : 0}
+                    minZoom={turnedPhoto ? minZoomOf(editOf(geometry, cropView), transformedPreview ?? turnedPhoto) : 0}
                     // Live while the slider drags, one undo step when it is let
                     // go (or a key press ends): recording every step filled the
                     // 80-step history in one drag.
@@ -2231,7 +2219,7 @@ export default function EditorOverlay({
                       if (!placement) return;
                       if (!zoomSliderFromRef.current) {
                         flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
-                        zoomSliderFromRef.current = editOf(editorStateRef.current, cropViewRef.current);
+                        zoomSliderFromRef.current = editOf(geometryRef.current, cropViewRef.current);
                       }
                       updateZoom(value, zoomSliderFromRef.current);
                     }}
@@ -2434,7 +2422,7 @@ export default function EditorOverlay({
 
         {mode === "crop" ? (
           <AngleRuler
-            value={freeAngle}
+            value={angle}
             viewportWidth={viewportSize.width}
             viewportHeight={viewportSize.height}
             centerX={placement?.centerX ?? stageCenterX(viewportSize)}

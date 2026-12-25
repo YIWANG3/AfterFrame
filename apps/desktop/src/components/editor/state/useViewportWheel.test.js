@@ -18,10 +18,11 @@ import { hookHost } from "../../../testing/hookHost";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../../../utils/wheelZoom";
 import { createCenteredCrop } from "../cropMath";
 import { createBlobStore } from "../doc/blobStore";
-import { photoOf } from "../doc/commands";
+import { photoOf, setGeometry } from "../doc/commands";
+import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { BASE_STATE, docFromLegacy } from "../doc/testing/v1Edit";
 import { createTransition } from "../doc/transition";
-import { getBasePlacement, getNormalizedCrop } from "../imageMath";
+import { getBasePlacement } from "../imageMath";
 import { MOCKUPS } from "../mockups";
 import { plainCutOf } from "../render/plainLayer";
 import { planDocument } from "../render/renderPlan";
@@ -39,7 +40,7 @@ const NOTCH = 1000; // more than one event's step
 
 // A crop of these many stage pixels, in the middle of the photo unless it is panned.
 const cropped = (width, height, { zoom = 1, imageOffsetX = 0, imageOffsetY = 0 } = {}) => ({
-  ...BASE_STATE,
+  ...UPRIGHT,
   crop: cropFromScreen({ cropRect: { width, height }, imageZoom: zoom, imageOffsetX, imageOffsetY }, transformedPreview, placement),
 });
 const wheel = (over) => ({ deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, ...over });
@@ -77,7 +78,7 @@ describe("what a wheel event does", () => {
 });
 
 describe("the wheel on the editor", () => {
-  let view, applied, commits, stateRef, cropViewRef, listener, host;
+  let view, applied, commits, doc, cropViewRef, listener, host;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -89,22 +90,24 @@ describe("the wheel on the editor", () => {
   });
 
   const viewOf = (kind) => ({ kind, pan: vi.fn(), zoom: vi.fn() });
-  function openOn(kind, state, zoom = 1, { open = true } = {}) {
+  const geometryRef = { get current() { return photoOf(doc).geometry; } };
+  function openOn(kind, geometry, zoom = 1, { open = true } = {}) {
     view = viewOf(kind);
     applied = [];
     commits = 0;
-    stateRef = { current: state };
+    doc = setGeometry(blankDoc({ s1: { w: 6400, h: 4000 } }), geometry);
+    const head = doc;
     cropViewRef = { current: { zoom } };
     host = hookHost(useViewportWheel, {
       viewportRef: { current: { clientHeight: HEIGHT, addEventListener: (_, run) => { listener = run; }, removeEventListener: () => {} } },
-      open, transformedPreview, placement, editorStateRef: stateRef, cropViewRef, view,
+      open, transformedPreview, placement, geometryRef, cropViewRef, view,
       setCropView: (next) => { cropViewRef.current = next; },
-      applyState(next, { zoom } = {}) {
-        applied.push(next);
-        stateRef.current = next;
+      apply(make, { zoom } = {}) {
+        doc = make(doc, { head });
+        applied.push(geometryRef.current);
         if (zoom) cropViewRef.current = { zoom };
       },
-      commitState: () => { commits += 1; },
+      commitCurrent: () => { commits += 1; },
     });
   }
   // The event, and the time a step waits for after it.
@@ -115,7 +118,7 @@ describe("the wheel on the editor", () => {
     return event;
   }
   // The box in the crop tool, in the pixels of the stage.
-  const boxOf = () => screenCrop({ crop: stateRef.current.crop, zoom: cropViewRef.current.zoom }, transformedPreview, placement).cropRect;
+  const boxOf = () => screenCrop({ crop: geometryRef.current.crop, zoom: cropViewRef.current.zoom }, transformedPreview, placement).cropRect;
 
   it("sideways out of the crop tool moves the view, and nothing that is saved or undone", () => {
     for (const kind of VIEWS) {
@@ -128,13 +131,13 @@ describe("the wheel on the editor", () => {
   });
 
   it("sideways in the crop tool moves the photo under the box, as one step", () => {
-    const state = cropped(300, 200);
-    openOn("workspace", state, 1.5);
+    const geometry = cropped(300, 200);
+    openOn("workspace", geometry, 1.5);
     const before = boxOf();
     turn({ deltaX: 40, deltaY: -10 });
     expect(applied).toHaveLength(1);
     const { crop, ...rest } = applied[0];
-    const { crop: was, ...others } = state;
+    const { crop: was, ...others } = geometry;
     expect(rest).toEqual(others);
     const shown = placement.fitScale * 1.5;
     expect(crop.cx - was.cx).toBeCloseTo(40 / (transformedPreview.width * shown), 12);
@@ -145,23 +148,23 @@ describe("the wheel on the editor", () => {
   });
 
   it("up and down in the crop tool zooms box and photo together, and is no edit", () => {
-    const state = cropped(300, 200, { imageOffsetX: 30, imageOffsetY: -10 });
+    const geometry = cropped(300, 200, { imageOffsetX: 30, imageOffsetY: -10 });
     for (const [deltaY, factor] of [[NOTCH, 1 / WHEEL_ZOOM_STEP], [-NOTCH, WHEEL_ZOOM_STEP]]) {
-      openOn("workspace", state, 1);
+      openOn("workspace", geometry, 1);
       const event = turn({ deltaY });
       expect(event.preventDefault).toHaveBeenCalled();
       expect(cropViewRef.current.zoom).toBeCloseTo(factor, 12);
       expect(boxOf().width).toBeCloseTo(300 * factor, 9);
       expect(boxOf().height).toBeCloseTo(200 * factor, 9);
-      expect(stateRef.current).toBe(state);
+      expect(geometryRef.current).toBe(geometry);
       expect([applied, commits, view.pan.mock.calls, view.zoom.mock.calls]).toEqual([[], 0, [], []]);
     }
   });
 
   it("up and down in the others zooms the view, and nothing that is saved or undone", () => {
     for (const kind of VIEWS) {
-      for (const state of [cropped(300, 200), cropped(60, 200)]) {
-        openOn(kind, state, 1.5);
+      for (const geometry of [cropped(300, 200), cropped(60, 200)]) {
+        openOn(kind, geometry, 1.5);
         turn({ deltaY: NOTCH });
         turn({ deltaY: -NOTCH });
         expect(view.zoom.mock.calls).toEqual([[1 / WHEEL_ZOOM_STEP], [WHEEL_ZOOM_STEP]]);
@@ -172,8 +175,8 @@ describe("the wheel on the editor", () => {
 
   it("a crop box as small as 48 px is not made smaller, nor one that is already", () => {
     for (const [width, height] of [[60, 400], [400, 60]]) {
-      const state = cropped(width, height);
-      openOn("workspace", state);
+      const geometry = cropped(width, height);
+      openOn("workspace", geometry);
       const event = turn({ deltaY: NOTCH });
       expect(event.preventDefault).toHaveBeenCalled();
       expect(Math.min(boxOf().width, boxOf().height)).toBeCloseTo(48, 9); // as far as it goes
@@ -182,7 +185,7 @@ describe("the wheel on the editor", () => {
       expect(cropViewRef.current).toBe(at);
       turn({ deltaY: -NOTCH });
       expect(cropViewRef.current.zoom).toBeCloseTo(at.zoom * WHEEL_ZOOM_STEP, 12);
-      expect(stateRef.current).toBe(state);
+      expect(geometryRef.current).toBe(geometry);
       expect([applied, commits]).toEqual([[], 0]);
     }
     // A box a smaller window has left below it stays as it is, and is zoomed in.
@@ -245,13 +248,13 @@ describe("the wheel on the editor", () => {
 
   describe("where the photo is zoomed in as far as it goes", () => {
     const zoomedIn = (zoom, width, height) => {
-      const state = cropped(width, height, { zoom, imageOffsetX: 120, imageOffsetY: -70 });
-      openOn("workspace", state, zoom);
-      return state;
+      const geometry = cropped(width, height, { zoom, imageOffsetX: 120, imageOffsetY: -70 });
+      openOn("workspace", geometry, zoom);
+      return geometry;
     };
 
     it("the box goes as far as the photo, and then neither goes on", () => {
-      const state = zoomedIn(18, 300, 200);
+      const geometry = zoomedIn(18, 300, 200);
       turn({ deltaY: -NOTCH });
       expect(cropViewRef.current.zoom).toBe(20);
       expect(boxOf().width).toBeCloseTo((300 * 20) / 18, 9);
@@ -259,15 +262,15 @@ describe("the wheel on the editor", () => {
       const at = cropViewRef.current;
       turn({ deltaY: -NOTCH });
       expect(cropViewRef.current).toBe(at);
-      expect(stateRef.current).toBe(state);
+      expect(geometryRef.current).toBe(geometry);
     });
 
     it("out to the smallest box and back in, the crop is what it was", () => {
-      const state = zoomedIn(10, 100, 80);
+      const geometry = zoomedIn(10, 100, 80);
       for (let i = 0; i < 8; i++) turn({ deltaY: 100 });
       for (let i = 0; i < 8; i++) turn({ deltaY: -100 });
       expect(cropViewRef.current.zoom).toBe(20);
-      expect(stateRef.current).toBe(state);
+      expect(geometryRef.current).toBe(geometry);
     });
 
     it("a wheel the other way zooms out from there, as it does elsewhere", () => {
@@ -287,11 +290,11 @@ describe("the wheel on the editor", () => {
   const shownBy = (state, { width, height }, draftKey) => {
     const s1 = { w: width, h: height };
     const blobs = createBlobStore();
-    const crop = getNormalizedCrop(state);
-    const doc = docFromLegacy({ editorState: state, layers: [] }, { normalizedCrop: crop, s1, blobs, env: {} });
-    const layout = createTransition({ s1, blobs, env: () => ({}) }).layoutOf(doc);
-    const plan = planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: { [photoOf(doc).source.sid]: s1 } });
-    return framedViewOf(plan, { draft: { key: draftKey }, contentDims: plainCutOf(state, { s1, base: { width, height } }) }).keys.content;
+    const edited = docFromLegacy({ editorState: state, layers: [] }, { s1, blobs, env: {} });
+    const layout = createTransition({ s1, blobs, env: () => ({}) }).layoutOf(edited);
+    const { geometry, source } = photoOf(edited);
+    const plan = planDocument(edited, layout, { kind: "view", scale: 1 }, { sources: { [source.sid]: s1 } });
+    return framedViewOf(plan, { draft: { key: draftKey }, contentDims: plainCutOf(geometry, { s1, base: { width, height } }) }).keys.content;
   };
   it.each([
     ["a 16:9 crop on a 9:16 canvas", [2200, 1467], 16 / 9, { pad: even(0.06), aspect: "9:16" }],
@@ -305,16 +308,15 @@ describe("the wheel on the editor", () => {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 1512, height: 861 }, { width: 1728, height: 1003 }, { width: 1280, height: 800 }]) {
       const placed = getBasePlacement(viewport, picture);
       const cropRect = createCenteredCrop(width, height, ratio, 0, 0);
-      const state = {
-        ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...canvas },
-        crop: cropFromScreen({ cropRect, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, picture, { fitScale: 1 }),
-      };
-      const laid = laidOut(state, picture);
+      const crop = cropFromScreen({ cropRect, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, picture, { fitScale: 1 });
+      const geometry = { ...UPRIGHT, crop };
+      const state = { ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...canvas }, crop };
+      const laid = laidOut({ ...geometry, canvas }, picture);
       const { outputView } = placeEdit(laid, 1, picture, placed);
-      const plainKey = JSON.stringify(plainCutOf(state, { s1: { w: width, h: height }, base: picture }));
+      const plainKey = JSON.stringify(plainCutOf(geometry, { s1: { w: width, h: height }, base: picture }));
       let transform = fitTransformFor("artboard", laid, { transformedPreview: picture, viewportSize: viewport, placement: placed });
       const maxScale = maxScaleFor("artboard", transform.scale, 1);
-      openOn("artboard", state);
+      openOn("artboard", geometry);
       view.zoom.mockImplementation((factor) => { transform = zoomViewBy(transform, factor, { rect: outputView.rect, placement: placed, maxScale }); });
       const scales = new Set();
       for (let n = 0; n < 100; n++) {

@@ -3,32 +3,37 @@
 // quarter-turn / flip, free angle, zoom). What a gesture does to the crop is
 // cropGestures.js's: here it is made to start, and become a step of the history.
 //
-// Reads the viewport geometry + transform history it operates on, and returns
+// Reads the viewport + the photo's geometry (useEditDocument's `geometryRef`), which it
+// writes by a command of the document's (canvasCommands.setCrop), and returns
 // the pointer/commit handlers the crop UI wires up. It owns `activeInteraction`
 // (drives cursor), `pointerStateRef` (in-flight drag), and `angleDragStartRef`.
 
 import { useEffect, useRef, useState } from "react";
+import { sameEditAs, setCrop } from "../doc/canvasCommands";
+import { photoOf } from "../doc/commands";
 import { getBasePlacement } from "../imageMath";
 import { aspectCrop, editOf, panCrop, resizeCrop, straighten, turnEdit, turnedSize, zoomCrop } from "./cropGestures";
-import { cloneState, stateEquals } from "./editorStateModel";
 import { useViewportWheel } from "./useViewportWheel";
 
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement,
-  viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
+  viewportRef, cropViewRef, setCropView, pointFromClient,
   apply, record, recordGeometry, commitCurrent, geometryRef, editRef, view,
 }) {
   const pointerStateRef = useRef(null);
-  const angleDragStartRef = useRef(null);
+  const angleDragStartRef = useRef(null); // the document the ruler was taken hold of on
   const [activeInteraction, setActiveInteraction] = useState(null);
 
-  const currentEdit = () => editOf(editorStateRef.current, cropViewRef.current);
-  // What a gesture came to, in the rest of the state it goes with.
-  const put = (write, state, { crop, zoom, angle }, more) => write({ ...state, crop, freeAngle: angle }, { zoom, ...more });
+  const currentEdit = () => editOf(geometryRef.current, cropViewRef.current);
+  // What a gesture came to, in the rest of the geometry it goes with. `from`: the document a
+  // drag began on, whose margins, colours and LUT the photo has again too (setCrop).
+  const put = (write, geometry, { crop, zoom, angle }, { from = null, ...more } = {}) => (
+    write((doc, { head }) => setCrop(doc, { ...geometry, crop, angle }, { head, from }), { zoom, from, ...more })
+  );
 
   function commitAspect(aspectKey) {
     if (!transformedPreview || !placement) return;
-    put(record, { ...editorStateRef.current, aspectKey, customAspect: null }, aspectCrop(currentEdit(), aspectKey, transformedPreview));
+    put(record, { ...geometryRef.current, aspect: aspectKey, customAspect: null }, aspectCrop(currentEdit(), aspectKey, transformedPreview));
   }
 
   // `change`: the geometry → the turned or mirrored one. Of the edit there is when the
@@ -42,10 +47,10 @@ export function useCropTool({
     recordGeometry(to.geometry, { zoom: to.zoom });
   }
 
-  // A drag, from the state it begins in: a window made another size in the middle of
-  // it changes where that is on screen, and nothing of it. And from the document it
-  // begins on (`from`), which a camera's margins are worked out from on every move: an
-  // undo in the middle of it has another step under it (transition.writeState).
+  // A drag, from the document it begins on (`from`): a window made another size in the
+  // middle of it changes where that is on screen, and nothing of it. A camera's margins are
+  // worked out from that one too on every move (editHistory's follow): an undo in the middle
+  // of it has another step under it.
   function beginDrag(event, mode, more) {
     event.preventDefault();
     if (!placement) return;
@@ -54,7 +59,6 @@ export function useCropTool({
       mode,
       pointerId: event.pointerId,
       source: previewSource,
-      state: cloneState(editorStateRef.current),
       from: editRef.current.doc,
       edit: currentEdit(),
       ...more,
@@ -81,16 +85,17 @@ export function useCropTool({
     // (useCarriedCrop), and from the document that is on it.
     if (drag.source !== previewSource) {
       Object.assign(drag, {
-        source: previewSource, state: cloneState(editorStateRef.current), from: editRef.current.doc, edit: currentEdit(), point, carried: true,
+        source: previewSource, from: editRef.current.doc, edit: currentEdit(), point, carried: true,
       });
     }
     // On the photo as the drag has it turned: an undo in the middle of it can show it
     // turned otherwise.
-    const preview = turnedSize(drag.state, previewSource);
+    const { geometry } = photoOf(drag.from);
+    const preview = turnedSize(geometry, previewSource);
     const placed = getBasePlacement(viewportSize, preview);
-    put(apply, drag.state, drag.mode === "image-pan"
+    put(apply, geometry, drag.mode === "image-pan"
       ? panCrop(drag.edit, point.x - drag.point.x, point.y - drag.point.y, preview, placed)
-      : resizeCrop(drag.edit, drag.handle, point, drag.state, preview, placed), { stash: !drag.moved, from: drag.from });
+      : resizeCrop(drag.edit, drag.handle, point, geometry, preview, placed), { stash: !drag.moved, from: drag.from });
     drag.moved = true;
   }
 
@@ -102,7 +107,7 @@ export function useCropTool({
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (drag.carried || !stateEquals(drag.state, editorStateRef.current)) commitCurrent();
+    if (drag.carried || !sameEditAs(drag.from, editRef.current.doc)) commitCurrent();
   }
 
   // The end of a drag does not get here once the editor is closed, or in Split,
@@ -121,26 +126,26 @@ export function useCropTool({
     open,
     transformedPreview,
     placement,
-    editorStateRef,
+    geometryRef,
     cropViewRef,
     setCropView,
-    applyState: apply,
-    commitState: commitCurrent,
+    apply,
+    commitCurrent,
     view,
   });
 
   function beginAngleDrag() {
-    angleDragStartRef.current = cloneState(editorStateRef.current);
+    angleDragStartRef.current = editRef.current.doc;
   }
 
   function updateAngle(angle) {
     if (!placement) return;
-    put(apply, editorStateRef.current, straighten(currentEdit(), angle, transformedPreview));
+    put(apply, geometryRef.current, straighten(currentEdit(), angle, transformedPreview));
   }
 
   function endAngleDrag() {
     if (!angleDragStartRef.current) return;
-    if (!stateEquals(angleDragStartRef.current, editorStateRef.current)) {
+    if (!sameEditAs(angleDragStartRef.current, editRef.current.doc)) {
       commitCurrent();
     }
     angleDragStartRef.current = null;
@@ -150,7 +155,7 @@ export function useCropTool({
   // the edit it began on.
   function updateZoom(zoom, from) {
     if (!placement) return;
-    put(apply, editorStateRef.current, zoomCrop(currentEdit(), zoom, transformedPreview, from));
+    put(apply, geometryRef.current, zoomCrop(currentEdit(), zoom, transformedPreview, from));
   }
 
   return {

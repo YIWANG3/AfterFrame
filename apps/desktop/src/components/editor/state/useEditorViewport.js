@@ -4,7 +4,7 @@
 // Also converts client coords to viewport-relative points for pointer handlers.
 //
 // Inputs are the cross-cutting derived values it reads: `transformedPreview`
-// (photo + rotation/flip, owned by EditorOverlay), `editorState`, how the edit is
+// (photo + rotation/flip, owned by EditorOverlay), the photo's `geometry`, how the edit is
 // looked at: the `kind` of view (editorView.js) and the crop tool's `cropZoom`, and
 // `pad`, the margins as the document's layout has them, which the file is saved with,
 // and `inset`, what the stage gives up on its left to the layers panel (none by default),
@@ -16,7 +16,7 @@ import { placeEdit, zoomFor } from "./editorView";
 
 const NOWHERE = { cropRect: null, imageRect: null, outputView: null };
 
-export function useEditorViewport({ open, transformedPreview, editorState, kind, cropZoom, pad = null, inset = 0 }) {
+export function useEditorViewport({ open, transformedPreview, geometry, kind, cropZoom, pad = null, inset = 0 }) {
   const viewportRef = useRef(null);
   const [measured, setViewportSize] = useState({ width: 0, height: 0 });
   // With what the stage gives up on its left to the layers panel (imageMath.layersInset):
@@ -46,13 +46,13 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
     [width, height, left, transformedPreview],
   );
 
-  // Of the crop's numbers, not of the state: what is cut and drawn goes by it, and is
-  // not made anew for a margin or a LUT.
-  const { crop: { cx, cy, w, h }, freeAngle, overflow } = editorState;
+  // Of the crop's numbers, not of the geometry: what goes by it is not made anew for a turn
+  // or another ratio of the same crop.
+  const { crop: { cx, cy, w, h }, angle, overflow } = geometry;
   const placed = !!placement;
   const normalizedCrop = useMemo(
-    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle, overflow }) : null),
-    [placed, cx, cy, w, h, freeAngle, overflow],
+    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle: angle, overflow }) : null),
+    [placed, cx, cy, w, h, angle, overflow],
   );
 
   // Where the crop box and the photo are on the stage, and the composed output view
@@ -60,8 +60,8 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
   // artboard view shows. The crop itself without margins.
   const zoom = zoomFor(kind, cropZoom);
   const { cropRect, imageRect, outputView } = useMemo(
-    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, pad }, zoom, transformedPreview, placement) : NOWHERE),
-    [placement, transformedPreview, cx, cy, w, h, freeAngle, pad, zoom],
+    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, angle, pad }, zoom, transformedPreview, placement) : NOWHERE),
+    [placement, transformedPreview, cx, cy, w, h, angle, pad, zoom],
   );
 
   function pointFromClient(clientX, clientY) {

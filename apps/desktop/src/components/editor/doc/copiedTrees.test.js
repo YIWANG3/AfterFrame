@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { carriedNodes, carryCrop } from "../state/cropGestures";
+import { carriedNodes } from "../state/cropGestures";
 import { createDefaultLayer, newGroupId } from "../textState";
 import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
@@ -11,7 +11,7 @@ import { addPlaced } from "./frameCommands";
 import { gathered, leavesOn, placeIn } from "./nodeTree";
 import { UNKNOWN_CAMERA } from "./testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE } from "./testing/v1Edit";
+import { BASE_STATE, carryState } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -155,7 +155,7 @@ describe("a group copied and pasted", () => {
     }],
     ["another rendition of it, of another shape", () => {
       const [was, is] = [{ width: 1512, height: 1006 }, { width: 1500, height: 844 }];
-      const carry = (state) => carryCrop(state, was, is, true);
+      const carry = (state) => carryState(state, was, is, true);
       const live = carry(h.state);
       h.mapHistory(carry, carriedNodes(was, is, true));
       h.apply(live, { stash: false, carried: true });

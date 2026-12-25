@@ -1105,16 +1105,18 @@ describe("the depth map", () => {
 
   it("is drawn by the field's pixels, turned and mirrored as the photo is, and again only for another field, turn or mirror", async () => {
     const preview = { w: 2200, h: 1467 };
-    await showDepth({ field: FIELD, preview, turn: { quarterTurns: 1 }, style: { left: "0px" } });
+    await showDepth({ field: FIELD, preview, orient: { q: 1, flop: false }, style: { left: "0px" } });
     expect(depthDraws).toHaveLength(1);
     const [name, placement, m, size] = depthDraws[0];
     expect([name, placement, size]).toEqual(["depth", { field: "depth", s1: preview }, [1467, 2200]]);
     // The photo's top left corner goes to the top right, turned a quarter clockwise.
     expect(affine.apply(m, [0, 0]).map((v) => Math.round(v))).toEqual([1467, 0]);
-    await showDepth({ field: FIELD, preview: { ...preview }, turn: { quarterTurns: 1 }, style: { left: "-30px", width: "4000px" } });
+    await showDepth({ field: FIELD, preview: { ...preview }, orient: { q: 1, flop: false }, style: { left: "-30px", width: "4000px" } });
     expect(depthDraws).toHaveLength(1);
-    await showDepth({ field: FIELD, preview, turn: { quarterTurns: 1, flipX: true }, style: {} });
-    await showDepth({ field: NEXT, preview, turn: { quarterTurns: 1, flipX: true }, style: {} });
+    await showDepth({ field: FIELD, preview, orient: { q: 1, flop: true }, style: {} });
+    // Mirrored left to right before that, to the bottom right.
+    expect(affine.apply(depthDraws[1][2], [0, 0]).map((v) => Math.round(v))).toEqual([1467, 2200]);
+    await showDepth({ field: NEXT, preview, orient: { q: 1, flop: true }, style: {} });
     expect(depthDraws.map(([field, , , drawnSize]) => [field, drawnSize])).toEqual([
       ["depth", [1467, 2200]], ["depth", [1467, 2200]], ["depth again", [1467, 2200]],
     ]);

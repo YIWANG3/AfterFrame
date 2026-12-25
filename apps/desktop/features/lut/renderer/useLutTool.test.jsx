@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lutOf } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
 import { newText } from "../../../src/components/editor/doc/newNodes";
+import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
 import { put } from "../../../src/components/editor/doc/testing/edit";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
 import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
 import { useEditorView } from "../../../src/components/editor/state/useEditorView";
+import { cropOfBox } from "../../../src/testing/cropOfBox";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -231,7 +233,7 @@ describe("LUT thumbnails of a list that is left and opened again", () => {
 
   it("are of another picture where the photo is another by then", async () => {
     await made();
-    for (const props of [{ flipX: true }, { previewSource: photo(2) }]) {
+    for (const props of [{ geometry: { ...UPRIGHT, orient: { q: 0, flop: true } } }, { previewSource: photo(2) }]) {
       await show({ previewSource: picture, active: false, ...props });
       await show({ previewSource: picture, ...props });
       expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill(undefined));
@@ -289,8 +291,8 @@ describe("LUT thumbnails of a list that is left and opened again", () => {
 
 describe("LUT thumbnails and the crop", () => {
   const picture = { mark: 1, width: 600, height: 400 };
-  const crop = (width) => ({ x: 0, y: 0, width, height: 1 });
-  const turned = { discreteRotationDeg: 90 };
+  // The photo cropped to its left part, as wide as this, and turned.
+  const crop = (width, height = 1, orient = UPRIGHT.orient) => ({ ...UPRIGHT, orient, crop: cropOfBox({ x: 0, y: 0, width, height }) });
   // Each one made says how wide for its height its picture was.
   const askedAt = async (...ids) => {
     await ask(...ids);
@@ -303,17 +305,17 @@ describe("LUT thumbnails and the crop", () => {
 
   it("the tool opens on the crop as it is", async () => {
     await show({ previewSource: picture, active: false });
-    await show({ previewSource: picture, active: false, normalizedCrop: crop(0.5) });
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, active: false, geometry: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     expect(await askedAt("a")).toBeCloseTo(0.75, 2);
     expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("another crop shows once it has been still for 200 ms, and only then is anything made again", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await askedAt("a");
     for (const width of [0.52, 0.55, 0.6]) {
-      await show({ previewSource: picture, normalizedCrop: crop(width) });
+      await show({ previewSource: picture, geometry: crop(width) });
       await wait(150);
       expect(tool.thumbAspect).toBeCloseTo(0.75, 2);
       expect(tool.thumbs.get("a")).toBe("photo 1");
@@ -324,38 +326,38 @@ describe("LUT thumbnails and the crop", () => {
   });
 
   it("a rounding error, or a crop that comes back, is no change", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await askedAt("a");
-    await show({ previewSource: picture, normalizedCrop: crop(0.5 + 1e-9) });
+    await show({ previewSource: picture, geometry: crop(0.5 + 1e-9) });
     await wait(1000);
-    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    await show({ previewSource: picture, geometry: crop(0.6) });
     await wait(100);
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await wait(1000);
     expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("a turn, a mirror or another picture shows at once, with the crop it comes with", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await askedAt("a");
-    await show({ previewSource: picture, ...turned, normalizedCrop: { x: 0, y: 0, width: 1, height: 0.5 } });
+    await show({ previewSource: picture, geometry: crop(1, 0.5, { q: 1, flop: false }) });
     expect(tool.thumbAspect).toBeCloseTo(4 / 3, 2);
     expect(tool.thumbs.get("a")).toBe(undefined);
-    await show({ previewSource: picture, ...turned, flipX: true, normalizedCrop: { x: 0, y: 0, width: 0.75, height: 0.5 } });
+    await show({ previewSource: picture, geometry: crop(0.75, 0.5, { q: 1, flop: true }) });
     expect(tool.thumbAspect).toBeCloseTo(1, 2);
     const next = { mark: 2, width: 600, height: 400 };
-    await show({ previewSource: next, ...turned, flipX: true, normalizedCrop: null });
+    await show({ previewSource: next, geometry: crop(1, 1, { q: 1, flop: true }) });
     expect(await askedAt("a")).toBeCloseTo(2 / 3, 2);
     expect(tool.thumbs.get("a")).toBe("photo 2");
   });
 
   it("a crop still moving when the tool is left is not made behind another one", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
-    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
-    await show({ previewSource: picture, normalizedCrop: crop(0.6), active: false });
+    await show({ previewSource: picture, geometry: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.6) });
+    await show({ previewSource: picture, geometry: crop(0.6), active: false });
     await wait(1000);
     expect(tool.thumbAspect).toBe(1);
-    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    await show({ previewSource: picture, geometry: crop(0.6) });
     expect(tool.thumbAspect).toBeCloseTo(0.9, 2);
   });
 });
@@ -450,7 +452,9 @@ describe("the sharp raster's grade", () => {
 
   it.each([
     ["the view", (k) => [{}, { viewTransform: { scale: 1, x: k, y: 0 } }]],
-    ["the crop", (k) => [{}, { normalizedCrop: { x: 0.1 + k / 1000, y: 0.1, width: 0.4, height: 0.4 } }]],
+    ["the crop", (k) => [{}, { geometry: { ...UPRIGHT, crop: cropOfBox({ x: 0.1 + k / 1000, y: 0.1, width: 0.4, height: 0.4 }) } }]],
+    ...["cy", "w", "h"].map((side) => [`the crop's ${side}`, (k) => [{}, { geometry: { ...UPRIGHT, crop: { cx: 0.5, cy: 0.5, w: 0.4, h: 0.4, [side]: 0.4 + k / 1000 } } }]]),
+    ["the angle", (k) => [{}, { geometry: { ...UPRIGHT, angle: k } }]],
     ["the strength", (k) => [{ strength: 1 - k / 100 }]],
   ])("waits until %s has been still for 150 ms", async (_, moved) => {
     await use("a");
@@ -1083,14 +1087,14 @@ describe("pictures of the photo that come and go", () => {
     await first(p2);
     await done();
     expect((await first(p1)).turned).toBe(gradedTransformed);
-    const turn = { discreteRotationDeg: 90, flipX: true, flipY: false };
-    const sideways = await first(p1, "a", turn);
+    const orient = { q: 1, flop: true };
+    const sideways = await first(p1, "a", { geometry: { ...UPRIGHT, orient } });
     expect(sideways).toMatchObject(under("a", p1));
     expect(sideways.turned).not.toBe(gradedTransformed);
     expect((await first(p1)).turned).toBe(gradedTransformed);
-    expect(tool.gradeOf(p1, lut("a"), turn)).toEqual({ canvas: sideways.turned, id: "a", revision: tool.versionOf("a") });
-    expect(tool.gradeOf(p3, lut("a"), turn)).toBe(null);
-    expect(tool.gradeOf(p1, null, turn)).toBe(null);
+    expect(tool.gradeOf(p1, lut("a"), orient)).toEqual({ canvas: sideways.turned, id: "a", revision: tool.versionOf("a") });
+    expect(tool.gradeOf(p3, lut("a"), orient)).toBe(null);
+    expect(tool.gradeOf(p1, null, orient)).toBe(null);
   });
 
   it("one that can't be graded is not waited for, and is tried again once it is shown", async () => {
@@ -1130,7 +1134,7 @@ describe("pictures of the photo that come and go", () => {
     await done();
     await prepared;
     expect(late.width).toBe(0);
-    const kept = tool.gradeOf(p1, lut("a"), { discreteRotationDeg: 0, flipX: false, flipY: false }).canvas;
+    const kept = tool.gradeOf(p1, lut("a"), UPRIGHT.orient).canvas;
     tool.forget(p1);
     expect(kept.width).toBe(0);
     expect(tool.isReady(p1, lut("a"))).toBe(false);

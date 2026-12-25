@@ -12,6 +12,7 @@ import { FRAME_ID } from "../../../../../shared/editRecipe.mjs";
 import { canvasActive, hasPad } from "../../imageMath";
 import { isOverlayLayer } from "../../layerStack";
 import { normalizeScrim } from "../../render/canvasHelpers";
+import { carryCrop } from "../../state/cropGestures";
 import { BASE_STATE, cloneState } from "../../state/editorStateModel";
 import { depthMask } from "../commands";
 import { componentId } from "../components";
@@ -23,6 +24,13 @@ import { PHOTO_ID, photoDoc } from "../photoDoc";
 import { changesOfFrame, componentOfFrame } from "./legacyFrame";
 
 export { BASE_STATE, adjustmentsFromLegacy, cloneState };
+
+/** cropGestures.carryCrop, of a v1 state: the same one where its crop stays. */
+export function carryState(state, ...renditions) {
+  const geometry = geometryFromLegacy(state);
+  const carried = carryCrop(geometry, ...renditions);
+  return carried === geometry ? state : { ...state, crop: carried.crop };
+}
 
 const SCRIM_ID = "scrim";
 

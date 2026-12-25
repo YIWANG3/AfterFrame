@@ -5,10 +5,14 @@ import { setImmediate } from "node:timers";
 import { useLayoutEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { d4SwapsAxes } from "../../../../shared/editGeometry.mjs";
+import { setCrop, setMargins, setRatio } from "../doc/canvasCommands";
+import { boardOf, photoOf } from "../doc/commands";
+import { UPRIGHT } from "../doc/photoDoc";
 import { getBasePlacement, getStageBounds, transformOutputView } from "../imageMath";
 import { laidOut } from "../render/testing/legacyCuts";
+import { createDefaultLayer } from "../textState";
 import { carryCrop, turnedSize } from "./cropGestures";
-import { BASE_STATE } from "../doc/testing/v1Edit";
 import { baseViewFor, fitTransformFor, placeEdit, viewOnPicture } from "./editorView";
 import { useArtboardFit } from "./useArtboardFit";
 import { useCarriedCrop } from "./useCarriedCrop";
@@ -21,7 +25,8 @@ const SMALL = { width: 1140, height: 700 };
 // A RAW's embedded JPEG, and its own render of another shape.
 const EMBEDDED = { width: 2200, height: 1238 };
 const RENDER = { width: 2200, height: 1650 };
-const CROPPED = { ...BASE_STATE, crop: { cx: 0.4, cy: 0.5, w: 0.2, h: 0.6 } };
+const CROPPED = { ...UPRIGHT, crop: { cx: 0.4, cy: 0.5, w: 0.2, h: 0.6 } };
+const to = (geometry) => (doc, { head }) => setCrop(doc, geometry, { head });
 
 const on = { addEventListener: () => {}, removeEventListener: () => {}, appendChild: () => {}, removeChild: () => {}, insertBefore: () => {} };
 let root, editor, measure, turn, commits;
@@ -58,18 +63,19 @@ async function rest() {
 function Editor({ source, kind, inset = 0, sid = "s1", stay = "first" }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
-  const { editorState, editorStateRef, layout, layoutRef, editRef, apply, mapHistory } = edits;
-  const { quarterTurns } = editorState;
-  const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
-  const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom, pad: layout.pad, inset });
+  const { edit, geometryRef, layout, layoutRef, editRef, apply, mapHistory } = edits;
+  const { geometry } = photoOf(edit.doc);
+  const { q } = geometry.orient;
+  const transformedPreview = useMemo(() => source && turnedSize({ orient: { q, flop: false } }, source), [source, q]);
+  const viewport = useEditorViewport({ open: true, transformedPreview, geometry, kind, cropZoom: view.cropView.zoom, pad: layout.pad, inset });
   const { viewportSize, placement, outputView } = viewport;
   const rect = baseViewFor(kind, outputView)?.rect ?? null;
   const carried = useCarriedCrop({ previewSource: sid === "s1" ? source : null, editRef, apply, mapHistory });
   const fitTransform = () => fitTransformFor(
-    kind, { ...editorStateRef.current, pad: layoutRef.current.pad }, { transformedPreview, viewportSize, placement },
+    kind, { ...geometryRef.current, pad: layoutRef.current.pad }, { transformedPreview, viewportSize, placement },
   );
   useArtboardFit({
-    stay, kind, picture: { sid, preview: source }, rect, viewportSize, turned: quarterTurns % 2 === 1,
+    stay, kind, picture: { sid, preview: source }, rect, viewportSize, turned: d4SwapsAxes(geometry.orient),
     fit: () => view.setArtboardView(fitTransform()),
     onPicture: (before, after) => view.setArtboardView((now) => viewOnPicture(now, before, after, fitTransform())),
   });
@@ -80,13 +86,13 @@ function Editor({ source, kind, inset = 0, sid = "s1", stay = "first" }) {
   return <div ref={viewport.viewportRef} />;
 }
 const show = (source = EMBEDDED, kind = "artboard", inset = 0, sid = "s1", stay) => root.render(<Editor source={source} kind={kind} inset={inset} sid={sid} stay={stay} />);
-const fitted = (given, source, viewportSize) => {
-  const transformedPreview = turnedSize(given, source);
-  const state = laidOut(given, transformedPreview);
+const fitted = (geometry, source, viewportSize) => {
+  const transformedPreview = turnedSize(geometry, source);
+  const laid = laidOut({ ...geometry, canvas: {} }, transformedPreview);
   const placement = getBasePlacement(viewportSize, transformedPreview);
   return transformOutputView(
-    placeEdit(state, 1, transformedPreview, placement).outputView,
-    fitTransformFor("artboard", state, { transformedPreview, viewportSize, placement }),
+    placeEdit(laid, 1, transformedPreview, placement).outputView,
+    fitTransformFor("artboard", laid, { transformedPreview, viewportSize, placement }),
   ).rect;
 };
 
@@ -97,7 +103,7 @@ async function open(kind) {
   measure(LARGE);
   await rest();
   editor.setPhoto({ s1: { w: EMBEDDED.width, h: EMBEDDED.height }, source: null });
-  editor.record(CROPPED, { zoom: 4 });
+  editor.record(to(CROPPED), { zoom: 4 });
   editor.carried.begin(EMBEDDED);
   await rest();
   commits.length = 0;
@@ -151,12 +157,14 @@ describe("the artboard's view", () => {
 
   // The undo in the press of a key, the tool picked later in no event at all, as once a
   // template is there that was awaited.
-  it("of another tool is fitted after an undo and a redo of nothing too", async () => {
+  it.each([["nothing", 0], ["the layers alone", 1]])("of another tool is fitted after an undo and a redo of %s too", async (_of, steps) => {
     await open("workspace");
-    expect(editor.history).toHaveLength(1);
+    if (steps) editor.commitLayers(() => [createDefaultLayer({ id: "t", text: "t" })]);
+    await rest();
+    expect(editor.history).toHaveLength(1 + steps);
     for (const step of [editor.undo, editor.redo]) {
       window.event = { type: "keydown" };
-      editor.stepWithView(step, editor.editorStateRef, () => { throw new Error("nothing to fit"); });
+      editor.stepWithView(step, editor.editRef, () => { throw new Error("nothing to fit"); });
       window.event = undefined;
       await rest();
     }
@@ -168,12 +176,12 @@ describe("the artboard's view", () => {
   it("is fitted to the crop an undo and a redo bring back", async () => {
     await open("artboard");
     const wide = { ...CROPPED, crop: { cx: 0.5, cy: 0.5, w: 0.9, h: 0.3 } };
-    editor.record(wide);
+    editor.record(to(wide));
     await rest();
-    for (const [step, state] of [["undo", CROPPED], ["redo", wide]]) {
-      editor.stepWithView(editor[step], editor.editorStateRef, editor.fitTransform);
+    for (const [step, geometry] of [["undo", CROPPED], ["redo", wide]]) {
+      editor.stepWithView(editor[step], editor.editRef, editor.fitTransform);
       await rest();
-      expect(commits.at(-1).rect).toEqual(fitted(state, EMBEDDED, LARGE));
+      expect(commits.at(-1).rect).toEqual(fitted(geometry, EMBEDDED, LARGE));
     }
   });
 
@@ -181,13 +189,12 @@ describe("the artboard's view", () => {
   // one the last leaves.
   it("is fitted in the margins the document is laid out with after the step", async () => {
     await open("artboard");
-    const framed = { ...CROPPED, canvas: { ...CROPPED.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }, aspect: "9:16" } };
-    editor.record(framed);
+    editor.record((doc, { head }) => setRatio(setMargins(doc, { top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }, head), "9:16", head));
     await rest();
     expect(editor.layoutRef.current.pad.left).toBeGreaterThan(0.11); // widened to the ratio
     const stage = getStageBounds(LARGE);
     for (const [step, ratio] of [["undo", (0.2 * EMBEDDED.width) / (0.6 * EMBEDDED.height)], ["redo", 9 / 16]]) {
-      editor.stepWithView(editor[step], editor.editorStateRef, editor.fitTransform);
+      editor.stepWithView(editor[step], editor.editRef, editor.fitTransform);
       await rest();
       const { x, y, width, height } = commits.at(-1).rect;
       expect(width / height).toBeCloseTo(ratio, 9);
@@ -195,12 +202,12 @@ describe("the artboard's view", () => {
       expect([x + width / 2, y + height / 2]).toEqual([expect.closeTo(editor.placement.centerX, 6), expect.closeTo(editor.placement.centerY, 6)]);
     }
     // To the frame, then past it.
-    editor.record({ ...framed, canvas: { ...framed.canvas, aspect: "1:1" } });
+    editor.record((doc, { head }) => setRatio(doc, "1:1", head));
     await rest();
-    const { undo, editorStateRef, fitTransform } = editor;
+    const { undo, editRef, fitTransform } = editor;
     for (const aspect of ["9:16", null]) {
-      editor.stepWithView(undo, editorStateRef, fitTransform);
-      expect(editorStateRef.current.canvas.aspect).toBe(aspect);
+      editor.stepWithView(undo, editRef, fitTransform);
+      expect(boardOf(editRef.current.doc).size.aspect).toBe(aspect);
     }
     await rest();
     expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
@@ -208,23 +215,23 @@ describe("the artboard's view", () => {
 
   it("of a photo turned onto its side is fitted to that", async () => {
     await open("artboard");
-    const turned = { ...CROPPED, quarterTurns: 1 };
-    editor.apply(turned);
+    const turned = { ...CROPPED, orient: { q: 1, flop: false } };
+    editor.apply(to(turned));
     await rest();
     expect(commits.at(-1).rect).toEqual(fitted(turned, EMBEDDED, LARGE));
   });
 
-  // The state has a mirror top to bottom as one left to right and half a turn.
+  // The geometry has a mirror top to bottom as one left to right and half a turn.
   it("of a photo mirrored, or turned upside down, is where it was: the picture is as large as before", async () => {
     await open("artboard");
     const moved = { scale: 3, x: 9, y: 9 };
-    for (const [from, to] of [[[0, false], [2, true]], [[0, false], [2, false]], [[1, false], [3, true]]]) {
-      const at = ([quarterTurns, flipX]) => ({ ...CROPPED, quarterTurns, flipX });
+    for (const [from, then] of [[[0, false], [2, true]], [[0, false], [2, false]], [[1, false], [3, true]]]) {
+      const at = ([turns, flop]) => to({ ...CROPPED, orient: { q: turns, flop } });
       editor.apply(at(from));
       await rest();
       editor.setArtboardView(moved);
       await rest();
-      editor.apply(at(to));
+      editor.apply(at(then));
       await rest();
       expect(editor.artboardView).toEqual(moved);
     }
@@ -324,7 +331,7 @@ describe("the artboard's view", () => {
       it("is fitted by the way back to an output of another shape, where that one never came", async () => {
         await gone();
         const whole = { ...CROPPED, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } };
-        editor.apply(whole);
+        editor.apply(to(whole));
         show(EMBEDDED);
         await rest();
         expect(commits.at(-1).rect).toEqual(fitted(whole, EMBEDDED, LARGE));

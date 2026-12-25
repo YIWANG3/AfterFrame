@@ -86,8 +86,9 @@ describe.each(["inside", "past", "atTheEdge", "halfAPixel"])("a crop %s", (kind)
 
       // The photo's plain layer (its row, a palette background's colours), asked for by a
       // document that is about to be shown.
-      const { turns } = lookOf(doc, { picture: null, pixelPath: null, wantsColors: false });
-      expect(plainPartsKey(turns, { s1: S1, base, grade: "warm:1" })).toBe(plainPartsKey(state, { s1: S1, base, grade: "warm:1" }));
+      const look = lookOf(doc, { picture: null, pixelPath: null, wantsColors: false });
+      const parts = [sourceId(base), Object.values(pictureCutOf(geometryFromLegacy(state), { s1: S1, size: { w, h } })).join(), state.freeAngle || 0, "warm:1"].join("|");
+      expect(plainPartsKey(look.geometry, { s1: S1, base, grade: "warm:1" })).toBe(parts);
 
       // The picture the split tool cuts and grades: of the plan's edit.
       const plan = planDocument(doc, null, { kind: "layer", stage: "plain", tier: { w, h } }, { sources: { s1: S1 } });
@@ -100,7 +101,8 @@ describe.each(["inside", "past", "atTheEdge", "halfAPixel"])("a crop %s", (kind)
       const rasterOf = (of) => planRoi({ source: photo, frames: makeFrames(of, { s1: S1 }), previewScale: preview.width / S1.w })?.key;
       expect(rasterOf(clampedGeometry(geometry))).toBe(rasterOf(geometryFromLegacy(edit)));
       const thumb = { rendition: `preview|${sourceId(preview)}`, s1: { w: preview.width, h: preview.height } };
-      expect(contentKey0({ geometry: clampedGeometry(geometry), ...thumb })).toBe(lutThumbKey(preview, edit));
+      expect(contentKey0({ geometry: clampedGeometry(geometry), ...thumb })).toBe(contentKey0({ geometry: geometryFromLegacy(edit), ...thumb }));
+      expect(lutThumbKey(preview, clampedGeometry(geometry))).toBe(contentKey0({ geometry: geometryFromLegacy(edit), ...thumb }));
     }
   });
 });

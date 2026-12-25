@@ -2,16 +2,17 @@ import { env } from "node:process";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  constrainCrop, cropFits, d4Dims, d4FromLegacy, d4ToLegacy, geometryFromLegacy, mirrorGeometry, turnGeometry,
+  constrainCrop, cropFits, d4Dims, d4ToLegacy, mirrorGeometry, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, symmetricResize } from "../cropMath";
 import { getBasePlacement, getImageRect, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import {
   aspectCrop, carriedNodes, carryCrop, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
-  straighten, turnEdit, wheelZoom, zoomCrop,
+  straighten, turnedSize, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
 import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./testing/cropPixels.reference";
 import { BASE_STATE } from "../doc/testing/v1Edit";
+import { UPRIGHT } from "../doc/photoDoc";
 
 const WINDOWS = [{ width: 1440, height: 860 }, { width: 1100, height: 700 }, { width: 2000, height: 1200 }];
 const PHOTO = { width: 2200, height: 1467 };
@@ -39,10 +40,9 @@ const turnedTo = (orient, source) => {
   const { w, h } = d4Dims(orient, source.width, source.height);
   return { width: w, height: h };
 };
-const sizeOf = (state, source) => turnedTo(d4FromLegacy(state), source);
 const fits = ({ crop, angle }, preview) => cropFits({ crop, angle }, { w: preview.width, h: preview.height });
 // The whole geometry of an upright photo that is at this edit.
-const upright = ({ crop, angle }) => ({ ...geometryFromLegacy(BASE_STATE), crop, angle });
+const upright = ({ crop, angle }) => ({ ...UPRIGHT, crop, angle });
 // The crop panel's four buttons.
 const TURNS = [
   (geometry) => turnGeometry(geometry, -1), (geometry) => turnGeometry(geometry, 1),
@@ -118,12 +118,13 @@ describe("a crop on a stage and back", () => {
 // are the same. With one, the room kept at the photo's edge was 2 px of the screen, and
 // so another in every window; a small box in a small one lost the most by it.
 describe("the gestures against the ones in pixels", () => {
+  const held = ({ angle, ...px }, p, pl) => clampImagePlacement({ ...px, freeAngle: angle }, p, pl);
   const inPixels = {
-    pan: (px, { dx, dy }, p, pl) => clampImagePlacement({ ...px, imageOffsetX: px.imageOffsetX + dx, imageOffsetY: px.imageOffsetY + dy }, p, pl),
-    resize(px, { handle, point, aspectKey }, p, pl) {
+    pan: (px, { dx, dy }, p, pl) => held({ ...px, imageOffsetX: px.imageOffsetX + dx, imageOffsetY: px.imageOffsetY + dy }, p, pl),
+    resize(px, { handle, point, aspect }, p, pl) {
       const was = px.cropRect;
-      const rect = symmetricResize(was, handle, point, getAspectRatio(aspectKey, was.width / was.height));
-      const zoom = Math.min(Math.max(px.imageZoom, getMinZoomForCrop(rect, p, pl, px.freeAngle), MIN_IMAGE_ZOOM), MAX_IMAGE_ZOOM);
+      const rect = symmetricResize(was, handle, point, getAspectRatio(aspect, was.width / was.height));
+      const zoom = Math.min(Math.max(px.imageZoom, getMinZoomForCrop(rect, p, pl, px.angle), MIN_IMAGE_ZOOM), MAX_IMAGE_ZOOM);
       const k = zoom / px.imageZoom;
       let dx = 0;
       let dy = 0;
@@ -131,32 +132,32 @@ describe("the gestures against the ones in pixels", () => {
       if (handle.includes("e")) dx = (k * was.width - rect.width) / 2;
       if (handle.includes("n")) dy = (rect.height - k * was.height) / 2;
       if (handle.includes("s")) dy = (k * was.height - rect.height) / 2;
-      return clampImagePlacement({ ...px, imageZoom: zoom, cropRect: rect, imageOffsetX: px.imageOffsetX * k + dx, imageOffsetY: px.imageOffsetY * k + dy }, p, pl);
+      return held({ ...px, imageZoom: zoom, cropRect: rect, imageOffsetX: px.imageOffsetX * k + dx, imageOffsetY: px.imageOffsetY * k + dy }, p, pl);
     },
-    zoom: (px, { zoom }, p, pl) => clampImagePlacement({ ...px, imageZoom: zoom }, p, pl),
-    straighten: (px, { angle }, p, pl) => clampImagePlacement({ ...px, freeAngle: angle }, p, pl),
-    aspect(px, { aspectKey }, p, pl) {
+    zoom: (px, { zoom }, p, pl) => held({ ...px, imageZoom: zoom }, p, pl),
+    straighten: (px, { angle }, p, pl) => held({ ...px, angle }, p, pl),
+    aspect(px, { aspect }, p, pl) {
       const photo = getImageRect(px, p, pl);
-      const aspect = getAspectRatio(aspectKey, photo.width / photo.height);
-      return clampImagePlacement({ ...px, cropRect: createCenteredCrop(photo.width, photo.height, aspect, pl.centerX, pl.centerY) }, p, pl);
+      const ratio = getAspectRatio(aspect, photo.width / photo.height);
+      return held({ ...px, cropRect: createCenteredCrop(photo.width, photo.height, ratio, pl.centerX, pl.centerY) }, p, pl);
     },
   };
   const inThePhoto = {
     pan: (edit, { dx, dy }, p, pl) => panCrop(edit, dx, dy, p, pl),
-    resize: (edit, { handle, point, aspectKey }, p, pl) => resizeCrop(edit, handle, point, { aspectKey }, p, pl),
+    resize: (edit, { handle, point, aspect }, p, pl) => resizeCrop(edit, handle, point, { aspect }, p, pl),
     zoom: (edit, { zoom }, p) => zoomCrop(edit, zoom, p),
     straighten: (edit, { angle }, p) => straighten(edit, angle, p),
-    aspect: (edit, { aspectKey }, p) => aspectCrop(edit, aspectKey, p),
+    aspect: (edit, { aspect }, p) => aspectCrop(edit, aspect, p),
   };
   const moves = {
     pan: ({ between }) => ({ dx: between(-300, 300), dy: between(-300, 300) }),
     resize: ({ between, pick }, { cropRect }, pl) => ({
-      handle: pick(HANDLES), aspectKey: pick(RATIOS),
+      handle: pick(HANDLES), aspect: pick(RATIOS),
       point: { x: pl.centerX + between(-0.7, 0.7) * cropRect.width, y: pl.centerY + between(-0.7, 0.7) * cropRect.height },
     }),
     zoom: ({ between }) => ({ zoom: between(0.3, 6) }),
     straighten: ({ between }) => ({ angle: between(-30, 30) }),
-    aspect: ({ pick }) => ({ aspectKey: pick(RATIOS) }),
+    aspect: ({ pick }) => ({ aspect: pick(RATIOS) }),
   };
   // How far off `count` of them are: the crops in the preview's px, sorted, and the
   // zoom at worst.
@@ -236,7 +237,7 @@ describe("what did not change is as it was", () => {
           n: { ...middle, y: cropRect.y }, w: { ...middle, x: cropRect.x }, se: { x: cropRect.x + cropRect.width, y: cropRect.y + cropRect.height },
         };
         for (const [handle, point] of Object.entries(at)) {
-          if (Math.min(cropRect.width, cropRect.height) > MIN_CROP_SIZE) expect(resizeCrop(start, handle, point, { aspectKey: "free" }, PHOTO, PLACED)).toBe(start);
+          if (Math.min(cropRect.width, cropRect.height) > MIN_CROP_SIZE) expect(resizeCrop(start, handle, point, { aspect: "free" }, PHOTO, PLACED)).toBe(start);
         }
       }
     });
@@ -277,7 +278,7 @@ describe("what did not change is as it was", () => {
   it("a handle of the largest box of its ratio, pulled out, only zooms: the crop is the same one", () => {
     const start = aspectCrop({ crop: WHOLE, zoom: 1, angle: 0 }, "1:1", PHOTO);
     const { cropRect } = screenCrop(start, PHOTO, PLACED);
-    const out = resizeCrop(start, "se", { x: cropRect.x + cropRect.width + 60, y: cropRect.y + cropRect.height + 60 }, { aspectKey: "1:1" }, PHOTO, PLACED);
+    const out = resizeCrop(start, "se", { x: cropRect.x + cropRect.width + 60, y: cropRect.y + cropRect.height + 60 }, { aspect: "1:1" }, PHOTO, PLACED);
     expect(out.crop).toBe(start.crop);
     expect(out.zoom).toBeGreaterThan(1.1);
   });
@@ -285,7 +286,7 @@ describe("what did not change is as it was", () => {
 
 // 2.35:1 on its side is no preset, and holds the box all the same.
 it("a handle keeps the box in a ratio of its own", () => {
-  const ratio = { aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
+  const ratio = { aspect: "custom", customAspect: { w: 1, h: 2.35 } };
   const preview = { width: PHOTO.height, height: PHOTO.width };
   const placement = getBasePlacement(WINDOWS[0], preview);
   const { between, pick } = randomFrom(13);
@@ -351,7 +352,7 @@ describe("the box stays inside the photo", () => {
     const chance = randomFrom(seed);
     const { between, pick } = chance;
     const source = pick(PHOTOS);
-    let geometry = geometryFromLegacy(BASE_STATE);
+    let geometry = UPRIGHT;
     let zoom = 1;
     const seen = { zooms: 0, least: Infinity };
     for (let i = 0; i < steps; i += 1) {
@@ -364,7 +365,7 @@ describe("the box stays inside the photo", () => {
         resize() {
           const { cropRect } = screenCrop(edit, preview, placement);
           const point = { x: placement.centerX + between(-0.65, 0.65) * cropRect.width, y: placement.centerY + between(-0.65, 0.65) * cropRect.height };
-          return resizeCrop(edit, pick(HANDLES), point, { aspectKey: geometry.aspect, customAspect: geometry.customAspect }, preview, placement);
+          return resizeCrop(edit, pick(HANDLES), point, geometry, preview, placement);
         },
         zoom: () => zoomCrop(edit, between(0.3, 20.3), preview),
         aspect() {
@@ -534,10 +535,17 @@ describe("turns and mirrors", () => {
     for (const sign of [1, -1]) expect(straighten(start, sign * 60, PHOTO)).toEqual(straighten(start, sign * MAX_FREE_ANGLE, PHOTO));
   });
 
+  it("back upright leave no -0, from either side", () => {
+    for (const angle of [4, -4]) {
+      const { angle: upright } = straighten(straighten({ crop: WHOLE, zoom: 1, angle: 0 }, angle, PHOTO), -0, PHOTO);
+      expect(Object.is(upright, 0)).toBe(true);
+    }
+  });
+
   it("of an uncropped photo leave it whole, at the zoom it has", () => {
     for (const source of [...PHOTOS, { width: 2200, height: 80 }, { width: 2146, height: 41 }, { width: 842, height: 49 }]) {
       for (const viewport of [...WINDOWS, { width: 1146, height: 1274 }, { width: 1329, height: 484 }]) {
-        let edit = { geometry: geometryFromLegacy(BASE_STATE), zoom: 1 };
+        let edit = { geometry: UPRIGHT, zoom: 1 };
         for (let i = 0; i < 9; i += 1) {
           edit = turnEdit(edit, TURNS[i % 4](edit.geometry), source, viewport);
           expect(edit.geometry.crop).toEqual(WHOLE);
@@ -552,35 +560,37 @@ describe("turns and mirrors", () => {
 describe("another rendition of the photo", () => {
   const JPEG = { width: 2200, height: 1467 };
   const RENDER = { width: 2200, height: 1650 };
-  const shapeOn = (state, source) => {
-    const { width, height } = sizeOf(state, source);
-    return (state.crop.w * width) / (state.crop.h * height);
+  const shapeOn = (geometry, source) => {
+    const { width, height } = turnedSize(geometry, source);
+    return (geometry.crop.w * width) / (geometry.crop.h * height);
   };
-  const square = { ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 1467 / 2200, h: 1 } };
-  const states = {
+  const ON_ITS_SIDE = { q: 1, flop: false };
+  const square = { ...UPRIGHT, crop: { cx: 0.5, cy: 0.5, w: 1467 / 2200, h: 1 } };
+  const geometries = {
     "a square": square,
-    "a square of the photo on its side": { ...BASE_STATE, quarterTurns: 1, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1467 / 2200 } },
-    "off centre": { ...BASE_STATE, crop: { cx: 0.3, cy: 0.45, w: 0.2, h: 0.5 } },
-    "off centre, turned and mirrored": { ...BASE_STATE, quarterTurns: 3, flipY: true, crop: { cx: 0.4, cy: 0.3, w: 0.5, h: 0.2 } },
-    straightened: { ...BASE_STATE, quarterTurns: 1, freeAngle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } },
-    "the whole of it": BASE_STATE,
+    "a square of the photo on its side": { ...UPRIGHT, orient: ON_ITS_SIDE, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1467 / 2200 } },
+    "off centre": { ...UPRIGHT, crop: { cx: 0.3, cy: 0.45, w: 0.2, h: 0.5 } },
+    "off centre, turned and mirrored": { ...UPRIGHT, orient: { q: 1, flop: true }, crop: { cx: 0.4, cy: 0.3, w: 0.5, h: 0.2 } },
+    straightened: { ...UPRIGHT, orient: ON_ITS_SIDE, angle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } },
+    "the whole of it": UPRIGHT,
   };
 
-  for (const [what, state] of Object.entries(states)) {
+  for (const [what, geometry] of Object.entries(geometries)) {
     it(`${what}: over the same of the picture, and back`, () => {
-      const carried = carryCrop(state, JPEG, RENDER, true);
-      expect(shapeOn(carried, RENDER)).toBeCloseTo(shapeOn(state, JPEG), 9);
+      const carried = carryCrop(geometry, JPEG, RENDER, true);
+      expect(Object.keys(carried)).toEqual(Object.keys(geometry));
+      expect(shapeOn(carried, RENDER)).toBeCloseTo(shapeOn(geometry, JPEG), 9);
       // As many px across of each, as they are as wide.
-      const [was, is] = [sizeOf(state, JPEG), sizeOf(carried, RENDER)];
-      expect(carried.crop.w * is.width).toBeCloseTo(state.crop.w * was.width, 6);
-      expect((carried.crop.cx - 0.5) * is.width).toBeCloseTo((state.crop.cx - 0.5) * was.width, 6);
-      expect((carried.crop.cy - 0.5) * is.height).toBeCloseTo((state.crop.cy - 0.5) * was.height, 6);
+      const [was, is] = [turnedSize(geometry, JPEG), turnedSize(carried, RENDER)];
+      expect(carried.crop.w * is.width).toBeCloseTo(geometry.crop.w * was.width, 6);
+      expect((carried.crop.cx - 0.5) * is.width).toBeCloseTo((geometry.crop.cx - 0.5) * was.width, 6);
+      expect((carried.crop.cy - 0.5) * is.height).toBeCloseTo((geometry.crop.cy - 0.5) * was.height, 6);
       const back = carryCrop(carried, RENDER, JPEG, false);
-      for (const key of KEYS) expect(back.crop[key]).toBeCloseTo(state.crop[key], 14);
+      for (const key of KEYS) expect(back.crop[key]).toBeCloseTo(geometry.crop[key], 14);
     });
   }
 
-  it("of the same shape, to half a percent, leaves the state as it is", () => {
+  it("of the same shape, to half a percent, leaves the geometry as it is", () => {
     expect(carryCrop(square, JPEG, { width: 4400, height: 2934 }, true)).toBe(square);
     expect(carryCrop(square, JPEG, { width: 2200, height: 1462 }, true)).toBe(square);
     expect(carryCrop(square, JPEG, { width: 2200, height: 1450 }, true)).not.toBe(square);
@@ -592,15 +602,15 @@ describe("another rendition of the photo", () => {
       [{ width: 2200, height: 1474 }, { width: 2200, height: 1467 }], [JPEG, { width: 2200, height: 1465 }],
       [JPEG, { width: 2200, height: 1460 }], [{ width: 2200, height: 1650 }, { width: 2200, height: 1643 }],
     ];
-    for (const [from, to] of pairs) for (const angle of [2, 5, 30, 45]) for (const aspectKey of ["free", "16:9", "2.35:1", "1:1"]) {
-      const start = aspectCrop(straighten({ crop: WHOLE, zoom: 1, angle: 0 }, angle, from), aspectKey, from);
-      const state = { ...BASE_STATE, aspectKey, freeAngle: angle, crop: start.crop };
-      const carried = carryCrop(state, from, to, true);
+    for (const [from, to] of pairs) for (const angle of [2, 5, 30, 45]) for (const aspect of ["free", "16:9", "2.35:1", "1:1"]) {
+      const start = aspectCrop(straighten({ crop: WHOLE, zoom: 1, angle: 0 }, angle, from), aspect, from);
+      const geometry = { ...UPRIGHT, aspect, angle, crop: start.crop };
+      const carried = carryCrop(geometry, from, to, true);
       const edit = { crop: carried.crop, zoom: 1, angle };
-      const at = `${from.height} to ${to.height}, ${aspectKey} at ${angle}`;
+      const at = `${from.height} to ${to.height}, ${aspect} at ${angle}`;
       expect(clearance(edit, to), at).toBeGreaterThan(1.5 - 1e-6);
       expect(panCrop(edit, 0, 0, to, PLACED), at).toBe(edit);
-      expect(apart(carried.crop, state.crop, to), at).toBeLessThan(12);
+      expect(apart(carried.crop, geometry.crop, to), at).toBeLessThan(12);
       // And one that fits there is as it was.
       const back = carryCrop(carried, to, to, true);
       expect(back).toBe(carried);
@@ -609,21 +619,21 @@ describe("another rendition of the photo", () => {
 
   // No one has touched it: over the same of the picture it is out as far as it was.
   it("a crop that may leave the photo (an agent's) is not held inside it", () => {
-    for (const freeAngle of [0, 5]) {
-      const state = { ...BASE_STATE, freeAngle, crop: { cx: 0.25, cy: 0.65, w: 0.7, h: 0.9 }, overflow: true };
-      expect(carryCrop(state, JPEG, { width: 2200, height: 1460 }, true)).toBe(state);
-      const { crop, ...rest } = carryCrop(state, JPEG, RENDER, true);
+    for (const angle of [0, 5]) {
+      const geometry = { ...UPRIGHT, angle, crop: { cx: 0.25, cy: 0.65, w: 0.7, h: 0.9 }, overflow: true };
+      expect(carryCrop(geometry, JPEG, { width: 2200, height: 1460 }, true)).toBe(geometry);
+      const { crop, ...rest } = carryCrop(geometry, JPEG, RENDER, true);
       const by = (RENDER.width / RENDER.height) / (JPEG.width / JPEG.height);
       expect([crop.cx, crop.w]).toEqual([0.25, 0.7]);
       expect(crop.cy).toBeCloseTo(0.5 + 0.15 * by, 12);
       expect(crop.h).toBeCloseTo(0.9 * by, 12);
-      expect({ ...rest, crop: state.crop }).toEqual(state);
-      expect(carryCrop({ ...state, overflow: false }, JPEG, RENDER, true).crop).not.toEqual(crop);
+      expect({ ...rest, crop: geometry.crop }).toEqual(geometry);
+      expect(carryCrop({ ...geometry, overflow: false }, JPEG, RENDER, true).crop).not.toEqual(crop);
     }
   });
 
   it("the photo turned is not another one", () => {
-    const turned = { ...square, quarterTurns: 1 };
+    const turned = { ...square, orient: ON_ITS_SIDE };
     expect(carryCrop(turned, JPEG, JPEG, true)).toBe(turned);
   });
 
@@ -649,10 +659,10 @@ describe("another rendition of the photo", () => {
     });
 
     it("goes with the crop: what was in its middle still is", () => {
-      const state = { ...BASE_STATE, crop: { cx: 0.45, cy: 0.55, w: 0.2, h: 0.2 } };
+      const geometry = { ...UPRIGHT, crop: { cx: 0.45, cy: 0.55, w: 0.2, h: 0.2 } };
       for (const to of [RENDER, { width: 2200, height: 1450 }, { width: 2200, height: 1462 }, { width: 4400, height: 2934 }, { width: 1100, height: 900 }]) {
         for (const first of [true, false]) {
-          const { cx, cy } = carryCrop(state, JPEG, to, first).crop;
+          const { cx, cy } = carryCrop(geometry, JPEG, to, first).crop;
           const { u, v } = carriedNodes(JPEG, to, first)({ ...text, anchor: { u: 0.45, v: 0.55 } }).anchor;
           expect(u).toBeCloseTo(cx, 12);
           expect(v).toBeCloseTo(cy, 12);
@@ -679,9 +689,9 @@ describe("another rendition of the photo", () => {
         ...[99490, 99501, 99510].flatMap((height) => [[LARGE, { width: 100000, height }], [{ width: 100000, height }, LARGE]]),
       ];
       const carried = pairs.map(([from, to]) => {
-        const [upright, turned] = [0, 1].map((quarterTurns) => {
-          const state = { ...BASE_STATE, quarterTurns, crop: { cx: 0.45, cy: 0.45, w: 0.2, h: 0.2 } };
-          return carryCrop(state, from, to, true) !== state;
+        const [upright, turned] = [0, 1].map((q) => {
+          const geometry = { ...UPRIGHT, orient: { q, flop: false }, crop: { cx: 0.45, cy: 0.45, w: 0.2, h: 0.2 } };
+          return carryCrop(geometry, from, to, true) !== geometry;
         });
         expect(turned, `${to.width} × ${to.height}`).toBe(upright);
         expect(carriedNodes(from, to, true)(text) !== text).toBe(upright);
@@ -692,10 +702,10 @@ describe("another rendition of the photo", () => {
   });
 
   it("holds a crop that reaches past the other inside it", () => {
-    const low = { ...BASE_STATE, crop: { cx: 0.2, cy: 0.9, w: 0.3, h: 0.2 } };
+    const low = { ...UPRIGHT, crop: { cx: 0.2, cy: 0.9, w: 0.3, h: 0.2 } };
     const carried = carryCrop(low, RENDER, JPEG, false);
     expect(fits({ crop: carried.crop, angle: 0 }, JPEG)).toBe(true);
-    const tilted = carryCrop({ ...low, ...{ freeAngle: 10, crop: straighten({ crop: low.crop, zoom: 1, angle: 0 }, 10, RENDER).crop } }, RENDER, JPEG, false);
+    const tilted = carryCrop({ ...low, angle: 10, crop: straighten({ crop: low.crop, zoom: 1, angle: 0 }, 10, RENDER).crop }, RENDER, JPEG, false);
     expect(clearance({ crop: tilted.crop, angle: 10 }, JPEG)).toBeGreaterThan(1.5 - 1e-6);
   });
 });

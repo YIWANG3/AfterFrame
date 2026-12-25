@@ -136,13 +136,13 @@ export function createPhotoPictures({ describes, onLetGo }) {
 const turnedOf = new WeakMap(); // preview → [{ key, canvas }], the last asked for first
 const TURNS_KEPT = 2; // an undo of a turn finds the one before
 
-/** The preview turned and mirrored, as the crop tool and the stage have it: the same canvas for
- *  the same preview and turn, for the last few turns. */
-export function turnedPreview(preview, { quarterTurns, flipX, flipY }) {
+/** The preview turned and mirrored as a geometry's `orient` says, as the crop tool and the stage
+ *  have it: the same canvas for the same preview and turn, for the last few turns. */
+export function turnedPreview(preview, { q, flop }) {
   const kept = turnedOf.get(preview) ?? [];
-  const key = `${quarterTurns}|${flipX}|${flipY}`;
+  const key = `${q}|${flop}`;
   const found = kept.find((turned) => turned.key === key)
-    ?? { key, canvas: buildTransformedCanvas(preview, preview.width, preview.height, quarterTurns * 90, flipX, flipY) };
+    ?? { key, canvas: buildTransformedCanvas(preview, preview.width, preview.height, q * 90, flop, false) };
   if (kept[0] !== found) turnedOf.set(preview, [found, ...kept.filter((turned) => turned !== found)].slice(0, TURNS_KEPT));
   return found.canvas;
 }

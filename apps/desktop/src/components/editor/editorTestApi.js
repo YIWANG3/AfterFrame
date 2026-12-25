@@ -13,7 +13,7 @@ import api from "../../api";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { editorToolFeatures } from "../../../features/index.js";
-import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { affine, makeFrames } from "../../../shared/editGeometry.mjs";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer, quadOfBox } from "./doc/boardLayers";
@@ -40,7 +40,7 @@ import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
 import { mixInto } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
-import { editOf, screenCrop } from "./state/cropGestures";
+import { editOf, screenCrop, turnedSize } from "./state/cropGestures";
 import { cameraOf } from "./state/usePlanView";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { adoptDepthField } from "./state/testing/adoptDepthField";
@@ -573,15 +573,14 @@ const openedIn = ({ children = [] }) => children.flatMap((node) => (
 // The crop as it is now (of the refs, which an edit is in at once) in the stage's
 // pixels, the photo turned as it is now: { cropRect, imageZoom, imageOffsetX,
 // imageOffsetY }. No box before the photo is opened and the stage measured.
-function cropOnStage({ editorStateRef, cropViewRef, baseSnapshotRef, previewSource, viewportSize }) {
-  const state = editorStateRef.current;
+function cropOnStage({ geometryRef, cropViewRef, hasBegunRef, previewSource, viewportSize }) {
   const { zoom } = cropViewRef.current;
-  if (!baseSnapshotRef.current || !previewSource || !viewportSize.width || !viewportSize.height) {
+  if (!hasBegunRef.current || !previewSource || !viewportSize.width || !viewportSize.height) {
     return { cropRect: null, imageZoom: zoom, imageOffsetX: 0, imageOffsetY: 0 };
   }
-  const { w: width, h: height } = d4Dims(d4FromLegacy(state), previewSource.width, previewSource.height);
-  const preview = { width, height };
-  return screenCrop(editOf(state, cropViewRef.current), preview, getBasePlacement(viewportSize, preview));
+  const geometry = geometryRef.current;
+  const preview = turnedSize(geometry, previewSource);
+  return screenCrop(editOf(geometry, cropViewRef.current), preview, getBasePlacement(viewportSize, preview));
 }
 
 // ── A template laid out on a document ────────────────────────────────────────
@@ -772,7 +771,7 @@ export function createEditorTestApi(latest, hooks) {
     // 2026-09-17). And reset for this photo: a reopened editor still holds
     // the last session's preview and snapshot until its picture is decided
     // (a RAW's HD, seconds on an Intel Mac), and an edit made then is wiped.
-    getEditReady: (h) => h.editBegun && !!h.previewSource && !!h.baseSnapshotRef.current,
+    getEditReady: (h) => h.editBegun && !!h.previewSource && h.hasBegunRef.current,
     sampleSourcePixel: (h, fx = 0.5, fy = 0.5) => {
       const source = h.sourceImageRef.current;
       const { width, height } = getSourceDimensions(source);
@@ -946,7 +945,7 @@ export function createEditorTestApi(latest, hooks) {
     // How the edit is looked at, which is no part of it. The crop tool's window looks at
     // the middle of the crop, as a fraction of the photo as it is turned.
     getView: (h) => {
-      const { cx, cy } = h.editorStateRef.current.crop;
+      const { cx, cy } = h.geometryRef.current.crop;
       return {
         mode: h.card.mode,
         page: h.card.page,
