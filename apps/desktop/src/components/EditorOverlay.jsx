@@ -313,11 +313,8 @@ export default function EditorOverlay({
   const [framesKept, setFramesKept] = useState(null);
   const framesFor = framesShown || (mode === "properties" && framesKept === owner) ? owner : null;
   if (framesFor !== framesKept) setFramesKept(framesFor);
-  // New layers, the clipboard and the order of the layers (commits into the shared history
-  // via commitLayers).
-  const {
-    moveLayer: handleMoveLayer, addLayer, addTextLayer, copySelection, pasteClipboard,
-  } = useTextTool({
+  // New layers and the clipboard (commits into the shared history via commitLayers).
+  const { addLayer, addTextLayer, copySelection, pasteClipboard } = useTextTool({
     layersRef, commit: commitLayers, copyNodes, getCopiedLayers, getCopiedOnBoard, getCopiedTrees, displayBasisRef, selectedIds, setSelectedIds,
   });
   const lutAvailable = api.can("lut");
@@ -1516,16 +1513,16 @@ export default function EditorOverlay({
   // What the test api's methods read (editorTestApi.js), this render's: none in the product.
   const testBagRef = useRef(null);
   testBagRef.current = testHooks() && {
-    executeSaveRef, previewSource, editBegun, itemKey: openingKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, depthAdopting, layers, card, panel, t, layersLocked,
+    executeSaveRef, previewSource, editBegun, baseSnapshotRef, sourceImageRef,
+    addTextLayer, depthAdopting, card, panel, t, layersLocked,
     edit, editRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
-    editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
+    editorState, editorStateRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, photoBox, viewTransform: shownTransform, placement, viewportSize,
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
-    moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
+    selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     stepLayers: stepRows, groupLayers: treeEdits.group, attachLayers: treeEdits.attach, detachFrame: treeEdits.detachFrame,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does; with `layers`, the stickers'
