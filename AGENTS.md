@@ -18,8 +18,9 @@ repository. People: start with [CONTRIBUTING.md](CONTRIBUTING.md).
 - One change per branch, branched from `main`. Don't stack branches.
 - When `AFTERFRAME_E2E_REMOTE_FIRST=1` is set, someone is working at this
   computer: start specs with `npm run e2e:remote`, not Playwright. It uses
-  another machine, and this one when none is free. Don't open the app here to
-  check something a spec or its screenshots can show.
+  another machine, and this one when none is free, which is fine: don't avoid
+  it with `--on ours`, which is for what fails on that machine only. Don't open
+  the app here to check something a spec or its screenshots can show.
 - Localize UI strings. See `apps/desktop/src/i18n/locales.test.js`.
 
 ## Map

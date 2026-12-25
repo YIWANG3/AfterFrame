@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { OUTPUT_STARTS, POOLS, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput } from "./e2e-remote.mjs";
+import { OUTPUT_STARTS, POOLS, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput, takeTurn } from "./e2e-remote.mjs";
 
 test("the arguments: a Mac unless told otherwise, and specs by any path", () => {
   assert.deepEqual(parseArguments(["227-cutout"]), { systems: ["mac"], on: "any", args: ["227-cutout"] });
@@ -43,6 +44,26 @@ test("the machine, where the specs can't run here", () => {
   assert.equal(pick("windows", { suite: true }), "windows-latest");
   assert.equal(pick("windows", { busy: true, on: "ours" }), "afterframe-windows");
   assert.throws(() => pick("mac", { on: "ours", online: false }), /offline/);
+});
+
+test("specs on this computer take turns", async () => {
+  const port = await new Promise((resolve) => {
+    const server = createServer().listen(0, "127.0.0.1", () => {
+      const free = server.address().port;
+      server.close(() => resolve(free));
+    });
+  });
+  const order = [];
+  const giveBack = await takeTurn({ port });
+  const second = takeTurn({ port, every: 5, onWait: () => order.push("waits") }).then((done) => {
+    order.push("second");
+    return done;
+  });
+  await assert.rejects(takeTurn({ port, every: 5, limit: 20 }), /Other specs/);
+  order.push("first is done");
+  await giveBack();
+  await (await second)();
+  assert.deepEqual(order, ["waits", "first is done", "second"]);
 });
 
 test("a request's name tells how old it is", () => {

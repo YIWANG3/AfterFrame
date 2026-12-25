@@ -19,7 +19,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { countBusy, readJobs, readOurs } from "../../../.github/scripts/route-e2e.mjs";
-import { OUTPUT_STARTS, POOLS, USAGE, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput } from "./lib/e2e-remote.mjs";
+import { OUTPUT_STARTS, POOLS, USAGE, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput, takeTurn } from "./lib/e2e-remote.mjs";
 
 const WORKFLOW = "e2e-on-request.yml";
 const WORKFLOW_BRANCH = "main";
@@ -85,10 +85,11 @@ async function pickMachine(system, on, account) {
 
 // As `npm run e2e` does: built first, output straight to the terminal.
 async function runOnThisComputer({ system, args, why, children }) {
+  const giveBack = await takeTurn({ onWait: () => console.log(`[${system}] ${why}, and other specs are running on this computer: waiting for them`) });
   console.log(`[${system}] ${why}: the specs run on this computer, and their windows open here`);
   const child = spawn("npm", ["run", "e2e", "--", ...args], { cwd: desktop, env: { ...process.env, AFTERFRAME_E2E_HERE: "1" }, stdio: "inherit" });
   children.push(child);
-  const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
+  const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve)).finally(giveBack);
   console.log(`\n===== ${system}, this computer: ${code === 0 ? "success" : "failure"} =====\nFiles: ${path.relative(process.cwd(), path.join(desktop, "e2e", ".artifacts"))}\n`);
   return code === 0;
 }
