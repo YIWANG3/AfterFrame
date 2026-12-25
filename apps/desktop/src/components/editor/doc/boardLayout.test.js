@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTextLayer } from "../../../../shared/editDocument.mjs";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { createDefaultLayer } from "../textState";
 import { createBoardLayout, layOutBoard, layOutColoured } from "./boardLayout";
 import { boardOf, patchBoard, patchPhoto, photoOf, setNodeFields } from "./commands";
 import { addPlaced, patchOverride } from "./frameCommands";
-import { builtin, framed, openBoard, ownText } from "./testing/boardEdit";
+import { builtin, framed, openBoard, ownText, textAt } from "./testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -13,8 +12,8 @@ afterAll(() => vi.unstubAllGlobals());
 
 const S1 = { w: 6000, h: 4000 };
 const ENV = Object.freeze({ ...envOf(EXIF["Canon R5"]), version: 1 });
-const onPhoto = (more) => createDefaultLayer({ id: "t", text: "Text", x: 0.5, y: 0.5, fontSize: 40, ...more });
-const bound = (more) => onPhoto({ text: "Leica Q3", tokenSource: { content: "{camera_model}" }, ...more });
+const onPhoto = (more) => textAt("t", { text: "Text", fontSize: 40, ...more });
+const bound = (more) => onPhoto({ text: "Leica Q3", bind: { content: "{camera_model}" }, ...more });
 const lut = { id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: { id: "k", name: "K" } };
 
 // The layouts of one photo's documents, and how often anything was laid out for them. `given`

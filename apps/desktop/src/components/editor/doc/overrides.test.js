@@ -3,6 +3,7 @@ import { createInstance, deepFreeze } from "../../../../shared/editDocument.mjs"
 import { applyTemplate, frameOf, patchOverride, restoreElement, setHidden, setOverride } from "./frameCommands";
 import { TEXT_STYLE_KEYS } from "../textState";
 import { changedFieldsOf, changedGroupsOf, changedKeysOf, changesOf, isChanged, RESTORE_GROUPS } from "./overrides";
+import { logoPicture } from "./pictures";
 import { builtin, framed, openBoard } from "./testing/boardEdit";
 import { EXIF, stubbedDocument } from "./testing/todaysFrame";
 
@@ -61,7 +62,7 @@ describe("the groups of an element's fields the inspector restores", () => {
   it("are those of what the tools wrote, in the inspector's order", () => {
     const edit = framed("bar-full")
       .change("frame/model", { glow: true, fontSize: 90, x: 0.4, text: "Mine", strokeEnabled: true, strokeWidth: 4 })
-      .change("frame/logo", ({ scale, logoRef }) => ({ outlineWidth: 3, opacity: 40, scale: scale * 2, logoRef: { ...logoRef, color: "#ff0000" } }));
+      .change("frame/logo", { outlineWidth: 3, opacity: 40, width: 0.2, ...logoPicture({ variant: "symbol", color: "#ff0000" }) });
     const frame = frameOf(edit.doc);
     expect(changedGroupsOf(frame, "model")).toEqual(["words", "size", "stroke", "glow"]);
     expect(changedFieldsOf(frame, "model", "stroke").sort()).toEqual(["strokeEnabled", "strokeWidth"]);

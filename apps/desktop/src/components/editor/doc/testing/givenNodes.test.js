@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, docEquals } from "../../../../../shared/editDocument.mjs";
 import { affine } from "../../../../../shared/editGeometry.mjs";
-import { scaledSizes } from "../../layerSizeFields";
 import { boardOf, featherOf, patchFeather, photoOf, setOcclusion } from "../commands";
 import { setShown } from "../layerCommands";
+import { newWash } from "../newNodes";
+import { scaledNodeSizes } from "../nodeSizes";
 import { gathered, placeIn } from "../nodeTree";
 import { framed, openBoard } from "./boardEdit";
 import { putNodes } from "./givenNodes";
@@ -21,7 +22,7 @@ const photoIds = ({ doc }) => idsOf(photoOf(doc).children);
 const boardIds = ({ doc }) => idsOf(boardOf(doc).children).slice(1);
 const nodeOf = ({ doc }, id) => placeIn(doc, id).node;
 const withMargins = () => openBoard().margins({ bottom: 0.4 });
-const shadowsOf = (sticker) => (({ scale: _scale, ...sizes }) => sizes)(scaledSizes(sticker, 1.5));
+const shadowsOf = (picture) => (({ scale: _scale, ...sizes }) => sizes)(scaledNodeSizes(picture, 1.5));
 // Its numbers to nine digits: the same sums made in another order.
 const nearly = (value) => JSON.parse(JSON.stringify(value, (_key, item) => (typeof item === "number" ? Number(item.toPrecision(9)) : item)));
 const inGroup = (edit, ids, id = "pair") => edit.run((doc) => gathered(doc, ids, createGroup({ id })));
@@ -130,30 +131,31 @@ describe("the nodes a spec gives", () => {
     expect(["a", "b", "c"].map((id) => nodeOf(edit, id).autoColor)).toEqual([true, false, false]);
   });
 
-  it("make the document the editor makes of the same things as its own layers", () => {
+  it("make the document the tools make of the same things", () => {
     // Of a photo three wide to two high: 1.5 R, what the sizes on the artboard are against.
     const style = { fontFamily: "Inter", fillColor: "#ffffff" };
     const own = { id: "mine", type: "text", text: "Mine", fontSize: 20, ...style, x: 0.3, y: 1.1, rotation: 10 };
-    const dot = { id: "dot", type: "sticker", stickerPath: "data:dot", naturalWidth: 30, naturalHeight: 10, scale: 0.06, x: 0.9, y: 1.2 };
-    const today = withMargins()
+    const dot = { id: "dot", type: "image", src: "data:dot", natural: { w: 30, h: 10 }, scale: 0.06, x: 0.9, y: 1.2 };
+    const washed = newWash({ mode: "solid", color: "#000000", opacity: 60, coverage: 1 }, { id: "wash" });
+    const made = withMargins()
       .attach({ id: "text", type: "text", text: "Hm", fontSize: 90, ...style, x: 0.3, y: 0.4 })
-      .attach({ id: "cat", type: "sticker", stickerPath: "/cat.png", naturalWidth: 900, naturalHeight: 300, scale: 0.2, rotation: -8, x: 0.7, y: 0.2, zPosition: 1 })
-      .attach({ id: "wash", type: "overlay", mode: "solid", color: "#000000", opacity: 60, coverage: 1 })
+      .attach({ id: "cat", type: "image", src: "/cat.png", natural: { w: 900, h: 300 }, scale: 0.2, rotation: -8, x: 0.7, y: 0.2 })
+      .attach(washed)
       .add(own, dot)
       .run((doc) => setOcclusion(doc, "text", 0.4));
     // The artboard is the photo and 0.4 R under it.
     const at = ({ x, y }) => [x, y / 1.4];
-    const now = put(withMargins(), [
+    const given = put(withMargins(), [
       { id: "text", type: "text", text: "Hm", fontSize: 90, ...style, anchor: { u: 0.3, v: 0.4 }, occlusion: 0.4 },
       cat("cat", { scale: 0.2, rotation: -8, anchor: { u: 0.7, v: 0.2 } }),
-      wash("wash"),
-      { id: "mine", type: "text", text: "Mine", ...style, rotation: 10, at: at(own), ...scaledSizes(own, 1.5) },
+      washed,
+      { id: "mine", type: "text", text: "Mine", ...style, rotation: 10, at: at(own), ...scaledNodeSizes(own, 1.5) },
       { id: "dot", type: "image", src: "data:dot", natural: { w: 30, h: 10 }, height: (0.06 * 1.5) / 3, at: at(dot), ...shadowsOf(dot) },
     ]);
     const parts = ({ doc, blobs }) => ({
       photo: photoOf(doc), board: boardOf(doc).children.slice(1).map((node) => (node.source ? { ...node, source: blobs.get(node.source.sha1) } : node)),
     });
-    expect(nearly(parts(now))).toEqual(nearly(parts(today)));
+    expect(nearly(parts(given))).toEqual(nearly(parts(made)));
   });
 
   it("throws of what is none, and puts nothing in", () => {

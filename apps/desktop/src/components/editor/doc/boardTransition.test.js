@@ -10,7 +10,7 @@ import { resolveArtboard } from "./layout";
 import { legacyFromAttached } from "./legacyLayers";
 import { gathered } from "./nodeTree";
 import { PHOTO_ID } from "./photoDoc";
-import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
+import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/v1Board";
 import { EXIF, stubbedDocument, swapLogo } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });

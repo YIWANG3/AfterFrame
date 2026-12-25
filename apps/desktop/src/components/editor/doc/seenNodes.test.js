@@ -3,24 +3,24 @@ import { LAYER_SIZE_FIELDS, createGroup, deepFreeze } from "../../../../shared/e
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { drawnNodes, planDocument } from "../render/renderPlan";
 import { corpusEnv, corpusGroups } from "../render/testing/saveCorpus";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { isLayer, isOffBoard } from "./boardLayers";
-import { createBoardLayout, layOutColoured } from "./boardLayout";
+import { KEPT, createBoardLayout, layOutColoured } from "./boardLayout";
 import { placedCentre } from "./boxes";
 import { boardOf, patchBoard, photoOf, reorderChildren, setNodeFields } from "./commands";
 import { frameOf, patchOverride, setHidden } from "./frameCommands";
 import { setShown } from "./layerCommands";
 import { resolveArtboard } from "./layout";
+import { newWash } from "./newNodes";
 import { sizeWays } from "./nodeSizes";
 import { gathered, shownLeaves } from "./nodeTree";
 import { drawnPath, logoRefOfPicture } from "./pictures";
 import { layoutShowing, partOnBoard, saidOf, seenLeaves, seenNode, seenOf, shownNode } from "./seenNodes";
 import { EXIF, envOf } from "./testing/todaysFrame";
-import { UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText } from "./testing/boardEdit";
+import { UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, pictureAt, textAt } from "./testing/boardEdit";
 import { crowded, inGroups } from "../render/testing/groupedDocs";
 
-const bound = (more) => createDefaultLayer({ id: "on", text: "old words", x: 0.4, y: 0.4, tokenSource: { content: "{camera_model}" }, ...more });
-const wash = () => createOverlayLayer({ id: "wash", mode: "solid", color: "#003300", opacity: 40, coverage: 1 });
+const bound = (more) => textAt("on", { text: "old words", x: 0.4, y: 0.4, bind: { content: "{camera_model}" }, ...more });
+const wash = () => newWash({ mode: "solid", color: "#003300", opacity: 40, coverage: 1 }, { id: "wash" });
 const group = (doc, ids, id = "pair") => gathered(doc, ids, createGroup({ id }));
 
 /** An edit as the history reads it: laid out with the colours the app gives. */
@@ -33,7 +33,7 @@ const idsOf = (nodes) => nodes.map(({ id }) => id);
 
 describe("a node as it is seen", () => {
   it("is itself where the layout says nothing of it", () => {
-    const edit = open().margins({ bottom: 0.3 }).add(ownSticker()).attach(createDefaultLayer({ id: "on", text: "Hi" })).attach(wash());
+    const edit = open().margins({ bottom: 0.3 }).add(ownSticker()).attach(textAt("on", { text: "Hi" })).attach(wash());
     const layout = layoutOf(edit);
     const [on, washed] = photoOf(edit.doc).children;
     expect(seenNode(edit.doc, "on", layout)).toBe(on);
@@ -42,7 +42,7 @@ describe("a node as it is seen", () => {
   });
 
   it("has the words its photo gives a text, on the photo and on the artboard", () => {
-    const edit = open().margins({ bottom: 0.3 }).attach(bound()).add(ownText({ tokenSource: { content: "{camera_model}" } }));
+    const edit = open().margins({ bottom: 0.3 }).attach(bound()).add(ownText({ bind: { content: "{camera_model}" } }));
     const layout = layoutOf(edit);
     const [on] = photoOf(edit.doc).children;
     expect(seenNode(edit.doc, "on", layout)).toEqual({ ...on, text: "Canon EOS R5" });
@@ -94,7 +94,7 @@ describe("a node as it is seen", () => {
   });
 
   it("is seen hidden too, and in a group", () => {
-    const edit = open().margins({ bottom: 0.3 }).attach(bound()).attach(wash()).add(ownText({ tokenSource: { content: "{camera_model}" } }), ownSticker());
+    const edit = open().margins({ bottom: 0.3 }).attach(bound()).attach(wash()).add(ownText({ bind: { content: "{camera_model}" } }), ownSticker());
     edit.run((doc) => setShown(group(group(doc, ["on", "wash"], "over"), ["mine", "cat"], "under"), ["over", "under"], false));
     const layout = layoutOf(edit);
     expect(["on", "wash", "mine", "cat"].map((id) => seenNode(edit.doc, id, layout)?.id)).toEqual(["on", "wash", "mine", "cat"]);
@@ -112,7 +112,7 @@ describe("a node as it is seen", () => {
   describe("is the same object for as long as it says the same", () => {
     const ids = ["on", "cam", "mine", "frame/model", "frame/logo"];
     const opened = () => open().template(builtin("bar-id")).fill({ kind: "solid", color: "#101010" })
-      .attach(bound()).add(ownLogo(), ownText({ tokenSource: { content: "{camera_model}" } }), ownSticker());
+      .attach(bound()).add(ownLogo(), ownText({ bind: { content: "{camera_model}" } }), ownSticker());
     const seenIn = (edit, doc) => ids.map((id) => seenNode(doc, id, edit.board.layoutOf(doc)));
     const areTheSame = (now, before) => now.map((node, i) => node === before[i]);
 
@@ -153,6 +153,21 @@ describe("a node as it is seen", () => {
         edit.set(setNodeFields(was, "cat", { opacity: 50 }));
         expect(areTheSame(seenIn(edit, edit.doc), seen)).toEqual(ids.map(() => true));
       }
+    });
+
+    // Each step of the history has its document, and that its layout, for longer than the last
+    // few that are kept beside.
+    it("in the next document, once its own is come back to after more others than there are layouts kept", () => {
+      const edit = opened();
+      const { doc } = edit;
+      const before = seenIn(edit, doc);
+      for (let i = 0; i <= KEPT; i += 1) {
+        edit.fill({ kind: "solid", color: `#f4f4f${i}` });
+        expect(areTheSame(seenIn(edit, edit.doc).slice(1), before.slice(1)), `${i}`).not.toContain(true);
+      }
+      expect(areTheSame(seenIn(edit, doc), before)).toEqual(ids.map(() => true));
+      edit.set(setNodeFields(doc, "cat", { opacity: 50 }));
+      expect(areTheSame(seenIn(edit, edit.doc), before)).toEqual(ids.map(() => true));
     });
 
     it("also where the element of the layout was in hand first, which is itself", () => {
@@ -230,7 +245,7 @@ describe("what is drawn of a document", () => {
 
   it("has what a template has on the photo under what is attached to it, and what is on the artboard over it", () => {
     const drawnOf = (id) => {
-      const edit = framed(id).attach(wash()).attach(createDefaultLayer({ id: "on" })).add(ownText());
+      const edit = framed(id).attach(wash()).attach(textAt("on", { text: "On" })).add(ownText());
       const layout = edit.board.layoutOf(edit.doc);
       return { parts: idsOf(layout.resolved.frame), drawn: idsOf(seenLeaves(edit.doc, layout)) };
     };
@@ -242,7 +257,7 @@ describe("what is drawn of a document", () => {
   });
 
   it("is without what is hidden, and what a group or a template that is has", () => {
-    const edit = framed("bar-id").attach(wash()).attach(createDefaultLayer({ id: "on" })).add(ownText(), ownSticker());
+    const edit = framed("bar-id").attach(wash()).attach(textAt("on", { text: "On" })).add(ownText(), ownSticker());
     const drawn = () => idsOf(seenLeaves(edit.doc, edit.board.layoutOf(edit.doc)));
     const parts = idsOf(edit.board.layoutOf(edit.doc).resolved.frame);
     expect(drawn()).toEqual(["wash", "on", ...parts, "mine", "cat"]);
@@ -253,13 +268,13 @@ describe("what is drawn of a document", () => {
   });
 
   it("is in the order there is, once that is another", () => {
-    const edit = openBoard().margins({ bottom: 0.3 }).attach(createDefaultLayer({ id: "a" })).attach(createDefaultLayer({ id: "b" })).add(ownText({ id: "f" }));
+    const edit = openBoard().margins({ bottom: 0.3 }).attach(textAt("a", { text: "A" })).attach(textAt("b", { text: "B" })).add(ownText({ id: "f" }));
     edit.run((doc) => reorderChildren(doc, photoOf(doc).id, ["b", "a"]));
     expect(idsOf(seenLeaves(edit.doc, layoutOf(edit)))).toEqual(["b", "a", "f"]);
   });
 
   it("is without a logo this photo's camera has none of", () => {
-    const edit = framed("bar-id", { exif: UNKNOWN_CAMERA }).add(ownLogo(), createStickerLayer({ stickerPath: "data:dot", naturalWidth: 10, naturalHeight: 10 }, { id: "dot", x: 0.5, y: 1.05, scale: 0.02 }));
+    const edit = framed("bar-id", { exif: UNKNOWN_CAMERA }).add(ownLogo(), pictureAt("dot", { src: "data:dot", natural: { w: 10, h: 10 } }, { x: 0.5, y: 1.05, scale: 0.02 }));
     const drawn = idsOf(seenLeaves(edit.doc, edit.board.layoutOf(edit.doc)));
     expect(drawn).toContain("dot");
     expect(drawn).not.toContain("cam");
@@ -274,8 +289,8 @@ describe("a node as a panel shows it", () => {
   const PAD = { top: 0.1, right: 0.2, bottom: 0.1, left: 0.2 };
   // 6000 × 4000, cropped to 3600 × 2400, with these margins 3600 + 0.4 × 2400 = 4560 px wide.
   const K = 6000 / 4560;
-  const text = (more) => createDefaultLayer({ id: "t", text: "Tokyo", x: 0.5, y: 0.5, fontSize: 100, strokeWidth: 2, shadowX: 3, shadowY: 4, shadowBlur: 8, glowBlur: 24, tracking: 0.05, opacity: 90, ...more });
-  const sticker = () => createStickerLayer({ stickerPath: "data:dot", naturalWidth: 90, naturalHeight: 30 }, { id: "s", x: 0.4, y: 0.6, scale: 0.2, outlineWidth: 6, shadowX: 1, shadowY: 8, shadowBlur: 20, glowBlur: 30 });
+  const text = (more) => textAt("t", { text: "Tokyo", fontSize: 100, strokeWidth: 2, shadowX: 3, shadowY: 4, shadowBlur: 8, glowBlur: 24, tracking: 0.05, opacity: 90, ...more });
+  const sticker = () => pictureAt("s", { src: "data:dot", natural: { w: 90, h: 30 } }, { x: 0.4, y: 0.6, scale: 0.2, outlineWidth: 6, shadowX: 1, shadowY: 8, shadowBlur: 20, glowBlur: 30 });
   const attached = (geometry) => {
     const edit = openBoard();
     if (geometry) edit.geometry({ ...photoOf(edit.doc).geometry, ...geometry });

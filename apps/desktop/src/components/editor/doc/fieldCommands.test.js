@@ -4,17 +4,20 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
-import { PRESETS, createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { PRESETS } from "../textState";
 import { boardOf, patchBoard, photoOf, setNodeFields, setOcclusion } from "./commands";
 import { setFields, setLook, setWords } from "./fieldCommands";
 import { applyTemplate, frameOf, patchOverride, placedOf, setHidden, setMockup } from "./frameCommands";
 import { deleteNodes } from "./layerCommands";
 import { resolveArtboard } from "./layout";
+import { newWash } from "./newNodes";
 import { gathered, placeIn } from "./nodeTree";
 import { inkFields, logoPicture } from "./pictures";
 import { near } from "./same";
 import { shownNode } from "./seenNodes";
-import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
+import {
+  CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, pictureAt, textAt, userTemplate,
+} from "./testing/boardEdit";
 import { EXIF, stubbedDocument } from "./testing/todaysFrame";
 import { asOne, startGesture, transformed } from "./transformNodes";
 
@@ -73,9 +76,9 @@ const GEOMETRIES = [
 const on = (geometry, edit = openBoard()) => edit.geometry({ ...photoOf(edit.doc).geometry, ...geometry });
 const framedOn = (geometry, id = "bar-full", options) => on(geometry, openBoard(options)).template(builtin(id));
 const FILL = { mode: "solid", color: "#ffffff" };
-const text = (more) => createDefaultLayer({ id: "t", text: "Text", x: 0.31, y: 0.62, fontSize: 220, strokeWidth: 2.5, shadowX: -3, glowBlur: 31, rotation: 12, ...more });
-const sticker = (more) => createStickerLayer({ stickerPath: "data:cat", naturalWidth: 900, naturalHeight: 600, sourceLabel: "Cat" }, { id: "s", x: 0.7, y: 0.35, scale: 0.18, rotation: -8, ...more });
-const wash = () => createOverlayLayer({ id: "w", edge: "left", coverage: 0.4, opacity: 70 });
+const text = (more) => textAt("t", { text: "Text", x: 0.31, y: 0.62, fontSize: 220, strokeWidth: 2.5, shadowX: -3, glowBlur: 31, rotation: 12, ...more });
+const sticker = (more) => pictureAt("s", { src: "data:cat", natural: { w: 900, h: 600 }, name: "Cat" }, { x: 0.7, y: 0.35, scale: 0.18, rotation: -8, ...more });
+const wash = () => newWash({ edge: "left", coverage: 0.4, opacity: 70 }, { id: "w" });
 const MODEL = { content: "{camera_model}" };
 
 // ── Of what is attached to the photo ─────────────────────────────────────────
@@ -187,7 +190,7 @@ describe("a field of what is attached to the photo", () => {
   });
 
   it("words that are typed are bound to nothing, and what it is bound to goes by the words it has", () => {
-    const edit = openBoard().attach(text({ tokenSource: MODEL }));
+    const edit = openBoard().attach(text({ bind: MODEL }));
     expect(nodeOf(edit, "t").bind).toMatchObject(MODEL);
     type(edit, "t", "Mine");
     expect(nodeOf(edit, "t")).toMatchObject({ text: "Mine", bind: null });
@@ -199,7 +202,7 @@ describe("a field of what is attached to the photo", () => {
   });
 
   it("words that are bound to nothing any more are those that were seen, and not the ones last stored", () => {
-    const edit = openBoard().template(userTemplate()).attach(text({ text: "stale", tokenSource: MODEL })).add(ownText({ text: "stale", tokenSource: MODEL }));
+    const edit = openBoard().template(userTemplate()).attach(text({ text: "stale", bind: MODEL })).add(ownText({ text: "stale", bind: MODEL }));
     for (const id of ["t", "mine", "frame/l1"]) {
       expect(shown(edit, id).text).toBe("Canon EOS R5");
       put(edit, id, { bind: null });
@@ -221,7 +224,7 @@ describe("a field of what is attached to the photo", () => {
 
   // Once it is shown it says what was typed, and not the camera's name again.
   it("of a text that is bound and hidden: the words typed for it stay", () => {
-    const edit = openBoard().attach(text({ tokenSource: MODEL })).run((doc) => setNodeFields(doc, "t", { visible: false }));
+    const edit = openBoard().attach(text({ bind: MODEL })).run((doc) => setNodeFields(doc, "t", { visible: false }));
     type(edit, "t", "Mine").commit();
     expect(nodeOf(edit, "t")).toMatchObject({ text: "Mine", bind: null, visible: false });
     edit.run((doc) => setNodeFields(doc, "t", { visible: true }));
@@ -297,7 +300,7 @@ describe("a field of a template's element", () => {
 
   it("bound to something else are that, and typed over again they are the user's", () => {
     const edit = openBoard().template(userTemplate());
-    const { id } = edit.texts.find(({ tokenSource }) => tokenSource?.content === MODEL.content);
+    const { id } = edit.texts.find(({ bind }) => bind?.content === MODEL.content);
     put(edit, id, { text: "RF50mm F1.2 L USM", bind: { content: "{lens_model}", from: "driver", resolved: "RF50mm F1.2 L USM" } }).commit();
     expect(shown(edit, id)).toMatchObject({ text: "RF50mm F1.2 L USM", bind: { content: "{lens_model}" } });
     edit.surroundings({ exif: { s1: EXIF["Sony α7C II"] } });
@@ -409,7 +412,7 @@ describe("the words of a template's line", () => {
 
   it("typed over the photo's are the user's, though they are the same", () => {
     const edit = ofUser();
-    const { id, text: words } = edit.texts.find(({ tokenSource }) => tokenSource);
+    const { id, text: words } = edit.texts.find(({ bind }) => bind);
     type(type(edit, id, ""), id, words).commit();
     expect(edit.steps).toBe(3);
     expect(shown(edit, id).text).toBe(words);
@@ -418,7 +421,7 @@ describe("the words of a template's line", () => {
 
   it("typed, then bound again, are the photo's and no step", () => {
     const edit = ofUser();
-    const { id } = edit.texts.find(({ tokenSource }) => tokenSource);
+    const { id } = edit.texts.find(({ bind }) => bind);
     const { text: words, bind } = shown(edit, id);
     put(type(edit, id, "Mine"), id, { text: words, bind });
     expectNoStep(edit, 2);
@@ -430,12 +433,12 @@ describe("the words of a template's line", () => {
     const before = words();
     const [[id]] = before;
     type(edit, id, "Leica").commit();
-    const places = edit.layers.map((layer) => [layer.id, layer.y]);
+    const places = edit.seen.map(({ id: one }) => [one, pointOf(edit, one)]);
     type(edit.undo(), id, "").commit();
     expect(words()).toEqual([[id, ""], ...before.slice(1)]);
     type(edit, id, "Leica").commit();
     expect(words()).toEqual([[id, "Leica"], ...before.slice(1)]);
-    expect(edit.layers.map((layer) => [layer.id, layer.y])).toEqual(places);
+    expect(edit.seen.map(({ id: one }) => [one, pointOf(edit, one)])).toEqual(places);
   });
 });
 
@@ -468,7 +471,7 @@ describe("a field of what the user put on the artboard", () => {
   });
 
   it("words that are typed are bound to nothing; a binding goes by the words it is seen in", () => {
-    const edit = framed("bar-full").add(ownText({ tokenSource: MODEL, text: "Canon EOS R5" }));
+    const edit = framed("bar-full").add(ownText({ bind: MODEL, text: "Canon EOS R5" }));
     type(edit, "mine", "Mine");
     expect(nodeOf(edit, "mine")).toMatchObject({ text: "Mine", bind: null });
     const bind = { content: "{lens_model}", from: "driver", resolved: "RF50" };
@@ -477,7 +480,7 @@ describe("a field of what the user put on the artboard", () => {
   });
 
   it("words of a binding that are stored otherwise are not written by another field", () => {
-    const edit = framed("bar-full").add(ownText({ tokenSource: MODEL, text: "x" }));
+    const edit = framed("bar-full").add(ownText({ bind: MODEL, text: "x" }));
     const { text: words, bind } = nodeOf(edit, "mine");
     look(edit, "mine", { opacity: 20, fontSize: 40 });
     expect(nodeOf(edit, "mine")).toMatchObject({ text: words, bind, opacity: 20 });
@@ -551,9 +554,9 @@ describe("a field of what the user put on the artboard", () => {
   it("handwriting has the height of its ink's shape, and ink of another is as wide as the ink before it", () => {
     const raw = (source) => (source?.path === "/gen/raw.png" ? { w: 1024, h: 1024 } : null);
     for (const at of [{ x: 0.3, y: 1.06 }, { x: 0.9, y: 1.08 }, { x: 0.12, y: 1.05, rotation: 30 }]) {
-      const edit = framed("bar-full", { env: { pictureSize: raw } }).add(createStickerLayer({ stickerPath: "data:ink", naturalWidth: 600, naturalHeight: 180 }, {
-        id: "hw", scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: FILL }, ...at,
-      }));
+      const edit = framed("bar-full", { env: { pictureSize: raw } }).add(
+        pictureAt("hw", { src: "data:ink", natural: { w: 600, h: 180 }, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: FILL } }, { scale: 0.05, ...at }),
+      );
       look(edit, "hw", { width: 0.08 }).commit();
       expect(shown(edit, "hw").width).toBeCloseTo(0.08, 12);
       const { w } = edit.board.layoutOf(edit.doc).size;
@@ -579,7 +582,9 @@ describe("a field of what the user put on the artboard", () => {
   });
 
   it("another picture is all of that one", () => {
-    const edit = framed("bar-full").add(ownSticker({ stickerPath: "data:ink", handwriting: { rawPath: "/raw.png", text: "東", fill: FILL } }));
+    const edit = framed("bar-full").add(
+      pictureAt("cat", { src: "data:ink", natural: { w: 900, h: 300 }, handwriting: { rawPath: "/raw.png", text: "東", fill: FILL } }, { x: 0.2, y: 1.06, scale: 0.05 }),
+    );
     expect(nodeOf(edit, "cat")).toMatchObject({ generation: { kind: "handwriting" }, pixels: { kind: "blob" } });
     const source = { kind: "file", path: "/dog.png" };
     put(edit, "cat", { source });
@@ -1082,7 +1087,7 @@ describe("a field of what is hidden", () => {
       look(not, id, patch);
       expect(not.doc).not.toBe(was);
       expect(unseen(not.doc)).toBe(unseen(seen.doc));
-      expect(not.layer(id)).toBe(undefined);
+      expect(not.seen.map((leaf) => leaf.id)).not.toContain(id);
       // And back it is the current step's own again.
       const { fontSize, fillColor, rotation } = shownNode(was, id, ctxOf({ ...not, doc: was }));
       if (patch.text) continue;
