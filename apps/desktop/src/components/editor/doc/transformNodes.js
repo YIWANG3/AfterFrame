@@ -176,7 +176,7 @@ const angleAfter = (node, own, move) => (isTurned(move) ? whole((node.rotation ?
 
 /** The sizes that go with it: a text's own, and with `effects` its outline, shadow and glow.
  *  (A picture's own is another field on each side.) */
-export function sizesAfter(node, own, { k = 1, effects = false }) {
+function sizesAfter(node, own, { k = 1, effects = false }) {
   const fields = effects ? LAYER_SIZE_FIELDS[node.type] : node.type === "text" ? ["fontSize"] : [];
   return Object.fromEntries(fields.map((field) => [field, k === 1 ? own[field] : whole(layerSize(node, field) * k)]));
 }

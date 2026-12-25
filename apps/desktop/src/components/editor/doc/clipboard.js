@@ -28,7 +28,7 @@ const idsOf = (nodes) => nodes.map(({ id }) => id);
 
 /** The ids of what is drawn on the artboard, hidden ones too, the lowest first: a template's
  *  elements on the photo, what is attached to it, what is over it. Of a group, what is in it. */
-export function drawnIds(doc, layout) {
+function drawnIds(doc, layout) {
   const photo = photoOf(doc);
   const frame = frameOf(doc);
   const parts = frame ? layout.resolved[frame.id] ?? [] : [];

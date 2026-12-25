@@ -114,7 +114,7 @@ const PHOTO_BG_STYLE = Object.freeze({ radius: 15, shadow: 45 });
  * @param {object} before  { pad, fill, style }: what there is
  * @returns {{ pad?, style? }}
  */
-export function broughtBy(fill, { pad, fill: before, style }) {
+function broughtBy(fill, { pad, fill: before, style }) {
   if (!isOfPhoto(fill) || isOfPhoto(before)) return {};
   return {
     ...(hasPad(pad) ? null : { pad: { top: PHOTO_BG_PAD, right: PHOTO_BG_PAD, bottom: PHOTO_BG_PAD, left: PHOTO_BG_PAD } }),

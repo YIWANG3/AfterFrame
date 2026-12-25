@@ -25,7 +25,7 @@ export function isOffBoard(layout, id) {
  *  it (quadOfNode), by its words as they are shown and as they are typed: the history lays the
  *  artboard out without what is attached (boardLayout.js layoutOf), so it has no box there to go
  *  by (isOffBoard). A wash covers the photo. */
-export function isAttachedOffBoard(node, ctx) {
+function isAttachedOffBoard(node, ctx) {
   const { layout, measure } = ctx;
   if (!layout?.photo || typeof measure !== "function" || (node.type !== "text" && node.type !== "image")) return false;
   const board = quadOfBox({ x: 0, y: 0, ...layout.size });

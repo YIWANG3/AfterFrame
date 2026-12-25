@@ -537,7 +537,7 @@ const isData = (path) => path.startsWith("data:");
  * A data: URL is megabytes, and none of it is here.
  * @param {object} ctx  doc/boardLayout.js contextOf's
  */
-export function drawnLeavesOf(doc, ctx) {
+function drawnLeavesOf(doc, ctx) {
   const { layout, blobs } = ctx;
   const { w: W, h: H } = layout.size;
   const frame = frameOf(doc);
