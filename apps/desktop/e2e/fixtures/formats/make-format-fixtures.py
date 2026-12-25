@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fixtures for e2e/79-more-formats.spec.js, made once on a Mac:
+"""The fixtures for e2e/79-more-formats.spec.js and the Opus tests, made once on a Mac:
 
     python3 make-format-fixtures.py
 
@@ -15,6 +15,8 @@
   build bundles. Not a one-second clip: MPEG-TS has no index, so FFmpeg seeks
   it by position and lands on the keyframe at or after the target — in a clip
   with a single keyframe, the poster's seek to 0.5 s found no frame at all.
+- tone.opus: three seconds of a pulsing tone in an Ogg container, with a title
+  and an artist. For 178-audio, 223-catalog-sources and the Python tests.
 
 The HEIF-family files the spec imports (.HIF, .heif) are the HEIC fixture
 copied under those names at test time: the bytes are the same format.
@@ -41,7 +43,10 @@ def main() -> int:
     h264 = ["-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "12", "-bf", "2"]
     subprocess.run(["ffmpeg", "-v", "error", "-y", *pattern, "-f", "lavfi", "-i", "sine=frequency=440", *h264, "-c:a", "aac", "-f", "mpegts", str(HERE / "clip.mts")], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", *pattern, *h264, "-an", "-f", "3gp", str(HERE / "clip.3gp")], check=True)
-    for name in ("layered.psd", "pixel.gif", "pixel.bmp", "clip.mts", "clip.3gp"):
+    pulse = "[0][1]amultiply,volume=0.3"
+    tags = ["-metadata", "title=Night Drive", "-metadata", "artist=Sea Breeze"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-f", "lavfi", "-i", "sine=frequency=3:duration=3", "-filter_complex", pulse, *tags, "-c:a", "libopus", "-b:a", "24k", str(HERE / "tone.opus")], check=True)
+    for name in ("layered.psd", "pixel.gif", "pixel.bmp", "clip.mts", "clip.3gp", "tone.opus"):
         print(f"{name}: {(HERE / name).stat().st_size // 1024} KB")
     return 0
 

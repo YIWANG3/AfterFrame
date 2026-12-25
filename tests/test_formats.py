@@ -37,7 +37,7 @@ class RegistryTest(unittest.TestCase):
             ".png", ".psd", ".tif", ".tiff", ".webp",
         })
         self.assertEqual(formats.VIDEO_EXTENSIONS, {".3gp", ".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mts", ".webm"})
-        self.assertEqual(formats.AUDIO_EXTENSIONS, {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav"})
+        self.assertEqual(formats.AUDIO_EXTENSIONS, {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"})
         self.assertEqual(len(formats.RAW_EXTENSIONS), 38)
         self.assertEqual(MEDIA_EXTENSIONS, formats.IMPORTABLE_EXTENSIONS)
         self.assertEqual(SUPPORTED_IMAGE_EXTS, {".bmp", ".gif", ".jpg", ".jpeg", ".jfif", ".jpe", ".insp", ".png", ".psd", ".webp", ".tif", ".tiff"})

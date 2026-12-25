@@ -10,7 +10,9 @@ export function showCatalogSources() {
   window.dispatchEvent(new Event("afterframe:catalog-sources"));
 }
 
-const apps = { lightroom: "Lightroom Classic", captureOne: "Capture One" };
+const apps = { lightroom: "Lightroom Classic", captureOne: "Capture One", trackcrate: "TrackCrate" };
+// TrackCrate is a Mac app, and its catalogs name files by their Mac paths.
+const offered = Object.entries(apps).filter(([kind]) => kind !== "trackcrate" || api.platform === "darwin");
 
 export default function CatalogSources({ target, onApplied, onShow }) {
   const { t } = useTranslation("app", { keyPrefix: "sources" });
@@ -92,9 +94,9 @@ export default function CatalogSources({ target, onApplied, onShow }) {
       {error && <p role="alert" className="rounded-lg bg-amber-500/10 p-3 text-amber-600">{t(error)}</p>}
       {!preview && error !== "target" && <>
         <p className="leading-5">{t("direction")} {t("hint")}</p>
-        <div className="grid grid-cols-2 gap-3">
-          {Object.entries(apps).map(([kind, name]) => (
-            <Button key={kind} variant="tint" className="min-h-12" disabled={!!busy} onClick={() => request("preview", { kind })}>
+        <div className="flex gap-3">
+          {offered.map(([kind, name]) => (
+            <Button key={kind} variant="tint" className="min-h-12 flex-1" disabled={!!busy} onClick={() => request("preview", { kind })}>
               <ArrowDownToLine size={15} /> {name}
             </Button>
           ))}

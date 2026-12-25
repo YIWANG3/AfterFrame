@@ -53,7 +53,7 @@ class SourceTest(unittest.TestCase):
             db.commit()
 
     def sql(self, text):
-        with closing(sqlite3.connect(self.src)) as db:
+        with closing(sqlite3.connect(self.src / "catalog.sqlite3" if self.src.is_dir() else self.src)) as db:
             db.executescript(text)
             db.commit()
 
@@ -236,6 +236,81 @@ class SourceTest(unittest.TestCase):
         self.sql("UPDATE ZPATHLOCATION SET ZRELATIVEPATH='../' WHERE Z_PK=2")
         self.assertIsNone(read(self.src).photos["b"].path)
         self.assertEqual(self.preview()["stats"]["offline"], 1)
+
+    def trackcrate(self):
+        """A package as TrackCrate writes it, beside its music folder: one song there, one gone, and a cover."""
+        songs = self.root / "BGM"
+        songs.mkdir()
+        fixture = Path(__file__).resolve().parents[1] / "apps/desktop/e2e/fixtures/formats/tone.opus"
+        song = songs / "夜 Night [ABC].opus"
+        song.write_bytes(fixture.read_bytes())
+        self.src = self.root / "Songs.tccatalog"
+        self.src.mkdir()
+        self.sql("""
+            CREATE TABLE tc_info(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO tc_info VALUES('format_version','1'),('catalog_uuid','songs-uuid'),('music_folder','BGM');
+            CREATE TABLE assets(asset_id TEXT PRIMARY KEY, asset_type TEXT, canonical_path TEXT, metadata_json TEXT);
+            CREATE TABLE asset_tags(asset_id TEXT, tag TEXT, source TEXT);
+            INSERT INTO asset_tags VALUES('audio_song','Ambient','file'),('audio_song','Lo-Fi','file');
+        """)
+        with closing(sqlite3.connect(self.src / "catalog.sqlite3")) as db:
+            db.executemany("INSERT INTO assets VALUES(?,?,?,?)", [
+                ("audio_song", "audio", str(song), '{"title": "Night"}'),
+                ("audio_gone", "audio", str(songs / "gone.opus"), "{}"),
+                ("image_cover", "image", str(self.root / "a.jpg"), "{}"),
+            ])
+            db.commit()
+        return song
+
+    def package(self):
+        return {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.src.iterdir()}
+
+    def test_trackcrate_songs_are_imported_in_place_and_the_package_is_untouched(self):
+        song = self.trackcrate()
+        before = self.package()
+        self.assertEqual({key: photo.versions[0].name for key, photo in read(self.src).photos.items()},
+                         {"audio_song": "Night", "audio_gone": "gone"})
+        stats = self.preview()["stats"]
+        self.assertEqual((stats["photos"], stats["added"], stats["offline"]), (2, 1, 1))
+        self.assertEqual(self.apply()["added"], 1)
+        self.assertEqual(self.rows("SELECT asset_type,canonical_path FROM assets"), [("audio", str(song))])
+        self.assertEqual(self.rows("SELECT tag,source FROM asset_tags ORDER BY tag"), [("Ambient", "catalog"), ("Lo-Fi", "catalog")])
+        # Checked again by its id, the way the linked list does it.
+        source, = run(self.db, self.catalog, {"action": "list"})["sources"]
+        self.assertEqual((source["kind"], source["path"]), ("trackcrate", str(self.src)))
+        stats = run(self.db, self.catalog, {"action": "preview", "id": source["id"]})["stats"]
+        self.assertEqual((stats["added"], stats["existing"], stats["changed"]), (0, 1, 0))
+        self.assertEqual(self.package(), before)
+
+    def test_trackcrate_follows_a_moved_song_a_removed_tag_and_a_song_that_comes_back(self):
+        song = self.trackcrate()
+        self.apply()
+        asset = self.rows("SELECT asset_id FROM assets")
+        moved = song.rename(song.with_name("Night.opus"))
+        self.sql(f"UPDATE assets SET canonical_path='{moved}' WHERE asset_id='audio_song'; DELETE FROM asset_tags WHERE tag='Lo-Fi'")
+        self.assertEqual(self.apply()["changed"], 1)
+        self.assertEqual(self.rows("SELECT asset_id FROM assets"), asset)
+        self.assertEqual(self.rows("SELECT canonical_path FROM assets"), [(str(moved),)])
+        self.assertEqual(self.rows("SELECT tag FROM asset_tags"), [("Ambient",)])
+        moved.with_name("gone.opus").write_bytes(moved.read_bytes() + b"another song")
+        stats = self.apply()
+        self.assertEqual((stats["added"], stats["offline"]), (1, 0))
+
+    def test_trackcrate_refuses_a_newer_format_a_missing_identity_and_a_write_in_progress(self):
+        self.trackcrate()
+        request = {"action": "preview", "path": str(self.src)}
+        journal = self.src / "catalog.sqlite3-journal"
+        journal.touch()
+        self.assertEqual(command(self.db, self.catalog, request), {"error": "busy"})
+        journal.unlink()
+        for change in ("UPDATE tc_info SET value='2' WHERE key='format_version'",
+                       "UPDATE tc_info SET value='1' WHERE key='format_version'; DELETE FROM tc_info WHERE key='catalog_uuid'",
+                       "DROP TABLE tc_info"):
+            self.sql(change)
+            self.assertEqual(command(self.db, self.catalog, request), {"error": "schema"})
+        (self.src / "catalog.sqlite3").unlink()
+        self.assertEqual(command(self.db, self.catalog, request), {"error": "unavailable"})
+        self.assertFalse(self.rows("SELECT * FROM assets"))
 
     def test_raw_pair_and_change_of_representative(self):
         from media_workspace.db import raw_pairs

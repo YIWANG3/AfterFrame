@@ -131,7 +131,7 @@ class AudioTest(unittest.TestCase):
         with patch("media_workspace.exiftool.shared", return_value=None), patch("media_workspace.ffmpeg_video.find_tools", return_value=None):
             self.assertEqual(audio.probe(self.track)["duration"], 1.5)
             resolve_image_batch(self.conn, [self.folder])
-        self.assertEqual(len(db.list_image_assets(self.conn, "all", filters={"asset_type": "audio"})), 6)
+        self.assertEqual(len(db.list_image_assets(self.conn, "all", filters={"asset_type": "audio"})), 7)
         self.assertFalse(db.list_image_assets(self.conn, "all", filters={"asset_type": ["image", "video", "raw"]}))
 
     def test_utf8_wav_titles_with_no_declared_code_page_and_western_tags(self):
@@ -150,6 +150,15 @@ class AudioTest(unittest.TestCase):
             patch("media_workspace.ffmpeg_video._probe_json", return_value={"streams": streams}),
         ):
             self.assertEqual(audio.probe(self.folder / "song.mp3")["duration"], 90.5)
+
+    def test_opus_length_is_known_without_ffprobe(self):
+        track = Path(__file__).resolve().parents[1] / "apps/desktop/e2e/fixtures/formats/tone.opus"
+        with patch("media_workspace.exiftool.shared", return_value=None), patch("media_workspace.ffmpeg_video.find_tools", return_value=None):
+            self.assertAlmostEqual(audio.probe(track)["duration"], 3, places=2)
+            damaged = self.folder / "damaged.opus"
+            for size in (0, 20, 60):
+                damaged.write_bytes(track.read_bytes()[:size])
+                self.assertEqual(audio.probe(damaged), {})
 
     def test_picture_reported_only_by_ffprobe_is_copied_without_decoding_video(self):
         path = self.folder / "song.ogg"

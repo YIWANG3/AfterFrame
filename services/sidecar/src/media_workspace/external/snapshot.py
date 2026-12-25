@@ -142,15 +142,19 @@ def snapshot(path: Path, expected: str | None = None) -> Iterator[tuple[Tables, 
 def read(path: Path, expected: str | None = None) -> Snapshot:
     from .capture_one import capture_one, database
     from .lightroom import lightroom
+    from .trackcrate import trackcrate
 
     path = path.resolve()
-    kind = "lightroom" if path.suffix.lower() == ".lrcat" else "captureOne"
+    kind = {".lrcat": "lightroom", ".tccatalog": "trackcrate"}.get(path.suffix.lower(), "captureOne")
     if kind == "captureOne":
         path = database(path)
-    with snapshot(path, expected) as (tables, token):
+    # A TrackCrate source is stored as its package, whose name is the one the user gave it.
+    with snapshot(path / "catalog.sqlite3" if kind == "trackcrate" else path, expected) as (tables, token):
         data = Snapshot(kind, path, token)
         if kind == "lightroom":
             lightroom(tables, data)
+        elif kind == "trackcrate":
+            trackcrate(tables, data)
         else:
             capture_one(tables, data)
         if data.photos and all(not key.startswith("local:") for key in data.photos):
