@@ -787,9 +787,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // loaded key is set first so the browse effect sees "already showing this".
   // `rows`: the rows the grid shows from now on, set in the same batch, and
   // `offset`, how far into the scope they reach; null when they come later.
-  function installLoadedScope(next, { keepRows = false, rows = null, offset = 0 } = {}) {
+  // `indexed`: they are every row, as the contact sheet has them.
+  function installLoadedScope(next, { keepRows = false, rows = null, offset = 0, indexed = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
-    if (!keepRows) setIndexedScope(null);
+    if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
     setTypedQuery(next.query);
     replaceScope(next);
@@ -917,50 +918,67 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
 
   // Agent-driven reveal (MCP show_in_app): reset to the unfiltered library,
   // page through until the requested ids are loaded (bounded scan), then
-  // select the first one. Returns {found, missing} for the agent's report.
+  // select the first one. In the contact sheet, which shows every photo and
+  // loads no further pages, every row is read instead, at once. Returns
+  // {found, missing} for the agent's report.
   async function revealAssets(assetIds) {
     const wanted = new Set((assetIds || []).filter(Boolean));
     if (!wanted.size) return { found: [], missing: [] };
     const target = { ...DEFAULT_SCOPE, sort: scopeRef.current.sort };
-    installLoadedScope(target);
+    const whole = dense;
+    installLoadedScope(target, { indexed: whole });
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
+    pageRequestRef.current = whole ? 0 : requestId;
+    const selections = relatedNavigationRef.current;
     const releaseReveal = holdReveal(requestId);
     setBrowserLoading(true);
     try {
       const MAX_PAGES = 12; // bounded: scans at most MAX_PAGES * PAGE_SIZE assets
-      const collected = [];
+      let collected = [];
+      let complete = collected; // those of them that came with everything in them
       const found = [];
+      const find = (rows) => {
+        for (const { asset_id: id } of rows) if (wanted.delete(id)) found.push(id);
+      };
       let offset = 0;
       let lastPageFull = false;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const payload = await api.browseImages({
-          status: "all",
-          limit: PAGE_SIZE,
-          offset,
-          sort: target.sort || undefined,
-        });
-        collected.push(...payload);
-        offset += payload.length;
-        for (const item of payload) {
-          if (wanted.has(item.asset_id)) {
-            wanted.delete(item.asset_id);
-            found.push(item.asset_id);
-          }
+      const browse = (options) => api.browseImages({ status: "all", sort: target.sort || undefined, offset, ...options });
+      if (whole) {
+        // isCurrent: to its end even when superseded, to tell the agent.
+        ({ rows: collected, complete, served: offset } = await readGalleryRows(
+          (read) => browse({ packedIndex: true, ...read }),
+          { limit: PAGE_SIZE, pageSize: PAGE_SIZE, expanded: true, dense: true, previous: null, isCurrent: () => true },
+        ));
+        find(collected);
+      } else {
+        for (let page = 0; page < MAX_PAGES; page += 1) {
+          const payload = await browse({ limit: PAGE_SIZE });
+          collected.push(...payload);
+          offset += payload.length;
+          find(payload);
+          lastPageFull = payload.length === PAGE_SIZE;
+          if (!wanted.size || !lastPageFull) break;
         }
-        lastPageFull = payload.length === PAGE_SIZE;
-        if (!wanted.size || !lastPageFull) break;
       }
+      const primary = found[0] || null;
       if (browserRequestIdRef.current !== requestId) {
+        // Superseded by another read of this same place, such as the zoom
+        // out to the contact sheet, which wants every row: that one brings the
+        // photo, and it is still to be selected. Unless a later reveal has the
+        // gallery, or something was selected or another place opened since.
+        const mine = revealRef.current === requestId && relatedNavigationRef.current === selections
+          && scopeKeyOf(scopeRef.current) === scopeKeyOf(target);
+        if (primary && mine) setSelectedAssetId(primary);
         return { found, missing: [...wanted] };
       }
-      seedAnnotations(collected);
-      seedTags(collected);
+      seedAnnotations(complete);
+      seedTags(complete);
       setItems(appendPage([], collected));
       setBrowserOffset(offset);
+      if (!lastPageFull) pageRequestRef.current = 0;
       setBrowserHasMore(lastPageFull);
       setBrowserReady(true);
-      const primary = found[0] || null;
       if (primary) {
         setSelectedAssetId(primary);
         await loadDetail(primary);
