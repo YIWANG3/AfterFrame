@@ -720,6 +720,39 @@ describe("an element of a template", () => {
     expect(middle(h, id)).toEqual(moved(before, { dx: 0.1 }));
   });
 
+  it("goes on following its band along the axis it was not moved along", () => {
+    const [h, untouched] = [made({ template: "bar-full" }), made({ template: "bar-full" })];
+    atOnce(h, ["frame/model"], { dx: 0.02, dy: 0 });
+    for (const edit of [h, untouched]) {
+      edit.command((doc) => {
+        const { size } = boardOf(doc);
+        const deeper = patchBoard(doc, { size: { ...size, pad: { ...size.pad, bottom: size.pad.bottom * 2 } } });
+        return setGeometry(deeper, geometryFromLegacy({ quarterTurns: 1 }));
+      });
+    }
+    const [[x, y], [atX, atY]] = [middle(h, "frame/model"), middle(untouched, "frame/model")];
+    expect(y).toBe(atY);
+    expect(x).not.toBeCloseTo(atX, 3);
+  });
+
+  it("moved, and back along one axis, has the pin of the other alone; along the other too, has both", () => {
+    const h = made({ template: "bar-full" });
+    const { doc } = h.live;
+    const drag = gesture(h, ["frame/model"]);
+    drag({ dx: 0.1, dy: -0.2 });
+    expect(Object.keys(overrideOf(h, "model").place).sort()).toEqual(["h", "of", "v"]);
+    drag({ dx: 0.05, dy: 0 });
+    expect(Object.keys(overrideOf(h, "model").place).sort()).toEqual(["h", "of"]);
+    // And on from there, there and back, is what it was.
+    const { place } = overrideOf(h, "model");
+    const again = gesture(h, ["frame/model"]);
+    again({ dx: 0.1, dy: 0.01 });
+    again({ dx: 0, dy: 0 });
+    expect(overrideOf(h, "model")).toEqual({ place });
+    drag({ dx: 0, dy: 0 });
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+  });
+
   it("keeps what else is changed of it, and is left alone once the template is another", () => {
     const h = made({ template: "bar-full" });
     h.command((doc) => patchOverride(doc, "lens", { text: "a lens", locked: true }));

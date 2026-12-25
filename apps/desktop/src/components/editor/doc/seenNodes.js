@@ -3,14 +3,21 @@
 // stored, nothing filled in: where a node is, and its sizes, in the unit of what it is on.
 // A template's element is seen as its instance is laid out (layout.resolved).
 //
+// And as a panel shows one: with its sizes against the output (shownNode).
+//
 // `layout` is resolveArtboard's, with the `colors` the app gives where it has them
-// (doc/frameColors.js): the history's (transition.layoutOf), or a whole one.
+// (doc/frameColors.js): the history's (transition.layoutOf), or a whole one. `ctx` is a
+// history's contextOf(doc), with its `layoutOf`.
 
-import { valueEquals } from "../../../../shared/editDocument.mjs";
+import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
+import { layerSize } from "../layerSizeFields";
 import { withLaidOutWords } from "./bindings";
 import { isLayer } from "./boardLayers";
-import { componentOf, frameOf } from "./frameCommands";
+import { componentOf, frameOf, replaceOnBoard } from "./frameCommands";
+import { sizeWays } from "./nodeSizes";
 import { placeIn, shownLeaves } from "./nodeTree";
+import { resolveInstance } from "./resolveInstance";
+import { near, whole } from "./same";
 
 // What the layout has of a node on the artboard.
 function saidBy(layout, { id, src }) {
@@ -114,4 +121,102 @@ export function seenLeaves(doc, layout) {
     ...shownLeaves(children.find(({ id }) => id === driver)?.children ?? []),
     ...onBoard.filter(({ place }) => place),
   ].map((node) => seenOf(node, layout));
+}
+
+// ── An element, wherever it is ───────────────────────────────────────────────
+
+const shownFrames = new WeakMap(); // a template's instance that is hidden → it shown
+
+/**
+ * The layout an element ("frame/model") is read in, and written in: `ctx`'s. But the artboard
+ * goes round no camera that is hidden, and the lines in its margins would be somewhere else:
+ * one of its is read as if the template were shown, as it is again once it is.
+ */
+export function layoutShowing(doc, id, ctx) {
+  const frame = frameOf(doc);
+  if (!frame || frame.visible !== false || !frame.params.mockup || !id.startsWith(`${frame.id}/`)) return ctx.layout;
+  // The same object for as long as the hidden one is: laid out once.
+  const shown = memoOf(shownFrames, frame, () => ({ ...frame, visible: true }));
+  return ctx.layoutOf(replaceOnBoard(doc, shown));
+}
+
+// The colours the app gives an element, and the logo in one of them (frameColors.withColors).
+const GIVEN_COLOURS = ["fillColor", "shadowColor", "tint", "src"];
+const placedParts = new WeakMap(); // layout → its template's elements, all of them on the artboard
+
+/**
+ * An element of the template as it is seen, but on the artboard also where it is on the photo:
+ * with its `place` there and its sizes in R, which is what its override says of it. Null where
+ * there is none to see (seenNode), and of what is no element. A wash has no place.
+ */
+export function partOnBoard(doc, id, ctx) {
+  const layout = layoutShowing(doc, id, ctx);
+  const part = seenNode(doc, id, layout);
+  if (!part?.element) return null;
+  if (part.place || part.type === "shape") return part;
+  const frame = frameOf(doc);
+  const parts = memoOf(placedParts, layout, () => resolveInstance(frame, componentOf(doc, frame), layout, ctx.env, { onBoard: true }));
+  const colours = Object.fromEntries(GIVEN_COLOURS.filter((field) => field in part).map((field) => [field, part[field]]));
+  return { ...parts.find((other) => other.id === id), ...colours };
+}
+
+// ── As a panel shows it ──────────────────────────────────────────────────────
+
+// How wide a picture on the photo is that says nothing of it, of the photo's width.
+const NO_SCALE = 0.4;
+
+const widthOf = ({ matrix: [a, , , b] }) => Math.hypot(a, b);
+
+/**
+ * The node of this id as a panel shows it, and setLook takes it (fieldCommands.js): as it is
+ * seen, but its sizes in 1/1920 of the output's width (nodeSizes.js), where a photo on its own
+ * says nothing of one it has not; a picture's own is its `width`, a fraction of the same, and
+ * not `scale` or `height`. A size or an angle that is a whole number but for its last digits
+ * is that number. Null where seenNode is.
+ * @returns {object} with `side`: "photo" | "board", what it is on. A template's element says
+ *   which it is of (`element`): one on the photo is not attached to it
+ */
+export function shownNode(doc, id, ctx) {
+  const layout = layoutShowing(doc, id, ctx);
+  const seen = seenNode(doc, id, layout);
+  if (!seen) return null;
+  const side = placeIn(doc, id)?.side ?? (seen.place ? "board" : "photo");
+  const ways = sizeWays(ctx);
+  const way = seen.place ? ways.placed : ways.attached;
+  const { scale, width: _width, height: _height, ...node } = seen;
+  const shown = { ...node, side };
+  if (node.rotation !== undefined) shown.rotation = whole(node.rotation);
+  for (const field of LAYER_SIZE_FIELDS[node.type] ?? []) {
+    if (!way.isSame || node[field] !== undefined) shown[field] = whole(way.shown(layerSize(node, field)));
+  }
+  // The glow of one that says nothing of it is as wide as any other's, though a camera that is
+  // hidden has it laid out on another artboard than the one it is shown on.
+  const none = layerSize({}, "glowBlur");
+  if (layout !== ctx.layout && near(node.glowBlur, none * layout.size.w)) shown.glowBlur = none;
+  if (node.type === "image") shown.width = whole(way.shown(node.place ? widthOf(layout.boxes[id]) : scale ?? NO_SCALE));
+  return shown;
+}
+
+// ── What a node says ─────────────────────────────────────────────────────────
+
+// What a node has beside how it looks: which element it was, whether it is shown and locked,
+// whose its colour is, and what only a photo has.
+const UNSAID = new Set([
+  "element", "visible", "locked", "blend", "autoColor", "adjustments", "masks", "geometry", "sourceVersions", "style", "fit", "process", "matte",
+]);
+
+/** A node with only what it says of how it looks: what a copy of it takes along, and what two
+ *  are told apart by. A wash is not turned, and words that are bound say to what, not to whose
+ *  data nor what came of it last. */
+export function saidOf(node) {
+  const said = Object.fromEntries(Object.entries(node).filter(([field]) => !UNSAID.has(field)));
+  if (node.type === "shape") {
+    delete said.shape;
+    delete said.rotation;
+  }
+  if (node.bind) {
+    const { from: _from, resolved: _resolved, ...bind } = node.bind;
+    said.bind = bind;
+  }
+  return said;
 }

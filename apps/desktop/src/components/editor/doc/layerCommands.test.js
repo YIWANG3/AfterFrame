@@ -468,6 +468,14 @@ describe("deleteNodes", () => {
     expect(childIds(without(["frame", "own"]), "g3")).toEqual(["mine"]);
   });
 
+  it("takes away one in a group in another, with each that leaves empty, and no other that was", () => {
+    let doc = gathered(gathered(docOf(), ["s"], createGroup({ id: "inner" })), ["inner"], createGroup({ id: "outer" }));
+    doc = deepFreeze(withChildren(doc, "outer", [...childrenOf(doc, "outer"), createGroup({ id: "empty" })]));
+    const out = deleteNodes(doc, ["s"]);
+    expect([attachedIds(out), childIds(out, "outer")]).toEqual([["a", "outer", "b"], ["empty"]]);
+    sound(out);
+  });
+
   it("leaves a group that had nothing in it", () => {
     const doc = deepFreeze(withChildren(groupedDoc(), "g2", []));
     expect(childIds(deleteNodes(doc, ["b"]), "g1")).toEqual(["a", "g2"]);
@@ -487,6 +495,15 @@ describe("deleteNodes", () => {
     expect(photoOf(deleteNodes(doc, ["a"])).masks).toEqual([]);
     const soft = deepFreeze(patchFeather(doc, 0.3));
     expect(featherOf(deleteNodes(soft, ["a"]))).toBe(0.3);
+  });
+
+  // Shown again, it is behind the subject again.
+  it("keeps the depth mask of one behind the subject that is hidden, by its own eye or its group's", () => {
+    const [doc, inGroups] = [deepFreeze(setShown(docOf(), ["a"], false)), deepFreeze(setShown(groupedDoc(), ["g1"], false))];
+    for (const [from, id] of [[doc, "b"], [doc, "s"], [inGroups, "b"]]) {
+      expect(photoOf(from).masks).toHaveLength(1);
+      expect(photoOf(deleteNodes(from, [id])).masks).toBe(photoOf(from).masks);
+    }
   });
 
   it("takes away a hidden one, and keeps those hidden that it does not name", () => {

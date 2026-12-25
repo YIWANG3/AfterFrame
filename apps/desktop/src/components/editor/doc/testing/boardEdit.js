@@ -46,7 +46,7 @@ export function openBoard({ s1 = S1, exif = EXIF["Canon R5"], env: more, layOut 
   const layersOf = ({ onPhoto, onBoard }) => [...onPhoto, ...onBoard];
 
   const edit = {
-    blobs, board,
+    blobs, board, env,
     get doc() { return live; },
     get head() { return head(); },
     /** How many steps there are, and how often anything was laid out. */

@@ -1,7 +1,11 @@
 // The units of a node's sizes: as they are stored, and as they are shown.
 
 import { describe, expect, it } from "vitest";
+import { LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { attachedFromLegacy, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 import { sizeWays } from "./nodeSizes";
+import { shownBasisOf } from "./shownBasis";
 import { geometry, margins, opened } from "./testing/edit";
 
 // 6000 × 4000. A size on the photo is 1/1920 of its 6000 px; one on the artboard is 1/1920 of
@@ -43,5 +47,64 @@ describe("the ways between a size as it is stored and as it is shown", () => {
     expect(placed.stored(60)).toBeCloseTo(90, 9);
     // What a node there has none of is written out as its default.
     expect(placed.isSame).toBe(false);
+  });
+});
+
+// Held against the way they went when a panel wrote v1 layers, to the last bit: a size is
+// stored in a document, and one that is off in its last digit is another edit. Those functions
+// go with the v1 layers, and this with them.
+describe("the ways of the v1 layers", () => {
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const between = (from, to) => from + (to - from) * random();
+  const pick = (items) => items[Math.floor(random() * items.length)];
+  const SIDES = ["top", "right", "bottom", "left"];
+  const sizes = () => Object.fromEntries(LAYER_SIZE_FIELDS.text.map((field) => [field, pick([between(0.1, 400), Math.ceil(between(1, 200)), -between(1, 30)])]));
+  const TEXT = { type: "text", text: "a", x: 0.4, y: 0.6, rotation: 0 };
+
+  // A photo of any shape, turned, straightened and cut, with margins or none, as a history has it.
+  function anyCtx() {
+    const s1 = { w: Math.round(between(500, 9000)), h: Math.round(between(500, 9000)) };
+    const [w, h] = random() < 0.3 ? [1, 1] : [between(0.1, 0.9), between(0.1, 0.9)];
+    const of = {
+      orient: { q: Math.floor(random() * 4), flop: random() < 0.5 }, angle: w < 1 && random() < 0.4 ? between(-20, 20) : 0,
+      crop: { cx: between(w / 2, 1 - w / 2), cy: between(h / 2, 1 - h / 2), w, h },
+    };
+    const pad = Object.fromEntries(SIDES.map((side) => [side, 0]));
+    if (random() < 0.6) for (const side of SIDES) pad[side] = pick([0, between(0, 0.6)]);
+    const frames = makeFrames(of, { s1 });
+    const short = Math.min(frames.s3.w, frames.s3.h);
+    const box = { x: pad.left, y: pad.top, w: frames.s3.w / short, h: frames.s3.h / short };
+    const layout = { size: { w: box.w + pad.left + pad.right, h: box.h + pad.top + pad.bottom }, pad, photo: { box }, texts: {}, logos: {}, boxes: { p: { matrix: [0.2, 0, 0.5, 0, 0.1, 0.5, 0, 0, 1] } } };
+    return { geometry: of, s1, layout, frames };
+  }
+
+  it("are these, bit for bit, on 100,000 sizes at random", () => {
+    const board = { w: 2, h: 2, left: 0, top: 0 };
+    let held = 0;
+    const others = [];
+    const hold = (what, now, was) => {
+      for (const field of LAYER_SIZE_FIELDS.text) {
+        held += 1;
+        if (!Object.is(now[field], was[field])) others.push([what, field, now[field], was[field]]);
+      }
+    };
+    const through = (way, of) => Object.fromEntries(LAYER_SIZE_FIELDS.text.map((field) => [field, way(of[field])]));
+    while (held < 100000) {
+      const { geometry: of, s1, layout, frames } = anyCtx();
+      const { attached, placed } = sizeWays({ frames, layout });
+      const basis = shownBasisOf({ geometry: of, s1, layout });
+      const [node, typed] = [{ ...TEXT, ...sizes() }, { ...TEXT, id: "p", ...sizes() }];
+      const [stored] = basis.fromDisplay([typed]);
+      const [on, p] = [{ ...node, id: "on", anchor: { u: 0.5, v: 0.5 }, occlusion: null }, { ...node, id: "p", place: {} }];
+      hold("attached, shown", through(attached.shown, node), basis.toDisplay([legacyFromNode(on, frames, layout)])[0]);
+      hold("attached, stored", through(attached.stored, typed), attachedFromLegacy(stored, frames));
+      hold("placed, shown", through(placed.shown, node), basis.toDisplay([legacyFromNode(p, frames, layout)])[0]);
+      hold("placed, stored", through(placed.stored, typed), placedFromLegacy(stored, frames, board, { measure: () => 1 }));
+    }
+    expect(others.slice(0, 5)).toEqual([]);
   });
 });

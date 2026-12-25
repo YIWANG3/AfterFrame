@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { createGroup, deepFreeze } from "../../../../shared/editDocument.mjs";
+import { LAYER_SIZE_FIELDS, createGroup, deepFreeze } from "../../../../shared/editDocument.mjs";
+import { affine } from "../../../../shared/editGeometry.mjs";
 import { corpusEnv, corpusGroups } from "../render/testing/saveCorpus";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { layOutColoured } from "./boardLayout";
-import { patchBoard, photoOf, setNodeFields } from "./commands";
+import { placedCentre } from "./boxes";
+import { patchBoard, photoOf, reorderChildren, setNodeFields } from "./commands";
 import { frameOf, patchOverride, setHidden } from "./frameCommands";
 import { setShown } from "./layerCommands";
+import { resolveArtboard } from "./layout";
+import { sizeWays } from "./nodeSizes";
 import { gathered } from "./nodeTree";
 import { logoRefOfPicture, pictureToLegacy } from "./pictures";
-import { seenLeaves, seenNode, seenOf } from "./seenNodes";
+import { layoutShowing, partOnBoard, saidOf, seenLeaves, seenNode, seenOf, shownNode } from "./seenNodes";
 import { EXIF, envOf } from "./testing/todaysFrame";
 import { UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText } from "./testing/boardEdit";
 import { crowded, inGroups } from "../render/testing/groupedDocs";
@@ -21,6 +25,7 @@ const group = (doc, ids, id = "pair") => gathered(doc, ids, createGroup({ id }))
 /** An edit as the history reads it: laid out with the colours the app gives. */
 const open = (options) => openBoard({ ...options, layOut: layOutColoured });
 const layoutOf = ({ board, doc }) => board.layoutOf(doc);
+const ctxOf = ({ board, env, doc }) => ({ ...board.contextOf(doc), env, layoutOf: board.layoutOf });
 const idsOf = (nodes) => nodes.map(({ id }) => id);
 
 // ── One node ─────────────────────────────────────────────────────────────────
@@ -41,6 +46,23 @@ describe("a node as it is seen", () => {
     const [on] = photoOf(edit.doc).children;
     expect(seenNode(edit.doc, "on", layout)).toEqual({ ...on, text: "Canon EOS R5" });
     expect(seenNode(edit.doc, "mine", layout).text).toBe("Canon EOS R5");
+  });
+
+  // Until the photo's EXIF is at hand it says the words another camera gave it; then what the
+  // EXIF says, wherever it is read.
+  it("has the words the layout has, before the photo's EXIF comes and after", () => {
+    const edit = open().attach(bound({ text: "Leica Q3" }));
+    const wordsNow = () => {
+      const layout = layoutOf(edit);
+      const ctx = ctxOf(edit);
+      return [seenNode(edit.doc, "on", layout), seenLeaves(edit.doc, layout)[0], shownNode(edit.doc, "on", ctx)].map(({ text }) => text).concat(layout.texts.on, layOutColoured(edit.doc, edit.env).texts.on);
+    };
+    const { exif } = edit.env;
+    edit.surroundings({ exif: {} });
+    expect(new Set(wordsNow())).toEqual(new Set(["Leica Q3"]));
+    edit.surroundings({ exif });
+    expect(new Set(wordsNow())).toEqual(new Set(["Canon EOS R5"]));
+    expect(photoOf(edit.doc).children[0].text).toBe("Leica Q3");
   });
 
   it("has the camera's logo, as large as that is, and the colours the app gives there", () => {
@@ -221,11 +243,198 @@ describe("what is drawn of a document", () => {
     expect(drawn()).toEqual(["wash"]);
   });
 
+  it("is in the order there is, once that is another", () => {
+    const edit = openBoard().margins({ bottom: 0.3 }).attach(createDefaultLayer({ id: "a" })).attach(createDefaultLayer({ id: "b" })).add(ownText({ id: "f" }));
+    edit.run((doc) => reorderChildren(doc, photoOf(doc).id, ["b", "a"]));
+    expect(idsOf(seenLeaves(edit.doc, layoutOf(edit)))).toEqual(["b", "a", "f"]);
+  });
+
   it("is without a logo this photo's camera has none of", () => {
     const edit = framed("bar-id", { exif: UNKNOWN_CAMERA }).add(ownLogo(), createStickerLayer({ stickerPath: "data:dot", naturalWidth: 10, naturalHeight: 10 }, { id: "dot", x: 0.5, y: 1.05, scale: 0.02 }));
     const drawn = idsOf(seenLeaves(edit.doc, edit.board.layoutOf(edit.doc)));
     expect(drawn).toContain("dot");
     expect(drawn).not.toContain("cam");
     expect(drawn).not.toContain("frame/logo");
+  });
+});
+
+// ── As a panel shows it ──────────────────────────────────────────────────────
+
+describe("a node as a panel shows it", () => {
+  const CROP = { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 };
+  const PAD = { top: 0.1, right: 0.2, bottom: 0.1, left: 0.2 };
+  // 6000 × 4000, cropped to 3600 × 2400, with these margins 3600 + 0.4 × 2400 = 4560 px wide.
+  const K = 6000 / 4560;
+  const text = (more) => createDefaultLayer({ id: "t", text: "Tokyo", x: 0.5, y: 0.5, fontSize: 100, strokeWidth: 2, shadowX: 3, shadowY: 4, shadowBlur: 8, glowBlur: 24, tracking: 0.05, opacity: 90, ...more });
+  const sticker = () => createStickerLayer({ stickerPath: "data:dot", naturalWidth: 90, naturalHeight: 30 }, { id: "s", x: 0.4, y: 0.6, scale: 0.2, outlineWidth: 6, shadowX: 1, shadowY: 8, shadowBlur: 20, glowBlur: 30 });
+  const attached = (geometry) => {
+    const edit = openBoard();
+    if (geometry) edit.geometry({ ...photoOf(edit.doc).geometry, ...geometry });
+    return edit.attach(text()).attach(sticker()).attach(wash());
+  };
+  const shownIn = (edit, id) => shownNode(edit.doc, id, ctxOf(edit));
+  const storedIn = (edit, id) => photoOf(edit.doc).children.find((node) => node.id === id);
+
+  it("is on a photo alone as it is stored, a picture by its width, and says which side it is on", () => {
+    const edit = attached();
+    const { scale, ...node } = storedIn(edit, "s");
+    expect(shownIn(edit, "t")).toEqual({ ...storedIn(edit, "t"), side: "photo" });
+    expect(shownIn(edit, "s")).toEqual({ ...node, width: scale, side: "photo" });
+    expect(shownIn(edit, "w")).toBeNull();
+    expect(shownIn(edit, "wash")).toEqual({ ...storedIn(edit, "wash"), side: "photo" });
+  });
+
+  it("has every size against the output: a margin and a crop rescale them together, and nothing that is none", () => {
+    const edit = attached({ crop: CROP }).margins(PAD);
+    for (const [id, type] of [["t", "text"], ["s", "image"]]) {
+      const [node, shown] = [storedIn(edit, id), shownIn(edit, id)];
+      for (const field of LAYER_SIZE_FIELDS[type]) expect(shown[field], field).toBeCloseTo(node[field] * K, 9);
+      expect(shown.opacity).toBe(node.opacity);
+    }
+    expect(shownIn(edit, "s").width).toBeCloseTo(0.2 * K, 9);
+    expect(shownIn(edit, "s").outlineWidth).toBe(6);
+    expect(shownIn(edit, "t").tracking).toBe(0.05);
+    expect(shownIn(edit, "wash")).toEqual({ ...storedIn(edit, "wash"), side: "photo" });
+  });
+
+  it("without margins is against the crop, and panned or turned over it is the same", () => {
+    const half = { cx: 0.25, cy: 0.5, w: 0.5, h: 1 };
+    for (const geometry of [{ crop: half }, { crop: { ...half, cx: 0.6 } }, { crop: half, orient: { q: 2, flop: false } }]) {
+      const edit = openBoard();
+      edit.geometry({ ...photoOf(edit.doc).geometry, ...geometry }).attach(text());
+      expect(shownIn(edit, "t").fontSize).toBeCloseTo(200, 9);
+      expect(shownIn(edit, "t").glowBlur).toBeCloseTo(48, 9);
+    }
+  });
+
+  it("has the glow it is drawn with where it says nothing of one, but on a photo alone", () => {
+    for (const [edit, glow] of [[attached({ crop: CROP }).margins(PAD), 24 * K], [attached(), undefined]]) {
+      edit.run((doc) => setNodeFields(setNodeFields(doc, "t", { glowBlur: undefined, shadowBlur: undefined }), "s", { scale: undefined }));
+      expect(shownIn(edit, "t").glowBlur).toEqual(glow && expect.closeTo(glow, 9));
+      expect(shownIn(edit, "t").shadowBlur).toBe(glow && 0);
+      expect(shownIn(edit, "s").width).toBeCloseTo(glow ? 0.4 * K : 0.4, 9);
+    }
+  });
+
+  it("is as large as its box is of the artboard, on it, and a template's element so too", () => {
+    const edit = framed("bar-full").add(ownText({ fontSize: 40 }), ownSticker());
+    const { boxes, size, resolved } = layoutOf(edit);
+    const wide = (id) => Math.hypot(boxes[id].matrix[0], boxes[id].matrix[3]) / size.w;
+    for (const id of ["cat", "frame/logo"]) {
+      expect(shownIn(edit, id).width, id).toBeCloseTo(wide(id), 12);
+      expect(shownIn(edit, id)).not.toHaveProperty("height");
+      expect(shownIn(edit, id).side).toBe("board");
+    }
+    const part = resolved.frame.find(({ id }) => id === "frame/model");
+    expect(shownIn(edit, "frame/model").fontSize).toBeCloseTo(part.fontSize / size.w, 9);
+    // 40 of the photo's width, as it was put there; that is 1.5 R.
+    expect(shownIn(edit, "mine").fontSize).toBeCloseTo((40 * 1.5) / size.w, 9);
+  });
+
+  it("is a whole number where it is one but for its last digits", () => {
+    const edit = framed("bar-full").add(ownText());
+    const { size } = layoutOf(edit);
+    for (let n = 1; n <= 60; n += 1) {
+      edit.set(setNodeFields(edit.doc, "mine", { fontSize: (n / 3) * size.w * 3, rotation: n + 1e-13 }));
+      expect(shownIn(edit, "mine")).toMatchObject({ fontSize: n, rotation: n });
+    }
+    const cut = attached({ crop: CROP }).margins(PAD).add(ownText());
+    const ways = sizeWays(ctxOf(cut));
+    for (let n = 1; n <= 60; n += 1) {
+      const fields = { t: { fontSize: ways.attached.stored(n) }, mine: { fontSize: ways.placed.stored(n) }, s: { scale: ways.attached.stored(n) } };
+      cut.set(Object.entries(fields).reduce((doc, [id, sizes]) => setNodeFields(doc, id, sizes), cut.doc));
+      expect([shownIn(cut, "t").fontSize, shownIn(cut, "mine").fontSize, shownIn(cut, "s").width]).toEqual([n, n, n]);
+    }
+  });
+
+  it("is that of one that is hidden too, by whatever hides it, and null of what is none", () => {
+    const edit = framed("bar-full").attach(text()).add(ownText(), ownSticker()).run((doc) => group(doc, ["mine"], "g"));
+    const ids = ["t", "mine", "cat", "frame/model", "frame/logo"];
+    const before = ids.map((id) => shownIn(edit, id));
+    edit.run((doc) => setShown(doc, ["t", "g", "cat", "frame"], false));
+    ids.forEach((id, i) => expect({ ...shownIn(edit, id), visible: true }, id).toEqual({ ...before[i], visible: true }));
+    for (const id of ["g", "frame", photoOf(edit.doc).id, edit.doc.artboards[0].id, "none", "frame/none"]) expect(shownIn(edit, id), id).toBeNull();
+    edit.run((doc) => setHidden(doc, "model", true));
+    expect(shownIn(edit, "frame/model")).toBeNull();
+  });
+});
+
+// The artboard goes round no camera that is hidden, and the lines in its margins would be
+// somewhere else.
+describe("an element of a camera's template that is hidden", () => {
+  const shown = () => framed("camera-screen");
+  const hidden = () => shown().run((doc) => setShown(doc, ["frame"], false));
+
+  it("is read in the layout there is once it is shown, laid out once", () => {
+    const [on, off] = [shown(), hidden()];
+    expect(layoutShowing(on.doc, "frame/model", ctxOf(on))).toBe(layoutOf(on));
+    expect(layoutOf(off).size).not.toEqual(layoutOf(on).size);
+    const layout = layoutShowing(off.doc, "frame/model", ctxOf(off));
+    expect(layout.size).toEqual(layoutOf(on).size);
+    const { layouts } = off;
+    expect(layoutShowing(off.doc, "frame/lens", ctxOf(off))).toBe(layout);
+    expect(off.layouts).toBe(layouts);
+    // Nothing else is: not the user's own, nor of a template with no camera.
+    expect(layoutShowing(off.doc, "mine", ctxOf(off))).toBe(layoutOf(off));
+    const bar = framed("bar-full").run((doc) => setShown(doc, ["frame"], false));
+    expect(layoutShowing(bar.doc, "frame/model", ctxOf(bar))).toBe(layoutOf(bar));
+  });
+
+  // It is laid out for the artboard there is without the camera, and shown against the one with it.
+  it("has a glow 24 wide where it says nothing of one, and its own where it does", () => {
+    const edit = hidden();
+    expect(frameOf(edit.doc).overrides.model?.glowBlur).toBe(undefined);
+    expect(shownNode(edit.doc, "frame/model", ctxOf(edit)).glowBlur).toBe(24);
+    edit.run((doc) => patchOverride(doc, "model", { glowBlur: 40 }));
+    expect(shownNode(edit.doc, "frame/model", ctxOf(edit)).glowBlur).toBeCloseTo(40 / layoutOf(edit).size.w, 9);
+  });
+});
+
+describe("an element as it is on the artboard", () => {
+  it("is itself in a margin, and on the photo has its place there and its sizes in R", () => {
+    const [bar, over] = [framed("bar-full"), framed("overlay-exif")];
+    const model = seenNode(bar.doc, "frame/model", layoutOf(bar));
+    expect(partOnBoard(bar.doc, "frame/model", ctxOf(bar))).toBe(model);
+    const seen = seenNode(over.doc, "frame/exif", layoutOf(over));
+    const part = partOnBoard(over.doc, "frame/exif", ctxOf(over));
+    expect([seen.place, !!seen.anchor, part.element]).toEqual([undefined, true, "exif"]);
+    expect(part.place).toMatchObject({ of: "parent" });
+    expect(part.fontSize).toBeCloseTo(seen.fontSize * layoutOf(over).photo.unit, 9);
+    expect(part.text).toBe(seen.text);
+    // Its place is where it is seen.
+    const { boxes: { "frame/exif": { matrix } }, size } = layoutOf(over);
+    const [x, y] = affine.apply(matrix, [0.5, 0.5]);
+    const [a, b, , c, d] = matrix;
+    const centre = placedCentre(part, { w: Math.hypot(a, c), h: Math.hypot(b, d) }, { x: 0, y: 0, ...size });
+    expect(centre).toEqual({ x: expect.closeTo(x, 9), y: expect.closeTo(y, 9) });
+  });
+
+  it("is in the colours it is seen in, a wash with no place, and none of what is no element", () => {
+    const given = { fillColor: "#f4f4f4", shadowColor: "#0b0b0b" };
+    const layOut = (doc, env) => {
+      const layout = resolveArtboard(doc, env);
+      const { frame } = layout.resolved;
+      return frame ? { ...layout, resolved: { frame: frame.map((part) => (part.element === "exif" ? { ...part, ...given } : part)) } } : layout;
+    };
+    const edit = framed("overlay-exif", { layOut }).add(ownText());
+    expect(partOnBoard(edit.doc, "frame/exif", ctxOf(edit))).toMatchObject(given);
+    expect(partOnBoard(edit.doc, "frame/scrim", ctxOf(edit))).toBe(seenNode(edit.doc, "frame/scrim", layoutOf(edit)));
+    for (const id of ["mine", "frame", "frame/none", "none"]) expect(partOnBoard(edit.doc, id, ctxOf(edit)), id).toBeNull();
+  });
+});
+
+describe("what a node says", () => {
+  it("is how it looks: not whether it is shown, locked, whose its colour is, nor what only a photo has", () => {
+    const edit = openBoard().margins({ bottom: 0.3 }).attach(bound()).attach(wash()).add(ownSticker());
+    const [on, washed] = photoOf(edit.doc).children;
+    expect(Object.keys(on)).toEqual(expect.arrayContaining(["visible", "locked", "blend"]));
+    const said = saidOf(on);
+    for (const field of ["visible", "locked", "blend", "autoColor"]) expect(said).not.toHaveProperty(field);
+    expect(said.bind).toEqual({ content: "{camera_model}" });
+    expect(said).toMatchObject({ id: "on", text: on.text, anchor: on.anchor });
+    expect(["shape", "rotation"].filter((field) => field in saidOf(washed))).toEqual([]);
+    const cat = saidOf(edit.doc.artboards[0].children.find(({ id }) => id === "cat"));
+    expect(cat).toMatchObject({ source: { kind: "blob" }, natural: { w: 900, h: 300 } });
+    for (const field of ["geometry", "adjustments", "masks", "fit", "process", "style"]) expect(cat).not.toHaveProperty(field);
   });
 });
