@@ -55,15 +55,23 @@ function hslToHex(h, s, l) {
 }
 
 const HUE_BUCKETS = 18;
+// A hue's average takes the pixels near a bucket's edge in part, from both sides of it: on
+// the edge half, and all or nothing from half of this away (5° of a bucket's 20°). Taken
+// whole or not at all, the many pixels of a photo that lie on an edge changed sides where
+// the preview and the file differ by one level, and the average jumped. Wider is steadier,
+// and moves the colours photos had further.
+const SHARED_EDGE = 0.25;
 
 /** The hues in rows y0..y1 of an RGBA buffer `width` wide, strongest first:
  *  saturated, mid-light pixels weigh most, and neighbouring hues count too, so
  *  a hue split across a bucket edge still wins. Each has its bucket `k`, its
- *  `weight` and its average `rgb`; `average` is the region's plain average and
- *  `count` how many pixels it has. */
+ *  `weight` and its average `rgb` (SHARED_EDGE); `average` is the region's plain
+ *  average and `count` how many pixels it has. */
 function regionHues(data, width, y0, y1) {
   const B = HUE_BUCKETS;
-  const buckets = Array.from({ length: B }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+  // `w`: of the pixels in it, which the hues are ranked by. `m`: of those in its average.
+  const buckets = Array.from({ length: B }, () => ({ w: 0, m: 0, r: 0, g: 0, b: 0 }));
+  const average = (bk, wt, r, g, b) => { bk.m += wt; bk.r += r * wt; bk.g += g * wt; bk.b += b * wt; };
   let ar = 0, ag = 0, ab = 0, n = 0;
   for (let y = y0; y < y1; y++) {
     for (let x = 0; x < width; x++) {
@@ -73,9 +81,11 @@ function regionHues(data, width, y0, y1) {
       const [h, s, l] = rgbToHsl(r, g, b);
       const wt = s * (1 - Math.abs(l - 0.5) * 1.4);
       if (wt <= 0.02) continue;
-      const k = Math.floor(h * B) % B;
-      const bk = buckets[k];
-      bk.w += wt; bk.r += r * wt; bk.g += g * wt; bk.b += b * wt;
+      const at = h * B, k = Math.floor(at) % B, into = at - Math.floor(at);
+      buckets[k].w += wt;
+      const own = Math.min(1, 0.5 + Math.min(into, 1 - into) / SHARED_EDGE);
+      average(buckets[k], wt * own, r, g, b);
+      if (own < 1) average(buckets[(k + (into < 0.5 ? B - 1 : 1)) % B], wt * (1 - own), r, g, b);
     }
   }
   const hues = [];
@@ -83,7 +93,7 @@ function regionHues(data, width, y0, y1) {
     const bk = buckets[k];
     if (!bk.w) continue;
     const weight = bk.w + 0.5 * (buckets[(k + 1) % B].w + buckets[(k + B - 1) % B].w);
-    hues.push({ k, weight, rgb: [bk.r / bk.w, bk.g / bk.w, bk.b / bk.w] });
+    hues.push({ k, weight, rgb: [bk.r / bk.m, bk.g / bk.m, bk.b / bk.m] });
   }
   hues.sort((a, b) => b.weight - a.weight);
   return { hues, average: n ? [ar / n, ag / n, ab / n] : [128, 128, 128], count: n };

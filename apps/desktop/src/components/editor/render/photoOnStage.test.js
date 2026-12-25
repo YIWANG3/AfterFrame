@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
 import { imageOf } from "./renderPlan";
-import { photoOnStage } from "./photoOnStage";
-import { stageBoxOf, stagePlanOf } from "./stageLattice";
+import { onScreenPx, photoOnStage } from "./photoOnStage";
+import { parentCornerOf, stageBoxOf, stagePlanOf } from "./stageLattice";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
 const entries = Object.values(corpusGroups()).flatMap((make) => make());
@@ -66,5 +66,55 @@ describe("the photo on the stage", () => {
     // On the export's lattice, on the screen's px.
     const { photo } = photoOnStage({ view, stageRect: exact, plan });
     for (const side of ["x", "y", "width", "height"]) expect(photo[side] * dpr, side).toBeCloseTo(Math.round(photo[side] * dpr), 9);
+  });
+});
+
+describe("the photo without a frame, where it is painted", () => {
+  // The crop above, the output its photo.
+  const cropped = { ...view, rect: { ...view.contentRect } };
+  const isWhole = (v) => Math.abs(v - Math.round(v)) < 1e-6;
+  // A length's two ends on the page, in the screen's px.
+  const ends = (at, length, from, dpr) => [(from + at) * dpr, (from + at + length) * dpr];
+
+  it("has the photo's edges on whole px of the screen, less than a px away, and the crop the same part of it", () => {
+    const page = { left: 12.3, top: 48.4 };
+    for (const dpr of [1, 1.25, 2]) {
+      const { rect, contentRect, photoRect } = onScreenPx(cropped, { dpr, corner: parentCornerOf(page, dpr) });
+      const edges = (p) => [...ends(p.x, p.width, page.left, dpr), ...ends(p.y, p.height, page.top, dpr)];
+      const was = edges(cropped.photoRect);
+      edges(photoRect).forEach((v, i) => {
+        expect(isWhole(v), `${v}`).toBe(true);
+        expect(Math.abs(v - was[i])).toBeLessThanOrEqual(1);
+      });
+      expect(rect).toEqual(contentRect);
+      expect((contentRect.x - photoRect.x) / photoRect.width).toBeCloseTo((view.contentRect.x - view.photoRect.x) / view.photoRect.width, 12);
+      expect(contentRect.height / photoRect.height).toBeCloseTo(view.contentRect.height / view.photoRect.height, 12);
+    }
+  });
+
+  it("goes a whole half px where the layout has both edges on one: 987 px about the middle of 1440", () => {
+    const at = { x: 72.5, y: 61, width: 987, height: 658 };
+    const { rect } = onScreenPx({ rect: at, contentRect: at, photoRect: at }, { dpr: 1, corner: { x: 0, y: 0 } });
+    expect(rect).toEqual({ x: 73, y: 61, width: 987, height: 658 });
+  });
+
+  it("has the same size wherever it is panned to, and goes by whole px", () => {
+    const at = (x) => onScreenPx({ ...cropped, photoRect: { ...view.photoRect, x } }, { dpr: 1, corner: { x: 0, y: 0 } }).photoRect;
+    const { width, height } = at(0);
+    expect([width, height]).toEqual([expect.closeTo(901, 9), expect.closeTo(601, 9)]);
+    for (const x of [0.3, 0.6, 5.9]) expect(at(x)).toEqual({ x: Math.round(x), y: 10, width, height });
+  });
+
+  it("is only moved when straightened, the corner of what is seen on a px", () => {
+    const { rect, contentRect, photoRect } = onScreenPx(cropped, { turned: true, dpr: 1, corner: { x: 0, y: 0 } });
+    expect(contentRect).toEqual({ ...view.contentRect, x: 100, y: 50 });
+    expect(rect).toEqual(contentRect);
+    expect(photoRect.x).toBeCloseTo(view.photoRect.x - 0.3, 9);
+    expect([photoRect.width, photoRect.height]).toEqual([view.photoRect.width, view.photoRect.height]);
+  });
+
+  it("keeps the size of one less than a px long", () => {
+    const at = { x: 10.6, y: 10.6, width: 0.3, height: 0.3 };
+    expect(onScreenPx({ contentRect: at, photoRect: at }, { dpr: 1, corner: { x: 0, y: 0 } }).photoRect).toEqual({ x: 11, y: 11, width: 0.3, height: 0.3 });
   });
 });

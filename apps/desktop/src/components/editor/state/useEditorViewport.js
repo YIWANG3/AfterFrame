@@ -19,6 +19,8 @@ const NOWHERE = { cropRect: null, imageRect: null, outputView: null };
 export function useEditorViewport({ open, transformedPreview, geometry, kind, cropZoom, pad = null, inset = 0 }) {
   const viewportRef = useRef(null);
   const [measured, setViewportSize] = useState({ width: 0, height: 0 });
+  // Its corner on the page, css px: what is put on the screen's px goes by it (parentCornerOf).
+  const [viewportCorner, setViewportCorner] = useState({ left: 0, top: 0 });
   // With what the stage gives up on its left to the layers panel (imageMath.layersInset):
   // the stage is laid out as in a window that much narrower, moved right by as much.
   const viewportSize = useMemo(
@@ -33,6 +35,8 @@ export function useEditorViewport({ open, transformedPreview, geometry, kind, cr
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       setViewportSize({ width, height });
+      const { left, top } = element.getBoundingClientRect();
+      setViewportCorner((was) => (was.left === left && was.top === top ? was : { left, top }));
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -74,5 +78,5 @@ export function useEditorViewport({ open, transformedPreview, geometry, kind, cr
     };
   }
 
-  return { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient };
+  return { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient };
 }

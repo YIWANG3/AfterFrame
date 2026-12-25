@@ -1302,15 +1302,14 @@ test("12: a pan makes nothing behind the subject again; getLayerMask's mask is t
   await clearLayers(ctx.window);
 });
 
-// R5's C4b (audit R5H-18): without a frame the output's corner is where the photo is, a part
-// of a px and all, and a sideways scroll by a part of a px moves it by that much. What is
-// behind the subject is drawn moved by whole px while a pan goes on, and made again where it
-// is once it has stopped: its block then goes where a twin's in front does (unturned texts of
-// one look at one x, each put on the whole px nearest its place), not a px off, and it is
-// made again at most once a pan. Four pairs, a quarter of a screen px apart: moved by whole px
-// from where it was made, one of them is a px off the twin after a pan by 0.4 of one or so,
-// wherever the text's corner fell when made.
-test("12b: a pan by a part of a px makes what is behind the subject again once it has stopped, where the one in front is", async () => {
+// R5's C4b (audit R5H-18): without a frame a sideways scroll by a part of a px moves the photo
+// by that much in the layout. On screen the photo goes by whole px, as the browser paints it, and
+// from 2026-12-25 (234) so does what is on it: what is behind the subject is not made again, and
+// its block is where a twin's in front is (unturned texts of one look at one x, each put on the
+// whole px nearest its place). Four pairs, a quarter of a screen px apart: with the layers where
+// the layout has the photo, one of them was a px off the twin after a pan by 0.4 of one or so,
+// wherever the text's corner fell when made, until it was made again.
+test("12b: a pan by a part of a px moves the photo and what is on it by whole px, what is behind the subject with the one in front, and makes nothing again", async () => {
   test.setTimeout(90_000);
   await open(photos.mid);
   await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
@@ -1336,27 +1335,33 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
   const readings = [];
   let builds = (await layerCanvas()).occlusionBuilds;
   let hit = await hitBox("behind0");
+  let laid = (await state()).outputRect;
   for (const [i, by] of [0.3, 5.3, -2.45, 0.3].entries()) {
     // A wheel event to each place: one where the last went is taken for the same scroll.
     await ctx.window.mouse.move(bare.x + i + 1, bare.y);
     await ctx.window.mouse.wheel(by, 0);
     await settle();
     const now = await layerCanvas();
-    const was = hit;
+    const was = { hit, laid };
     hit = await hitBox("behind0");
+    laid = (await state()).outputRect;
     const off = pairs.map(({ k }) => {
       const [behind] = nodesOf(now, `behind${k}`);
       const [twin] = nodesOf(now, `twin${k}`);
       expect(behind.occluded && behind.drawn, `${by}: ${k} drawn behind the subject`).toBe(true);
       return round((behind.box.x - twin.box.x) * now.dpr, 3);
     });
-    const reading = { by, moved: round((hit.x - was.x) * now.dpr, 3), builds: now.occlusionBuilds - builds, off };
+    // By the layout, and on screen.
+    const [moved, shown] = [laid.x - was.laid.x, hit.x - was.hit.x].map((v) => round(v * now.dpr, 3));
+    const reading = { by, moved, shown, builds: now.occlusionBuilds - builds, off };
     readings.push(reading);
     builds = now.occlusionBuilds;
-    expect(reading.builds, `${by}: each made again at most once`).toBeLessThanOrEqual(pairs.length);
+    expect(reading.builds, `${by}: none made again`).toBe(0);
+    expect(shown, `${by}: by whole px of the screen`).toBeCloseTo(Math.round(shown), 1);
+    expect(Math.abs(shown - moved), `${by}: less than a px from where the layout has it`).toBeLessThan(1);
     for (const [k, by_] of off.entries()) expect(Math.abs(by_), `${by}: ${k}'s block where its twin's is, in the screen's px`).toBeLessThan(0.01);
   }
-  note("12b: per sideways scroll (css px), the hit box moved by, made again, each pair's block x off the twin's (the screen's px)", readings);
+  note("12b: per sideways scroll (css px), what the layout and the hit box moved by (the screen's px), made again, each pair's block x off the twin's (the screen's px)", readings);
   expect(readings.some(({ moved }) => Math.abs(moved - Math.round(moved)) > 0.1), "a pan by a part of a screen px").toBe(true);
   await clearLayers(ctx.window);
 });
@@ -2676,14 +2681,14 @@ function edgesOf(raw, box) {
   ];
 }
 
-// The same with no frame where the stage has the output (R5's C4b, audit R5H-1): its corner
-// a part of a screen px past one, as the layout has the photo, and the layers drawn for a
-// target there, as the stage's layer canvas draws them (renderPreviewAt's `at`), at the
+// The same with no frame where the stage has the output (R5's C4b, audit R5H-1), stageRect: the
+// photo's edges on whole px of the screen, as the browser paints them (234), what a crop keeps of
+// it with its corner a part of a px past one; and the layers drawn for a target there, as the stage's layer canvas draws them (renderPreviewAt's `at`), at the
 // screen's density: its raw picture, its px per css px, the page rect of its (0, 0) on (as
 // viewShot's `box`); `at`, where that is on `shot` (viewShot's), and `corner`, the output's
 // corner past it (screen px).
 async function drawnAtStage(shot) {
-  const out = (await state()).outputRect;
+  const out = (await state()).stageRect;
   const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
   const corner = { x: (shot.box.x + out.x) * dpr, y: (shot.box.y + out.y) * dpr };
   const whole = { x: Math.floor(corner.x), y: Math.floor(corner.y) };

@@ -31,7 +31,7 @@ const to = (geometry) => (doc, { head }) => setCrop(doc, geometry, { head });
 const on = { addEventListener: () => {}, removeEventListener: () => {}, appendChild: () => {}, removeChild: () => {}, insertBefore: () => {} };
 let root, editor, measure, turn, commits;
 beforeEach(() => {
-  const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {} };
+  const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
   const document = { ...on, nodeType: 9, createElement: () => ({ ...node, ownerDocument: document, setAttribute: () => {} }) };
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });

@@ -82,6 +82,9 @@ function useBackingReleased(canvasRef) {
  *                not read off the draft. Asked for only where the background is made of
  *                them; until they are read nothing new is drawn (what is drawn comes in
  *                one step), and data-frame-background does not say "palette" yet
+ *   onPx         photo: what is on a whole px of the screen (onScreenPx): "photo", the corner
+ *                of all of it, and its size; "window", that of the box it is in, which is
+ *                turned by the photo's angle. What is on none is put to a part of a px
  *   hit          { onPointerDown, onDoubleClick, cursor }: it is what the photo is taken
  *                hold of by (Crop, the cut-out and repaint pages); without it the pointer goes
  *                through
@@ -381,7 +384,7 @@ function WindowCanvas({ canvasRef }) {
   return <canvas ref={canvasRef} data-plan-window="true" className="pointer-events-none absolute block" />;
 }
 
-function PhotoCanvas({ rect, view, hit = null, stage = false, onDraw, ref }) {
+function PhotoCanvas({ rect, view, onPx = null, hit = null, stage = false, onDraw, ref }) {
   const canvasRef = useRef(null);
   const { photo } = view;
   const key = view.keys.content;
@@ -410,10 +413,17 @@ function PhotoCanvas({ rect, view, hit = null, stage = false, onDraw, ref }) {
     if (!drawn || !rect) return;
     const { box } = drawn;
     const { style } = canvas;
-    style.left = `${rect.x + box.x * rect.width}px`;
-    style.top = `${rect.y + box.y * rect.height}px`;
-    style.width = `${box.w * rect.width}px`;
-    style.height = `${box.h * rect.height}px`;
+    const at = { x: rect.x + box.x * rect.width, y: rect.y + box.y * rect.height, width: box.w * rect.width, height: box.h * rect.height };
+    // The browser puts an element's edges on whole px, and does not what a transform puts
+    // elsewhere: a part of the photo (the sharp raster's), and any of it in a box that is turned.
+    const exact = onPx === "window" || (onPx === "photo" && drawn.tier === "roi");
+    const from = onPx === "window" ? { x: 0, y: 0 } : rect;
+    style.left = `${exact ? from.x : at.x}px`;
+    style.top = `${exact ? from.y : at.y}px`;
+    style.width = `${exact ? canvas.width : at.width}px`;
+    style.height = `${exact ? canvas.height : at.height}px`;
+    style.transformOrigin = exact ? "0 0" : "";
+    style.transform = exact ? `translate(${at.x - from.x}px, ${at.y - from.y}px) scale(${at.width / canvas.width}, ${at.height / canvas.height})` : "";
     if (stage) canvas.dataset.planTier = drawn.tier;
     else delete canvas.dataset.planTier;
   });
@@ -497,10 +507,10 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *
  * The canvas's corner is on a whole px of the screen (R5's plan 4.1). The output's box on it
  * is where the picture under it is: in a frame on whole px, corner and size, as
- * FramedCanvas puts the artboard (`wholePx`); else where the layout has the photo, as
- * PhotoCanvas puts it, a part of a px and all (4.1: the origin with its fraction; an
- * unturned text goes on a whole px of this canvas all the same). A node is drawn as the
- * file draws it on a target that size, and a pan moves it without making it again, nor
+ * FramedCanvas puts the artboard (`wholePx`); else as it is given, a part of a px and all
+ * (4.1; an unturned text goes on a whole px of this canvas all the same): the photo's edges
+ * are on whole px (onScreenPx), those of what a crop keeps of it need not be. A node is drawn
+ * as the file draws it on a target that size, and a pan moves it without making it again, nor
  * what is behind the subject (by whole px of the screen: an occluded picture after a pan
  * by a part of one is up to half a px from where one made there would be). Drawn in a layout
  * effect, in the commit the hit boxes move in, whenever what it shows changes; a change of
