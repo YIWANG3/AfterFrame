@@ -87,4 +87,5 @@ test("the specs' output is read out of the job's log", () => {
   assert.equal(digest(output), "Running 2 tests using 1 worker\n  x  3 [electron] > e2e\\14-video.spec.js:40:1 > seeks (2.1s)\n  1 failed");
   assert.equal(digest("a\nb\nc", 2), "… 1 lines before these\nb\nc");
   assert.equal(specsOutput(at + "npm error"), null);
+  assert.equal(specsOutput(`${at}${OUTPUT_STARTS}\n${at}Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m`), "Error: expect(locator");
 });

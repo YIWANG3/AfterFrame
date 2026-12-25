@@ -3,6 +3,7 @@
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { MAC, WINDOWS } from "../../../../.github/scripts/route-e2e.mjs";
 
 export const POOLS = { mac: MAC, windows: WINDOWS };
@@ -91,9 +92,10 @@ export function snapshot(git) {
   }
 }
 
-// The specs' part of a job's log, without GitHub's time before each line.
+// The specs' part of a job's log, without GitHub's time before each line and
+// the colours expect() puts in its errors.
 export function specsOutput(log) {
-  const lines = log.replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ""));
+  const lines = stripVTControlCharacters(log).replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ""));
   const start = lines.lastIndexOf(OUTPUT_STARTS);
   if (start < 0) return null;
   const end = lines.findIndex((line, i) => i > start && /^##\[(?:group|error)\]/.test(line));
