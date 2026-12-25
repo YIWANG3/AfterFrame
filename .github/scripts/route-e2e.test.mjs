@@ -196,6 +196,7 @@ test("auto respects the mini queue and the handoff from an earlier Quality route
   const picked = { ...routing, status: "completed", conclusion: "success", completed_at: new Date().toISOString() };
   for (const [jobs, other, expected] of [
     [[job("queued", "afterframe-mini")], {}, false],
+    [[job("in_progress", "afterframe-mini")], { path: ".github/workflows/e2e-on-request.yml" }, true],
     [[routing], {}, false],
     [[routing], { id: 101 }, true],
     [[routing], { head_repository: { fork: true } }, true],
@@ -220,6 +221,14 @@ test("auto checks live status before preferring an idle mini and respects a busy
     assert.doesNotMatch(stdout, /::warning::/);
     assert.deepEqual(out, outputs(!busy));
   }
+});
+
+test("auto: the mini busy with specs run on request takes the suite after them", async () => {
+  const requested = quietRepo([job("in_progress", "afterframe-mini")], [], { path: ".github/workflows/e2e-on-request.yml" });
+  const api = (url, auth) => url.pathname.endsWith("/actions/runners")
+    ? { runners: [{ status: "online", busy: true, labels: [{ name: "afterframe-mini" }] }] }
+    : requested(url, auth);
+  assert.deepEqual((await run({ MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token" }, api)).out, outputs(true));
 });
 
 test("auto with the mini asked and offline: GitHub's Macs", async () => {
