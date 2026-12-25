@@ -54,34 +54,38 @@ test("switching catalogs during import startup cannot create a row or launch a r
   }
 });
 
-test("a catalog switch can wait for an import's row and runner: importLaunch covers the hand-off, also a failed one", async () => {
-  let answer;
-  const launched = [];
-  const tasks = starters({
-    commands: { latestJob: async () => null, createJob: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }) },
-    launchSidecarJob: (argv) => { launched.push(argv); },
+for (const [what, start] of [
+  ["an import", (tasks) => tasks.startImportTask({ mode: "processed_only", imageDirs: ["/watched"] })],
+  ["a check of the watched folders", (tasks) => tasks.startWatchedScanTask(["/watched"])],
+]) {
+  test(`a catalog switch can wait for the row and runner of ${what}: jobLaunch covers the hand-off, also a failed one`, async () => {
+    let answer;
+    const launched = [];
+    const tasks = starters({
+      commands: { latestJob: async () => null, createJob: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }) },
+      launchSidecarJob: (argv) => { launched.push(argv); },
+    });
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    assert.equal(tasks.jobLaunch(), null);
+
+    const started = start(tasks);
+    await turn();
+    const launch = tasks.jobLaunch();
+    assert.ok(launch, "the row is asked for, the runner not started");
+    answer.resolve({ job_id: "job", status: "queued" });
+    await launch;
+    assert.equal(launched.length, 1, "whoever waited finds the runner started");
+    assert.equal((await started).jobId, "job");
+    assert.equal(tasks.jobLaunch(), null);
+
+    const failing = assert.rejects(start(tasks), /no row/);
+    await turn();
+    answer.reject(new Error("no row"));
+    await failing;
+    assert.equal(tasks.jobLaunch(), null, "a failed one doesn't hold up a switch");
+    assert.equal(launched.length, 1);
   });
-  const options = { mode: "processed_only", imageDirs: ["/watched"] };
-  const turn = () => new Promise((resolve) => setImmediate(resolve));
-  assert.equal(tasks.importLaunch(), null);
-
-  const start = tasks.startImportTask(options);
-  await turn();
-  const launch = tasks.importLaunch();
-  assert.ok(launch, "the row is asked for, the runner not started");
-  answer.resolve({ job_id: "job", status: "queued" });
-  await launch;
-  assert.equal(launched.length, 1, "whoever waited finds the runner started");
-  assert.equal((await start).jobId, "job");
-  assert.equal(tasks.importLaunch(), null);
-
-  const failing = assert.rejects(tasks.startImportTask(options), /no row/);
-  await turn();
-  answer.reject(new Error("no row"));
-  await failing;
-  assert.equal(tasks.importLaunch(), null, "a failed one doesn't hold up a switch");
-  assert.equal(launched.length, 1);
-});
+}
 
 test("resumeJob: people_index goes through the people worker relaunch, everything else resumes in the sidecar", async () => {
   const sidecar = [];
@@ -218,6 +222,41 @@ test("the watched-folder catch-up runs as a job of its own, listed below the use
   latest = null;
   const none = await tasks.startWatchedScanTask([]);
   assert.deepEqual([none.jobId, none.running, created.length], [null, false, 1]);
+});
+
+test("the watched-folder catch-up waits for a running import, and leaves out folders the open catalog doesn't watch", async () => {
+  const created = [];
+  const noted = [];
+  let importing = "running";
+  let watched = ["/Exports", "/Phone"];
+  const tasks = starters({
+    commands: {
+      latestJob: async (type) => (type === "import" ? { job_id: "i1", job_type: type, status: importing } : null),
+      createJob: async (type, payload) => {
+        created.push(payload.dirs);
+        return { job_id: "w1", job_type: type, status: "queued", payload };
+      },
+    },
+    deferUntilImportsEnd: (...args) => noted.push(args),
+    isWatchedDir: (dir) => watched.includes(dir),
+  });
+
+  // What the import hasn't got to yet would read as new: announced and imported again.
+  const waiting = await tasks.startWatchedScanTask(["/Exports", "/Phone"]);
+  assert.deepEqual([waiting.running, waiting.deferred], [false, true]);
+  assert.deepEqual([noted, created], [[["watched_scan", { dirs: ["/Exports", "/Phone"] }]], []]);
+
+  importing = "succeeded";
+  assert.equal((await tasks.startWatchedScanTask(["/Exports", "/Phone"])).running, true);
+  assert.deepEqual(created, [["/Exports", "/Phone"]]);
+
+  // The catalog was switched after the window asked: the other one's folders stay its own.
+  watched = ["/Phone"];
+  await tasks.startWatchedScanTask(["/Exports", "/Phone"]);
+  assert.deepEqual(created.at(-1), ["/Phone"]);
+  watched = [];
+  assert.equal((await tasks.startWatchedScanTask(["/Exports"])).running, false);
+  assert.equal(created.length, 2);
 });
 
 test("Verify Files runs as a job of its own, the user's, one at a time", async () => {

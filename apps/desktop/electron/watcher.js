@@ -1,6 +1,8 @@
 // Watched directories — auto-import new files and re-index overwritten files in
-// user-designated folders (e.g. an editor's export target) while the app runs;
-// the renderer handles catch-up (files added while closed) on mount.
+// user-designated folders (e.g. an editor's export target) while the app runs.
+// Only the open catalog's folders are watched: the renderer catches up on what
+// was added while the app was closed or another catalog was open, each time a
+// catalog is opened (App.jsx).
 //
 // One recursive fs.watch per watched folder: FSEvents on macOS and
 // ReadDirectoryChangesW on Windows, a single handle for the whole tree. The

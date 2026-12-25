@@ -10,6 +10,8 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, galleryCards, byImagePath, importThroughToolbar } = require("./helpers/app");
+const { writeUniqueJpeg } = require("./helpers/images");
+const { sqlite } = require("./helpers/sqlite");
 
 const SRC_IMAGE = path.resolve(__dirname, "fixtures", "test-image.jpg");
 
@@ -232,4 +234,129 @@ test("an import being started as the catalog is switched goes on in its own cata
     await closeApp(app, userDataDir);
     fs.rmSync(watchDir, { recursive: true, force: true });
   }
+});
+
+// Only the open catalog's folders are watched: what lands in another catalog's meanwhile is
+// found by the check that runs each time a catalog is opened (App.jsx), which used to run
+// once per catalog and start of the app. Nothing here waits for a file event, so it runs on
+// CI too. Each check is made to last a few seconds, as on a network share, so that switching
+// back and forth meets one that is still running.
+test.describe("photos that land in a watched folder while another catalog is open", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let ctx, root, watchDir, otherCatalog, hold;
+
+  const card = (file) => cardOf(ctx.window, file);
+  const jobs = (type) => Number(sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `SELECT count(*) FROM jobs WHERE job_type = '${type}'`));
+  const activeJobs = (type) => ctx.window.evaluate(async (wanted) => (
+    (await window.mediaWorkspace.getActiveJobs()).filter((job) => job.jobType === wanted).length
+  ), type);
+  // The check and the import it starts are over, and nothing waits behind them.
+  async function settled() {
+    let quietSince = null;
+    await expect.poll(async () => {
+      if (await activeJobs("watched_scan") || await activeJobs("import")) quietSince = null;
+      else quietSince ??= Date.now();
+      return quietSince !== null && Date.now() - quietSince > 2_000;
+    }, { timeout: 60_000, intervals: [250] }).toBe(true);
+  }
+  const leave = async () => {
+    await openCatalog(ctx.app, ctx.window, otherCatalog);
+    await expect(galleryCards(ctx.window)).toHaveCount(0);
+  };
+  const comeBack = async () => {
+    await openCatalog(ctx.app, ctx.window, ctx.catalogDir);
+    await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
+  };
+
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-watch-away-")));
+    watchDir = path.join(root, "Exports");
+    fs.mkdirSync(watchDir);
+    hold = path.join(root, "hold-imports");
+    const first = await writeUniqueJpeg(path.join(watchDir, "first.jpg"));
+    ctx = await launchApp({
+      testName: "watched-away",
+      env: { AFTERFRAME_E2E_WATCHED_FOLDER_DELAY_MS: "4000", AFTERFRAME_E2E_IMPORT_HOLD_FILE: hold },
+    });
+    otherCatalog = path.join(ctx.userDataDir, "portraits.afcatalog");
+    fs.mkdirSync(otherCatalog);
+    await galleryCards(ctx.window).first().waitFor({ timeout: 15_000 });
+    await ctx.window.evaluate((dir) => window.mediaWorkspace.addWatchedDir(dir), watchDir);
+    await expect(card(first)).toBeVisible({ timeout: 30_000 });
+    await settled();
+  });
+  test.afterAll(async () => {
+    if (hold) fs.rmSync(hold, { force: true }); // an import a failed test left waiting
+    if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  test("come in on switching back, every time, and a photo removed from the library stays out", async () => {
+    test.setTimeout(150_000);
+    const { window } = ctx;
+    const removed = path.join(watchDir, "first.jpg");
+    await card(removed).click({ button: "right" });
+    await window.getByText("Delete from Catalog", { exact: true }).click();
+    await window.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(card(removed)).toHaveCount(0, { timeout: 10_000 });
+
+    for (const name of ["while-away-1.jpg", "while-away-2.jpg"]) {
+      await leave();
+      const landed = await writeUniqueJpeg(path.join(watchDir, name));
+      await comeBack();
+      await expect(card(landed)).toBeVisible({ timeout: 30_000 });
+      await settled();
+      await expect(card(removed)).toHaveCount(0);
+    }
+  });
+
+  test("switching back and forth keeps to one check at a time, and misses no photo", async () => {
+    test.setTimeout(150_000);
+    const imports = jobs("import");
+    const checks = jobs("watched_scan");
+    const landed = [];
+    for (const name of ["hurried-1.jpg", "hurried-2.jpg", "hurried-3.jpg"]) {
+      await leave();
+      landed.push(await writeUniqueJpeg(path.join(watchDir, name)));
+      await comeBack();
+      // The check this return asks for, or the one still running from the return before.
+      await expect.poll(() => activeJobs("watched_scan"), { timeout: 15_000 }).toBe(1);
+    }
+    for (const file of landed) await expect(card(file)).toBeVisible({ timeout: 45_000 });
+    await settled();
+    // One for each return at most, and one more after the last where a check was still running:
+    // that one was past the folder already when the photo landed.
+    expect(jobs("watched_scan") - checks).toBeLessThanOrEqual(4);
+    expect(jobs("import") - imports).toBeLessThanOrEqual(landed.length);
+    const overlapping = sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `
+      SELECT count(*) FROM jobs AS one JOIN jobs AS other ON one.rowid < other.rowid
+      WHERE one.job_type = 'watched_scan' AND other.job_type = 'watched_scan' AND other.created_at < one.updated_at`);
+    expect(Number(overlapping)).toBe(0);
+  });
+
+  test("a folder still being imported on switching back is checked when its import is over", async () => {
+    test.setTimeout(150_000);
+    const { window } = ctx;
+    const shoot = path.join(root, "Shoot");
+    fs.mkdirSync(shoot);
+    const photos = [];
+    for (const name of ["shoot-1.jpg", "shoot-2.jpg", "shoot-3.jpg"]) photos.push(await writeUniqueJpeg(path.join(shoot, name)));
+    const imports = jobs("import");
+    const checks = jobs("watched_scan");
+    fs.writeFileSync(hold, "");
+    await window.evaluate((dir) => window.mediaWorkspace.addWatchedDir(dir), shoot);
+    await expect.poll(() => activeJobs("import"), { timeout: 15_000 }).toBe(1);
+    await leave();
+    await comeBack();
+    // Its photos aren't in the catalog yet. A check now would call them new, and import them again.
+    await window.waitForTimeout(3_000);
+    expect(jobs("watched_scan")).toBe(checks);
+    fs.rmSync(hold);
+    for (const file of photos) await expect(card(file)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => jobs("watched_scan"), { timeout: 45_000 }).toBe(checks + 1);
+    await settled();
+    expect(jobs("import")).toBe(imports + 1);
+  });
 });
