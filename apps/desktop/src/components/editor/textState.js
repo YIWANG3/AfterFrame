@@ -430,10 +430,6 @@ export function createOverlayLayer(overrides = {}) {
   };
 }
 
-export function isStickerLayer(layer) {
-  return layer && layer.type === "sticker";
-}
-
 export function getBgPadding(layer) {
   const top = layer.bgPadTop ?? layer.bgPadV ?? 15;
   const bottom = layer.bgPadBottom ?? layer.bgPadV ?? 15;

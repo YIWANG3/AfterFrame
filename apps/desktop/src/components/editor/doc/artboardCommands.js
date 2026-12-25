@@ -98,8 +98,8 @@ export function followTurn(after, known, layoutOf) {
   if (!from || !isTurnedPhoto(from, layoutOf(from))) return after;
   const layout = layoutOf(after);
   if (!layout?.photo) return after;
-  // The same ratio, as numbers or as a string (a write of the legacy state makes one of
-  // the other), is left as it is: else a write of nothing would be a step.
+  // The same ratio, as numbers or as a string, is left as it is: else a write of nothing would
+  // be a step.
   const next = turnedOf(bareSize(after, layout));
   if (next && near(aspectRatioOf(next), ratio)) return after;
   return patchBoard(after, { size: { ...size, aspect: next } });

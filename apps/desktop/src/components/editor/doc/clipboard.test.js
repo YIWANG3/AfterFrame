@@ -8,14 +8,14 @@ import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK, newGroupId } from "../textState";
 import { setBackground, setCrop } from "./canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
 import { regroupOf, regrouped, treesOf } from "./copiedTrees";
-import { placedOf, setHidden, setOverride } from "./frameCommands";
+import { setHidden, setOverride } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { gathered, leavesOn, placeIn } from "./nodeTree";
 import { switchSource, takeSource } from "./photoSources";
 import { inkFields, logoPicture } from "./pictures";
 import { seenNode } from "./seenNodes";
 import { UNKNOWN_CAMERA, builtin } from "./testing/boardEdit";
-import { ENV, S1, geometry, margins, opened, put } from "./testing/edit";
+import { ENV, S1, geometry, margins, opened, placedOf, put } from "./testing/edit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });

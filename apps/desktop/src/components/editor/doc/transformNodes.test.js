@@ -1,24 +1,21 @@
-// A gesture's move as fields of nodes (transformNodes.js), held against what the same one made
-// of the layers when it was written by transition.writeLayers, on documents and gestures made
-// at random; and what no layer has: groups, several at once, what an undo does in the middle.
+// A gesture's move as fields of nodes (transformNodes.js): of one, of groups, of several at
+// once, what goes across the photo's edge and what an undo does in the middle. Gestures at
+// random, among everything else an editor does: editHistory.sequences.test.js.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { patchLayers } from "../layerEdits";
-import { createDefaultLayer, createStickerLayer } from "../textState";
 import { addAttached, boardOf, patchBoard, photoOf, removeNode, setBoardChildren, setGeometry, setNodeFields, setOcclusion } from "./commands";
-import { componentFromBuiltin, componentFromUserTemplate } from "./components";
+import { componentFromBuiltin } from "./components";
 import { addPlaced, applyTemplate, frameOf, patchOverride, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { attachedAt, newText, newWash, placedAt } from "./newNodes";
 import { childrenOf, gathered, placeIn } from "./nodeTree";
 import { takeSource } from "./photoSources";
-import { shownBasisOf } from "./shownBasis";
 import { convertNode, placeOnBoard, putConverted } from "./sides";
 import { opened as openedPhoto } from "./testing/edit";
 import { pictured } from "./testing/givenNodes";
 import { pictureOf } from "./testing/overPhoto";
-import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
+import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
 import { asOne, perLeaf, startGesture, transformed } from "./transformNodes";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -27,35 +24,12 @@ afterAll(() => vi.unstubAllGlobals());
 const S1 = { w: 6000, h: 4000 };
 const R5 = EXIF["Canon R5"];
 const FULL = { ...envOf(R5), version: 1 };
-// While the photo is alone on the artboard, nothing is known but a text's width.
-const BARE = { measure, version: "page-0" };
 
-// ── Two edits of one photo, the same in all but how a gesture is written ─────
+const WORDMARK = { variant: "wordmark", kind: null, strict: false, scope: "brand" };
 
 const opened = (env = FULL) => openedPhoto({ s1: S1, env });
 
-const basisOf = (h) => shownBasisOf({ geometry: photoOf(h.live.doc).geometry, s1: S1, layout: h.layoutOf(h.live.doc) });
-const shownOf = (h) => new Map(basisOf(h).toDisplay(h.layers).map((layer) => [layer.id, layer]));
-
-// As it was written: the fields of a layer as it is shown, from where it was at the press.
-function asLayers(h, ids) {
-  const basis = basisOf(h);
-  const press = shownOf(h);
-  return (moves) => {
-    const patches = Object.fromEntries(ids.filter((id) => moves[id]).map((id) => {
-      const was = press.get(id);
-      const { dx, dy, k, turn } = moves[id];
-      return [id, {
-        ...(dx === undefined ? null : { x: was.x + dx, y: was.y + dy }),
-        ...(k === undefined ? null : was.type === "text" ? { fontSize: was.fontSize * k } : { scale: was.scale * k }),
-        ...(turn === undefined ? null : { rotation: (was.rotation ?? 0) + turn }),
-      }];
-    }));
-    h.applyLayers(patchLayers(h.layers, patches, basis, h.headLayers));
-  };
-}
-
-// And as it is.
+// What makes a move of a gesture of these, from where they are.
 function asNodes(h, ids, judges) {
   const { doc } = h.live;
   const gesture = startGesture(deepFreeze(doc), ids, h.contextOf(doc));
@@ -66,164 +40,10 @@ function asNodes(h, ids, judges) {
   };
 }
 
-// ── What they are held to ────────────────────────────────────────────────────
-
-// Where two values are not the same to a last digit, by their path.
-function differences(a, b, path = "") {
-  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)) ? [] : [`${path}: ${a}, ${b}`];
-  if (a && b && typeof a === "object" && typeof b === "object") return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) => differences(a[key], b[key], `${path}.${key}`));
-  return (a ?? null) === (b ?? null) ? [] : [`${path}: ${JSON.stringify(a)}, ${JSON.stringify(b)}`];
-}
-
-// A document, but for what an element that is on the photo has of a place in its override along
-// an axis it was not moved along: scaled, turned or moved along the other, today's layers pinned
-// it there, where it is, as they don't say where its template has it.
-function withoutPins(doc, h) {
-  const frame = frameOf(doc);
-  if (!frame) return doc;
-  const parts = h.layoutOf(doc).resolved[frame.id];
-  const isOnPhoto = (key) => parts.some((part) => part.element === key && !part.place);
-  const overrides = Object.fromEntries(Object.entries(frame.overrides).flatMap(([key, { place, ...rest }]) => {
-    if (!isOnPhoto(key)) return [[key, { place, ...rest }]];
-    return Object.keys(rest).length ? [[key, rest]] : [];
-  }));
-  return { ...doc, artboards: doc.artboards.map((board) => ({ ...board, children: board.children.map((node) => (node === frame ? { ...frame, overrides } : node)) })) };
-}
-
-// A blob by its pixels: what it is called is the store's.
-const withPixels = (value, blobs) => JSON.parse(JSON.stringify(value, (_key, at) => (at?.kind === "blob" ? { kind: "blob", pixels: blobs.get(at.sha1) } : at)));
-
-function expectSame(now, then, what) {
-  const [a, b] = [now, then].map((h) => withPixels(withoutPins(h.live.doc, h), h.blobs));
-  expect(differences(a, b), what).toEqual([]);
-  // Where each is seen, of which that says nothing.
-  expect(differences(now.layers, then.layers), what).toEqual([]);
-}
-
 function sound(h, env = FULL) {
   expect(validateDoc(h.live.doc)).toEqual([]);
   resolveArtboard(h.live.doc, env);
 }
-
-// Numbers from a seed, the same on every computer.
-function randomFrom(seed) {
-  let s = (seed * 2654435761) >>> 0;
-  const random = () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-  return { random, pick: (list) => list[Math.floor(random() * list.length)], between: (a, b) => a + random() * (b - a) };
-}
-
-// ── At random ────────────────────────────────────────────────────────────────
-
-const GEOMETRIES = [
-  {}, {}, { crop: { cx: 0.45, cy: 0.55, w: 0.6, h: 0.5 } }, { quarterTurns: 1 }, { quarterTurns: 3, flipX: true, crop: { cx: 0.5, cy: 0.4, w: 0.7, h: 0.5 } },
-  { freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, { quarterTurns: 1, freeAngle: -11, flipY: true, crop: { cx: 0.52, cy: 0.5, w: 0.5, h: 0.5 } },
-];
-const PADS = [{}, { bottom: 0.3, left: 0.1 }, { top: 0.25, right: 0.2, bottom: 0.25, left: 0.2 }];
-const FILE_ONLY = savedTemplate({}).layers.map((layer) => (layer.stickerPath?.startsWith("data:") && !layer.logoRef ? { ...layer, stickerPath: "/s/0.png" } : layer));
-const TEMPLATES = [
-  null, null, null, ...["bar-full", "bar-id", "overlay-exif", "palette-45"].map((id) => componentFromBuiltin({ id })),
-  componentFromUserTemplate({ ...savedTemplate({}), layers: FILE_ONLY }),
-];
-const WORDMARK = { variant: "wordmark", kind: null, strict: false, scope: "brand" };
-const CAMERAS = [{ naturalWidth: 480, naturalHeight: 400 }, { naturalWidth: 1912, naturalHeight: 400 }];
-
-// An edit at random as what is done to a history, for two of them to have the same; with
-// little known, of the photo and what is attached to it alone.
-function scriptOf({ random, pick, between }, isBare) {
-  const steps = [];
-  const geometry = pick(GEOMETRIES);
-  const [pad, template] = [pick(PADS), isBare ? null : pick(TEMPLATES)];
-  steps.push((h) => h.record({ ...h.state, ...geometry }));
-  if (template) steps.push((h) => h.applyTemplate(template, { exif: R5 }));
-  if (Object.keys(pad).length) steps.push((h) => h.record({ ...h.state, canvas: { ...h.state.canvas, pad: { ...h.state.canvas.pad, ...pad } } }));
-  const style = () => ({
-    rotation: pick([0, 0, 0, 90, -30, 12.5]), opacity: pick([100, 60]),
-    ...(random() < 0.3 ? { shadow: true, shadowX: 3, shadowBlur: 9, glow: true, glowBlur: 31 } : null),
-    ...(random() < 0.2 ? { zPosition: pick([0, 0.3, 0.6]) } : null),
-  });
-  const text = (id) => createDefaultLayer({
-    id, text: pick(["Tokyo", "a\nlonger one", "W"]), x: between(0.05, 0.95), y: between(0.05, 0.95), fontSize: pick([24, 40, 97, 61.3]), ...style(),
-    ...(random() < 0.3 ? { textCase: "upper" } : null), ...(random() < 0.2 ? { tokenSource: { content: "{camera_model}" } } : null),
-  });
-  const sticker = (id) => createStickerLayer({ stickerPath: `data:image/png;base64,${id}`, naturalWidth: 900, naturalHeight: 300, sourceLabel: "c" }, { id, x: between(0.05, 0.95), y: between(0.05, 0.95), scale: between(0.03, 0.2), ...style() });
-  const ink = (id) => ({ ...sticker(id), handwriting: { text: "hi", rawPath: "/raw.png", fill: { mode: "solid", color: "#102030" } } });
-  const camera = (id) => createStickerLayer(
-    { stickerPath: "data:canon", ...pick(CAMERAS), sourceLabel: "Canon" },
-    { id, x: between(0.1, 0.9), y: between(0.1, 0.9), scale: between(0.03, 0.12), rotation: pick([0, 90]), logoRef: { ...WORDMARK, color: pick(["#141414", "#ffffff"]) } },
-  );
-  const make = (id) => pick([text, text, text, sticker, sticker, ink, isBare ? text : camera])(id);
-  const attached = Array.from({ length: 5 }, (_, i) => make(`p${i}`));
-  const placed = Array.from({ length: isBare ? 0 : 4 }, (_, i) => make(`b${i}`));
-  steps.push((h) => h.commitLayers([...h.layers, ...attached]));
-  steps.push((h) => h.commitLayers([...h.layers, ...placed.map(({ zPosition: _z, ...layer }) => layer)], { onBoard: placed.map(({ id }) => id) }));
-  for (const field of ["visible", "locked"]) {
-    const id = pick([...attached, ...placed]).id;
-    if (random() < 0.5) steps.push((h) => h.command((doc) => setNodeFields(doc, id, { [field]: field === "locked" })));
-  }
-  return steps;
-}
-
-// A gesture at random of one layer, or of what the arrow keys move: what it is at each move.
-function gestureOf({ random, pick, between }, h) {
-  const { size, photo: { box } } = h.layoutOf(h.live.doc);
-  const shown = shownOf(h);
-  const ids = [...shown.keys()].filter((id) => shown.get(id).type !== "overlay");
-  if (!ids.length) return { ids, judges: false, moves: [] };
-  const id = pick(ids);
-  const kind = pick(["drag", "drag", "drag", "axis", "keys", "scale", "scale", "turn"]);
-  if (kind === "scale") return { ids: [id], judges: false, moves: [1.21, between(0.4, 2.2), pick([1, between(0.4, 2.2)])].map((k) => ({ [id]: { k } })) };
-  if (kind === "turn") return { ids: [id], judges: false, moves: [between(-80, 80), 90 - (shown.get(id).rotation ?? 0), pick([0, between(-80, 80)])].map((turn) => ({ [id]: { turn } })) };
-  const { x, y } = shown.get(id);
-  // To a margin, over the photo, over its edge, past the artboard's, and back where it was. Not
-  // to the very middle nor the very edge: there a last digit says which it is pinned to, or
-  // whether it is on the photo.
-  const points = [
-    [between(0, 1), 0.021], [between(0, 1), 0.978], [0.019, between(0, 1)], [0.981, between(0, 1)],
-    [(box.x + box.w * between(0.49, 0.51)) / size.w, (box.y + box.h * between(0.49, 0.51)) / size.h],
-    [(box.x + box.w + between(0.001, 0.002)) / size.w, between(0.2, 0.8)], [between(0.3, 0.7), 1.4],
-  ];
-  // (None that is none but for its last digits: as layers that was a step of its own.)
-  const to = (from, target) => (Math.abs(target - from) < 1e-9 ? 0 : target - from);
-  const way = () => { const [px, py] = pick(points); return { dx: to(x, px), dy: to(y, py) }; };
-  if (kind === "keys") {
-    // The arrow keys go one way at a time, with all that is selected.
-    const chosen = ids.filter((other) => other === id || random() < 0.4);
-    const { dx, dy } = way();
-    return { ids: chosen, judges: "panel", moves: [0.25, 0.5, 0.75, 1].map((part) => Object.fromEntries(chosen.map((other) => [other, { dx: dx * part, dy: dy * part }]))) };
-  }
-  const ways = [way(), way(), way(), pick([{ dx: 0, dy: 0 }, way()])].map(({ dx, dy }) => (kind === "axis" ? pick([{ dx, dy: 0 }, { dx: 0, dy }]) : { dx, dy }));
-  return { ids: [id], judges: "panel", moves: ways.map((one) => ({ [id]: one })) };
-}
-
-// (One thing is another, too rare for these to meet: several that the arrow keys took off the
-// photo and back in one press came back in another order as layers now and then.)
-describe("a gesture of layers that are in no group", () => {
-  it.each(Array.from({ length: 40 }, (_, i) => [i + 1]))("is what it was when it was written as layers, on an edit at random (%i)", (seed) => {
-    const chance = randomFrom(seed);
-    const env = seed % 5 ? FULL : BARE;
-    const [now, then] = [opened(env), opened(env)];
-    for (const step of scriptOf(chance, env === BARE)) for (const h of [now, then]) step(h);
-    expectSame(now, then, "as it is made");
-    for (let i = 0; i < 8; i += 1) {
-      const { ids, judges, moves } = gestureOf(chance, now);
-      const writes = [asNodes(now, ids, judges), asLayers(then, ids)];
-      for (const move of moves) {
-        for (const write of writes) write(move);
-        expectSame(now, then, `${i}: ${JSON.stringify(move)}`);
-      }
-      for (const h of [now, then]) h.commitCurrent();
-      expectSame(now, then, `${i}: let go of`);
-      sound(now, env);
-      expect([now.steps.length, now.index]).toEqual([then.steps.length, then.index]);
-      if (chance.random() < 0.2) for (const h of [now, then]) h.undo();
-    }
-  });
-});
-
-// ── What no layer is ─────────────────────────────────────────────────────────
 
 const MARGINS = { top: 0.2, right: 0.2, bottom: 0.4, left: 0.2 };
 const text = (id, more) => newText({ text: id, fontSize: 40, ...more }, { id });
@@ -478,6 +298,38 @@ describe("several at once", () => {
     expect(idsIn(h, boardOf(h.live.doc).id)).toEqual([photoId(h), "up", "left"]);
     drag({ dx: 0, dy: 0 });
     expect(docEquals(h.live.doc, h.steps.at(-1).doc)).toBe(true);
+  });
+});
+
+// A field too many would be in the saved edit, and make a change of what is none.
+describe("what is written of each", () => {
+  const LOOK = { shadow: true, shadowX: 1, shadowY: 2, shadowBlur: 3, glow: true, glowBlur: 4 };
+  const EFFECTS = ["shadowX", "shadowY", "shadowBlur", "glowBlur"];
+  const PINNED = { place: { h: { edge: "left", d: 0.1 }, v: { edge: "top", d: 0.1 }, of: "parent" } };
+  // [the move, and what that changes of a text and a picture: on the photo, and on the artboard, the user's own and a template's]
+  it.each([
+    ["moved", { dx: 0.02, dy: 0.02 }, [["anchor"], ["anchor"]], [["place"], ["place"]]],
+    ["turned", { turn: 30 }, [["rotation"], ["rotation"]], [["place", "rotation"], ["place", "rotation"]]],
+    ["scaled", { k: 2 }, [["fontSize"], ["scale"]], [["place", "fontSize"], ["place", "height"]]],
+    [
+      "scaled with its effects", { k: 2, effects: true }, [["fontSize", "strokeWidth", ...EFFECTS], ["scale", ...EFFECTS]],
+      [["place", "fontSize", "strokeWidth", ...EFFECTS], ["place", "height", ...EFFECTS]],
+    ],
+  ])("%s: that, and no other field", (_what, move, onPhoto, onBoard) => {
+    const h = made({
+      template: "bar-full",
+      photo: [[text("p", { ...LOOK, strokeWidth: 3 }), 0.3, 0.3], [sticker("q", LOOK), 0.6, 0.3]],
+      board: [[text("a", { ...LOOK, strokeWidth: 3 }), 0.3, 0.6, PINNED], [sticker("b", LOOK), 0.6, 0.6, PINNED]],
+    });
+    const fieldsNow = () => {
+      const { overrides } = frameOf(h.live.doc);
+      return [...["p", "q", "a", "b"].map((id) => node(h, id)), overrides.model ?? {}, overrides.logo ?? {}];
+    };
+    const before = fieldsNow();
+    atOnce(h, ["p", "q", "a", "b", "frame/model", "frame/logo"], move, false);
+    const changed = fieldsNow().map((after, i) => Object.keys({ ...before[i], ...after })
+      .filter((key) => !(key in before[i]) || !(key in after) || JSON.stringify(after[key]) !== JSON.stringify(before[i][key])).sort());
+    expect(changed).toEqual([...onPhoto, ...onBoard, ...onBoard].map((fields) => [...fields].sort()));
   });
 });
 

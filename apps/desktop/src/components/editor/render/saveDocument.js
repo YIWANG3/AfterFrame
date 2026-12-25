@@ -84,7 +84,7 @@ function leftOut(pictures) {
  * Saves a document.
  * @param {object} doc
  * @param {object} env
- *   layout: doc/layout.js's of it, as the editor lays it out (transition.layoutOf)
+ *   layout: doc/layout.js's of it, as the editor lays it out (editHistory.layoutOf)
  *   sources: { [sid]: { picture, pixelPath, version } } of each photo: the picture it is
  *     drawn from (`downsampled` where the editor has only a smaller one than the file, null
  *     where it is not loaded), the file it is the pixels of, and that file's version

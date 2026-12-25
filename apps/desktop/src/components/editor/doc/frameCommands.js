@@ -18,7 +18,7 @@ import { keepColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
 import { leavesOn, placeIn, topmost, withChildren } from "./nodeTree";
 import { sourceEntry } from "./photoSources";
-import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
+import { pictureFromTemplate, pictureRef } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
 const EDGES = ["top", "right", "bottom", "left"];
@@ -38,9 +38,6 @@ const isPlaced = ({ type, place }) => !!place && type !== "instance";
 // What the template's instance and its elements are called ("frame/model"): theirs
 // alone, whether a template is on or not yet.
 const isFramesId = (id) => id === FRAME_ID || id.startsWith(`${FRAME_ID}/`);
-
-/** What the user put on the artboard, in the order it is drawn. */
-export const placedOf = (doc) => boardOf(doc).children.filter(isPlaced);
 
 function frameIn(doc) {
   const frame = frameOf(doc);
@@ -136,7 +133,7 @@ function fillOfTemplate(bg) {
  * @param {object} component  a template, as components.js makes it
  * @param {{ exif }} photo    its EXIF, for the camera the template asks for
  */
-export function applyTemplate(doc, component, { exif } = {}) {
+export function applyTemplate(doc, component, { exif }) {
   const { children, size } = boardOf(doc);
   const photo = photoOf(doc);
   const old = frameOf(doc);
@@ -379,8 +376,7 @@ const RESOLVED_ONLY = ["id", "element", "src"];
 function picturePixels(part, src, blobs) {
   const isDrawnOfThem = part.source?.kind === "personal-logo" || (part.source?.kind === "brand-logo" && !part.place);
   if (!isDrawnOfThem || !src) return null;
-  const saved = { stickerPath: src, logoRef: logoRefOfPicture(part) };
-  return { pixels: (blobs ? pictureFromLegacy(saved, blobs) : pictureFromTemplate(saved)).pixels };
+  return { pixels: blobs ? pictureRef(src, blobs) : pictureFromTemplate({ stickerPath: src }).source };
 }
 
 const MAKE = { text: createTextLayer, image: createImageLayer, shape: createShapeLayer };

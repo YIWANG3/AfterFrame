@@ -10,13 +10,14 @@ import { planDocument } from "../render/renderPlan";
 import { withColors } from "./frameColors";
 import {
   addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, fillOfBg, frameOf, hasCameraLogo, patchOverride,
-  placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, restoreFields, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
+  removeFrame, replaceOnBoard, restoreAll, restoreElement, restoreFields, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { gathered, placeIn } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { takeSource } from "./photoSources";
 import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
+import { placedOf } from "./testing/edit";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -141,7 +142,7 @@ describe("applyTemplate", () => {
       expect([aspect(doc), styleOf(doc)]).toEqual([null, null]);
     });
 
-    // As a copy of the document, cloneState's, has it.
+    // As a copy of the document has it.
     it.each([
       ["the style", { photo: STYLE }, (doc) => patchPhoto(doc, { style: { ...STYLE } }), styleOf],
       ["the ratio", { aspect: { w: 4, h: 5 } }, (doc) => userAspect(doc, { w: 4, h: 5 }), aspect],

@@ -1,13 +1,10 @@
-// A v1 sticker's picture is one path or data: URL, which is the pixels as drawn,
-// tint and all, whatever they were made from. In the document it is what it was
-// made from; what was drawn stays beside it as `pixels`, for as long as today's
-// renderers draw from that (the way back reads it).
+// A picture as it comes is one path or data: URL, which is the pixels as drawn, tint and all,
+// whatever they were made from. In the document it is what it was made from; what is drawn
+// stays beside it as `pixels` (drawnPath reads it).
 
 import { HANDWRITING_MATTE } from "../../../../shared/editDocument.mjs";
 import { refOfText } from "../../../../shared/editRecipe.mjs";
 import { isPersonalLogoRef } from "../render/personalLogos";
-
-export const pictureFromLegacy = (layer, blobs) => pictureOf(layer, pictureRef(layer.stickerPath, blobs));
 
 /** What refers to a picture by its path, or to pixels (a data: URL), which go into `blobs`. In
  *  a command, only as its node is made: what no node has when the history next looks is let go. */
@@ -83,15 +80,6 @@ export const drawnPath = ({ source, pixels = source }, blobs) => (pixels.kind ==
 export const pictureLike = ({ source, tint, generation }, drawn) => (
   pictureOf({ logoRef: logoRefOfPicture({ source, tint }), handwriting: generation && handwritingOf({ generation, tint }) }, drawn)
 );
-
-/** And back: the fields of a v1 sticker an image stands for. */
-export function pictureToLegacy({ source, pixels, tint, generation }, blobs) {
-  const picture = { stickerPath: drawnPath({ source, pixels }, blobs) };
-  if (generation) picture.handwriting = handwritingOf({ generation, tint });
-  const logoRef = logoRefOfPicture({ source, tint });
-  if (logoRef) picture.logoRef = logoRef;
-  return picture;
-}
 
 // A picture a recipe kept is an asset, though its name is a hash as a library sticker's
 // is. A sticker of the library is kept under its hash (features/sticker/electron/

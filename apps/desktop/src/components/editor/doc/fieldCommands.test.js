@@ -7,7 +7,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { PRESETS } from "../textState";
 import { boardOf, patchBoard, photoOf, setNodeFields, setOcclusion } from "./commands";
 import { setFields, setLook, setWords } from "./fieldCommands";
-import { applyTemplate, frameOf, patchOverride, placedOf, setHidden, setMockup } from "./frameCommands";
+import { applyTemplate, frameOf, patchOverride, setHidden, setMockup } from "./frameCommands";
 import { deleteNodes } from "./layerCommands";
 import { resolveArtboard } from "./layout";
 import { newWash } from "./newNodes";
@@ -18,6 +18,7 @@ import { shownNode } from "./seenNodes";
 import {
   CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, pictureAt, textAt, userTemplate,
 } from "./testing/boardEdit";
+import { placedOf } from "./testing/edit";
 import { EXIF, stubbedDocument } from "./testing/todaysFrame";
 import { asOne, startGesture, transformed } from "./transformNodes";
 

@@ -1,16 +1,16 @@
 // The edit there is, the steps to it and what it began as, as one plain object: no
-// React, and no timer. The document is the truth; what today's tools read and write
-// of it is transition.js's.
+// React, and no timer. The edit is a document (docs/edit-document.md), and what the tools do
+// is what a command makes of it.
 //
 // A step also has the crop tool's zoom its crop was seen at. That is no edit and makes
 // no step, but a crop that an undo brings back at the zoom of another one would be a
 // box larger than the window.
 
 import { docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
-import { dropEditedSources } from "../frameUserTemplates";
 import { padEquals } from "../imageMath";
 import { followTurn } from "./artboardCommands";
 import { blobKeysOf, createBlobStore } from "./blobStore";
+import { createBoardLayout } from "./boardLayout";
 import { setCrop } from "./canvasCommands";
 import { canCopy, carriedBy as carriedClip, copyOf, leftPhoto, nodesOf, pasted } from "./clipboard";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
@@ -20,7 +20,6 @@ import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, sour
 import { blankDoc } from "./photoDoc";
 import { sameCrop } from "./same";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
-import { createTransition } from "./transition";
 
 // Further back than anyone undoes; past it the oldest step falls off.
 const MAX_STEPS = 80;
@@ -47,28 +46,26 @@ export function sameView(a, b) {
     || (from.angle === to.angle && from.orient.q === to.orient.q && from.orient.flop === to.orient.flop && sameCrop(from.crop, to.crop));
 }
 
-const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geometry);
-
 /**
  * @param {{ get: () => { zoom }, set: (view: { zoom }) => void }} cropView  where the
  *   crop tool's zoom is (useEditorView)
  * @param {object} options
  *   env: () => what the artboard is laid out with now (doc/layout.js), as in
- *     createBoardLayers. While nothing is laid out it is only a text's width
+ *     createBoardLayout. While nothing is laid out it is only a text's width
  *     (useEditDocument's); null where nobody says. A change of it is no edit and no step
  */
 export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) {
   const env = () => given() ?? NO_ENV;
   const blobs = createBlobStore();
-  let ofPhoto; // the transition of the photo there is
+  let ofPhoto; // the layouts of the photo there is (createBoardLayout)
   let aspect; // its shape, w / h; null without one
-  // Of the pictures made of the photo, by their shape: a layer's numbers, and all that is kept
-  // of what was read, are of one shape, and an undo that goes back to another finds there what
-  // it left. Such a picture's size is its shape alone: nothing that is read depends on how
-  // many pixels it has.
+  // Of the pictures made of the photo, by their shape: what is laid out, and all that is kept of
+  // it, is of one shape, and an undo that goes back to another finds there what it left. Such a
+  // picture's size is its shape alone: nothing that is laid out depends on how many pixels it
+  // has.
   const ofShape = new Map();
   let blank; // its document, nothing done to it
-  let live; // { doc, transition }: another object for another edit; the transition is the document's
+  let live; // { doc }: another object for another edit
   let steps = []; // [{ doc, cropView }]
   let index = -1;
   let baseline = null; // { doc }
@@ -83,25 +80,24 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // What went from the photo to the artboard or back while it is open, and how: what a drag
   // took off it goes back onto it if it is dragged back. No document's, and another photo's
   // is nothing of it.
-  const { fromPhoto, clear: clearCrossings, ...crossings } = createCrossings();
+  const { clear: clearCrossings, ...crossings } = createCrossings();
 
   function begin(photo) {
-    ofPhoto = createTransition({ s1: photo.s1, blobs, env, fromPhoto });
+    ofPhoto = createBoardLayout({ s1: photo.s1, blobs, env });
     aspect = photo === NO_PHOTO ? null : photo.s1.w / photo.s1.h;
     blank = blankDoc(photo);
   }
 
-  // That of a document, by the picture its photo is drawn from. One of the photo's very own
-  // shape reads as the photo does, and as the same objects; and goes on so once the photo has a
-  // rendition of another (setPhoto).
-  function transitionOf(doc) {
+  // Those of a document, by the picture its photo is drawn from. One of the photo's very own
+  // shape is laid out as the photo is, and as the same objects; and goes on so once the photo has
+  // a rendition of another (setPhoto).
+  function layoutsOf(doc) {
     const { s1Aspect } = sourceEntry(doc);
     if (isOnOriginal(doc)) return ofPhoto;
-    if (!ofShape.has(s1Aspect)) ofShape.set(s1Aspect, s1Aspect === aspect ? ofPhoto : createTransition({ s1: { w: s1Aspect, h: 1 }, blobs, env, fromPhoto }));
+    if (!ofShape.has(s1Aspect)) ofShape.set(s1Aspect, s1Aspect === aspect ? ofPhoto : createBoardLayout({ s1: { w: s1Aspect, h: 1 }, blobs, env }));
     return ofShape.get(s1Aspect);
   }
-  const editOn = (doc) => ({ doc, transition: transitionOf(doc) });
-  const layoutOf = (doc) => transitionOf(doc).layoutOf(doc);
+  const layoutOf = (doc) => layoutsOf(doc).layoutOf(doc);
 
   // Another photo, or none: nothing there was of the pictures of the one before.
   function forgetPictures() {
@@ -112,11 +108,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   }
 
   begin(NO_PHOTO);
-  live = editOn(blank);
+  live = { doc: blank };
 
   const head = () => steps[index];
-  const stateOf = ({ doc }) => transitionOf(doc).state(doc);
-  const layersOf = ({ doc }) => transitionOf(doc).layers(doc);
   // The EXIF of a document's photo, as the layout has it.
   const exifOf = (doc = live.doc) => env().exif?.[sourceIdOf(doc)];
 
@@ -127,7 +121,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // All there is of the edit, and can come back.
   const documents = () => [live, ...steps, baseline, untouched].flatMap((at) => (at ? [at.doc] : []));
 
-  // Lets go of what nothing can come back to any more: what was read of pictures of a shape,
+  // Lets go of what nothing can come back to any more: what was laid out of pictures of a shape,
   // and pixels. What is copied of what is attached to the photo is read again to be pasted.
   function prune() {
     const shapes = new Set(documents().map((doc) => sourceEntry(doc).s1Aspect));
@@ -142,7 +136,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   }
 
   function setLive(doc) {
-    if (doc !== live.doc) live = editOn(doc);
+    if (doc !== live.doc) live = { doc };
     if (blobs.size() > kept) prune();
   }
 
@@ -207,11 +201,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   // What `make` makes of the live document: a command of the photo's or the canvas's
   // (canvasCommands.js), given the current step's document by `head`, and what follows from it.
-  // v1's tools give the whole state it is to have in its place (transition.writeState).
   function madeOf(make, { carried = false, from = null } = {}) {
-    const { doc, transition } = live;
+    const { doc } = live;
     const ofStep = head()?.doc ?? null;
-    if (typeof make !== "function") return transition.writeState(doc, make, ofStep, { carried, from });
     return follow(make(doc, { head: ofStep }), doc, { head: ofStep, carried, from });
   }
 
@@ -226,16 +218,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     if (stash) stashView();
     setLive(madeOf(make, { carried, from }));
     zoomTo({ zoom });
-  }
-
-  // A frame text the user retyped stops being "{camera_model}": it keeps the words.
-  // `options`: as transition.writeLayers's, which new layers go on the artboard.
-  function applyLayers(layers, options) {
-    stashView();
-    const { doc } = live;
-    setLive(live.transition.writeLayers(doc, dropEditedSources(layers, layersOf(live)), head()?.doc, options));
-    // Only what was moved is taken to the other side by a write of the layers (parentsOf).
-    crossings.note(doc, live.doc, { dragged: true });
   }
 
   // A run of edits that is waiting becomes a step of its own.
@@ -258,10 +240,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   function endBrowse() {
     if (pending === BROWSE) flushLayerCommit();
   }
-  const afterBrowse = (write) => (...args) => {
-    endBrowse();
-    write(...args);
-  };
 
   function commitCurrent() {
     flushLayerCommit();
@@ -321,13 +299,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   const history = {
     get live() { return live; },
-    get state() { return stateOf(live); },
-    get layers() { return layersOf(live); },
-    /** Those of the current step. Null without one, and while the photo is on another
-     *  geometry than in it: the same numbers are another place there. */
-    get headLayers() {
-      return index >= 0 && sameGeometry(head().doc, live.doc) ? layersOf(head()) : null;
-    },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
@@ -338,8 +309,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** What validateDoc had to say of the steps that were made. */
     get problems() { return problems; },
     get blobs() { return blobs; },
-    stateOf,
-    layersOf,
     /** Whether a { doc } is another edit than the one the photo was opened with. */
     isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
     /** Whether a { doc } is another edit than the current step's: what a drag shows on its way
@@ -358,7 +327,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       clip = clip && leftPhoto(clip);
       forgetPictures();
       begin(NO_PHOTO);
-      live = editOn(blank);
+      live = { doc: blank };
       setSteps([], -1);
       zoomTo({ zoom: 1 });
     },
@@ -382,7 +351,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const was = sourceEntry(blank, ORIGINAL);
       const by = carriedBy;
       carriedBy = undefined;
-      // What the layers read as depends on its shape.
+      // What is laid out depends on its shape.
       const reshaped = photo.s1.w / photo.s1.h !== aspect;
       if (reshaped) begin(given);
       const { sources, ...opened } = blankDoc(given);
@@ -416,7 +385,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
         return { ...at, doc: reshaped && isOnOriginal(named) ? readAnew(named) : named };
       };
       blank = of({ doc: blank }, given.slices).doc;
-      live = editOn(of(live, opening ? photo.slices : undefined).doc);
+      live = of(live, opening ? photo.slices : undefined);
       baseline = baseline && of(baseline);
       untouched = untouched && of(untouched);
       steps = steps.map((at) => of(at));
@@ -429,11 +398,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       baseline = { doc: blank };
       untouched = baseline;
       record((doc, { head: ofStep }) => setCrop(doc, photoOf(blank).geometry, { head: ofStep, from: blank }), { zoom: 1 });
-    },
-
-    setBaseline(state) {
-      baseline = { doc: ofPhoto.writeState(blank, state) };
-      untouched = baseline;
     },
 
     /**
@@ -480,7 +444,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     applyDoc(make, { ifChanged = false } = {}) {
       write(making(make), { endsRun: pending === BROWSE, ifChanged });
     },
-    applyLayers: afterBrowse(applyLayers),
     /** That of apply, as a step. */
     record,
     /** Another geometry of the photo, as a command makes it (turnGeometry …), as a step. */
@@ -520,12 +483,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const paths = documents().flatMap(({ sources }) => Object.values(sources).map(({ path }) => path));
       return [...new Set(paths)].filter(Boolean);
     },
-    /** `options`: writeLayers's. */
-    commitLayers(layers, options) {
-      flushLayerCommit();
-      applyLayers(layers, options);
-      push();
-    },
     /** What a command of the document's makes of it (doc/commands.js …), as a step.
      *  `make(doc, { head })`: `head` the current step's document, or null. `ifChanged`: a
      *  write of nothing is none at all: it ends no run of edits. (Another write of nothing makes
@@ -553,17 +510,15 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** Where everything on a document's artboard is (boardLayout.js layoutOf). */
     layoutOf,
     /** What of it is wholly off the artboard (boardLayers.offBoardIds). */
-    offBoardOf: (doc) => transitionOf(doc).offBoardOf(doc),
+    offBoardOf: (doc) => layoutsOf(doc).offBoardOf(doc),
     /** What a command that takes something to the other side goes by (doc/sides.js): the
      *  layout with what it is told by (boardLayout.js contextOf), `layoutOf` for what it is laid
      *  out as once it is another document, the env it is laid out with, never null, and what
      *  went there before. */
-    contextOf: (doc) => ({ ...transitionOf(doc).contextOf(doc), layoutOf, env: env(), crossings }),
+    contextOf: (doc) => ({ ...layoutsOf(doc).contextOf(doc), layoutOf, env: env(), crossings }),
     /** What went from the photo to the artboard or back, and how (doc/crossings.js). A
      *  command writes nothing in it: who made the step does (`note`), once there is one. */
     crossings,
-    /** `signature`: the layer, and what of it. */
-    commitLayersCoalesced: (layers, signature, options) => coalesce(signature, () => applyLayers(layers, options)),
     /** These moved by the arrow keys, which is what `make` makes of the document that is live
      *  by then: all a key held down does to them is one step. No time ends it, its release
      *  does (endNudge), or whatever is done next. */
@@ -581,11 +536,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      *  one. */
     browse: (make) => coalesce(BROWSE, () => apply(make)),
     endBrowse,
-    /** What a command makes of the document, in a run of those of one `signature` that is
-     *  one step, as commitLayersCoalesced's: the inspector's writes of a node its eye hides
-     *  (hiddenLayers.writeHiddenNode). `make(doc, head)`: `head` the current step's
-     *  document, which the run began from, or null. `ifChanged`: as command's. Returns whether
-     *  the run goes on by it: a write of nothing, with `ifChanged`, is none of it. */
+    /** What a command makes of the document, in a run of those of one `signature` (the node, and
+     *  what of it) that is one step: a slider of the inspector's, words being typed.
+     *  `make(doc, head)`: `head` the current step's document, which the run began from, or
+     *  null. `ifChanged`: as command's. Returns whether the run goes on by it: a write of
+     *  nothing, with `ifChanged`, is none of it. */
     commandCoalesced(signature, make, { ifChanged = false } = {}) {
       const endsRun = pending !== null && pending !== signature;
       const isOfRun = write(() => make(live.doc, head()?.doc ?? null), { endsRun, ifChanged });
@@ -636,15 +591,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      *   mapNode: of what is attached to the photo: the live one's and the copied ones' too
      *   by: how the fractions of the one are the other's (carriedCrop.shapeChange): the
      *     pictures made of the photo go on being of the same of it (photoSources.onNextRendition)
-     * (Of v1's state it is a function in their place, with the two others after it.)
      */
-    mapHistory(maps, ...others) {
-      const ofState = typeof maps === "function";
-      const { mapGeometry, mapNode = (node) => node, by } = ofState ? { mapNode: others[0], by: others[1] } : maps;
+    mapHistory({ mapGeometry, mapNode = (node) => node, by }) {
       carriedBy = by;
       const carriedTo = (at, before) => {
         const doc = mapAttached(at.doc, mapNode, before);
-        if (ofState) return ofPhoto.writeState(doc, maps(stateOf(at)), before, { carried: true });
         const how = { head: before, carried: true };
         return follow(setCrop(doc, mapGeometry(photoOf(doc).geometry), how), doc, how);
       };

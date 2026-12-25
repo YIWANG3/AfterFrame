@@ -17,8 +17,11 @@ import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mj
 import { lutOf, setCrop, setLut } from "../doc/canvasCommands";
 import { boardOf, photoOf as photoNodeOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
-import { frameOf, placedOf } from "../doc/frameCommands";
+import { frameOf } from "../doc/frameCommands";
+import { newText } from "../doc/newNodes";
 import { UPRIGHT, blankDoc } from "../doc/photoDoc";
+import { onTurned, placedOf } from "../doc/testing/edit";
+import { attach, place } from "../doc/testing/overPhoto";
 import { getBasePlacement } from "../imageMath";
 import {
   carryCrop, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
@@ -667,14 +670,17 @@ for (const mode of ["plain", "StrictMode"]) {
     it("leave the rest of the edit alone", () => {
       open();
       act(() => result.record(withLut({ id: "a", name: "A", strength: 0.5 })));
-      const text = { id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.3, fontSize: 60 };
-      const frames = { id: "f1", type: "text", text: "Hi", x: 0.5, y: 0.9, fontSize: 60 };
+      const text = (id) => newText({ text: "Hi", fontSize: 60 }, { id });
       const attached = () => photoNodeOf(result.editRef.current.doc).children;
-      // The frame's is a node on the artboard, which a turn leaves where it is. Its layer is
-      // where that is as a fraction of the photo, which is turned: other numbers.
+      // One on the artboard, which a turn leaves where it is.
       const onBoard = () => placedOf(result.editRef.current.doc);
-      for (const layers of [[], [text], [text, frames]]) {
-        act(() => result.commitLayers(() => layers, { onBoard: [frames.id] }));
+      const puts = [
+        () => {},
+        () => attach(result, { node: text("t1"), at: { x: 0.5, y: 0.3 } }),
+        () => place(result, { node: text("f1"), at: { x: 0.5, y: 0.9 } }),
+      ];
+      for (const [i, putMore] of puts.entries()) {
+        act(putMore);
         const rest = () => {
           const { adjustments, style } = photoNodeOf(result.edit.doc);
           const { size, fill, slices } = boardOf(result.edit.doc);
@@ -682,12 +688,12 @@ for (const mode of ["plain", "StrictMode"]) {
         };
         const before = rest();
         const [nodes, framesBefore] = [attached(), onBoard()];
-        expect(framesBefore.length).toBe(layers.filter((layer) => layer === frames).length);
+        expect([nodes.length, framesBefore.length]).toEqual([[0, 0], [1, 0], [1, 1]][i]);
         for (const change of [RIGHT, FLIP_H]) {
           act(() => result.commitTurn(change));
           for (const [slot, value] of Object.entries(rest())) expect(value, slot).toBe(before[slot]);
           expect(attached()).toBe(nodes);
-          onBoard().forEach((node, i) => expect(node).toBe(framesBefore[i]));
+          onBoard().forEach((node, at) => expect(node).toBe(framesBefore[at]));
           expect(onBoard().length).toBe(framesBefore.length);
         }
       }
@@ -711,17 +717,17 @@ for (const mode of ["plain", "StrictMode"]) {
 
     it("take the layers along, where they are on the photo and as large against it", () => {
       open({ crop: { cx: 0.46, cy: 0.47, w: 0.4, h: 0.5 } });
-      act(() => result.commitLayers(() => [{ id: "t1", type: "text", text: "Hi", x: 0.5, y: 0.4, fontSize: 60, rotation: 10 }]));
+      act(() => attach(result, { node: newText({ text: "Hi", fontSize: 60, rotation: 10 }, { id: "t1" }), at: { x: 0.5, y: 0.4 } }));
       const { crop } = geometryNow();
       act(() => result.commitTurn(RIGHT));
-      const [text] = result.layers;
+      const text = onTurned(result, "t1");
       expect(text).toMatchObject({ x: expect.closeTo(0.6, 12), y: 0.5, rotation: 10 });
       expect(text.fontSize * previewSource.height).toBeCloseTo(60 * previewSource.width, 6);
       expect(geometryNow().crop).toEqual({ cx: expect.closeTo(1 - crop.cy, 12), cy: expect.closeTo(crop.cx, 12), w: crop.h, h: crop.w });
       act(() => result.commitTurn(FLIP_H));
-      expect(result.layers).toEqual([{ ...text, x: expect.closeTo(0.4, 12) }]);
+      expect(onTurned(result, "t1")).toEqual({ ...text, x: expect.closeTo(0.4, 12) });
       act(() => result.undo());
-      expect(result.layers).toEqual([text]);
+      expect(onTurned(result, "t1")).toEqual(text);
     });
 
     // No preset is 1:2.35.

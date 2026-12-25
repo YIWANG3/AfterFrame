@@ -135,6 +135,9 @@ describe("the output", () => {
 
   it("a square crop on a square canvas is the crop, not the photo with white beside it", () => {
     expect(resolveCanvasPad({ ...NO_CANVAS, aspect: "1:1" }, 1000, 1000)).toEqual(NO_CANVAS.pad);
+    // Nor is there more beside it where its own margins are the same all round.
+    const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
+    expect(resolveCanvasPad({ ...NO_CANVAS, pad, aspect: "1:1" }, 1000, 1000)).toEqual(pad);
   });
 
   it("a crop of a canvas's ratio has no margins, though it is a pixel off it", () => {
@@ -221,7 +224,7 @@ describe("the output", () => {
 // Whether two outputs are of one shape is doc/canvasCommands.test.js's.
 it("a margin that is not said is none", () => {
   expect(padEquals(null, { top: 0 })).toBe(true);
-  expect(padEquals({ top: 0.1 }, {})).toBe(false);
+  for (const side of ["top", "right", "bottom", "left"]) expect(padEquals({ [side]: 0.1 }, {}), side).toBe(false);
 });
 
 // The stage is between the two cards: the panel on the right, and the layers panel on the

@@ -7,10 +7,11 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { addAttached, patchBoard, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { withColors } from "./frameColors";
-import { addPlaced, applyTemplate, fillOfBg, placedOf, setHidden } from "./frameCommands";
+import { addPlaced, applyTemplate, fillOfBg, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { gathered } from "./nodeTree";
 import { blankDoc, photoDoc } from "./photoDoc";
+import { placedOf } from "./testing/edit";
 import {
   LIBRARY, EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
 } from "./testing/todaysFrame";
@@ -238,7 +239,7 @@ function onGround(component, { s1, exif, bg, light, change = (doc) => doc }) {
   return { doc, layout: withColors(doc, resolveArtboard(doc, env), env) };
 }
 
-// What is on the artboard, in the order a template keeps it (legacy.js): a template's
+// What is on the artboard, in the order a template keeps it (templateLayers.js): a template's
 // elements over the photo, those beside it, the user's own. A wash has no colour of the
 // app's: it is left out. Each as it is drawn.
 function drawn({ doc, layout }) {

@@ -10,11 +10,13 @@
 import { BUILTIN_FRAME_FORMAT, LAYER_SIZE_FIELDS } from "../../../../../shared/editDocument.mjs";
 import { affine, stableHash } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
-import { isOverlayLayer, isStickerLayer } from "../../layerStack";
 import { readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
-import { attachedFromLegacy, boardOf, centreOnBoard, isBehindSubject, isOfFrame, legacyFromNode, placedFromLegacy } from "../legacyLayers";
 import { logoPicture } from "../pictures";
+import { layerOfNode } from "../templateLayers";
+import {
+  attachedFromLegacy, centreOnBoard, isBehindSubject, isOfFrame, isOverlayLayer, isStickerLayer, placedFromLegacy,
+} from "./v1Layers";
 
 /**
  * The template a frame is of: the one its layers name, or for a camera without
@@ -52,13 +54,13 @@ const NOT_KEPT = { put: () => "" };
 export function changesOfFrame(layers, component, { instance, layoutWith, designFill, frames, slack, measure }) {
   const asNode = (layer, layout) => (isOverlayLayer(layer)
     ? attachedFromLegacy(layer, frames, { blobs: NOT_KEPT })
-    : placedFromLegacy(layer, frames, boardOf(layout), { measure, blobs: NOT_KEPT }));
+    : placedFromLegacy(layer, frames, layout, { measure, blobs: NOT_KEPT }));
   // What the template makes of the photo, by element: a layer as the editor would
   // have it, and that as a node like those of the user's layers, on the artboard.
   const madeWith = (overrides, more) => {
     const layout = layoutWith(overrides, more);
     return new Map(layout.resolved[instance].map((node) => {
-      const layer = legacyFromNode(node, frames, layout);
+      const layer = layerOfNode(node, frames, layout);
       return [node.element, { node, layer, layout, asNode: asNode(layer, layout) }];
     }));
   };
@@ -108,7 +110,7 @@ export function changesOfFrame(layers, component, { instance, layoutWith, design
     // Today a text's words are typed about its centre; in the document it keeps the
     // side the template has it at. With other words it is where it was put either way.
     const { text, bind } = overrides[key] ?? {};
-    const at = centreOnBoard(layer, frames, boardOf(made.layout));
+    const at = centreOnBoard(layer, frames, made.layout);
     const isAt = ({ node, layout }) => {
       const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
       return Math.hypot(at.x - x, at.y - y) <= slack;

@@ -59,10 +59,11 @@ vi.mock("../../../utils/prefs", async (original) => ({
   ...(await original()), writePref: (key, value) => prefs.written.push([key, value]), readPref: (key, fallback) => fallback,
 }));
 
-import { boardOf } from "../doc/commands";
+import { lutOf } from "../doc/canvasCommands";
+import { boardOf, photoOf } from "../doc/commands";
 import { getBasePlacement } from "../imageMath";
 import { exportPixelsOf } from "../render/renderPlan";
-import { BASE_STATE } from "../doc/testing/v1Edit";
+import { having } from "../doc/testing/edit";
 import { splitBoxOf } from "./editorView";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
@@ -72,7 +73,7 @@ import { rememberedSlices, useSplitTool } from "./useSplitTool";
 const VIEWPORT = { width: 1000, height: 700 };
 // Three 3:4 panels are 2250 of its 2600 px, so the default region can move.
 const PHOTO = { width: 2600, height: 1000 };
-const LEFT_HALF = { crop: { cx: 0.25, cy: 0.5, w: 0.5, h: 1 } };
+const LEFT_HALF = { geometry: { crop: { cx: 0.25, cy: 0.5, w: 0.5, h: 1 } } };
 const near = (rect, digits = 9) => Object.fromEntries(Object.entries(rect).map(([side, value]) => [side, expect.closeTo(value, digits)]));
 // The default regions, normalized to the artboard: three 3:4 panels across the whole
 // photo; two across its left half (1300 × 1000, so 867 of the 1000 high).
@@ -113,7 +114,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   const run = (act) => { act(now); render(); };
   const seed = (slices = rememberedSlices()) => run((e) => {
     e.end();
-    e.seed(BASE_STATE, { ...photoNow(), slices });
+    e.seed({ ...photoNow(), slices });
     e.carried.begin(source);
   });
   render();
@@ -131,7 +132,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     get held() { return now.split.activeInteraction; },
     get box() { return now.box; },
     get slices() { return boardOf(now.edit.doc).slices; },
-    get state() { return now.editorState; },
+    get lut() { return lutOf(photoOf(now.edit.doc).adjustments); },
     get steps() { return now.history.length; },
     get step() { return now.historyIndex; },
     get canRedo() { return now.historyIndex < now.history.length - 1; },
@@ -152,9 +153,9 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
       this.selectTool("crop");
       seed();
     },
-    record: (patch) => run((e) => e.record({ ...e.editorStateRef.current, ...patch })),
+    record: (parts) => run((e) => e.record(having(parts))),
     // Written live, no step, as useCarriedCrop writes.
-    applyLive: (patch) => run((e) => e.apply({ ...e.editorStateRef.current, ...patch })),
+    applyLive: (parts) => run((e) => e.apply(having(parts))),
     commitCurrent: () => run((e) => e.commitCurrent()),
     undo: () => run((e) => e.undo()),
     redo: () => run((e) => e.redo()),
@@ -379,13 +380,13 @@ describe("an undo or a redo while the region is held", () => {
     editor.pressRegion();
     editor.moveRegion(-40);
     editor.undo();
-    expect([editor.state.lut, editor.step, editor.steps]).toEqual([null, 0, 2]);
+    expect([editor.lut, editor.step, editor.steps]).toEqual([null, 0, 2]);
     editor.moveRegion(0);
     editor.moveRegion(-60);
     editor.releaseRegion();
-    expect([editor.state.lut, editor.step, editor.steps, editor.held, editor.slices.auto]).toEqual([null, 0, 2, null, true]);
+    expect([editor.lut, editor.step, editor.steps, editor.held, editor.slices.auto]).toEqual([null, 0, 2, null, true]);
     editor.redo();
-    expect(editor.state.lut).toEqual(LUT);
+    expect(editor.lut).toEqual(LUT);
   });
 
   it("a LUT undone stays undone with a dragged region, let go of where it began", () => {
@@ -395,11 +396,11 @@ describe("an undo or a redo while the region is held", () => {
     editor.pressRegion();
     editor.moveRegion(30);
     editor.undo();
-    expect([editor.state.lut, editor.step, editor.steps]).toEqual([null, 1, 3]);
+    expect([editor.lut, editor.step, editor.steps]).toEqual([null, 1, 3]);
     editor.releaseRegion();
-    expect([editor.state.lut, editor.step, editor.steps, editor.slices]).toEqual([null, 1, 3, dragged]);
+    expect([editor.lut, editor.step, editor.steps, editor.slices]).toEqual([null, 1, 3, dragged]);
     editor.redo();
-    expect([editor.state.lut, editor.step]).toEqual([LUT, 2]);
+    expect([editor.lut, editor.step]).toEqual([LUT, 2]);
   });
 
   it("a LUT redone stays redone, and the drag is no step", () => {
@@ -408,10 +409,10 @@ describe("an undo or a redo while the region is held", () => {
     editor.pressRegion();
     editor.moveRegion(-40);
     editor.redo();
-    expect([editor.state.lut, editor.step, editor.steps]).toEqual([LUT, 1, 2]);
+    expect([editor.lut, editor.step, editor.steps]).toEqual([LUT, 1, 2]);
     editor.moveRegion(0);
     editor.releaseRegion();
-    expect([editor.state.lut, editor.step, editor.steps, editor.slices.auto]).toEqual([LUT, 1, 2, true]);
+    expect([editor.lut, editor.step, editor.steps, editor.slices.auto]).toEqual([LUT, 1, 2, true]);
   });
 
   // Held where the step before has it: the document is that step's, the undo another step
@@ -459,7 +460,7 @@ describe("a drag of the region cut off before its end", () => {
     editor.selectTool("crop");
     expect([editor.held, editor.steps, editor.step, editor.slices.auto, editor.region]).toEqual([null, 3, 2, false, region]);
     editor.undo();
-    expect([editor.slices.auto, editor.state.lut]).toEqual([true, LUT]);
+    expect([editor.slices.auto, editor.lut]).toEqual([true, LUT]);
   });
 
   it("by another tool after another rendition of another shape, where it was moved to is a step all the same", () => {
@@ -472,7 +473,7 @@ describe("a drag of the region cut off before its end", () => {
     editor.selectTool("crop");
     expect([editor.held, editor.steps, editor.step, editor.slices.auto, editor.region]).toEqual([null, 3, 2, false, region]);
     editor.undo();
-    expect([editor.slices.auto, editor.state.lut]).toEqual([true, LUT]);
+    expect([editor.slices.auto, editor.lut]).toEqual([true, LUT]);
     editor.redo();
     expect([editor.slices.auto, editor.region]).toEqual([false, region]);
   });
@@ -486,9 +487,9 @@ describe("a drag of the region cut off before its end", () => {
     const { region } = editor;
     editor.applyLive({ lut: LUT });
     editor.moveRegion(-80);
-    expect([editor.held, editor.steps, editor.step, editor.region, editor.state.lut]).toEqual([null, 2, 1, region, LUT]);
+    expect([editor.held, editor.steps, editor.step, editor.region, editor.lut]).toEqual([null, 2, 1, region, LUT]);
     editor.undo();
-    expect([editor.slices.auto, editor.state.lut]).toEqual([true, null]);
+    expect([editor.slices.auto, editor.lut]).toEqual([true, null]);
   });
 
   it("by closing the editor, nothing of it is a step of what is open next", () => {
@@ -533,7 +534,7 @@ describe("another rendition of the photo", () => {
     const { region } = editor;
     expect([editor.held, editor.steps, editor.step, editor.slices.auto]).toEqual([null, 3, 2, false]);
     editor.undo();
-    expect([editor.step, editor.slices.auto, editor.state.lut]).toEqual([1, true, LUT]);
+    expect([editor.step, editor.slices.auto, editor.lut]).toEqual([1, true, LUT]);
     editor.redo();
     expect([editor.step, editor.slices.auto, editor.region]).toEqual([2, false, region]);
   });
@@ -550,7 +551,7 @@ describe("another rendition of the photo", () => {
     const { region } = editor;
     expect([editor.held, editor.steps, editor.step, editor.slices.auto]).toEqual([null, 3, 2, false]);
     editor.undo();
-    expect([editor.step, editor.slices.auto, editor.state.lut]).toEqual([1, true, LUT]);
+    expect([editor.step, editor.slices.auto, editor.lut]).toEqual([1, true, LUT]);
     editor.redo();
     expect([editor.step, editor.slices.auto, editor.region]).toEqual([2, false, region]);
   });
@@ -582,8 +583,8 @@ describe("a dragged region when the crop changes", () => {
   it("stays where it is on the artboard while the artboard's shape is the same", () => {
     editor.dragRegion(-40);
     const { slices } = editor;
-    editor.record({ crop: { cx: 0.45, cy: 0.5, w: 1, h: 1 }, aspectKey: "free" });
-    editor.record({ crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } });
+    editor.record({ geometry: { crop: { cx: 0.45, cy: 0.5, w: 1, h: 1 }, aspect: "free" } });
+    editor.record({ geometry: { crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } } });
     expect(editor.slices).toBe(slices);
   });
 

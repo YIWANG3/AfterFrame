@@ -6,18 +6,15 @@
 // inspected.reference.json is what the way from the stored numbers to the panels' gave on
 // 66589397 (U2's C0: imageMath's, on a preview of the photo's own pixels), kept as numbers, in
 // the names layers had then. A node as a panel shows it (doc/seenNodes.js shownNode) is held to
-// it field by field, and one the user hid too, as it would be shown; and so is what the canvas
-// shows (EditorOverlay's displayLayers: doc/shownBasis.js) for as long as it is of such layers.
-// It is not written again to make a test pass.
+// it field by field, and one the user hid too, as it would be shown. It is not written again to
+// make a test pass.
 
 import { describe, expect, it } from "vitest";
-import { photoOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { setShown } from "../doc/layerCommands";
 import { newText, placeOfAnchor } from "../doc/newNodes";
 import { drawnPath, logoRefOfPicture } from "../doc/pictures";
 import { seenLeaves, shownNode } from "../doc/seenNodes";
-import { shownBasisOf } from "../doc/shownBasis";
 import { boardPoint, having, onOutput, opened } from "../doc/testing/edit";
 import { attach, pictureOf, place } from "../doc/testing/overPhoto";
 import { EXIF } from "../doc/testing/todaysFrame";
@@ -57,13 +54,6 @@ const CORPUS = {
     return history;
   },
 };
-
-/** What the canvas shows, by id: the history's layers on the output (EditorOverlay). */
-function onCanvas(history) {
-  const { doc, transition } = history.live;
-  const { toDisplay } = shownBasisOf({ geometry: photoOf(doc).geometry, s1: transition.s1, layout: history.layoutOf(doc) });
-  return Object.fromEntries(toDisplay(history.layers).map((layer) => [layer.id, JSON.parse(JSON.stringify(layer))]));
-}
 
 // What a node has that no panel says a number of, and the reference has none of.
 const UNSAID = [
@@ -108,24 +98,22 @@ function differences(actual, expected, path = "") {
   return Object.is(actual, expected) ? [] : [`${path}: ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`];
 }
 
-describe("what the canvas shows of a layer", () => {
+describe("what the inspector shows of a layer (shownNode)", () => {
   it("has the edits the reference has, each with the layers it has", () => {
     expect(Object.keys(CORPUS)).toEqual(Object.keys(REFERENCE));
-    for (const [name, make] of Object.entries(CORPUS)) expect(Object.keys(onCanvas(make())), name).toEqual(Object.keys(REFERENCE[name]));
+    for (const [name, make] of Object.entries(CORPUS)) {
+      const history = make();
+      const { doc } = history.live;
+      expect(seenLeaves(doc, history.layoutOf(doc)).map(({ id }) => id), name).toEqual(Object.keys(REFERENCE[name]));
+    }
   });
 
-  it.each(Object.keys(CORPUS))("%s: every field of every layer is the reference's", (name) => {
-    expect(differences(onCanvas(CORPUS[name]()), REFERENCE[name])).toEqual([]);
-  });
-});
-
-describe("what the inspector shows of a layer (shownNode)", () => {
   it.each(Object.keys(CORPUS))("%s: every field of every layer is the reference's", (name) => {
     const history = CORPUS[name]();
     expect(differences(inspected(history, history.live.doc, Object.keys(REFERENCE[name])), REFERENCE[name])).toEqual([]);
   });
 
-  it.each(Object.keys(CORPUS))("%s: of each layer hidden, which the canvas has none of, is the reference's still", (name) => {
+  it.each(Object.keys(CORPUS))("%s: of each layer hidden, which is not drawn, is the reference's still", (name) => {
     const history = CORPUS[name]();
     for (const id of Object.keys(REFERENCE[name])) {
       const hidden = setShown(history.live.doc, [id], false);

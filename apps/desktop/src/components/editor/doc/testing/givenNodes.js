@@ -12,7 +12,7 @@
 import { createImageLayer, createShapeLayer, createTextLayer, isSoundId, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
 import { FRAME_ID } from "../../../../../shared/editRecipe.mjs";
 import { nodeSize, pinsAt } from "../boxes";
-import { DEPTH_MASK_ID, addAttached, featherOf, patchFeather, photoOf, putBack, removeNode } from "../commands";
+import { DEPTH_MASK_ID, addAttached, featherOf, patchFeather, photoOf, removeNode } from "../commands";
 import { addPlaced } from "../frameCommands";
 import { childrenOf, placeIn, withChildren, withoutEmptyGroups } from "../nodeTree";
 import { pictureRef } from "../pictures";
@@ -101,6 +101,18 @@ function ordered(doc, parentId, ids, before) {
   const others = [...byId.keys()].filter((id) => !ids.includes(id));
   const order = putBack(ids.filter((id) => byId.has(id)), others, childrenOf(before, parentId).map(({ id }) => id));
   return withChildren(doc, parentId, order.map((id) => byId.get(id)));
+}
+
+// The ids of `order`, with each of `again` above what it was above in `before` (or at the
+// bottom).
+function putBack(order, again, before) {
+  let out = order.filter((id) => !again.includes(id));
+  for (const id of again) {
+    const below = before.slice(0, before.indexOf(id)).reverse().find((other) => out.includes(other));
+    const at = out.indexOf(below) + 1;
+    out = [...out.slice(0, at), id, ...out.slice(at)];
+  }
+  return out;
 }
 
 /**

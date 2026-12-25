@@ -26,7 +26,7 @@ import { resolveInstance } from "./layout";
 import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost, withNode } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
 import { sourceIdOf } from "./photoSources";
-import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { logoRefOfPicture, pictureRef } from "./pictures";
 import { near, whole } from "./same";
 import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 
@@ -211,7 +211,7 @@ function placedAfter(node, own, { center, size }, move, { layout, measure, blobs
   const isStored = isAnother && !isBack;
   if (isAnother) {
     const src = layout.colors?.[node.id]?.src ?? logo.src;
-    Object.assign(fields, isStored ? { natural: logo.natural, pixels: pictureFromLegacy({ stickerPath: src }, blobs).source } : { natural: own.natural, pixels: own.pixels });
+    Object.assign(fields, isStored ? { natural: logo.natural, pixels: pictureRef(src, blobs) } : { natural: own.natural, pixels: own.pixels });
   }
   if (node.type === "image" && (isAnother || says(move, "k"))) {
     Object.assign(fields, isStored || isGrown(move) ? { height: grown.h, width: undefined } : { height: own.height, width: own.width });
@@ -243,7 +243,7 @@ export function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved
 
 /** The pin to the same edge, which is now this far from the artboard's start or its end; null
  *  where there is none to keep, or it is of the middle. */
-export function samePin(pin, fromStart, fromEnd) {
+function samePin(pin, fromStart, fromEnd) {
   if (!pin || pin.edge === "center") return null;
   return { ...pin, d: pin.edge === "left" || pin.edge === "top" ? fromStart : fromEnd };
 }

@@ -64,6 +64,9 @@ export function settingsOf({ doc }) {
   return { geometry: turnsAndCrop, adjustments, style, size, fill };
 }
 
+/** What the user put on the artboard, in the order it is drawn. */
+export const placedOf = (doc) => boardOf(doc).children.filter(({ type, place }) => !!place && type !== "instance");
+
 /** The photo's geometry with this of it otherwise, as what the crop tool gives the history: live
  *  or as a step. `how`: setCrop's, { from, carried }. */
 export const withGeometry = (patch, how) => (doc, { head }) => setCrop(doc, { ...photoOf(doc).geometry, ...patch }, { head, ...how });

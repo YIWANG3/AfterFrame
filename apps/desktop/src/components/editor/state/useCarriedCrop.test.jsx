@@ -2,18 +2,18 @@
 // (cropGestures.carryCrop, cropGestures.test.js): when it is carried, and what with it.
 // The document hears of the rendition in the same commit, as in the editor.
 
-import { act, StrictMode, useEffect, useLayoutEffect } from "react";
+import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
 import { setCrop } from "../doc/canvasCommands";
 import { featherOf, photoOf as photoNodeOf, setGeometry } from "../doc/commands";
-import { placedOf } from "../doc/frameCommands";
+import { newText, newWash } from "../doc/newNodes";
 import { UPRIGHT } from "../doc/photoDoc";
 import { sourceIdOf, switchSource, takeSource } from "../doc/photoSources";
-import { shownBasisOf } from "../doc/shownBasis";
+import { movedTo, onTurned, placedOf, put } from "../doc/testing/edit";
+import { onBoard, onPhoto, pictureOf } from "../doc/testing/overPhoto";
 import { carryCrop } from "./cropGestures";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
@@ -25,17 +25,15 @@ const LARGER = { width: 1100, height: 619 };
 const SQUARE = { ...UPRIGHT, aspect: "1:1", crop: { cx: 0.4, cy: 0.5, w: 1238 / 2200, h: 1 } };
 const TURNED = { ...SQUARE, orient: { q: 1, flop: false }, crop: { cx: 0.5, cy: 0.4, w: 1, h: 1238 / 2200 } };
 const SMALL = { ...UPRIGHT, angle: 5, crop: { cx: 0.3, cy: 0.6, w: 0.2, h: 0.3 } };
-const LAYERS = [
-  createDefaultLayer({ id: "t", text: "t", x: 0.3, y: 0.4, rotation: 10, glow: true }),
-  createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 900, naturalHeight: 600, sourceLabel: "cat" }, { id: "s", x: 0.7, y: 0.2, scale: 0.2 }),
-  createOverlayLayer({ id: "o", sourceLabel: "w", edge: "left", coverage: 0.4 }),
-  createDefaultLayer({ id: "f", text: "f", x: 0.5, y: 0.95 }),
-];
-// The last is put on the artboard, as the user's own.
-const ON_BOARD = { onBoard: ["f"] };
-// The frame's is a node on the artboard, which is in R: another rendition, of the same
-// photo, leaves it as it is. Its layer is where it is on the artboard, as a fraction of
-// the photo it is drawn around, and so its numbers are others.
+const TEXT = newText({ text: "t", fontSize: 48, rotation: 10, glow: true }, { id: "t" });
+const CAT = pictureOf({ src: "/l/cat.png", natural: { w: 900, h: 600 }, name: "cat" }, { scale: 0.2 }, { id: "s" });
+const WASH = newWash({ edge: "left", coverage: 0.4 }, { id: "o", name: "w" });
+const FOOT = newText({ text: "f", fontSize: 48 }, { id: "f" });
+// The last is put on the artboard, as the user's own. It is a node in R there: another rendition,
+// of the same photo, leaves it as it is.
+const putAll = (h) => put(h, [
+  onPhoto(h, TEXT, { x: 0.3, y: 0.4 }), onPhoto(h, CAT, { x: 0.7, y: 0.2 }), WASH, onBoard(h, FOOT, { x: 0.5, y: 0.95 }),
+]);
 const isSame = (a, b) => a.length === b.length && a.every((node, i) => node === b[i]);
 
 // Just enough of a document for a component that draws nothing.
@@ -48,11 +46,10 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
-let root, result, mapped, applied, commits;
+let root, result, mapped, applied;
 beforeEach(() => {
   mapped = 0;
   applied = [];
-  commits = [];
   root = createRoot(stubDocument());
 });
 afterEach(() => {
@@ -83,9 +80,6 @@ function Editor({ previewSource }) {
     if (hasBegunRef.current && previewSource) setPhoto(photoOf(previewSource));
   }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
   result = { ...edits, carried };
-  useEffect(() => {
-    if (previewSource) commits.push({ edit: edits.edit, layers: edits.layers });
-  });
   return null;
 }
 
@@ -105,7 +99,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     });
     for (const step of steps) act(() => result.record(to(step)));
   }
-  const layersOf = ({ doc }) => result.editRef.current.transition.layers(doc);
+  const attachedOf = ({ doc }) => photoNodeOf(doc).children;
   const steps = () => result.history.map(geometryOf);
   // What the documents say of the photo's shape.
   const shapes = () => [result.edit, ...result.history].flatMap(({ doc }) => Object.values(doc.sources).map((source) => source.s1Aspect));
@@ -210,16 +204,17 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
 
   it("leaves the layers on the same of the picture, as large, of every step and of an edit that is none yet", () => {
     open(EMBEDDED, [SQUARE]);
-    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
+    act(() => putAll(result));
     act(() => result.record(to(SMALL)));
     act(() => result.record(to({ ...TURNED, angle: 8 })));
     act(() => result.undo());
-    act(() => result.applyLayers((now) => now.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer))));
+    act(() => result.applyDoc(movedTo(result, "t", { x: 0.35 })));
     const all = () => [...result.history, result.edit];
     const before = all().map((edit) => onPicture(edit, EMBEDDED));
     expect(before.map((nodes) => nodes.length)).toEqual([0, 0, 3, 3, 3, 3]);
-    const onBoard = all().map(({ doc }) => placedOf(doc));
-    expect(onBoard.map((nodes) => nodes.map(({ id }) => id))).toEqual([[], [], ["f"], ["f"], ["f"], ["f"]]);
+    const washes = all().map((edit) => attachedOf(edit)[2]);
+    const beside = all().map(({ doc }) => placedOf(doc));
+    expect(beside.map((nodes) => nodes.map(({ id }) => id))).toEqual([[], [], ["f"], ["f"], ["f"], ["f"]]);
     let carried = SMALL;
     let from = EMBEDDED;
     let px;
@@ -231,74 +226,55 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       // As much larger as the crop is.
       px = (carried.crop.w * next.width) / (SMALL.crop.w * EMBEDDED.width);
       expect(all().map((edit) => onPicture(edit, next, px))).toEqual(before.map(close));
-      expect(result.layersRef.current).toBe(result.layers);
-      // The wash, and the frame's, are as they were.
-      for (const edit of all().slice(2)) expect(layersOf(edit)[2]).toEqual(LAYERS[2]);
-      all().forEach(({ doc }, i) => expect(isSame(placedOf(doc), onBoard[i])).toBe(true));
+      // The wash, and what is on the artboard, are as they were.
+      all().forEach((edit, i) => {
+        expect(attachedOf(edit)[2]).toBe(washes[i]);
+        expect(isSame(placedOf(edit.doc), beside[i])).toBe(true);
+      });
       expect(geometryOf(result.edit)).toEqual(carried);
       expect(new Set(shapes())).toEqual(new Set([shapeOf(next)]));
       expect(result.edit).toBe(result.editRef.current);
       expect(at()).toEqual([3, 5]);
       // The steps go on sharing what nothing was done to in between.
-      const [, , cropped, small, turned] = result.history.map(({ doc }) => photoNodeOf(doc).children);
+      const [, , cropped, small, turned] = result.history.map(attachedOf);
       expect([small, turned]).toEqual([cropped, cropped]);
       expect([small === cropped, turned === cropped]).toEqual([true, true]);
     }
-    const { layers } = result;
+    const attached = attachedOf(result.edit);
     act(() => result.commitCurrent());
-    expect([at(), geometryOf(result.history[4]), layersOf(result.history[4])]).toEqual([[4, 5], geometryOf(result.edit), layers]);
+    expect([at(), geometryOf(result.history[4]), attachedOf(result.history[4])]).toEqual([[4, 5], geometryOf(result.edit), attached]);
     act(() => result.undo());
     expect(onPicture(result.edit, EMBEDDED, px)).toEqual(close(before[3]));
   });
 
-  // As the tools read them: of a photo on its side the width is the picture's height.
+  // As they are seen on it: of a photo on its side the width is the picture's height.
   it("leaves the layers of a photo on its side on the same of the picture too", () => {
     open(EMBEDDED, [TURNED]);
-    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
-    const onBoard = placedOf(result.edit.doc);
-    expect(onBoard.map(({ id }) => id)).toEqual(["f"]);
+    act(() => putAll(result));
+    const beside = placedOf(result.edit.doc);
+    expect(beside.map(({ id }) => id)).toEqual(["f"]);
+    const wash = attachedOf(result.edit)[2];
     show(RENDER);
     const taller = EMBEDDED.height / RENDER.height;
-    expect(result.layers[0]).toMatchObject({
+    expect(onTurned(result, "t")).toMatchObject({
       x: expect.closeTo(0.5 + (0.3 - 0.5) * taller, 12), y: expect.closeTo(0.4, 12),
-      fontSize: expect.closeTo(LAYERS[0].fontSize * taller, 9), rotation: 10,
+      fontSize: expect.closeTo(48 * taller, 9), rotation: 10,
     });
-    expect(result.layers[1].scale).toBeCloseTo(0.2 * taller, 12);
-    expect(result.layers[2]).toEqual(LAYERS[2]);
-    expect(isSame(placedOf(result.edit.doc), onBoard)).toBe(true);
-  });
-
-  // It goes by what it shows from one commit to the next: the rendition comes in one, and
-  // in the next the layers as they read on it.
-  it.each([["upright", SMALL], ["on its side", TURNED]])("is no other look of a text to the panel, the photo %s", (_name, geometry) => {
-    open(RENDER, [geometry]);
-    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
-    commits = [];
-    for (const next of [EMBEDDED, { width: 2200, height: 1239 }, RENDER]) {
-      show(null);
-      show(next);
-    }
-    // As the editor reads them (EditorOverlay's styleBasis and displayLayers).
-    const shown = commits.map(({ edit: { transition, doc }, layers }) => {
-      const basis = shownBasisOf({ geometry: photoNodeOf(doc).geometry, s1: transition.s1, layout: transition.layoutOf(doc) });
-      return [[transition.sizeBasis(doc), basis.k].join(), basis.toDisplay(layers)[0].fontSize];
-    });
-    expect(new Set(shown.map(([, size]) => size)).size).toBeGreaterThan(1);
-    shown.slice(1).forEach(([basis, size], i) => {
-      if (basis === shown[i][0]) expect(size).toBe(shown[i][1]);
-    });
+    expect(onTurned(result, "s").scale).toBeCloseTo(0.2 * taller, 12);
+    expect(attachedOf(result.edit)[2]).toBe(wash);
+    expect(isSame(placedOf(result.edit.doc), beside)).toBe(true);
   });
 
   it("of nearly the same shape leaves the layers at their points of the photo, as it does the crop", () => {
     open(EMBEDDED, [SQUARE]);
-    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
+    act(() => putAll(result));
     const nodes = photoNodeOf(result.edit.doc).children;
-    const onBoard = placedOf(result.edit.doc);
-    expect(onBoard.map(({ id }) => id)).toEqual(["f"]);
+    const beside = placedOf(result.edit.doc);
+    expect(beside.map(({ id }) => id)).toEqual(["f"]);
     show({ width: 2200, height: 1243 });
     expect(photoNodeOf(result.edit.doc).children).toBe(nodes);
-    expect(isSame(placedOf(result.edit.doc), onBoard)).toBe(true);
-    expect([result.layers.slice(0, 3), geometryOf(result.edit)]).toEqual([LAYERS.slice(0, 3), SQUARE]);
+    expect(isSame(placedOf(result.edit.doc), beside)).toBe(true);
+    expect(geometryOf(result.edit)).toEqual(SQUARE);
   });
 
   it("leaves the depth's softness, of every step and of a drag of it that goes on", () => {
@@ -322,15 +298,15 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
 
   it("is no step for a layer, either", () => {
     open(EMBEDDED, [SMALL]);
-    act(() => result.commitLayers(() => LAYERS, ON_BOARD));
+    act(() => putAll(result));
     show(RENDER);
-    const { layers } = result;
+    const attached = attachedOf(result.edit);
     act(() => result.commitCurrent());
     expect(at()).toEqual([2, 3]);
     act(() => result.undo());
     act(() => result.redo());
     expect([at(), geometryOf(result.edit)]).toEqual([[2, 3], carryCrop(SMALL, EMBEDDED, RENDER, true)]);
-    expect(result.layers).toBe(layers);
+    expect(attachedOf(result.edit)).toBe(attached);
   });
 
   // A square picture made of the photo (doc/photoSources.js), in its place.
@@ -348,15 +324,15 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
     // Whether the caller hears of the photo's own next picture at once or on the way back.
     it.each([["at once", true], ["once it is shown again", false]])("the photo's own rendition that comes late changes the steps on the photo alone: %s", (_, atOnce) => {
       open(EMBEDDED, [SQUARE]);
-      act(() => result.commitLayers(() => LAYERS, ON_BOARD));
+      act(() => putAll(result));
       take();
       show(null);
-      act(() => result.applyLayers((now) => now.map((layer) => (layer.id === "t" ? { ...layer, x: 0.35 } : layer))));
+      act(() => result.applyDoc(movedTo(result, "t", { x: 0.35 })));
       act(() => result.commitCurrent());
-      const [before, layers, geometry] = [nodes(), result.layers, geometryOf(result.edit)];
+      const [before, attached, geometry] = [nodes(), attachedOf(result.edit), geometryOf(result.edit)];
       if (atOnce) {
         show(RENDER);
-        expect(result.layers).toBe(layers);
+        expect(attachedOf(result.edit)).toBe(attached);
         expect(geometryOf(result.edit)).toBe(geometry);
       }
       act(() => result.undo());
@@ -369,7 +345,7 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       act(() => result.redo());
       act(() => result.redo());
       nodes().slice(3).forEach((node, i) => expect(node).toBe(before[i + 3]));
-      expect(result.layers).toBe(layers);
+      expect(attachedOf(result.edit)).toBe(attached);
       expect(at()).toEqual([4, 5]);
     });
 

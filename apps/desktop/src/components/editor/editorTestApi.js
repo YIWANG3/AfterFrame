@@ -796,11 +796,10 @@ export function createEditorTestApi(latest, hooks) {
     // selected. `count`: how many things the edit shows with it.
     addTextLayer: (h, text) => {
       const id = newTextId();
-      const { transition } = h.editRef.current;
-      h.command((doc) => attachInMiddle(doc, newText({ text: text || "Test Text" }, { id }), transition.contextOf(doc)));
+      h.command((doc) => attachInMiddle(doc, newText({ text: text || "Test Text" }, { id }), h.contextOf(doc)));
       h.selectLayers([id]);
       const { doc } = h.editRef.current;
-      return { id, count: seenLeaves(doc, transition.layoutOf(doc)).length };
+      return { id, count: seenLeaves(doc, h.contextOf(doc).layout).length };
     },
     // One of COMMANDS on the document as it is now, by its name, done when it returns; the
     // render follows (waitForRender). → whether it was a step.

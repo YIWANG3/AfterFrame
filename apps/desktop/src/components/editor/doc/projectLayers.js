@@ -24,7 +24,7 @@ export function projectAttached(node, { frames, toTarget, target }) {
     const { s3 } = frames;
     const [cx, cy] = affine.apply(toTarget, [s3.w / 2, s3.h / 2]);
     const [w, h] = [s3.w * k, s3.h * k];
-    return { ...node, rotation, overlayRect: { x: (cx - w / 2) / target.w, y: (cy - h / 2) / target.h, width: w / target.w, height: h / target.h } };
+    return { ...node, rotation, rect: { x: (cx - w / 2) / target.w, y: (cy - h / 2) / target.h, width: w / target.w, height: h / target.h } };
   }
   const [x, y] = affine.apply(toTarget, frames.P("S1n", "S3")([node.anchor.u, node.anchor.v]));
   return { ...node, rotation, x: x / target.w, y: y / target.h, ...scaledNodeSizes(node, (frames.unit.attached * k) / target.w) };

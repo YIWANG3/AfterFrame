@@ -2,13 +2,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { createBlobStore } from "../doc/blobStore";
 import { rotateArtboard } from "../doc/artboardCommands";
+import { createBoardLayout } from "../doc/boardLayout";
 import { setLut, setMargins } from "../doc/canvasCommands";
 import { boardOf, patchBoard, photoOf, setGeometry, setNodeFields } from "../doc/commands";
 import { applyTemplate, frameOf } from "../doc/frameCommands";
 import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { builtin, openBoard } from "../doc/testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
-import { createTransition } from "../doc/transition";
 import {
   fitViewTransformToStage, getBasePlacement, getImageRect, getStageBounds, IDENTITY_VIEW_TRANSFORM,
   LAYERS_PANEL_EDGE, PANEL_WIDTH, transformOutputView,
@@ -254,16 +254,16 @@ describe("a camera's template hidden", () => {
   const stage = getStageBounds(viewportSize);
   function edit() {
     const blobs = createBlobStore();
-    const T = createTransition({ s1: S1, blobs, env: () => ENV });
+    const { layoutOf } = createBoardLayout({ s1: S1, blobs, env: () => ENV });
     const shown = deepFreeze(applyTemplate(blankDoc({ s1: S1 }), builtin("camera-screen"), { exif: ENV.exif.s1 }));
     const hidden = deepFreeze(setNodeFields(shown, frameOf(shown).id, { visible: false }));
-    return { T, shown, hidden };
+    return { layoutOf, shown, hidden };
   }
-  const editedBy = (T, doc) => ({ ...photoOf(doc).geometry, pad: T.layoutOf(doc).pad });
-  const fitFor = (T, doc) => fitTransformFor("artboard", editedBy(T, doc), geometry);
+  const editedBy = (layoutOf, doc) => ({ ...photoOf(doc).geometry, pad: layoutOf(doc).pad });
+  const fitFor = (layoutOf, doc) => fitTransformFor("artboard", editedBy(layoutOf, doc), geometry);
   // The artboard where the stage draws it, under the view.
-  const drawnAt = (T, doc, view) => {
-    const { outputView } = placeEdit(editedBy(T, doc), 1, transformedPreview, placement);
+  const drawnAt = (layoutOf, doc, view) => {
+    const { outputView } = placeEdit(editedBy(layoutOf, doc), 1, transformedPreview, placement);
     return transformOutputView(outputView, view).rect;
   };
   const expectFitted = (rect) => {
@@ -273,18 +273,18 @@ describe("a camera's template hidden", () => {
   };
 
   it("the view fits the artboard the stage draws, with the camera and without", () => {
-    const { T, shown, hidden } = edit();
-    const [withCamera, without] = [shown, hidden].map((doc) => drawnAt(T, doc, fitFor(T, doc)));
+    const { layoutOf, shown, hidden } = edit();
+    const [withCamera, without] = [shown, hidden].map((doc) => drawnAt(layoutOf, doc, fitFor(layoutOf, doc)));
     expectFitted(withCamera);
     expectFitted(without);
     expect(without.width / without.height, "another shape without the body").not.toBeCloseTo(withCamera.width / withCamera.height, 2);
   });
 
   it("an undo or a redo of the hiding fits the view again", () => {
-    const { T, shown, hidden } = edit();
+    const { layoutOf, shown, hidden } = edit();
     for (const [before, after] of [[shown, hidden], [hidden, shown]]) {
-      const view = viewAfterStep(fitFor(T, before), before, after, fitFor(T, after));
-      expectFitted(drawnAt(T, after, view));
+      const view = viewAfterStep(fitFor(layoutOf, before), before, after, fitFor(layoutOf, after));
+      expectFitted(drawnAt(layoutOf, after, view));
     }
   });
 });

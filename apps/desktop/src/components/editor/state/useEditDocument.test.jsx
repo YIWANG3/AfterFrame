@@ -12,7 +12,7 @@ import { boardOf, featherOf, patchFeather, photoOf, removeNode, setNodeFields } 
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { setWords } from "../doc/fieldCommands";
-import { frameOf, placedOf } from "../doc/frameCommands";
+import { frameOf } from "../doc/frameCommands";
 import { deleteNodes, moveSiblings } from "../doc/layerCommands";
 import { layoutKey } from "../doc/layout";
 import { anchoredAt, attachNode, newPicture, newText, placeNew, placeOfAnchor, placedAt } from "../doc/newNodes";
@@ -22,13 +22,11 @@ import { takeSource } from "../doc/photoSources";
 import { pictureRef } from "../doc/pictures";
 import { seenLeaves } from "../doc/seenNodes";
 import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
-import { adding, atPlace, boardPoint, copiedOf, drag, grab, having, numbersOf, put } from "../doc/testing/edit";
+import { adding, atPlace, boardPoint, copiedOf, drag, grab, having, numbersOf, placedOf, put } from "../doc/testing/edit";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
 import { asOne, startGesture, transformed } from "../doc/transformNodes";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { MOCKUPS } from "../mockups";
-import { TEXT_LOOK } from "../textState";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
@@ -365,16 +363,13 @@ const saysTheSame = (doc, plainDoc, plain) => valueEquals(withPixels(doc, editor
 
 function expectSame(plain, at) {
   const fail = (what, detail) => { throw new Error(`${at}: ${what} ${detail ?? ""}`); };
-  const { historyRef, historyIndexRef, history, historyIndex, layersRef, editorStateRef, cropViewRef, cropView } = editor;
+  const { historyRef, historyIndexRef, history, historyIndex, cropViewRef, cropView } = editor;
   if (editor.edit !== editor.editRef.current) fail("rendered edit");
   if (historyIndexRef.current !== plain.index || historyRef.current.length !== plain.steps.length) {
     fail("position", `${[historyIndexRef.current, historyRef.current.length]}, expected ${[plain.index, plain.steps.length]}`);
   }
   if (historyIndex !== plain.index || history !== historyRef.current) fail("rendered position");
   if (!saysTheSame(editor.edit.doc, plain.live.doc, plain)) fail("document");
-  // And what the tools read of it that go by the layers and the state still.
-  for (const layers of [layersRef.current, editor.layers]) if (!valueEquals(layers, plain.layers)) fail("layers");
-  for (const state of [editorStateRef.current, editor.editorState]) if (!valueEquals(state, plain.state)) fail("state");
   // Its key names pixels by each history's own blob keys (blobStore.js), which differ where a
   // picture is on the artboard: a sticker dragged into a margin.
   const named = boardOf(plain.live.doc).children.some((node) => node.source?.kind === "blob");
@@ -469,8 +464,6 @@ describe("the history with a frame, step by step as it is without React", () => 
 const HALF = { geometry: { crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } } };
 const CORNER = { geometry: { crop: { cx: 0.25, cy: 0.25, w: 0.5, h: 0.5 } } };
 const TEXT = anchoredAt(newText({ text: "a", fontSize: 40 }, { id: "a" }), { u: 0.5, v: 0.5 });
-// It as the tools read one that go by layers still.
-const layerAt = (x, y) => ({ ...TEXT_LOOK, id: "a", type: "text", text: "a", fontSize: 40, x, y, zPosition: 1 });
 // It this far along the photo: put there, where it is not on it.
 const textAt = (u) => (doc) => {
   const anchor = { u, v: 0.5 };
@@ -677,7 +670,6 @@ for (const strict of [false, true]) {
     });
 
     it("is there for a handler at once, and rendered", () => {
-      const ANGLED_STATE = { ...BASE_STATE, ...HALF.geometry, freeAngle: 7 };
       const refs = Object.keys(editor).filter((key) => key.endsWith("Ref"));
       const before = { ...editor };
       act(() => {
@@ -685,21 +677,17 @@ for (const strict of [false, true]) {
         put(editor, [atPlace(editor, TEXT, { x: 0.5, y: 0.5 })]);
         const { doc } = editor.editRef.current;
         expect([partsOf(doc), photoOf(doc).children]).toEqual([withParts(OPENED, ANGLED), [TEXT]]);
-        expect(editor.editorStateRef.current).toEqual(ANGLED_STATE);
-        expect(editor.layersRef.current).toEqual([layerAt(0.5, 0.5)]);
         expect([editor.historyIndexRef.current, editor.historyRef.current.length]).toEqual([2, 3]);
         expect(editor.editRef.current).not.toBe(before.edit);
         expect(editor.geometryRef.current).toBe(photoOf(editor.editRef.current.doc).geometry);
         expect([partsOf(editor.edit.doc), nodesNow(), editor.historyIndex]).toEqual([OPENED, [], 0]);
-        expect([editor.editorState, editor.layers]).toEqual([BASE_STATE, []]);
       });
       expect([partsOf(editor.edit.doc), nodesNow(), editor.historyIndex]).toEqual([withParts(OPENED, ANGLED), [TEXT], 2]);
-      expect([editor.editorState, editor.layers]).toEqual([ANGLED_STATE, [layerAt(0.5, 0.5)]]);
       expect(editor.history).toBe(editor.historyRef.current);
       expect(editor.edit).toBe(editor.editRef.current);
       expect(editor.layoutRef.current).toEqual(editor.layout);
       expect(editor.offBoardRef.current).toEqual(editor.offBoard);
-      expect(refs).toHaveLength(12);
+      expect(refs).toHaveLength(10);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
     });
 
@@ -942,13 +930,6 @@ for (const strict of [false, true]) {
       }
     });
 
-    it("is no array: one that was read a while ago would take back what was done since", () => {
-      for (const write of ["applyLayers", "commitLayers", "commitLayersCoalesced"]) {
-        expect(() => run((h) => h[write]([], "x")), write).toThrow("a function of those there are");
-      }
-      expect([at(), nodesNow()]).toEqual([[0, 1], []]);
-    });
-
     it("that gives those there are is no edit: no run ends by it or waits longer, and what was undone can be done again", () => {
       const nothing = () => Object.values(WRITES).forEach((write) => run(write((doc) => doc, { ifChanged: true })));
       run(movedTo(0.1));
@@ -1049,38 +1030,6 @@ for (const strict of [false, true]) {
       run(movedTo(0.2));
       wait(350);
       expect([at(), nodesNow()[0].anchor.u]).toEqual([[1, 2], 0.2]);
-    });
-
-    // Some tools write the layers still, by a function of those there are and of the current
-    // step's. The hook has three ways for them, a run with a timer of its own among these: they
-    // are held to this until the last such tool is gone.
-    it("is one step where a tool writes the layers still, too: what that shows live is none, and a step is one", () => {
-      const right = () => vi.fn((now) => now.map((layer) => ({ ...layer, x: layer.x + 0.1 })));
-      const ways = { applyLayers: [[1, 2], [1, 2]], commitLayers: [[2, 3], [2, 3]], commitLayersCoalesced: [[1, 2], [2, 3]] };
-      for (const [write, [atOnce, later]] of Object.entries(ways)) {
-        open();
-        run((h) => h.command(textAt(0.5)));
-        const change = right();
-        act(() => {
-          editor.applyDoc(textAt(0.2)); // no render yet
-          editor[write](change, "x");
-        });
-        expect(change.mock.calls, write).toEqual([[[layerAt(0.2, 0.5)], [layerAt(0.5, 0.5)]]]);
-        expect([at(), editor.layers], write).toEqual([atOnce, [layerAt(0.2 + 0.1, 0.5)]]);
-        wait(1000);
-        expect(at(), write).toEqual(later);
-      }
-      const goOn = (h) => h.commitLayersCoalesced(right(), "x");
-      run(goOn);
-      wait(349);
-      run(goOn);
-      wait(200);
-      // Those there are given back are no edit: the run neither ends by that nor waits longer.
-      for (const write of Object.keys(ways)) run((h) => h[write]((now) => now, "y"));
-      wait(149);
-      expect(at()).toEqual([2, 3]);
-      wait(1);
-      expect(at()).toEqual([3, 4]);
     });
 
     it("that waits when the photo is closed is no edit of the next one", () => {
@@ -1589,28 +1538,14 @@ for (const strict of [false, true]) {
       run((h) => h.seed(photo(OTHER_SHAPE)));
       const [{ doc: first }] = editor.history;
       expect([at(), partsOf(editor.edit.doc), nodesNow(), editor.cropView]).toEqual([[0, 1], OPENED, [TEXT], { zoom: 1 }]);
-      expect(editor.hasBegunRef.current).toBe(true);
+      expect([editor.hasBegunRef.current, editor.edited, editor.untouchedGeometryRef.current]).toEqual([true, true, UPRIGHT]);
       const { doc: opened } = editor.partsNow({ asOpened: true });
       expect([partsOf(opened), photoOf(opened).children]).toEqual([OPENED, []]);
       expect([partsOf(first), photoOf(first).children, featherOf(first)]).toEqual([OPENED, [TEXT], DEFAULT_FEATHER]);
       expect(imagesOf(editor.edit)).toEqual([["/a.jpg", 1.5]]);
     });
 
-    it("that is open with nothing done to it is what it is opened as with today's first state", () => {
-      const early = (h) => h.applyDoc(textAt(0.5));
-      const docs = () => [editor.edit, ...editor.history].map(({ doc }) => doc);
-      run(early);
-      run((h) => h.seed(BASE_STATE, photo(OTHER_SHAPE)));
-      const before = [docs(), at(), editor.edited, editor.untouchedGeometryRef.current];
-      run((h) => h.end());
-      run(early);
-      zoomTo(3);
-      run((h) => h.seed(photo(OTHER_SHAPE)));
-      expect([docs(), at(), editor.edited, editor.untouchedGeometryRef.current]).toEqual(before);
-      expect([editor.cropView, openedAs()]).toEqual([{ zoom: 1 }, OPENED]);
-    });
-
-    it("is changed by a command as by a state, live and as a step, and laid out in any of its documents", () => {
+    it("is changed by a command, live and as a step, and laid out in any of its documents", () => {
       open();
       const lut = (strength) => (doc, { head }) => setLut(doc, { id: "l", name: "L", strength }, head);
       run((h) => h.apply(lut(0.4)));

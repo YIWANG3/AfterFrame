@@ -2,7 +2,6 @@
 // No React, no closures — all inputs are passed explicitly.
 
 import { affine, d4FromLegacy, d4Matrix, rotatedBounds } from "../../../../shared/editGeometry.mjs";
-import { mimeForExport } from "../../../../shared/formats.mjs";
 import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 
 // The longest edge of the picture the editor works on (perf): the photo itself is read for what
@@ -380,10 +379,6 @@ export function replaceFileName(targetPath, nextFileName) {
   const slashIndex = Math.max(targetPath.lastIndexOf("/"), targetPath.lastIndexOf("\\"));
   if (slashIndex < 0) return nextFileName;
   return `${targetPath.slice(0, slashIndex + 1)}${nextFileName}`;
-}
-
-export function inferMimeType(filePath) {
-  return mimeForExport(filePath);
 }
 
 // The quality the editor encodes at, as toBlob takes it: none for PNG (lossless).

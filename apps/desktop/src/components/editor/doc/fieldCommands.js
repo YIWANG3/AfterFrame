@@ -15,7 +15,7 @@ import { frameOf, replaceOnBoard, setOverride } from "./frameCommands";
 import { pictureShapeOf } from "./layout";
 import { scaledNodeSizes, sizeWays } from "./nodeSizes";
 import { placeIn, withNode } from "./nodeTree";
-import { isHandwriting, logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { isHandwriting, logoPicture, logoRefOfPicture, pictureRef } from "./pictures";
 import { near } from "./same";
 import { GIVEN_COLOURS, layoutShowing, partOnBoard, saidOf, seenNode, shownNode, UNSAID_GLOW, unsaidGlow } from "./seenNodes";
 import { pinsAfter } from "./transformNodes";
@@ -145,7 +145,7 @@ function writePlaced(doc, id, given, { ctx, head, keepsPins }) {
     // anything but its look is changed: its size is said of that one from here on.
     const logo = ctx.layout.logos[id];
     const isStored = !!logo?.src && !valueEquals(logo.natural, node.natural) && (isResized || has(fields, ...PICTURE));
-    if (isStored) fields = { natural: logo.natural, pixels: pictureFromLegacy({ stickerPath: seen.src }, ctx.blobs).source, ...fields };
+    if (isStored) fields = { natural: logo.natural, pixels: pictureRef(seen.src, ctx.blobs), ...fields };
     // Ink of another shape is as wide as the ink before it, about the same middle.
     const isReshaped = has(fields, "natural") && isHandwriting({ ...was, ...fields });
     if (isStored || isReshaped || has(fields, "height")) {

@@ -14,7 +14,7 @@ import { createBoardLayout, layOutColoured } from "./boardLayout";
 import { lutOf, sameEditState, setBackground, setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "./canvasCommands";
 import { addAttached, boardOf, featherOf, patchPhoto, photoOf, removeNode, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
-import { componentOf, detachElement, frameOf, patchOverride, placedOf, restoreAll, restoreElement, setOverride, unitOf, withCameraPad } from "./frameCommands";
+import { componentOf, detachElement, frameOf, patchOverride, restoreAll, restoreElement, setOverride, unitOf, withCameraPad } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { deleteNodes } from "./layerCommands";
 import { createEditHistory, sameView } from "./editHistory";
@@ -26,12 +26,11 @@ import { drawnPath, pictureRef } from "./pictures";
 import { seenLeaves, seenNode, shownNode, takenAlong } from "./seenNodes";
 import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
 import { convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
-import { gathered, idsOn, placeIn } from "./nodeTree";
+import { gathered, placeIn } from "./nodeTree";
 import { startGesture, transformed } from "./transformNodes";
-import { adding, carryOver, copiedOf, movedTo, numbersOf, onOutput, onTurned, put, settingsOf, withGeometry } from "./testing/edit";
+import { adding, carryOver, copiedOf, movedTo, numbersOf, onOutput, onTurned, placedOf, put, settingsOf, withGeometry } from "./testing/edit";
 import { putNodes } from "./testing/givenNodes";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE, carryState, cloneState } from "./testing/v1Edit";
 
 const S1 = { w: 6048, h: 4024 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };
@@ -105,7 +104,7 @@ const putAt = (id, place) => movedTo(h, id, place);
 const looked = (id, patch) => (doc, { head }) => setLook(doc, id, patch, { ctx: h.contextOf(doc), head });
 const typed = (id, given) => (doc) => setWords(doc, id, given, { ctx: h.contextOf(doc) });
 const drawnOf = (id, path) => (doc) => setNodeFields(doc, id, { source: pictureRef(path, h.blobs) });
-const allGone = (doc) => deleteNodes(doc, [...idsOn(doc, "photo"), ...idsOn(doc, "board")]);
+const allGone = (doc) => deleteNodes(doc, [...photoOf(doc).children, ...boardOf(doc).children].map(({ id }) => id).filter((id) => id !== photoOf(doc).id));
 // As a drag moves them, and lets go: `path`, where to, from where they were.
 const dragged = (ids, ...path) => {
   const { doc } = h.live;
@@ -123,15 +122,6 @@ const carryTo = (s1, from = S1) => carryOver(h, from, s1);
 // A layer of the user's by its numbers, and what was copied (testing/edit.js).
 const layerOf = (id) => numbersOf(h, id);
 const copied = () => copiedOf(h);
-
-// v1's ways, for the few cases that hold the two against each other, and go with them.
-function carryStateTo(s1, from = S1) {
-  const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 4, height: height / 4 }));
-  const carry = (state) => carryState(state, was, is, true);
-  const live = carry(h.state);
-  h.mapHistory(carry, carriedNodes(was, is, true));
-  h.apply(live, { stash: false, carried: true });
-}
 
 describe("the beginning", () => {
   it("is a photo nothing was done to", () => {
@@ -208,18 +198,6 @@ describe("a photo that is opened with nothing done to it", () => {
     }
     h.undo();
     expect(h.index).toBe(0);
-  });
-
-  it("is as the state of today's tools opens it", () => {
-    h.end();
-    h.setPhoto(photo(OTHER_SHAPE));
-    h.setBaseline(BASE_STATE);
-    h.record(BASE_STATE, { zoom: 1 });
-    const before = everyDoc();
-    h.end();
-    h.seed(photo(OTHER_SHAPE));
-    expect(everyDoc()).toEqual(before);
-    expect(h.stateOf(h.untouched)).toEqual(BASE_STATE);
   });
 
   it("has what was put on it before it came, and nothing else that was done", () => {
@@ -486,18 +464,6 @@ describe("another rendition of the photo", () => {
       h.commitCurrent();
       expect(h.steps).toHaveLength(4);
     });
-  });
-});
-
-describe("what the photo was opened with", () => {
-  it("is the state alone, whatever there is", () => {
-    h.record(both(withGeometry({ ...ANGLED, orient: { q: 1, flop: false } }), withLut(LUT)));
-    add(text("a"), sticker("ink", pixels("ink")));
-    const base = { ...BASE_STATE, quarterTurns: 3, flipX: true, aspectKey: "custom", customAspect: { w: 1, h: 2.35 } };
-    h.setBaseline(base);
-    expect(h.stateOf(h.baseline)).toEqual(base);
-    expect(h.layersOf(h.baseline)).toEqual([]);
-    expect([h.index, h.steps.length]).toEqual([2, 3]);
   });
 });
 
@@ -887,21 +853,6 @@ describe("the layers of the current step", () => {
   it("are none where there is no step", () => {
     h.end();
     expect(headNow()).toBe(null);
-  });
-
-  // Its numbers are another place there.
-  it("are none to go by while the photo is on another geometry than in it", () => {
-    add(text("a"));
-    h.apply(withGeometry(ANGLED));
-    expect(h.headLayers).toBe(null);
-    h.commitCurrent();
-    expect(h.headLayers).toBe(h.layers);
-    h.apply(withLut(LUT));
-    expect(h.headLayers).toBe(h.layers);
-    h.apply(withGeometry({ ...ANGLED, orient: { q: 1, flop: false } }));
-    expect(h.headLayers).toBe(null);
-    h.apply(withGeometry({ ...ANGLED, orient: { q: 0, flop: false }, crop: { ...ANGLED.crop, cx: ANGLED.crop.cx + 0.01 } }));
-    expect(h.headLayers).toBe(null);
   });
 });
 
@@ -1618,30 +1569,8 @@ describe("a camera's slider", () => {
   });
 });
 
-// How the tools write the margins and drag the crop: the whole state, or commands.
-const WRITES = {
-  "as the state": {
-    margins: (how, pad) => h[how]({ ...h.state, canvas: { ...h.state.canvas, pad: { ...h.state.canvas.pad, ...pad } } }),
-    // A drag from here on: its moves, each with the crop it has come to.
-    begin() {
-      const [state, from] = [cloneState(h.state), h.live.doc];
-      return (crop, options) => h.apply({ ...state, crop: { ...state.crop, ...crop } }, { ...options, from });
-    },
-    carryTo: carryStateTo,
-  },
-  "by commands": {
-    margins: (how, pad) => h[how](withMargins(pad)),
-    begin() {
-      const from = h.live.doc;
-      const { geometry } = photoOf(from);
-      return (crop, options) => h.apply((doc, { head }) => setCrop(doc, { ...geometry, crop: { ...geometry.crop, ...crop } }, { head, from }), { ...options, from });
-    },
-    carryTo,
-  },
-};
-
 // Its margins are so many of the camera's units (9.2 #2), whatever the photo is cut to.
-describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_how, tools) => {
+describe("a frame around a camera", () => {
   beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
   afterAll(() => vi.unstubAllGlobals());
   const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
@@ -1655,10 +1584,15 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
     open(s1);
     h.applyTemplate(builtin(template), { exif: EXIF["Canon R5"] });
   }
-  // As the crop tool drags: the state it began with, with another crop on every move, and
-  // the document it began on (useCropTool). `between`: what is done after the first move.
+  // As the crop tool drags (useCropTool): the geometry it began with, with another crop on every
+  // move, and the document it began on. `between`: what is done after the first move.
+  function begin() {
+    const from = h.live.doc;
+    const { geometry } = photoOf(from);
+    return (crop, options) => h.apply((doc, { head }) => setCrop(doc, { ...geometry, crop: { ...geometry.crop, ...crop } }, { head, from }), { ...options, from });
+  }
   const drag = (crops, between = () => {}) => {
-    const move = tools.begin();
+    const move = begin();
     crops.forEach((crop, i) => {
       if (i === 1) between();
       move({ cx: 0.5, cy: 0.5, ...crop }, { stash: i === 0 });
@@ -1680,7 +1614,7 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
 
   it("with margins not yet a step has them in the camera's units while the crop is dragged wider, and after", () => {
     framed(S1, "camera-screen-stack");
-    tools.margins("apply", { top: boardOf(h.live.doc).size.pad.top + 0.05 });
+    h.apply(withMargins({ top: boardOf(h.live.doc).size.pad.top + 0.05 }));
     const units = inUnits(h.live.doc);
     drag(WIDER);
     expectInUnits(h.live.doc, units);
@@ -1690,10 +1624,10 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
 
   // Cmd+Z or Shift+Cmd+Z while a side of the crop is held: another step is under the drag,
   // whose margins are others. The drag goes on with those it began with (as it does with
-  // the rest of the state it began with), in the camera's units of each crop.
+  // all the crop tool has no part in), in the camera's units of each crop.
   it("dragged with an undo in the middle has the margins it began with in the camera's units", () => {
     framed(S1, "camera-screen-stack");
-    tools.margins("record", { top: 0.2 });
+    h.record(withMargins({ top: 0.2 }));
     const [index, units] = [h.index, inUnits(h.live.doc)];
     drag(WIDER, () => h.undo());
     h.commitCurrent();
@@ -1704,7 +1638,7 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
   it("dragged with a redo in the middle has the margins it began with in the camera's units", () => {
     framed(S1, "camera-screen-stack");
     const units = inUnits(h.live.doc);
-    tools.margins("record", { top: 0.2 });
+    h.record(withMargins({ top: 0.2 }));
     h.undo();
     const { index } = h;
     drag(WIDER, () => h.redo());
@@ -1714,17 +1648,17 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
   });
 
   // A RAW's own rendition that comes in the middle of the drag: the crop tool goes on from
-  // the state carried over to it (useCarriedCrop), and from the document on it. Its second
+  // the geometry carried over to it (useCarriedCrop), and from the document on it. Its second
   // move has the margins of neither the live document nor the step.
   it("dragged while another rendition comes in has the margins it began with in the camera's units", () => {
     const [jpeg, raw] = [{ w: 5328, h: 4000 }, { w: 6000, h: 4000 }];
     framed(jpeg, "camera-screen-stack");
-    tools.margins("record", { top: 0.2 });
+    h.record(withMargins({ top: 0.2 }));
     const [index, units] = [h.index, inUnits(h.live.doc)];
-    tools.begin()({ cx: 0.5, cy: 0.5, ...WIDER[0] });
-    tools.carryTo(raw, jpeg);
+    begin()({ cx: 0.5, cy: 0.5, ...WIDER[0] });
+    carryTo(raw, jpeg);
     h.setPhoto({ s1: raw, source: { assetId: 1, path: "/a.jpg" } });
-    const move = tools.begin();
+    const move = begin();
     for (const crop of [{ w: 0.6, h: 0.35 }, { w: 0.7, h: 0.5 }, { w: 0.8, h: 0.4 }]) move(crop, { stash: false });
     h.commitCurrent();
     expect(h.index).toBe(index + 1);
@@ -1744,7 +1678,7 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
 
   it("with margins of the user's is still around the camera", () => {
     framed();
-    tools.margins("record", { bottom: 0.9 });
+    h.record(withMargins({ bottom: 0.9 }));
     expect(boardOf(h.live.doc).size.pad.bottom).toBe(0.9);
     expect(boardOf(h.live.doc).size.target).toBe(frameOf(h.live.doc).id);
     expect(photoOf(h.live.doc).geometry).toBe(photoOf(h.steps[h.index - 1].doc).geometry);
@@ -1759,7 +1693,7 @@ describe.each(Object.entries(WRITES))("a frame around a camera, written %s", (_h
   ])("over %s keeps its margins, in every step", (_what, from, to) => {
     framed(from);
     const [pad, unit] = [boardOf(h.live.doc).size.pad, unitIn(h.live.doc)];
-    tools.carryTo(to, from);
+    carryTo(to, from);
     h.setPhoto({ s1: to, source: { assetId: 1, path: "/a.jpg" } });
     expect(unitIn(h.live.doc)).toBeCloseTo(unit, 9);
     expect(boardOf(h.live.doc).size.pad).toEqual(pad);
@@ -2274,28 +2208,6 @@ describe("what another rendition makes of every step, of its geometry", () => {
       expect([boardOf(doc).size, boardOf(doc).fill]).toEqual([boardOf(before[i]).size, boardOf(before[i]).fill]);
     });
     for (const { doc } of h.steps.slice(1)) expect(photoOf(doc).geometry).toBe(photoOf(h.steps[1].doc).geometry);
-  });
-
-  it("is what the state's map is, with what is attached to the photo, and of a ratio that is the photo's turned", () => {
-    // One of OTHER_SHAPE is too near for its crop to be carried at all.
-    const s1 = { w: 4400, h: 3300 };
-    const ways = [carryStateTo, carryTo].map((carry) => {
-      const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-      h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-      open();
-      add(text("a"), sticker("s", "/s.png"));
-      h.record(withGeometry({ crop: { cx: 0.6, cy: 0.4, w: 0.5, h: 0.3 } }));
-      h.command((doc) => rotateArtboard(doc, h.layoutOf(doc)));
-      h.command(putAt("a", { x: 0.4 }));
-      h.undo();
-      h.copyNodes(["a"]);
-      const were = everyDoc();
-      carry(s1);
-      everyDoc().forEach((doc, i) => expect(photoOf(doc).geometry.crop.h).toBeLessThan(photoOf(were[i]).geometry.crop.h));
-      h.setPhoto({ s1, source: { assetId: 1, path: "/b.jpg" } });
-      return [everyDoc(), copied(), h.index];
-    });
-    expect(ways[1]).toEqual(ways[0]);
   });
 });
 

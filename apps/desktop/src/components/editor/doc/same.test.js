@@ -20,6 +20,7 @@ describe("near", () => {
     expectSame(near, pin, { h: { edge: "left", d: 0.3 }, v: undefined, of: "parent" }, true);
     expectSame(near, pin, { ...pin, v: null }, true);
     expectSame(near, pin, { ...pin, h: { edge: "right", d: 0.3 } }, false);
+    expectSame(near, pin, { ...pin, v: pin.h }, false);
     expectSame(near, pin, null, false);
     expectSame(near, undefined, null, true);
   });

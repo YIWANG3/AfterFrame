@@ -48,10 +48,6 @@ function placesIn(doc) {
  *  a template, and for none. */
 export const placeIn = (doc, id) => placesIn(doc).get(id) ?? null;
 
-/** The ids of all there is on one side, "photo" or "board", hidden ones too, a group before
- *  what is in it: every node but the artboard itself. */
-export const idsOn = (doc, side) => [...placesIn(doc)].filter(([, place]) => place.side === side && place.parent).map(([id]) => id);
-
 /** What the photo, the artboard or a group has in it; null of anything else. */
 export function childrenOf(doc, parentId) {
   const { node } = placeIn(doc, parentId) ?? {};
@@ -126,7 +122,7 @@ export const atLeastOne = (percent) => (percent > 0 ? Math.max(1, percent) : 0);
 
 const HAS_BACKGROUND = ["solid", "gradient"];
 
-/** A leaf or a group, or a layer of v1, seen through as much as it is in a group this opaque;
+/** A leaf or a group, or a template's layer, seen through as much as it is in a group this opaque;
  *  a text's background with it, which is drawn by an opacity of its own
  *  (layerRaster.drawTextBackground). */
 export function fadedBy(node, percent) {

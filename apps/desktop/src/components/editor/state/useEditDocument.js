@@ -1,8 +1,7 @@
-// The editor's edit as React has it: one document and the steps to it
-// (doc/editHistory.js), read as the state and the layers today's tools work on. ONE
-// timeline over the transform, the layer stack and the softness of the photo's depth,
-// so Cmd+Z and every panel's Undo take back the user's last action whichever of them
-// it touched.
+// The editor's edit as React has it: one document and the steps to it (doc/editHistory.js).
+// ONE timeline over the photo's transform, the layers and the softness of its depth, so
+// Cmd+Z and every panel's Undo take back the user's last action whichever of them it
+// touched.
 //
 // The refs are only to read. They are current in the tick something is written in, for
 // pointer handlers and what else cannot wait for a render.
@@ -46,8 +45,6 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
     refs: {
       editRef: { get current() { return edits.live; } },
       geometryRef: { get current() { return photoOf(edits.live.doc).geometry; } },
-      editorStateRef: { get current() { return edits.state; } },
-      layersRef: { get current() { return edits.layers; } },
       layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       offBoardRef: { get current() { return edits.offBoardOf(edits.live.doc); } },
       depthFeatherRef: { get current() { return edits.feather; } },
@@ -100,21 +97,11 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     setHistoryIndex(edits.index);
   };
 
-  // The layers are written by a function of those there are (layerEdits.js), never as an
-  // array: one that was read before another edit would take that back. The same array
-  // given back is no edit, and ends no run of them.
-  const changing = (write) => rendering((change, ...rest) => {
-    if (typeof change !== "function") throw new TypeError("The layers are written by a function of those there are");
-    const next = change(edits.layers, edits.headLayers);
-    if (next !== edits.layers) write(next, ...rest);
-  });
-
   return {
+    /** { doc }: another object for another edit. */
     edit,
-    editorState: edit.transition.state(edit.doc),
-    layers: edit.transition.layers(edit.doc),
     /** Where everything on the artboard is, with the colours the app gives it, but what
-     *  is attached to the photo (doc/layout.js): what the layers are read of. */
+     *  is attached to the photo (doc/layout.js). */
     layout: edits.layoutOf(edit.doc),
     /** That of any document of this edit. */
     layoutOf: edits.layoutOf,
@@ -135,30 +122,23 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     history, historyIndex,
     ...refs,
 
-    /** What a command of the photo's or the canvas's makes of it (doc/canvasCommands.js), or
-     *  the state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
-     *  document it began on (editRef's): its camera's margins are worked out from there. */
+    /** What a command of the photo's or the canvas's makes of it (doc/canvasCommands.js), live:
+     *  no step (editHistory.apply). A drag of the crop gives `from`, the document it began on
+     *  (editRef's): its camera's margins are worked out from there. */
     apply: rendering(edits.apply),
     /** What a command of the document's makes of it, live: no step (a drag of layers, or
      *  of the split tool's region, on its way). Its release is one, by commitCurrent. With
      *  `ifChanged` a write of nothing is no edit, and ends no run of them (so command and
      *  commandCoalesced). */
     applyDoc: rendering(edits.applyDoc),
-    applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
-    commitLayers: changing(edits.commitLayers),
-    commitLayersCoalesced: changing((layers, signature, options) => {
-      edits.commitLayersCoalesced(layers, signature, options);
-      // Nothing but a softness has to clear it: what else ends the run leaves it nothing
-      // to flush.
-      clearTimeout(session.layerCommitTimer);
-      session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
-    }),
     /** A command in a run of those of one signature (editHistory.commandCoalesced), which is
-     *  one step once nothing more has come for a while, as commitLayersCoalesced's: typing in
-     *  a hidden node's inspector is no step until it pauses, nor waits for something else. */
+     *  one step once nothing more has come for a while: typing in the inspector is no step
+     *  until it pauses, nor waits for something else. */
     commandCoalesced: rendering((signature, make, options) => {
       if (!edits.commandCoalesced(signature, make, options)) return;
+      // Nothing but a softness, a nudge or a browse has to clear it: what else ends the run
+      // leaves it nothing to flush.
       clearTimeout(session.layerCommitTimer);
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
@@ -198,18 +178,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     mapHistory: rendering(edits.mapHistory),
 
     end: rendering(edits.end),
-    /** A photo is open: the first step, and what Edited goes by (editHistory.seed; with v1's
-     *  state before the photo, that is what it is opened with). */
-    seed: rendering((...given) => {
-      if (given.length === 1) {
-        edits.seed(...given);
-        return;
-      }
-      const [state, photo] = given;
-      edits.setPhoto(photo);
-      edits.setBaseline(state);
-      edits.record(state, { zoom: 1 });
-    }),
+    /** A photo is open: the first step, and what Edited goes by (editHistory.seed). */
+    seed: rendering(edits.seed),
     /** A photo is open with an edit of it that was saved (editHistory.open). */
     reopen: rendering((doc, photo, options) => {
       edits.setPhoto(photo);

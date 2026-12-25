@@ -1284,7 +1284,7 @@ export default function EditorOverlay({
   // Where a layer on the photo is in its depth, from its inspector (doc/commands.setOcclusion):
   // a drag of the slider is one step, which its release ends.
   const depthPosition = {
-    onDepthPosition: (id, z) => commandCoalesced(`${id}|zPosition`, (doc) => (
+    onDepthPosition: (id, z) => commandCoalesced(`${id}|depth`, (doc) => (
       placeIn(doc, id)?.side === "photo" ? setOcclusion(doc, id, z) : doc
     )),
     onDepthCommit: flushLayerCommit,

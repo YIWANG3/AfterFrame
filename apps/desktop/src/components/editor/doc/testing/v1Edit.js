@@ -1,6 +1,6 @@
 // The document of an edit said as the editor had one before the document: a state and an
-// array of layers ("v1" here), by which the tests' fixtures say theirs. No edit was ever
-// stored in that form, so the app never makes one of it. Only tests import this.
+// array of layers ("v1" here, v1Layers.js), by which the tests' fixtures say theirs. No edit was
+// ever stored in that form, so the app never makes one of it. Only tests import this.
 //
 // In it the frame is a template instance (legacyFrame.js), and what is off the photo is on the
 // artboard. An artboard draws the photo, what the template has on it and what is attached to
@@ -10,26 +10,46 @@ import { createInstance, createShapeLayer } from "../../../../../shared/editDocu
 import { geometryFromLegacy, makeFrames } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../../shared/editRecipe.mjs";
 import { canvasActive, hasPad } from "../../imageMath";
-import { isOverlayLayer } from "../../layerStack";
+import { clonePhotoStyle } from "../../photoStyle";
 import { normalizeScrim } from "../../render/canvasHelpers";
-import { carryCrop } from "../../state/cropGestures";
-import { BASE_STATE, cloneState } from "../../state/editorStateModel";
-import { depthMask } from "../commands";
+import { DEPTH_MASK_ID } from "../commands";
 import { componentId } from "../components";
 import { fillOfBg } from "../frameCommands";
 import { resolveArtboard } from "../layout";
-import { adjustmentsFromLegacy, withOwnIds } from "../legacy";
-import { attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, placedFromLegacy } from "../legacyLayers";
 import { PHOTO_ID, photoDoc } from "../photoDoc";
 import { changesOfFrame, componentOfFrame } from "./legacyFrame";
+import { attachedFromLegacy, isBehindSubject, isOfFrame, isOnPhoto, isOverlayLayer, placedFromLegacy } from "./v1Layers";
 
-export { BASE_STATE, adjustmentsFromLegacy, cloneState };
+/** A state with nothing done to the photo. */
+export const BASE_STATE = {
+  aspectKey: "free",
+  // The ratio where `aspectKey` is "custom", { w, h }.
+  customAspect: null,
+  freeAngle: 0,
+  quarterTurns: 0,
+  flipX: false,
+  flipY: false,
+  // The crop box, its centre and size as fractions of the turned photo (geometry.crop).
+  crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 },
+  // The margins (`pad`, fractions of the content's short edge), the background, the ratio ("9:16"
+  // …), the photo's style (photoStyle.js) and the camera around it (frameCommands.setMockup). A
+  // `scrim` is a wash over the photo, as a template has one.
+  canvas: { pad: { top: 0, right: 0, bottom: 0, left: 0 }, bg: null, scrim: null, aspect: null, photo: null, mockup: null },
+  // The LUT, { id, name, strength }, or null.
+  lut: null,
+};
 
-/** cropGestures.carryCrop, of a v1 state: the same one where its crop stays. */
-export function carryState(state, ...renditions) {
-  const geometry = geometryFromLegacy(state);
-  const carried = carryCrop(geometry, ...renditions);
-  return carried === geometry ? state : { ...state, crop: carried.crop };
+// All of BASE_STATE, of its own: a document keeps nothing of a fixture.
+function stateOf(given) {
+  const state = structuredClone({ ...BASE_STATE, ...given, canvas: { ...BASE_STATE.canvas, ...given.canvas } });
+  return { ...state, canvas: { ...state.canvas, photo: clonePhotoStyle(state.canvas.photo) } };
+}
+
+/** The photo's adjustments with a LUT of { id, name, strength, hash? }, or with none. */
+export function adjustmentsFromLegacy(lut) {
+  if (!lut) return [];
+  const { id, name, strength, hash = null } = lut;
+  return [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash, input: "display" } }];
 }
 
 const SCRIM_ID = "scrim";
@@ -37,9 +57,10 @@ const SCRIM_ID = "scrim";
 /**
  * An edit of v1's → a document.
  * @param {object} edit
- *   editorState: what it has of editorStateModel's BASE_STATE
- *   layers: v1, the whole array
- *   depth: null | { feather, modelKey }, of the depth the photo has
+ *   editorState: what it has of BASE_STATE
+ *   layers: v1, the whole array, each by an id of its own that no element of a template has
+ *   depth: null | { feather, modelKey, modelName }, of the depth the photo has, where a layer is
+ *     behind its subject
  * @param {object} options
  *   normalizedCrop: the crop's corner and size (imageMath.getNormalizedCrop), or
  *     null for all of the photo; without it the crop is the state's own
@@ -57,16 +78,18 @@ const SCRIM_ID = "scrim";
  *     are read
  */
 export function docFromLegacy({ editorState, layers, depth = null }, { normalizedCrop, ...options }) {
-  const state = cloneState({ ...BASE_STATE, ...editorState });
+  const state = stateOf(editorState);
   const geometry = geometryFromLegacy({ ...state, normalizedCrop });
   const { s1, source = null } = options;
-  const docOf = ({ attached = [], behind = attached.some((node) => node.occlusion), size, components, ...artboard }) => photoDoc({
+  const docOf = ({ attached = [], size, components, ...artboard }) => photoDoc({
     s1,
     source,
     photo: {
       geometry,
       adjustments: adjustmentsFromLegacy(state.lut),
-      masks: depth || behind ? [depthMaskFromLegacy(depth)] : [],
+      masks: depth ? [{
+        id: DEPTH_MASK_ID, kind: "depth", v: 1, feather: depth.feather, model: { key: depth.modelKey, name: depth.modelName ?? null },
+      }] : [],
       style: state.canvas.photo,
       children: attached,
     },
@@ -74,14 +97,11 @@ export function docFromLegacy({ editorState, layers, depth = null }, { normalize
     artboard: { fill: fillOfBg(state.canvas.bg), slices: options.slices ?? null, ...artboard },
     components,
   });
-  return docOf(finalParts(layers || [], { ...options, canvas: state.canvas, frames: makeFrames(geometry, { s1 }), docOf }));
+  return docOf(finalParts(layers, { ...options, canvas: state.canvas, frames: makeFrames(geometry, { s1 }), docOf }));
 }
 
 function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = Infinity, userTemplates = [] }) {
-  // legacyFromDoc gives a template's layers the ids of its nodes; one that is a node
-  // of its own by now may not have it.
-  const named = withOwnIds(layers, [PHOTO_ID, FRAME_ID, SCRIM_ID], `${FRAME_ID}/`);
-  const component = componentOfFrame(named, canvas, userTemplates);
+  const component = componentOfFrame(layers, canvas, userTemplates);
   const cid = component && componentId(component.def);
   const instanceWith = (changes) => component && createInstance({
     id: FRAME_ID, component: cid, slots: { photo: PHOTO_ID }, params: canvas.mockup ? { mockup: canvas.mockup } : {}, ...changes,
@@ -96,7 +116,7 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
 
   const { measure } = env;
   const { own, ...changes } = component
-    ? changesOfFrame(named, component, {
+    ? changesOfFrame(layers, component, {
       instance: FRAME_ID, layoutWith, designFill: fillOfBg(component.def.canvas?.bg), frames, slack: Math.max(1e-4, 2 / layoutShort), measure,
     })
     : { own: new Set() };
@@ -110,21 +130,16 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
   // the first of them was.
   const attached = canvas.scrim ? [createShapeLayer({ id: SCRIM_ID, ...normalizeScrim(canvas.scrim) })] : [];
   const children = instance && canvas.mockup ? [instance] : [];
-  for (const layer of named) {
+  for (const layer of layers) {
     if (own.has(layer)) {
       if (isOnBoard(layer) && !children.includes(instance)) children.push(instance);
     } else if (isAttached(layer)) {
       attached.push(attachedFromLegacy(layer, frames, { blobs }));
     } else {
-      const node = placedFromLegacy(layer, frames, boardOf(layout), { measure, blobs });
+      const node = placedFromLegacy(layer, frames, layout, { measure, blobs });
       children.push(node.type === "text" && isOfFrame(layer) ? { ...node, autoColor: true } : node);
     }
   }
   if (instance && !children.includes(instance)) children.unshift(instance);
   return { ...parts, attached, children };
 }
-
-const depthMaskFromLegacy = (depth) => depthMask({
-  feather: depth?.feather,
-  model: depth?.modelKey ? { key: depth.modelKey, name: depth.modelName ?? null } : null,
-});

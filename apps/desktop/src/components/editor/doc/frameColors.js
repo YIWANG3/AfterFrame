@@ -31,7 +31,7 @@ import { isOverPhoto } from "./resolveInstance";
  *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there
  * @returns {object} the layout: in `resolved` what a template draws with its colours, the very nodes where there are
  *   none to give, and
- *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes (legacyFromNode)
+ *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes
  */
 export function withColors(doc, layout, env) {
   const colors = {};

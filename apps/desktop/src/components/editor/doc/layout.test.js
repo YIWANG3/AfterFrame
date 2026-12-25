@@ -13,6 +13,7 @@ import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
 import { boundSidOf, cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
+import { newPicture, placedAt } from "./newNodes";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { sampledBoard } from "./sampledBoard";
 import {
@@ -20,7 +21,6 @@ import {
   swapLogo, todaysBuiltin, todaysUser, withLogoShadow, withMockup,
 } from "./testing/todaysFrame";
 import { overPhoto } from "./testing/overPhoto";
-import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -601,12 +601,11 @@ describe("a node's box", () => {
       expect(sizeOfBox(layout.boxes.after)).toEqual([near(textSize.w), near(textSize.h)]);
       for (const { matrix } of Object.values(layout.boxes)) expect(matrix.every(Number.isFinite)).toBe(true);
     }
-    // Such as an agent's sticker in a margin, and today's.
+    // Such as an agent's sticker in a margin, and one of the user's.
     const s1 = { w: 6000, h: 4000 };
     const ofAgent = docFromAgentRecipe({ canvas: { pad: { bottom: 0.3 } }, layers: [{ type: "sticker", path: "/a.png", x: 0.5, y: 1.1, scale: 0 }] }, { s1, measure });
-    const sticker = createStickerLayer({ stickerPath: "/a.png", naturalWidth: 3, naturalHeight: 2 }, { id: "layer-0", x: 0.5, y: 1.1, scale: 0 });
-    const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, env });
-    for (const doc of [ofAgent, ofToday]) {
+    const sticker = placedAt(newPicture({ source: { kind: "file", path: "/a.png" }, natural: { w: 3, h: 2 } }, {}, { id: "layer-0" }), { x: 0.75, y: 1.1 }, { w: 1.5, h: 1.3 }, { width: 0 });
+    for (const doc of [ofAgent, plain({ pad: { bottom: 0.3 }, artboardChildren: [sticker] })]) {
       expect(doc.artboards[0].children[1]).toMatchObject({ id: "layer-0", height: 0 });
       expect(validateDoc(doc, { forWrite: true })).toEqual([]);
       const { boxes } = resolveArtboard(doc, env);

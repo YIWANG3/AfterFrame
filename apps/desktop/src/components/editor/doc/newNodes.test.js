@@ -1,6 +1,5 @@
 // What is made anew (newNodes.js): which look it has, where it goes and how large it is there,
-// on a photo that is cut, turned and in margins. legacyLayers.test.js holds its nodes against
-// those that were made of layers, to the last bit.
+// on a photo that is cut, turned and in margins.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { LAYER_SIZE_FIELDS, createGroup, createShapeLayer, createTextLayer, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
@@ -8,7 +7,6 @@ import { drawOrder, planDocument } from "../render/renderPlan";
 import { PICTURE_LOOK, PRESETS, TEXT_LOOK, WASH_LOOK } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { addAttached, boardOf, featherOf, patchFeather, patchPhoto, photoOf, setBoardChildren, setNodeFields } from "./commands";
-import { placedOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import {
   anchoredAt, attachInMiddle, attachNode, attachedAt, contentPoint, freeId, newPicture, newText, newWash, placeNew, placedAt,
@@ -19,7 +17,7 @@ import { placeIn } from "./nodeTree";
 import { photoDoc } from "./photoDoc";
 import { inkFields, logoPicture, pictureRef } from "./pictures";
 import { builtin } from "./testing/boardEdit";
-import { ENV, S1, boardPoint, geometry, margins, onTurned, opened } from "./testing/edit";
+import { ENV, S1, boardPoint, geometry, margins, onTurned, opened, placedOf } from "./testing/edit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
 import { startGesture, transformed } from "./transformNodes";
 
@@ -103,6 +101,37 @@ describe("at a place on the photo", () => {
     expect(idsOf(onPhoto(out))).toEqual(["w", "p"]);
     expect(onPhoto(out)[1]).toBe(node);
     expect(() => attachNode(out, node)).toThrow(RangeError);
+  });
+});
+
+// A recipe is compared by its text: an edit saved before is the same one while its nodes say
+// what they say in this order.
+describe("has its fields in the order a saved edit has them", () => {
+  const LOOK = {
+    text: "fontFamily fontSize bold fontWeight italic underline strikethrough tracking lineHeight textCase align fillEnabled fillMode fillColor fillOpacity "
+      + "gradientFrom gradientFromOpacity gradientTo gradientToOpacity gradientAngle opacity strokeEnabled strokeColor strokeWidth "
+      + "bgMode bgColor bgOpacity bgPadTop bgPadRight bgPadBottom bgPadLeft shadow shadowX shadowY shadowBlur shadowColor shadowOpacity "
+      + "glow glowColor glowBlur glowOpacity glowIntensity rotation preset name text bind",
+    picture: "rotation opacity shadow shadowX shadowY shadowBlur shadowColor shadowOpacity outlineWidth outlineColor outlineOpacity "
+      + "glow glowColor glowBlur glowOpacity glowIntensity name source",
+  };
+  const PICTURE = "sourceVersions geometry fit process adjustments masks style";
+  const ink = () => inkFields(
+    { dataUrl: "data:ink", natural: { w: 3, h: 1 }, handwriting: { rawPath: "/raw.png", text: "a", fill: { mode: "solid", color: "#203080" } } }, createBlobStore(),
+  );
+  const keysOf = (node) => Object.keys(node).join(" ");
+
+  // On the photo, and on the artboard.
+  it.each([
+    ["a text", () => text("n", { bind: { content: "{camera_model}" } }), `id ${LOOK.text} anchor occlusion visible locked blend type autoColor`, `id ${LOOK.text} type place visible locked blend autoColor`],
+    ["a picture", () => cat("n"), `id scale ${LOOK.picture} natural anchor occlusion visible locked blend type ${PICTURE}`, `id ${LOOK.picture} natural type place height visible locked blend ${PICTURE} children`],
+    ["handwriting", () => newPicture(ink(), {}, { id: "n" }), `id scale ${LOOK.picture} pixels matte tint generation natural anchor occlusion visible locked blend type ${PICTURE}`,
+      `id ${LOOK.picture} pixels matte tint generation natural type place height visible locked blend ${PICTURE} children`],
+  ])("%s", (_what, make, onThePhoto, onTheBoard) => {
+    const at = { x: 0.4, y: 0.6 };
+    const frames = makeFrames(geometryFromLegacy({ normalizedCrop: null }), { s1: S1 });
+    expect(keysOf(attachedAt(make(), at, frames))).toBe(onThePhoto);
+    expect(keysOf(placedAt(make(), at, { w: 1.5, h: 1.3 }, { width: 0.2, measure }))).toBe(onTheBoard);
   });
 });
 

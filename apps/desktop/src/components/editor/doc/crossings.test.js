@@ -18,8 +18,6 @@ describe("what went from the photo to the artboard and back", () => {
     const crossings = createCrossings();
     crossings.note(docOf([attached("a", 0.4), attached("b"), attached("c")]), docOf([attached("c")], [placed("a"), placed("b")]), { dragged });
     expect(["a", "b", "c"].map((id) => memoryOf(crossings, id))).toEqual([behind, inFront, NOTHING]);
-    // As a write of the layers has it (createBoardLayers).
-    expect([...crossings.fromPhoto]).toEqual(dragged ? [["a", 0.4], ["b", 1]] : []);
   });
 
   it("is of the last time", () => {
@@ -62,6 +60,5 @@ describe("what went from the photo to the artboard and back", () => {
     crossings.note(docOf([attached("b", 0.4)]), docOf([], [placed("b")]), { dragged: true });
     crossings.clear();
     expect(["a", "b", "c"].map((id) => memoryOf(crossings, id))).toEqual([NOTHING, NOTHING, NOTHING]);
-    expect(crossings.fromPhoto.size).toBe(0);
   });
 });

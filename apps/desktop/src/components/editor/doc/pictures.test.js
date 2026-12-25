@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stableHash } from "../../../../shared/editDocument.mjs";
 import { createBlobStore } from "./blobStore";
-import { handwritingOf, inkFields, pictureFromLegacy, pictureFromTemplate, pictureRef, pictureToLegacy } from "./pictures";
+import { drawnPath, handwritingOf, inkFields, pictureFromTemplate, pictureLike, pictureRef } from "./pictures";
 
 const SHA = stableHash("cat");
 const kept = (name, ext = "png") => {
@@ -9,9 +9,9 @@ const kept = (name, ext = "png") => {
   return { kind: "asset", sha1, ext, path: `/library/edit-assets/${sha1.slice(0, 2)}/${sha1}.${ext}` };
 };
 const blobs = createBlobStore();
-const ofPath = (stickerPath) => pictureFromLegacy({ stickerPath }, blobs).source;
+const ofPath = (path) => pictureRef(path, blobs);
 
-describe("what a sticker's path is", () => {
+describe("what the path of a picture is", () => {
   it("a picture a recipe kept is an asset, though its name is a library sticker's", () => {
     for (const ext of ["png", "jpg", "webp"]) expect(ofPath(kept("cat", ext).path)).toEqual(kept("cat", ext));
     const onWindows = `C:\\library\\edit-assets\\${SHA.slice(0, 2)}\\${SHA}.png`;
@@ -90,10 +90,10 @@ describe("handwriting's ink", () => {
   });
 });
 
-describe("a picture as a v1 sticker, and back", () => {
+describe("a picture drawn anew, of what it is drawn of", () => {
   // What is loaded of a picture is looked up by the reference to it (frameResources), so one
   // that came back with another member would be one that is not there.
   it.each(Object.entries(PICTURES))("is the same reference: %s", (_name, picture) => {
-    expect(pictureFromLegacy(pictureToLegacy(picture, blobs), blobs)).toEqual(picture);
+    expect(pictureLike(picture, pictureRef(drawnPath(picture, blobs), blobs))).toEqual(picture);
   });
 });

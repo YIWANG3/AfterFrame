@@ -8,7 +8,6 @@ import {
 import { resolveCanvasPad } from "../../imageMath";
 import { layerSize, scaledSizes, sizeFieldsOf } from "../../layerSizeFields";
 import { fillOfBg } from "../frameCommands";
-import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
 import { buildLogoRegistry, logoHeightFactor } from "../../render/frameLogos";
@@ -19,6 +18,7 @@ import { marginLightness, photoLightness } from "../../render/sampleBase";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { buildFrameLayers, onPhotoPixels } from "./frozenFrameRender";
 import { layersFromTemplate } from "./layersFromTemplate";
+import { isOfFrame } from "./v1Layers";
 
 export const registry = buildLogoRegistry(logos);
 
@@ -73,8 +73,7 @@ export const s1Of = ([w, h], scale = 1000 * BIG) => ({ w: w * scale, h: h * scal
 
 // A frame's generated layers, laid out on the OUTPUT (the cropped photo plus `pad`, the
 // margin they were laid out in), → STORED layers, in full-photo coords: as the editor's
-// display conversion did it then, on the preview's pixels (imageMath's layersFromDisplay,
-// which doc/shownBasis.js took the place of in R4's C2). Kept as it was, the documents are
+// display conversion did it then, on the preview's pixels. Kept as it was, the documents are
 // held to what it gave.
 function placeOnPhoto(layers, preview, crop, pad) {
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };

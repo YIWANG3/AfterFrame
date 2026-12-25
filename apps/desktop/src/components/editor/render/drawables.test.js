@@ -1,12 +1,13 @@
 // What the plan draws over the photo (drawables.js), projected straight from the document,
-// is each layer the panels have (transition.layers) where the save before the plan put it
+// is each node there is, said by the turned photo as a template's layer is
+// (doc/templateLayers.js layerOfNode), where the save before the plan put such a layer
 // (saveImage.js's mapLayer): over the save's whole corpus, its fields and sizes to the last
 // digits a sum of floats can differ in, its place by what the plan rounds the photo's box by.
 // doc/projectLayers.test.js proves the same of one attached layer and its numbers alone; the
 // numbers as they come out in a save's calls, to the last digit, saveDocument.calls.test.js.
 
 import { describe, expect, it } from "vitest";
-import { constrainCrop, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { constrainCrop, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { createBlobStore } from "../doc/blobStore";
 import { createBoardLayout } from "../doc/boardLayout";
@@ -14,7 +15,8 @@ import { isOffBoard } from "../doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "../doc/commands";
 import { anchoredAt, newText } from "../doc/newNodes";
 import { photoDoc } from "../doc/photoDoc";
-import { createTransition } from "../doc/transition";
+import { seenLeaves } from "../doc/seenNodes";
+import { layerOfNode } from "../doc/templateLayers";
 import { scaledSizes } from "../layerSizeFields";
 import { drawablesOf, drawnNode } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
@@ -52,9 +54,8 @@ function mapLayerOf(plan) {
 }
 
 function drawnBoth(entry) {
-  // The layers are read with the layout of their own.
-  const transition = createTransition(inputsOf(entry));
-  const layout = transition.layoutOf(entry.doc);
+  const layout = layoutOf(entry.doc, entry);
+  const frames = makeFrames(photoOf(entry.doc).geometry, { s1: entry.s1 });
   const sources = { [photoOf(entry.doc).source.sid]: { ...entry.s1, downsampled: false } };
   const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
   // Without what the user moved wholly off the artboard, which is not drawn (R2's question
@@ -63,14 +64,17 @@ function drawnBoth(entry) {
   return {
     plan,
     planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
-    today: transition.layers(entry.doc).filter((layer) => !isAway(layer)).map(mapLayerOf(plan)).map(drawnOfLayer),
+    // (None in a template is behind the subject.)
+    today: seenLeaves(entry.doc, layout).filter((node) => !isAway(node)).map((node) => drawnOfLayer({
+      ...mapLayerOf(plan)(layerOfNode(node, frames, layout, entry.blobs)), ...(node.occlusion ? { zPosition: node.occlusion.z } : null),
+    })),
   };
 }
 const withoutPlace = ({ x: _x, y: _y, rect: _rect, ...layer }) => layer;
 
 describe("what the plan draws over the photo", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`is every layer the panels have, field for field, sized by the output's width, to 1e-9: ${group}`, () => {
+    it(`is everything there is, field for field, sized by the output's width, to 1e-9: ${group}`, () => {
       const wrong = make().flatMap((entry) => {
         const { planned, today } = drawnBoth(entry);
         return differences(planned.map(withoutPlace), today.map(withoutPlace), { at: entry.name });

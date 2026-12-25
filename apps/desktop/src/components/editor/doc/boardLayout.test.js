@@ -113,6 +113,17 @@ describe("layoutOf", () => {
     expect(layouts.times).toBe(3);
   });
 
+  // A drag asks for one on every move.
+  it("is let go of once none of the last few documents had it", () => {
+    const { doc } = framed("bar-full");
+    const layouts = layoutsOf();
+    const before = layouts.layoutOf(doc);
+    for (let i = 1; i <= 8; i += 1) layouts.layoutOf(paddedBy(doc, 0.1 + i * 0.01));
+    const again = layouts.layoutOf({ ...doc });
+    expect(again).toEqual(before);
+    expect(again).not.toBe(before);
+  });
+
   it("is the newest again when its document is read again, so what a command makes of it next is not laid out anew", () => {
     const { doc } = framed("bar-full");
     const layouts = layoutsOf();
@@ -126,27 +137,16 @@ describe("layoutOf", () => {
 
 // Review N43: what a text attached to the photo and bound to its data reads as.
 describe("the words of what is attached to the photo", () => {
-  it("are the photo's, in the layout and by themselves, one object for the same words", () => {
+  it("are the photo's, in the layout, which is the same one for the same words", () => {
     const { doc } = framed("bar-full").attach(bound());
     const layouts = layoutsOf();
-    const words = layouts.attachedWords(doc);
-    expect(words).toEqual({ t: "Canon EOS R5" });
-    expect(layouts.layoutOf(doc).texts.t).toBe("Canon EOS R5");
-    const filled = patchBoard(doc, { fill: { kind: "solid", color: "#123456" } });
-    expect(layouts.layoutOf(filled)).not.toBe(layouts.layoutOf(doc));
-    expect(layouts.attachedWords(filled)).toBe(words);
+    const layout = layouts.layoutOf(doc);
+    expect(layout.texts.t).toBe("Canon EOS R5");
 
     layouts.env = { ...ENV, exif: {} };
-    expect(layouts.attachedWords(doc)).toEqual({ t: "Leica Q3" });
+    expect(layouts.layoutOf(doc).texts.t).toBe("Leica Q3");
     layouts.env = ENV;
-    expect(layouts.attachedWords(doc)).toBe(words);
-  });
-
-  it("are none where no text is bound, and nothing is laid out to say so", () => {
-    const { doc } = framed("bar-full").attach(onPhoto());
-    const layouts = layoutsOf();
-    expect(layouts.attachedWords(doc)).toBe(null);
-    expect(layouts.times).toBe(0);
+    expect(layouts.layoutOf(doc)).toBe(layout);
   });
 });
 

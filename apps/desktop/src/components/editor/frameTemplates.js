@@ -22,10 +22,9 @@
 //   brand lacks that variant; `color` tints a mono mark; `rotation` for side text.
 //
 // Identity: an element's `key` says which of its template's elements a node of
-// an edit is (its id is the instance's and the key: "frame/model"; a v1 layer
-// says it as `presetKey`, beside the template's id).
-// Unique within its template; never renamed, and never given to another
-// element later. "scrim" is taken: the key of the canvas scrim's layer.
+// an edit is (its id is the instance's and the key: "frame/model"). Unique within
+// its template; never renamed, and never given to another element later. "scrim"
+// is taken: the key of the canvas scrim's layer.
 // `version` is raised by any change to a template's layout (an element added
 // or taken out, an anchor, a style, the canvas). frameTemplates.test.js holds
 // every version's table (fixtures/frameTemplates.json).

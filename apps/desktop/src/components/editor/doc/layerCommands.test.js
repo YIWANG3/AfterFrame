@@ -4,7 +4,7 @@ import { addAttached, boardOf, featherOf, patchFeather, photoOf, setNodeFields }
 import { copyOf, pasted } from "./clipboard";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { setWords } from "./fieldCommands";
-import { detachElement, frameOf, placedOf, removeFrame, setHidden } from "./frameCommands";
+import { detachElement, frameOf, removeFrame, setHidden } from "./frameCommands";
 import {
   canRename, deleteNodes, deletesOf, hidesOf, kindOf, locksOf, moveSiblings, orderSiblings, renameNode, setLocked, setOpacity, setShown, stepSiblings,
   toggleLocked, toggleShown,
@@ -12,7 +12,7 @@ import {
 import { anchoredAt, attachNode, newText, placeNew, placedAt } from "./newNodes";
 import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
 import { seenLeaves } from "./seenNodes";
-import { grab, onOutput, opened as openedPhoto } from "./testing/edit";
+import { grab, onOutput, opened as openedPhoto, placedOf } from "./testing/edit";
 import { attach, pictureOf, place } from "./testing/overPhoto";
 import { EXIF, measure, savedTemplate } from "./testing/todaysFrame";
 import { startGesture, transformed } from "./transformNodes";

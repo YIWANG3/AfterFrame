@@ -31,7 +31,7 @@ const isBoundText = (node) => node.type === "text" && !!node.bind;
 /** The words a text attached to `photo` and bound to a photo's data is laid out with
  *  (layout.js boundTextOf, as the whole layout has them); undefined for any other node.
  *  `sids`: the layout's, of a photo it is bound to that is not this one. */
-export function attachedWordsOf(node, photo, sids, env) {
+function attachedWordsOf(node, photo, sids, env) {
   if (!isBoundText(node)) return undefined;
   return boundTextOf(node, boundSidOf(node.bind.from, photo.id, { ...sids, [photo.id]: photo.source.sid }), env);
 }
@@ -69,11 +69,9 @@ export function createBoardLayout({ s1, blobs, env, layOut = layOutColoured }) {
   // read them there (bindings.withLaidOutWords), not the words last stored (review
   // N43). Those words, { [id]: words }, are the same object for as long as they are the
   // same words, whatever else is laid out anew (KEPT_WORDS sets of them), and a layout with
-  // them the same object for as long as it and they are: transition.js reads them so
-  // (attachedWords), one cache for both.
+  // them the same object for as long as it and they are.
   const wordSets = new Map(); // their words, said as one string → { [id]: words }
   const worded = new WeakMap(); // layout → WeakMap(their words → the layout with them)
-  const wordsIn = new WeakMap(); // a layout with them → their words
   function withAttachedWords(doc, layout) {
     const photo = photoOf(doc);
     const now = env();
@@ -93,11 +91,7 @@ export function createBoardLayout({ s1, blobs, env, layOut = layOutColoured }) {
     const words = wordSets.get(key);
     if (!worded.has(layout)) worded.set(layout, new WeakMap());
     const made = worded.get(layout);
-    if (!made.has(words)) {
-      const withWords = { ...layout, texts: { ...layout.texts, ...words } };
-      made.set(words, withWords);
-      wordsIn.set(withWords, words);
-    }
+    if (!made.has(words)) made.set(words, { ...layout, texts: { ...layout.texts, ...words } });
     return made.get(words);
   }
 
@@ -115,11 +109,6 @@ export function createBoardLayout({ s1, blobs, env, layOut = layOutColoured }) {
     byDoc.set(doc, hit);
     return withAttachedWords(doc, hit.layout);
   }
-
-  /** The words the texts attached to the photo and bound to its data are laid out with,
-   *  { [id]: words }, or null where there are none: the same object for the same words
-   *  (withAttachedWords). Nothing is laid out for a photo with none bound. */
-  const attachedWords = (doc) => (leavesOf(photoOf(doc).children).some(isBoundText) ? wordsIn.get(layoutOf(doc)) ?? null : null);
 
   /** What is asked of a document to put something on it, or to move it there: the photo's
    *  frames, a layout, `layoutOf(doc)` by default, and of the env how wide a text is and what
@@ -144,5 +133,5 @@ export function createBoardLayout({ s1, blobs, env, layOut = layOutColoured }) {
     return ids;
   }
 
-  return { s1, layoutOf, attachedWords, contextOf, offBoardOf };
+  return { layoutOf, contextOf, offBoardOf };
 }

@@ -39,7 +39,7 @@ function todaysSave({ fullW, fullH, crop, pad, outScale }) {
     toTarget: affine.mul(affine.translate(contentRect.x, contentRect.y), affine.scale(outScale)),
     mapLayer(layer) {
       if (layer.type === "shape") {
-        return { ...layer, overlayRect: { x: contentRect.x / compW, y: contentRect.y / compH, width: contentRect.width / compW, height: contentRect.height / compH } };
+        return { ...layer, rect: { x: contentRect.x / compW, y: contentRect.y / compH, width: contentRect.width / compW, height: contentRect.height / compH } };
       }
       const X = layer.x * fullW;
       const Y = layer.y * fullH;
@@ -55,8 +55,8 @@ function todaysSave({ fullW, fullH, crop, pad, outScale }) {
 }
 
 // The numbers a renderer reads off a projected layer.
-const drawn = ({ x, y, scale, rotation = 0, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, overlayRect }) => (
-  { x, y, scale, rotation, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, ...overlayRect && { overlayX: overlayRect.x, overlayY: overlayRect.y, overlayW: overlayRect.width, overlayH: overlayRect.height } }
+const drawn = ({ x, y, scale, rotation = 0, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, rect }) => (
+  { x, y, scale, rotation, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, ...rect && { overlayX: rect.x, overlayY: rect.y, overlayW: rect.width, overlayH: rect.height } }
 );
 function expectSame(actual, expected, at, eps = 1e-9) {
   for (const [key, value] of Object.entries(drawn(expected))) {
@@ -174,12 +174,12 @@ describe("an attached layer, projected", () => {
     const frames = makeFrames(geometryFromLegacy({ normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 } }), { s1: S1 });
     const target = { w: 1500, h: 1000 };
     const toTarget = affine.mul(affine.translate(800, 100), affine.rotateDeg(45), affine.scale(0.2));
-    const { overlayRect, rotation } = projectAttached(createShapeLayer({ id: "w", edge: "left", coverage: 0.4 }), { frames, toTarget, target });
+    const { rect, rotation } = projectAttached(createShapeLayer({ id: "w", edge: "left", coverage: 0.4 }), { frames, toTarget, target });
     expect(rotation).toBeCloseTo(45, 9);
-    expect(overlayRect.width * target.w).toBeCloseTo(0.5 * S1.w * 0.2, 9);
-    expect(overlayRect.height * target.h).toBeCloseTo(0.6 * S1.h * 0.2, 9);
+    expect(rect.width * target.w).toBeCloseTo(0.5 * S1.w * 0.2, 9);
+    expect(rect.height * target.h).toBeCloseTo(0.6 * S1.h * 0.2, 9);
     // Its corners, turned about its centre, are the content's.
-    const box = { x: overlayRect.x * target.w, y: overlayRect.y * target.h, w: overlayRect.width * target.w, h: overlayRect.height * target.h };
+    const box = { x: rect.x * target.w, y: rect.y * target.h, w: rect.width * target.w, h: rect.height * target.h };
     const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
     const turn = affine.mul(affine.translate(cx, cy), affine.rotateDeg(rotation), affine.translate(-cx, -cy));
     const content = affine.quad(toTarget, { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h });

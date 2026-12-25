@@ -6,7 +6,7 @@
 // And as a panel shows one: with its sizes against the output (shownNode).
 //
 // `layout` is resolveArtboard's, with the `colors` the app gives where it has them
-// (doc/frameColors.js): the history's (transition.layoutOf), or a whole one. `ctx` is a
+// (doc/frameColors.js): the history's (editHistory.layoutOf), or a whole one. `ctx` is a
 // history's contextOf(doc), with its `layoutOf`.
 
 import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";

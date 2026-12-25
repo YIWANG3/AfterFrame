@@ -5,10 +5,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { carriedNodes } from "../state/cropGestures";
 import { rotateArtboard } from "./artboardCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
-import { shapeChange } from "./carriedCrop";
 import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
 import { setWords } from "./fieldCommands";
@@ -20,7 +18,6 @@ import { seenLeaves } from "./seenNodes";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { carryOver, copiedOf, movedTo, numbersOf, onTurned, put, settingsOf, withGeometry } from "./testing/edit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { carryState } from "./testing/v1Edit";
 
 const S1 = { w: 6000, h: 4000 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };
@@ -72,23 +69,13 @@ function shown(s1 = S1, from = S1, isFirst = true) {
   carryOver(h, from, s1, { isFirst });
   h.setPhoto({ ...PHOTO, s1 });
 }
-// The same, of v1's states.
-function shownByState(s1 = S1, from = S1, isFirst = true) {
-  const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 3, height: height / 3 }));
-  const carry = (state) => carryState(state, was, is, isFirst);
-  const live = carry(h.state);
-  h.mapHistory(carry, carriedNodes(was, is, isFirst), shapeChange(was, is, isFirst) ?? [1, 1]);
-  h.apply(live, { stash: false, carried: true });
-  h.setPhoto({ ...PHOTO, s1 });
-}
-
 describe("another picture of another shape, taken", () => {
   beforeEach(() => {
     h.record(SQUARE_CROP);
     put(h, [text("a", { fontSize: 97 })]);
   });
 
-  it("is one step, and undone and done again the very same document, state, layers and layout", () => {
+  it("is one step, and undone and done again the very same document, what is read of it and its layout", () => {
     const before = read();
     const { index } = h;
     take(1);
@@ -357,7 +344,7 @@ describe("another rendition of the photo itself", () => {
 
 // A repaint of a RAW's embedded JPEG has what is in the JPEG, and its own render can have more
 // at the sides. All of the JPEG is in the one and in the other.
-describe.each([["states", shownByState], ["geometries", shown]])("a picture made of the rendition before, whose crops were carried as %s", (_as, shown) => {
+describe("a picture made of the rendition before, whose crops were carried", () => {
   const JPEG = { w: 4000, h: 4000 };
   const RAW = { w: 6000, h: 4000 };
   const SMALLER = { ...UPRIGHT, aspect: "1:1", crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.8 } };
@@ -621,7 +608,7 @@ it("what was read of a picture is let go of with the last step that is on one of
   were.forEach(({ doc }, i) => expect(h.layoutOf(doc)).not.toBe(layouts[i]));
 });
 
-it("a document of the photo alone keeps one transition, whatever is done to it", () => {
+it("a document of the photo alone keeps its layouts, whatever is done to it", () => {
   // What it is read by has the photo's size, and what was laid out is there still.
   const { doc } = h.live;
   const layout = h.layoutOf(doc);

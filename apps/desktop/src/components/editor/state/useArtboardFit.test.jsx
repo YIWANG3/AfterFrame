@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { d4SwapsAxes } from "../../../../shared/editGeometry.mjs";
 import { setCrop, setMargins, setRatio } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
+import { newText } from "../doc/newNodes";
 import { UPRIGHT } from "../doc/photoDoc";
+import { attach } from "../doc/testing/overPhoto";
 import { getBasePlacement, getStageBounds, transformOutputView } from "../imageMath";
 import { laidOut } from "../render/testing/legacyCuts";
-import { createDefaultLayer } from "../textState";
 import { carryCrop, turnedSize } from "./cropGestures";
 import { baseViewFor, fitTransformFor, placeEdit, viewOnPicture } from "./editorView";
 import { useArtboardFit } from "./useArtboardFit";
@@ -159,7 +160,7 @@ describe("the artboard's view", () => {
   // template is there that was awaited.
   it.each([["nothing", 0], ["the layers alone", 1]])("of another tool is fitted after an undo and a redo of %s too", async (_of, steps) => {
     await open("workspace");
-    if (steps) editor.commitLayers(() => [createDefaultLayer({ id: "t", text: "t" })]);
+    if (steps) attach(editor, { node: newText({ text: "t" }, { id: "t" }), at: { x: 0.5, y: 0.5 } });
     await rest();
     expect(editor.history).toHaveLength(1 + steps);
     for (const step of [editor.undo, editor.redo]) {

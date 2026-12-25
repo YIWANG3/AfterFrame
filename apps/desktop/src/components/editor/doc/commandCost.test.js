@@ -1,18 +1,18 @@
 // What a pointer move and a step of the document's commands cost, by how often something is
-// laid out, compared, checked or made anew and not by time: forty layers on the photo, a frame
-// of ten elements, thirty texts of the user's own beside it, three slices. (What v1's ways
-// convert: transitionCost.test.js.)
+// laid out, compared, checked or made anew and not by time: the limits hold on a slow machine
+// too, and a layout too many is seen at once. Forty layers on the photo, a frame of ten elements,
+// thirty texts of the user's own beside it, three slices.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { lutOf, setBackground, setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "./canvasCommands";
 import { boardOf, patchFeather, photoOf, setNodeFields, setOcclusion } from "./commands";
-import { componentFromUserTemplate } from "./components";
-import { frameOf, placedOf } from "./frameCommands";
+import { componentFromBuiltin, componentFromUserTemplate } from "./components";
+import { frameOf } from "./frameCommands";
 import { attachInMiddle, newText, newWash } from "./newNodes";
 import { seenLeaves } from "./seenNodes";
 import { resolveSlices, setSliceCount, setSliceRegion } from "./slices";
-import { opened, put } from "./testing/edit";
+import { ENV, carryOver, opened, placedOf, put } from "./testing/edit";
 import { onBoard, onPhoto, pictureOf } from "./testing/overPhoto";
 import { savedTemplate, stubbedDocument } from "./testing/todaysFrame";
 import { startGesture, transformed } from "./transformNodes";
@@ -31,8 +31,7 @@ const { calls, counted } = vi.hoisted(() => {
   return { calls: all, counted: module };
 });
 vi.mock("./layout", counted("resolveArtboard"));
-vi.mock("./legacyLayers", counted("attachedFromLegacy", "placedFromLegacy", "legacyFromAttached"));
-vi.mock("./legacy", counted("legacyFromDoc", "canvasToLegacy", "lutToLegacy"));
+vi.mock("./blobStore", counted("blobKeysOf"));
 vi.mock("../../../../shared/editDocument.mjs", counted("docEquals", "validateDoc", "stableHash"));
 
 const times = (n, make) => Array.from({ length: n }, (_, i) => make(i));
@@ -69,14 +68,10 @@ function read() {
   const layout = h.layoutOf(doc);
   return [seenLeaves(doc, layout), h.offBoardOf(doc), lutOf(photoOf(doc).adjustments), resolveSlices(doc, layout), h.isOnItsWay(h.live)];
 }
-const V1 = ["attachedFromLegacy", "placedFromLegacy", "legacyFromAttached", "legacyFromDoc", "canvasToLegacy", "lutToLegacy"];
-// `write` itself makes nothing v1's: some of the readers still go by that.
 function costOf(write) {
   for (const key of Object.keys(calls)) delete calls[key];
   write();
-  expect(Object.keys(calls).filter((name) => V1.includes(name))).toEqual([]);
   read();
-  for (const name of V1) delete calls[name];
   const { resolveArtboard: layouts = 0, ...others } = calls;
   return { layouts, ...others };
 }
@@ -170,9 +165,10 @@ describe("a drag", () => {
     for (let i = 0; i < 5; i += 1) h.apply(margins({ top: i / 100 }));
     expect(calls).toEqual({});
     h.commitCurrent();
-    expect(calls).toEqual({ docEquals: 1, validateDoc: 1 });
+    const blobKeysOf = 1 + h.steps.length;
+    expect(calls).toEqual({ docEquals: 1, validateDoc: 1, blobKeysOf });
     h.commitCurrent();
-    expect(calls).toEqual({ docEquals: 2, validateDoc: 1 });
+    expect(calls).toEqual({ docEquals: 2, validateDoc: 1, blobKeysOf });
   });
 
   // A layout has a key that is text (layout.layoutKey), so that is not read here after a move
@@ -210,13 +206,105 @@ describe("a step", () => {
     ["a field of one of the photo's", () => h.command((doc) => setNodeFields(doc, "t3", { opacity: 40 })), 0],
     ["one of the photo's behind the subject", () => h.command((doc) => setOcclusion(doc, "t3", 0.4), { ifChanged: true }), 0],
     ["a new text", () => h.command((doc) => attachInMiddle(doc, newText({ text: "new" }, { id: "new" }), h.contextOf(doc))), 0],
-    ["a paste of all of the photo's", () => pasteOf(idsOf(FORTY)), 0],
-    ["a paste of the user's own", () => pasteOf(idsOf(OWN)), 1],
+    ["a paste of all of the photo's", () => pasteOf(idsOf(FORTY)), 0, 1],
+    ["a paste of the user's own", () => pasteOf(idsOf(OWN)), 1, 1],
   ];
-  it.each(STEPS)("of %s compares and checks the document once, and undo and redo lay out nothing", (_what, make, layouts) => {
-    expect(costOf(make)).toEqual({ layouts, docEquals: 1, validateDoc: 1 });
+  // It lets go of the pixels nothing has: it asks the live document, each step and what is
+  // copied (`copied`) once.
+  it.each(STEPS)("of %s compares and checks the document once, and undo and redo lay out nothing", (_what, make, layouts, copied = 0) => {
+    expect(costOf(make)).toEqual({ layouts, docEquals: 1, validateDoc: 1, blobKeysOf: 1 + h.steps.length + copied });
     expect(costOf(() => h.undo())).toEqual({ layouts: 0 });
     expect(costOf(() => h.redo())).toEqual({ layouts: 0 });
+  });
+});
+
+describe("what is made to every step", () => {
+  const S1 = { w: 6048, h: 4024 };
+  const SOURCE = { assetId: 1, path: "/a.jpg" }; // the photo's, whose rendition it is
+  beforeEach(() => {
+    create({ framed: true });
+    for (let i = 0; i < 10; i += 1) h.command((doc) => setNodeFields(doc, `t${i}`, { opacity: 40 }));
+    read();
+  });
+  const shown = (s1) => {
+    carryOver(h, S1, s1);
+    h.setPhoto({ s1, source: SOURCE });
+  };
+
+  it("of a rendition of another shape, makes each thing on the photo another once, whatever steps it is in, and checks no step", () => {
+    const attached = () => new Set(h.steps.flatMap(({ doc }) => photoOf(doc).children));
+    expect(attached().size).toBe(40 + 10);
+    const { docEquals = 0, validateDoc = 0 } = costOf(() => shown({ w: 6048, h: 3403 }));
+    expect(validateDoc).toBe(0);
+    expect(docEquals).toBeLessThanOrEqual(1); // the reader's
+    expect(attached().size).toBe(40 + 10);
+  });
+
+  it("of one of the same shape, lays out nothing", () => {
+    expect(costOf(() => h.setPhoto({ s1: { w: 3024, h: 2012 }, source: SOURCE }))).toEqual({ layouts: 0 });
+  });
+});
+
+// What a gesture costs on a frame, in layouts and in the widths of text measured for them
+// (docs/edit-document.md, D4 plan 5.9): a template of four elements, twenty-five texts of the
+// user's own on the artboard, five on the photo. The widths a layout measures are its elements'
+// and one for each text of the user's.
+describe("a gesture on a frame", () => {
+  const BESIDE = 25;
+  const ids = (name, n) => times(n, (i) => `${name}${i}`);
+  let widths;
+  let begun; // at the press, which is no part of the cost
+  beforeEach(() => {
+    const env = { ...ENV, measure: (...args) => { widths += 1; return ENV.measure(...args); } };
+    h = opened({ s1: { w: 6048, h: 4024 }, env, slices: null });
+    h.record(cropTo({ w: 0.7, h: 0.7 }));
+    h.applyTemplate(componentFromBuiltin({ id: "bar-full" }));
+    put(h, [
+      ...ids("t", 5).map((id, i) => onPhoto(h, newText({ text: id }, { id }), { x: 0.4, y: 0.2 + i / 10 })),
+      ...ids("own", BESIDE).map((id, i) => onBoard(h, newText({ text: id }, { id }), { x: 0.2 + i / 40, y: 0.9 })),
+    ]);
+    drawn();
+    const { doc } = h.live;
+    begun = startGesture(doc, [...ids("t", 5), ...ids("own", BESIDE), "frame/model"], h.contextOf(doc));
+  });
+  const drawn = () => seenLeaves(h.live.doc, h.layoutOf(h.live.doc));
+  function costOn(write) {
+    widths = 0;
+    delete calls.resolveArtboard;
+    write();
+    drawn();
+    return { layouts: calls.resolveArtboard ?? 0, widths };
+  }
+  const dragged = (which, dx = 0.01) => h.applyDoc((now) => (
+    transformed(now, begun, Object.fromEntries(which.map((id) => [id, { dx, dy: 0 }])), { judges: "drag" })
+  ));
+
+  it("has what it is said to have", () => {
+    const { doc } = h.live;
+    expect(h.layoutOf(doc).resolved[frameOf(doc).id].map(({ id }) => id)).toEqual(["frame/model", "frame/lens", "frame/logo", "frame/exif"]);
+    expect(placedOf(doc)).toHaveLength(BESIDE);
+    expect(photoOf(doc).children).toHaveLength(5);
+  });
+
+  // [layouts, at most the widths measured]
+  it.each([
+    ["a margin's slider", () => h.apply(margins({ bottom: 0.2 })), 1, 10 + BESIDE],
+    ["a drag of the photo's text", () => dragged(["t3"]), 0, 1],
+    ["a drag of an element", () => dragged(["frame/model"]), 1, 11 + BESIDE],
+    ["a drag of all of the user's own", () => dragged(ids("own", BESIDE)), 1, 10 + BESIDE],
+    ["a drag of the crop", () => h.apply(cropTo({ w: 0.6 })), 1, 10 + BESIDE],
+    ["a LUT's slider", () => h.apply((doc, { head }) => setLut(doc, LUT, head)), 0, 0],
+    ["a turn", () => h.recordGeometry(turnGeometry(photoOf(h.live.doc).geometry, 1)), 1, 10 + BESIDE],
+    ["another template", () => h.applyTemplate(componentFromBuiltin({ id: "bar-id" })), 1, 10 + BESIDE],
+    ["a read again", () => {}, 0, 0],
+  ])("%s lays out as often as it is said to, and measures no more", (_what, write, layouts, most) => {
+    const cost = costOn(write);
+    expect(cost.layouts).toBe(layouts);
+    expect(cost.widths).toBeLessThanOrEqual(most);
+  });
+
+  it("a drag of all thirty texts, on the photo and beside it, lays out once a move", () => {
+    for (let i = 1; i < 4; i += 1) expect(costOn(() => dragged([...ids("t", 5), ...ids("own", BESIDE)], i / 100)).layouts).toBe(1);
   });
 });
 
