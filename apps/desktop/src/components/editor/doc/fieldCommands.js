@@ -17,7 +17,7 @@ import { scaledNodeSizes, sizeWays } from "./nodeSizes";
 import { placeIn, withNode } from "./nodeTree";
 import { isHandwriting, logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
 import { near } from "./same";
-import { layoutShowing, partOnBoard, saidOf, seenNode, shownNode } from "./seenNodes";
+import { GIVEN_COLOURS, layoutShowing, partOnBoard, saidOf, seenNode, shownNode, UNSAID_GLOW, unsaidGlow } from "./seenNodes";
 import { pinsAfter } from "./transformNodes";
 
 /**
@@ -48,11 +48,14 @@ export function setWords(doc, id, text, { ctx, head = null }) {
 /**
  * What a panel changes, in the numbers it shows (seenNodes.shownNode): the sizes against the
  * output's width, and a picture's own its `width`, a fraction of that.
- * @param {object|function} patch  the fields, or what gives them for the node as it is shown
+ * @param {object|function} patch  the fields, or what gives them for the node as it is shown.
+ *   That is given `blobs` too, the document's pixels, for a picture that is made anew
+ *   (pictures.inkFields): what no node has when the history next looks is let go of, so they go
+ *   in as the node is written
  */
 export function setLook(doc, id, patch, { ctx, head = null }) {
   const shown = shownNode(doc, id, ctx);
-  const given = shown && (typeof patch === "function" ? patch(shown) : patch);
+  const given = shown && (typeof patch === "function" ? patch(shown, ctx.blobs) : patch);
   if (!given) return doc;
   const isAttached = placeIn(doc, id)?.side === "photo";
   const { stored } = sizeWays(ctx)[isAttached ? "attached" : "placed"];
@@ -61,6 +64,11 @@ export function setLook(doc, id, patch, { ctx, head = null }) {
   const fields = Object.fromEntries(Object.entries(others).map(([field, value]) => [
     field, sizes.includes(field) && value !== undefined ? stored(value) : value,
   ]));
+  // Of a glow an element says nothing of, the width shown is none it could be stored as, and back
+  // to it is that glow again: the one there is, or the head's.
+  if (given.glowBlur !== undefined && near(given.glowBlur, UNSAID_GLOW)) {
+    fields.glowBlur = [doc, head].map((of) => of && unsaidGlow(of, id, ctx)).find((wide) => wide != null) ?? fields.glowBlur;
+  }
   if (width !== undefined && !near(width, shown.width)) {
     if (isAttached) fields.scale = stored(width);
     else fields.height = stored(width) / aspectOf({ ...shown, ...given }, ctx);
@@ -308,15 +316,18 @@ function isSeenAs(one, other) {
 }
 
 // With the head's very node, where this one of it is the same or is seen as that would be here,
-// whichever of them has its colour given. Else, along an axis it is seen where the head's is, it
-// has the head's pin.
+// whichever of them has its colour given. But not where it has a colour of its own that is not
+// seen, as the app gives another in its place: a shadow's the user picked, seen once it no longer
+// does.
+// Else, along an axis it is seen where the head's is, it has the head's pin.
 function placedBack(doc, id, own, { ctx, head }) {
   const { node } = placeIn(doc, id);
   if (own === node) return doc;
   if (valueEquals(own, node)) return withNode(doc, own);
   const [seen, asHeads] = [seenIn(doc, id, ctx), seenAsHeads(doc, id, head, ctx)];
   if (!seen || !asHeads) return doc;
-  if (isSeenAs(seen, asHeads)) return withNode(doc, own);
+  const isUnseen = (field) => ![own, asHeads.node].some((of) => near(node[field], of[field]));
+  if (!GIVEN_COLOURS.some(isUnseen) && isSeenAs(seen, asHeads)) return withNode(doc, own);
   const place = placeAsHeads(node.place, own.place, seen, asHeads);
   return place ? setNodeFields(doc, id, { place }) : doc;
 }

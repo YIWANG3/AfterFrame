@@ -140,8 +140,8 @@ export function layoutShowing(doc, id, ctx) {
   return ctx.layoutOf(replaceOnBoard(doc, shown));
 }
 
-// The colours the app gives an element, and the logo in one of them (frameColors.withColors).
-const GIVEN_COLOURS = ["fillColor", "shadowColor", "tint", "src"];
+/** The fields the app gives a colour in, and the logo in one of them (frameColors.withColors). */
+export const GIVEN_COLOURS = ["fillColor", "shadowColor", "tint", "src"];
 const placedParts = new WeakMap(); // layout → its template's elements, all of them on the artboard
 
 /**
@@ -163,6 +163,22 @@ export function partOnBoard(doc, id, ctx) {
 // ── As a panel shows it ──────────────────────────────────────────────────────
 
 const widthOf = ({ matrix: [a, , , b] }) => Math.hypot(a, b);
+
+// How wide the panel of a node that says nothing of its glow says it is.
+export const UNSAID_GLOW = layerSize({}, "glowBlur");
+
+/**
+ * The glow, in R, of an element that says nothing of it, where its camera is hidden: as wide as
+ * any other's on the artboard that goes round the camera (layoutShowing), so not on the one it
+ * is shown on. It is shown as any other's all the same, as it will be with the camera there
+ * again. Null of any other.
+ */
+export function unsaidGlow(doc, id, ctx) {
+  const layout = layoutShowing(doc, id, ctx);
+  if (layout === ctx.layout) return null;
+  const wide = UNSAID_GLOW * layout.size.w;
+  return near(seenNode(doc, id, layout)?.glowBlur, wide) ? wide : null;
+}
 
 /**
  * The node of this id as a panel shows it, and setLook takes it (fieldCommands.js): as it is
@@ -186,10 +202,7 @@ export function shownNode(doc, id, ctx) {
   for (const field of LAYER_SIZE_FIELDS[node.type] ?? []) {
     if (!way.isSame || node[field] !== undefined) shown[field] = whole(way.shown(layerSize(node, field)));
   }
-  // The glow of one that says nothing of it is as wide as any other's, though a camera that is
-  // hidden has it laid out on another artboard than the one it is shown on.
-  const none = layerSize({}, "glowBlur");
-  if (layout !== ctx.layout && near(node.glowBlur, none * layout.size.w)) shown.glowBlur = none;
+  if (unsaidGlow(doc, id, ctx) !== null) shown.glowBlur = UNSAID_GLOW;
   if (node.type === "image") shown.width = whole(way.shown(node.place ? widthOf(layout.boxes[id]) : scale ?? DEFAULT_PICTURE_SCALE));
   return shown;
 }

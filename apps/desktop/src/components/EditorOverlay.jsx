@@ -8,9 +8,8 @@ import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import HandwritingModal from "./editor/handwriting/HandwritingModal";
 import InspectPanel from "./editor/inspect/InspectPanel";
 import { versionNameOf } from "./editor/inspect/versionNames";
-import { inspectedOf } from "./editor/inspect/inspected";
 import { panelOf } from "./editor/inspect/panelOf";
-import { writeHiddenNode } from "./editor/doc/hiddenLayers";
+import { ownLookOf } from "./editor/text/textStyleMemory";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
@@ -43,7 +42,7 @@ import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
-import { addLayers, patchLayers } from "./editor/layerEdits";
+import { addLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { clampedGeometry, freedGeometry } from "./editor/render/editOf";
 import { plainCutOf } from "./editor/render/plainLayer";
@@ -74,6 +73,7 @@ import { Panel as LutPanel, PanelActions as LutActions, useTool as useLutTool } 
 import { Panel as StickerPanel, cutoutNode, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures, layerSources } from "../../features/index.js";
 import { useEditDocument } from "./editor/state/useEditDocument";
+import { useLayerFields } from "./editor/state/useLayerFields";
 import { useLayerGestures } from "./editor/state/useLayerGestures";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useOriginalPicture } from "./editor/state/useOriginalPicture";
@@ -264,8 +264,8 @@ export default function EditorOverlay({
     end: endEdit, seed: seedEdit, reopen: reopenEdit, setPhoto: setEditedPhoto,
     changeSource, newSid, knowSource, knownSources, sourceFiles, getProblems: getDocumentProblems, blobs,
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard, getCopiedTrees,
-    mapHistory, apply: applyState, applyDoc: applyDocEdit, applyLayers, record: recordState, recordGeometry, commitCurrent,
-    commitLayers, commitLayersCoalesced, browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, contextOf, crossings,
+    mapHistory, apply: applyState, applyDoc: applyDocEdit, record: recordState, recordGeometry, commitCurrent,
+    commitLayers, browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, contextOf, crossings,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
@@ -719,56 +719,20 @@ export default function EditorOverlay({
     if (hasBegunRef.current && sourceImage && onOriginal) setEditedPhoto(editedPhoto());
   }, [sourceImage]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Layers are STORED on the whole photo; the panels and the canvas show them on the
-  // output, the crop with its margins. The way between is read of the document (its
-  // photo's geometry, the pixels the history reads the layers with, the artboard's layout:
-  // doc/shownBasis.js), not of the preview, and what is edited is written back field by
-  // field (layerEdits), so a field that was not edited keeps its stored value. Its
-  // `contentCentre` is the middle of what the crop keeps, as a layer's place is stored: an
-  // angle turns the photo about it.
+  // Layers are STORED on the whole photo; the canvas shows them on the output, the crop with
+  // its margins. The way between is read of the document (its photo's geometry, the pixels
+  // the history reads the layers with, the artboard's layout: doc/shownBasis.js), not of the
+  // preview. Its `contentCentre` is the middle of what the crop keeps, as a layer's place is
+  // stored: an angle turns the photo about it.
   const shownBasis = shownBasisOf({ geometry, s1: edit.transition.s1, layout: editLayout });
   const displayLayers = useMemo(() => shownBasis.toDisplay(layers), [layers, shownBasis]);
   displayBasisRef.current = shownBasis;
-  // What the sizes the panels show depend on, to tell one that was changed from the same
-  // one in other numbers: what the stored ones go by (transition.sizeBasis), and the scale.
-  const styleBasis = [edit.transition.sizeBasis(edit.doc), shownBasis.k].join();
-  // The words typed on the canvas, by id, in the numbers the panels show: those of the latest
-  // render by the time they are written, as what the inspector changes. (What the canvas, the
-  // arrow keys and the align bar move is the document's: useLayerGestures, useSelectionEdits.)
-  const patchLayersLive = (patches) => applyLayers((now, head) => patchLayers(now, patches, displayBasisRef.current, head));
-  // The inspector's writes, a step with what follows of the same signature. Of a layer the
-  // user hid, which the layers read do not have, as it would be written shown, and hidden
-  // still (doc/hiddenLayers.js; 8.11): what is no node by then is left alone. A text pinned to
-  // the artboard grows from its pin with the size typed for it (doc/boardTransition.js).
-  const coalescePatch = (patches, signature) => {
-    const ids = Object.keys(patches);
-    if (ids.every((id) => layersRef.current.some((layer) => layer.id === id))) {
-      commitLayersCoalesced((now, head) => patchLayers(now, patches, displayBasisRef.current, head), signature, { keepsPins: true });
-      return;
-    }
-    const { transition } = editRef.current;
-    commandCoalesced(signature, (doc, head) => ids.reduce((out, id) => (
-      inspectedOf(out, id, transition) ? writeHiddenNode(out, id, patches[id], { view: displayBasisRef.current, head, transition, keepsPins: true }) : out
-    ), doc));
-  };
   const addShownLayers = (shown) => commitLayers((now) => addLayers(now, shown, displayBasisRef.current));
 
-  // The layer the inspector is of, by its id: read of the document, hidden or not
-  // (inspect/inspected.js), in the numbers the panels show. Null for what is no layer. Read
-  // anew when what the edit is laid out with comes (EXIF, a font, a logo: another layout of
-  // the same document, and other layers of it), as the layers drawn are.
-  const shownLayerOf = useMemo(() => {
-    const read = new Map();
-    return (id) => {
-      if (!read.has(id)) {
-        const layer = inspectedOf(edit.doc, id, edit.transition);
-        read.set(id, layer && shownBasis.toDisplay([layer])[0]);
-      }
-      return read.get(id);
-    };
-    // The layout and the layers are of edit.doc, and are other objects where it reads otherwise.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edit, editLayout, layers, shownBasis]);
+  // What the inspector shows of a layer and writes of it, and the words typed on the canvas:
+  // the document's own nodes and the template's elements. (So is what the canvas, the arrow
+  // keys and the align bar move: useLayerGestures, useSelectionEdits.)
+  const layerFields = useLayerFields({ doc: edit.doc, layout: editLayout, editRef, contextOf, applyDoc: applyDocEdit, commandCoalesced, commitCurrent });
 
   const baseView = baseViewFor(view, outputView);
 
@@ -1829,7 +1793,7 @@ export default function EditorOverlay({
   };
   // The layer of Properties' layer panel: the one selected, hidden or not, in the numbers the
   // panel shows.
-  const inspectedLayer = panel === "layer" ? [...selectedIds].map(shownLayerOf).find(Boolean) ?? null : null;
+  const inspectedLayer = panel === "layer" ? [...selectedIds].map(layerFields.shownOf).find(Boolean) ?? null : null;
 
   // The row over a page, and over Split. Outside what the page loads by itself: from the keys
   // the focus goes to its way back at once.
@@ -2065,8 +2029,7 @@ export default function EditorOverlay({
                     onPick={pressOnStage}
                     onSelect={setSelectedIds}
                     onOpen={openOnStage}
-                    onPatch={patchLayersLive}
-                    onLayersCommit={commitCurrent}
+                    onWords={layerFields.onWords}
                     onGestureStart={layerGestures.start}
                     onGesture={layerGestures.move}
                     onGestureEnd={layerGestures.end}
@@ -2366,7 +2329,7 @@ export default function EditorOverlay({
                     }}
                     layer={inspectedLayer}
                     inspector={{
-                      onPatchCoalesced: coalescePatch,
+                      onPatchCoalesced: layerFields.onPatchCoalesced,
                       hasSceneDepth: !!depthField && !!inspectedLayer && attachedIds.has(inspectedLayer.id),
                       ...depthPosition,
                       ...elementEdits,
@@ -2377,8 +2340,7 @@ export default function EditorOverlay({
                       onSwitch: () => setSelectedIds(new Set([frameOf(edit.doc).id])),
                       onRestoreAll: instanceEdits.restoreAll,
                     } : null}
-                    isAttached={(id) => attachedIds.has(id)}
-                    styleBasis={styleBasis}
+                    ownLook={inspectedLayer && ownLookOf(edit.doc, inspectedLayer.id, contextOf(edit.doc))}
                     {...selectionEdits}
                     onReset={clearFramePreset}
                     onUndo={handleUndo}

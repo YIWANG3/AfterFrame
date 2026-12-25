@@ -131,12 +131,12 @@ describe("a field of what is attached to the photo", () => {
     expect(nodeOf(edit, "t")).toMatchObject({ locked: true, name: "Mine", opacity: 12 });
   });
 
-  it("given by a function is of the node as it is shown by then", () => {
+  it("given by a function is of the node as it is shown by then, and of the pixels there are", () => {
     const edit = attached(GEOMETRIES[2][1]);
     const patch = vi.fn(({ fontSize, text: words }) => ({ fontSize: fontSize * 2, text: `${words}!` }));
     const was = shown(edit, "t");
     look(edit, "t", patch);
-    expect(patch.mock.calls).toEqual([[was]]);
+    expect(patch.mock.calls).toEqual([[was, edit.blobs]]);
     expect(shown(edit, "t")).toMatchObject({ text: "Text!", fontSize: expect.closeTo(was.fontSize * 2, 9) });
   });
 
@@ -671,7 +671,7 @@ describe("colours the layout gives", () => {
     const layout = resolveArtboard(doc, env);
     const { box } = layout.photo;
     const isOff = ({ id }) => layout.boxes[id] && affine.apply(layout.boxes[id].matrix, [0.5, 0.5])[1] > box.y + box.h;
-    return { ...layout, colors: Object.fromEntries(placedOf(doc).filter(({ autoColor }) => autoColor).filter(isOff).map(({ id }) => [id, { fillColor: "#f4f4f4" }])) };
+    return { ...layout, colors: Object.fromEntries(placedOf(doc).filter(({ autoColor }) => autoColor).filter(isOff).map(({ id, shadow }) => [id, { fillColor: "#f4f4f4", ...(shadow ? { shadowColor: "#222222" } : null) }])) };
   };
   const open = () => framed("bar-full", { layOut }).add(ownText());
 
@@ -687,6 +687,25 @@ describe("colours the layout gives", () => {
     expect(nodeOf(edit, "mine")).toMatchObject({ fillColor: "#ff0000", autoColor: false });
     look(edit, "mine", { fillColor: "#f4f4f4" });
     expect(nodeOf(edit, "mine")).toBe(placedOf(edit.head)[0]);
+  });
+
+  // The app gives a shadow's colour for as long as it gives the letters theirs.
+  it("a shadow's that is picked is the text's, and is seen once the app gives none", () => {
+    const edit = framed("bar-full", { layOut }).add(ownText({ shadow: true, shadowColor: "#000000" }));
+    const { steps, doc } = edit;
+    look(edit, "mine", { shadowColor: "#f8672f" });
+    expect(nodeOf(edit, "mine")).toMatchObject({ shadowColor: "#f8672f", autoColor: true });
+    expect(shown(edit, "mine").shadowColor).toBe("#222222");
+    look(edit, "mine", { shadowColor: "#000000" });
+    expectNoStep(edit, steps);
+    expect(nodeOf(edit, "mine")).toBe(placedOf(doc)[0]);
+    look(edit, "mine", { shadowColor: "#f8672f" }).commit();
+    expect(edit.steps).toBe(steps + 1);
+    look(edit, "mine", { opacity: 20 });
+    look(edit, "mine", { opacity: 100 });
+    expect(nodeOf(edit, "mine")).toBe(placedOf(edit.head)[0]);
+    look(edit, "mine", { fillColor: "#00ff00" });
+    expect(shown(edit, "mine")).toMatchObject({ fillColor: "#00ff00", shadowColor: "#f8672f" });
   });
 
   it("one the user chose is written, though it is the one that would be seen", () => {
@@ -1106,5 +1125,33 @@ describe("a field of what is hidden", () => {
       put(not, "frame/model", patch.rotation ? patch : { fontSize: overrides(seen).model.fontSize });
       expect(unseen(not.doc)).toBe(unseen(seen.doc));
     }
+  });
+
+  // Typed, "24" is 2 on its way, and a scrub goes past it and back.
+  it("the glow such a line says nothing of is 24 wide: there and back is that again, and no step", () => {
+    for (const change of [null, { fillColor: "#ff0000" }]) {
+      const edit = framed("camera-screen").run(template(false));
+      if (change) look(edit, "frame/model", change).commit();
+      const { doc, steps } = edit;
+      const { glowBlur } = shown(edit, "frame/model");
+      expect([glowBlur, overrides(edit).model?.glowBlur]).toEqual([24, undefined]);
+      expect(look(edit, "frame/model", { glowBlur }).doc).toBe(doc);
+      expect(setLook(doc, "frame/model", { glowBlur }, { ctx: ctxOf(edit) }), "with no step to go by").toBe(doc);
+      look(edit, "frame/model", { glowBlur: 2 });
+      expect(overrides(edit).model.glowBlur).toBeCloseTo(2 * edit.board.layoutOf(edit.doc).size.w, 9);
+      look(edit, "frame/model", { glowBlur });
+      expect(overrides(edit).model?.glowBlur).toBe(undefined);
+      expectNoStep(edit, steps);
+    }
+  });
+
+  it("and 24 where the step has a glow of its own is a number like any other", () => {
+    const edit = framed("camera-screen").run(template(false));
+    look(edit, "frame/model", { glowBlur: 40 }).commit();
+    look(edit, "frame/model", { glowBlur: 24 });
+    expect(overrides(edit).model.glowBlur).toBeCloseTo(24 * edit.board.layoutOf(edit.doc).size.w, 9);
+    expect(shown(edit, "frame/model").glowBlur).toBe(24);
+    look(edit, "frame/model", { glowBlur: 40 });
+    expect(docEquals(edit.doc, edit.head)).toBe(true);
   });
 });

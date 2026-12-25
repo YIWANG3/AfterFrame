@@ -39,7 +39,7 @@ const at = ([clientX, clientY], more) => ({
 function canvasWith(layers, more) {
   const canvas = hookHost(TextCanvas, {
     layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onOpen: vi.fn(() => true),
-    onPatch: vi.fn(), onLayersCommit: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
+    onWords: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
   });
   if (canvas.tree) underHeader(canvas, 0);
   return canvas;
@@ -63,11 +63,11 @@ function dragMoves(layer, type, from, ...points) {
   else props.onHandle(at(from), type);
   for (const point of points) listeners.pointermove(at(point));
   listeners.pointerup(at(points.at(-1) ?? from));
-  const { onGestureStart, onGesture, onGestureEnd, onPatch } = canvas.props;
+  const { onGestureStart, onGesture, onGestureEnd, onWords } = canvas.props;
   // It begins once it goes anywhere, and ends whether it did or not.
   expect(onGestureStart.mock.calls).toEqual(onGesture.mock.calls.length ? [[[layer.id]]] : []);
   expect(onGestureEnd).toHaveBeenCalledTimes(1);
-  expect(onPatch).not.toHaveBeenCalled();
+  expect(onWords).not.toHaveBeenCalled();
   // Only what is dragged can go to the other side.
   for (const [, options] of onGesture.mock.calls) expect(!!options?.moving).toBe(type === "move");
   return onGesture.mock.calls.map(([moves]) => moves);
@@ -97,24 +97,27 @@ describe("what a gesture changes", () => {
     expect(grown.fontSize).toBe(119);
   });
 
-  it("is the text that was typed, as one step, and nothing where none was", () => {
-    const onPatch = vi.fn();
-    const { canvas, props } = host([text], { onPatch });
+  // As one step: useLayerFields.test.jsx.
+  it("is the text that was typed, said once, and nothing where none was", () => {
+    const onWords = vi.fn();
+    const { props } = host([text], { onWords });
     props.onEditBlur(undefined);
-    expect([onPatch, canvas.props.onLayersCommit].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
+    expect(onWords).not.toHaveBeenCalled();
     props.onEditBlur("Kyoto");
-    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
-    expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
+    expect(onWords.mock.calls).toEqual([["t", "Kyoto"]]);
+    // All of them deleted is something typed too.
+    props.onEditBlur("");
+    expect(onWords.mock.calls.slice(1)).toEqual([["t", ""]]);
   });
 
   // What the inline editor's losing the focus writes is its words, whatever else changed.
   it("is the text alone, though the layer was changed while it was typed", () => {
-    const onPatch = vi.fn();
-    const { canvas, props } = host([text], { onPatch });
+    const onWords = vi.fn();
+    const { canvas, props } = host([text], { onWords });
     props.onDoubleClick();
     canvas.render({ layers: [{ ...text, fontSize: 123 }] });
     props.onEditBlur("Kyoto");
-    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
+    expect(onWords.mock.calls).toEqual([["t", "Kyoto"]]);
   });
 });
 

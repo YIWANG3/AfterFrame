@@ -9,7 +9,6 @@ import { useTranslation } from "react-i18next";
 import { RotateCcw, Unlink } from "lucide-react";
 import { TextArea, Toggle, SliderRow } from "../../../ui";
 import { pressedByKeys } from "../../../ui/layers";
-import { isTextLayer, isStickerLayer, isOverlayLayer } from "../layerStack";
 import { fontWeightOf, getBgPadding, hasFill, toggledFill, toggledStroke } from "../textState";
 import { dottedRow, Section, FieldCell, SegGroup, PairedFields } from "./controls";
 import FontSelect, { WeightSelect } from "./FontSelect";
@@ -26,11 +25,12 @@ import { paintFromFields, paintToFields } from "./textPanelLogic";
  * into ONE undo step per gesture — a run of same-target/same-field edits is
  * debounced together, keyed by this signature. Discrete structural ops
  * (add/delete/reorder/align) are an immediate step each. `patch`: the fields, or what
- * gives them for the layer as it is when it is written, with `keys` to name them.
+ * gives them for the layer as it is when it is written (doc/fieldCommands.js setLook), with
+ * `keys` to name them.
  */
 export function useLayerUpdate(onPatchCoalesced) {
   return useCallback((id, patch, keys = Object.keys(patch)) => {
-    onPatchCoalesced({ [id]: patch }, `${id}|${[...keys].sort().join(",")}`);
+    onPatchCoalesced(id, patch, `${id}|${[...keys].sort().join(",")}`);
   }, [onPatchCoalesced]);
 }
 
@@ -45,8 +45,9 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
 
 /**
  * @param {object} props
- *   layer: the layer shown, in the numbers the panel shows (doc/shownBasis.js), or null: none
- *   onPatchCoalesced(patches, signature): what is changed of it, a step with what follows of
+ *   layer: the node shown, in the numbers the panel shows (doc/seenNodes.js shownNode), or
+ *     null: none
+ *   onPatchCoalesced(id, patch, signature): what is changed of it, a step with what follows of
  *     the same signature
  *   hasSceneDepth: whether a text or a sticker can be set in the photo's depth (one on the
  *     photo, with a depth map); onDepthPosition(id, z), onDepthCommit(): DepthPositionSection's
@@ -92,7 +93,7 @@ export default function LayerInspector({
   const layerId = layer?.id;
   useEffect(() => { syncPadLinks(); }, [layerId]);
 
-  if (!isStickerLayer(layer) && !isOverlayLayer(layer) && !isTextLayer(layer)) return null;
+  if (!layer) return null;
   const element = elementOf(layer.id);
   const restoreField = (group, button) => {
     if (pressedByKeys(button)) {
@@ -304,10 +305,10 @@ export default function LayerInspector({
           </button>
         </div>
       )}
-      {isStickerLayer(layer) ? (
+      {layer.type === "image" ? (
         <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} dotOf={dotOf} />
       )
-        : isOverlayLayer(layer) ? <OverlayLayerInspector layer={layer} update={update} />
+        : layer.type === "shape" ? <OverlayLayerInspector layer={layer} update={update} />
           : textSections(layer)}
     </div>
   );

@@ -367,9 +367,8 @@ export default function TextCanvas({
   // A layer was double-clicked: (id) → whether its words are typed in now. What it chooses is
   // the editor's too.
   onOpen,
-  // The words typed in a text, { [id]: { text } }; onLayersCommit makes a step of them.
-  onPatch,
-  onLayersCommit = null,
+  // (id, text) the words typed in a text, once its editor is left: a step.
+  onWords,
   // What is dragged, scaled or turned (state/useLayerGestures.js): `moved.ids`, once it moves;
   // how far all of it is by now since then, { dx, dy } | { k } | { turn }, dx and dy fractions
   // of `imageRect`, with `moving` where it is dragged, or { k, about } | { turn, about } for
@@ -663,12 +662,9 @@ export default function TextCanvas({
   const handleEditBlur = useCallback((layerId, newText, { byKey = false } = {}) => {
     setEditingId(null);
     setGivenId(null);
-    if (newText !== undefined) {
-      onPatch({ [layerId]: { text: newText } });
-      onLayersCommit?.(); // text edit is one undoable step
-    }
+    if (newText !== undefined) onWords(layerId, newText);
     if (givenId === layerId) onTypingEnded({ byKey });
-  }, [onPatch, onLayersCommit, givenId, onTypingEnded]);
+  }, [onWords, givenId, onTypingEnded]);
 
   if (!imageRect) return null;
 

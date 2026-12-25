@@ -11,7 +11,6 @@
 import { useTranslation } from "react-i18next";
 import { Undo2, Redo2, RotateCcw } from "lucide-react";
 import FooterButton from "../components/FooterButton";
-import { isTextLayer } from "../layerStack";
 import LayerInspector, { useLayerUpdate } from "../text/LayerInspector";
 import PresetStrip from "../text/PresetStrip";
 import { useRememberTextStyle } from "../text/textStyleMemory";
@@ -26,11 +25,11 @@ import TemplateHeader from "./TemplateHeader";
  *   panel: panelOf's, "artboard" | "image" | "instance" | "layer" | "group" | "multi"
  *   artboard: ArtboardInspector's props, which InstanceInspector's are of
  *   image: ImageInspector's props
- *   layer: the layer inspected (layer panel), in the numbers the panel shows; inspector:
+ *   layer: the node inspected (layer panel), in the numbers the panel shows; inspector:
  *     LayerInspector's other props (onPatchCoalesced, hasSceneDepth, onDepthPosition, elementOf, …)
  *   template: of a template's element, TemplateHeader's props; null of any other layer
- *   isAttached(id): whether a layer is on the photo; styleBasis: what the sizes of a text are
- *     shown against (EditorOverlay's): for the look of a text on it, kept for the next one
+ *   ownLook: ownLookOf it (text/textStyleMemory.js), of a text attached to the photo, whose look
+ *     is kept for the next one; else null
  *   align, opacity: SelectionSection's, of a group or of two and more; null where the
  *     selection has none
  */
@@ -41,8 +40,7 @@ export default function InspectPanel({
   layer = null,
   inspector = {},
   template = null,
-  isAttached = () => true,
-  styleBasis = "",
+  ownLook = null,
   align = null,
   opacity = null,
   onReset,
@@ -52,7 +50,7 @@ export default function InspectPanel({
   canRedo = false,
 }) {
   const { t } = useTranslation("editor");
-  useRememberTextStyle(panel === "layer" ? layer : null, isAttached, styleBasis);
+  useRememberTextStyle(layer, panel === "layer" ? ownLook : null);
   const update = useLayerUpdate(inspector.onPatchCoalesced);
 
   if (panel === "artboard") return <ArtboardInspector {...artboard} onReset={onReset} onUndo={onUndo} onRedo={onRedo} canUndo={canUndo} canRedo={canRedo} />;
@@ -65,7 +63,7 @@ export default function InspectPanel({
         {panel === "layer" && (
           <>
             {template && <TemplateHeader {...template} />}
-            {isTextLayer(layer) && <PresetStrip value={layer.preset} onPick={({ name, style }) => update(layer.id, { ...style, preset: name })} />}
+            {layer?.type === "text" && <PresetStrip value={layer.preset} onPick={({ name, style }) => update(layer.id, { ...style, preset: name })} />}
             <LayerInspector layer={layer} {...inspector} />
           </>
         )}

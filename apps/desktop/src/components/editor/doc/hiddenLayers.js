@@ -44,11 +44,11 @@ function revealing(doc, id) {
 
 // Node `id` of `doc` shown and what hides it again ({ doc, hide }), and the v1 layer it
 // reads as there, null where the tools read none of it (a logo with no picture). Null as
-// revealing says. The shown document is the same object for as long as `doc` is: the
-// inspector reads it on every render (inspect/inspected.js), a run of edits asks the head
-// for it again and again, a write starts from what was read, and transition.layers keeps
-// one array of it for as long as what it is laid out with (env) says the same. The layer is
-// read of it each time: a font, a logo or the photo's EXIF that comes reads otherwise.
+// revealing says. The shown document is the same object for as long as `doc` is: a run of
+// edits asks the head for it again and again, a write starts from what was read, and
+// transition.layers keeps one array of it for as long as what it is laid out with (env) says
+// the same. The layer is read of it each time: a font, a logo or the photo's EXIF that comes
+// reads otherwise.
 const revealed = new WeakMap(); // doc → Map(id → { shown, hide } | null)
 function revealedOf(doc, id, transition) {
   let byId = revealed.get(doc);

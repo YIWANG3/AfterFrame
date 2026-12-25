@@ -4,6 +4,7 @@
 import { useTranslation } from "react-i18next";
 import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
+import { handwritingOf, inkFields, isHandwriting } from "../doc/pictures";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
 import { layerKeyOf } from "../textState";
 import { dottedRow, Section } from "./controls";
@@ -14,7 +15,7 @@ import { mergeHandwritingPatch } from "./textPanelLogic";
 
 // Handwriting stickers keep the raw black-on-white generation around, so fill
 // is re-editable after placement: merge the PaintRow patch into the stored
-// fill, re-colorize the memoized alpha, and swap the sticker's data URL.
+// fill, re-colorize the memoized alpha, and swap the ink the sticker is drawn of.
 //
 // The first time that has to read and matte the raw generation; a color-picker
 // drag fires per pointer event, and each run ends in a full-res PNG encode
@@ -22,7 +23,7 @@ import { mergeHandwritingPatch } from "./textPanelLogic";
 // while it waits is merged into it.
 const pendingHandwritingFill = new Map(); // layerKeyOf → what is picked
 
-async function applyHandwritingFill({ id, handwriting: { rawPath } }, patch, update) {
+async function applyHandwritingFill(id, rawPath, patch, update) {
   const key = layerKeyOf(id);
   const waiting = pendingHandwritingFill.get(key);
   pendingHandwritingFill.set(key, mergeHandwritingPatch(waiting, patch));
@@ -36,12 +37,14 @@ async function applyHandwritingFill({ id, handwriting: { rawPath } }, patch, upd
     pendingHandwritingFill.delete(key);
   }
   // On the layer as it is by now, if it is there: what else was done meanwhile stays. Not on
-  // one of another document's that has its id.
-  if (alpha && key === layerKeyOf(id)) update(id, ({ handwriting }) => filledHandwriting(handwriting, alpha, picked), ["handwriting", "stickerPath"]);
+  // one of another document's that has its id. Who writes it can ask twice, of the same node:
+  // the ink is encoded once.
+  let ink = null;
+  if (alpha && key === layerKeyOf(id)) update(id, (node, blobs) => inkFields(ink ??= inkIn(handwritingOf(node), alpha, picked), blobs), ["tint", "pixels"]);
 }
 
-function filledHandwriting(handwriting, alpha, patch) {
-  const fill = { ...(handwriting?.fill || { mode: "solid", color: "#ffffff" }) };
+function inkIn(handwriting, alpha, patch) {
+  const fill = { ...(handwriting.fill || { mode: "solid", color: "#ffffff" }) };
   const g = patch.gradient || {};
   if (patch.mode !== undefined) fill.mode = patch.mode;
   if (patch.color !== undefined) fill.color = patch.color;
@@ -55,7 +58,7 @@ function filledHandwriting(handwriting, alpha, patch) {
   // With the size of this ink, which is what the layer is laid out by (layout.pictureShapeOf):
   // the ink it had, unless the file or how it is cut out is another by now.
   return {
-    stickerPath: colorizeHandwriting(alpha, fill).toDataURL("image/png"), naturalWidth: alpha.width, naturalHeight: alpha.height,
+    dataUrl: colorizeHandwriting(alpha, fill).toDataURL("image/png"), natural: { w: alpha.width, h: alpha.height },
     handwriting: { ...handwriting, fill },
   };
 }
@@ -65,15 +68,15 @@ function filledHandwriting(handwriting, alpha, patch) {
 export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit, dotOf = () => null }) {
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
-  const hwFill = layer.handwriting?.fill;
+  const { rawPath, fill: hwFill } = isHandwriting(layer) ? handwritingOf(layer) : {};
   // Against the output's width, so a crop with margins can show a sticker past
   // the usual 2..200: the range reaches as far as it is.
-  const sizePct = Math.round((layer.scale ?? 0.4) * 100);
+  const sizePct = Math.round(layer.width * 100);
   return (
     <>
       <Section label={t("text.transform")} dot={dotOf("logo", t("layers.names.logo"))}>
         {dottedRow(
-          <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { scale: v / 100 })} suffix="%" />,
+          <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { width: v / 100 })} suffix="%" />,
           dotOf("height", t("text.size")),
         )}
         {dottedRow(
@@ -84,7 +87,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
 
       {/* Fill — handwriting stickers only: re-colorized from the cached raw
           generation, same controls as the text fill. */}
-      {layer.handwriting?.rawPath && (
+      {rawPath && (
         <Section label={t("text.fill")}>
           <PaintRow
             label={t("text.fill")}
@@ -101,7 +104,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
               },
             }}
             availableModes={["solid", "gradient"]}
-            onUpdate={(patch) => { void applyHandwritingFill(layer, patch, update); }}
+            onUpdate={(patch) => { void applyHandwritingFill(layer.id, rawPath, patch, update); }}
             opacityValue={layer.opacity ?? 100}
             onOpacityChange={(v) => update(layer.id, { opacity: v })}
           />
