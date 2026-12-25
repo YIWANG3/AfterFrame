@@ -60,8 +60,18 @@ export function hasPad(pad) {
 // Canvas ratios the frame can be set to (null = the photo's own shape).
 export const CANVAS_ASPECTS = ["1:1", "4:5", "3:4", "9:16"];
 
+// An artboard's ratio is words ("4:5") or, turned the other way round, numbers ({ w, h },
+// doc/artboardCommands.js): both are read here, and two ratios are the same by their words.
+
+/** What a ratio is called: "4:5" for { w: 4, h: 5 }, words as they are, null for none. */
+export function aspectWords(aspect) {
+  if (aspect && typeof aspect === "object") return `${aspect.w}:${aspect.h}`;
+  return typeof aspect === "string" ? aspect : null;
+}
+
+/** Its width over its height, of words and of numbers; null where it is no ratio. */
 export function aspectRatioOf(aspect) {
-  const m = typeof aspect === "string" && aspect.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+  const m = aspectWords(aspect)?.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
   if (!m) return null;
   const w = Number(m[1]), h = Number(m[2]);
   return w > 0 && h > 0 ? w / h : null;
@@ -76,7 +86,7 @@ export function padEquals(a, b) {
 // Margins and ratio: what changes the framed canvas's shape (and so the fit).
 export function canvasShapeEquals(a, b) {
   const m = (c) => (c?.mockup ? `${c.mockup.id}|${c.mockup.fit}|${c.mockup.rotation}|${c.mockup.layout}` : null);
-  return padEquals(a?.pad, b?.pad) && (a?.aspect ?? null) === (b?.aspect ?? null) && m(a) === m(b);
+  return padEquals(a?.pad, b?.pad) && aspectWords(a?.aspect) === aspectWords(b?.aspect) && m(a) === m(b);
 }
 
 // The camera of canvas.mockup, when there is one to draw.

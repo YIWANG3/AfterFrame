@@ -14,7 +14,7 @@ import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
-import { CANVAS_ASPECTS } from "../../imageMath";
+import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
 import ToolRow from "../../inspect/ToolRow";
 import { EDGES } from "./edges";
@@ -72,7 +72,7 @@ export default function ArtboardSection({
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   // A ratio the other way round lights the cell it is the other way of.
-  const lit = (key) => (orientation ? orientation.cell === (key || "photo") : (aspect ?? null) === key);
+  const lit = (key) => (orientation ? orientation.cell === (key || "photo") : aspectWords(aspect) === key);
   const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
 
   const scaleKey = JSON.stringify(exportScale ?? null);

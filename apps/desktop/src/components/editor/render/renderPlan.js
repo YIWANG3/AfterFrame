@@ -360,12 +360,7 @@ export function planDocument(doc, layout, target, env = {}) {
   // The edit as the save before the plan has it (transition.state, savedEdit).
   const { normalizedCrop: _box, aspectKey: _key, customAspect: _custom, ...turns } = legacyFromGeometry(photo.geometry);
   const normalizedCrop = getNormalizedCrop({ ...turns, crop: photo.geometry.crop });
-  const { pad, aspect } = board.size;
-  const canvas = {
-    pad: { ...pad },
-    aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect,
-    mockup: layout.camera ?? null,
-  };
+  const canvas = { pad: board.size.pad, aspect: board.size.aspect, mockup: layout.camera ?? null };
   const drawn = canvasActive(canvas);
   const asset = canvasMockupAsset(canvas);
 

@@ -3,6 +3,7 @@
 // edit is looked at is useEditorView's. Kept as a plain, cloneable
 // object with value-equality helpers. Extracted from EditorOverlay (Phase 1b).
 
+import { aspectWords } from "../imageMath";
 import { clonePhotoStyle, photoStyleEquals } from "../photoStyle";
 
 export const BASE_STATE = {
@@ -96,7 +97,7 @@ function mockupEquals(a, b) {
 function canvasEquals(a, b) {
   if (!a || !b) return a === b;
   return bgEquals(a.bg ?? null, b.bg ?? null) && padEquals(a.pad, b.pad) &&
-    scrimEquals(a.scrim ?? null, b.scrim ?? null) && (a.aspect ?? null) === (b.aspect ?? null) &&
+    scrimEquals(a.scrim ?? null, b.scrim ?? null) && aspectWords(a.aspect) === aspectWords(b.aspect) &&
     photoStyleEquals(a.photo ?? null, b.photo ?? null) && mockupEquals(a.mockup ?? null, b.mockup ?? null);
 }
 

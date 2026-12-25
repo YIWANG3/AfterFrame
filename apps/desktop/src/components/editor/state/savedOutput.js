@@ -11,7 +11,7 @@
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { isNativeScale } from "../doc/layout";
-import { canvasActive } from "../imageMath";
+import { aspectWords, canvasActive } from "../imageMath";
 
 // A crop moved by less than this, in fractions of the photo, is the same one:
 // turned there and back, its centre and size can come out rounded differently.
@@ -51,7 +51,7 @@ export function outputOf({
     turn: d4FromLegacy({ quarterTurns, flipX, flipY }),
     freeAngle,
     crop: normalizedCrop || FULL_CROP,
-    frame: framed ? { pad: canvasPad, bg: canvasBg, aspect: canvasAspect, photo: canvasPhoto, mockup: canvasMockup } : null,
+    frame: framed ? { pad: canvasPad, bg: canvasBg, aspect: aspectWords(canvasAspect), photo: canvasPhoto, mockup: canvasMockup } : null,
     // A LUT's file replaced since is another grade.
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength, revision: lutRevision } : null,
     layers: drawn,

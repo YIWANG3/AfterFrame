@@ -51,6 +51,8 @@ describe("the artboard's ratio", () => {
     const { cells, rotate } = section({ aspect: "9:16", onRotate: undefined });
     expect(litCells(cells())).toEqual(["9:16"]);
     expect(rotate()).toBeNull();
+    expect(litCells(section({ aspect: { w: 4, h: 5 }, onRotate: undefined }).cells())).toEqual(["4:5"]);
+    expect(litCells(section({ aspect: null, onRotate: undefined }).cells())).toEqual(["photo"]);
   });
 
   it("is a cell's own when that cell is clicked, turned or not", () => {

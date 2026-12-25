@@ -13,6 +13,7 @@
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
+import { aspectWords } from "../imageMath";
 import { scaledSizes } from "../layerSizeFields";
 import { photoStyleEquals } from "../photoStyle";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals } from "../state/editorStateModel";
@@ -89,7 +90,7 @@ function partsOf(doc) {
 // Whether a part says the same of two states, as stateEquals has it: a LUT's
 // name makes no difference.
 const SAME = {
-  size: (a, b) => padEquals(a.canvas.pad, b.canvas.pad) && a.canvas.aspect === b.canvas.aspect,
+  size: (a, b) => padEquals(a.canvas.pad, b.canvas.pad) && aspectWords(a.canvas.aspect) === aspectWords(b.canvas.aspect),
   fill: (a, b) => bgEquals(a.canvas.bg, b.canvas.bg),
   style: (a, b) => photoStyleEquals(a.canvas.photo, b.canvas.photo),
   adjustments: (a, b) => lutEquals(a.lut, b.lut),

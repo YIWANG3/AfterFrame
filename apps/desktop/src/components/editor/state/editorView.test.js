@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { createBlobStore } from "../doc/blobStore";
-import { setNodeFields } from "../doc/commands";
+import { rotateArtboard } from "../doc/artboardCommands";
+import { boardOf, setNodeFields } from "../doc/commands";
 import { applyTemplate, frameOf } from "../doc/frameCommands";
 import { docFromLegacy } from "../doc/legacy";
-import { builtin } from "../doc/testing/boardEdit";
+import { builtin, openBoard } from "../doc/testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
 import {
@@ -213,6 +214,28 @@ describe("the view after an undo or a redo", () => {
     for (const view of [fit, { ...fit, x: fit.x + 40 }, { scale: 3, x: 40, y: -90 }]) {
       expect(step(view, state, { ...state, lut: { id: "a" } })).toBe(view);
     }
+  });
+});
+
+// Its ratio is in numbers ({ w: 1, h: 1.5 }), which a write of the margins puts in words.
+describe("an artboard turned the other way round, with no margins", () => {
+  const fitted = { scale: 0.5, x: 1, y: 2 };
+  const view = { scale: 3, x: 40, y: -90 };
+  const whole = (size) => ({ ...cropped(WHOLE), canvas: size });
+
+  it("has a frame, and the view is fitted as it is turned, and not again while it stays so", () => {
+    vi.stubGlobal("document", stubbedDocument());
+    const edit = openBoard();
+    const { size } = boardOf(rotateArtboard(edit.doc, edit.board.layoutOf(edit.doc)));
+    vi.unstubAllGlobals();
+    expect(size).toMatchObject({ pad: NO_PAD, aspect: { w: 1, h: 1.5 } });
+    expect(showsFrame("artboard", size)).toBe(true);
+    for (const same of [{ ...size, aspect: { ...size.aspect } }, { ...size, aspect: "1:1.5" }]) {
+      expect(viewAfterStep(view, whole(size), whole(same), fitted)).toBe(view);
+    }
+    const upright = boardOf(edit.doc).size;
+    expect(viewAfterStep(view, whole(size), whole(upright), fitted)).toBe(fitted);
+    expect(viewAfterStep(view, whole(upright), whole(size), fitted)).toBe(fitted);
   });
 });
 

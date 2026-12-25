@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
-  aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, fitViewTransformToStage,
+  aspectRatioOf, aspectWords, CANVAS_ASPECTS, canvasActive, canvasShapeEquals, fitViewTransformToStage,
   CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, outputShapeEquals, padEquals,
   PANEL_WIDTH, resolveCanvasPad, stageCenterX,
@@ -11,6 +11,30 @@ import { getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
 import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { placeEdit } from "./state/editorView";
+
+// Turned, an artboard has its ratio in numbers (doc/artboardCommands.js rotateArtboard).
+describe("a ratio in words and in numbers", () => {
+  const PAIRS = [["4:5", { w: 4, h: 5 }], ["1:1.5", { w: 1, h: 1.5 }], [`${4004 / 4000}:1`, { w: 4004 / 4000, h: 1 }]];
+
+  it("is the same one: its number, its margins, whether there is a frame, the shape of the output", () => {
+    for (const [words, numbers] of PAIRS) {
+      expect([words, numbers].map(aspectWords)).toEqual([words, words]);
+      expect(aspectRatioOf(numbers)).toBe(numbers.w / numbers.h);
+      expect(aspectRatioOf(words)).toBe(numbers.w / numbers.h);
+      expect(resolveCanvasPad({ aspect: numbers }, 3000, 2000)).toEqual(resolveCanvasPad({ aspect: words }, 3000, 2000));
+      expect(canvasActive({ aspect: numbers })).toBe(true);
+      expect(canvasShapeEquals({ aspect: numbers }, { aspect: { ...numbers } })).toBe(true);
+      expect(canvasShapeEquals({ aspect: numbers }, { aspect: words })).toBe(true);
+    }
+    expect(canvasShapeEquals({ aspect: { w: 4, h: 5 } }, { aspect: { w: 5, h: 4 } })).toBe(false);
+    expect(canvasShapeEquals({ aspect: { w: 4, h: 5 } }, {})).toBe(false);
+  });
+
+  it("is none where there is none, or nothing to divide", () => {
+    expect([null, undefined].map(aspectWords)).toEqual([null, null]);
+    for (const none of [null, undefined, "", "wide", "0:5", { w: 0, h: 5 }, { w: 4 }, {}]) expect(aspectRatioOf(none), JSON.stringify(none)).toBe(null);
+  });
+});
 
 // A straightened photo turns under an upright box, and what has to fit inside
 // the photo is the box as the photo sees it, turned: a narrow box can be longer

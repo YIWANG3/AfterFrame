@@ -62,6 +62,16 @@ describe("a ratio of its own in the editor state", () => {
   });
 });
 
+describe("the canvas of a state", () => {
+  it("is the same with its ratio in words or in numbers", () => {
+    const having = (aspect) => ({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, aspect } });
+    expect(stateEquals(having({ w: 4, h: 5 }), having("4:5"))).toBe(true);
+    expect(stateEquals(having({ w: 4, h: 5 }), having({ w: 4, h: 5 }))).toBe(true);
+    expect(stateEquals(having({ w: 4, h: 5 }), having("5:4"))).toBe(false);
+    expect(stateEquals(having({ w: 4, h: 5 }), having(null))).toBe(false);
+  });
+});
+
 describe("the geometry of another state", () => {
   const OPENED = cloneState({ ...BASE_STATE, lut: { id: "M", name: "Cool", strength: 1 } });
   // What Reset is not of, all of it other than what the photo was opened with.

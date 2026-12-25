@@ -46,6 +46,7 @@ describe("what a save puts in the file", () => {
     ["a margin", { canvasPad: PAD }],
     ["a camera, its margins its own", { canvasMockup: CAMERA }],
     ["a canvas ratio", { canvasAspect: "1:1" }],
+    ["an artboard turned, its ratio in numbers", { canvasAspect: { w: 1, h: 1.5 } }],
     // A template's scrim is a wash on the photo by now (doc/legacy.js).
     ["a scrim", { layers: [{ id: "scrim", type: "overlay", mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 }] }],
     ["a layer", { layers: [text()] }],
@@ -102,6 +103,11 @@ describe("what a save puts in the file", () => {
     expect(same({ canvasPad: PAD }, { canvasPad: PAD, canvasBg: { mode: "solid", color: "#000000" } })).toBe(false);
     expect(same({ canvasPad: PAD, canvasPhoto: { radius: 0.02 } }, { canvasPad: PAD, canvasPhoto: { radius: 0.04 } })).toBe(false);
     expect(same({ canvasPhoto: { radius: 0.02 } }, { canvasPhoto: { radius: 0.04 } })).toBe(true);
+  });
+
+  it("takes a ratio in numbers for the one in words", () => {
+    expect(same({ canvasAspect: { w: 1, h: 1.5 } }, { canvasAspect: "1:1.5" })).toBe(true);
+    expect(same({ canvasAspect: { w: 1, h: 1.5 } }, { canvasAspect: { w: 1.5, h: 1 } })).toBe(false);
   });
 
   it("counts the LUT's strength", () => {

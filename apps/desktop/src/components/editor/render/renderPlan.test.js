@@ -10,6 +10,7 @@ import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLega
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
+import { rotateArtboard } from "../doc/artboardCommands";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
 import { cameraOf, exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
@@ -576,6 +577,14 @@ describe("a document's render plan", () => {
     for (const doc of [onBoard, onPhoto]) {
       expect(() => planDocument(doc, layout, EXPORT, { sources: sourcesOf(entry) })).toThrow(/"cut" is a group cut to its box/);
     }
+  });
+
+  it("draws the background of an artboard turned the other way round, which has no margins but its ratio's", () => {
+    const entry = named("edge/4032x3024/crop");
+    expect(planOf(entry).fill.drawn).toBe(false);
+    const turned = rotateArtboard(entry.doc, transitionOf(entry).layoutOf(entry.doc));
+    expect(boardOf(turned).size.aspect).toEqual({ w: expect.any(Number), h: expect.any(Number) });
+    expect(planOf(entry, { doc: turned }).fill.drawn).toBe(true);
   });
 
   it("draws the artboard in the order of the tree, the photo where it is", () => {
