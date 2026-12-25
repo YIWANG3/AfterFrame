@@ -52,15 +52,26 @@ async function offThePx({ x, y, width, height }, angle) {
     .map((v) => Math.round(v * dpr) - v * dpr);
 }
 
+// Whether the picture of the part, `width` px of the photo and as many of its own, comes out a part
+// of a px smaller than it is, or than its half or its quarter. Without a graphics chip Chromium
+// draws it as that, not made smaller, so that it is up to half a px aside at its far edge: 300 px
+// drawn 149.5 wide are 0.26 px aside in the mean on an empty page too (2026-12-25, Electron 43, and
+// so on CI's Windows machines). That says nothing of where the layers are put.
+async function justUnderAHalving(kept, width) {
+  const { outputRect: o } = await state();
+  const drawn = width * (o.width / kept.width) * (await page().evaluate(() => devicePixelRatio));
+  return [1, 2, 4].some((by) => width / by > drawn && width / by - drawn < 1);
+}
+
 // The window made smaller a px at a time, both ways, until that is nearly half a px. The photo is as
 // wide as the stage lets it be, or as high, by the machine; with the other one alone only its place
 // goes, by half a css px, and on a screen at 200 % that is a whole one.
-async function sizeToHalfPx(kept, angle) {
+async function sizeToHalfPx(kept, angle, width) {
   for (let by = 40; by > 0; by--) {
     await sizeWindow(ctx.app, page(), [1024 + by, 600 + by]);
     await call("waitForRender");
     const off = await offThePx(kept, angle);
-    if (Math.max(...off.map(Math.abs)) > 0.4) return off;
+    if (Math.max(...off.map(Math.abs)) > 0.4 && !(await justUnderAHalving(kept, width))) return off;
   }
   throw new Error("no window has the photo off the screen's px");
 }
@@ -139,7 +150,7 @@ for (const [what, kept, angle, at] of [
     // Through Crop and back, which fits the view to it.
     await openTool(page(), "crop");
     await openTool(page(), "inspect");
-    const off = await sizeToHalfPx(kept, angle);
+    const off = await sizeToHalfPx(kept, angle, PART.width);
 
     await expect.poll(async () => (await call("getLayerCanvas")).nodes.map(({ drawn }) => drawn)).toEqual([true]);
     const [{ box }] = (await call("getLayerCanvas")).nodes;
