@@ -13,7 +13,7 @@ const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, pickTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
-const { mockupOf } = require("./helpers/document");
+const { mockupOf, laidOnPhoto } = require("./helpers/document");
 
 const SRC_W = 1600, SRC_H = 1000;
 const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
@@ -279,10 +279,10 @@ test.describe("Camera mockup frame", () => {
     await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r6-ii");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     const s = await state();
-    const sig = s.layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
-    expect(sig).toBeTruthy();
-    // Layers are in the photo's coordinates: the signature is below the photo,
-    // under the camera's body.
+    const signatureIn = ({ leaves }) => leaves.find((l) => l.kind !== "attached" && l.text === "Canon EOS R6 Mark II");
+    expect(signatureIn(s)).toBeTruthy();
+    // In fractions of the photo: the signature is below the photo, under the camera's body.
+    const sig = await laidOnPhoto(window, signatureIn(s).id);
     expect(sig.y).toBeGreaterThan(1.05);
     await window.screenshot({ path: path.join(SHOTS, "canon.png") });
 
@@ -292,7 +292,7 @@ test.describe("Camera mockup frame", () => {
     // A camera chosen by hand lays the frame out again around it.
     await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
     await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r1");
-    const after = (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
+    const after = await laidOnPhoto(window, signatureIn(await state()).id);
     expect(after.y).not.toBeCloseTo(sig.y, 3);
     // Another maker's camera: the signature leaves the device's name out.
     await window.locator("[data-frame-mockup-camera]").selectOption("fujifilm-x100vi");

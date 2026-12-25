@@ -25,7 +25,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, insert, pickTool } = require("./helpers/app");
-const { mockupOf } = require("./helpers/document");
+const { isCameraLogo, leafOf, mockupOf } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -81,7 +81,6 @@ const photoIn = (doc) => boardIn(doc).children.find((node) => node.id === boardI
 const frameIn = (doc) => boardIn(doc).children.find((node) => node.type === "instance");
 const ownIn = (doc) => boardIn(doc).children.filter((node) => node.id !== boardIn(doc).driver && node.type !== "instance");
 
-const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
 // Where an element of the frame is drawn, in fractions of the artboard; null where it is not.
 const boxOf = (s, element) => s.artboardLayers.find((layer) => layer.element === element)?.box ?? null;
 const middle = (box) => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
@@ -92,7 +91,7 @@ function lightness(hex) {
   const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
-const inkOf = async (id) => lightness(layerOf(await state(), id)?.fillColor ?? "#808080");
+const inkOf = async (id) => lightness(leafOf(await state(), id)?.fillColor ?? "#808080");
 
 async function rendered() {
   await call("waitForRender");
@@ -157,7 +156,7 @@ async function writeInPanel(id, text, { stepped = false } = {}) {
   await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
   const { historyIndex } = await rendered();
   await window().locator('[data-editor-section="Content"] textarea').fill(text);
-  await expect.poll(async () => layerOf(await state(), id)?.text).toBe(text);
+  await expect.poll(async () => leafOf(await state(), id)?.text).toBe(text);
   if (stepped) await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
 }
 
@@ -189,13 +188,13 @@ async function onScreen(box) {
 }
 
 // The frame's camera logo where it is drawn: { box } in fractions of the artboard, and
-// the layer's picture and aspect. Null while there is none to draw.
+// the picture's aspect. Null while there is none to draw.
 async function cameraLogo() {
   const s = await state();
   const drawn = s.artboardLayers.find(({ element }) => element === "logo");
-  const layer = s.layers.find((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
-  if (!drawn || !layer?.stickerPathKind) return null;
-  return { box: drawn.box, aspect: layer.naturalWidth / layer.naturalHeight };
+  const logo = s.leaves.find(isCameraLogo);
+  if (!drawn || !logo?.picture) return null;
+  return { box: drawn.box, aspect: logo.natural.w / logo.natural.h };
 }
 
 // The brand's logo chosen in the artboard's panel, as a user picks it.
@@ -256,7 +255,7 @@ async function shadesIn(file, box) {
 // The frame's EXIF line, settled: dark on the stage, and in the file as it was written.
 async function expectDarkExif(file) {
   const s = await rendered();
-  expect(lightness(layerOf(s, "frame/exif").fillColor), "on the stage").toBeLessThan(0.3);
+  expect(lightness(leafOf(s, "frame/exif").fillColor), "on the stage").toBeLessThan(0.3);
   const shades = await shadesIn(file, boxOf(s, "exif"));
   expect(shades.dark, `dark words in the file: ${JSON.stringify(shades)}`).toBeGreaterThan(0.005);
   expect(shades.light, `on a light background: ${JSON.stringify(shades)}`).toBeGreaterThan(0.3);
@@ -352,7 +351,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await picker.getByTitle(RED, { exact: true }).click();
   await window().keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
-  await expect.poll(async () => layerOf(await state(), "frame/model")?.fillColor).toBe(RED);
+  await expect.poll(async () => leafOf(await state(), "frame/model")?.fillColor).toBe(RED);
   // The words are a step as the colour is picked, and the colour one once nothing more
   // has come for a moment (LAYER_COMMIT_MS). A drag sooner than that would be one step
   // with it, as on main: waited for, so that it is so on a slow machine too.
@@ -403,7 +402,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
     expect(ownIn(doc), label).toEqual(kept.own);
     expect(boardIn(doc).size.pad, label).toEqual(kept.pad);
     expect(boardIn(doc).fill, label).toEqual(boardIn(framed).fill);
-    expect(layerOf(s, "frame/model"), label).toMatchObject({ text: "My R6", fillColor: RED });
+    expect(leafOf(s, "frame/model"), label).toMatchObject({ text: "My R6", fillColor: RED });
     expect(gapOf(s), `${label}: the logo along the bar`).toBeCloseTo(gap, 2);
     expectInTheMargins(s, label);
     return s;
@@ -420,7 +419,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   expect(await inkOf(ownText), "the user's text on white").toBeLessThan(0.3);
   await step(() => canvas.locator('[data-bg-color="#000000"]').click());
   expect(await inkOf(ownText), "the user's text on black").toBeGreaterThan(0.7);
-  expect(layerOf(await state(), "frame/model").fillColor, "red on black").toBe(RED);
+  expect(leafOf(await state(), "frame/model").fillColor, "red on black").toBe(RED);
   await step(async () => {
     await canvas.getByTitle("Edit color").click();
     await picker.getByTitle(RED, { exact: true }).click();
@@ -429,7 +428,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await expect(picker).toHaveCount(0);
   const onRed = await rendered();
   expect(onRed.board.fill?.color).toBe(RED);
-  expect(layerOf(onRed, "frame/model").fillColor, "red on red").toBe(RED);
+  expect(leafOf(onRed, "frame/model").fillColor, "red on red").toBe(RED);
   expect(await inkOf(ownText), "the user's text on red").toBeGreaterThan(0.7);
   await call("undo");
   await call("undo");
@@ -455,7 +454,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   });
   await window().keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
-  expect(layerOf(await rendered(), ownText).fillColor, "the user's red on red").toBe(RED);
+  expect(leafOf(await rendered(), ownText).fillColor, "the user's red on red").toBe(RED);
   await call("undo");
   await call("undo");
   await rendered();
@@ -496,11 +495,11 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await call("selectLayers", ["frame/model"]);
   await expect.poll(async () => (await state()).selectedIds).toEqual(["frame/model"]);
   const size = window().locator('[data-editor-section="Font"] input[type="number"]').first();
-  const smaller = layerOf(await state(), "frame/model").fontSize;
+  const smaller = leafOf(await state(), "frame/model").fontSize;
   const { historyIndex: unsized } = await rendered();
   await size.fill(String(Math.round(Number(await size.inputValue()) * 1.6)));
   await size.press("Enter");
-  await expect.poll(async () => layerOf(await state(), "frame/model").fontSize).toBeGreaterThan(smaller * 1.4);
+  await expect.poll(async () => leafOf(await state(), "frame/model").fontSize).toBeGreaterThan(smaller * 1.4);
   await expect.poll(async () => (await state()).historyIndex).toBe(unsized + 1);
   const grown = await step(() => call("setPad", { bottom: 0.2 }));
   expect(frameIn(grown).overrides.logo).toEqual(kept.overrides.logo);
@@ -636,7 +635,7 @@ test("a template put on fits the view, the same one too; an undo or redo across 
   await rendered();
   const typed = frameIn(await documentNow());
   expect([typed.component, typed.overrides]).toEqual([frameIn(other).component, { model: { text: "Typed" } }]);
-  expect(layerOf(await state(), "frame/model").text).toBe("Typed");
+  expect(leafOf(await state(), "frame/model").text).toBe("Typed");
 });
 
 // ── 3. A line emptied and written again ─────────────────────────────────────
@@ -646,7 +645,7 @@ test("a line of the template emptied and written again is that line, the one und
   await open(photos.framed);
   const framed = await step(() => call("applyFramePreset", "bar-full"));
   await expect.poll(async () => boxOf(await state(), "lens")).not.toBeNull();
-  const lens = layerOf(await state(), "frame/lens").text;
+  const lens = leafOf(await state(), "frame/lens").text;
   expect(lens).toContain("RF24-70mm");
 
   await textBox("frame/model").dblclick();
@@ -656,7 +655,7 @@ test("a line of the template emptied and written again is that line, the one und
   expect(frameIn(emptied).overrides).toEqual({ model: { text: "" } });
   let s = await state();
   expect(s.selectedIds).toEqual(["frame/model"]);
-  expect(layerOf(s, "frame/model").text).toBe("");
+  expect(leafOf(s, "frame/model").text).toBe("");
 
   // The empty line is there still, and what is typed in it is its words.
   await textBox("frame/model").dblclick();
@@ -666,7 +665,7 @@ test("a line of the template emptied and written again is that line, the one und
   expect(frameIn(written).overrides).toEqual({ model: { text: "Leica" } });
   s = await state();
   expect(s.selectedIds).toEqual(["frame/model"]);
-  expect([layerOf(s, "frame/model").text, layerOf(s, "frame/lens").text]).toEqual(["Leica", lens]);
+  expect([leafOf(s, "frame/model").text, leafOf(s, "frame/lens").text]).toEqual(["Leica", lens]);
 
   await call("undo");
   await call("undo");
@@ -732,7 +731,7 @@ test("photo info and logos added from the panel go in the margins the artboard h
   expect(within(box), `on the artboard: ${said}`).toBe(true);
   // Coloured for the white band, not the grey photo, and with no shadow: that is for a
   // text on the photo.
-  expect(layerOf(s, id).shadow).toBe(false);
+  expect(leafOf(s, id).shadow).toBe(false);
   expect(await inkOf(id), "dark on the white band").toBeLessThan(0.3);
 
   // A logo of mine goes in the band too, not in the photo's corner.

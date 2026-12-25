@@ -11,6 +11,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, lacks, pickTool } = require("./helpers/app");
+const { atPhoto, comparable, putLayers } = require("./helpers/document");
 
 const W = 1200;
 const H = 800;
@@ -158,13 +159,16 @@ async function addLayer() {
   return pickTool(ctx.window, "crop");
 }
 
-// A text that is a frame's.
+// A text on the artboard, as a frame's are: over the middle of the whole photo, which is not
+// turned, and as large as 120 is on it.
 async function addFrameLayer() {
-  const { historyIndex } = await state();
-  await ctx.window.evaluate(() => window.__afterframeTest.setTestLayers([{
-    id: "frame-text", type: "text", fromPreset: true, text: "Frame", x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1,
-    fontFamily: "Plus Jakarta Sans", fontSize: 120, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, align: "center",
-  }]));
+  const { historyIndex, photo: { geometry: { crop } } } = await state();
+  await putLayers(ctx.window, [{
+    id: "frame-text", type: "text", text: "Frame", rotation: 0, opacity: 100,
+    at: await atPhoto(ctx.window, 0.5 + (0.5 - crop.cx) / crop.w, 0.5 + (0.5 - crop.cy) / crop.h),
+    fontFamily: "Plus Jakarta Sans", fontSize: (120 * W) / Math.min(crop.w * W, crop.h * H),
+    fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, align: "center",
+  }]);
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
   return pickTool(ctx.window, "crop");
 }
@@ -287,14 +291,14 @@ test("a mirror keeps the crop, turned or not", async () => {
   const turned = box(await press("90° R"));
   const flipped = await press("Flip H");
   const seen = (p) => SEEN["left-right"](SEEN["90° R"](p));
-  expect([flipped.photo.geometry.orient.q, flipped.photo.geometry.orient.flop, flipped.flipY]).toEqual([3, true, false]);
+  expect([flipped.photo.geometry.orient.q, flipped.photo.geometry.orient.flop]).toEqual([3, true]);
   expectBox(box(flipped), mapped(turned, SEEN["left-right"]), "turned, Flip H");
   await expectShown(seen, "turned, Flip H");
   expectContent(await saveAs("turn-flip"), b, seen, "turned, Flip H");
 
   await press("Flip H");
   const back = await press("90° L");
-  expect([back.photo.geometry.orient.q, back.photo.geometry.orient.flop, back.flipY]).toEqual([0, false, false]);
+  expect([back.photo.geometry.orient.q, back.photo.geometry.orient.flop]).toEqual([0, false]);
   expectBox(box(back), b, "all of it undone");
   await expectShown((p) => p, "all of it undone");
 });
@@ -522,16 +526,20 @@ test("with a layer on the photo a turn keeps the crop", async () => {
 test("with a layer on a straightened photo a turn keeps the angle as well, and swaps the ratio", async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
   const before = await straighten(50);
-  const { layers, historyIndex } = await addLayer();
+  const added = await addLayer();
   const turned = await press("90° R");
-  expect([turned.photo.geometry.angle, turned.photo.geometry.aspect, turned.historyIndex]).toEqual([before.photo.geometry.angle, "custom", historyIndex + 1]);
+  expect([turned.photo.geometry.angle, turned.photo.geometry.aspect, turned.historyIndex]).toEqual([before.photo.geometry.angle, "custom", added.historyIndex + 1]);
   expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
   expectBox(box(turned), mapped(box(before), SEEN["90° R"]), "turned, with a layer");
-  // As large on a photo that is narrower.
-  expect(turned.layers.map(({ fontSize }) => fontSize)).toEqual(layers.map(({ fontSize }) => expect.closeTo((fontSize * W) / H, 6)));
+  // As large on a photo that is narrower: its size is of the photo's own width, however that
+  // is turned, and it is laid out as high, in px of the photo (`down` it, as it is turned).
+  const sizes = ({ leaves }) => leaves.map(({ fontSize }) => fontSize);
+  expect(sizes(turned)).toEqual(sizes(added));
+  const heights = ({ leaves, photo: { geometry: { crop } } }, down) => leaves.map(({ box: { h } }) => h * crop.h * down);
+  expect(heights(turned, W)).toEqual(heights(added, H).map((height) => expect.closeTo(height, 6)));
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   const undone = await rendered();
-  expect([undone.photo.geometry.angle, undone.photo.geometry.aspect, undone.photo.geometry.crop, undone.layers]).toEqual([before.photo.geometry.angle, "2.35:1", before.photo.geometry.crop, layers]);
+  expect([undone.photo.geometry.angle, undone.photo.geometry.aspect, undone.photo.geometry.crop, comparable(undone)]).toEqual([before.photo.geometry.angle, "2.35:1", before.photo.geometry.crop, comparable(added)]);
 });
 
 test("with a layer on a straightened photo a mirror keeps the crop, inside the photo and in one step", async () => {
@@ -557,17 +565,19 @@ test("with a layer of a frame a turn keeps the crop", async () => {
 test("with a layer of a frame a turn of a straightened photo keeps the angle as well, and swaps the ratio", async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("2.35:1"));
   const before = await straighten(50);
-  const { layers, historyIndex } = await addFrameLayer();
+  const added = await addFrameLayer();
   const turned = await press("90° R");
-  expect([turned.photo.geometry.angle, turned.photo.geometry.aspect, turned.historyIndex]).toEqual([before.photo.geometry.angle, "custom", historyIndex + 1]);
+  expect([turned.photo.geometry.angle, turned.photo.geometry.aspect, turned.historyIndex]).toEqual([before.photo.geometry.angle, "custom", added.historyIndex + 1]);
   expect(await ratioOf()).toEqual(UPRIGHT_CINEMA);
   expectBox(box(turned), mapped(box(before), SEEN["90° R"]), "turned, in a frame");
   // The frame's text stays where it is on the artboard: in the middle.
-  const middles = (all) => all.map(({ id, x, y }) => ({ id, x, y }));
-  expect(middles(turned.layers)).toEqual(middles(layers).map(({ id, x, y }) => ({ id, x: expect.closeTo(x, 6), y: expect.closeTo(y, 6) })));
+  const middles = ({ leaves }) => leaves.map(({ id, box }) => ({ id, x: box.x + box.w / 2, y: box.y + box.h / 2 }));
+  const there = middles(added).map(({ id, x, y }) => ({ id, x: expect.closeTo(x, 6), y: expect.closeTo(y, 6) }));
+  expect(middles(turned)).toEqual(there);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
   const undone = await rendered();
-  expect([undone.photo.geometry.angle, undone.photo.geometry.aspect, undone.photo.geometry.crop, undone.layers]).toEqual([before.photo.geometry.angle, "2.35:1", before.photo.geometry.crop, layers]);
+  expect(middles(undone)).toEqual(there);
+  expect([undone.photo.geometry.angle, undone.photo.geometry.aspect, undone.photo.geometry.crop, comparable(undone)]).toEqual([before.photo.geometry.angle, "2.35:1", before.photo.geometry.crop, comparable(added)]);
 });
 
 test("with a layer of a frame a mirror of a straightened photo keeps the crop, inside the photo and in one step", async () => {

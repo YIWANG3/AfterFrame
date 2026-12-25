@@ -231,8 +231,8 @@ test("a save waits for the picture of a sticker that has only just been put on",
   await open(photos.plain);
   const red = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#ff0000" } }).png().toBuffer();
   const sticker = {
-    id: "just-put-on", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,
-    scale: 0.3, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1,
+    id: "just-put-on", type: "image", src: `data:image/png;base64,${red.toString("base64")}`, natural: { w: 64, h: 64 },
+    scale: 0.3, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100,
   };
   const file = path.join(tmp, "sticker.png");
   // Its picture takes a while: it is there for who has waited for it, for no one else.
@@ -255,10 +255,10 @@ test("a save waits for the picture of a sticker that has only just been put on",
       Object.defineProperty(prototype, "complete", complete);
       prototype.decode = decode;
     };
-  }, sticker.stickerPath);
+  }, sticker.src);
   try {
-    await ctx.window.evaluate(([layer, p]) => {
-      window.__afterframeTest.setTestLayers([layer]);
+    await ctx.window.evaluate(([node, p]) => {
+      window.__afterframeTest.putLayers([node]);
       return window.__afterframeTest.saveAs(p);
     }, [sticker, file]);
     await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);

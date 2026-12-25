@@ -36,6 +36,12 @@ const isPersonalLogo = ({ source }) => source?.kind === "personal-logo";
  *  goes by the photo, the margins and what else is in the template too. */
 const unplaced = ({ box: _box, ...leaf }) => leaf;
 
+/** All of the leaves, to hold two states to each other where the same is to be in both: whole,
+ *  but the user's own without their `box`. That goes by how wide a text's words are, which are
+ *  another font's until its own has loaded; where they are, their anchor or place says. (A
+ *  template is put on once its fonts are there.) */
+const comparable = ({ leaves }) => leaves.map((leaf) => (leaf.kind === "element" ? leaf : unplaced(leaf)));
+
 /** The camera the photo is shown in, and how; null without one, and while the frame is hidden. */
 const mockupOf = ({ frame }) => (frame?.visible ? frame.params.mockup ?? null : null);
 
@@ -50,6 +56,13 @@ function onPhoto(state, id) {
     x: (output.x + at.x * output.width - photo.x) / photo.width,
     y: (output.y + at.y * output.height - photo.y) / photo.height,
   };
+}
+
+/** The same, exact: as it is laid out now, not as the stage draws it. Of what is on the artboard
+ *  alone; null for what is not. */
+async function laidOnPhoto(window, id) {
+  const { photo, boxes: { [id]: box } } = await window.evaluate(() => window.__afterframeTest.getLayout());
+  return box ? { x: (box.x + box.w / 2 - photo.x) / photo.w, y: (box.y + box.h / 2 - photo.y) / photo.h } : null;
 }
 
 /** onPhoto's other way: `at` of a node on the artboard whose middle is to be there, at [u, v] in
@@ -99,6 +112,7 @@ const selectLayers = (window, ids) => rendered(window, "selectLayers", ids);
 const addTextLayer = (window, text) => rendered(window, "addTextLayer", text);
 
 module.exports = {
-  boardIn, photoIn, nodeIn, leafOf, ofFrame, isCameraLogo, isPersonalLogo, unplaced, mockupOf, onPhoto, atPhoto,
+  boardIn, photoIn, nodeIn, leafOf, ofFrame, isCameraLogo, isPersonalLogo, unplaced, comparable, mockupOf, onPhoto,
+  laidOnPhoto, atPhoto,
   layOut, putLayers, command, clearLayers, selectLayers, addTextLayer,
 };

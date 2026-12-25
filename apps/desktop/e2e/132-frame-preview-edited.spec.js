@@ -14,7 +14,7 @@ const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
-const { mockupOf } = require("./helpers/document");
+const { clearLayers, isCameraLogo, isPersonalLogo, mockupOf, ofFrame } = require("./helpers/document");
 
 const W = 1600;
 const H = 1000;
@@ -130,11 +130,12 @@ async function frameWith(template) {
   await pickTool(ctx.window, "artboard");
   await ctx.window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), template);
   await expect.poll(async () => {
-    const { board: { size: { pad: canvasPad } }, canvasMockup, canvasBg } = await state();
-    return canvasPad?.bottom > 0.05 ? canvasMockup?.layout ?? canvasBg?.mode ?? "solid" : "no margins";
+    const s = await state();
+    const { size: { pad }, fill } = s.board;
+    return pad.bottom > 0.05 ? mockupOf(s)?.layout ?? fill?.mode ?? fill?.kind ?? "solid" : "no margins";
   }).toBe(TEMPLATES[template]);
   await rendered();
-  await ctx.window.evaluate(() => window.__afterframeTest.setTestLayers([]));
+  await clearLayers(ctx.window);
   await expect.poll(async () => (await state()).leaves.length).toBe(0);
   if (mockupOf(await state())) await expect(camera()).toBeVisible({ timeout: 10_000 });
   return rendered();
@@ -184,7 +185,7 @@ async function saved(name) {
 // My logo into the frame of a photo that has none of mine: the colour it is given.
 async function addLogo() {
   await ctx.window.locator(`[data-my-logo="${logo.id}"] > button`).first().click();
-  const mine = async () => (await state()).layers.filter((l) => l.logoRef?.source === "personal").map((l) => l.logoRef.color);
+  const mine = async () => (await state()).leaves.filter(isPersonalLogo).map(({ tint }) => tint?.color);
   await expect.poll(async () => (await mine()).length, { timeout: 10_000 }).toBe(1);
   return (await mine())[0];
 }
@@ -404,8 +405,8 @@ test("the blurred margins are of the photo alone, whatever is written on it", as
   // White, at the photo's bottom edge: what the margin under it is blurred from.
   await ctx.window.evaluate(() => document.fonts.load('400 200px "Plus Jakarta Sans"', "MMMM"));
   await ctx.window.evaluate(() => {
-    window.__afterframeTest.setTestLayers([{
-      id: "at-the-edge", type: "text", text: "MMMM", x: 0.5, y: 0.9, zPosition: 1, rotation: 0, opacity: 100, align: "center",
+    window.__afterframeTest.putLayers([{
+      id: "at-the-edge", type: "text", text: "MMMM", anchor: { u: 0.5, v: 0.9 }, rotation: 0, opacity: 100, align: "center",
       fontFamily: "Plus Jakarta Sans", fontSize: 200, fontWeight: 400, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100,
       bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
     }]);
@@ -629,7 +630,7 @@ test.describe("under a LUT", () => {
       await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-card"));
       await expect.poll(async () => (await state()).board.size.pad.top).toBeGreaterThan(0.01);
       const texts = [...new Set((await frameTexts()).map((l) => l.fillColor))];
-      const marks = (await state()).layers.filter((l) => l.fromPreset && l.logoRef).map((l) => l.logoRef.color);
+      const marks = (await state()).leaves.filter((l) => ofFrame(l) && (isCameraLogo(l) || isPersonalLogo(l))).map(({ tint }) => tint?.color);
       return { bar, logo: logoColor, texts, marks };
     };
     // My logo is mine: it stays on when the template is changed, after the template's.

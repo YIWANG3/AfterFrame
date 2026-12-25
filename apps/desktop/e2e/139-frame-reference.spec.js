@@ -14,6 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 
 const GREY = 128;
 // Both ways up: the short edge, which a frame is measured by, is the height of one and the
@@ -108,7 +109,7 @@ const BOX_SIZE = 40; // px, the line's 1.2 of it
 const BOX_LINE = 48;
 const BOX_DOWN = 0.86; // of the photo's height
 const boxOn = ({ width }) => ({
-  id: "mine", type: "text", text: "Mine", x: 0.5, y: BOX_DOWN, rotation: 0, opacity: 100, zPosition: 1,
+  id: "mine", type: "text", text: "Mine", anchor: { u: 0.5, v: BOX_DOWN }, rotation: 0, opacity: 100,
   fontFamily: "Plus Jakarta Sans", fontSize: (BOX_SIZE * 1920) / width, fontWeight: 400, lineHeight: BOX_LINE / BOX_SIZE,
   align: "center", fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100,
   bgMode: "solid", bgColor: "#d02090", bgOpacity: 100, bgPadTop: 100, bgPadRight: 100, bgPadBottom: 100, bgPadLeft: 100,
@@ -120,7 +121,7 @@ for (const [shape, { width, height }] of Object.entries(PLAIN)) {
     await openEditorOn(window, photos[`plain-${shape}`], "inspect");
     // There before the template, whose wash has to come under it all the same.
     const mine = boxOn({ width });
-    await hook("setTestLayers", [mine]);
+    await putLayers(window, [mine]);
     await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([mine.id]);
     await hook("applyFramePreset", "overlay-exif");
     await expect.poll(async () => (await state()).leaves.map((l) => l.element ?? l.id).sort()).toEqual([mine.id, "scrim"]);

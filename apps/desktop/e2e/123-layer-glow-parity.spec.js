@@ -26,11 +26,11 @@ const SHOTS = path.join(__dirname, "..", "test-results", "layer-glow");
 // out a little off the file's sRGB.
 const glow = (blur, passes) => ({ glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: blur, glowIntensity: passes });
 const shadow = (x, y, blur) => ({ shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: x, shadowY: y, shadowBlur: blur });
-const plain = { opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false };
-const sticker = (id, x, rest) => ({ ...plain, id, type: "sticker", naturalWidth: 64, naturalHeight: 64, scale: 0.08, outlineWidth: 0, x, y: 0.27, ...rest });
+const plain = { opacity: 100, rotation: 0, glow: false, shadow: false };
+const sticker = (id, x, rest) => ({ ...plain, id, type: "image", natural: { w: 64, h: 64 }, scale: 0.08, outlineWidth: 0, anchor: { u: x, v: 0.27 }, ...rest });
 const text = (id, x, rest) => ({
   ...plain, id, type: "text", text: "Hm", fontFamily: "Inter", fontSize: 120, fontWeight: 800, align: "center",
-  fillMode: "solid", fillColor: "#303030", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, x, y: 0.73, ...rest,
+  fillMode: "solid", fillColor: "#303030", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, anchor: { u: x, v: 0.73 }, ...rest,
 });
 const LAYERS = [
   sticker("sticker-glow", 1 / 6, glow(30, 2)),
@@ -54,7 +54,7 @@ test.describe("Glow and shadow, on screen and in the file", () => {
     await openTool(window, "inspect");
     const square = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64");
     await window.evaluate(({ layers, square }) => {
-      window.__afterframeTest.setTestLayers(layers.map((l) => (l.type === "sticker" ? { ...l, stickerPath: square } : l)));
+      window.__afterframeTest.putLayers(layers.map((l) => (l.type === "image" ? { ...l, src: square } : l)));
       window.__afterframeTest.selectLayers([]);
     }, { layers: LAYERS, square });
     for (const l of LAYERS) await expect(window.locator(`[data-editor-layer-wrapper="${l.id}"]`)).toBeAttached();
@@ -90,8 +90,8 @@ test.describe("Glow and shadow, on screen and in the file", () => {
   // (dx, dy).
   const apart = (layer, dx, dy) => {
     const { width, height } = screen.info;
-    const x0 = Math.round((layer.x - 1 / 6) * width) + REACH, x1 = Math.round((layer.x + 1 / 6) * width) - REACH;
-    const y0 = (layer.y < 0.5 ? 0 : Math.round(height / 2)) + REACH, y1 = (layer.y < 0.5 ? Math.round(height / 2) : height) - REACH;
+    const x0 = Math.round((layer.anchor.u - 1 / 6) * width) + REACH, x1 = Math.round((layer.anchor.u + 1 / 6) * width) - REACH;
+    const y0 = (layer.anchor.v < 0.5 ? 0 : Math.round(height / 2)) + REACH, y1 = (layer.anchor.v < 0.5 ? Math.round(height / 2) : height) - REACH;
     let sum = 0, drawn = 0;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -139,8 +139,8 @@ test.describe("Glow and shadow, on screen and in the file", () => {
   // How many rows of a layer's part of a picture have ink on them, the first to the last.
   const inkHeight = (img, layer) => {
     const { width, height } = img.info;
-    const x0 = Math.round((layer.x - 1 / 6) * width) + REACH, x1 = Math.round((layer.x + 1 / 6) * width) - REACH;
-    const y0 = (layer.y < 0.5 ? 0 : Math.round(height / 2)) + REACH, y1 = (layer.y < 0.5 ? Math.round(height / 2) : height) - REACH;
+    const x0 = Math.round((layer.anchor.u - 1 / 6) * width) + REACH, x1 = Math.round((layer.anchor.u + 1 / 6) * width) - REACH;
+    const y0 = (layer.anchor.v < 0.5 ? 0 : Math.round(height / 2)) + REACH, y1 = (layer.anchor.v < 0.5 ? Math.round(height / 2) : height) - REACH;
     let top = null, bottom = null;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -185,12 +185,12 @@ test.describe("Sticker outlines, on screen and in the file", () => {
       const [w, h] = l.picture;
       const picture = "data:image/png;base64," + (await sharp({ create: { width: w, height: h, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64");
       layers.push({
-        ...plain, id: l.id, type: "sticker", stickerPath: picture, naturalWidth: l.natural[0], naturalHeight: l.natural[1],
-        scale: 0.08, x: l.x, y: 0.27, outlineWidth: l.outlineWidth, outlineColor: "#ffffff", outlineOpacity: 100,
+        ...plain, id: l.id, type: "image", src: picture, natural: { w: l.natural[0], h: l.natural[1] },
+        scale: 0.08, anchor: { u: l.x, v: 0.27 }, outlineWidth: l.outlineWidth, outlineColor: "#ffffff", outlineOpacity: 100,
       });
     }
     await window.evaluate((given) => {
-      window.__afterframeTest.setTestLayers(given);
+      window.__afterframeTest.putLayers(given);
       window.__afterframeTest.selectLayers([]);
     }, layers);
     for (const l of OUTLINED) await expect(window.locator(`[data-editor-layer-wrapper="${l.id}"]`)).toBeAttached();

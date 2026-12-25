@@ -16,6 +16,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
+const { clearLayers, putLayers } = require("./helpers/document");
 
 const W = 1600, H = 1000;
 const FIELD = 64;
@@ -33,8 +34,8 @@ const soft = () => window.getByRole("slider", { name: "Soft", exact: true });
 const reset = () => window.getByRole("button", { name: "Reset", exact: true });
 
 const sticker = () => ({
-  id: LAYER, type: "sticker", stickerPath: red, naturalWidth: 64, naturalHeight: 64,
-  scale: 1.7, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  id: LAYER, type: "image", src: red, natural: { w: 64, h: 64 },
+  scale: 1.7, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
 });
 
 async function rendered() {
@@ -193,7 +194,7 @@ test.describe("the softness", () => {
 
   // The sticker, and the photo selected again: its panel, the sticker let go of.
   async function putBehind() {
-    await step(() => hook("setTestLayers", [sticker()]));
+    await step(() => putLayers(window, [sticker()]));
     await toDepth();
     await drawn();
   }
@@ -282,7 +283,7 @@ test.describe("the softness", () => {
 
     await putBehind();
     await step(() => dragSoft(20));
-    await step(() => hook("setTestLayers", []));
+    await step(() => clearLayers(window));
     await step(() => dragSoft(30, 8));
     await expect(edited()).toHaveCount(0);
     await expect(overwrite()).toBeDisabled();
@@ -445,7 +446,7 @@ test.describe("Edited", () => {
     await expect(window.locator(".editor-header-title")).toContainText("held.dng");
     await expect(edited()).toHaveCount(0);
     // The edit there is, is the photo before's still.
-    expect(await hook("getLayerCount")).toBe(1);
+    expect((await state()).leaves.length).toBe(1);
     expect(await hook("getEditReady")).toBe(false);
   });
 });

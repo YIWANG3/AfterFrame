@@ -17,6 +17,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument, openTool } = require("./helpers/app");
+const { clearLayers, putLayers } = require("./helpers/document");
 const { writeExif, readExif } = require("./helpers/images");
 const { readRaw, difference, markCentroid } = require("./helpers/pixels");
 
@@ -131,7 +132,7 @@ test.afterEach(async () => {
 
 // The edit as it is, saved by both paths and held one to the other.
 async function bothPaths(name) {
-  await backdoor("setTestLayers", []);
+  await clearLayers(ctx.window);
   await expect.poll(async () => (await state()).leaves.length).toBe(0);
   const nativeFile = path.join(tmp, `${name}-native.png`);
   await saveTo(nativeFile);
@@ -139,7 +140,7 @@ async function bothPaths(name) {
   expect(fallbacks).toEqual([]);
 
   // An invisible layer sends the next save down the canvas path.
-  await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
+  await putLayers(ctx.window, [{ id: "canvas-path", type: "shape", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
   await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const canvasFile = path.join(tmp, `${name}-canvas.png`);
   await saveTo(canvasFile);
@@ -223,7 +224,7 @@ test("a straightened photo keeps its EXIF and its XMP on both paths", async () =
   const native = path.join(tmp, "shot-native.jpg");
   await saveTo(native);
   await expect.poll(() => mainLog.includes(`→ ${native}`), { timeout: 5_000 }).toBe(true);
-  await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
+  await putLayers(ctx.window, [{ id: "canvas-path", type: "shape", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
   await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const canvas = ["jpg", "png", "webp"].map((format) => path.join(tmp, `shot-canvas.${format}`));
   for (const file of canvas) {

@@ -17,7 +17,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
-const { mockupOf } = require("./helpers/document");
+const { addTextLayer, atPhoto, command, mockupOf, nodeIn, putLayers } = require("./helpers/document");
 
 const W = 1600, H = 1000;
 const FIELD = 64;
@@ -63,17 +63,18 @@ const state = () => hook("getState");
 
 // Wide enough to cover the photo, whichever way up.
 const sticker = (over = {}) => ({
-  id: LAYER, type: "sticker", stickerPath: red, naturalWidth: 64, naturalHeight: 64,
-  scale: 1.7, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5, ...over,
+  id: LAYER, type: "image", src: red, natural: { w: 64, h: 64 },
+  scale: 1.7, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5, ...over,
 });
 
 // How wide it has to be to cover the margins around the whole photo too, their
-// corners included: no wider, as a save draws it on a canvas of its own size.
+// corners included: no wider, as a save draws it on a canvas of its own size. Against the
+// photo's own width, which a turned one has up and down.
 async function coveringScale() {
   await drawn();
-  const { outputRect: o, outputContentRect: c } = await state();
+  const { outputRect: o, outputContentRect: c, photo: { geometry: { orient: { q } } } } = await state();
   const [x, y] = [c.x + c.width / 2, c.y + c.height / 2];
-  return (2.05 * Math.max(x - o.x, o.x + o.width - x, y - o.y, o.y + o.height - y)) / c.width;
+  return (2.05 * Math.max(x - o.x, o.x + o.width - x, y - o.y, o.y + o.height - y)) / (q % 2 ? c.height : c.width);
 }
 
 // Whatever was changed last, drawn.
@@ -84,9 +85,13 @@ async function drawn() {
   }));
 }
 
+// These and the photo, and nothing of a template's own.
 async function show(...layers) {
   await openTool(window, "inspect");
-  await hook("setTestLayers", layers);
+  await drawn();
+  const elements = (await state()).leaves.filter(({ kind }) => kind === "element");
+  await command(window, "deleteNodes", elements.map(({ id }) => id));
+  await putLayers(window, layers);
   await hook("selectLayers", []);
   await drawn();
 }
@@ -113,7 +118,7 @@ function cropOf({ cropRectRendered: c, imageRect: r }) {
 
 // A point of the content (fractions of it) on the photo (fractions of it): the
 // crop undone first, the photo turned under it about its middle; then the
-// quarter turns, clockwise; then the flips, along the photo's own axes.
+// quarter turns, clockwise; then the mirror, along the photo's own width.
 function onPhoto(cx, cy, s) {
   const crop = cropOf(s);
   const turns = ((s.photo.geometry.orient.q % 4) + 4) % 4;
@@ -125,7 +130,6 @@ function onPhoto(cx, cy, s) {
   let v = (crop.y + crop.height / 2) * h + dx * Math.sin(back) + dy * Math.cos(back) - h / 2;
   for (let i = 0; i < turns; i++) [u, v] = [v, -u];
   if (s.photo.geometry.orient.flop) u = -u;
-  if (s.flipY) v = -v;
   return [u / W + 0.5, v / H + 0.5];
 }
 
@@ -300,14 +304,15 @@ for (const degrees of [12, -30]) {
 
 test("text is hidden the same way as a sticker", async () => {
   await fresh({ layers: [] });
-  // Across the photo's middle, where far and near meet once it is turned.
+  // Across the photo's middle, where far and near meet once it is turned: 1500 of the width
+  // it has then.
   const text = {
-    id: LAYER, type: "text", text: "MMMMMMMM", x: 0.5, y: 0.5, fontSize: 1500, fontFamily: "Plus Jakarta Sans", fontWeight: 800,
+    id: LAYER, type: "text", text: "MMMMMMMM", anchor: { u: 0.5, v: 0.5 }, fontSize: (1500 * H) / W, fontFamily: "Plus Jakarta Sans", fontWeight: 800,
     align: "center", rotation: 0, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, opacity: 100,
     bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
   };
   await inCrop(() => turn(1));
-  await show({ ...text, zPosition: 1 });
+  await show({ ...text, occlusion: 1 });
   const s = await state();
   const reds = (at) => {
     const red = gridOf(showsIn(s.outputContentRect, s)).filter((p) => isRed(at(p.fx, p.fy)));
@@ -317,7 +322,7 @@ test("text is hidden the same way as a sticker", async () => {
   expect(inFront.hidden).toBeGreaterThan(3);
   expect(inFront.showing).toBeGreaterThan(3);
 
-  await show({ ...text, zPosition: 0.5 });
+  await show({ ...text, occlusion: 0.5 });
   await expect.poll(async () => {
     const { hidden, showing } = reds(await captureComposed(app, window));
     return hidden === 0 && showing > 3;
@@ -332,7 +337,7 @@ test("the mask goes along when the view is moved, and is not made again", async 
   // on it would pick it up, so it stops well short of the photo's right edge (straightening
   // enlarges it), in the near half that hides it anyway: the drag takes hold of the
   // photo there, not the sticker.
-  await fresh({ layers: [sticker({ x: -0.2 })] });
+  await fresh({ layers: [sticker({ anchor: { u: -0.2, v: 0.5 } })] });
   await inCrop(() => straighten(12));
   const { mask: before } = await check("before moving the view");
   // Nor is what the layer canvas has behind the subject made again (R5's C4).
@@ -413,7 +418,7 @@ for (const [name, frame] of FRAMES) {
     const scale = await coveringScale();
     // In front, for what is around the photo: the sticker over all of it. The
     // template's own text and logo go, so that red is all there is.
-    await show(sticker({ scale, zPosition: 1 }));
+    await show(sticker({ scale, occlusion: 1 }));
     const uncovered = await save(`${name} in front`);
     await show(sticker({ scale }));
     const { s, file } = await check(name);
@@ -454,23 +459,27 @@ test("the frame's own text is never hidden", async () => {
   const withDepth = await save("bar-id with depth");
   expect(withDepth.data.equals(without.data)).toBe(true);
 
-  // Nor one that has a depth position, off the photo.
+  // Nor a text that had a depth position on the photo, once it is off it.
   await fresh({ layers: [] });
   await inCrop(() => turn(1));
   await hook("setPad", { top: 0, right: 0, bottom: 0.35, left: 0 });
   await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.35);
-  const base = await hook("addTextLayer", "Bar");
-  // In the middle of the bottom margin: the photo is H wide and W high now.
-  const bar = {
-    ...base, type: "text", fromPreset: true, text: "BAR", x: 0.5, y: 1 + (0.175 * H) / W, rotation: 0, opacity: 100,
+  const { id } = await addTextLayer(window, "Bar");
+  const { anchor: _anchor, occlusion: _occlusion, ...base } = nodeIn(await hook("getDocument"), id);
+  const words = {
+    ...base, text: "BAR", rotation: 0, opacity: 100,
     fontFamily: "Plus Jakarta Sans", fontSize: 160, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100, align: "center",
   };
-  await show({ ...bar, zPosition: 1 });
+  // In the middle of the bottom margin: the photo is H wide and W high now.
+  const bar = { ...words, at: await atPhoto(window, 0.5, 1 + (0.175 * H) / W), autoColor: false };
+  await show(bar);
   const inFront = await save("bar in front");
   expect(inFront.data.some((v, i) => i % 4 === 0 && isRed([v, inFront.data[i + 1], inFront.data[i + 2]]))).toBe(true);
-  await show({ ...bar, zPosition: 0.5 });
+  await show({ ...words, anchor: { u: 0.5, v: 0.5 }, occlusion: 0.5 });
+  await expect.poll(() => hook("getLayerMask", id).then(Boolean), { message: "half way in on the photo" }).toBe(true);
+  await show(bar);
   const halfWay = await save("bar half way in");
-  // Drawn on a canvas of its own first: the letters' edges are rounded once more.
+  // The same but for how an edge of the letters may be rounded.
   expect(halfWay.data.some((v, i) => Math.abs(v - inFront.data[i]) > 4)).toBe(false);
 });
 

@@ -12,11 +12,12 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, openTool } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 
 const W = 1200;
 const H = 800;
 // Invisible, but a layer: it sends the save down the canvas path.
-const INVISIBLE = [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }];
+const INVISIBLE = [{ id: "canvas-path", type: "shape", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }];
 let ctx;
 let tmp;
 let fixturePath;
@@ -51,7 +52,7 @@ async function saveTo(file) {
 }
 
 async function setLayers(layers) {
-  await ctx.window.evaluate((ls) => window.__afterframeTest.setTestLayers(ls), layers);
+  await putLayers(ctx.window, layers);
   await expect.poll(async () => (await t()).leaves.length).toBe(layers.length);
 }
 
@@ -222,7 +223,7 @@ test("a layer on a straightened photo lands where it is shown", async () => {
   await ctx.window.mouse.move(centre.x + 40, centre.y, { steps: 10 });
   await ctx.window.mouse.up();
   await expect.poll(async () => (await t()).photo.geometry.angle, { timeout: 5_000 }).toBeGreaterThan(4);
-  await setLayers([{ id: "band", type: "overlay", mode: "solid", color: "#000000", opacity: 100, edge: "bottom", coverage: 0.25 }]);
+  await setLayers([{ id: "band", type: "shape", mode: "solid", color: "#000000", opacity: 100, edge: "bottom", coverage: 0.25 }]);
   const bandFile = path.join(tmp, "band.jpg");
   expect(await saveTo(bandFile)).toBe("worker");
   const { width, height } = await sharp(bandFile).metadata();

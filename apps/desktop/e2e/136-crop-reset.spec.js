@@ -14,12 +14,12 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
-const { mockupOf } = require("./helpers/document");
+const { comparable, mockupOf, putLayers } = require("./helpers/document");
 
 const W = 1200;
 const H = 800;
 const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
-const OPENED = { aspectKey: "free", freeAngle: 0, quarterTurns: 0, flipX: false, flipY: false, crop: WHOLE };
+const OPENED = { aspectKey: "free", freeAngle: 0, quarterTurns: 0, flipX: false, crop: WHOLE };
 
 let ctx;
 let tmp;
@@ -44,10 +44,10 @@ async function edit() {
   const { lut } = await lutState();
   return {
     geometry: {
-      aspectKey: s.photo.geometry.aspect, freeAngle: s.photo.geometry.angle, quarterTurns: s.photo.geometry.orient.q, flipX: s.photo.geometry.orient.flop, flipY: s.flipY, crop: s.photo.geometry.crop,
+      aspectKey: s.photo.geometry.aspect, freeAngle: s.photo.geometry.angle, quarterTurns: s.photo.geometry.orient.q, flipX: s.photo.geometry.orient.flop, crop: s.photo.geometry.crop,
     },
     kept: {
-      pad: s.board.size.pad, bg: s.canvasBg, aspect: s.board.size.aspect, photo: s.photo.style, mockup: mockupOf(s),
+      pad: s.board.size.pad, bg: s.board.fill, aspect: s.board.size.aspect, photo: s.photo.style, mockup: mockupOf(s),
       split: { aspectKey, count, rect, auto }, lut,
     },
     zoom: s.imageZoom,
@@ -204,7 +204,7 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   await step(() => dragHandle('[data-crop-handle="se"]', -40, -50));
   await zoomIn();
   const before = await edit();
-  expect(before.geometry).toMatchObject({ aspectKey: "4:5", freeAngle: expect.closeTo(12, 0), quarterTurns: 3, flipX: true, flipY: false });
+  expect(before.geometry).toMatchObject({ aspectKey: "4:5", freeAngle: expect.closeTo(12, 0), quarterTurns: 3, flipX: true });
   expect(before.geometry.crop.w).toBeLessThan(0.95);
   expect(before.zoom).toBeGreaterThan(1);
 
@@ -357,7 +357,7 @@ const furthest = (a, b) => {
   return most;
 };
 // What of the frame is not a layer.
-const canvasOf = ({ board: { size: { pad: canvasPad, aspect: canvasAspect }, fill: canvasBg }, photo: { style: canvasPhoto }, canvasMockup }) => ({ canvasPad, canvasBg, canvasAspect, canvasPhoto, canvasMockup });
+const canvasOf = (s) => ({ pad: s.board.size.pad, fill: s.board.fill, aspect: s.board.size.aspect, photo: s.photo.style, mockup: mockupOf(s) });
 const ofFrame = (layer) => layer.kind !== "attached";
 
 async function openWithCamera() {
@@ -369,11 +369,11 @@ async function openWithCamera() {
 // A wash, a sticker and a text.
 async function putOnPhoto() {
   const data = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
-  await step(() => call("setTestLayers", [
-    { id: "wash", type: "overlay", sourceLabel: "wash", mode: "solid", color: "#000000", opacity: 60, edge: "right", coverage: 0.2 },
+  await step(() => putLayers(ctx.window, [
+    { id: "wash", type: "shape", name: "wash", mode: "solid", color: "#000000", opacity: 60, edge: "right", coverage: 0.2 },
     {
-      id: "sticker", type: "sticker", stickerPath: `data:image/png;base64,${data.toString("base64")}`,
-      naturalWidth: 64, naturalHeight: 64, scale: 0.2, x: 0.3, y: 0.4, rotation: 0, opacity: 100,
+      id: "sticker", type: "image", src: `data:image/png;base64,${data.toString("base64")}`,
+      natural: { w: 64, h: 64 }, scale: 0.2, anchor: { u: 0.3, v: 0.4 }, rotation: 0, opacity: 100,
     },
   ]));
   const put = await step(() => call("addTextLayer", "On the photo"));
@@ -397,11 +397,11 @@ async function expectOneStep(press, before, after, file) {
   expect([again.historyIndex, again.historyLength]).toEqual([after.historyIndex, after.historyLength]);
   await call("undo");
   const undone = await rendered();
-  expect([undone.historyIndex, undone.leaves, canvasOf(undone)]).toEqual([before.historyIndex, before.leaves, canvasOf(before)]);
+  expect([undone.historyIndex, comparable(undone), canvasOf(undone)]).toEqual([before.historyIndex, comparable(before), canvasOf(before)]);
   expect(furthest(await save(`${file.name}-undone.png`), file)).toBeLessThan(4);
   await call("redo");
   const redone = await rendered();
-  expect([redone.leaves, canvasOf(redone)]).toEqual([after.leaves, canvasOf(after)]);
+  expect([comparable(redone), canvasOf(redone)]).toEqual([comparable(after), canvasOf(after)]);
   await expectSoundDocument(ctx.window);
 }
 
@@ -442,7 +442,7 @@ test("the artboard panel's Reset takes the frame away, and leaves what is on the
 
   const press = () => button("Reset").click();
   const after = await step(press);
-  expect(after.leaves).toEqual(bare.leaves);
+  expect(comparable(after)).toEqual(comparable(bare));
   expect([canvasOf(after), after.panel]).toEqual([canvasOf(bare), "artboard"]);
   // Neither the bar nor anything on it is in the file.
   expect(furthest(await save("frame-reset.png"), photoAlone)).toBeLessThan(4);
