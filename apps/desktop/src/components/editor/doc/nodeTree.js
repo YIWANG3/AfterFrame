@@ -209,6 +209,12 @@ export function withChildren(doc, parentId, children) {
   return rebuilt(doc, (now, { id }) => (id === parentId ? children : now));
 }
 
+/** With this node in place of the one of its id: neither the artboard nor its photo. */
+export function withNode(doc, node) {
+  const { parent } = placeIn(doc, node.id);
+  return withChildren(doc, parent.id, parent.children.map((other) => (other.id === node.id ? node : other)));
+}
+
 /** Without the groups there is nothing in, nor those that leaves with nothing. Those that were
  *  empty already in the document `before` stay. */
 export function withoutEmptyGroups(doc, before) {

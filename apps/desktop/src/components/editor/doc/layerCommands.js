@@ -16,7 +16,8 @@ const keyOf = (id) => id.slice(ELEMENT.length);
 
 /** What an id names in `doc`: "artboard", "photo", "attached" (to the photo, in groups there
  *  too), "group" (on either side), "instance" (the template's), "element" (one its template
- *  has, deleted or not), "placed" (the user's own on the artboard, in groups there too), or
+ *  has, deleted or not; one that was detached is a node with an id of its own, and there is
+ *  none of the old id), "placed" (the user's own on the artboard, in groups there too), or
  *  null. */
 export function kindOf(doc, id) {
   const { id: boardId, driver } = boardOf(doc);
@@ -24,7 +25,8 @@ export function kindOf(doc, id) {
   if (id === driver) return "photo";
   if (isElementId(id)) {
     const frame = frameOf(doc);
-    return frame && elementKeys(componentOf(doc, frame)).includes(keyOf(id)) ? "element" : null;
+    const isOne = !!frame && elementKeys(componentOf(doc, frame)).includes(keyOf(id)) && !frame.detached?.includes(keyOf(id));
+    return isOne ? "element" : null;
   }
   const place = placeIn(doc, id);
   if (!place) return null;

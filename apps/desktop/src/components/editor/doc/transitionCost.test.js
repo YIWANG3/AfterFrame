@@ -164,7 +164,7 @@ describe("a drag of thirty layers", () => {
   const THIRTY = [...times(20, (i) => `t${i}`), ...times(10, (i) => `s${i}`)];
   const by = (dx) => Object.fromEntries(THIRTY.map((id) => [id, { dx, dy: 0 }]));
 
-  it("converts and lays out nothing, and reads those that moved", () => {
+  it("converts and lays out nothing, and reads those that moved: none that is back where it began", () => {
     const { doc } = h.live;
     let gesture;
     expect(costOf(() => { gesture = startGesture(doc, THIRTY, h.contextOf(doc)); })).toEqual({});
@@ -172,7 +172,7 @@ describe("a drag of thirty layers", () => {
     for (let i = 1; i < 4; i += 1) {
       expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(i / 100), { judges: "drag" })))).toEqual({ read: 30 });
     }
-    expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(0), { judges: "drag" })))).toEqual({ read: 30 });
+    expect(costOf(() => h.applyDoc((now) => transformed(now, gesture, by(0), { judges: "drag" })))).toEqual({});
     expect(laid.layouts).toBe(0);
     expect(costOf(() => h.commitCurrent())).toEqual({ docEquals: 1 });
   });

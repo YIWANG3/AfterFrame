@@ -14,7 +14,7 @@ import { boardOf, sameItems, setBoardChildren, setNodeFields } from "./commands"
 import { frameOf, replaceOnBoard, setOverride } from "./frameCommands";
 import { pictureShapeOf } from "./layout";
 import { scaledNodeSizes, sizeWays } from "./nodeSizes";
-import { placeIn, withChildren } from "./nodeTree";
+import { placeIn, withNode } from "./nodeTree";
 import { isHandwriting, logoPicture, logoRefOfPicture, pictureFromLegacy } from "./pictures";
 import { near } from "./same";
 import { layoutShowing, partOnBoard, saidOf, seenNode, shownNode } from "./seenNodes";
@@ -253,12 +253,6 @@ const headsNodeOf = (head, id) => {
   const node = leafOf(head, id, "board");
   return node?.place && node.type !== "instance" ? node : undefined;
 };
-
-/** The document with another node in place of the one of its id. */
-function withNode(doc, node) {
-  const { parent } = placeIn(doc, node.id);
-  return withChildren(doc, parent.id, parent.children.map((other) => (other.id === node.id ? node : other)));
-}
 
 // The document with the head's own nodes and, where the template is the same, the head's
 // changes of its elements: where each of the head's would be seen here, as the photo may be on

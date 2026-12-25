@@ -161,10 +161,7 @@ function writesFrom({ random, pick }, sides, moving) {
   };
   const without = (ids) => {
     for (const each of ids) sides.touched.add(each);
-    // Not an element that was detached since. deleteNodes takes it for one that is there and
-    // says it is deleted too, which no document may (validateDoc's "detached-hidden").
-    const isDetached = (doc, each) => !!frameOf(doc)?.detached?.some((key) => each === `frame/${key}`);
-    return (doc) => deleteNodes(doc, ids.filter((each) => !isDetached(doc, each)));
+    return (doc) => deleteNodes(doc, ids);
   };
   const move = (thing) => {
     sides.written.add(thing.id);

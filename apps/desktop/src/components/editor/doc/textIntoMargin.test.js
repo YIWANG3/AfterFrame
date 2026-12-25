@@ -3,7 +3,7 @@
 // that there and back in one drag is no step.
 
 import { describe, expect, it } from "vitest";
-import { docEquals } from "../../../../shared/editDocument.mjs";
+import { createGroup, docEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { boxesOf } from "../state/useSelectionEdits";
 import { aligned } from "../textAlign";
@@ -14,6 +14,7 @@ import { setLook } from "./fieldCommands";
 import { placedOf } from "./frameCommands";
 import { moveSiblings, renameNode, setLocked } from "./layerCommands";
 import { newText, newWash } from "./newNodes";
+import { gathered, placeIn } from "./nodeTree";
 import { drawnPath, handwritingOf } from "./pictures";
 import { seenLeaves, seenNode } from "./seenNodes";
 import { ENV, S1, geometry, margins, opened as openedPhoto, put } from "./testing/edit";
@@ -551,7 +552,7 @@ describe("there and back in one drag", () => {
     drag.drop();
     expect(h.index).toBe(index);
     expect(docEquals(h.live.doc, doc)).toBe(true);
-    expect(photoOf(h.live.doc).children).toEqual(photoOf(doc).children);
+    photoOf(doc).children.forEach((node, i) => expect(photoOf(h.live.doc).children[i]).toBe(node));
   });
 
   // On the artboard it says every size it is drawn with; it said none of a shadow or glow
@@ -568,7 +569,7 @@ describe("there and back in one drag", () => {
       expect(h.index).toBe(index);
     }
     expect(docEquals(h.live.doc, doc)).toBe(true);
-    expect(photoOf(h.live.doc).children).toEqual(photoOf(doc).children);
+    photoOf(doc).children.forEach((node, i) => expect(photoOf(h.live.doc).children[i]).toBe(node));
     expect(drawnPath(attachedOf(h, "s"), h.blobs)).toBe("data:image/png;base64,s");
   });
 
@@ -596,7 +597,7 @@ describe("there and back in one drag", () => {
     drag.to({ x: 0.5 });
     drag.drop();
     expect(h.index).toBe(index);
-    expect(attachedOf(h, "t")).toEqual(attachedOfDoc(photoOf(doc).children, "t"));
+    expect(attachedOf(h, "t")).toBe(attachedOfDoc(photoOf(doc).children, "t"));
   });
 
   // A crop left it in the margin; back where the head has it but for the last bit.
@@ -614,7 +615,7 @@ describe("there and back in one drag", () => {
     drag.to({ y: back });
     drag.drop();
     expect(h.index).toBe(index);
-    expect(attachedOf(h, "t")).toEqual(attachedOfDoc(photoOf(doc).children, "t"));
+    expect(attachedOf(h, "t")).toBe(attachedOfDoc(photoOf(doc).children, "t"));
   });
 
   it("from the artboard where the margins put it over the photo, a little and back, is no step", () => {
@@ -627,7 +628,7 @@ describe("there and back in one drag", () => {
     drag.to({ y });
     drag.drop();
     expect(h.index).toBe(index);
-    expect(placedIn(h, "t")).toEqual(placedOf(doc).find(({ id }) => id === "t"));
+    expect(placedIn(h, "t")).toBe(placedOf(doc).find(({ id }) => id === "t"));
   });
 
   it("from the artboard puts it back above the one it was above", () => {
@@ -666,7 +667,7 @@ describe("there and back in one drag", () => {
     drag.to({ x: there.x, y: there.y });
     drag.drop();
     expect(h.index).toBe(index);
-    expect(placedIn(h, "t")).toEqual(placedOf(doc).find(({ id }) => id === "t"));
+    expect(placedIn(h, "t")).toBe(placedOf(doc).find(({ id }) => id === "t"));
   });
 
   it("from the artboard is no step either, and its node is the artboard's own where it was among the others", () => {
@@ -682,7 +683,7 @@ describe("there and back in one drag", () => {
     drag.drop();
     expect(h.index).toBe(index);
     expect(placedOf(h.live.doc).map(({ id }) => id)).toEqual(order);
-    expect(placedIn(h, "t")).toEqual(placedOf(doc)[0]);
+    expect(placedIn(h, "t")).toBe(placedOf(doc)[0]);
   });
 
   // Hidden, a layer is in none of the drag's arrays: it stays as it is, where it is.
@@ -710,12 +711,11 @@ describe("there and back in one drag", () => {
   });
 });
 
-// What is back where the step has it says all that the step's node says, and so it is no step. But
-// it is another object, which a cache that goes by the object takes for a new one: a gesture does
-// not give the step's own, as a write of the fields does (fieldCommands.js) and one of the layers
-// did (transition.js). These pass once it does.
+// What is back where the step has it is no step, and it is the step's own object besides: what goes
+// by the object, a layout or a picture that is kept, goes on by the one it had. As a write of the
+// fields gives it back too (fieldCommands.js).
 describe("the step's own node, there and back in one drag", () => {
-  it.fails.each([
+  it.each([
     ["attached to the photo", (h) => attach(h, text("t")), attachedOf, [1.08, 0.5]],
     ["on the artboard", (h) => { attach(h, text("t")); dropped(h, "t", { y: 1.08 }); }, placedIn, [0.5, 1.08]],
   ])("is the very same again, %s", (_side, make, nodeOf, ways) => {
@@ -726,6 +726,77 @@ describe("the step's own node, there and back in one drag", () => {
     for (const y of ways) drag.to({ y });
     drag.drop();
     expect(nodeOf(h, "t")).toBe(was);
+  });
+
+  // `far`: how far down, of the artboard's height. 0.45 takes what is on the photo off it.
+  it.each([
+    ["a group, on its side", "g", "g", 0.1],
+    ["a group, by way of the margin", "g", "g", 0.45],
+    ["the group of what is dragged in it", "g", "t", 0.1],
+    ["the template's instance, of an element", "frame", "frame/model", -0.1],
+  ])("is the very same again, %s", (_what, id, dragged, far) => {
+    const h = opened();
+    attach(h, text("t"), text("u"));
+    h.command((doc) => gathered(doc, ["t", "u"], createGroup({ id: "g" })));
+    const { index, live: { doc } } = h;
+    const nodeNow = () => placeIn(h.live.doc, id);
+    const { node: was, side } = nodeNow();
+    const gesture = startGesture(doc, [dragged], h.contextOf(doc));
+    const by = (dy) => h.applyDoc((now) => transformed(now, gesture, perLeaf(doc, { [dragged]: { dx: 0, dy } }), { judges: "drag" }));
+    by(far);
+    expect(nodeNow().node).not.toBe(was);
+    expect(nodeNow().side === side).toBe(far < 0.4);
+    by(0);
+    expect(nodeNow().node).toBe(was);
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+  });
+
+  it("not where something else was done to it meanwhile: that stays, and of a group the others are the step's own", () => {
+    const h = opened();
+    attach(h, text("t"), text("u"));
+    h.command((doc) => gathered(doc, ["t", "u"], createGroup({ id: "g" })));
+    const { doc } = h.live;
+    const gesture = startGesture(doc, ["g"], h.contextOf(doc));
+    const by = (dy) => h.applyDoc((now) => transformed(now, gesture, perLeaf(doc, { g: { dx: 0, dy } }), { judges: "drag" }));
+    by(0.1);
+    changed(h, "t", { fillColor: "#3060e0" });
+    by(0);
+    const [t, u] = placeIn(h.live.doc, "g").node.children;
+    expect(t).toEqual({ ...placeIn(doc, "t").node, fillColor: "#3060e0" });
+    expect(u).toBe(placeIn(doc, "u").node);
+  });
+
+  it("nor a group that has another name by then, though all that is in it is the step's own", () => {
+    const h = opened();
+    attach(h, text("t"), text("u"));
+    h.command((doc) => gathered(doc, ["t", "u"], createGroup({ id: "g" })));
+    const { doc } = h.live;
+    const gesture = startGesture(doc, ["g"], h.contextOf(doc));
+    const by = (dy) => h.applyDoc((now) => transformed(now, gesture, perLeaf(doc, { g: { dx: 0, dy } }), { judges: "drag" }));
+    by(0.1);
+    h.applyDoc((now) => renameNode(now, "g", "Words"));
+    by(0);
+    const { node: was } = placeIn(doc, "g");
+    const { node } = placeIn(h.live.doc, "g");
+    expect(node).toEqual({ ...was, name: "Words" });
+    expect(node.children).toBe(was.children);
+  });
+
+  it("nor of what the drag does not move, which stays the one there is by then", () => {
+    const h = opened();
+    attach(h, text("t"), text("u"));
+    h.command((doc) => gathered(doc, ["t", "u"], createGroup({ id: "g" })));
+    changed(h, "u", { opacity: 40 });
+    const { doc } = h.live;
+    const gesture = startGesture(doc, ["t"], h.contextOf(doc));
+    changed(h, "u", { opacity: 60 });
+    changed(h, "u", { opacity: 40 });
+    const was = placeIn(h.live.doc, "u").node;
+    expect(was).not.toBe(placeIn(doc, "u").node);
+    for (const dy of [0.1, 0]) h.applyDoc((now) => transformed(now, gesture, perLeaf(doc, { t: { dx: 0, dy } }), { judges: "drag" }));
+    const [t, u] = placeIn(h.live.doc, "g").node.children;
+    expect([t, u].map((node, i) => node === [placeIn(doc, "t").node, was][i])).toEqual([true, true]);
   });
 });
 

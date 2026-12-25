@@ -4,7 +4,7 @@ import { addAttached, boardOf, featherOf, patchFeather, photoOf, setNodeFields }
 import { copyOf, pasted } from "./clipboard";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { setWords } from "./fieldCommands";
-import { frameOf, placedOf, removeFrame, setHidden } from "./frameCommands";
+import { detachElement, frameOf, placedOf, removeFrame, setHidden } from "./frameCommands";
 import {
   canRename, deleteNodes, deletesOf, hidesOf, kindOf, locksOf, moveSiblings, orderSiblings, renameNode, setLocked, setOpacity, setShown, stepSiblings,
   toggleLocked, toggleShown,
@@ -12,7 +12,7 @@ import {
 import { anchoredAt, attachNode, newText, placeNew, placedAt } from "./newNodes";
 import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
 import { seenLeaves } from "./seenNodes";
-import { opened as openedPhoto } from "./testing/edit";
+import { grab, onOutput, opened as openedPhoto } from "./testing/edit";
 import { attach, pictureOf, place } from "./testing/overPhoto";
 import { EXIF, measure, savedTemplate } from "./testing/todaysFrame";
 import { startGesture, transformed } from "./transformNodes";
@@ -48,6 +48,15 @@ function groupedDoc(options) {
   sound(doc);
   return deepFreeze(doc);
 }
+// And with the template's camera name a node of its own, `model-now`.
+function detachedDoc() {
+  const h = opened();
+  const { doc } = h.live;
+  const { env, blobs, layout: seen } = h.contextOf(doc);
+  const out = deepFreeze(detachElement(doc, "model", { env, blobs, seen, id: "model-now" }));
+  sound(out);
+  return out;
+}
 const childIds = (doc, parentId) => idsOf(childrenOf(doc, parentId));
 const nodeAt = (doc, id) => placeIn(doc, id).node;
 
@@ -81,6 +90,31 @@ describe("kindOf", () => {
     expect(idsOf(h.layoutOf(h.live.doc).resolved.frame)).toContain("frame/scrim");
     expect(kindOf(h.live.doc, "frame/scrim")).toBe("element");
     expect(kindOf(docOf(), "frame/scrim")).toBe(null);
+  });
+
+  it("an element is one that was deleted too, and none of the id it had once it is detached", () => {
+    expect(kindOf(setHidden(docOf(), "model", true), "frame/model")).toBe("element");
+    const doc = detachedDoc();
+    expect([kindOf(doc, "frame/model"), kindOf(doc, "model-now"), kindOf(doc, "frame/lens")]).toEqual([null, "placed", "element"]);
+  });
+});
+
+// Whoever had it chosen has the id it had: a command that waits, a drag that goes on.
+describe("the id an element had before it was detached", () => {
+  it.each([
+    ["deleteNodes", deleteNodes], ["setShown", (doc, ids) => setShown(doc, ids, false)], ["setLocked", (doc, ids) => setLocked(doc, ids, true)],
+    ["setOpacity", (doc, ids) => setOpacity(doc, ids, 40)], ["toggleShown", toggleShown], ["toggleLocked", toggleLocked],
+  ])("is nothing to %s, alone or with others", (_name, command) => {
+    const doc = detachedDoc();
+    expect(command(doc, ["frame/model"])).toBe(doc);
+    const out = command(doc, ["frame/model", "frame/lens", "s"]);
+    sound(out);
+    expect(docEquals(out, command(doc, ["frame/lens", "s"]))).toBe(true);
+  });
+
+  it("is nothing that is shown, locked or deleted", () => {
+    const doc = detachedDoc();
+    expect([hidesOf(doc, ["frame/model"]), locksOf(doc, ["frame/model"]), deletesOf(doc, ["frame/model"])]).toEqual([null, null, false]);
   });
 });
 
@@ -617,14 +651,20 @@ describe("a template hidden after a tool read the layers", () => {
     expect(shownIds()).not.toContain("frame/model");
   });
 
-  // Today's tools left what was hidden since they read it alone. A gesture that goes on does not:
-  // it moves the thing where it is, unseen (transformNodes.js, as in the stage since groups).
-  it.fails.each([["an element of it", "frame/lens", ["frame"]], ["the user's own, itself hidden", "own", ["own"]]])("nor is %s, by a drag that goes on", (_what, id, hide) => {
+  // What is hidden in the middle of a drag is moved by the rest of it, unseen (transformNodes.js):
+  // shown again, it is where it was let go of.
+  it.each([
+    ["an element of it", "frame/lens", ["frame"]], ["the user's own, itself hidden", "own", ["own"]],
+  ])("does not keep %s from being moved by a drag that goes on", (_what, id, hide) => {
     const h = opened();
-    const gesture = startGesture(h.live.doc, [id], h.contextOf(h.live.doc));
+    const shownAgain = () => onOutput(h, id, setShown(h.live.doc, hide, true));
+    const was = shownAgain();
+    const by = grab(h, [id]);
+    by({ dx: 0.02, dy: 0 });
     h.command((doc) => setShown(doc, hide, false));
-    const { doc } = h.live;
-    h.command((now) => transformed(now, gesture, { [id]: { dx: 0.05, dy: 0 } }, { judges: "drag" }));
-    expect(h.live.doc).toBe(doc);
+    by({ dx: 0.05, dy: 0 });
+    h.commitCurrent();
+    expect(shownAgain()).toEqual({ x: expect.closeTo(was.x + 0.05, 12), y: expect.closeTo(was.y, 12) });
+    expect(placeIn(h.live.doc, hide[0]).node.visible).toBe(false);
   });
 });
