@@ -188,6 +188,13 @@ function createTaskStarters({
     return formatJobStatus(job);
   }
 
+  // An import between its row in the catalog and its runner, or null. A catalog
+  // switch waits for it (main.js performSwitch): one that came in between left the
+  // row queued with nothing running it, and every later import of that catalog, a
+  // watched folder's too, waited behind it until the row was given up as stalled
+  // (ten minutes, db/jobs.py).
+  let importLaunch = null;
+
   // The pipeline serializes this check and the launch, and keeps a busy
   // request in its queue until the current import ends.
   async function startImportTask(options, checkCatalog = () => {}, annotationGrant) {
@@ -207,23 +214,33 @@ function createTaskStarters({
     if (current.running) {
       return { ...current, busy: true };
     }
-    const job = await createJob("import", {
-      raw_dirs: rawDirs, image_dirs: imageDirs, mode,
-      ...(annotationGrant ? { annotation_grant: annotationGrant } : {}),
-    },
-      { priority: options?.auto === true ? PRIORITY.auto : PRIORITY.user });
-    checkCatalog();
-    launchSidecarJob(jobArgv.importJob({
-      jobId: job.job_id,
-      mode,
-      rawDirs,
-      imageDirs,
-      generateHd: readAppSettings()?.previews?.generateHd === true,
-      analyzeColors: readAppSettings()?.previews?.analyzeColors !== false,
-      // Auto imports (watched dirs live + catch-up) respect tombstones; a
-      // manual re-import is the user's way to clear one.
-      respectTombstones: options?.auto === true,
-    }));
+    const launch = (async () => {
+      const job = await createJob("import", {
+        raw_dirs: rawDirs, image_dirs: imageDirs, mode,
+        ...(annotationGrant ? { annotation_grant: annotationGrant } : {}),
+      },
+        { priority: options?.auto === true ? PRIORITY.auto : PRIORITY.user });
+      checkCatalog();
+      launchSidecarJob(jobArgv.importJob({
+        jobId: job.job_id,
+        mode,
+        rawDirs,
+        imageDirs,
+        generateHd: readAppSettings()?.previews?.generateHd === true,
+        analyzeColors: readAppSettings()?.previews?.analyzeColors !== false,
+        // Auto imports (watched dirs live + catch-up) respect tombstones; a
+        // manual re-import is the user's way to clear one.
+        respectTombstones: options?.auto === true,
+      }));
+      return job;
+    })();
+    importLaunch = launch;
+    let job;
+    try {
+      job = await launch;
+    } finally {
+      if (importLaunch === launch) importLaunch = null;
+    }
     onImportStarted(job.job_id);
     return formatJobStatus(job);
   }
@@ -640,6 +657,7 @@ function createTaskStarters({
     startImportTask,
     startPreviewTask,
     startAiRepaintTask,
+    importLaunch: () => importLaunch,
     semanticLaunch: () => semanticLaunch,
     semanticInUse: () => !!semanticLaunch || semanticWorkers.size > 0,
     startColorsTask, startVisualTask, startLocalOcrTask, startSemanticTask,
