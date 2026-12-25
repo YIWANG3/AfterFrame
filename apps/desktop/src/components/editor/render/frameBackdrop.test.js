@@ -95,6 +95,29 @@ describe("photo colours", () => {
     expect([hue(p.top), hue(p.bottom)]).toEqual(["b", "b"]);
   });
 
+  // The stage and the file can read the same photo a level apart: the GPU and the CPU do
+  // not round alike. Six in ten pixels in the middle of a hue's bucket, the others on its
+  // edge, in it or out of it by that one level. Taken whole or not at all, they moved the
+  // average by 10 levels, and the colour made of it by 17.
+  it.each([
+    ["yellow and green", [200, 165, 60], [171, 170, 60], [170, 171, 60]],
+    ["green and cyan", [60, 200, 165], [60, 171, 170], [60, 170, 171]],
+    ["red and magenta", [200, 60, 95], [171, 60, 61], [171, 61, 60]],
+  ])("does not jump where a hue's edge pixels differ by one level: %s", (_, middle, inside, outside) => {
+    const size = 20;
+    const photo = (edge) => {
+      const data = new Float32Array(size * size * 4).fill(255);
+      for (let i = 0; i < size * size; i++) data.set(i % 5 < 3 ? middle : edge, i * 4);
+      return data;
+    };
+    const [a, b] = [inside, outside].map((edge) => dominantColor(photo(edge), size, 0, size));
+    a.forEach((v, c) => expect(Math.abs(v - b[c])).toBeLessThan(3));
+    const [p, q] = [inside, outside].map((edge) => paletteFromPixels(photo(edge), size));
+    for (const end of ["top", "bottom"]) {
+      rgbOf(p[end]).forEach((v, c) => expect(Math.abs(v - rgbOf(q[end])[c]), end).toBeLessThanOrEqual(4));
+    }
+  });
+
   it("leaves two ends that already differ alone", () => {
     const p = paletteFromPixels(split(20, [40, 90, 200], [200, 120, 30]), 20);
     expect(colorDelta(rgbOf(p.top), rgbOf(vividHex([40, 90, 200])))).toBeLessThan(1);
