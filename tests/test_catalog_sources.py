@@ -252,6 +252,8 @@ class SourceTest(unittest.TestCase):
             CREATE TABLE assets(asset_id TEXT PRIMARY KEY, asset_type TEXT, canonical_path TEXT, metadata_json TEXT);
             CREATE TABLE asset_tags(asset_id TEXT, tag TEXT, source TEXT);
             INSERT INTO asset_tags VALUES('audio_song','Ambient','file'),('audio_song','Lo-Fi','file');
+            CREATE TABLE collections(collection_id TEXT PRIMARY KEY, name TEXT, kind TEXT, sort_order INTEGER);
+            CREATE TABLE collection_items(collection_id TEXT, asset_id TEXT);
         """)
         with closing(sqlite3.connect(self.src / "catalog.sqlite3")) as db:
             db.executemany("INSERT INTO assets VALUES(?,?,?,?)", [
@@ -295,6 +297,37 @@ class SourceTest(unittest.TestCase):
         moved.with_name("gone.opus").write_bytes(moved.read_bytes() + b"another song")
         stats = self.apply()
         self.assertEqual((stats["added"], stats["offline"]), (1, 0))
+
+    def playlists(self):
+        """Each folder with the one it is in and how many songs it has, in the order of the sidebar."""
+        return self.rows("""SELECT c.name, p.name, (SELECT count(*) FROM collection_items i WHERE i.collection_id=c.collection_id)
+            FROM collections c LEFT JOIN collections p ON p.collection_id=c.parent_collection_id
+            ORDER BY p.name IS NOT NULL, c.sort_order""")
+
+    def test_trackcrate_playlists_become_collections_and_follow_changes(self):
+        self.trackcrate()
+        self.apply()
+        self.assertEqual(self.playlists(), [])
+        # A catalog that was imported before gets its playlists too. One with nothing downloaded yet is empty.
+        self.sql("""
+            INSERT INTO collections VALUES('B','Credits','manual',1),('A','Road','manual',0),('C','Later','manual',2),('D','Rules','smart',3);
+            INSERT INTO collection_items VALUES('A','audio_song'),('A','audio_gone'),('B','audio_song'),('D','audio_song');
+        """)
+        self.assertEqual(self.preview()["stats"]["albums"], 3)
+        self.assertEqual(self.apply()["changed"], 1)
+        self.assertEqual(self.playlists(), [("Songs", None, 0), ("Road", "Songs", 1), ("Credits", "Songs", 1), ("Later", "Songs", 0)])
+        self.assertEqual(self.apply()["changed"], 0)
+        # Renamed there, taken out of one, put in another. What was added here stays.
+        self.db.execute("""INSERT INTO collection_items(collection_id,asset_id)
+            SELECT collection_id, (SELECT asset_id FROM assets) FROM collections WHERE name='Songs'""")
+        self.db.commit()
+        self.sql("""
+            UPDATE collections SET name='Trip' WHERE collection_id='A';
+            DELETE FROM collection_items WHERE collection_id='B';
+            INSERT INTO collection_items VALUES('C','audio_song');
+        """)
+        self.apply()
+        self.assertEqual(self.playlists(), [("Songs", None, 1), ("Trip", "Songs", 1), ("Credits", "Songs", 0), ("Later", "Songs", 1)])
 
     def test_trackcrate_refuses_a_newer_format_a_missing_identity_and_a_write_in_progress(self):
         self.trackcrate()

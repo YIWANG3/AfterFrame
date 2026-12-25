@@ -45,7 +45,8 @@ GitHub 跟踪记录包括 [#710 历史图库切换](https://github.com/YIWANG3/A
 [TrackCrate](https://github.com/YIWANG3/TrackCrate) 是下载和整理音乐的 Mac 应用，只在 macOS 上显示这个来源。选择 `.tccatalog` 包，读取其中的 `catalog.sqlite3`。歌曲留在原来的音乐文件夹，包里没有需要复制的原件。
 
 - 只接受 `tc_info` 中 `format_version` 为 `1` 且有 `catalog_uuid` 的图库。遇到更新的格式时停止，不猜测内容。用 `catalog_uuid` 核对身份。
-- 读取 `assets` 里的音频路径和 `asset_tags` 里的标签。歌曲移动后 `asset_id` 不变，AfterFrame 沿用同一素材。来源没有评分和合集。
+- 读取 `assets` 里的音频路径和 `asset_tags` 里的标签。歌曲移动后 `asset_id` 不变，AfterFrame 沿用同一素材。来源没有评分。
+- 歌单成为合集，放在以图库命名的合集下，按 TrackCrate 里的顺序排列。成员取自 `collection_items`，只有已下载的歌。歌单内的曲目顺序不导入。在 TrackCrate 里改名、增减歌曲后，再次检查时更新。
 - 曲名只存进版本记录。卡片显示文件内嵌的曲名，没有时显示文件名。TrackCrate 的备注、来源链接和尚未下载的歌不导入。
 - 找不到的文件，以及 AfterFrame 不支持的格式（如 AIFF），计入「离线或不支持」。
 
