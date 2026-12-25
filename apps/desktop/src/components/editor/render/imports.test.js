@@ -1,7 +1,8 @@
 // The renderer draws a document's nodes. It imports nothing that turns them into the layers
-// and the state there were before them, or those into nodes: no doc/legacy*.js, no function
-// so named. Those of shared/ are about a picture's turns alone. Its executors are of it too;
-// what is in testing/ is the tests', whose documents are made of such layers.
+// and the state there were before them, or those into nodes, which only a test's fixture and a
+// stored template still are: no module and no function so named. Those of shared/ are about a
+// picture's turns alone. Its executors are of it too; what is in testing/ is the tests'.
+// (Which folders may import those at all: eslint.config.js.)
 
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
@@ -32,7 +33,7 @@ describe("the renderer", () => {
   });
 
   it("would be seen to, by the file it is of or by the name", () => {
-    expect(oldImportsOf('import { fillOf } from "../doc/legacy";\nimport {\n  a,\n  stateFromLegacy,\n} from "../doc/somewhere";\nexport { b } from "../doc/legacyLayers";')).toEqual(["../doc/legacy", "../doc/somewhere", "../doc/legacyLayers"]);
+    expect(oldImportsOf('import { fillOf } from "../doc/legacy";\nimport {\n  a,\n  docFromLegacy,\n} from "../doc/somewhere";\nexport { b } from "../doc/testing/legacyFrame";')).toEqual(["../doc/legacy", "../doc/somewhere", "../doc/testing/legacyFrame"]);
     expect(oldImportsOf('import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";\nimport { editOf } from "./editOf";')).toEqual([]);
   });
 });
