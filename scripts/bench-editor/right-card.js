@@ -18,10 +18,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { PHOTOS, helpers, installSampler, sample, medianOf, fmt, pause, wiggle, CLOCK, cost, openRow, closeEd } = require("./lib");
+const { api, state } = require("./backdoor");
 const { installPlaces, goTo } = require("./places");
 const { installTally, tallied } = require("./tally");
 const { writeLuts } = require("./luts");
-const { api, state, stickerPicture, layerSet, nearOnTheRight, staged } = require("./layer-set");
+const { stickerPicture, layerSet, nearOnTheRight, staged } = require("./layer-set");
 const { launchApp, closeApp, callTool } = helpers;
 
 const REPS = Number(process.env.REPS || 5);

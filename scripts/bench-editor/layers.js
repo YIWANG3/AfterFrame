@@ -20,8 +20,9 @@ const {
   DESKTOP, PHOTOS, helpers, installSampler, sample, counted, medianOf, fmt, pause, wiggle, CLOCK, cost, openRow, closeEd, memory,
   installCanvasRegistry, canvasMemory, canvasSizes,
 } = require("./lib");
+const { api, state, leavesOf, middleIn, putLayers } = require("./backdoor");
 const { installPlaces, goTo } = require("./places");
-const { TEXT, SHADOW, GLOW, STROKE, api, state, stickerPicture, layerSet, nearOnTheRight, staged } = require("./layer-set");
+const { TEXT, SHADOW, GLOW, STROKE, stickerPicture, layerSet, nearOnTheRight, staged } = require("./layer-set");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
@@ -481,16 +482,16 @@ function pastCapLayers(picture, k, y) {
   const s = k.fx;
   return [
     {
-      id: "c6-sticker", type: "sticker", stickerPath: picture, naturalWidth: 3200, naturalHeight: 200, scale: 0.5 * k.sticker,
-      x: 0.5, y: y.sticker, rotation: 0, opacity: 100, zPosition: 0.5, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
+      id: "c6-sticker", type: "image", src: picture, natural: { w: 3200, h: 200 }, scale: 0.5 * k.sticker,
+      anchor: { u: 0.5, v: y.sticker }, rotation: 0, opacity: 100, occlusion: 0.5, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
       shadow: false, glow: false,
     },
     {
-      ...TEXT, id: "c6-hard", text: "A hard shadow, pressed for each piece", x: 0.5, y: y.hard, fontSize: 200 * k.hard, fillColor: "#fffdf5",
+      ...TEXT, id: "c6-hard", text: "A hard shadow, pressed for each piece", anchor: { u: 0.5, v: y.hard }, fontSize: 200 * k.hard, fillColor: "#fffdf5",
       shadow: true, shadowColor: "#e03616", shadowOpacity: 90, shadowX: 5 * k.hard, shadowY: 5 * k.hard, shadowBlur: 0,
     },
     {
-      ...TEXT, id: "c6-fx", text: "Past the cap, drawn sharp at any zoom", x: 0.5, y: y.fx, fontSize: 200 * s, ...SHADOW, ...GLOW, ...STROKE,
+      ...TEXT, id: "c6-fx", text: "Past the cap, drawn sharp at any zoom", anchor: { u: 0.5, v: y.fx }, fontSize: 200 * s, ...SHADOW, ...GLOW, ...STROKE,
       shadowX: SHADOW.shadowX * s, shadowY: SHADOW.shadowY * s, shadowBlur: SHADOW.shadowBlur * s, glowBlur: GLOW.glowBlur * s,
       strokeWidth: STROKE.strokeWidth * s,
     },
@@ -535,9 +536,8 @@ async function pastCapStaged(window, photo, picture, { times, reach, depth }) {
   const s = await state(window);
   const dpr = await window.evaluate(() => devicePixelRatio);
   const stage = { x: vp.x + (s.stageBounds.left ?? 0), y: vp.y, width: s.stageBounds.width, height: s.stageBounds.height };
-  const framed = s.layers.filter((l) => l.fromPreset);
   const put = async (layers) => {
-    await api(window, "setTestLayers", [...framed, ...layers]);
+    await putLayers(window, layers);
     await api(window, "selectLayers", []);
     await window.evaluate(() => document.fonts.ready.then(() => undefined));
     await api(window, "waitForRender");
@@ -700,17 +700,17 @@ function withGroups(doc, groups) {
 
 // Layers with their places and sizes given anew: `k` times as large, at `at(layer, i)`.
 const laidAs = (layers, k, at) => layers.map((layer, i) => ({
-  ...layer, ...(layer.type === "sticker" ? { scale: layer.scale * k } : { fontSize: Math.round(layer.fontSize * k) }), ...at(layer, i),
+  ...layer, ...(layer.type === "image" ? { scale: layer.scale * k } : { fontSize: Math.round(layer.fontSize * k) }), anchor: at(layer, i),
 }));
 
 // Three large ones across the depth field's edge, all behind the subject.
 const threeBehind = (picture) => [
-  { ...TEXT, id: "bench-text-0", text: "Behind it", x: 0.45, y: 0.25, fontSize: 320, zPosition: 0.5, ...SHADOW },
+  { ...TEXT, id: "bench-text-0", text: "Behind it", anchor: { u: 0.45, v: 0.25 }, fontSize: 320, occlusion: 0.5, ...SHADOW },
   {
-    id: "bench-sticker-1", type: "sticker", stickerPath: picture, naturalWidth: 600, naturalHeight: 600, scale: 0.28, x: 0.5, y: 0.5, rotation: 0,
-    opacity: 100, zPosition: 0.5, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, shadow: false, glow: false,
+    id: "bench-sticker-1", type: "image", src: picture, natural: { w: 600, h: 600 }, scale: 0.28, anchor: { u: 0.5, v: 0.5 }, rotation: 0,
+    opacity: 100, occlusion: 0.5, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, shadow: false, glow: false,
   },
-  { ...TEXT, id: "bench-text-2", text: "And this", x: 0.52, y: 0.75, fontSize: 320, zPosition: 0.5, ...STROKE },
+  { ...TEXT, id: "bench-text-2", text: "And this", anchor: { u: 0.52, v: 0.75 }, fontSize: 320, occlusion: 0.5, ...STROKE },
 ];
 
 // The rows: { layers, parts(scene) }, the first of the layers the one that is pressed; a scene
@@ -724,9 +724,9 @@ function rowsTogether(window, picture) {
   // The first above the rest, and no nearer them where it is dragged to: one dragged among
   // others snaps to them, and where it snaps both ways at once nothing is drawn, which would
   // make "one" cheaper than it is.
-  const spread = (n) => laidAs(layerSet(n, picture, { depth: false }), 0.7, ({ x, y }, i) => (i ? { x: 0.5 + (x - 0.5) * 0.7, y: 0.42 + y * 0.4 } : { x: 0.35, y: 0.12 }));
+  const spread = (n) => laidAs(layerSet(n, picture, { depth: false }), 0.7, ({ anchor: { u, v } }, i) => (i ? { u: 0.5 + (u - 0.5) * 0.7, v: 0.42 + v * 0.4 } : { u: 0.35, v: 0.12 }));
   // In a row at the photo's lower edge: the margin under it is 0.15 of its height.
-  const atEdge = laidAs(layerSet(10, picture, { depth: false }), 0.4, (_layer, i) => ({ x: 0.05 + i / 10, y: 0.94 }));
+  const atEdge = laidAs(layerSet(10, picture, { depth: false }), 0.4, (_layer, i) => ({ u: 0.05 + i / 10, v: 0.94 }));
 
   const middleOfLayer = (id) => async () => middleOf(await hitBox(window, id));
   const one = (s, way = DRAG) => ({ name: "one", doc: s.doc, selected: [s.held], at: middleOfLayer(s.held), way, goes: [s.held] });
@@ -882,7 +882,7 @@ async function openGroups(window, photo, layers) {
   const ids = layers.map(({ id }) => id);
   const third = Math.ceil(ids.length / 3);
   const doc = await api(window, "getDocument");
-  const count = (await state(window)).layers.length;
+  const count = leavesOf(await state(window)).length;
   const parts = [{ name: "none", doc }];
   if (await takesSeveral(window)) parts.push({ name: "groups", doc: withGroups(doc, [0, 1, 2].map((i) => ({ id: `${GROUP}-${i}`, ids: ids.slice(i * third, (i + 1) * third), opacity: 50 }))) });
   else console.log("layers", "layers-open-groups", "skipped, not in this build: groups");
@@ -932,7 +932,7 @@ async function main() {
 
     // Typing on the stage, and in the panel, into a plain text on the photo.
     if (wants("type-stage") || wants("type-panel")) {
-      await staged(window, row(STEM), [{ ...TEXT, id: "typed", text: "Typing here", x: 0.5, y: 0.5, fontSize: 160 }], { plain: true });
+      await staged(window, row(STEM), [{ ...TEXT, id: "typed", text: "Typing here", anchor: { u: 0.5, v: 0.5 }, fontSize: 160 }], { plain: true });
       if (wants("type-stage")) await typeStage(env, "type-stage", "typed");
       if (wants("type-panel")) {
         await api(window, "selectLayers", ["typed"]);
@@ -961,7 +961,7 @@ async function main() {
       if (!wants(label)) continue;
       const layers = n === 10 && !plain ? ten : layerSet(n, picture, { depth: !plain });
       await staged(window, row(STEM), layers, { plain, depth });
-      const id = layers.find((l) => l.type === "text" && l.zPosition === 1).id;
+      const id = layers.find((l) => l.type === "text" && l.occlusion === 1).id;
       await segment(label, env, async () => wiggle(window, middleOf(await hitBox(window, id)), 140, 70, 1), 120);
       await closeEd(window);
     }
@@ -970,8 +970,8 @@ async function main() {
     // to the right, then as many back, each way a step.
     if (wants("layers-nudge")) {
       await staged(window, row(STEM), ten, { depth });
-      const { id } = ten.find((l) => l.type === "text" && l.zPosition === 1);
-      const at = async () => (await state(window)).displayLayers.find((l) => l.id === id).x;
+      const { id } = ten.find((l) => l.type === "text" && l.occlusion === 1);
+      const at = async () => middleIn(await state(window), id).x;
       const x0 = await at();
       const hold = async (key) => {
         for (let i = 0; i < 60; i++) { await window.keyboard.down(key); await pause(30); }
@@ -1079,9 +1079,9 @@ async function main() {
     // crop (editorView.zoomViewBy), not the pointer: each run wheels in from the fit, then
     // pans the handle it drags (or the words it types into) into the stage (bringIn).
     if (wants("text-resize") || wants("text-rotate") || wants("type-stage-fx")) {
-      const fx = { ...TEXT, id: "fx", text: "Effects", x: 0.5, y: 0.35, fontSize: 200, ...SHADOW, ...GLOW, ...STROKE };
+      const fx = { ...TEXT, id: "fx", text: "Effects", anchor: { u: 0.5, v: 0.35 }, fontSize: 200, ...SHADOW, ...GLOW, ...STROKE };
       await staged(window, row(STEM), [fx], { frame: "bar-id" });
-      const model = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
+      const model = leavesOf(await state(window)).find(({ type, kind, text }) => type === "text" && kind === "element" && text);
       if (!model) console.log("layers", "text-resize", "bar-id has no words on this photo: its model is left out");
       const dpr = await window.evaluate(() => devicePixelRatio);
       const hundred = WIDTHS[STEM] / ((await state(window)).outputContentRect.width * dpr);
@@ -1165,9 +1165,9 @@ async function main() {
 
     // ST's three stickers (600 × 600, an outline of 64) turned.
     if (wants("sticker-rotate")) {
-      await staged(window, row(STEM), [0.3, 0.5, 0.7].map((x, i) => ({
-        id: `perf-sticker-${i}`, type: "sticker", stickerPath: picture, naturalWidth: 600, naturalHeight: 600,
-        scale: 0.2, x, y: 0.5, rotation: 0, opacity: 100, outlineWidth: 64, outlineColor: "#ffffff", outlineOpacity: 100,
+      await staged(window, row(STEM), [0.3, 0.5, 0.7].map((u, i) => ({
+        id: `perf-sticker-${i}`, type: "image", src: picture, natural: { w: 600, h: 600 },
+        scale: 0.2, anchor: { u, v: 0.5 }, rotation: 0, opacity: 100, outlineWidth: 64, outlineColor: "#ffffff", outlineOpacity: 100,
       })), { plain: true });
       let mark = 0;
       await segment("sticker-rotate", env, async () => {
@@ -1211,11 +1211,11 @@ async function main() {
     // just opened (an edit is not kept between opens), to the layers seen (openedWith).
     if (wants("layers-open")) {
       await staged(window, row(STEM), [], { frame: "bar-id" });
-      const frameLayers = (await state(window)).layers.filter((l) => l.fromPreset);
-      await api(window, "setTestLayers", [...frameLayers, ...layerSet(10 - frameLayers.length, picture, { depth: false })]);
+      const elements = leavesOf(await state(window)).length;
+      await putLayers(window, layerSet(10 - elements, picture, { depth: false }));
       await pause(1500);
       const doc = await api(window, "getDocument");
-      const count = (await state(window)).layers.length;
+      const count = leavesOf(await state(window)).length;
       await closeEd(window);
       const runs = [];
       for (let rep = 0; rep < REPS; rep++) {
@@ -1231,7 +1231,7 @@ async function main() {
       const thirty = layerSet(30, picture);
       for (let rep = 0; rep < REPS; rep++) {
         await staged(window, row(STEM), thirty, { depth });
-        const id = thirty.find((l) => l.type === "text" && l.zPosition === 1).id;
+        const id = thirty.find((l) => l.type === "text" && l.occlusion === 1).id;
         await wiggle(window, middleOf(await hitBox(window, id)), 140, 70, 1);
         await pause(1500);
         console.log("layers", "layers-mem drag-30", `rep ${rep + 1}/${REPS}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)), ...(await canvasMemory(window)) }));

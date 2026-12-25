@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DESKTOP, PHOTOS, helpers, installSampler, medianOf, fmt, pause } = require("./lib");
+const { untilLayers } = require("./backdoor");
 const { goTo } = require("./places");
 const { launchApp, closeApp, closeEditor, waitForEditor, importAndWait, byImagePath } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
@@ -106,7 +107,7 @@ const EDIT = {
     await window.getByTestId("handwriting-generate").click();
     await window.getByTestId("handwriting-candidate-0").waitFor({ timeout: 30_000 });
     await window.getByTestId("handwriting-add").click();
-    await window.waitForFunction(() => window.__afterframeTest.getLayerCount() === 2);
+    await untilLayers(window, 2);
   },
 };
 

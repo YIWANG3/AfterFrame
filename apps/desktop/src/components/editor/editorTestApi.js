@@ -15,14 +15,20 @@ import { editorToolFeatures } from "../../../features/index.js";
 import { affine, d4Dims, d4FromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
-import { isLayer } from "./doc/boardLayers";
-import { boardOf, patchBoard, photoOf } from "./doc/commands";
+import { isLayer, quadOfBox } from "./doc/boardLayers";
+import { boxAbout, nodeSize } from "./doc/boxes";
+import { boardOf, patchBoard, photoOf, setNodeFields, setOcclusion } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { applyTemplate, componentOf, frameOf } from "./doc/frameCommands";
+import { deleteNodes, orderSiblings } from "./doc/layerCommands";
 import { resolveArtboard } from "./doc/layout";
 import { FRAME_ID, fillFromLegacy, fillToLegacy, legacyFromDoc } from "./doc/legacy";
 import { childrenOf, isShownIn, leavesOf, leavesOn, placeIn } from "./doc/nodeTree";
 import { photoDoc } from "./doc/photoDoc";
+import { projectAttached } from "./doc/projectLayers";
+import { seenLeaves } from "./doc/seenNodes";
+import { aspectOf } from "./doc/sides";
+import { putNodes } from "./doc/testing/givenNodes";
 import { isUserTemplate } from "./frameUserTemplates";
 import { mockupImageIfLoaded } from "./mockups";
 import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
@@ -500,6 +506,64 @@ export function nodesOf(doc, env) {
   return entry(boardOf(doc), null);
 }
 
+// Where a node attached to the photo is on the artboard: the history's layout has no box of
+// it. A wash covers the photo.
+function attachedQuad(node, { frames, layout, measure, pictureSize }) {
+  const { box } = layout.photo;
+  if (node.type === "shape") return quadOfBox(box);
+  const { s3 } = frames;
+  const toTarget = affine.mul(affine.translate(box.x, box.y), affine.scale(1 / Math.min(s3.w, s3.h)));
+  const { x, y, ...shown } = projectAttached(node, { frames, toTarget, target: { w: 1, h: 1 } });
+  return boxAbout({ x, y }, nodeSize(shown, { measure, aspect: aspectOf(node, { pictureSize }) }), shown.rotation).quad;
+}
+
+// The picture a node is drawn of, as the renderer has it: a path or a data: URL, or null.
+function pictureOf({ type, src, source, pixels = source }, blobs) {
+  if (type !== "image") return null;
+  return src ?? (pixels.kind === "blob" ? blobs.get(pixels.sha1) : pixels.path) ?? null;
+}
+const isData = (path) => path.startsWith("data:");
+
+/**
+ * What is drawn on the photo and on the artboard of `doc`, the lowest first (doc/seenNodes.js):
+ * each its node with the words, the logo and the colours it is seen with, and besides
+ *   kind: "element" (a template's), "own" (the user's on the artboard) or "attached" (on the photo)
+ *   element, template: which of which template (a component's id) it is; null for the user's own
+ *   picture: "data" or "path", what kind of picture it is drawn of; null for none
+ *   box: where it is, { x, y, w, h } in fractions of the artboard, of its box as it is turned
+ * A data: URL is megabytes, and none of it is here.
+ * @param {object} ctx  boardTransition.contextOf's
+ */
+export function drawnLeavesOf(doc, ctx) {
+  const { layout, blobs } = ctx;
+  const { w: W, h: H } = layout.size;
+  const frame = frameOf(doc);
+  const template = frame ? componentOf(doc, frame).id : null;
+  return seenLeaves(doc, layout).map((node) => {
+    const { src: _src, pixels: _pixels, source, ...fields } = node;
+    const path = pictureOf(node, blobs);
+    const { x, y, w, h } = affine.bbox(layout.boxes[node.id]?.quad ?? attachedQuad(node, ctx));
+    return {
+      ...fields,
+      ...(source && { source: source.path && isData(source.path) ? { ...source, path: null } : source }),
+      kind: node.element ? "element" : node.place ? "own" : "attached",
+      element: node.element ?? null,
+      template: node.element ? template : null,
+      picture: path && (isData(path) ? "data" : "path"),
+      box: { x: x / W, y: y / H, w: w / W, h: h / H },
+    };
+  });
+}
+
+// The photo and the artboard, each without what is in it, and the template's instance as it is
+// stored, hidden too; null for none. Copies.
+function partsOf(doc) {
+  const { children: _onPhoto, ...photo } = photoOf(doc);
+  const { children: _onBoard, ...board } = boardOf(doc);
+  return structuredClone({ photo, board, frame: frameOf(doc) });
+}
+const NO_PARTS = Object.freeze({ photo: null, board: null, frame: null });
+
 // What in a node has rows of its own that can be closed: the groups and a template's instance.
 const openedIn = ({ children = [] }) => children.flatMap((node) => (
   [...(["group", "instance"].includes(node.type) ? [node.id] : []), ...openedIn(node)]
@@ -586,8 +650,9 @@ function cropOnStage({ editorStateRef, cropViewRef, baseSnapshotRef, previewSour
  * @param {object} options
  *   exif: the photo's, with the camera's name in the app
  *   canvas: what of the canvas the user changed since ({ pad, bg } as editorState has them)
+ *   board: the same as the document has it, { pad, fill }
  */
-export function framedLike(live, component, { exif, canvas = null } = {}) {
+export function framedLike(live, component, { exif, canvas = null, board = null } = {}) {
   const photo = photoOf(live);
   const source = live.sources[photo.source.sid];
   let doc = applyTemplate(photoDoc({
@@ -595,9 +660,10 @@ export function framedLike(live, component, { exif, canvas = null } = {}) {
     source,
     photo: { geometry: photo.geometry, adjustments: photo.adjustments },
   }), component, { exif });
-  if (canvas?.pad) doc = patchBoard(doc, { size: { ...boardOf(doc).size, pad: { top: 0, right: 0, bottom: 0, left: 0, ...canvas.pad } } });
-  if (canvas?.bg) doc = patchBoard(doc, { fill: fillFromLegacy(canvas.bg) });
-  return doc;
+  const pad = board?.pad ?? canvas?.pad;
+  const fill = board?.fill ?? (canvas?.bg ? fillFromLegacy(canvas.bg) : null);
+  if (pad) doc = patchBoard(doc, { size: { ...boardOf(doc).size, pad: { top: 0, right: 0, bottom: 0, left: 0, ...pad } } });
+  return fill ? patchBoard(doc, { fill }) : doc;
 }
 
 // The mean colour of what a picture covers, [r, g, b]: a logo's, which is one colour or
@@ -625,6 +691,15 @@ async function inkOf(path) {
   return covered ? sum.map((v) => Math.round(v / covered)) : null;
 }
 
+// The colour of what each of these seen nodes is drawn of (inkOf), by its id.
+async function inksOf(nodes, blobs) {
+  const inks = await Promise.all(nodes.map(async (node) => {
+    const path = pictureOf(node, blobs);
+    return [node.id, path && await inkOf(path)];
+  }));
+  return Object.fromEntries(inks);
+}
+
 // A layer of a frame as the specs compare two of them: in the STORED basis (fractions
 // of the photo as it is turned; sizes in 1/1920 of its width). `picture`: a picture's is
 // there to draw.
@@ -639,6 +714,22 @@ async function frameLayerOf(l, { ink = false } = {}) {
     ...(l.type === "overlay" ? { mode: l.mode, opacity: l.opacity, edge: l.edge, coverage: l.coverage, gradient: l.gradient ?? null } : null),
     ...(ink && l.type === "sticker" && l.stickerPath ? { ink: await inkOf(l.stickerPath) } : null),
   };
+}
+
+// ── Commands of the document ─────────────────────────────────────────────────
+
+const COMMANDS = { setNodeFields, setOcclusion, orderSiblings, deleteNodes };
+
+// What a command makes of the document as it is now, as a step of its own; what waited to be
+// one is one first. → whether it was one: none is where nothing changes.
+function isStep(h, make) {
+  const headOf = () => h.historyRef.current[h.historyIndexRef.current];
+  let before = null;
+  h.command((doc) => {
+    before = headOf();
+    return make(doc);
+  });
+  return headOf() !== before;
 }
 
 // Until `isThere(latest())`, a task at a time.
@@ -780,6 +871,18 @@ export function createEditorTestApi(latest, hooks) {
       const { layers, onBoard } = asWritten(next, h.editRef?.current.doc);
       h.commitLayers((now) => withUnseen(layers(now), now, given.itemKey === h.itemKey ? given.ids : null), { onBoard });
     },
+    // One of COMMANDS on the document as it is now, by its name, done when it returns; the
+    // render follows (waitForRender). → whether it was a step.
+    command: (h, name, ...args) => {
+      if (!Object.hasOwn(COMMANDS, name)) throw new Error(`command: there is no ${JSON.stringify(name)} (${Object.keys(COMMANDS).join(", ")})`);
+      return isStep(h, (doc) => COMMANDS[name](doc, ...args));
+    },
+    // What the user has shown on the photo and on the artboard is these nodes, on each side in
+    // the order given (doc/testing/givenNodes.js): in one step, done when it returns, as
+    // command has it. `add`: with what there is, which stays where it is.
+    putLayers: (h, nodes, { add = false } = {}) => (
+      isStep(h, (doc) => putNodes(doc, nodes, { ...h.editRef.current.transition.contextOf(doc), add }))
+    ),
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
     // The test's depth stands in for the depth engine, saves included, until the editor
@@ -823,7 +926,13 @@ export function createEditorTestApi(latest, hooks) {
       const doc = h.editRef?.current.doc;
       const layout = h.layoutRef?.current;
       const roleOf = doc ? rolesIn(doc) : () => ({ fromPreset: false, presetId: null, presetKey: null });
+      const { doc: shownDoc, transition } = h.edit ?? {};
       return {
+        // The edit as it is now, of its document: the photo's node and the artboard's, each
+        // without what is in it, and the template's instance or null.
+        ...(doc ? partsOf(doc) : NO_PARTS),
+        // What was drawn on them by the last render (drawnLeavesOf).
+        leaves: transition ? drawnLeavesOf(shownDoc, transition.contextOf(shownDoc)) : [],
         // What the right card is at (state/useRightCard.js): "properties", "crop" or "split",
         // and whether that was gone into from a panel, not what the photo was opened in; the
         // page open in Properties, or null; and what it shows (its data-editor-panel): the
@@ -1037,28 +1146,37 @@ export function createEditorTestApi(latest, hooks) {
     redo: (h) => h.redo(),
     // A template laid out on a document of the photo (framedLike), in place of the edit's
     // document, until another is or another photo is opened; nothing of it is an edit.
-    // `canvas`: margins and background as the user set them ({ pad, bg }); `wait`: until
-    // everything it needs has come and it is laid out with it (useLayoutEnv.settle);
-    // `ink`: with the colour of each picture. → { settled, version, measured: how many
-    // widths the DOM was asked for meanwhile, layers (frameLayerOf), canvas (as
+    // `board`: margins and background as the user set them, { pad, fill } (`canvas`: the
+    // same as { pad, bg }); `wait`: until everything it needs has come and it is laid out with
+    // it (useLayoutEnv.settle); `ink`: with the colour of each picture. → { settled, version,
+    // measured: how many widths the DOM was asked for meanwhile, leaves (drawnLeavesOf),
+    // photo, board, frame (as getState has them), layers (frameLayerOf), canvas (as
     // editorState has it) }
-    layoutOfTemplate: async (h, id, { canvas = null, wait = true, ink = false } = {}) => {
+    layoutOfTemplate: async (h, id, { board = null, canvas = null, wait = true, ink = false } = {}) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === id);
       if (!tpl) throw new Error(`layoutOfTemplate: there is no template ${id}`);
       const component = isUserTemplate(tpl) ? componentFromUserTemplate(tpl) : componentFromBuiltin(tpl);
       const before = h.layoutEnv.measured();
-      const make = (doc, exif) => framedLike(doc, component, { exif, canvas });
+      const make = (doc, exif) => framedLike(doc, component, { exif, canvas, board });
       h.layoutEnv.tryOn(make);
       await until(latest, (now) => now.layoutEnv.tried === make && !!now.layoutEnv.layout, "layoutOfTemplate");
       const settled = wait ? await latest().layoutEnv.settle() : null;
       const now = latest();
       const { doc, layout, env } = now.layoutEnv;
       const { width, height } = getSourceDimensions(now.sourceImageRef.current);
-      const read = legacyFromDoc(doc, { s1: { w: width, h: height }, blobs: now.blobs, layout });
+      const s1 = { w: width, h: height };
+      const { blobs } = now;
+      const { measure, pictureSize } = env;
+      const measured = now.layoutEnv.measured() - before;
+      const read = legacyFromDoc(doc, { s1, blobs, layout });
+      const leaves = drawnLeavesOf(doc, { frames: makeFrames(photoOf(doc).geometry, { s1 }), layout, measure, pictureSize, blobs });
+      const inks = ink ? await inksOf(seenLeaves(doc, layout), blobs) : {};
       return {
         settled,
         version: env.version,
-        measured: now.layoutEnv.measured() - before,
+        measured,
+        ...partsOf(doc),
+        leaves: leaves.map((leaf) => (leaf.picture && ink ? { ...leaf, ink: inks[leaf.id] } : leaf)),
         layers: await Promise.all(read.layers.map((l) => frameLayerOf(l, { ink }))),
         canvas: read.state.canvas,
       };
@@ -1070,6 +1188,13 @@ export function createEditorTestApi(latest, hooks) {
       const roleOf = rolesIn(h.editRef.current.doc);
       const ofFrame = h.layersRef.current.map((l) => ({ ...l, ...roleOf(l) })).filter((l) => l.fromPreset);
       return Promise.all(ofFrame.map((l) => frameLayerOf(l, { ink })));
+    },
+    // The mean colour of the picture each of these is drawn of, as last rendered: { [id]:
+    // [r, g, b] }, a logo's that is of one colour or tinted to one; null where there is none.
+    inksOf: async (h, ids) => {
+      const { doc, transition } = h.edit;
+      const inks = await inksOf(seenLeaves(doc, transition.layoutOf(doc)).filter(({ id }) => ids.includes(id)), h.blobs);
+      return Object.fromEntries(ids.map((id) => [id, inks[id] ?? null]));
     },
     // What a frame's resource of `kind` (logos, fonts, stickers, mockups) is asked for
     // from now on comes `how` ms late, or fails ("fail"); null, as it comes again.

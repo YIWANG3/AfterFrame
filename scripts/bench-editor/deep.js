@@ -18,6 +18,7 @@ const {
   DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt, pause, wiggle, CLOCK, cost, openRow, closeEd, memory,
   installCanvasRegistry, canvasMemory,
 } = require("./lib");
+const { state, leavesOf, middleIn, geometryOf, putLayers } = require("./backdoor");
 const { installPlaces, goTo } = require("./places");
 const { writeLuts } = require("./luts");
 const { launchApp, closeApp, callTool } = helpers;
@@ -30,7 +31,6 @@ const REPS = Number(process.env.REPS || 1);
 const FORMAT = process.env.FORMAT || "jpg";
 // How many LUTs are in the library of the sections that use them (reentry, drags).
 const NLUT = Number(process.env.NLUT || 400);
-const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
 
 async function main() {
   const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
@@ -114,15 +114,15 @@ async function main() {
         // text layer drag
         await goTo(window, "layers");
         await pause(400);
-        if (!(await state(window)).layers.length) { await window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame 2026")); await pause(800); }
-        const layer = (await state(window)).layers.at(-1);
+        if (!leavesOf(await state(window)).length) { await window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame 2026")); await pause(800); }
+        const layer = leavesOf(await state(window)).at(-1);
         const wb = await window.locator(`[data-editor-layer-wrapper='${layer.id}']`).boundingBox();
         await window.mouse.click(wb.x + wb.width / 2, wb.y + wb.height / 2);
         await pause(300);
         const lb = await window.locator(`[data-editor-layer-wrapper='${layer.id}']`).boundingBox();
-        const x0 = (await state(window)).layers.at(-1).x;
+        const x0 = middleIn(await state(window), layer.id).x;
         out.textDrag = await cost(cdp, window, () => wiggle(window, { x: lb.x + lb.width / 2, y: lb.y + lb.height / 2 }, 140, 70, 1), 120);
-        out.textDragMoved = x0 !== (await state(window)).layers.at(-1).x || "returned";
+        out.textDragMoved = x0 !== middleIn(await state(window), layer.id).x || "returned";
         // frame: blurred card, zoomed in
         await goTo(window, "frame");
         await pause(1200);
@@ -189,11 +189,11 @@ async function main() {
       for (let i = 1; i <= 20; i++) { await window.mouse.move(c.x + 2 * i, c.y); await pause(10); }
       await window.mouse.up();
       await pause(500);
-      const angle = (await state(window)).freeAngle;
+      const { angle } = geometryOf(await state(window));
       const a = path.join(outDir, "angle-native.jpg");
       const b = path.join(outDir, "angle-canvas.jpg");
       await window.evaluate((p) => window.__afterframeTest.saveAs(p), a);
-      await window.evaluate(() => window.__afterframeTest.setTestLayers([{ id: "perf-clear", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]));
+      await putLayers(window, [{ id: "perf-clear", type: "shape", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
       await pause(600);
       await window.evaluate((p) => window.__afterframeTest.saveAs(p), b);
       const [ma, mb] = [await sharp(a).metadata(), await sharp(b).metadata()];
@@ -373,9 +373,9 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   await frame("bar-id");
   await goTo(window, "layers");
   await pause(800);
-  const text = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
+  const text = leavesOf(await state(window)).find(({ type, kind, text: words }) => type === "text" && kind === "element" && words);
   if (!text) throw new Error("bar-id has no words on this photo (make-photos.js gives them a camera)");
-  const at0 = text && { x: text.x, y: text.y };
+  const at0 = middleIn(await state(window), text.id);
   // Its hit box (the wrapper's first child): a template's text's wrapper is as large as the
   // artboard, and its middle is on the photo (which a drag there pans). The box of the
   // words, whichever draws them (the DOM until R5, the layer canvas after).
@@ -397,8 +397,8 @@ async function drags({ app, window, cdp, row, userDataDir }) {
     for (let i = 1; i <= 10; i++) { await window.mouse.move(from.x + 4 * i, from.y); await pause(16); }
     await window.mouse.up();
     await pause(500);
-    const moved = (await state(window)).layers.find((l) => l.id === text.id);
-    console.log("drags", "text-drag", "template text", text.id, "40 px right:", JSON.stringify(at0), "->", JSON.stringify(moved && { x: moved.x, y: moved.y }));
+    const moved = middleIn(await state(window), text.id);
+    console.log("drags", "text-drag", "template text", text.id, "40 px right:", JSON.stringify(at0), "->", JSON.stringify(moved));
     await api("undo");
     await pause(500);
   }
@@ -411,9 +411,9 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   const png = await sharp({ create: { width: 600, height: 600, channels: 4, background: { r: 40, g: 90, b: 200, alpha: 1 } } })
     .composite([{ input: Buffer.from('<svg width="600" height="600"><circle cx="300" cy="300" r="220" fill="#f0c020"/></svg>') }]).png().toBuffer();
   const sticker = `data:image/png;base64,${png.toString("base64")}`;
-  await api("setTestLayers", [0.3, 0.5, 0.7].map((x, i) => ({
-    id: `perf-sticker-${i}`, type: "sticker", stickerPath: sticker, naturalWidth: 600, naturalHeight: 600,
-    scale: 0.2, x, y: 0.5, rotation: 0, opacity: 100, outlineWidth: 64, outlineColor: "#ffffff", outlineOpacity: 100,
+  await putLayers(window, [0.3, 0.5, 0.7].map((u, i) => ({
+    id: `perf-sticker-${i}`, type: "image", src: sticker, natural: { w: 600, h: 600 },
+    scale: 0.2, anchor: { u, v: 0.5 }, rotation: 0, opacity: 100, outlineWidth: 64, outlineColor: "#ffffff", outlineOpacity: 100,
   })));
   await pause(1200);
   const one = () => window.locator("[data-editor-layer-wrapper='perf-sticker-1']").boundingBox();
@@ -476,10 +476,10 @@ async function thumbs({ window, row }) {
     await pause(400);
     await api("loadTestDepth", depth);
     // Behind the near half (as 131's text): the depth's occlusion is drawn on every thumbnail.
-    await api("setTestLayers", [{
-      id: "perf-behind", type: "text", text: "MMMMMMMM", x: 0.5, y: 0.5, fontSize: 1500, fontFamily: "Plus Jakarta Sans", fontWeight: 800,
+    await putLayers(window, [{
+      id: "perf-behind", type: "text", text: "MMMMMMMM", anchor: { u: 0.5, v: 0.5 }, fontSize: 1500, fontFamily: "Plus Jakarta Sans", fontWeight: 800,
       align: "center", rotation: 0, fillMode: "solid", fillColor: "#ffcc00", fillOpacity: 100, opacity: 100,
-      bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false, zPosition: 0.5,
+      bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false, occlusion: 0.5,
     }]);
     await pause(1500);
     const made0 = await api("getFrameThumbsMade");

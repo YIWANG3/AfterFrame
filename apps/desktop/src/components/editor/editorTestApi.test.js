@@ -9,12 +9,12 @@ import { createTestHooks } from "../../testing/createTestHooks";
 import { testHooksInPlace } from "../../testing/testHooksInPlace";
 import { affine, geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { boardOf, photoOf, setNodeFields } from "./doc/commands";
-import { componentFromBuiltin } from "./doc/components";
+import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
-import { EXIF, envOf } from "./doc/testing/todaysFrame";
+import { EXIF, envOf, savedTemplate } from "./doc/testing/todaysFrame";
 import { gathered } from "./doc/nodeTree";
 import { artboardLayersOf, asWritten, createEditorTestApi, framedLike, nodesOf, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
@@ -622,6 +622,9 @@ describe("a template laid out on a document of the photo", () => {
     const framed = framedLike(live(), template("bar-id"), { exif: CANON, canvas: { pad, bg: { mode: "blur" } } });
     expect(boardOf(framed).size.pad).toEqual({ top: 0, right: 0, bottom: 0.3, left: 0.05 });
     expect(boardOf(framed).fill).toMatchObject({ kind: "derived", mode: "blur" });
+    // The same as the document has them.
+    const { fill } = boardOf(framed);
+    expect(framedLike(live(), template("bar-id"), { exif: CANON, board: { pad, fill } })).toEqual(framed);
     const plain = framedLike(live(), template("bar-id"), { exif: CANON });
     expect(boardOf(plain).fill).toMatchObject({ kind: "solid" });
   });
@@ -641,8 +644,8 @@ describe("a template laid out on a document of the photo", () => {
 
   // The editor of `doc`, whose layout env lays out what it is given to try on at once,
   // with `widths` more asked of the DOM.
-  function trying(doc, { widths = 3, settled = true } = {}) {
-    const env = { measure: (text, { fontPx }) => text.length * fontPx * 0.5, exif: { s1: CANON }, version: 4 };
+  function trying(doc, { widths = 3, settled = true, exif = CANON, env: more } = {}) {
+    const env = { measure: (text, { fontPx }) => text.length * fontPx * 0.5, exif: { s1: exif }, version: 4, ...more };
     let measured = 10;
     const settles = [];
     const bag = {
@@ -652,7 +655,7 @@ describe("a template laid out on a document of the photo", () => {
       layoutEnv: {
         measured: () => measured, tried: null, layout: null,
         tryOn(make) {
-          const laid = make && make(doc, CANON);
+          const laid = make && make(doc, exif);
           measured += make ? widths : 0;
           bag.layoutEnv = { ...bag.layoutEnv, tried: make, doc: laid, env, layout: make && resolveArtboard(laid, env) };
         },
@@ -671,11 +674,24 @@ describe("a template laid out on a document of the photo", () => {
     expect(out.layers.find((l) => l.type === "text" && l.text === "Canon EOS R5")).toMatchObject({ fillColor: expect.any(String), picture: false });
     expect(out.canvas).toMatchObject({ bg: { mode: "solid", color: "#ffffff" }, mockup: null });
     expect(out.canvas.pad.bottom).toBeGreaterThan(0);
+    // The nodes, and the document's own parts, as getState has them.
+    expect(out.leaves.map(({ id, kind, template: of }) => [id, kind, of])).toEqual(out.layers.map(({ id }) => [id, "element", "bar-id"]));
+    expect(out.leaves[0]).toMatchObject({ text: "Canon EOS R5", picture: null, box: { x: expect.any(Number) } });
+    expect(out).toMatchObject({ board: { size: { pad: { bottom: expect.any(Number) } }, fill: { kind: "solid" } }, photo: { id: "photo" }, frame: { id: "frame" } });
+    expect((await api.layoutOfTemplate("bar-id", { board: { pad: { bottom: 0.4 } } })).board.size.pad).toEqual({ top: 0, right: 0, bottom: 0.4, left: 0 });
     // Once more, without waiting.
     expect((await api.layoutOfTemplate("bar-id", { wait: false })).settled).toBe(null);
-    expect(settles).toHaveLength(1);
+    expect(settles).toHaveLength(2);
     api.layOutTheEdit();
     expect(bag.layoutEnv.tried).toBe(null);
+  });
+
+  it("layoutOfTemplate gives each picture's colour where it is asked for", async () => {
+    drawnRed();
+    const { api } = trying(live(), { exif: EXIF["Canon R5"], env: envOf(EXIF["Canon R5"]) });
+    const inks = ({ leaves }) => leaves.map((leaf) => ("ink" in leaf ? leaf.ink : leaf.type));
+    expect(inks(await api.layoutOfTemplate("bar-id", { ink: true }))).toEqual(["text", "text", [200, 10, 20]]);
+    expect(inks(await api.layoutOfTemplate("bar-id"))).toEqual(["text", "text", "image"]);
   });
 
   it("layoutOfTemplate says so when there is no such template, or it was not laid out with everything", async () => {
@@ -829,6 +845,195 @@ describe("what the specs read and write of the layers", () => {
     const of = (at) => artboardLayersOf(at, resolveArtboard(at, { ...envOf(EXIF["Canon R5"]), version: 1 }));
     expect(of(doc)).toEqual(flat.map((layer) => ({ ...layer, parent: { mine: "g", other: "h" }[layer.id] ?? null })));
     expect(of(setNodeFields(doc, "h", { visible: false })).map(({ id, shown, box }) => [id, shown, !!box]).slice(-2)).toEqual([["mine", false, false], ["other", false, false]]);
+  });
+});
+
+// Every picture there is, red where it covers. → what of was drawn.
+function drawnRed() {
+  const drawn = [];
+  vi.stubGlobal("Image", class {
+    naturalWidth = 4;
+    naturalHeight = 2;
+    async decode() { drawn.push(this.src); }
+  });
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [200, 10, 20, 255, 0, 0, 0, 0] }) }) }) });
+  return drawn;
+}
+
+describe("the nodes, as the specs read and write them", () => {
+  const MIDDLE = { u: 0.5, v: 0.5 };
+  const words = (id, more) => ({ id, type: "text", text: id, fontFamily: "Inter", fontSize: 90, anchor: MIDDLE, ...more });
+  const cat = (id, more) => ({ id, type: "image", src: "/cat.png", natural: { w: 900, h: 300 }, anchor: MIDDLE, scale: 0.3, ...more });
+  const placed = ({ anchor: _anchor, scale: _scale, ...node }) => ({ ...node, at: [0.5, 0.97], ...(node.type === "image" ? { height: 0.04 } : { fontSize: 20 }) });
+  const BAR = ["frame/model", "frame/lens", "frame/logo"];
+
+  // The editor on a photo, in a template or not; `render` is React's, without which what was
+  // rendered stays as it was.
+  function opened({ template = null, component = template && componentFromBuiltin({ id: template }), exif = EXIF["Canon R5"] } = {}) {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(exif), version: 1 }) });
+    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    if (component) edits.applyTemplate(component, { exif });
+    const handles = {
+      lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, blobs: edits.blobs, edit: edits.live,
+      editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
+      historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
+      editorStateRef: { get current() { return edits.state; } }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      layers: [], displayLayers: [], selectedIds: [],
+    };
+    const api = buildEditorTestApi(handles, () => handles);
+    return {
+      edits, api,
+      render: () => { handles.edit = edits.live; },
+      leaves: () => {
+        handles.edit = edits.live;
+        return api.getState().leaves;
+      },
+    };
+  }
+  const ids = (nodes) => nodes.map(({ id }) => id);
+
+  it("photo, board and frame are the document's as it is now, without what is in them, and copies", () => {
+    const { edits, api } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), placed(words("b"))]);
+    const { children: _onPhoto, ...photoNode } = photoOf(edits.live.doc);
+    const { children: _onBoard, ...board } = boardOf(edits.live.doc);
+    const state = api.getState();
+    expect(state).toMatchObject({ photo: photoNode, board, frame: frameOf(edits.live.doc) });
+    expect([state.photo, state.board].some((node) => "children" in node)).toBe(false);
+    state.board.size.pad.bottom = 9;
+    expect(api.getState().board).toEqual(board);
+    // The template that is hidden is still there.
+    edits.command((doc) => setNodeFields(doc, "frame", { visible: false }));
+    expect(api.getState().frame).toMatchObject({ id: "frame", visible: false });
+    expect(opened().api.getState().frame).toBeNull();
+  });
+
+  it("leaves are what the last render drew, the lowest first, each with whose it is", () => {
+    const { api, render, leaves } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), { id: "w", type: "shape", mode: "solid", color: "#000000", opacity: 60, coverage: 1 }, placed(words("b"))]);
+    expect(ids(api.getState().leaves)).toEqual(BAR);
+    render();
+    expect(leaves().map(({ id, kind, element, template }) => [id, kind, element, template])).toEqual([
+      ["a", "attached", null, null], ["w", "attached", null, null],
+      ["frame/model", "element", "model", "bar-id"], ["frame/lens", "element", "lens", "bar-id"], ["frame/logo", "element", "logo", "bar-id"],
+      ["b", "own", null, null],
+    ]);
+  });
+
+  it("leaves have the words and the colours they are seen with, and no pixels", () => {
+    const { api, leaves } = opened({ template: "bar-id" });
+    api.putLayers([
+      words("bound", { bind: { content: "{camera_model}", from: "driver", resolved: "old" } }), cat("file"), cat("data", { src: "data:dot" }),
+      placed(cat("own", { src: "data:dot" })),
+    ]);
+    const of = Object.fromEntries(leaves().map((leaf) => [leaf.id, leaf]));
+    expect([of.bound.text, of["frame/model"].text]).toEqual(["Canon EOS R5", "Canon EOS R5"]);
+    expect(["bound", "file", "data", "own", "frame/logo", "frame/model"].map((id) => of[id].picture)).toEqual([null, "path", "data", "data", "data", null]);
+    expect(JSON.stringify(leaves())).not.toMatch(/data:/);
+    expect(of.file.source).toEqual({ kind: "file", path: "/cat.png" });
+  });
+
+  it("a user's template that was edited to have its sticker as a data: URL gives no pixels either", () => {
+    const template = savedTemplate();
+    const layers = template.layers.map((layer) => (layer.stickerPath ? { ...layer, stickerPath: "data:cat" } : layer));
+    const leaves = opened({ component: componentFromUserTemplate({ ...template, layers }) }).leaves();
+    expect(leaves.filter(({ picture }) => picture === "data").map(({ source }) => source.path)).toContain(null);
+    expect(JSON.stringify(leaves)).not.toMatch(/data:/);
+  });
+
+  it("leaves are where they are laid out, in fractions of the artboard, what is on the photo too", () => {
+    const { edits, api, leaves } = opened({ template: "bar-id" });
+    api.putLayers([
+      words("a", { anchor: { u: 0.2, v: 0.3 }, rotation: 20 }), cat("cat"), { id: "w", type: "shape", mode: "solid", color: "#000000", coverage: 1 }, placed(words("b")),
+    ]);
+    const { artboardLayers } = api.getState();
+    const { boxes, size } = resolveArtboard(edits.live.doc, { ...envOf(EXIF["Canon R5"]), version: 1 });
+    for (const { id, kind, box } of leaves()) {
+      const { x, y, w, h } = affine.bbox(boxes[id].quad);
+      const fractions = { x: x / size.w, y: y / size.h, w: w / size.w, h: h / size.h };
+      expect(box, id).toEqual(Object.fromEntries(Object.entries(fractions).map(([key, value]) => [key, expect.closeTo(value, 9)])));
+      if (kind !== "attached") expect(box).toEqual(artboardLayers.find((layer) => layer.id === id).box);
+    }
+  });
+
+  it("leaves are without what is hidden and a logo there is none of", () => {
+    const { edits, api, leaves } = opened({ template: "bar-id", exif: UNKNOWN_CAMERA });
+    api.putLayers([words("a"), words("b"), placed(words("c")), placed(words("d"))]);
+    edits.command((doc) => setNodeFields(gathered(doc, ["c", "d"], createGroup({ id: "g", visible: false })), "a", { visible: false }));
+    expect(ids(leaves())).toEqual(["b", "frame/model", "frame/lens"]);
+    edits.command((doc) => setNodeFields(doc, "frame", { visible: false }));
+    expect(ids(leaves())).toEqual(["b"]);
+  });
+
+  it("putLayers is one step, done when it returns, and none where nothing changes", () => {
+    const { edits, api } = opened();
+    const steps = edits.steps.length;
+    expect(api.putLayers([words("a"), cat("b")])).toBe(true);
+    expect([edits.steps.length, ids(photoOf(edits.live.doc).children)]).toEqual([steps + 1, ["a", "b"]]);
+    expect(api.putLayers([words("a"), cat("b")])).toBe(false);
+    expect(api.putLayers([words("c")], { add: true })).toBe(true);
+    expect([edits.steps.length, ids(photoOf(edits.live.doc).children)]).toEqual([steps + 2, ["a", "b", "c"]]);
+    expect(edits.problems).toEqual([]);
+    edits.undo();
+    edits.undo();
+    expect(photoOf(edits.live.doc).children).toEqual([]);
+  });
+
+  it("putLayers has the pixels of a data: URL kept with the edit, over steps without them", () => {
+    const { edits, api } = opened();
+    api.putLayers([cat("a", { src: "data:one" })]);
+    api.putLayers([cat("a", { src: "data:two" })]);
+    api.putLayers([]);
+    edits.undo();
+    edits.undo();
+    const [{ source }] = photoOf(edits.live.doc).children;
+    expect(edits.blobs.get(source.sha1)).toBe("data:one");
+  });
+
+  it("putLayers throws of what is no node, and does nothing", () => {
+    const { edits, api } = opened();
+    const { doc } = edits.live;
+    expect(() => api.putLayers([words("a", { x: 0.5 })])).toThrow(/putLayers: "a" has x/);
+    expect([edits.live.doc, edits.steps.length]).toEqual([doc, 1]);
+  });
+
+  it("command makes one of the document's commands a step, says whether it was one, and knows no other", () => {
+    const { edits, api } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), words("b")]);
+    const steps = edits.steps.length;
+    const node = (id) => photoOf(edits.live.doc).children.find((child) => child.id === id);
+    expect(api.command("setNodeFields", "a", { opacity: 40 })).toBe(true);
+    expect(api.command("setNodeFields", "a", { opacity: 40 })).toBe(false);
+    expect(api.command("setOcclusion", "a", 0.5)).toBe(true);
+    expect(node("a")).toMatchObject({ opacity: 40, occlusion: { z: 0.5 } });
+    expect(api.command("orderSiblings", "photo", ["b", "a"])).toBe(true);
+    expect(ids(photoOf(edits.live.doc).children)).toEqual(["b", "a"]);
+    expect(api.command("deleteNodes", ["b", "frame/lens"])).toBe(true);
+    expect([ids(photoOf(edits.live.doc).children), frameOf(edits.live.doc).hidden]).toEqual([["a"], ["lens"]]);
+    expect(edits.steps.length).toBe(steps + 4);
+    for (const name of ["removeNode", "toString"]) expect(() => api.command(name, "a")).toThrow(new RegExp(`there is no "${name}" \\(setNodeFields, setOcclusion, orderSiblings, deleteNodes\\)`));
+    expect(edits.steps.length).toBe(steps + 4);
+  });
+
+  it("a run of edits that waited to be a step is one before a command, which says it of its own", () => {
+    const { edits, api } = opened();
+    api.putLayers([words("a")]);
+    const steps = edits.steps.length;
+    edits.commandCoalesced("typing", (doc) => setNodeFields(doc, "a", { text: "typed" }));
+    expect(api.command("setNodeFields", "a", { text: "typed" })).toBe(false);
+    expect(edits.steps.length).toBe(steps + 1);
+  });
+
+  it("inksOf has the colour of what a logo is drawn of, and null of what has no picture", async () => {
+    const drawn = drawnRed();
+    const { api, render } = opened({ template: "bar-id" });
+    api.putLayers([words("a")]);
+    render();
+    expect(await api.inksOf(["frame/logo", "a", "none"])).toEqual({ "frame/logo": [200, 10, 20], a: null, none: null });
+    expect(drawn).toEqual([expect.stringMatching(/^data:logo,canon/)]);
   });
 });
 
