@@ -153,87 +153,8 @@ jobs:
             /*
             !/docs/assets/
           sparse-checkout-cone-mode: false
-      - if: runner.environment == 'github-hosted'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: services/sidecar/pyproject.toml
-      # The mini has a Python 3.12 of its own on the runner's PATH (uv's, as
-      # the Mac build bundles): setup-python's Mac builds install with sudo.
-      # A fresh environment each run, so nothing one run installed is left for
-      # the next; pip's own cache stays on the mini.
-      - name: Python 3.12 (Mac mini)
-        if: runner.environment == 'self-hosted'
-        run: |
-          python3.12 -m venv "$RUNNER_TEMP/python"
-          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - name: Install Python sidecar
-        run: python -m pip install -e "services/sidecar[dev]"
-      # Photo metadata is read with ExifTool (scripts/fetch-exiftool.mjs).
-      - name: Cache ExifTool
-        uses: actions/cache@v4
-        with:
-          path: |
-            apps/desktop/native/.cache/Image-ExifTool-13.59.tar.gz
-            apps/desktop/native/.cache/exiftool-13.59_64.zip
-          key: exiftool-13.59-${{ runner.os }}
-      - name: Fetch ExifTool
-        run: node apps/desktop/scripts/fetch-exiftool.mjs
-      - name: Install desktop dependencies
-        run: npm ci --prefix apps/desktop
-      # Electron 43 has no postinstall: its binary is fetched on first launch,
-      # by every test process, straight from GitHub's release CDN, and a 504
-      # there failed the whole suite twice on 2026-11-08 (#266). Fetch it once
-      # here, with retries (scripts/fetch-electron.mjs), and keep the archive
-      # between runs: a later run never asks GitHub at all.
-      - name: Cache Electron
-        uses: actions/cache@v4
-        with:
-          path: apps/desktop/native/.cache/electron
-          key: electron-${{ hashFiles('apps/desktop/node_modules/electron/package.json') }}-${{ runner.os }}
-      - name: Fetch Electron
-        run: npm run fetch:electron --prefix apps/desktop
-        env:
-          # For the script's API fallback: anonymous API calls run out on a shared runner IP.
-          GITHUB_TOKEN: ${{ github.token }}
-      # The Swift and Objective-C helpers take 45 s to compile, the same in
-      # every shard. Kept by what goes into them: the sources, the build script
-      # (with mac-builds.cjs, which it reads), the Node-API headers and Xcode.
-      - name: Read the Xcode build
-        id: xcode
-        run: echo "build=$(plutil -extract ProductBuildVersion raw /Applications/Xcode.app/Contents/version.plist)" >> "$GITHUB_OUTPUT"
-      - name: Cache the native tools
-        id: native
-        uses: actions/cache@v4
-        with:
-          path: |
-            apps/desktop/native/bin
-            apps/desktop/native/.cache/dev-build.json
-          key: native-bin-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/desktop/native/*.swift', 'apps/desktop/native/*.mm', 'apps/desktop/native/*.h', 'apps/desktop/scripts/build-native.sh', 'apps/desktop/scripts/lib/native-build.mjs', 'apps/desktop/mac-builds.cjs', 'apps/desktop/node_modules/node-api-headers/package.json') }}
-      - name: Build native tools
-        if: steps.native.outputs.cache-hit != 'true'
-        run: npm run build:native --prefix apps/desktop
-      - name: Verify built or restored native tools
-        run: npm run check:native --prefix apps/desktop
-      # The depth model for 07-depth (scripts/fetch-models.mjs), from the
-      # `models` release: it isn't committed. Only depth: the face model is
-      # the nightly's. Cached by the file that pins it; after the native
-      # tools, so its compute-depth self-test runs.
-      - name: Cache the depth model archive
-        uses: actions/cache@v4
-        with:
-          path: apps/desktop/native/.cache/DepthAnythingV2SmallF16-*.mlpackage.tar.gz
-          key: depth-model-${{ hashFiles('apps/desktop/scripts/bundled-models.mjs') }}
-      - name: Fetch the depth model
-        run: npm run fetch:models --prefix apps/desktop -- depth
-      - name: Build renderer
-        run: npm run build --prefix apps/desktop
+      - name: Prepare the machine
+        uses: ./.github/actions/e2e-setup
       # The whole suite, e2e/*.spec.js: a new spec is in CI the moment it is
       # added. A spec that cannot run on the GitHub macOS VM skips itself with
       # test.skip(process.env.CI, reason) and runs locally only — today
@@ -441,68 +362,8 @@ jobs:
       GIT_CONFIG_VALUE_0: "false"
     steps:
       - uses: actions/checkout@v4
-      - if: runner.environment == 'github-hosted'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: services/sidecar/pyproject.toml
-      # The PC has its own Python 3.12: setup-python's Windows builds run the
-      # installer, which replaces one of the same version already there. A
-      # fresh environment each run, as on the Mac mini.
-      - name: Python 3.12 (Windows PC)
-        if: runner.environment == 'self-hosted'
-        run: |
-          py -3.12 -m venv "$env:RUNNER_TEMP\python"
-          "$env:RUNNER_TEMP\python\Scripts" >> $env:GITHUB_PATH
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - name: Install Python sidecar
-        run: python -m pip install -e "services/sidecar[dev]"
-      - name: Cache ExifTool
-        uses: actions/cache@v4
-        with:
-          path: |
-            apps/desktop/native/.cache/Image-ExifTool-13.59.tar.gz
-            apps/desktop/native/.cache/exiftool-13.59_64.zip
-          key: exiftool-13.59-${{ runner.os }}
-      - name: Fetch ExifTool
-        run: node apps/desktop/scripts/fetch-exiftool.mjs
-      - name: Cache FFmpeg
-        uses: actions/cache@v4
-        with:
-          path: apps/desktop/native/.cache/ffmpeg-n9.0.2-17-g2a571b6068-win64-lgpl-shared-9.0.zip
-          key: ffmpeg-n9.0.2-17-g2a571b6068-${{ runner.os }}
-      - name: Fetch FFmpeg
-        run: node apps/desktop/scripts/fetch-ffmpeg.mjs
-      # The harness (relocateFixturePaths) and eight specs query the catalog
-      # with the sqlite3 command line, which Windows doesn't have.
-      - name: Install the sqlite3 command line
-        run: |
-          if (-not (Get-Command sqlite3 -ErrorAction SilentlyContinue)) { choco install sqlite -y --no-progress }
-          sqlite3 -version
-      - name: Install desktop dependencies
-        run: npm ci --prefix apps/desktop
-      # Electron 43 has no postinstall: its binary is fetched on first launch,
-      # by every test process, straight from GitHub's release CDN, and a 504
-      # there failed the whole suite twice on 2026-11-08 (#266). Fetch it once
-      # here, with retries (scripts/fetch-electron.mjs), and keep the archive
-      # between runs: a later run never asks GitHub at all.
-      - name: Cache Electron
-        uses: actions/cache@v4
-        with:
-          path: apps/desktop/native/.cache/electron
-          key: electron-${{ hashFiles('apps/desktop/node_modules/electron/package.json') }}-${{ runner.os }}
-      - name: Fetch Electron
-        run: npm run fetch:electron --prefix apps/desktop
-        env:
-          # For the script's API fallback: anonymous API calls run out on a shared runner IP.
-          GITHUB_TOKEN: ${{ github.token }}
-      - name: Build renderer
-        run: npm run build --prefix apps/desktop
+      - name: Prepare the machine
+        uses: ./.github/actions/e2e-setup
       # One retry: imports of thousands of tiny files run about five times
       # slower here than on the Mac runner, and a spec timed to the Mac can
       # miss by seconds. A spec that passes on its retry is listed as flaky.

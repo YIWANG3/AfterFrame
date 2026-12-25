@@ -60,6 +60,8 @@ research/
 
 # playwright
 apps/desktop/e2e/.artifacts/
+# what npm run e2e:remote brought back
+apps/desktop/e2e/.remote/
 apps/desktop/playwright-report/
 apps/desktop/test-results/
 

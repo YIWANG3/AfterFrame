@@ -31,6 +31,9 @@ import { pathToFileURL } from "node:url";
 
 const RECENT_MS = 24 * 60 * 60 * 1000;
 
+// `npm run e2e:remote`: a few named specs, minutes long.
+const ON_REQUEST = ".github/workflows/e2e-on-request.yml";
+
 export const MAC = {
   title: "Mac",
   variable: "MAC_E2E_RUNNER",
@@ -135,6 +138,9 @@ function choosing(pool, run, jobs, runId) {
 }
 
 // Every job of the repository's queued and running runs, but this run's.
+// Specs run on request don't make a machine busy: a suite is better off
+// behind them than at GitHub, where 28 of 67 Mac jobs never got a machine
+// (2026-12-22 to 24). `onRequest` says one is on our machine.
 export async function readJobs(pool, { base, repo, token, runId }) {
   const get = api({ base, repo, token });
   const runs = new Map();
@@ -144,12 +150,18 @@ export async function readJobs(pool, { base, repo, token, runId }) {
   runs.delete(String(runId));
   const jobs = [];
   let earlierRoute = false;
+  let onRequest = false;
   for (const [id, run] of runs) {
     const batch = await get(`actions/runs/${id}/jobs?filter=latest&per_page=100`);
+    if (run.path === ON_REQUEST) {
+      onRequest ||= countBusy(batch.jobs, pool).oursBusy > 0;
+      jobs.push(...batch.jobs.filter(({ labels }) => !labels?.includes(pool.label)));
+      continue;
+    }
     earlierRoute ||= choosing(pool, run, batch.jobs, runId);
     jobs.push(...batch.jobs);
   }
-  return { jobs, earlierRoute };
+  return { jobs, earlierRoute, onRequest };
 }
 
 // The other system can still be running after our machine finishes. Check
@@ -199,8 +211,8 @@ export async function route(pool, env) {
   if (!fork && mode === "auto") {
     const options = { ...where, token: env.GITHUB_TOKEN, runId: env.GITHUB_RUN_ID };
     try {
-      const { jobs, earlierRoute } = await readJobs(pool, options);
-      Object.assign(state, countBusy(jobs, pool), { earlierRoute });
+      const { jobs, earlierRoute, onRequest } = await readJobs(pool, options);
+      Object.assign(state, countBusy(jobs, pool), { earlierRoute, onRequest });
       const enoughHosted = pool.hostedLimit - state.hostedBusy >= pool.shards;
       if (!env.RUNNER_STATUS_TOKEN && !state.earlierRoute && state.oursBusy === 0 && enoughHosted) {
         state.recent = await recentlyActive(pool, options, jobs);
@@ -213,7 +225,7 @@ export async function route(pool, env) {
     try {
       const ours = await readOurs(pool, { ...where, token: env.RUNNER_STATUS_TOKEN });
       state.online = ours.online;
-      if (ours.busy && state.oursBusy === 0) state.oursBusy = 1;
+      if (ours.busy && state.oursBusy === 0 && !state.onRequest) state.oursBusy = 1;
     } catch (error) {
       console.log(`::warning::The status of ${pool.ours} couldn't be read: ${error.message}`);
       if (mode === "auto") return { ours: false, why: `the status of ${pool.ours} couldn't be read`, state };

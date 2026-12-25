@@ -147,6 +147,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // Supersession: every browse takes the next id; a response whose id is no
   // longer current is dropped. The later request always wins, whoever sent it.
   const browserRequestIdRef = useRef(0);
+  // The last browse to read a page rather than every row, unless its answer
+  // was the end of them: while it is the latest, more may be to come than
+  // browserHasMore, drawn before it landed, says. 0 for none.
+  const pageRequestRef = useRef(0);
   // Key of the scope the grid currently shows. The browse effect compares the
   // rendered scope against it; a reveal that loads a scope itself sets it
   // first so the effect does not browse the same destination again.
@@ -339,7 +343,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // must not discard selections or fetch the intervening pages.
   const browseCurrentScope = useEffectEvent(() => {
     if (scopeKey === loadedScopeRef.current) {
-      if (dense && indexedKey !== scopeKey && browserHasMore) {
+      // All there was may be loaded, and a refresh that began before the zoom
+      // still bring a first page of more.
+      const pageComing = pageRequestRef.current && pageRequestRef.current === browserRequestIdRef.current;
+      if (dense && indexedKey !== scopeKey && (browserHasMore || pageComing)) {
         // Zoom itself changes no photos. Keep any earlier invalidations.
         void loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds: [] });
       }
@@ -499,7 +506,19 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // answer lands, keep every changed ID. null invalidates the whole scope.
   const pendingChangesRef = useRef(new Set());
 
-  async function loadBrowser({ scope: target, append = false, preserveView = false, changedIds = null }) {
+  // A browse goes by the view as it is when the browse starts, not as it was
+  // in the render its caller comes from. Many a refresh waits for something
+  // first: how a job went, the counts, a check of the disk, a reveal. One
+  // that had begun before the user zoomed out to the contact sheet then read
+  // a single page of cards, in place of the read of every row the zoom had
+  // asked for, and the sheet stayed at its first 180 photos.
+  const browseViewRef = useRef(null);
+  browseViewRef.current = browseView;
+  function loadBrowser(options) {
+    return browseViewRef.current(options);
+  }
+
+  async function browseView({ scope: target, append = false, preserveView = false, changedIds = null }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -535,6 +554,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const refresh = preserveView && key === loadedScopeRef.current && !append;
       const expanding = refresh && dense && indexedKey !== key && browserHasMore;
       const expanded = !append && (dense || (refresh && indexedKey === key));
+      pageRequestRef.current = expanded ? 0 : requestId;
       // Imports add IDs. Targeted writes also invalidate the supplied IDs.
       // When the writer cannot name the rows it changed, reload metadata.
       if (refresh) {
@@ -578,7 +598,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
-      setBrowserHasMore(!expanded && served === (append ? PAGE_SIZE : pageLimit));
+      const more = !expanded && served === (append ? PAGE_SIZE : pageLimit);
+      if (!more) pageRequestRef.current = 0;
+      setBrowserHasMore(more);
       if (append) {
         setItems((current) => appendPage(current, payload));
       } else {
