@@ -54,6 +54,35 @@ test("switching catalogs during import startup cannot create a row or launch a r
   }
 });
 
+test("a catalog switch can wait for an import's row and runner: importLaunch covers the hand-off, also a failed one", async () => {
+  let answer;
+  const launched = [];
+  const tasks = starters({
+    commands: { latestJob: async () => null, createJob: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }) },
+    launchSidecarJob: (argv) => { launched.push(argv); },
+  });
+  const options = { mode: "processed_only", imageDirs: ["/watched"] };
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  assert.equal(tasks.importLaunch(), null);
+
+  const start = tasks.startImportTask(options);
+  await turn();
+  const launch = tasks.importLaunch();
+  assert.ok(launch, "the row is asked for, the runner not started");
+  answer.resolve({ job_id: "job", status: "queued" });
+  await launch;
+  assert.equal(launched.length, 1, "whoever waited finds the runner started");
+  assert.equal((await start).jobId, "job");
+  assert.equal(tasks.importLaunch(), null);
+
+  const failing = assert.rejects(tasks.startImportTask(options), /no row/);
+  await turn();
+  answer.reject(new Error("no row"));
+  await failing;
+  assert.equal(tasks.importLaunch(), null, "a failed one doesn't hold up a switch");
+  assert.equal(launched.length, 1);
+});
+
 test("resumeJob: people_index goes through the people worker relaunch, everything else resumes in the sidecar", async () => {
   const sidecar = [];
   const people = [];
