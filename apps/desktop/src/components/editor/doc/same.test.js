@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { near, sameCrop, sameFill, sameGradient, sameLut, whole } from "./same";
+import { near, sameCrop, sameGradient, sameLut, whole } from "./same";
 
 // Both ways round.
 const expectSame = (same, a, b, expected, what) => {
@@ -83,28 +83,5 @@ describe("sameGradient", () => {
     expectSame(sameGradient, plain, GRADIENT, false);
     expectSame(sameGradient, null, undefined, true);
     expectSame(sameGradient, plain, null, false);
-  });
-});
-
-describe("sameFill", () => {
-  const SOLID = { color: "#ffffff", kind: "solid" };
-  const PALETTE = { color: "#ffffff", kind: "derived", from: "photo", mode: "palette" };
-
-  it("is by what it is, and by all it keeps", () => {
-    expectSame(sameFill, SOLID, { ...SOLID }, true);
-    const others = { kind: "gradient", color: "#000000", blur: 20, angle: 45, gradient: GRADIENT };
-    for (const [key, value] of Object.entries(others)) expectSame(sameFill, SOLID, { ...SOLID, [key]: value }, false, key);
-    expectSame(sameFill, { ...SOLID, gradient: GRADIENT }, { ...SOLID, gradient: structuredClone(GRADIENT) }, true);
-  });
-
-  it("made of the photo is by what is made of it, whichever photo it says", () => {
-    expectSame(sameFill, PALETTE, { ...PALETTE, from: "another" }, true);
-    expectSame(sameFill, PALETTE, { ...PALETTE, mode: "blur" }, false);
-    expectSame(sameFill, PALETTE, SOLID, false);
-  });
-
-  it("is of none and none, and of nothing else", () => {
-    expectSame(sameFill, null, undefined, true);
-    expectSame(sameFill, SOLID, null, false);
   });
 });

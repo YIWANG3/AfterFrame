@@ -8,13 +8,12 @@ import {
 } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID, PHOTO_ID } from "../../../../shared/editRecipe.mjs";
-import { hasPad } from "../imageMath";
 import { englishLabels, isLogo, nodeLabel } from "../layers/layerLabels";
 import { resolveMockupSpec } from "../mockups";
-import { bgUsesPhoto } from "../render/frameBackdrop";
 import { templateLayoutUnit } from "../render/frameRender";
 import { pinsAt } from "./boxes";
-import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
+import { broughtBy } from "./canvasCommands";
+import { addAttached, boardOf, frameOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { keepColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
@@ -28,10 +27,9 @@ const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
 // ── What there is of it ──────────────────────────────────────────────────────
 
-/** The instance of the template on the artboard, or null. */
-export const frameOf = (doc) => boardOf(doc).children.find(({ type }) => type === "instance") ?? null;
+export { frameOf };
 
-/** And the document's copy of that template. */
+/** The document's copy of the template on the artboard. */
 export function componentOf(doc, frame = frameOf(doc)) {
   return (frame && doc.components[frame.component]) ?? null;
 }
@@ -190,26 +188,16 @@ export function removeFrame(doc, { keepPlaced } = {}) {
 
 // ── The background ───────────────────────────────────────────────────────────
 
-const PHOTO_BG_PAD = 0.08;
-const PHOTO_BG_STYLE = Object.freeze({ radius: 15, shadow: 45 });
-
 /**
- * What another background changes of the canvas, as the artboard's panel and apply_frame
- * put it on. A background made from the photo needs room to show: with no margin yet (a
- * template's own counts, a ratio does not: it only widens one axis, and picking it before
- * or after the background ends the same) it gets one, and the photo soft corners and a
- * shadow unless it has a style, so it sits on it. Only when the background before was
- * not made from the photo: going from blur to colours keeps what the user had.
+ * What another background changes of the canvas, with what it brings with it
+ * (canvasCommands.broughtBy).
  * @param {object} canvas  { pad, bg, photo }, as canvasToLegacy has them
  * @param {object} bg      the new background, as canvasToLegacy has it
  * @returns {{ bg, pad?, photo? }}
  */
 export function photoBgPatch(canvas, bg) {
-  const patch = { bg };
-  if (!bgUsesPhoto(bg) || bgUsesPhoto(canvas?.bg)) return patch;
-  if (!hasPad(canvas?.pad)) patch.pad = { top: PHOTO_BG_PAD, right: PHOTO_BG_PAD, bottom: PHOTO_BG_PAD, left: PHOTO_BG_PAD };
-  if (!canvas?.photo) patch.photo = { ...PHOTO_BG_STYLE };
-  return patch;
+  const { pad, style } = broughtBy(fillOfBg(bg), { pad: canvas?.pad, fill: fillOfBg(canvas?.bg), style: canvas?.photo });
+  return { bg, ...(pad ? { pad } : null), ...(style ? { photo: style } : null) };
 }
 
 // ── The camera around it ─────────────────────────────────────────────────────

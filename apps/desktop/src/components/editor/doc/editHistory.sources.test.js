@@ -4,10 +4,11 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
-import { turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, legacyFromGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { createDefaultLayer } from "../textState";
 import { rotateArtboard } from "./artboardCommands";
+import { setCrop } from "./canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
 import { shapeChange } from "./carriedCrop";
 import { componentFromBuiltin } from "./components";
@@ -65,6 +66,18 @@ function shown(s1 = S1, from = S1, isFirst = true) {
   const live = carry(h.state);
   h.mapHistory(carry, carriedNodes(was, is, isFirst), shapeChange(was, is, isFirst) ?? [1, 1]);
   h.apply(live, { stash: false, carried: true });
+  h.setPhoto({ ...PHOTO, s1 });
+}
+// The same, of geometries.
+function shownByGeometry(s1 = S1, from = S1, isFirst = true) {
+  const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 3, height: height / 3 }));
+  const mapGeometry = (geometry) => {
+    const { normalizedCrop: _box, ...turns } = legacyFromGeometry(geometry);
+    return geometryFromLegacy(carryCrop({ ...turns, crop: geometry.crop }, was, is, isFirst));
+  };
+  const live = mapGeometry(photoOf(h.live.doc).geometry);
+  h.mapHistory({ mapGeometry, mapNode: carriedNodes(was, is, isFirst), by: shapeChange(was, is, isFirst) ?? [1, 1] });
+  h.apply((doc, { head }) => setCrop(doc, live, { head, carried: true }), { stash: false, carried: true });
   h.setPhoto({ ...PHOTO, s1 });
 }
 
@@ -342,7 +355,7 @@ describe("another rendition of the photo itself", () => {
 
 // A repaint of a RAW's embedded JPEG has what is in the JPEG, and its own render can have more
 // at the sides. All of the JPEG is in the one and in the other.
-describe("a picture made of the rendition before", () => {
+describe.each([["states", shown], ["geometries", shownByGeometry]])("a picture made of the rendition before, whose crops were carried as %s", (_as, shown) => {
   const JPEG = { w: 4000, h: 4000 };
   const RAW = { w: 6000, h: 4000 };
   const SMALLER = { ...BASE_STATE, aspectKey: "1:1", crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.8 } };

@@ -18,6 +18,9 @@ export function photoOf(doc) {
   return photo;
 }
 
+/** The instance of the template on the artboard, or null. */
+export const frameOf = (doc) => boardOf(doc).children.find(({ type }) => type === "instance") ?? null;
+
 // ── Sharing what stays ───────────────────────────────────────────────────────
 
 /** `before`, where `after` has the same items. */

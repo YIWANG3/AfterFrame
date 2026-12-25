@@ -2,12 +2,13 @@
 // dragged goes back to the default in the step that changes the artboard's shape past it,
 // slices.keepSlices). The rule's arithmetic by itself: slices.test.js.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { withGeometryOf } from "../state/editorStateModel";
 import { rotateArtboard } from "./artboardCommands";
-import { boardOf } from "./commands";
+import { setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "./canvasCommands";
+import { boardOf, photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
 import { resolveArtboard } from "./layout";
@@ -117,6 +118,25 @@ describe("the 0.5% rule", () => {
     expect(slicesNow()).toMatchObject({ auto: false, region: { ...region.region, x: 0.1 } });
   });
 
+  // The run is a step by then, which has put the region back: a command made of what there was
+  // before would have it again.
+  it.each([
+    ["command", (make) => h.command((doc, { head }) => make(doc, head))],
+    ["commandCoalesced", (make) => h.commandCoalesced("fill", make)],
+  ])("is of a run of edits before what %s makes, which is given the edit without the region, and that step", (_how, write) => {
+    const region = dragged();
+    h.commandCoalesced("margins", (doc, head) => setMargins(doc, { top: 0.5, right: 0, bottom: 0, left: 0 }, head));
+    expect(slicesNow()).toBe(region);
+    const make = vi.fn((doc) => setFill(doc, { kind: "solid", color: "#112233" }));
+    write(make);
+    h.commitCurrent();
+    const { doc: ofRun } = h.steps[h.index - 1];
+    const [[doc, head]] = make.mock.calls;
+    expect([doc === ofRun, head === ofRun]).toEqual([true, true]);
+    expect(boardOf(ofRun).slices).toEqual(toDefault(region));
+    expect(slicesNow()).toBe(boardOf(ofRun).slices);
+  });
+
   it("is of the crop panel's Reset, where the artboard follows the crop", () => {
     croppedBy(0.8);
     const region = dragged();
@@ -195,5 +215,48 @@ describe("what changes the artboard and not the slices passes the same slices on
     const region = dragged();
     change();
     expect(slicesNow()).toEqual(toDefault(region));
+  });
+});
+
+// What writes the photo or the canvas passes the slices there are on, the same object.
+describe("the commands of the photo and the canvas leave the slices as they are", () => {
+  const DRAGGED = { x: 0.1, y: 0.2, w: 0.5, h: 0.6 };
+  const geometryWith = (patch) => (doc, { head }) => setCrop(doc, { ...photoOf(doc).geometry, ...patch }, { head });
+
+  it.each([
+    ["upright", {}],
+    ["turned", { orient: { q: 1, flop: true } }],
+    ["straightened", { angle: 7, crop: { cx: 0.52, cy: 0.47, w: 0.5, h: 0.5 } }],
+    ["turned and straightened", { orient: { q: 1, flop: true }, angle: -12.5, crop: { cx: 0.48, cy: 0.55, w: 0.4, h: 0.45 } }],
+  ])("on a photo that is %s", (_what, geometry) => {
+    h.record(geometryWith(geometry));
+    h.command((doc) => setSliceRegion(doc, DRAGGED));
+    const slices = slicesNow();
+    expect(slices.region).toEqual(DRAGGED);
+    const writes = [
+      geometryWith({ orient: { q: 2, flop: false } }),
+      geometryWith({ crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.25 } }),
+      (doc, { head }) => setMargins(doc, { top: 0.1, right: 0.2, bottom: 0.3, left: 0.4 }, head),
+      (doc, { head }) => setRatio(doc, "4:5", head),
+      (doc, { head }) => setFill(doc, { kind: "derived", mode: "blur", blur: 50 }, head),
+      (doc, { head }) => setPhotoStyle(doc, { radius: 3, shadow: 4 }, head),
+      (doc, { head }) => setLut(doc, { id: "k", name: "K", strength: 0.4 }, head),
+    ];
+    for (const write of writes) {
+      const { doc } = h.live;
+      h.apply(write);
+      expect(h.live.doc).not.toBe(doc);
+      expect(slicesNow()).toBe(slices);
+    }
+  });
+
+  it("but the step that changes the artboard's shape past the region's puts it back to the default", () => {
+    const region = dragged();
+    h.apply((doc, { head }) => setMargins(doc, { top: 0.2, right: 0, bottom: 0, left: 0 }, head));
+    expect(slicesNow()).toBe(region);
+    h.commitCurrent();
+    expect(slicesNow()).toEqual(toDefault(region));
+    h.undo();
+    expect(slicesNow()).toBe(region);
   });
 });

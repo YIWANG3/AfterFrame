@@ -114,6 +114,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** Where everything on the artboard is, with the colours the app gives it, but what
      *  is attached to the photo (doc/layout.js): what the layers are read of. */
     layout: edit.transition.layoutOf(edit.doc),
+    /** That of any document of this edit. */
+    layoutOf: edits.layoutOf,
     /** What a command that takes something from the photo to the artboard or back goes by, of
      *  a document (editHistory.contextOf); and what went there and back before
      *  (doc/crossings.js). */
@@ -131,11 +133,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     history, historyIndex,
     ...refs,
 
-    /** The state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
+    /** What a command of the photo's or the canvas's makes of it (doc/canvasCommands.js), or
+     *  the state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
      *  document it began on (editRef's): its camera's margins are worked out from there. */
     apply: rendering(edits.apply),
     /** What a command of the document's makes of it, live: no step (a drag of layers, or
-     *  of the split tool's region, on its way). Its release is one, by commitCurrent. */
+     *  of the split tool's region, on its way). Its release is one, by commitCurrent. With
+     *  `ifChanged` a write of nothing is no edit, and ends no run of them (so command and
+     *  commandCoalesced). */
     applyDoc: rendering(edits.applyDoc),
     applyLayers: changing(edits.applyLayers),
     record: rendering(edits.record),
@@ -150,8 +155,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** A command in a run of those of one signature (editHistory.commandCoalesced), which is
      *  one step once nothing more has come for a while, as commitLayersCoalesced's: typing in
      *  a hidden node's inspector is no step until it pauses, nor waits for something else. */
-    commandCoalesced: rendering((signature, make) => {
-      edits.commandCoalesced(signature, make);
+    commandCoalesced: rendering((signature, make, options) => {
+      if (!edits.commandCoalesced(signature, make, options)) return;
       clearTimeout(session.layerCommitTimer);
       session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
     }),
@@ -178,9 +183,9 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     endNudge: rendering(edits.endNudge),
     /** The LUTs the arrow keys pass (editHistory.browse): one step once they have stopped, which
      *  is for the LUT tool to say (endBrowse), or before the next thing that is done. */
-    browse: rendering((state) => {
+    browse: rendering((make) => {
       clearTimeout(session.layerCommitTimer);
-      edits.browse(state);
+      edits.browse(make);
     }),
     endBrowse: rendering(edits.endBrowse),
     flushLayerCommit: rendering(edits.flushLayerCommit),
@@ -191,8 +196,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     mapHistory: rendering(edits.mapHistory),
 
     end: rendering(edits.end),
-    /** A photo is open: the first step, and what Edited goes by. */
-    seed: rendering((state, photo) => {
+    /** A photo is open: the first step, and what Edited goes by (editHistory.seed; with v1's
+     *  state before the photo, that is what it is opened with). */
+    seed: rendering((...given) => {
+      if (given.length === 1) {
+        edits.seed(...given);
+        return;
+      }
+      const [state, photo] = given;
       edits.setPhoto(photo);
       edits.setBaseline(state);
       edits.record(state, { zoom: 1 });

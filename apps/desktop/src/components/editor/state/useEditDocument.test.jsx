@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup, valueEquals } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { setLut, setMargins } from "../doc/canvasCommands";
 import { boardOf, featherOf, patchFeather, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
@@ -990,6 +991,20 @@ for (const strict of [false, true]) {
       expect(sizeNow()).not.toBe(90);
     });
 
+    // A softness dragged is a run that no time ends: a write of nothing does not start one.
+    it("waits no longer for a write of nothing, and none begins by it", () => {
+      const nothing = (h) => h.commandCoalesced("a:fontSize", (doc) => doc, { ifChanged: true });
+      run(sized(70));
+      wait(200);
+      run(nothing);
+      wait(150);
+      expect(at()).toEqual([2, 3]);
+      run((h) => h.setDepthFeather(0.3));
+      run(nothing);
+      wait(1000);
+      expect([at(), editor.onItsWay]).toEqual([[2, 3], true]);
+    });
+
     it("is ended by a run of layer edits, whose own wait then counts", () => {
       run(sized(70));
       run(movedTo(0.2));
@@ -1443,6 +1458,36 @@ for (const strict of [false, true]) {
       expect(editor.baseSnapshotRef.current).toEqual(base);
       expect(readOf(editor.history[0])).toEqual({ state: base, layers: TEXT, feather: DEFAULT_FEATHER });
       expect(imagesOf(editor.edit)).toEqual([["/a.jpg", 1.5]]);
+    });
+
+    it("that is open with nothing done to it is what it is opened as with today's first state", () => {
+      const early = (h) => h.applyLayers(() => TEXT);
+      const docs = () => [editor.edit, ...editor.history].map(({ doc }) => doc);
+      run(early);
+      run((h) => h.seed(BASE_STATE, photo(OTHER_SHAPE)));
+      const before = [docs(), at(), editor.edited, editor.untouchedRef.current];
+      run((h) => h.end());
+      run(early);
+      zoomTo(3);
+      run((h) => h.seed(photo(OTHER_SHAPE)));
+      expect([docs(), at(), editor.edited, editor.untouchedRef.current]).toEqual(before);
+      expect([editor.cropView, editor.baseSnapshotRef.current]).toEqual([{ zoom: 1 }, BASE_STATE]);
+    });
+
+    it("is changed by a command as by a state, live and as a step, and laid out in any of its documents", () => {
+      open();
+      const lut = (strength) => (doc, { head }) => setLut(doc, { id: "l", name: "L", strength }, head);
+      run((h) => h.apply(lut(0.4)));
+      expect([at(), editor.onItsWay, editor.editorState.lut.strength]).toEqual([[0, 1], true, 0.4]);
+      run((h) => h.record(lut(0.5), { zoom: 2 }));
+      expect([at(), editor.onItsWay, editor.cropView]).toEqual([[1, 2], false, { zoom: 2 }]);
+      run((h) => h.browse(lut(0.6)));
+      run((h) => h.endBrowse());
+      expect(at()).toEqual([2, 3]);
+      const { doc } = editor.edit;
+      expect(editor.layoutOf(doc)).toBe(editor.layout);
+      const wide = setMargins(doc, { top: 0, right: 0.5, bottom: 0, left: 0 });
+      expect(editor.layoutOf(wide).size.w).toBeCloseTo(editor.layout.size.w + 0.5, 9);
     });
 
     it("in another rendition is the same steps, with the shape of that one", () => {

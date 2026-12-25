@@ -3,7 +3,6 @@
 // nothing and is no step.
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
-import { backgroundMode } from "./canvasCommands";
 
 /** The same, but for the last digits, which a number loses on its way to the artboard and
  *  back. One that is left out is the same as none. */
@@ -44,12 +43,4 @@ export function sameGradient(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.from === b.from && a.to === b.to && a.fromOpacity === b.fromOpacity &&
     a.toOpacity === b.toOpacity && a.angle === b.angle && sameStops(a.stops, b.stops);
-}
-
-/** Of two backgrounds, or none: what they are, and what they keep of what they were before.
- *  One made of the photo is of the one photo there is, whichever it says (`from`). */
-export function sameFill(a, b) {
-  if (!a || !b) return (a ?? null) === (b ?? null);
-  return backgroundMode(a) === backgroundMode(b) && a.color === b.color && a.blur === b.blur && a.angle === b.angle &&
-    sameGradient(a.gradient, b.gradient);
 }
