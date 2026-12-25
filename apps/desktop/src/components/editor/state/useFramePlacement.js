@@ -18,10 +18,10 @@ import { scaledSizes } from "../layerSizeFields";
 import { outputGeometry } from "../frameUserTemplates";
 import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
 import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personalLogos";
-import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightness } from "../render/sampleBase";
-import { photoOf } from "../doc/commands";
-import { addPlaced, fillOfBg, frameOf, hasCameraLogo } from "../doc/frameCommands";
+import { backgroundMode, isOfPhoto } from "../doc/canvasCommands";
+import { boardOf, photoOf } from "../doc/commands";
+import { addPlaced, frameOf, hasCameraLogo } from "../doc/frameCommands";
 import { exportScaleOf } from "../doc/layout";
 import { placedAt } from "../doc/legacyLayers";
 import { isShownIn, leavesOn } from "../doc/nodeTree";
@@ -77,7 +77,7 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
 // `owner`: what tells this opening of a photo from the next (useImageInsert's): a logo is
 // placed in the one it was dropped in alone.
 export function useFramePlacement({
-  transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
+  transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editRef, layersRef, layoutRef, measure,
   blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, setSelectedIds, onLogoDropped, pushToast, t,
   inTurn, locked = false, owner = null,
 }) {
@@ -107,13 +107,13 @@ export function useFramePlacement({
     // (marginLightness). Where that is the photo, or made of it, the photo is read first
     // (in a worker): never by what was read of the edit before. What could not be read is
     // taken as light, as a white board is.
-    const bg = editorStateRef.current.canvas?.bg;
+    const { fill } = boardOf(editRef.current.doc);
     const lightAt = async (spot, onPhoto) => {
-      const ofPhoto = onPhoto || bg?.mode === "blur" ? await photoLight(geom) : null;
+      const ofPhoto = onPhoto || backgroundMode(fill) === "blur" ? await photoLight(geom) : null;
       const photoAt = (where) => ofPhoto?.(where) ?? 1;
       if (onPhoto) return photoAt(spot);
-      const colors = bg?.mode === "palette" ? await paletteColors() : null;
-      return marginLightness({ geom, layout: geom, fill: fillOfBg(bg), palette: () => colors, photoLight: photoAt }, spot);
+      const colors = backgroundMode(fill) === "palette" ? await paletteColors() : null;
+      return marginLightness({ geom, layout: geom, fill, palette: () => colors, photoLight: photoAt }, spot);
     };
     // A bar is in what of a margin is outside a camera's body; with none, things go on the photo.
     const around = bandEdge(layout.bands) ? insideBands(geom, layout.bands) : geom;
@@ -142,7 +142,7 @@ export function useFramePlacement({
   // Only where that is the photo, or made of it, is there a LUT to wait for.
   async function spotForTintedLogo(aspect, dropped) {
     let placed = spotForLogo(aspect);
-    if (placed && (placed.spot.region === "photo" || bgUsesPhoto(editorStateRef.current.canvas?.bg))) {
+    if (placed && (placed.spot.region === "photo" || isOfPhoto(boardOf(editRef.current.doc).fill))) {
       await whenGraded();
       placed = dropped() ? null : spotForLogo(aspect);
     }

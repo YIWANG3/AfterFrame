@@ -15,10 +15,12 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => 
 
 const LONG = (px) => ({ mode: "long-edge", px });
 
-function section(props = {}) {
+const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function section({ aspect = null, ...props } = {}) {
   const calls = [];
   const host = hookHost(ArtboardSection, {
-    pad: null, onPad() {}, bg: null, onBg() {}, onAspect: (key) => calls.push(["aspect", key]),
+    size: { mode: "hug", pad: NO_PAD, aspect, target: "photo" }, onPad() {}, fill: null, onFill() {}, onAspect: (key) => calls.push(["aspect", key]),
     onRotate: () => calls.push(["rotate"]), onExportScale: (scale) => calls.push(["scale", scale]),
     exportSize: "3000 × 2000", exportEdge: 3000, exportLimit: 3000,
     ...props,
@@ -39,16 +41,16 @@ const litCells = (cells) => cells.filter(({ active }) => active).map(({ key }) =
 // The artboard as it is drawn, but of one made from the photo: its own colour, which is what
 // the picker behind it is of.
 describe("the background's swatch", () => {
-  const swatchOf = (bg) => elementsOf(section({ bg }).host.tree).find((el) => el.props?.title === "text.editColor").props.style.background;
+  const swatchOf = (fill) => elementsOf(section({ fill }).host.tree).find((el) => el.props?.title === "text.editColor").props.style.background;
   const gradient = { from: "#112233", to: "#445566", angle: 90 };
   it.each([
     ["none", null, "#ffffff"],
-    ["a colour", { mode: "solid", color: "#123456" }, "#123456"],
-    ["a colour, with the gradient it had before", { mode: "solid", color: "#123456", gradient }, "#123456"],
-    ["a gradient", { mode: "gradient", color: "#123456", gradient }, "linear-gradient(90deg, rgba(17,34,51,1) 0%, rgba(68,85,102,1) 100%)"],
-    ["the photo blurred, with the gradient it had before", { mode: "blur", color: "#123456", gradient }, "#123456"],
-    ["the photo's colours", { mode: "palette" }, "#ffffff"],
-  ])("is of %s", (_name, bg, css) => expect(swatchOf(bg)).toBe(css));
+    ["a colour", { color: "#123456", kind: "solid" }, "#123456"],
+    ["a colour, with the gradient it had before", { color: "#123456", gradient, kind: "solid" }, "#123456"],
+    ["a gradient", { color: "#123456", gradient, kind: "gradient" }, "linear-gradient(90deg, rgba(17,34,51,1) 0%, rgba(68,85,102,1) 100%)"],
+    ["the photo blurred, with the gradient it had before", { color: "#123456", gradient, kind: "derived", from: "photo", mode: "blur" }, "#123456"],
+    ["the photo's colours", { kind: "derived", from: "photo", mode: "palette" }, "#ffffff"],
+  ])("is of %s", (_name, fill, css) => expect(swatchOf(fill)).toBe(css));
 });
 
 describe("the artboard's ratio", () => {
@@ -96,30 +98,30 @@ describe("the artboard's ratio", () => {
 
 describe("the background's colour picker", () => {
   // The panel over a background that changes as the editor's does: what is live, and the steps.
-  function picking(bg = null) {
-    const at = { bg };
+  function picking(fill = null) {
+    const at = { fill };
     const steps = [];
     const { host } = section({
-      bg,
-      onBg: (next, { live = false } = {}) => { at.bg = next; if (!live) steps.push(next); },
-      onBgCommit: () => steps.push(at.bg),
+      fill,
+      onFill: (next, { live = false } = {}) => { at.fill = next; if (!live) steps.push(next); },
+      onFillCommit: () => steps.push(at.fill),
     });
-    const elements = () => elementsOf(host.render({ bg: at.bg }));
+    const elements = () => elementsOf(host.render({ fill: at.fill }));
     elements().find((el) => el.props?.title === "text.editColor").props.onClick();
     return { at, steps, picker: () => elements().find((el) => el.type === ColorPickerPopover)?.props ?? null };
   }
 
   it("shows a colour on its way, and a step once it is let go of or the picker closed", () => {
-    const { at, steps, picker } = picking({ mode: "blur", blur: 40 });
+    const { at, steps, picker } = picking({ blur: 40, kind: "derived", from: "photo", mode: "blur" });
     for (const colour of ["#100000", "#800000", "#ff0000"]) picker().onChange(colour);
-    expect(at.bg).toEqual({ mode: "solid", color: "#ff0000", blur: 40 });
+    expect(at.fill).toEqual({ kind: "solid", color: "#ff0000", blur: 40 });
     expect(steps).toEqual([]);
     picker().onCommit();
-    expect(steps).toEqual([at.bg]);
+    expect(steps).toEqual([at.fill]);
     picker().onChange("#00ff00");
     picker().onClose();
     expect(picker()).toBeNull();
-    expect(steps.slice(1)).toEqual([{ mode: "solid", color: "#00ff00", blur: 40 }]);
+    expect(steps.slice(1)).toEqual([{ kind: "solid", color: "#00ff00", blur: 40 }]);
   });
 
   it("is the same for a gradient; another kind of background is a step at once", () => {
@@ -127,24 +129,25 @@ describe("the background's colour picker", () => {
     picker().onModeChange("gradient");
     expect(steps).toHaveLength(1);
     for (const angle of [170, 120, 90]) picker().onGradientChange({ angle });
-    expect(at.bg).toMatchObject({ mode: "gradient", gradient: { from: "#ffffff", to: "#000000", angle: 90 } });
+    expect(at.fill).toMatchObject({ kind: "gradient", gradient: { from: "#ffffff", to: "#000000", angle: 90 } });
     expect(steps).toHaveLength(1);
     picker().onCommit();
-    expect(steps.slice(1)).toEqual([at.bg]);
+    expect(steps.slice(1)).toEqual([at.fill]);
   });
 });
 
 describe("the background's blur", () => {
-  const blurOf = (bg, props) => elementsOf(section({ bg, ...props }).host.tree).find((el) => el.type === SliderRow)?.props;
+  const BLUR = { blur: 30, kind: "derived", from: "photo", mode: "blur" };
+  const blurOf = (fill, props) => elementsOf(section({ fill, ...props }).host.tree).find((el) => el.type === SliderRow)?.props;
 
   it("is a slider while the background is a blur of the photo", () => {
-    expect([blurOf(null), blurOf({ mode: "palette" })]).toEqual([undefined, undefined]);
-    const onBg = vi.fn();
-    const blur = blurOf({ mode: "blur", blur: 30 }, { onBg });
+    expect([blurOf(null), blurOf({ kind: "derived", from: "photo", mode: "palette" })]).toEqual([undefined, undefined]);
+    const onFill = vi.fn();
+    const blur = blurOf(BLUR, { onFill });
     expect(blur).toMatchObject({ value: 30, testId: "frame-bg-blur" });
     blur.onChange(40);
     blur.onCommit(45);
-    expect(onBg.mock.calls).toEqual([[{ mode: "blur", blur: 40 }, { live: true }], [{ mode: "blur", blur: 45 }]]);
+    expect(onFill.mock.calls).toEqual([[{ ...BLUR, blur: 40 }, { live: true }], [{ ...BLUR, blur: 45 }]]);
   });
 });
 

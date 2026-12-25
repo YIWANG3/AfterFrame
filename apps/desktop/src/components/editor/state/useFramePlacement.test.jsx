@@ -41,6 +41,8 @@ const CROP = { x: 0.5, y: 0, width: 0.5, height: 1 }; // 1500×2000 of it
 const AS_CROPPED = { cx: 0.75, cy: 0.5, w: 0.5, h: 1 }; // the same, in the document
 const PAD = { top: 0.1, right: 0.1, bottom: 0.2, left: 0.1 }; // 150 px, 300 under it
 const NO_MARGINS = { top: 0, right: 0, bottom: 0, left: 0 };
+const BLUR = { kind: "derived", from: "photo", mode: "blur" };
+const WHITE = { color: "#ffffff", kind: "solid" };
 const DARK = { top: "#101010", bottom: "#202020" };
 const LIGHT = { top: "#f0f0f0", bottom: "#e0e0e0" };
 const LOGO = { id: "mine", name: "Mine", width: 300, height: 100, tintable: true };
@@ -96,14 +98,13 @@ const show = (patch = {}) => {
 const graded = () => act(async () => waiting.splice(0).forEach((go) => go()));
 const flush = () => act(async () => {});
 
-// The edit of a photo cut as CROP, with these margins (or this template), and the
-// background the editor's state has.
-function open({ pad = PAD, bg = { mode: "blur" }, template = null } = {}) {
+// The edit of a photo cut as CROP, with these margins (or this template) and this background.
+function open({ pad = PAD, fill = BLUR, template = null } = {}) {
   edit = openBoard();
   edit.geometry({ ...photoOf(edit.doc).geometry, crop: AS_CROPPED });
   if (template) edit.template(builtin(template));
   else edit.margins(pad);
-  props.editorStateRef.current = { canvas: { pad, bg } };
+  edit.fill(fill);
   return show({ blobs: edit.blobs });
 }
 
@@ -140,7 +141,6 @@ beforeEach(async () => {
     },
     palette: { get: () => (colors === undefined ? (grey < 128 ? DARK : LIGHT) : colors) },
     whenGraded: () => new Promise((resolve) => { waiting.push(resolve); }),
-    editorStateRef: { current: null },
     editRef: { get current() { return { doc: edit.doc }; } },
     layersRef: { get current() { return edit.layers; } },
     layoutRef: { get current() { return layout(); } },
@@ -291,7 +291,7 @@ describe("what is put in the frame", () => {
     ["a logo of mine", () => hook.placePersonalLogo(OWN_COLOURS)],
     ["a logo of the camera's", () => hook.placeCameraLogo()],
   ])("%s goes in a camera's band, not on its body", async (what, place) => {
-    await open({ template: "camera-screen", bg: { color: "#ffffff" } }); // nothing to wait for
+    await open({ template: "camera-screen", fill: WHITE }); // nothing to wait for
     cameraLogo();
     await act(place);
     const { bands, size } = layout();
@@ -375,7 +375,7 @@ describe("a picture from a file", () => {
 
 describe("a logo of mine", () => {
   it.each([[20, "#ffffff"], [235, "#141414"]])("on the photo as it is seen, %i: %s", async (seen, color) => {
-    await open({ pad: NO_MARGINS, bg: null });
+    await open({ pad: NO_MARGINS, fill: null });
     const done = hook.placePersonalLogo(LOGO);
     await flush();
     expect(own()).toEqual([]);
@@ -406,7 +406,7 @@ describe("a logo of mine", () => {
   });
 
   it("goes by the picture and the crop there are once there is no more to wait for", async () => {
-    await open({ pad: NO_MARGINS, bg: null });
+    await open({ pad: NO_MARGINS, fill: null });
     const done = hook.placePersonalLogo(LOGO);
     const turned = { width: 2000, height: 3000 };
     await show({ transformedPreview: turned, normalizedCrop: null });
@@ -443,7 +443,7 @@ it.each([
   ["text", () => hook.addFrameText({ text: "f/8" }), "#f4f4f4"],
   ["a logo of mine", () => hook.placePersonalLogo(LOGO), "#ffffff"],
 ])("%s on the photo waits for the photo to be read, and goes by what was read", async (what, place, light) => {
-  await open({ pad: NO_MARGINS, bg: null });
+  await open({ pad: NO_MARGINS, fill: null });
   await show({ whenGraded: async () => {} });
   let read;
   reading = () => new Promise((resolve) => { read = resolve; });
@@ -463,7 +463,7 @@ it.each([
   ["text", () => hook.addFrameText({ text: "f/8" }), "#1a1a1a"],
   ["a logo of mine", () => hook.placePersonalLogo(LOGO), "#141414"],
 ])("%s on a photo that could not be read is dark, as on a light one", async (what, place, dark) => {
-  await open({ pad: NO_MARGINS, bg: null });
+  await open({ pad: NO_MARGINS, fill: null });
   grey = 20; // dark, were it read
   await show({ whenGraded: async () => {}, photoLight: async () => null });
   await act(() => place());
@@ -471,7 +471,7 @@ it.each([
 });
 
 it("a logo in a white margin reads nothing and waits for nothing", async () => {
-  await open({ bg: { color: "#ffffff" } });
+  await open({ fill: WHITE });
   reading = () => new Promise(() => {}); // a read would never end
   await show({ whenGraded: async () => {} });
   await act(() => hook.placePersonalLogo(LOGO));
@@ -490,9 +490,9 @@ describe.each([
   ["a logo of the camera's", () => hook.placeCameraLogo(), ["#141414", "#ffffff"]],
   ["text", () => hook.addFrameText({ text: "f/8" }), ["#1a1a1a", "#f4f4f4"]],
 ])("%s", (what, place, [dark, light]) => {
-  const on = async (color, seen, pad, bg = null) => {
+  const on = async (color, seen, pad, fill = null) => {
     grey = seen;
-    await open({ pad, bg: { color, ...bg } });
+    await open({ pad, fill: { ...WHITE, color, ...fill } });
     cameraLogo();
     const placing = place();
     await flush();
@@ -508,8 +508,8 @@ describe.each([
     expect(await on("#000000", 235, PAD)).toEqual({ color: light, waited: 0, cuts: 0 });
   });
   it("is light in a bar of a dark gradient, whatever its colour was before", async () => {
-    const bg = { mode: "gradient", gradient: { from: "#000000", to: "#333333", angle: 180 } };
-    expect(await on("#ffffff", 235, PAD, bg)).toEqual({ color: light, waited: 0, cuts: 0 });
+    const gradient = { kind: "gradient", gradient: { from: "#000000", to: "#333333", angle: 180 } };
+    expect(await on("#ffffff", 235, PAD, gradient)).toEqual({ color: light, waited: 0, cuts: 0 });
   });
   it("is light on a dark photo without margins", async () => {
     expect(await on("#ffffff", 20, NO_MARGINS)).toEqual({ color: light, waited: what === "text" ? 0 : 1, cuts: 1 });
@@ -534,7 +534,7 @@ describe("a logo chosen for the camera", () => {
 
   it("is looked for once it is chosen, and put in a frame that has no logo", async () => {
     const asked = cameraLogo();
-    await open({ bg: { color: "#000000" } });
+    await open({ fill: { ...WHITE, color: "#000000" } });
     expect(await choose()).toBe(1);
     expect(asked).toEqual(["chosen", "#141414", "#ffffff"]);
     expect(own().map(({ source }) => source.kind)).toEqual(["brand-logo"]);
@@ -651,7 +651,7 @@ describe("what is placed while a change of the frame waits", () => {
   });
 
   it.each(places.filter(([what]) => what !== "text"))("nor when its image was still being made: %s", async (what, place) => {
-    await open({ bg: { color: "#ffffff" } });
+    await open({ fill: WHITE });
     logos.meanwhile = turns.drop;
     await act(() => place());
     expect(log).toEqual([]);

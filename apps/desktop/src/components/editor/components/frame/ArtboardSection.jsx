@@ -12,9 +12,9 @@ import { Link2, Link2Off, RectangleHorizontal, RectangleVertical } from "lucide-
 import { Chip, NumberInput, SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
-import { fillOfBg } from "../../doc/frameCommands";
+import { backgroundMode, isOfPhoto } from "../../doc/canvasCommands";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
-import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
+import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
 import ToolRow from "../../inspect/ToolRow";
@@ -40,9 +40,11 @@ export function exportChoiceOf(scale) {
 }
 
 export default function ArtboardSection({
-  pad, onPad, onPadCommit, bg, onBg, onBgCommit, aspect = null, onAspect, palette = null, paletteNow,
+  // The artboard's own (doc/commands.js boardOf): its size, of which the margins and the ratio
+  // are here, and its background.
+  size, onPad, onPadCommit, onAspect, fill = null, onFill, onFillCommit, palette = null, paletteNow,
   // Which ratio cell the artboard is, and whether the other way round (orientationOf); null:
-  // by `aspect` alone. `landscape`: wider than tall, which the button turns upright.
+  // by its ratio alone. `landscape`: wider than tall, which the button turns upright.
   // `rotateLocked`: a camera is around the photo, which its own Holding turns.
   orientation = null, landscape = false, onRotate, rotateLocked = false,
   // The export's scale as it is asked (board.export.scale), the size it is saved at ("3000
@@ -60,18 +62,20 @@ export default function ArtboardSection({
   // typed in it; none once a size is chosen, and closed by itself once the scale is another.
   const [typingOn, setTypingOn] = useState(null);
   const swatchRef = useRef(null);
-  const p = pad || { top: 0, right: 0, bottom: 0, left: 0 };
+  const { pad: p, aspect } = size;
   // An asymmetric pad (e.g. a bottom-bar preset) auto-unlinks the edges —
   // otherwise the first linked edit would flatten the preset's layout to a
   // uniform border.
   const edgesEqual = (p.top || 0) === (p.right || 0) && (p.top || 0) === (p.bottom || 0) && (p.top || 0) === (p.left || 0);
   useEffect(() => { if (!edgesEqual) setLinked(false); }, [edgesEqual]);
-  const bgMode = bg?.mode === "gradient" ? "gradient" : "solid";
-  const photoBg = bgUsesPhoto(bg) ? bg.mode : null;
-  const bgColor = bg?.color || "#ffffff";
-  const grad = bg?.gradient || DEFAULT_GRAD;
+  const bgMode = backgroundMode(fill) === "gradient" ? "gradient" : "solid";
+  const photoBg = isOfPhoto(fill) ? fill.mode : null;
+  const bgColor = fill?.color || "#ffffff";
+  const grad = fill?.gradient || DEFAULT_GRAD;
+  // What one that is no longer made of the photo keeps of what it was.
+  const { kind: _kind, from: _from, mode: _mode, ...kept } = fill ?? {};
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
-  const swatchBg = bgToCss(fillOfBg(photoBg ? { color: bgColor } : (bg || { color: bgColor })));
+  const swatchBg = bgToCss(fill && !photoBg ? fill : { kind: "solid", color: bgColor });
   // A ratio the other way round lights the cell it is the other way of.
   const lit = (key) => (orientation ? orientation.cell === (key || "photo") : aspectWords(aspect) === key);
   const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
@@ -166,7 +170,7 @@ export default function ArtboardSection({
                   key={c} type="button" data-bg-color={c}
                   aria-label={t(`border.bg.${name}`)}
                   aria-pressed={isOn}
-                  onClick={() => onBg({ mode: "solid", color: c })}
+                  onClick={() => onFill({ kind: "solid", color: c })}
                   className={`h-[18px] w-[18px] rounded-full border transition ${
                     isOn ? "border-[rgb(var(--accent-color))] ring-1 ring-[rgb(var(--accent-color))]" : "border-border/70 hover:border-muted"
                   }`}
@@ -185,10 +189,10 @@ export default function ArtboardSection({
             <ColorPickerPopover
               anchorEl={swatchRef.current}
               // One closed in the middle of a drag (Escape) keeps what it had come to.
-              onClose={() => { setPickerOpen(false); onBgCommit?.(); }}
-              onCommit={onBgCommit}
+              onClose={() => { setPickerOpen(false); onFillCommit?.(); }}
+              onCommit={onFillCommit}
               color={bgColor}
-              onChange={(hex) => onBg({ ...bg, mode: "solid", color: hex }, { live: true })}
+              onChange={(hex) => onFill({ ...kept, kind: "solid", color: hex }, { live: true })}
               presets={COLOR_SWATCHES}
               availableModes={["solid", "gradient"]}
               mode={photoBg ? "solid" : bgMode}
@@ -196,10 +200,10 @@ export default function ArtboardSection({
               // editable copy of it, as it is now.
               onModeChange={(m) => {
                 const colors = photoBg === "palette" ? paletteNow?.() : null;
-                onBg({ ...bg, mode: m, gradient: colors ? paletteGradient(colors) : bg?.gradient || DEFAULT_GRAD });
+                onFill({ ...kept, kind: m, gradient: colors ? paletteGradient(colors) : fill?.gradient || DEFAULT_GRAD });
               }}
               gradient={grad}
-              onGradientChange={(patch) => onBg({ ...bg, mode: "gradient", gradient: { ...grad, ...patch } }, { live: true })}
+              onGradientChange={(patch) => onFill({ ...kept, kind: "gradient", gradient: { ...grad, ...patch } }, { live: true })}
               multiStop
             />
           )}
@@ -213,7 +217,7 @@ export default function ArtboardSection({
                 type="button"
                 data-bg-mode={mode}
                 aria-pressed={on}
-                onClick={() => onBg(on ? bg : { mode, ...(mode === "palette" ? {} : { blur: bg?.blur ?? DEFAULT_BG_BLUR }) })}
+                onClick={() => onFill(on ? fill : { kind: "derived", mode, ...(mode === "palette" ? {} : { blur: fill?.blur ?? DEFAULT_BG_BLUR }) })}
                 className={`flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] transition-colors ${
                   on
                     ? "border-[rgb(var(--accent-color)/0.5)] bg-[rgb(var(--accent-color)/0.1)] text-[rgb(var(--accent-color))]"
@@ -238,9 +242,9 @@ export default function ArtboardSection({
           compact
           label={t("border.blur")}
           min={0} max={100}
-          value={bg.blur ?? DEFAULT_BG_BLUR}
-          onChange={(v) => onBg({ ...bg, blur: v }, { live: true })}
-          onCommit={(v) => onBg({ ...bg, blur: v })}
+          value={fill.blur ?? DEFAULT_BG_BLUR}
+          onChange={(v) => onFill({ ...fill, blur: v }, { live: true })}
+          onCommit={(v) => onFill({ ...fill, blur: v })}
           testId="frame-bg-blur"
         />
       )}

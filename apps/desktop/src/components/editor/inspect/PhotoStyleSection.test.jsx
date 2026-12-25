@@ -14,7 +14,7 @@ import PhotoStyleSection from "./PhotoStyleSection";
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
-const opened = (props) => elementsOf(hookHost(PhotoStyleSection, { photo: null, isDrawn: true, hasMargin: true, onPhoto() {}, ...props }).tree);
+const opened = (props) => elementsOf(hookHost(PhotoStyleSection, { style: null, isDrawn: true, hasMargin: true, onStyle() {}, ...props }).tree);
 const NAMES = ["corners", "shadow", "border"];
 /** What each of the three needs before the file shows it (its row's title), null of one that is live. */
 const needs = (props) => {
@@ -35,8 +35,8 @@ describe("what of the photo's style is live", () => {
   const MARGIN = "image.styleNeedsMargin";
 
   it("is none of it with nothing around the photo, round corners stored or not", () => {
-    for (const photo of [null, { radius: 20, shadow: 40, innerBorderWidth: 10 }]) {
-      expect(needs({ photo, ...around({ pad: { top: 0, right: 0, bottom: 0, left: 0 } }) })).toEqual({ corners: FRAME, shadow: FRAME, border: FRAME });
+    for (const style of [null, { radius: 20, shadow: 40, innerBorderWidth: 10 }]) {
+      expect(needs({ style, ...around({ pad: { top: 0, right: 0, bottom: 0, left: 0 } }) })).toEqual({ corners: FRAME, shadow: FRAME, border: FRAME });
     }
   });
 
@@ -44,8 +44,8 @@ describe("what of the photo's style is live", () => {
     const strip = around({ aspect: "3:2" });
     expect(strip).toEqual({ isDrawn: true, hasMargin: false });
     expect(needs(strip)).toEqual({ corners: null, shadow: MARGIN, border: MARGIN });
-    expect(needs({ ...strip, photo: { radius: 0, shadow: 40 } })).toEqual({ corners: null, shadow: MARGIN, border: MARGIN });
-    expect(needs({ ...strip, photo: { radius: 20, shadow: 0 } })).toEqual({ corners: null, shadow: null, border: MARGIN });
+    expect(needs({ ...strip, style: { radius: 0, shadow: 40 } })).toEqual({ corners: null, shadow: MARGIN, border: MARGIN });
+    expect(needs({ ...strip, style: { radius: 20, shadow: 0 } })).toEqual({ corners: null, shadow: null, border: MARGIN });
   });
 
   it("is all of it with a margin on one side, a ratio with a strip, or a camera", () => {
@@ -56,7 +56,7 @@ describe("what of the photo's style is live", () => {
   });
 
   it("greys a row without taking the pointer from its title, and shows what it is set to all the same", () => {
-    const elements = opened({ photo: { radius: 20, shadow: 40 }, isDrawn: false, hasMargin: false });
+    const elements = opened({ style: { radius: 20, shadow: 40 }, isDrawn: false, hasMargin: false });
     for (const row of elements.filter((el) => el.type === "fieldset")) {
       expect(row.props.className).toContain("disabled:opacity-35");
       expect(row.props.className).not.toContain("pointer-events-none");
@@ -76,13 +76,13 @@ it("lays its rows out in a box inside the fieldset, not by the fieldset", () => 
 
 describe("the photo's inner border", () => {
   // The rows of the panel, over a photo's style that changes as the editor's does.
-  function rows(photo = null) {
+  function rows(style = null) {
     const steps = [];
-    const at = { photo };
-    const { type, props } = opened({ photo, onPhoto: (next) => { at.photo = next; }, onPhotoCommit: () => steps.push(at.photo) })
+    const at = { style };
+    const { type, props } = opened({ style, onStyle: (next) => { at.style = next; }, onStyleCommit: () => steps.push(at.style) })
       .find((el) => el.type === InnerBorderRows);
     const host = hookHost(type, props);
-    const render = () => host.render({ photo: at.photo });
+    const render = () => host.render({ style: at.style });
     const find = (kind) => elementsOf(render()).find((el) => el.type === kind)?.props ?? null;
     return {
       steps, at,
@@ -99,7 +99,7 @@ describe("the photo's inner border", () => {
     expect(panel.slider()).toMatchObject({ value: 0, min: 0, max: 100, testId: "frame-photo-inner-border" });
     expect([panel.sides(), panel.swatch()]).toEqual([null, null]);
     panel.slider().onChange(20);
-    expect(panel.at.photo).toEqual({ innerBorderWidth: 20 });
+    expect(panel.at.style).toEqual({ innerBorderWidth: 20 });
     expect(panel.sides().map(({ key, title }) => [key, title])).toEqual(
       ["top", "bottom", "left", "right"].map((side) => [side, `border.innerBorderSide.${side}`]));
     expect(litSides(panel)).toEqual(["top", "bottom", "left", "right"]);
@@ -125,7 +125,7 @@ describe("the photo's inner border", () => {
     expect(panel.steps.map(({ innerBorderSides }) => innerBorderSides)).toEqual([["right", "bottom", "left"], ["right", "bottom"], ["bottom"], ["top", "bottom"]]);
     press("bottom");
     press("top");
-    expect(panel.at.photo).toEqual({ innerBorderWidth: 20, innerBorderSides: [] });
+    expect(panel.at.style).toEqual({ innerBorderWidth: 20, innerBorderSides: [] });
     expect(litSides(panel)).toEqual([]);
   });
 
@@ -134,7 +134,7 @@ describe("the photo's inner border", () => {
     expect(panel.picker()).toBeNull();
     panel.swatch().onClick();
     for (const colour of ["#100000", "#800000", "#ff0000"]) panel.picker().onChange(colour);
-    expect(panel.at.photo).toEqual({ innerBorderWidth: 20, innerBorderColor: "#ff0000" });
+    expect(panel.at.style).toEqual({ innerBorderWidth: 20, innerBorderColor: "#ff0000" });
     expect(panel.steps).toEqual([]);
     panel.picker().onCommit();
     expect(panel.steps).toEqual([{ innerBorderWidth: 20, innerBorderColor: "#ff0000" }]);
@@ -144,12 +144,12 @@ describe("the photo's inner border", () => {
   });
 
   it("stays under the corners and the shadow", () => {
-    const photos = [];
+    const styles = [];
     const line = { innerBorderWidth: 20, innerBorderSides: ["bottom"] };
-    const elements = opened({ photo: line, onPhoto: (next) => photos.push(next) });
+    const elements = opened({ style: line, onStyle: (next) => styles.push(next) });
     const slider = (testId) => elements.find((el) => el.props.testId === testId).props;
     slider("frame-photo-radius").onChange(30);
     slider("frame-photo-shadow").onChange(40);
-    expect(photos).toEqual([{ radius: 30, shadow: 0, ...line }, { radius: 0, shadow: 40, ...line }]);
+    expect(styles).toEqual([{ radius: 30, shadow: 0, ...line }, { radius: 0, shadow: 40, ...line }]);
   });
 });

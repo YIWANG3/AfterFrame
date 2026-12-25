@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
-  aspectRatioOf, aspectWords, CANVAS_ASPECTS, canvasActive, canvasShapeEquals, fitViewTransformToStage,
+  aspectRatioOf, aspectWords, CANVAS_ASPECTS, canvasActive, fitViewTransformToStage,
   CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, padEquals,
   PANEL_WIDTH, resolveCanvasPad, stageCenterX,
@@ -15,18 +15,14 @@ import { placeEdit } from "./state/editorView";
 describe("a ratio in words and in numbers", () => {
   const PAIRS = [["4:5", { w: 4, h: 5 }], ["1:1.5", { w: 1, h: 1.5 }], [`${4004 / 4000}:1`, { w: 4004 / 4000, h: 1 }]];
 
-  it("is the same one: its number, its margins, whether there is a frame, the shape of the output", () => {
+  it("is the same one: its number, its margins, whether there is a frame", () => {
     for (const [words, numbers] of PAIRS) {
       expect([words, numbers].map(aspectWords)).toEqual([words, words]);
       expect(aspectRatioOf(numbers)).toBe(numbers.w / numbers.h);
       expect(aspectRatioOf(words)).toBe(numbers.w / numbers.h);
       expect(resolveCanvasPad({ aspect: numbers }, 3000, 2000)).toEqual(resolveCanvasPad({ aspect: words }, 3000, 2000));
       expect(canvasActive({ aspect: numbers })).toBe(true);
-      expect(canvasShapeEquals({ aspect: numbers }, { aspect: { ...numbers } })).toBe(true);
-      expect(canvasShapeEquals({ aspect: numbers }, { aspect: words })).toBe(true);
     }
-    expect(canvasShapeEquals({ aspect: { w: 4, h: 5 } }, { aspect: { w: 5, h: 4 } })).toBe(false);
-    expect(canvasShapeEquals({ aspect: { w: 4, h: 5 } }, {})).toBe(false);
   });
 
   it("is none where there is none, or nothing to divide", () => {
@@ -222,19 +218,10 @@ describe("the output", () => {
   });
 });
 
-// The output's shape is doc/canvasCommands.test.js's; this is the canvas's part of it.
-describe("canvases of one shape", () => {
-  it("margins, a ratio and a camera make another; its colours do not", () => {
-    const base = { canvas: { pad: { top: 0, right: 0, bottom: 0, left: 0 }, aspect: null, mockup: null } };
-    const canvas = (patch) => canvasShapeEquals(base.canvas, { ...base.canvas, ...patch });
-    expect(canvas({ pad: { bottom: 0.1 } })).toBe(false);
-    expect(canvas({ aspect: "1:1" })).toBe(false);
-    expect(canvas({ mockup: { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" } })).toBe(false);
-    expect(canvas({ bg: { color: "#000000" }, photo: { radius: 10, shadow: 10 } })).toBe(true);
-    expect(canvasShapeEquals(undefined, base.canvas)).toBe(true);
-    expect(padEquals(null, { top: 0 })).toBe(true);
-    expect(padEquals({ top: 0.1 }, {})).toBe(false);
-  });
+// Whether two outputs are of one shape is doc/canvasCommands.test.js's.
+it("a margin that is not said is none", () => {
+  expect(padEquals(null, { top: 0 })).toBe(true);
+  expect(padEquals({ top: 0.1 }, {})).toBe(false);
 });
 
 // The stage is between the two cards: the panel on the right, and the layers panel on the

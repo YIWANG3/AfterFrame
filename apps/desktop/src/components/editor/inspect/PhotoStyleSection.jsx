@@ -11,17 +11,17 @@ import { patchPhotoStyle } from "../photoStyle";
 
 /**
  * @param {object} props
- *   photo: the photo's style (photoStyle.js), or null: it has none
- *   onPhoto(style), onPhotoCommit(): it changed, live, and the change let go of
+ *   style: the photo's (photoStyle.js), or null: it has none
+ *   onStyle(style), onStyleCommit(): it changed, live, and the change let go of
  *   isDrawn: whether the photo is in a frame, in which its style is drawn
  *     (imageMath.canvasActive)
  *   hasMargin: whether the artboard, as it is laid out, is wider than the photo on some side.
  *     A ratio chosen that is the photo's own leaves none
  */
-export default function PhotoStyleSection({ photo, onPhoto, onPhotoCommit, isDrawn, hasMargin }) {
+export default function PhotoStyleSection({ style, onStyle, onStyleCommit, isDrawn, hasMargin }) {
   const { t } = useTranslation("editor");
-  const { radius = 0, shadow = 0 } = photo ?? {};
-  const change = (patch) => onPhoto(patchPhotoStyle(photo, patch));
+  const { radius = 0, shadow = 0 } = style ?? {};
+  const change = (patch) => onStyle(patchPhotoStyle(style, patch));
 
   const cornersNeed = isDrawn ? null : t("image.styleNeedsFrame");
   const borderNeeds = cornersNeed ?? (hasMargin ? null : t("image.styleNeedsMargin"));
@@ -49,7 +49,7 @@ export default function PhotoStyleSection({ photo, onPhoto, onPhotoCommit, isDra
           min={0} max={100}
           value={radius}
           onChange={(value) => change({ radius: value })}
-          onCommit={onPhotoCommit}
+          onCommit={onStyleCommit}
           testId="frame-photo-radius"
         />
       ))}
@@ -60,11 +60,11 @@ export default function PhotoStyleSection({ photo, onPhoto, onPhotoCommit, isDra
           min={0} max={100}
           value={shadow}
           onChange={(value) => change({ shadow: value })}
-          onCommit={onPhotoCommit}
+          onCommit={onStyleCommit}
           testId="frame-photo-shadow"
         />
       ))}
-      {rows(borderNeeds, <InnerBorderRows photo={photo} onPhoto={onPhoto} onPhotoCommit={onPhotoCommit} />)}
+      {rows(borderNeeds, <InnerBorderRows style={style} onStyle={onStyle} onStyleCommit={onStyleCommit} />)}
     </div>
   );
 }

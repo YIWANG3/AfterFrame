@@ -83,12 +83,6 @@ export function padEquals(a, b) {
   return pa.top === pb.top && pa.right === pb.right && pa.bottom === pb.bottom && pa.left === pb.left;
 }
 
-// Margins and ratio: what changes the framed canvas's shape (and so the fit).
-export function canvasShapeEquals(a, b) {
-  const m = (c) => (c?.mockup ? `${c.mockup.id}|${c.mockup.fit}|${c.mockup.rotation}|${c.mockup.layout}` : null);
-  return padEquals(a?.pad, b?.pad) && aspectWords(a?.aspect) === aspectWords(b?.aspect) && m(a) === m(b);
-}
-
 // The camera of canvas.mockup, when there is one to draw.
 export function canvasMockupAsset(canvas) {
   return canvas?.mockup ? mockupById(canvas.mockup.id) : null;

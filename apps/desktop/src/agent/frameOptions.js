@@ -2,12 +2,12 @@
 // on: the background (a colour, the photo's colours, the photo blurred, how blurred), a
 // canvas ratio, the photo's corners and shadow, and which camera a mockup shows. A
 // background made from the photo brings its margin, corners and shadow as the artboard's
-// panel does (photoBgPatch). The frame's text and logos then have the colours the editor gives
+// panel does (setBackground). The frame's text and logos then have the colours the editor gives
 // them on it: the layout's (doc/frameColors.js).
 
+import { backgroundMode, setBackground } from "../components/editor/doc/canvasCommands";
 import { boardOf, patchBoard, patchPhoto, photoOf } from "../components/editor/doc/commands";
-import { componentOf, fillOfBg, frameOf, photoBgPatch, setMockup } from "../components/editor/doc/frameCommands";
-import { canvasToLegacy } from "../components/editor/doc/legacy";
+import { componentOf, frameOf, setMockup } from "../components/editor/doc/frameCommands";
 import { CANVAS_ASPECTS, aspectRatioOf } from "../components/editor/imageMath";
 import { MOCKUPS, mockupById } from "../components/editor/mockups";
 import { DEFAULT_BG_BLUR } from "../components/editor/render/frameBackdrop";
@@ -39,34 +39,20 @@ export function frameCameras() {
 
 export const FRAME_RATIOS = CANVAS_ASPECTS;
 
-// The canvas as the artboard's panel has it (transition.js's state), and a change of it written
-// to the document as the panel's is (transition.js's MADE).
-const canvasOf = (doc) => canvasToLegacy(boardOf(doc), photoOf(doc), { mockup: null, scrim: null });
-
-function withCanvas(doc, { bg, pad, aspect, photo }) {
-  const { size } = boardOf(doc);
-  let next = doc;
-  if (bg !== undefined) next = patchBoard(next, { fill: fillOfBg(bg) });
-  if (pad !== undefined || aspect !== undefined) {
-    next = patchBoard(next, { size: { ...size, ...(pad !== undefined ? { pad } : null), ...(aspect !== undefined ? { aspect } : null) } });
-  }
-  if (photo !== undefined) next = patchPhoto(next, { style: photo });
-  return next;
-}
-
 // The background the panel's buttons and slider give for `o`, of the one there is.
-function backgroundOf(o, bg) {
-  const mode = given(o.background) ? String(o.background).trim().toLowerCase() : bg?.mode;
+function backgroundOf(o, fill) {
+  const now = backgroundMode(fill);
+  const mode = given(o.background) ? String(o.background).trim().toLowerCase() : now;
   if (mode === "blur") {
     // The button keeps a blur there is, or the one a colour kept for when it comes back.
-    const on = bg?.mode === "blur" ? bg : { mode: "blur", blur: bg?.blur ?? DEFAULT_BG_BLUR };
+    const on = now === "blur" ? fill : { kind: "derived", mode, blur: fill?.blur ?? DEFAULT_BG_BLUR };
     return given(o.backgroundBlur) ? { ...on, blur: percent(o.backgroundBlur, "background_blur") } : on;
   }
   if (given(o.backgroundBlur)) {
     throw new Error("background_blur goes with background 'blur' (or a template whose background is the photo blurred).");
   }
-  if (mode === "palette") return bg?.mode === "palette" ? bg : { mode: "palette" };
-  if (HEX.test(mode)) return { mode: "solid", color: mode };
+  if (mode === "palette") return now === "palette" ? fill : { kind: "derived", mode };
+  if (HEX.test(mode)) return { kind: "solid", color: mode };
   throw new Error(`background must be 'blur', 'palette' or a colour as #rrggbb (got '${o.background}').`);
 }
 
@@ -96,23 +82,25 @@ export function frameOptionsToCommands(doc, options = {}, { exif } = {}) {
   }
 
   if (given(o.background) || given(o.backgroundBlur)) {
-    const canvas = canvasOf(next);
-    next = withCanvas(next, photoBgPatch(canvas, backgroundOf(o, canvas.bg)));
+    next = setBackground(next, backgroundOf(o, boardOf(next).fill));
   }
 
+  // The ratio and the style are written as they are given, also where the ones there are say
+  // the same in another way: the recipe is text.
   if (given(o.ratio)) {
     const ratio = String(o.ratio).trim().toLowerCase();
-    if (NO_RATIO.has(ratio)) next = withCanvas(next, { aspect: null });
-    else if (aspectRatioOf(ratio) != null) next = withCanvas(next, { aspect: ratio });
-    else throw new Error(`ratio must be W:H such as ${CANVAS_ASPECTS.join(", ")}, or 'none' for the photo's own shape (got '${o.ratio}').`);
+    const aspect = NO_RATIO.has(ratio) ? null : ratio;
+    if (aspect !== null && aspectRatioOf(aspect) == null) {
+      throw new Error(`ratio must be W:H such as ${CANVAS_ASPECTS.join(", ")}, or 'none' for the photo's own shape (got '${o.ratio}').`);
+    }
+    next = patchBoard(next, { size: { ...boardOf(next).size, aspect } });
   }
 
   // What is given wins over what the background brought; what is not stays.
   if (given(o.photoCorner) || given(o.photoShadow)) {
-    const style = { radius: 0, shadow: 0, ...(canvasOf(next).photo ?? {}) };
-    next = withCanvas(next, {
-      photo: {
-        ...style,
+    next = patchPhoto(next, {
+      style: {
+        radius: 0, shadow: 0, ...photoOf(next).style,
         ...(given(o.photoCorner) ? { radius: percent(o.photoCorner, "photo_corner") } : null),
         ...(given(o.photoShadow) ? { shadow: percent(o.photoShadow, "photo_shadow") } : null),
       },

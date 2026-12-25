@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
@@ -151,6 +152,17 @@ describe.each(COMMANDS)("%s", (_what, change, again, ofPhoto, ofBoard, expectThe
   });
 });
 
+// A slider let go of where it was is no step only where the command is told what the step has.
+// What the editor gives them no unit test runs, so it is read.
+it("each is given the step's document by the editor and its hooks", () => {
+  const COMPONENTS = new URL("../../", import.meta.url);
+  const hooks = readdirSync(new URL("editor/state/", COMPONENTS)).filter((name) => /^[^.]+\.js$/.test(name));
+  const calls = ["EditorOverlay.jsx", ...hooks.map((name) => `editor/state/${name}`)].flatMap((path) => (
+    readFileSync(new URL(path, COMPONENTS), "utf8").match(/\bset(Margins|Ratio|Background|Fill|PhotoStyle|Lut|Crop)\(doc,.*/g) ?? []));
+  expect(calls.map((call) => call.split("(")[0])).toEqual(expect.arrayContaining(["setMargins", "setRatio", "setBackground", "setFill", "setPhotoStyle", "setCrop"]));
+  expect(calls.filter((call) => !/\bhead\b/.test(call))).toEqual([]);
+});
+
 describe("a LUT", () => {
   it("has no hash of its file until it is saved, and keeps the one it is given", () => {
     const [made] = photoOf(setLut(blank, LUT)).adjustments;
@@ -233,6 +245,14 @@ describe("a background that is set", () => {
   it("does not count a ratio as a margin", () => {
     const out = setBackground(setRatio(blank, "1:1"), BLUR);
     expect(boardOf(out).size).toMatchObject({ aspect: "1:1", pad: EVEN });
+  });
+
+  it("goes by the margins and the background a template has", () => {
+    for (const [id, pad, style] of [["overlay-exif", EVEN, STYLE], ["bar-id", null, STYLE], ["blur-card", null, null]]) {
+      const { doc } = framed(id);
+      const out = setBackground(doc, BLUR);
+      expect([margins(out), photoOf(out).style], id).toEqual([pad ?? margins(doc), style ?? photoOf(doc).style]);
+    }
   });
 
   it("there and back is the step's: the background, the margins and the style", () => {
@@ -526,6 +546,17 @@ describe("outputs of one shape", () => {
     expect(sameOutputShape(base, square)).toBe(false);
     expect(sameOutputShape(square, patchBoard(square, { size: { ...boardOf(square).size, aspect: { w: 4, h: 5 } } }))).toBe(true);
     expect(sameOutputShape(base, setPhotoStyle(setFill(base, SOLID), { radius: 10, shadow: 10 }))).toBe(true);
+  });
+
+  // Turned, an artboard has its ratio in numbers (doc/artboardCommands.js rotateArtboard).
+  it("a ratio in words is that one in numbers, and another the other way round", () => {
+    const of = (aspect) => patchBoard(blank, { size: { ...boardOf(blank).size, aspect } });
+    for (const [words, numbers] of [["4:5", { w: 4, h: 5 }], ["1:1.5", { w: 1, h: 1.5 }], [`${4004 / 4000}:1`, { w: 4004 / 4000, h: 1 }]]) {
+      expect(sameOutputShape(of(numbers), of({ ...numbers }))).toBe(true);
+      expect(sameOutputShape(of(numbers), of(words))).toBe(true);
+    }
+    expect(sameOutputShape(of({ w: 4, h: 5 }), of({ w: 5, h: 4 }))).toBe(false);
+    expect(sameOutputShape(of({ w: 4, h: 5 }), blank)).toBe(false);
   });
 
   it("a camera does, and how it is held; not its display, nor one that is hidden", () => {

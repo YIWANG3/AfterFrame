@@ -4,13 +4,12 @@ import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/edi
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
 import { templateLayoutUnit } from "../render/frameRender";
-import { backgroundMode } from "./canvasCommands";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
 import { planDocument } from "../render/renderPlan";
 import { withColors } from "./frameColors";
 import {
-  addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, fillOfBg, frameOf, hasCameraLogo, patchOverride, photoBgPatch,
+  addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, fillOfBg, frameOf, hasCameraLogo, patchOverride,
   placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, restoreFields, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { resolveArtboard } from "./layout";
@@ -1011,50 +1010,5 @@ describe("what is the user's own on the artboard", () => {
     edit.run((doc) => removeFrame(doc, { keepPlaced: true }));
     expect(placedOf(edit.doc)).toHaveLength(1);
     expect(placedOf(edit.doc)[0]).toBe(node);
-  });
-});
-
-describe("photoBgPatch", () => {
-  // The canvas as the artboard's panel has it.
-  const canvasOf = (doc) => {
-    const { size: { pad, aspect }, fill } = boardOf(doc);
-    return { pad, aspect, bg: fill && { mode: backgroundMode(fill), color: fill.color }, photo: photoOf(doc).style };
-  };
-  const BLUR = { mode: "blur", blur: 50 };
-  const PALETTE = { mode: "palette" };
-  const WHITE = { mode: "solid", color: "#ffffff" };
-  const MARGINS = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
-  const STYLE = { radius: 15, shadow: 45 };
-
-  it("gives a background made from the photo a margin, corners and a shadow, where there were none", () => {
-    expect(photoBgPatch({ pad: { ...NO_MARGINS }, bg: WHITE, photo: null }, BLUR)).toEqual({ bg: BLUR, pad: MARGINS, photo: STYLE });
-    // Nothing on the artboard yet: no background, no style.
-    expect(photoBgPatch({ pad: {}, bg: null, photo: null }, PALETTE)).toEqual({ bg: PALETTE, pad: MARGINS, photo: STYLE });
-  });
-
-  it("keeps a margin there is, a template's too, and a style there is", () => {
-    const bar = { pad: { top: 0, right: 0, bottom: 0.122, left: 0 }, bg: WHITE, photo: null };
-    expect(photoBgPatch(bar, BLUR)).toEqual({ bg: BLUR, photo: STYLE });
-    expect(photoBgPatch({ ...bar, photo: { radius: 0, shadow: 20 } }, BLUR)).toEqual({ bg: BLUR });
-    expect(photoBgPatch({ pad: { ...NO_MARGINS }, bg: WHITE, photo: { radius: 3, shadow: 0 } }, BLUR)).toEqual({ bg: BLUR, pad: MARGINS });
-  });
-
-  it("changes only the background from one made from the photo to another, and to a colour", () => {
-    const blurred = { pad: { ...NO_MARGINS }, bg: BLUR, photo: null };
-    expect(photoBgPatch(blurred, PALETTE)).toEqual({ bg: PALETTE });
-    expect(photoBgPatch(blurred, WHITE)).toEqual({ bg: WHITE });
-    expect(photoBgPatch({ pad: { ...NO_MARGINS }, bg: WHITE, photo: null }, { mode: "solid", color: "#000000" })).toEqual({ bg: { mode: "solid", color: "#000000" } });
-  });
-
-  it("does not count a ratio as a margin", () => {
-    const square = canvasOf(userAspect(bare(), "1:1"));
-    expect(square.aspect).toBe("1:1");
-    expect(photoBgPatch(square, BLUR)).toEqual({ bg: BLUR, pad: MARGINS, photo: STYLE });
-  });
-
-  it("is of the canvas the panel has: a template's", () => {
-    expect(photoBgPatch(canvasOf(of("overlay-exif")), BLUR)).toEqual({ bg: BLUR, pad: MARGINS, photo: STYLE });
-    expect(photoBgPatch(canvasOf(of("bar-id")), BLUR)).toEqual({ bg: BLUR, photo: STYLE });
-    expect(photoBgPatch(canvasOf(of("blur-card")), BLUR)).toEqual({ bg: BLUR });
   });
 });

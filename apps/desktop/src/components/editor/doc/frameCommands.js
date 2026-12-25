@@ -12,7 +12,6 @@ import { englishLabels, isLogo, nodeLabel } from "../layers/layerLabels";
 import { resolveMockupSpec } from "../mockups";
 import { templateLayoutUnit } from "../render/frameRender";
 import { pinsAt } from "./boxes";
-import { broughtBy } from "./canvasCommands";
 import { addAttached, boardOf, frameOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { keepColors } from "./frameColors";
@@ -184,20 +183,6 @@ export function removeFrame(doc, { keepPlaced } = {}) {
   if (frame) next = removeNode(next, frame.id);
   if (!keepPlaced) next = setBoardChildren(next, boardOf(next).children.filter((node) => !isPlaced(node)));
   return unlessSame(withUsedComponents(next), doc);
-}
-
-// ── The background ───────────────────────────────────────────────────────────
-
-/**
- * What another background changes of the canvas, with what it brings with it
- * (canvasCommands.broughtBy).
- * @param {object} canvas  { pad, bg, photo }, as canvasToLegacy has them
- * @param {object} bg      the new background, as canvasToLegacy has it
- * @returns {{ bg, pad?, photo? }}
- */
-export function photoBgPatch(canvas, bg) {
-  const { pad, style } = broughtBy(fillOfBg(bg), { pad: canvas?.pad, fill: fillOfBg(canvas?.bg), style: canvas?.photo });
-  return { bg, ...(pad ? { pad } : null), ...(style ? { photo: style } : null) };
 }
 
 // ── The camera around it ─────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ import { testHooks } from "../testHooks";
 import { getSourceDimensions } from "./editor/render/canvasHelpers";
 import { savedEdit, savedGroups } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
-import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
+import { photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthPlacement } from "./editor/render/depthProjection";
 import { createLayerCompositor } from "./editor/render/layerCompositor";
 import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
@@ -29,10 +29,12 @@ import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
 import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
-import { lutOf, sameGeometryAs, sameOutputShape, setCrop } from "./editor/doc/canvasCommands";
+import {
+  backgroundMode, isOfPhoto, lutOf, sameGeometryAs, sameOutputShape, setBackground, setCrop, setFill, setMargins, setPhotoStyle, setRatio,
+} from "./editor/doc/canvasCommands";
 import { addAttached, boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
+import { applyTemplate as withTemplate, componentOf, frameOf, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
@@ -71,7 +73,6 @@ import SplitPicture, { SplitSoft } from "./editor/components/SplitPicture";
 import { Panel as LutPanel, PanelActions as LutActions, useTool as useLutTool } from "../../features/lut/renderer/index.js";
 import { Panel as StickerPanel, cutoutNode, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures, layerSources } from "../../features/index.js";
-import { BASE_STATE } from "./editor/state/editorStateModel";
 import { useEditDocument } from "./editor/state/useEditDocument";
 import { useLayerGestures } from "./editor/state/useLayerGestures";
 import { useEditorView } from "./editor/state/useEditorView";
@@ -140,7 +141,6 @@ import { PHOTO_ID } from "../../shared/editRecipe.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   canvasMockupAsset,
-  canvasShapeEquals,
   hasPad,
   IDENTITY_VIEW_TRANSFORM,
   LAYERS_PANEL_EDGE,
@@ -187,7 +187,7 @@ const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }
 
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
-const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
+const outputCanvasOf = ({ aspect }, layout) => ({ aspect, pad: layout.pad, mockup: cameraOf(layout) });
 
 // The platforms (the bridge's, not the browser's user agent) where the split tool's sharp
 // picture of a tight crop is decoded from the file off the main thread (blockDecode.js):
@@ -489,48 +489,43 @@ export default function EditorOverlay({
   }
 
   function applyCanvasPad(nextPad, { record = false } = {}) {
-    const s = editorStateRef.current;
-    const oldPad = s.canvas?.pad || BASE_STATE.canvas.pad;
-    if (padEquals(oldPad, nextPad)) return;
-    const nextState = { ...s, canvas: { ...s.canvas, pad: nextPad } };
+    if (padEquals(boardOf(editRef.current.doc).size.pad, nextPad)) return;
     // Layers are stored in full-photo coords, so a margin change doesn't move
     // them — the display derivation reflows automatically. Just record + fit.
-    if (record) recordState(nextState);
-    else applyState(nextState);
+    const make = (doc, { head }) => setMargins(doc, nextPad, head);
+    if (record) recordState(make);
+    else applyState(make);
     resetViewToFit();
   }
 
-  // A canvas setting that isn't a margin (ratio, background, the photo's
-  // corners and shadow) as one history step; a new shape refits the view.
-  function recordCanvas(patch) {
-    const s = editorStateRef.current;
-    const nextState = { ...s, canvas: { ...s.canvas, ...patch } };
-    recordState(nextState);
-    if (!canvasShapeEquals(s.canvas, nextState.canvas)) resetViewToFit();
+  // What `make` makes of the document, a ratio or a background, as one history
+  // step; a new shape refits the view.
+  function recordCanvas(make) {
+    const { doc } = editRef.current;
+    recordState(make);
+    if (!sameOutputShape(doc, editRef.current.doc)) resetViewToFit();
   }
 
   // A canvas setting (the background, the ratio) in turn with the frame's changes that
-  // wait: one asked for before it does not land on it. `patchOf` gives the change of the
-  // canvas there is when it is made. The frame is laid out again on it, in colours that
+  // wait: one asked for before it does not land on it. `make` makes it of the
+  // document there is then. The frame is laid out again on it, in colours that
   // read on it, and that is no part of the step. On a background made from the photo,
   // once the photo as it is seen is read: those colours are there from the first frame.
-  function recordCanvasInTurn(patchOf) {
+  function recordCanvasInTurn(make) {
     return frameTurns.take(async (dropped) => {
-      const { canvas } = editorStateRef.current;
-      if (bgUsesPhoto({ ...canvas, ...patchOf(canvas) }.bg)) {
+      if (isOfPhoto(boardOf(make(editRef.current.doc, { head: null })).fill)) {
         await layoutEnv.readPhoto({ isWanted: () => !dropped() });
         if (dropped()) return;
       }
       bgLiveRef.current = false;
-      recordCanvas(patchOf(editorStateRef.current.canvas));
+      recordCanvas(make);
     });
   }
 
   // The photo's corners / shadow while a slider drags (no history), then
-  // committed as one step by onCanvasPhotoCommit.
-  function applyCanvasPhoto(photo) {
-    const s = editorStateRef.current;
-    applyState({ ...s, canvas: { ...s.canvas, photo } });
+  // committed as one step by onStyleCommit.
+  function applyPhotoStyle(style) {
+    applyState((doc, { head }) => setPhotoStyle(doc, style, head));
   }
 
   // The zoom slider's gesture so far, as a step of its own: at its release,
@@ -871,7 +866,7 @@ export default function EditorOverlay({
   const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
   // In a frame the photo is drawn with it, by the artboard.
-  const docFramed = showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout));
+  const docFramed = showsFrame("artboard", outputCanvasOf(boardOf(edit.doc).size, editLayout));
   const framed = inWindow && docFramed;
 
   // The part of the photo the crop keeps, sharp, in place of the preview's: the
@@ -930,7 +925,7 @@ export default function EditorOverlay({
   // (丙 9). Read while a panel of the frame's is shown, or the background is of them.
   const plain = usePlainLayer({
     open, pictures, geometry: cutGeometry, ...grading,
-    paletteWanted: framesShown || editorState.canvas?.bg?.mode === "palette",
+    paletteWanted: framesShown || backgroundMode(boardOf(edit.doc).fill) === "palette",
   });
   const bgPalette = useSettledPalette(framesShown, plain.palette);
   // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
@@ -1490,7 +1485,7 @@ export default function EditorOverlay({
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
     transformedPreview, normalizedCrop, photoLight: layoutEnv.photoLight, palette: plain.palette, whenGraded: lutTool.whenGraded,
-    editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, s1, blobs, stickerImageCache, frameToolRef,
+    editRef, layersRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, s1, blobs, stickerImageCache, frameToolRef,
     command: documentCommand, setSelectedIds, pushToast, t, inTurn: frameTurns.take, locked: layersLocked || isReadAgain, owner,
     onLogoDropped: () => mode !== "crop" || card.toProperties(),
   });
@@ -1776,37 +1771,34 @@ export default function EditorOverlay({
     onPlaceCameraLogo: (mark) => placeCameraLogo(mark),
     onChooseCameraLogo: (logo, scope) => chooseCameraLogo(logo, scope),
     canAdd: loadState === "ready",
-    canvasPad: editorState.canvas?.pad,
-    canvasBg: editorState.canvas?.bg,
-    canvasAspect: editorState.canvas?.aspect ?? null,
+    canvasSize: boardOf(edit.doc).size,
+    canvasFill: boardOf(edit.doc).fill,
     bgPalette,
     bgPaletteNow: plain.palette.get,
     onCanvasPad: (patch) => {
       // Live (no history) while dragging the slider — keeps it smooth.
-      const s = editorStateRef.current;
-      applyCanvasPad({ ...s.canvas.pad, ...patch });
+      applyCanvasPad({ ...boardOf(editRef.current.doc).size.pad, ...patch });
     },
-    onCanvasPadCommit: () => recordState(editorStateRef.current),
-    onCanvasBg: (nextBg, { live = false } = {}) => {
+    onCanvasPadCommit: () => commitCurrent(),
+    onCanvasFill: (fill, { live = false } = {}) => {
       // A slider, or the colour picker, mid-drag: show it, record on release.
       if (live) {
-        const s = editorStateRef.current;
         bgLiveRef.current = true;
-        applyState({ ...s, canvas: { ...s.canvas, bg: nextBg } });
+        applyState((doc, { head }) => setFill(doc, fill, head));
         return;
       }
       // A margin, corners and a shadow come with a background made
-      // from the photo, as apply_frame gives them (photoBgPatch).
-      recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
+      // from the photo, as apply_frame gives them (setBackground).
+      recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
     },
     // The colour picker let go of: the background it has put on screen, as it is now. None
     // (a press that chose nothing, the picker closed after a drag): no step.
-    onCanvasBgCommit: () => {
+    onCanvasFillCommit: () => {
       if (!bgLiveRef.current) return;
-      const { bg } = editorStateRef.current.canvas;
-      recordCanvasInTurn((canvas) => photoBgPatch(canvas, bg));
+      const { fill } = boardOf(editRef.current.doc);
+      recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
     },
-    onCanvasAspect: (aspect) => recordCanvasInTurn(() => ({ aspect })),
+    onCanvasAspect: (aspect) => recordCanvasInTurn((doc, { head }) => setRatio(doc, aspect, head)),
     canvasOrientation: orientation,
     canvasLandscape: editLayout.size.w > editLayout.size.h,
     onCanvasRotate: orientation ? rotateBoard : undefined,
@@ -1828,9 +1820,9 @@ export default function EditorOverlay({
   };
   // The photo's corners, shadow and border: on a camera's display they are the display's.
   const photoStyle = mockupAsset && mockupHidesPhoto(camera) ? null : {
-    photo: editorState.canvas?.photo ?? null,
-    onPhoto: applyCanvasPhoto,
-    onPhotoCommit: () => recordState(editorStateRef.current),
+    style: photoOf(edit.doc).style,
+    onStyle: applyPhotoStyle,
+    onStyleCommit: () => commitCurrent(),
     isDrawn: docFramed,
     hasMargin: hasPad(editLayout.pad),
   };
@@ -1953,7 +1945,7 @@ export default function EditorOverlay({
                       width: `${photoBox.width}px`, height: `${photoBox.height}px`,
                       // What the depth map is clipped to.
                       borderRadius: framed
-                        ? `${photoRadiusPx(editorState.canvas?.photo, Math.min(photoBox.width, photoBox.height))}px`
+                        ? `${photoRadiusPx(photoOf(edit.doc).style, Math.min(photoBox.width, photoBox.height))}px`
                         : undefined,
                       cursor: photoCursor,
                     }}
