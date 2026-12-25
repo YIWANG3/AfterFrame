@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { CLEAR_FILL_MOST, editedLook, fillNearlyClear } from "./editedLook";
-import { createDefaultLayer, PRESETS } from "../textState";
+import { PRESETS } from "../textState";
+import { drawnText } from "./testing/drawn";
 
 // A text with every effect on: a shadow, a glow and a stroke (and a gradient stroke's
 // fields), over a solid fill, a background, an underline and a strike-through.
-const full = (fields = {}) => createDefaultLayer({
+const full = (fields = {}) => drawnText({
   id: "t", text: "Hello", fontFamily: "Inter", fontSize: 96, x: 0.4, y: 0.55, rotation: 12, opacity: 70,
   fillColor: "#ffffff", fillOpacity: 90, bgMode: "solid", bgColor: "#102030", underline: true, strikethrough: true,
   shadow: true, shadowX: 6, shadowY: 8, shadowBlur: 10, shadowColor: "#00ff00", shadowOpacity: 100,
@@ -97,7 +98,7 @@ describe("editedLook (R5's C5c)", () => {
       }
     }
     // The preset as a text is given it: no shadow, no glow, so nothing taken off.
-    const ghost = createDefaultLayer({ id: "g", text: "Ghost", ...PRESETS.find(({ name }) => name === "Ghost").style, preset: "Ghost" });
+    const ghost = drawnText({ id: "g", text: "Ghost", ...PRESETS.find(({ name }) => name === "Ghost").style, preset: "Ghost" });
     expect([ghost.fillEnabled, ghost.fillOpacity, ghost.strokeEnabled, ghost.shadow, !!ghost.glow]).toEqual([false, 100, true, false, false]);
     expect(fillNearlyClear(ghost)).toBe(true);
     expect(editedLook(ghost)).toBe(ghost);

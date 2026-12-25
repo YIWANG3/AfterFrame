@@ -19,10 +19,9 @@ function whole(doc, blobs, env = FULL, more = {}) {
 }
 const partsOf = (doc, env = FULL) => resolveArtboard(doc, env).resolved.frame;
 
-// What is drawn, in the order it is, each called by its element; but for what a node is
-// called in the tools, which is no pixel.
+// What is drawn, in the order it is, each called by its element.
 function pictureOf(doc, blobs, env, s1) {
-  return drawn(doc, blobs, env, s1).map(({ id, layer: { id: _id, sourceLabel: _label, ...look } }) => [id.replace(/^(frame\/|own-)/, ""), look]);
+  return drawn(doc, blobs, env, s1).map(({ id, layer: { id: _id, ...look } }) => [id.replace(/^(frame\/|own-)/, ""), look]);
 }
 const isTheSame = (before, after, blobs, env = FULL, s1 = undefined) => {
   const [was, is] = [before, after].map((doc) => pictureOf(doc, blobs, env, s1));
@@ -183,7 +182,7 @@ describe("detachFrame", () => {
   it("says another photo's data, and has that camera's logo, as the template did", () => {
     const { doc, blobs } = opened({ template: "bar-full" });
     const sony = { ...envOf(EXIF["Sony α7C II"]), version: 2 };
-    const saysIn = (edit) => pictureOf(edit, blobs, sony).map(([id, look]) => [id, look.text ?? look.stickerPath]);
+    const saysIn = (edit) => pictureOf(edit, blobs, sony).map(([id, look]) => [id, look.text ?? look.src]);
     expect(saysIn(whole(doc, blobs))).toEqual(saysIn(doc));
     expect(saysIn(doc).find(([id]) => id === "logo")[1]).toContain("sony");
   });

@@ -1,20 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDefaultLayer, createStickerLayer } from "../textState";
 import { blurOf, pressEffects, pressedBox, pressShadows, shadowReach, shadowScale, stickerShadows, textShadows } from "./layerShadows";
+import { drawnPicture, drawnText } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
-const sticker = (rest) => createStickerLayer({ stickerPath: "/a.png", naturalWidth: 10, naturalHeight: 10 }, rest);
+const sticker = (rest) => drawnPicture({ src: "/a.png", natural: { w: 10, h: 10 }, ...rest });
 const glowing = { glow: true, glowBlur: 24, glowIntensity: 2, glowColor: "#ffffff", glowOpacity: 100 };
 const shadowed = { shadow: true, shadowX: 3, shadowY: 4, shadowBlur: 8, shadowColor: "#000000", shadowOpacity: 50 };
 
 describe("a layer's shadows, as the editor's CSS stacks them", () => {
   it("none without a glow or a shadow", () => {
     expect(stickerShadows(sticker({}), 2)).toEqual([]);
-    expect(textShadows(createDefaultLayer({}), 2)).toEqual([]);
+    expect(textShadows(drawnText({}), 2)).toEqual([]);
   });
 
   it("a glow is one drop-shadow per pass, its radius the deviation itself", () => {
-    for (const list of [stickerShadows(sticker(glowing), 2), textShadows(createDefaultLayer(glowing), 2)]) {
+    for (const list of [stickerShadows(sticker(glowing), 2), textShadows(drawnText(glowing), 2)]) {
       expect(list.map((s) => [s.x, s.y, s.std])).toEqual([[0, 0, 48], [0, 0, 48]]);
     }
   });
@@ -26,16 +26,16 @@ describe("a layer's shadows, as the editor's CSS stacks them", () => {
   });
 
   it("a text's text-shadow, half as soft for the same blur, is part of what glows", () => {
-    expect(textShadows(createDefaultLayer({ ...glowing, ...shadowed }), 2).map((s) => s.std)).toEqual([8, 48, 48]);
+    expect(textShadows(drawnText({ ...glowing, ...shadowed }), 2).map((s) => s.std)).toEqual([8, 48, 48]);
   });
 
   it("a gradient text has a drop-shadow, from the text and its glow", () => {
-    const list = textShadows(createDefaultLayer({ ...glowing, ...shadowed, fillMode: "gradient" }), 2);
+    const list = textShadows(drawnText({ ...glowing, ...shadowed, fillMode: "gradient" }), 2);
     expect(list.map((s) => s.std)).toEqual([48, 48, 16]);
   });
 
   it("a text with its fill off has the text-shadow of a solid one, whatever the fill was", () => {
-    const list = textShadows(createDefaultLayer({ ...glowing, ...shadowed, fillMode: "gradient", fillEnabled: false }), 2);
+    const list = textShadows(drawnText({ ...glowing, ...shadowed, fillMode: "gradient", fillEnabled: false }), 2);
     expect(list.map((s) => s.std)).toEqual([8, 48, 48]);
   });
 
@@ -143,6 +143,6 @@ describe("pressEffects and blurOf (the stage's, R5's C6)", () => {
     expect(blurOf(SHADOWS)).toBe(4);
     expect(blurOf([...SHADOWS, { x: 5, y: 5, std: 0, color: "#000" }])).toBe(0);
     expect(blurOf([])).toBe(Infinity);
-    expect(blurOf(textShadows(createDefaultLayer({ ...glowing, ...shadowed }), 2))).toBe(8);
+    expect(blurOf(textShadows(drawnText({ ...glowing, ...shadowed }), 2))).toBe(8);
   });
 });

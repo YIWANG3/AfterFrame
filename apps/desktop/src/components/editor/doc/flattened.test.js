@@ -46,7 +46,7 @@ const othersOf = (doc) => boardOf(doc).children.filter((node) => node !== photoO
 
 // What is drawn over the photo: where its middle is, how large and which way up, in px.
 const placesOf = (plan, blobs) => new Map(drawablesOf(plan, { blobs }).map(({ id, layer }) => {
-  const { x, y, width: w } = layer.overlayRect ?? { ...layer, width: layer.scale ?? layer.fontSize / 1920 };
+  const { x, y, width: w } = layer.rect ?? { ...layer, width: layer.scale ?? layer.fontSize / 1920 };
   return [id, [x * plan.size.w, y * plan.size.h, w * plan.size.w, layer.rotation ?? 0]];
 }));
 

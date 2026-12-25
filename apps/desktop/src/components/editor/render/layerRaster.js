@@ -117,17 +117,17 @@ export function measureText(ctx, layer, fontSize) {
 /** A sticker's picture where it can be drawn (loaded, of a size), or null: a layer without
  *  one is not drawn at all. */
 export function pictureOf(layer, pictures) {
-  const img = pictures?.get(layer.stickerPath);
+  const img = pictures?.get(layer.src);
   return img && img.complete && img.naturalWidth !== 0 ? img : null;
 }
 
 /**
- * A wash over its box (overlayRect), turned about the box's centre by its rotation: a
- * document's wash has one, 0 while the photo cannot be turned as a layer (docs/edit-
+ * A wash over its box (`rect`), turned about the box's centre by its rotation where it has one:
+ * a drawn node has none (drawables.js) while the photo cannot be turned as a layer (docs/edit-
  * document.md 13.3, item 24). Drawn straight on the target, whole: not a picture kept.
  */
 export function drawWash(ctx, layer, canvasWidth, canvasHeight) {
-  const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+  const r = layer.rect || { x: 0, y: 0, width: 1, height: 1 };
   const rect = { x: r.x * canvasWidth, y: r.y * canvasHeight, width: r.width * canvasWidth, height: r.height * canvasHeight };
   if (!layer.rotation) {
     drawScrim(ctx, layer, rect);
@@ -210,7 +210,7 @@ export function beginLayer(ctx, layer, W, px, py, { measured = null, cutTo = nul
   ctx.translate(px, py);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
   const attrs = ctx.getContextAttributes?.();
-  if (layer.type === "sticker") {
+  if (layer.type === "image") {
     ctx.globalAlpha = (layer.opacity ?? 100) / 100;
     return { attrs };
   }
@@ -307,7 +307,7 @@ function boxWith(at, width, height, shadows) {
  * (R5's C6): its shadows' box (layerBox) is larger, and this is not to be had back of that.
  */
 export function pictureBox(layer, W, { measured, picture, layout } = {}) {
-  if (layer.type === "sticker") {
+  if (layer.type === "image") {
     const { at, offW, offH } = stickerGeometry(layer, W, picture);
     return { width: offW, height: offH, at, baseline: null };
   }
@@ -332,7 +332,7 @@ export function layerBox(layer, W, { measured, picture } = {}) {
  *  the document, whose picture is an "image", its sizes against that width. */
 export function shadowsOf(layer, W) {
   const scale = W / 1920;
-  return layer.type === "sticker" || layer.type === "image" ? stickerShadows(layer, scale) : textShadows(layer, scale);
+  return layer.type === "image" ? stickerShadows(layer, scale) : textShadows(layer, scale);
 }
 
 /**
@@ -469,7 +469,7 @@ function rasterSticker(layer, W, { attrs, pictures, press, scratches, cut }) {
  *   out to scale (laidOut)
  */
 export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true, scratches = null, cut = null, layout = null } = {}) {
-  if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press, scratches, cut });
+  if (layer.type === "image") return rasterSticker(layer, W, { attrs, pictures, press, scratches, cut });
   return rasterText(layer, W, { font, letterSpacing, attrs, measured, press, cut, layout });
 }
 

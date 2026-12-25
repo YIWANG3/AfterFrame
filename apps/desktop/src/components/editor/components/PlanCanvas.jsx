@@ -658,8 +658,8 @@ export function LayerCanvas({
     const seen = new Set();
     const several = resizing?.size > 1;
     for (const { id, layer } of nodes) {
-      const sticker = layer.type === "sticker";
-      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize)) continue;
+      const sticker = layer.type === "image";
+      if (layer.type === "shape" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize)) continue;
       seen.add(id);
       const now_ = sticker ? layer.scale : layer.fontSize;
       const had = sizes.current.get(id);
@@ -740,7 +740,7 @@ export function LayerCanvas({
     // when, by the clock what is held is timed by.
     testHooks()?.layersComposed(canvas, () => ({
       rasters, groupComposes, held: hold === true ? true : hold ? [...hold] : null,
-      sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+      sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "image" ? layer.scale : layer.fontSize ?? null])),
       texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
       time: now,
     }));
@@ -757,7 +757,7 @@ export function LayerCanvas({
         compositor.pictureLoaded(path);
         latest.current?.draw();
       };
-      loadStickers([{ type: "sticker", stickerPath: path }], pictures).then(done, done);
+      loadStickers([{ type: "image", src: path }], pictures).then(done, done);
     }
   }
 

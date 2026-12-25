@@ -18,6 +18,7 @@ import { testHooks } from "../testHooks";
 import { getSourceDimensions } from "./editor/render/canvasHelpers";
 import { savedEdit, savedGroups } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
+import { outputNodes } from "./editor/render/drawables";
 import { photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthPlacement } from "./editor/render/depthProjection";
 import { createLayerCompositor } from "./editor/render/layerCompositor";
@@ -269,6 +270,9 @@ export default function EditorOverlay({
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
+  // All that is shown over the photo, as it is drawn on the output (render/drawables.js): where
+  // the document has it, the plan or none, and what is wholly off the artboard too.
+  const shownNodes = useMemo(() => outputNodes(edit.doc, { ...contextOf(edit.doc), layout: editLayout }), [edit, editLayout, contextOf]);
   const layerGestures = useLayerGestures({ editRef, contextOf, crossings, applyDoc: applyDocEdit, commitCurrent, flushLayerCommit, nudge: nudgeDocument, endNudge });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
@@ -401,7 +405,7 @@ export default function EditorOverlay({
 
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
-  const stickerImageCache = useStickerImageCache(layers);
+  const stickerImageCache = useStickerImageCache(shownNodes);
   // A sticker's picture as the save draws it, for the stage's outline and shape: loading
   // where it was not asked for yet.
   const stickerPicture = useCallback((path) => {
@@ -721,7 +725,6 @@ export default function EditorOverlay({
   // the history reads the layers with, the artboard's layout: doc/shownBasis.js), not of the
   // preview.
   const shownBasis = shownBasisOf({ geometry, s1: edit.transition.s1, layout: editLayout });
-  const displayLayers = useMemo(() => shownBasis.toDisplay(layers), [layers, shownBasis]);
   displayBasisRef.current = shownBasis;
 
   // What the inspector shows of a layer and writes of it, and the words typed on the canvas:
@@ -737,7 +740,7 @@ export default function EditorOverlay({
   // What the canvas lets the pointer through: what is locked, and a locked template's elements.
   const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
   // The layers that have a box on the canvas: a wash has none.
-  const boxedIds = useMemo(() => new Set(displayLayers.filter(({ type }) => type !== "overlay").map(({ id }) => id)), [displayLayers]);
+  const boxedIds = useMemo(() => new Set(shownNodes.filter(({ type }) => type !== "shape").map(({ id }) => id)), [shownNodes]);
   const stageSelection = useMemo(() => stageSelectionOf(edit.doc, selectedIds, boxedIds), [edit.doc, selectedIds, boxedIds]);
   // A layer pressed on the canvas, and double-clicked: what is chosen then (TextCanvas).
   function pressOnStage(id, how) {
@@ -966,8 +969,8 @@ export default function EditorOverlay({
   );
   // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
   // its order; and what is shown and is no node of it (a node dragged wholly off the
-  // artboard) at its place in the document, as displayLayers has it. Without a plan,
-  // displayLayers, a wash over the photo as the layout has it. Each says which groups it is
+  // artboard) at its place in the document, as shownNodes has it. Without a plan,
+  // shownNodes, a wash over the photo as the layout has it. Each says which groups it is
   // in that are seen through (`within`), where it is in any.
   // The wash's box, in millionths of the output: the nodes are the same for a box that
   // moved by less (a pan moves both), and the wash is drawn where the key says.
@@ -977,7 +980,7 @@ export default function EditorOverlay({
   ].map((v) => Math.round(v * 1e6)).join() : "";
   // Of what is no node of the plan, those groups by id: as a string, which is the same where
   // the document is another for something else.
-  const outsideWithinKey = JSON.stringify(Object.fromEntries(displayLayers.filter(({ id }) => !placed?.has(id))
+  const outsideWithinKey = JSON.stringify(Object.fromEntries(shownNodes.filter(({ id }) => !placed?.has(id))
     .map(({ id }) => [id, groupsAround(edit.doc, id)]).filter(([, within]) => within.length)));
   const layerNodes = useMemo(() => {
     if (!inWindow) return null;
@@ -987,19 +990,19 @@ export default function EditorOverlay({
     const nodes = placed ? [...placed].map(([id, layer]) => inGroups({ id, layer }, placedWithin.get(id))) : [];
     const outsideWithin = JSON.parse(outsideWithinKey);
     let at = 0;
-    for (const layer of displayLayers) {
+    for (const layer of shownNodes) {
       const i = placed ? nodes.findIndex((n) => n.id === layer.id) : -1;
       if (i >= 0) {
         at = i + 1;
         continue;
       }
-      if (placed && layer.type === "overlay") continue;
-      const node = { id: layer.id, layer: layer.type === "overlay" && washRect ? { ...layer, overlayRect: washRect } : layer };
+      if (placed && layer.type === "shape") continue;
+      const node = { id: layer.id, layer: layer.type === "shape" && washRect ? { ...layer, rect: washRect } : layer };
       nodes.splice(at, 0, inGroups(node, outsideWithin[layer.id]));
       at += 1;
     }
     return nodes;
-  }, [inWindow, placed, placedWithin, displayLayers, washKey, outsideWithinKey]);
+  }, [inWindow, placed, placedWithin, shownNodes, washKey, outsideWithinKey]);
 
   // What hides the layers behind the subject on the stage's layer canvas (R5's plan 4.5): the
   // depth where the layers' plan has it, as a save hides them (canvas2d's paintLayers): its
@@ -1018,7 +1021,7 @@ export default function EditorOverlay({
   }, [depthField, inWindow, layerPlan]);
 
   // Layers are stored on the whole photo and shown on the output as each render reads
-  // them (displayLayers, above): a change of the margins or the crop moves nothing that is
+  // them (shownNodes, above): a change of the margins or the crop moves nothing that is
   // stored, and an undo or a redo has nothing to drift.
 
   // The crop panel's Reset, of what is set there. The margins, the split and the LUT are
@@ -1468,7 +1471,7 @@ export default function EditorOverlay({
     depthAdopting, card, panel, t, layersLocked,
     edit, editRef, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand, commandCoalesced,
     cropView, cropViewRef, setCropView, artboardView,
-    cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
+    cropRect, shownNodes, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, photoBox: framed ? photoBox : screenOutputView?.contentRect ?? null, viewTransform: shownTransform, placement, viewportSize,
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview,
@@ -2016,7 +2019,7 @@ export default function EditorOverlay({
                   {/* Of one opening: the same id is another text in the next one's document. */}
                   <TextCanvas
                     key={openingKey}
-                    layers={displayLayers}
+                    layers={shownNodes}
                     selection={stageSelection}
                     imageRect={stageRect}
                     placed={placed}

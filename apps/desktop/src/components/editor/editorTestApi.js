@@ -881,7 +881,7 @@ export function createEditorTestApi(latest, hooks) {
         // at zoom 1.
         cropRectRendered: h.cropRect,
         // The middle of each on the screen, in fractions of what is shown, in the order drawn.
-        displayLayers: h.displayLayers.map((l) => ({ id: l.id, x: l.x, y: l.y })),
+        displayLayers: h.shownNodes.map((l) => ({ id: l.id, x: l.x, y: l.y })),
         // The ids of what is attached to the photo, and what is on the artboard
         // (artboardLayersOf), of what is in groups and not the groups.
         attachedLayers: doc ? leavesOf(photoOf(doc).children).map(({ id }) => id) : [],
@@ -1126,11 +1126,11 @@ export function createEditorTestApi(latest, hooks) {
       const stats = h.layerCanvasRef?.current?.stats() ?? null;
       return stats && { ...stats, failed: !!h.layersFailed };
     },
-    // The picture the layer canvas draws a sticker from (the plan's node's stickerPath), as a
+    // The picture the layer canvas draws a sticker from (the drawn node's `src`), as a
     // URL an <img> loads; null for none.
     getLayerPicture: (h, id) => {
-      const path = h.layerNodes?.find((node) => node.id === id)?.layer.stickerPath;
-      return path ? stickerSrc(path) : null;
+      const src = h.layerNodes?.find((node) => node.id === id)?.layer.src;
+      return src ? stickerSrc(src) : null;
     },
     // Each compose of the layer canvas from now (true, which returns each node's size now),
     // or until now (false, which returns them): [{ rasters, held, sizes, texts, time }], the
@@ -1146,7 +1146,7 @@ export function createEditorTestApi(latest, hooks) {
       if (on) {
         hooks.traceLayers(canvas);
         return {
-          sizes: Object.fromEntries((h.layerNodes ?? []).map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+          sizes: Object.fromEntries((h.layerNodes ?? []).map(({ id, layer }) => [id, layer.type === "image" ? layer.scale : layer.fontSize ?? null])),
         };
       }
       const { composes, cut } = hooks.layersTraced(canvas);

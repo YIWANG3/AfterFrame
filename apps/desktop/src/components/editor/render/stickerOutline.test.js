@@ -20,7 +20,7 @@ afterAll(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const sticker = (fields) => ({ id: "s", type: "sticker", stickerPath: "/s.png", x: 0.4, y: 0.6, scale: 0.3, ...fields });
+const sticker = (fields) => ({ id: "s", type: "image", src: "/s.png", x: 0.4, y: 0.6, scale: 0.3, ...fields });
 
 // Layers on a 400 × 300 canvas, a picture of 64 × 48.
 const SAVED = {

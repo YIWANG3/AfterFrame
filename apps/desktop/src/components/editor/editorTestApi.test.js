@@ -222,7 +222,7 @@ describe("the crop", () => {
   const opened = (patch = {}, edits = cropped()) => {
     const handles = {
       lutTool: {}, stickerTool: {}, editBegun: true,
-      editRef: { get current() { return edits.live; } }, geometryRef: geometryRefOf(edits), displayLayers: [], selectedIds: [],
+      editRef: { get current() { return edits.live; } }, geometryRef: geometryRefOf(edits), shownNodes: [], selectedIds: [],
       cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(true),
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
@@ -341,7 +341,7 @@ describe("the right card opened by a key", () => {
     const handles = {
       lutTool: {}, stickerTool: {}, panel: "crop", editBegun,
       cropViewRef: ref({ zoom: 1 }), geometryRef: ref(photoOf(doc).geometry), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
-      displayLayers: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+      shownNodes: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
       editRef: ref({ doc }),
     };
     const show = () => {
@@ -714,7 +714,7 @@ describe("what the specs read of the layers", () => {
   const opened = (edits) => buildEditorTestApi({
     lutTool: {}, stickerTool: {},
     geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
-    displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
+    shownNodes: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
     editRef: { get current() { return { doc: edits.live.doc }; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
   });
 
@@ -808,7 +808,7 @@ describe("the nodes, as the specs read and write them", () => {
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
-      displayLayers: [], selectedIds: [], selectLayers: (selected) => { handles.selectedIds = selected; },
+      shownNodes: [], selectedIds: [], selectLayers: (selected) => { handles.selectedIds = selected; },
     };
     const api = buildEditorTestApi(handles, () => handles);
     return {
@@ -1146,7 +1146,7 @@ describe("the stage's picture of the photo", () => {
   it("getState's planTier is the tier the stage shows", () => {
     const state = (patch) => buildEditorTestApi({
       lutTool: {}, stickerTool: {}, cropViewRef: ref({ zoom: 1 }),
-      geometryRef: ref(UPRIGHT), hasBegunRef: ref(false), displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
+      geometryRef: ref(UPRIGHT), hasBegunRef: ref(false), shownNodes: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
       viewportSize: { width: 0, height: 0 }, ...patch,
     }).getState().planTier;
     expect(state({})).toBe(null);

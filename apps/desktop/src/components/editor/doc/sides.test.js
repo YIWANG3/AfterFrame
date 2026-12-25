@@ -126,7 +126,7 @@ function differences(a, b, path = "") {
   if (a && b && typeof a === "object" && typeof b === "object") return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((key) => differences(a[key], b[key], `${path}.${key}`));
   return (a ?? null) === (b ?? null) ? [] : [`${path}: ${a}, ${b}`];
 }
-const shapeOf = ({ naturalWidth, naturalHeight, ...layer }) => ({ ...layer, ...(naturalWidth ? { shape: naturalWidth / naturalHeight } : null) });
+const shapeOf = ({ natural, ...layer }) => ({ ...layer, ...(natural?.w ? { shape: natural.w / natural.h } : null) });
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -295,7 +295,7 @@ describe("a camera's logo off the photo", () => {
       const ctx = contextOf(out, blobs, { env });
       const copied = pasted(out, copyOf(out, ["cam"], ctx), { ctx, idOf: () => "copy", groupIdOf: () => "g" }).doc;
       expect(placeIn(copied, "copy").side).toBe("board");
-      expect([validateDoc(copied), drawn(copied, blobs, env).get("copy").stickerPath]).toEqual([[], own.src]);
+      expect([validateDoc(copied), drawn(copied, blobs, env).get("copy").src]).toEqual([[], own.src]);
     }
     // Put on the artboard by the user, it goes by what is behind it, as ever.
     const { doc } = opened({ exif: EXIF.iPhone, fill: { kind: "solid", color: "#ffffff" }, nodes: (put) => [put(camera(own, { logo: ref }), 0.5, 0.95)] });
@@ -319,7 +319,7 @@ describe("a camera's logo off the photo", () => {
       const { doc, env, blobs } = attachedOn(XIAOMI, picture, { logo: SYMBOL });
       const out = across(doc, "cam", "board", contextOf(doc, blobs, { env }));
       expect(nodeOf(out, "cam").source.kind).toBe(kind);
-      expect(drawn(out, blobs, env).get("cam").stickerPath).toBe(picture.src);
+      expect(drawn(out, blobs, env).get("cam").src).toBe(picture.src);
     }
   });
 

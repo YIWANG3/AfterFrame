@@ -723,6 +723,13 @@ describe("a layer behind part of the photo", () => {
     expect(canvases.filter((canvas) => canvas.width === S1.width)).toEqual([]);
   });
 
+  // The editor writes no occlusion for what is in front; a document may say it by a depth of 1.
+  it("goes behind nothing at a depth of 1, over one that does", async () => {
+    await save({ nodes: [BEHIND, picture("front", { occlusion: { mask: "depth", invert: false, z: 1 } })] });
+    expect([[10, 10], [80, 10], [10, 50], [80, 50]].map((at) => file.at(...at))).toEqual(Array(4).fill([255, 0, 0, 255]));
+    expect(canvases.length).toBe(1 + 1 + 1); // the photo's cut, the one behind's and its occlusion
+  });
+
   // A layer too large to draw (layerCut.js) throws where it is drawn: nothing is written,
   // and the canvases the save took, the one the layer behind is drawn on too, are given
   // back then, not when they are collected.

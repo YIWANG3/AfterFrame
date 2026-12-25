@@ -16,9 +16,10 @@ import { anchoredAt, newText } from "../doc/newNodes";
 import { photoDoc } from "../doc/photoDoc";
 import { createTransition } from "../doc/transition";
 import { scaledSizes } from "../layerSizeFields";
-import { drawablesOf, projectPlaced } from "./drawables";
+import { drawablesOf, drawnNode } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
 import { crowded, inGroups } from "./testing/groupedDocs";
+import { drawnOfLayer } from "./testing/drawn";
 import { differences } from "./testing/nearly";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
@@ -62,10 +63,10 @@ function drawnBoth(entry) {
   return {
     plan,
     planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
-    today: transition.layers(entry.doc).filter((layer) => !isAway(layer)).map(mapLayerOf(plan)),
+    today: transition.layers(entry.doc).filter((layer) => !isAway(layer)).map(mapLayerOf(plan)).map(drawnOfLayer),
   };
 }
-const withoutPlace = ({ x: _x, y: _y, overlayRect: _rect, ...layer }) => layer;
+const withoutPlace = ({ x: _x, y: _y, rect: _rect, ...layer }) => layer;
 
 describe("what the plan draws over the photo", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
@@ -92,8 +93,8 @@ describe("what the plan draws over the photo", () => {
         const withBox = (at, corner, side, of) => ((at - corner) / (k * of)) * (side - k * of);
         return planned.flatMap((layer, i) => {
           const was = today[i];
-          const off = layer.type === "overlay"
-            ? Math.max(...["x", "y", "width", "height"].map((key) => Math.abs(layer.overlayRect[key] - was.overlayRect[key]) * (key === "x" || key === "width" ? w : h)))
+          const off = layer.type === "shape"
+            ? Math.max(...["x", "y", "width", "height"].map((key) => Math.abs(layer.rect[key] - was.rect[key]) * (key === "x" || key === "width" ? w : h)))
             : Math.hypot(
               (layer.x - was.x) * w - withBox(was.x * w, place.x, place.w, cut.width),
               (layer.y - was.y) * h - withBox(was.y * h, place.y, place.h, cut.height),
@@ -129,7 +130,7 @@ describe("what the plan draws over the photo", () => {
 
   it("has every kind of layer in it", () => {
     const types = new Set(Object.values(GROUPS).flatMap((make) => make()).flatMap((entry) => drawnBoth(entry).planned.map(({ type }) => type)));
-    expect([...types].sort()).toEqual(["overlay", "sticker", "text"]);
+    expect([...types].sort()).toEqual(["image", "shape", "text"]);
   });
 
   it("has the groups each thing is in as the plan has them, and no such key where it is in none", () => {
@@ -149,13 +150,13 @@ describe("what the plan draws over the photo", () => {
 
 describe("a node on the artboard, projected", () => {
   it("is at the centre of its box, as big as the box is wide, and turned with the target", () => {
-    const frames = { s3: { w: 400, h: 200 } };
+    const frames = { s1: { w: 400, h: 200 }, s2: { w: 400, h: 200 }, s3: { w: 400, h: 200 } };
     const layout = { photo: { box: { x: 0.5, y: 0.25 } }, boxes: { n: { matrix: [0.5, 0, 1, 0, 0.25, 2, 0, 0, 1] } } };
-    const node = { id: "n", type: "image", rotation: 10, shadowX: 2, scale: 99 };
+    const node = { id: "n", type: "image", src: "/n.png", place: {}, rotation: 10, shadowX: 2, scale: 99 };
     // The target is the content, twice as big and a quarter turn round.
     const toTarget = [0, -2, 400, 2, 0, 0, 0, 0, 1];
     const target = { w: 400, h: 800 };
-    const placed = projectPlaced(node, { frames, toTarget, target, layout });
+    const placed = drawnNode(node, { frames, toTarget, target, layout, turn: 90, k: 2 });
     // Its centre is at (1.25, 2.125) of the artboard: (150, 375) of the content.
     expect(placed.x * target.w).toBeCloseTo(400 - 2 * 375, 9);
     expect(placed.y * target.h).toBeCloseTo(2 * 150, 9);

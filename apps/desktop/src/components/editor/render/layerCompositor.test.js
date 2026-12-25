@@ -4,8 +4,8 @@ import { drawLayersOnCanvas } from "./drawLayers";
 import { layerBox, lineBaselines, measureText, pictureBox, rasterLayer, setTextHead, shadowsOf, textFont } from "./layerRaster";
 import { pressedBox } from "./layerShadows";
 import { buildDepthOcclusion } from "./depthProjection";
-import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { createTestHooks } from "../../../testing/createTestHooks";
+import { drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
 // What a test counts of a compositor.
@@ -19,8 +19,8 @@ afterEach(() => {
 // A target of 1920 × 1080: a layer's sizes are its own.
 const W = 1920;
 const H = 1080;
-const text = (fields) => createDefaultLayer({ id: "t", text: "Hello", fontFamily: "Inter", fontSize: 64, x: 0.4, y: 0.55, ...fields });
-const sticker = (fields) => ({ id: "s", type: "sticker", stickerPath: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
+const text = (fields) => drawnText({ id: "t", text: "Hello", fontFamily: "Inter", fontSize: 64, x: 0.4, y: 0.55, ...fields });
+const sticker = (fields) => ({ id: "s", type: "image", src: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
 const glow = { glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 12, glowIntensity: 2 };
 const shadow = { shadow: true, shadowColor: "#000000", shadowOpacity: 60, shadowX: 6, shadowY: 8, shadowBlur: 10 };
 const node = (layer) => ({ id: layer.id, layer });
@@ -114,7 +114,7 @@ describe("layerCompositor", () => {
     text({ id: "b", align: "right", fillMode: "gradient", bgMode: "solid", bgColor: "#102030", ...glow, ...shadow }),
     text({ id: "c", rotation: 30, opacity: 60, bgMode: "gradient", bgGradFrom: "#000000", bgGradTo: "#ffffff", ...shadow }),
     sticker({ id: "d", outlineWidth: 12, rotation: -20, opacity: 70, ...glow }),
-    { ...createOverlayLayer({ id: "e" }), rotation: 12, overlayRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
+    { ...drawnWash({ id: "e" }), rotation: 12, rect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
     sticker({ id: "f" }),
   ];
 
@@ -138,7 +138,7 @@ describe("layerCompositor", () => {
     let from = r.log.length;
     expect(comp.compose(ctx, LAYERS.map(node), view)).toEqual({ draws: 12, rasters: 5, settled: true });
     expect(elsewhere(since(r, from))).toEqual([]);
-    const moved = LAYERS.map((layer) => node({ ...layer, x: 0.3, y: 0.62, rotation: 45, opacity: 25, bgMode: "solid", zPosition: 0.4 }));
+    const moved = LAYERS.map((layer) => node({ ...layer, x: 0.3, y: 0.62, rotation: 45, opacity: 25, bgMode: "solid", z: 0.4 }));
     from = r.log.length;
     expect(comp.compose(ctx, moved, view).rasters).toBe(5);
     expect(elsewhere(since(r, from))).toEqual([]);
@@ -155,7 +155,7 @@ describe("layerCompositor", () => {
         comp.compose(ctx, [node(base)], view);
         expect(comp.compose(ctx, [node({ ...base, [field]: other(base[field]) })], view).rasters, field).toBe(2);
       }
-      for (const field of ["x", "y", "rotation", "opacity", "bgMode", "bgColor", "bgOpacity", "bgPadTop", "bgRadius", "zPosition", "id", "preset"]) {
+      for (const field of ["x", "y", "rotation", "opacity", "bgMode", "bgColor", "bgOpacity", "bgPadTop", "bgRadius", "z", "id", "preset"]) {
         const { ctx, comp, view } = setup();
         comp.compose(ctx, [node(base)], view);
         expect(comp.compose(ctx, [node({ ...base, [field]: other(base[field]) })], view).rasters, field).toBe(1);
@@ -167,10 +167,10 @@ describe("layerCompositor", () => {
       for (const field of STICKER_KEY.filter((f) => f !== "type")) {
         const { ctx, comp, view } = setup();
         comp.compose(ctx, [node(base)], view);
-        const changed = field === "stickerPath" ? "/t.png" : other(base[field]);
+        const changed = field === "src" ? "/t.png" : other(base[field]);
         expect(comp.compose(ctx, [node({ ...base, [field]: changed })], view).rasters, field).toBe(2);
       }
-      for (const field of ["x", "y", "rotation", "opacity", "zPosition", "id"]) {
+      for (const field of ["x", "y", "rotation", "opacity", "z", "id"]) {
         const { ctx, comp, view } = setup();
         comp.compose(ctx, [node(base)], view);
         expect(comp.compose(ctx, [node({ ...base, [field]: other(base[field]) })], view).rasters, field).toBe(1);
@@ -288,7 +288,7 @@ describe("layerCompositor", () => {
 
     it("makes a sticker again when its picture comes (its generation), and no other", () => {
       const { ctx, comp, view } = setup();
-      const nodes = [node(sticker({ id: "s" })), node(sticker({ id: "t", stickerPath: "/t.png" }))];
+      const nodes = [node(sticker({ id: "s" })), node(sticker({ id: "t", src: "/t.png" }))];
       expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
       comp.pictureLoaded("/s.png");
       expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
@@ -321,7 +321,7 @@ describe("layerCompositor", () => {
     it("does not draw a sticker whose picture has not come, and says it waits for it", () => {
       const { ctx, comp, pictures, view } = setup();
       pictures.set("/later.png", { complete: false, naturalWidth: 0 });
-      const got = comp.compose(ctx, [node(sticker({ stickerPath: "/later.png" }))], view);
+      const got = comp.compose(ctx, [node(sticker({ src: "/later.png" }))], view);
       expect(got).toEqual({ draws: 0, rasters: 0, settled: false });
       expect(comp.stats().waiting).toEqual(["/later.png"]);
     });
@@ -384,7 +384,7 @@ describe("layerCompositor", () => {
       field.width = 4;
       field.height = 4;
       const depth = { field: { canvas: field, fw: 4, fh: 4 }, matrix: [W / 4, 0, 0, 0, H / 4, 0, 0, 0, 1], placement: [1, 0, -1, 0, 1, -1, 0, 0, 1], feather: 0.1, clip: null };
-      const nodes = [node(sticker({ stickerPath: path, outlineWidth: 8 })), node(sticker({ id: "behind", stickerPath: path, x: 0.3, zPosition: 0.5 }))];
+      const nodes = [node(sticker({ src: path, outlineWidth: 8 })), node(sticker({ id: "behind", src: path, x: 0.3, z: 0.5 }))];
       const stringify = vi.spyOn(JSON, "stringify");
       try {
         comp.compose(ctx, nodes, view);
@@ -398,8 +398,8 @@ describe("layerCompositor", () => {
       const other = `data:image/png;base64,${"B".repeat(200_000)}`;
       pictures.set(other, r.picture("other handwriting", 64, 48));
       const { rasters } = comp.stats();
-      comp.compose(ctx, [node(sticker({ stickerPath: other, outlineWidth: 8 }))], view);
-      comp.compose(ctx, [node(sticker({ stickerPath: path, outlineWidth: 8 }))], view);
+      comp.compose(ctx, [node(sticker({ src: other, outlineWidth: 8 }))], view);
+      comp.compose(ctx, [node(sticker({ src: path, outlineWidth: 8 }))], view);
       expect(comp.stats().rasters).toBe(rasters + 1);
     });
 
@@ -417,7 +417,7 @@ describe("layerCompositor", () => {
         let before = null;
         for (let i = 0; i < 10; i++) {
           const path = `data:image/png;base64,${round}-${i}-${megabyte}`;
-          const nodes = [node(sticker({ stickerPath: path }))];
+          const nodes = [node(sticker({ src: path }))];
           // Its picture not come yet (an <img> of a data: URL is complete a task later):
           // waited for; then come (PlanCanvas: loadStickers, pictureLoaded), and drawn.
           expect(comp.compose(ctx, nodes, view).settled).toBe(false);
@@ -452,10 +452,10 @@ describe("layerCompositor", () => {
       const [drawn, waited] = ["data:image/png;base64,drawn", "data:image/png;base64,waited"];
       const pictures = new Map([[drawn, r.picture("drawn", 64, 48)], [waited, { complete: false, naturalWidth: 0 }]]);
       const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
-      comp.compose(ctx, [node(sticker({ stickerPath: drawn }))], view);
+      comp.compose(ctx, [node(sticker({ src: drawn }))], view);
       // Its picture come again (an undo to it): made again, of the next generation.
       comp.pictureLoaded(drawn);
-      const nodes = [node(sticker({ stickerPath: drawn })), node(sticker({ id: "w", stickerPath: waited, x: 0.2 }))];
+      const nodes = [node(sticker({ src: drawn })), node(sticker({ id: "w", src: waited, x: 0.2 }))];
       expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
       expect(comp.stats()).toMatchObject({ waiting: [waited], paths: 2 });
       comp.release();
@@ -467,7 +467,7 @@ describe("layerCompositor", () => {
       const { r, ctx, view } = setup();
       const pictures = new Map([["data:a", r.picture("a", 64, 48)], ["data:b", r.picture("b", 64, 48)]]);
       const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
-      const two = (p, q) => [node(sticker({ id: "p", stickerPath: p })), node(sticker({ id: "q", stickerPath: q, x: 0.2 }))];
+      const two = (p, q) => [node(sticker({ id: "p", src: p })), node(sticker({ id: "q", src: q, x: 0.2 }))];
       expect(comp.compose(ctx, two("data:a", "data:b"), view).rasters).toBe(2);
       // "a" recoloured to "c": the pictures let go of "a" (its number with it, at compose)
       // and keep "b", whose picture made is kept; "c" of the same fields as "b".
@@ -485,7 +485,7 @@ describe("layerCompositor", () => {
       const path = "data:image/png;base64,recoloured";
       const pictures = new Map([[path, r.picture("recoloured", 64, 48)]]);
       const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
-      const nodes = [node(sticker({ stickerPath: path }))];
+      const nodes = [node(sticker({ src: path }))];
       // Drawn (numbered) once its <img> is complete, before its decode is done; then done
       // (PlanCanvas: loadStickers, pictureLoaded): made again, of its next generation.
       expect(comp.compose(ctx, nodes, view).rasters).toBe(1);
@@ -834,7 +834,7 @@ describe("layerCompositor", () => {
     it("draws it behind the subject in that look; with them again once it is not, from its picture kept", () => {
       const { r, ctx, comp } = setup();
       const view = { width: W, height: H, depth: depthOf(r) };
-      const nodes = [node(full({ id: "t", zPosition: 0.5 }))];
+      const nodes = [node(full({ id: "t", z: 0.5 }))];
       let from = r.log.length;
       comp.compose(ctx, nodes, view);
       const before = onTarget(since(r, from));
@@ -1033,7 +1033,7 @@ describe("layerCompositor", () => {
 
     it("is a wash's cover, and a turned text's lines not turned, about its place", () => {
       const { ctx, comp, view } = setup();
-      const wash = { ...createOverlayLayer({ id: "w" }), edge: "bottom", coverage: 0.25, overlayRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } };
+      const wash = { ...drawnWash({ id: "w" }), edge: "bottom", coverage: 0.25, rect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } };
       comp.compose(ctx, [node(wash), node(text({ id: "t", rotation: 30 }))], view);
       const [w, t] = comp.stats().nodes;
       expect(w.box.x).toBeCloseTo(0.1 * W, 6);
@@ -1053,7 +1053,7 @@ describe("layerCompositor", () => {
       const each = probe.comp.stats().bytes;
       const { r, ctx, comp } = setup({ maxBytes: 2.2 * each });
       const view = { width: W, height: H, area: { x: 0, y: 0, width: W / 2, height: H }, depth: depthOf(r) };
-      const nodes = [node(text({ id: "seen", x: 0.2, zPosition: 0.5 })), node(text({ id: "near", text: "Hellq", x: 0.62 }))];
+      const nodes = [node(text({ id: "seen", x: 0.2, z: 0.5 })), node(text({ id: "near", text: "Hellq", x: 0.62 }))];
       for (let i = 0; i < 3; i++) comp.compose(ctx, nodes, view);
       expect(comp.stats().nodes.map(({ id, drawn, occluded }) => [id, drawn, occluded])).toEqual([["seen", true, true], ["near", false, false]]);
       // Its picture, the one near and what is behind: past 2.2 of them.
@@ -1064,7 +1064,7 @@ describe("layerCompositor", () => {
     it("takes away what hides it on a canvas the node's size, kept: a pan draws it again, another node's drag does not touch it", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);
-      const behind = text({ id: "behind", zPosition: 0.5 });
+      const behind = text({ id: "behind", z: 0.5 });
       const front = text({ id: "front", text: "front", y: 0.2 });
       const nodes = [node(behind), node(front)];
       const view = { width: W, height: H, depth };
@@ -1104,7 +1104,7 @@ describe("layerCompositor", () => {
     it("says what hid a node behind the subject where it was drawn: the occlusion it used, its matrix and clip on the target, wherever that is", () => {
       const { r, ctx, comp } = setup();
       const depth = { ...depthOf(r), clip: { x: 10, y: 20, width: 300, height: 200 } };
-      const nodes = [node(text({ id: "behind", zPosition: 0.5 })), node(text({ id: "front", y: 0.2 }))];
+      const nodes = [node(text({ id: "behind", z: 0.5 })), node(text({ id: "front", y: 0.2 }))];
       comp.compose(ctx, nodes, { width: W, height: H, x: 100.25, y: 10, depth });
       const hid = comp.occlusionOf("behind");
       expect(hid).toEqual({ occlusion: buildDepthOcclusion(depth.field, 0.5, 0.1), placement: depth.placement, matrix: depth.matrix, clip: depth.clip, width: W, height: H });
@@ -1120,12 +1120,12 @@ describe("layerCompositor", () => {
     it("says what hid a node behind the subject none of which fell on the target, and nothing once it is in front", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);
-      const past = text({ id: "past", zPosition: 0.5, y: 1.4 });
+      const past = text({ id: "past", z: 0.5, y: 1.4 });
       comp.compose(ctx, [node(past)], { width: W, height: H, depth });
       expect(comp.stats().nodes).toEqual([expect.objectContaining({ id: "past", occluded: true, drawn: false })]);
       expect(comp.stats().occlusionBuilds).toBe(0);
       expect(comp.occlusionOf("past")).toEqual({ occlusion: buildDepthOcclusion(depth.field, 0.5, depth.feather ?? 0), placement: depth.placement, matrix: depth.matrix, clip: depth.clip ?? null, width: W, height: H });
-      comp.compose(ctx, [node({ ...past, zPosition: 1 })], { width: W, height: H, depth });
+      comp.compose(ctx, [node({ ...past, z: 1 })], { width: W, height: H, depth });
       expect(comp.occlusionOf("past")).toBe(null);
     });
 
@@ -1137,7 +1137,7 @@ describe("layerCompositor", () => {
       const area = { x: -W / 2, y: 0, width: 2 * W, height: H };
       for (const [x, partly] of [[1, true], [1.2, false]]) {
         const from = r.log.length;
-        comp.compose(ctx, [node(text({ id: "behind", x, zPosition: 0.5 }))], { width: W, height: H, area, depth });
+        comp.compose(ctx, [node(text({ id: "behind", x, z: 0.5 }))], { width: W, height: H, area, depth });
         expect(comp.stats().nodes).toEqual([expect.objectContaining({ id: "behind", occluded: true, drawn: true })]);
         const log = since(r, from);
         const [, , canvas, cx] = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
@@ -1153,7 +1153,7 @@ describe("layerCompositor", () => {
       const { r, ctx, comp } = setup({ maxSide: 100 });
       const depth = depthOf(r);
       const area = { x: 0, y: 0, width: W, height: H };
-      const nodes = [node(text({ id: "behind", x: 1, fontSize: 96, zPosition: 0.5 }))];
+      const nodes = [node(text({ id: "behind", x: 1, fontSize: 96, z: 0.5 }))];
       const drawn = (view) => {
         const from = r.log.length;
         comp.compose(ctx, nodes, { width: W, height: H, area, depth, ...view });
@@ -1183,7 +1183,7 @@ describe("layerCompositor", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);
       const area = { x: 0, y: 0, width: W, height: H };
-      const nodes = [node(text({ id: "behind", text: "MMMMMMMMMM", fontSize: 900, x: 0.5, zPosition: 0.5 }))];
+      const nodes = [node(text({ id: "behind", text: "MMMMMMMMMM", fontSize: 900, x: 0.5, z: 0.5 }))];
       const drawn = (view) => {
         const from = r.log.length;
         comp.compose(ctx, nodes, { width: W, height: H, area, depth, ...view });
@@ -1204,7 +1204,7 @@ describe("layerCompositor", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);
       const from = r.log.length;
-      comp.compose(ctx, [node(text({ id: "behind", zPosition: 0.5 }))], { width: W, height: H, depth });
+      comp.compose(ctx, [node(text({ id: "behind", z: 0.5 }))], { width: W, height: H, depth });
       const log = since(r, from);
       const at = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
       const [x0, y0] = at.slice(3);
@@ -1233,7 +1233,7 @@ describe("layerCompositor", () => {
     it("puts a node behind the subject's glyphs where the target's would be: the same whole px", () => {
       const at = { x: 100.3, y: 10.6 };
       for (const layer of [text({ x: 0.4003, y: 0.551 }), text({ x: 0.71, y: 0.27, align: "left", text: "Two\nlines" })]) {
-        const behind = landsAt({ ...layer, zPosition: 0.5 }, at, withRecorder());
+        const behind = landsAt({ ...layer, z: 0.5 }, at, withRecorder());
         const front = landsAt(layer, at, withRecorder());
         expect(behind[0]).toBeCloseTo(front[0], 6);
         expect(behind[1]).toBeCloseTo(front[1], 6);
@@ -1242,7 +1242,7 @@ describe("layerCompositor", () => {
     });
 
     it("does not make a node behind the subject again while a pan goes on: moved to a whole px, its glyphs within 1 px of a picture made there", () => {
-      const layer = text({ x: 0.4003, y: 0.55, zPosition: 0.5 });
+      const layer = text({ x: 0.4003, y: 0.55, z: 0.5 });
       const kept = withRecorder();
       let most = 0;
       for (const x of [100, 100.3, 100.6, 101.4, 99.8]) {
@@ -1260,7 +1260,7 @@ describe("layerCompositor", () => {
     // R5's C4b (audit R5H-18): without a frame the target's corner has a part of a px, and a
     // pan by the wheel moves it by one.
     it("makes a node behind the subject again once a pan by a part of a px is over: its glyphs where a picture made there puts them", () => {
-      const layer = text({ x: 0.4003, y: 0.55, zPosition: 0.5 });
+      const layer = text({ x: 0.4003, y: 0.55, z: 0.5 });
       const kept = withRecorder();
       const xs = [100, 100.3, 101.3, 100.6, 101.4, 99.8];
       for (const x of xs) {
@@ -1275,7 +1275,7 @@ describe("layerCompositor", () => {
     it("says where a node behind the subject's block is after a pan of whole px: moved as far, not made again", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);
-      const nodes = [node(text({ id: "behind", zPosition: 0.5 }))];
+      const nodes = [node(text({ id: "behind", z: 0.5 }))];
       comp.compose(ctx, nodes, { width: W, height: H, x: 100, y: 10, depth });
       const before = comp.stats().nodes[0].box;
       comp.compose(ctx, nodes, { width: W, height: H, x: 140, y: -5, depth });
@@ -1286,7 +1286,7 @@ describe("layerCompositor", () => {
 
     it("says about what place each node was put (at), in front and behind the subject", () => {
       const { r, ctx, comp, view } = setup();
-      const nodes = [node(text({ id: "a", x: 0.25, y: 0.75 })), node(text({ id: "b", text: "b", x: 0.5, y: 0.5, zPosition: 0.5 }))];
+      const nodes = [node(text({ id: "a", x: 0.25, y: 0.75 })), node(text({ id: "b", text: "b", x: 0.5, y: 0.5, z: 0.5 }))];
       comp.compose(ctx, nodes, { ...view, x: 3, y: 4, depth: depthOf(r) });
       const [a, b] = comp.stats().nodes;
       expect(a.at).toEqual([3 + 0.25 * W, 4 + 0.75 * H]);
@@ -1300,7 +1300,7 @@ describe("layerCompositor", () => {
       const front = text({ id: "front", text: "Front", x: 0.5, y: 0.5 });
       const lands = (behind) => {
         const { r, ctx, comp } = setup({ budgetMs: 0 });
-        const nodes = [node(behind ? { ...back, zPosition: 0.5 } : back), node(front)];
+        const nodes = [node(behind ? { ...back, z: 0.5 } : back), node(front)];
         comp.compose(ctx, nodes, { width: W, height: H, depth: depthAt(r, W, H) });
         comp.compose(ctx, nodes, { width: W, height: H, depth: depthAt(r, W, H) });
         const from = r.log.length;
@@ -1329,7 +1329,7 @@ describe("layerCompositor", () => {
 
     it("draws a node behind the subject on a canvas that holds its background as it has it now", () => {
       const padded = { bgMode: "solid", bgColor: "#ff0000", bgPadLeft: 300, bgPadRight: 300 };
-      const behind = (fields) => text({ id: "b", text: "Behind", x: 0.5, y: 0.5, zPosition: 0.5, ...fields });
+      const behind = (fields) => text({ id: "b", text: "Behind", x: 0.5, y: 0.5, z: 0.5, ...fields });
       const canvasOf = (comp, r, layer) => {
         vi.stubGlobal("document", r.document);
         const from = r.log.length;
@@ -1353,7 +1353,7 @@ describe("layerCompositor", () => {
       const used = [];
       for (const x of [0.3, 0.32, 0.35, 0.4]) {
         const at = r.log.length;
-        comp.compose(ctx, [node(text({ id: "behind", x, zPosition: 0.5 }))], { width: W, height: H, depth });
+        comp.compose(ctx, [node(text({ id: "behind", x, z: 0.5 }))], { width: W, height: H, depth });
         used.push(drawnOnTarget(since(r, at))[0]);
       }
       expect(comp.stats().occlusionBuilds).toBe(4);
@@ -1760,7 +1760,7 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
     it("is cut to what is on ctx and its piece's margin; a pan within it builds none; past it, none while it moves and one once its piece is made", () => {
       const s = setup({ pieces: true });
       const depth = depthOf(s.r);
-      const nodes = [node(big({ zPosition: 0.5 }))];
+      const nodes = [node(big({ z: 0.5 }))];
       const view = (over) => viewOf({ depth, ...over });
       let from = s.r.log.length;
       compose(s, nodes, view());
@@ -1793,7 +1793,7 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
     it("first seen while moving: built from the stand-in (said in its key), then once from the piece", () => {
       const s = setup({ pieces: true });
       const depth = depthOf(s.r);
-      const nodes = [node(big({ x: 3, zPosition: 0.5 }))];
+      const nodes = [node(big({ x: 3, z: 0.5 }))];
       compose(s, nodes, viewOf({ depth }));
       compose(s, nodes, viewOf({ depth, x: -3000, now: 16 }));
       compose(s, nodes, viewOf({ depth, x: -4500, now: 32 }));

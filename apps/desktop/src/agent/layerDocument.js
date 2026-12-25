@@ -14,7 +14,7 @@ import { createBlobStore } from "../components/editor/doc/blobStore";
 import { lutOf } from "../components/editor/doc/canvasCommands";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
 import { isShownIn, leavesOn } from "../components/editor/doc/nodeTree";
-import { logoRefOfPicture, pictureFromLegacy } from "../components/editor/doc/pictures";
+import { logoRefOfPicture, pictureRef } from "../components/editor/doc/pictures";
 import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
 import { logoHeightFactor } from "../components/editor/render/frameLogos";
@@ -137,7 +137,7 @@ function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, 
     const [aspect, aspectWas] = [natural, was].map(({ w, h }) => w / h);
     return setNodeFields(next, id, {
       ...(madeOn.make && name === cameraLabel(madeOn, marks, ref.scope) ? { name: cameraLabel(exif, marks, ref.scope) } : null),
-      pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source,
+      pixels: pictureRef(image.src, blobs),
       natural,
       scale: scale * (aspect / aspectWas) * (logoHeightFactor(aspect) / logoHeightFactor(aspectWas)),
     });

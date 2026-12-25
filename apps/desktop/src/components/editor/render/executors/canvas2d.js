@@ -391,7 +391,7 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     discard,
   };
   drawInGroups(ctx, layers, groups, ({ layer }, target) => {
-    if (!(depth && behind && layer.zPosition != null && layer.zPosition < 1)) {
+    if (!(depth && behind && layer.z != null && layer.z < 1)) {
       pictures.drawLayersToCtx(target, size.w, size.h, [layer]);
       return;
     }
@@ -405,7 +405,7 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     }
     // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
     placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
-    occludeOn(aloneCtx, { field: depth, z: layer.zPosition, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
+    occludeOn(aloneCtx, { field: depth, z: layer.z, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
     target.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);
   });

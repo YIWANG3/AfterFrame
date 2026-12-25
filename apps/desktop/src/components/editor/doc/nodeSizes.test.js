@@ -3,8 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { scaledSizes } from "../layerSizeFields";
 import { attachedFromLegacy, legacyFromNode, placedFromLegacy } from "./legacyLayers";
-import { sizeWays } from "./nodeSizes";
+import { sizeWays, sizesOnTarget } from "./nodeSizes";
 import { shownBasisOf } from "./shownBasis";
 import { geometry, margins, opened } from "./testing/edit";
 
@@ -65,6 +66,8 @@ describe("the ways of the v1 layers", () => {
   const sizes = () => Object.fromEntries(LAYER_SIZE_FIELDS.text.map((field) => [field, pick([between(0.1, 400), Math.ceil(between(1, 200)), -between(1, 30)])]));
   const TEXT = { type: "text", text: "a", x: 0.4, y: 0.6, rotation: 0 };
 
+  const BOX_WIDTH = 0.2; // of `p`, in R
+
   // A photo of any shape, turned, straightened and cut, with margins or none, as a history has it.
   function anyCtx() {
     const s1 = { w: Math.round(between(500, 9000)), h: Math.round(between(500, 9000)) };
@@ -78,16 +81,17 @@ describe("the ways of the v1 layers", () => {
     const frames = makeFrames(of, { s1 });
     const short = Math.min(frames.s3.w, frames.s3.h);
     const box = { x: pad.left, y: pad.top, w: frames.s3.w / short, h: frames.s3.h / short };
-    const layout = { size: { w: box.w + pad.left + pad.right, h: box.h + pad.top + pad.bottom }, pad, photo: { box }, texts: {}, logos: {}, boxes: { p: { matrix: [0.2, 0, 0.5, 0, 0.1, 0.5, 0, 0, 1] } } };
+    const layout = { size: { w: box.w + pad.left + pad.right, h: box.h + pad.top + pad.bottom }, pad, photo: { box }, texts: {}, logos: {}, boxes: { p: { matrix: [BOX_WIDTH, 0, 0.5, 0, 0.1, 0.5, 0, 0, 1] } } };
     return { geometry: of, s1, layout, frames };
   }
 
   it("are these, bit for bit, on 100,000 sizes at random", () => {
     const board = { w: 2, h: 2, left: 0, top: 0 };
+    const OF_A_PICTURE = [...LAYER_SIZE_FIELDS.image, "scale"];
     let held = 0;
     const others = [];
-    const hold = (what, now, was) => {
-      for (const field of LAYER_SIZE_FIELDS.text) {
+    const hold = (what, now, was, fields = LAYER_SIZE_FIELDS.text) => {
+      for (const field of fields) {
         held += 1;
         if (!Object.is(now[field], was[field])) others.push([what, field, now[field], was[field]]);
       }
@@ -103,6 +107,18 @@ describe("the ways of the v1 layers", () => {
       hold("attached, shown", through(attached.shown, node), basis.toDisplay([legacyFromNode(on, frames, layout)])[0]);
       hold("attached, stored", through(attached.stored, typed), attachedFromLegacy(stored, frames));
       hold("placed, shown", through(placed.shown, node), basis.toDisplay([legacyFromNode(p, frames, layout)])[0]);
+      // On a target of any width: a picture's own width too, and with what it has none of.
+      const k = pick([1, between(0.01, 3)]);
+      const drawnOf = (side, one) => sizesOnTarget(one, { side, frames, k });
+      hold("attached, drawn", drawnOf("photo", on), scaledSizes(legacyFromNode(on, frames, layout), k));
+      hold("placed, drawn", drawnOf("board", p), scaledSizes(legacyFromNode(p, frames, layout), k));
+      const { shadowX, glowBlur } = node;
+      for (const some of [{ shadowX, glowBlur, scale: between(0.01, 2) }, { shadowX }]) {
+        const picture = { type: "image", source: { kind: "file", path: "/a.png" }, ...some };
+        const [onPhoto, onBoard] = [{ ...picture, id: "on", anchor: on.anchor }, { ...picture, id: "p", place: {}, scale: BOX_WIDTH }];
+        hold("attached picture, drawn", drawnOf("photo", onPhoto), scaledSizes(legacyFromNode(onPhoto, frames, layout), k), OF_A_PICTURE);
+        hold("placed picture, drawn", drawnOf("board", onBoard), scaledSizes(legacyFromNode(onBoard, frames, layout), k), OF_A_PICTURE);
+      }
       hold("placed, stored", through(placed.stored, typed), placedFromLegacy(stored, frames, board, { measure: () => 1 }));
     }
     expect(others.slice(0, 5)).toEqual([]);

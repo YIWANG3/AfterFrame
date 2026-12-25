@@ -23,7 +23,7 @@ import { attachTypingUndo } from "./typingUndo";
 // A sticker's shape { w, h }: its picture's, decoded (an <img> or null), and until it is
 // the size it was put there with (pictureShapeOf), as the save and the layout have it.
 function stickerShape(layer, picture) {
-  return pictureShapeOf({ source: picture, natural: { w: layer.naturalWidth, h: layer.naturalHeight } }, { pictureSize: naturalSize });
+  return pictureShapeOf({ source: picture, natural: layer.natural }, { pictureSize: naturalSize });
 }
 const heightOver = ({ w, h }) => (w > 0 && h > 0 ? h / w : 1);
 
@@ -32,7 +32,7 @@ const heightOver = ({ w, h }) => (w > 0 && h > 0 ? h / w : 1);
 // it is without `at`.
 export function shownLayer(layer, at) {
   if (!at) return layer;
-  const size = layer.type === "sticker" ? { scale: at.scale ?? layer.scale } : { fontSize: at.fontSize ?? layer.fontSize };
+  const size = layer.type === "image" ? { scale: at.scale ?? layer.scale } : { fontSize: at.fontSize ?? layer.fontSize };
   return { ...layer, x: at.x, y: at.y, rotation: at.rotation ?? layer.rotation, ...size };
 }
 
@@ -42,10 +42,10 @@ export function shownLayer(layer, at) {
 // the web font loads; stickers use scale, and their picture's shape (stickerPicture).
 function layerHalfFrac(layer, imageRect, stickerPicture) {
   if (!imageRect?.width) return { hw: 0, hh: 0 };
-  if (layer.type === "overlay") return { hw: 0, hh: 0 };
+  if (layer.type === "shape") return { hw: 0, hh: 0 };
   const s = imageRect.width / 1920; // same display scale TextCanvas renders at
-  if (layer.type === "sticker") {
-    const aspect = heightOver(stickerShape(layer, stickerPicture?.(layer.stickerPath) ?? null));
+  if (layer.type === "image") {
+    const aspect = heightOver(stickerShape(layer, stickerPicture?.(layer.src) ?? null));
     const wPx = (layer.scale || 0.4) * imageRect.width;
     return { hw: (wPx / 2) / imageRect.width, hh: (wPx * aspect / 2) / imageRect.height };
   }
@@ -323,7 +323,7 @@ export function editBoxPlace({ px, rotation = 0, pinned = null, edgePx = null })
 
 // The size a layer's handles change, and how small and how large they make it: no smaller, nor
 // larger, than it is already, where that is past them (a crop with margins can show one so).
-const sizeOf = (layer) => (layer.type === "sticker" ? { size: layer.scale, min: 0.02, max: 2 } : { size: layer.fontSize, min: 8, max: 2000 });
+const sizeOf = (layer) => (layer.type === "image" ? { size: layer.scale, min: 0.02, max: 2 } : { size: layer.fontSize, min: 8, max: 2000 });
 
 // How many times its own size that is. An agent's may have none, and no other to grow to.
 const timesOf = (size, own) => (own > 0 ? size / own : 1);
@@ -543,7 +543,7 @@ export default function TextCanvas({
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
-      if (going.includes(l) || l.type === "overlay") continue;
+      if (going.includes(l) || l.type === "shape") continue;
       const other = shownOf(l);
       const h = layerHalfFrac(other, imageRect, stickerPicture);
       targetsX.push(other.x - h.hw, other.x, other.x + h.hw);
@@ -581,7 +581,7 @@ export default function TextCanvas({
         // toward center shrinks it.
         const ratio = resizeRatio({ x: cx, y: cy }, { x: e.clientX, y: e.clientY }, { x: me.clientX, y: me.clientY });
         const { size, min, max } = sizeOf(layer);
-        const grown = layer.type === "sticker" ? size * ratio : Math.round(size * ratio);
+        const grown = layer.type === "image" ? size * ratio : Math.round(size * ratio);
         onGesture?.({ k: timesOf(clamp(grown, Math.min(min, size), Math.max(max, size)), size) });
       }
     };
@@ -697,7 +697,7 @@ export default function TextCanvas({
       ) : null}
       {layers.map((own) => {
         // A wash has no box: the photo under it is panned and double-clicked through it.
-        if (own.type === "overlay") return null;
+        if (own.type === "shape") return null;
         const layer = shownOf(own);
         // Image-relative coords inside the per-layer wrapper
         const px = layer.x * imageRect.width;
@@ -735,13 +735,13 @@ export default function TextCanvas({
             className={locked ? "[&_*]:!pointer-events-none" : undefined}
             style={wrapperStyle}
           >
-            {layer.type === "sticker" ? (
+            {layer.type === "image" ? (
               <StickerLayerEl
                 layer={layer}
                 px={px}
                 py={py}
                 imageWidth={imageRect.width}
-                picture={stickerPicture?.(layer.stickerPath) ?? null}
+                picture={stickerPicture?.(layer.src) ?? null}
                 isSelected={isSelected}
                 outline={outline}
                 hover={hover}

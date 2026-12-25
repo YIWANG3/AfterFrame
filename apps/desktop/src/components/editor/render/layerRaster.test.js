@@ -3,8 +3,9 @@ import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer, textFill } from "./layerRaster";
-import { GRADIENT_ANGLE, PRESETS, createDefaultLayer, createOverlayLayer } from "../textState";
+import { GRADIENT_ANGLE, PRESETS } from "../textState";
 import { parseCssColor } from "./canvasHelpers";
+import { drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
 // What drawLayersOnCanvas drew at R5's C1, call by call, for each kind of layer: R5's C2
@@ -24,8 +25,8 @@ afterEach(() => vi.unstubAllGlobals());
 // On a target of 1920 × 1080: a layer's sizes are its own.
 const W = 1920;
 const H = 1080;
-const text = (fields) => createDefaultLayer({ id: "t", x: 0.4, y: 0.55, ...fields });
-const sticker = (fields) => ({ id: "s", type: "sticker", stickerPath: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
+const text = (fields) => drawnText({ id: "t", x: 0.4, y: 0.55, ...fields });
+const sticker = (fields) => ({ id: "s", type: "image", src: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
 const glow = { glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 12, glowIntensity: 2 };
 const shadow = { shadow: true, shadowColor: "#000000", shadowOpacity: 60, shadowX: 6, shadowY: 8, shadowBlur: 10 };
 
@@ -51,9 +52,9 @@ const LAYERS = {
     outlineWidth: 12, outlineColor: "#ff8800", outlineOpacity: 50, rotation: -20, opacity: 70, ...glow, ...shadow,
   }),
   "a sticker too large for its glow's canvases (k < 1)": sticker({ scale: 7, ...glow }),
-  "a sticker whose picture has not loaded": sticker({ stickerPath: "/missing.png" }),
-  "a wash": createOverlayLayer({ id: "w" }),
-  "a wash, turned": { ...createOverlayLayer({ id: "w" }), rotation: 12, overlayRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
+  "a sticker whose picture has not loaded": sticker({ src: "/missing.png" }),
+  "a wash": drawnWash({ id: "w" }),
+  "a wash, turned": { ...drawnWash({ id: "w" }), rotation: 12, rect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
 };
 
 // A recorder with the document stubbed, a target of W × H and the stickers' pictures.
@@ -175,15 +176,15 @@ const elsewhere = (log) => {
 };
 
 describe("beginLayer, rasterLayer and finishLayer", () => {
-  const drawn = Object.entries(LAYERS).filter(([, layer]) => layer.type !== "overlay");
+  const drawn = Object.entries(LAYERS).filter(([, layer]) => layer.type !== "shape");
 
   for (const [name, layer] of Object.entries(LAYERS)) {
     it(`called one after the other make drawLayersOnCanvas's calls: ${name}`, () => {
       if (UPDATE) return;
       const { r, ctx, pictures, from } = recording();
-      if (layer.type === "overlay") {
+      if (layer.type === "shape") {
         drawWash(ctx, layer, W, H);
-      } else if (layer.type !== "sticker" || pictureOf(layer, pictures)) {
+      } else if (layer.type !== "image" || pictureOf(layer, pictures)) {
         const [px, py] = [layer.x * W, layer.y * H];
         const head = beginLayer(ctx, layer, W, px, py);
         finishLayer(ctx, rasterLayer(layer, W, { ...head, pictures, press: false }), layer, px, py, { release: true });

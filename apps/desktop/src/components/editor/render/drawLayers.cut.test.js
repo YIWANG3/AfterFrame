@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { drawLayersOnCanvas } from "./drawLayers";
-import { createDefaultLayer, createStickerLayer } from "../textState";
+import { drawnPicture, drawnText } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 import { CANVAS_LIMIT, fitsCanvas } from "./canvasLimit";
 import { LayerTooLarge } from "./layerCut";
@@ -70,7 +70,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
   // corner at (-35754.5, -304) about the layer's place (layerRaster's pictureBox). Unturned,
   // it is drawn on a whole pixel of the target (finishLayer): at x -35754. Its baseline is
   // 469 down the block (lineBaselines: 9 of the leading floored, 460 up), 473 on its canvas.
-  const red = (rest) => createDefaultLayer({ text: "W".repeat(260), fontFamily: "Inter", fillColor: "#ff0000", ...rest });
+  const red = (rest) => drawnText({ text: "W".repeat(260), fontFamily: "Inter", fillColor: "#ff0000", ...rest });
   const BLOCK = { x: -35754.5, y: -304, width: 71509, height: 608 };
   const ON_PIXEL = -35754;
   const BASELINE = 473;
@@ -118,7 +118,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
   // million px), its corner at (-8004, -12004). The outline's mask is as large as the canvas
   // it is for.
   it("draws a sticker too large for a canvas as the part on the target, its outline's mask too", () => {
-    const sticker = { id: "s", type: "sticker", stickerPath: "p", scale: 2, x: 0.5, y: 0.5, opacity: 100, rotation: 0, outlineWidth: 0 };
+    const sticker = { id: "s", type: "image", src: "p", scale: 2, x: 0.5, y: 0.5, opacity: 100, rotation: 0, outlineWidth: 0 };
     const plain = drawn(sticker, 8000, 1536, { p: [64, 96] });
     expect(plain.error).toBe(null);
     expect([...plain.made]).toEqual([["c1", { width: 8002, height: 1538 }]]);
@@ -135,12 +135,12 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     expect(outlined.onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -9004 + 5003, -13004 + 12235]);
   });
 
-  // The same with a glow and a shadow, createStickerLayer's (a glow of 24 twice, a shadow 8
+  // The same with a glow and a shadow, a new sticker's (a glow of 24 twice, a shadow 8
   // down blurred 20), at 8000 / 1920 of them: they reach 691 px past what casts them, so the
   // part is 691 px larger a side than the plain one's, and its shadows are what fall on the
   // target from the sticker off it too.
   it("grows a sticker's part by how far its glow and shadow reach, and draws what they cast onto the target from off it", () => {
-    const lit = createStickerLayer({ stickerPath: "p", naturalWidth: 64, naturalHeight: 96 }, { id: "s", scale: 2, glow: true, shadow: true });
+    const lit = drawnPicture({ src: "p", natural: { w: 64, h: 96 }, id: "s", scale: 2, glow: true, shadow: true });
     expect(shadowReach(stickerShadows(lit, 8000 / 1920))).toBe(691);
     const on = drawn(lit, 8000, 1536, { p: [64, 96] });
     expect(on.error).toBe(null);
@@ -223,7 +223,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
   // A part on the target that is past it as well: LayerTooLarge, and nothing drawn on the
   // target, which is left as it was. A huge sticker turned on a target close to the limit.
   it("throws LayerTooLarge where the part on the target does not fit either, and draws nothing", () => {
-    const sticker = { id: "s", type: "sticker", stickerPath: "p", scale: 2, x: 0.5, y: 0.5, opacity: 100, rotation: 45, outlineWidth: 0 };
+    const sticker = { id: "s", type: "image", src: "p", scale: 2, x: 0.5, y: 0.5, opacity: 100, rotation: 45, outlineWidth: 0 };
     const turned = drawn(sticker, 16000, 16000, { p: [64, 64] });
     expect(turned.error).toBeInstanceOf(LayerTooLarge);
     expect(turned.error.cut.width).toBeGreaterThan(22600);
@@ -246,7 +246,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     expect([...made]).toEqual([["c1", { width: 35209, height: 608 }]]);
     expect(movedBy(log)).toEqual([]);
     expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -17604, -304]); // -17604.5 on a whole pixel
-    const sticker = drawn({ id: "s", type: "sticker", stickerPath: "p", scale: 1.5, x: 0.5, y: 0.5, opacity: 100, rotation: 0, outlineWidth: 0 }, 8000, 1536, { p: [64, 96] });
+    const sticker = drawn({ id: "s", type: "image", src: "p", scale: 1.5, x: 0.5, y: 0.5, opacity: 100, rotation: 0, outlineWidth: 0 }, 8000, 1536, { p: [64, 96] });
     expect([...sticker.made]).toEqual([["c1", { width: 12008, height: 18008 }]]);
     expect(sticker.log).toContainEqual(["c1.ctx", "drawImage", "p", 4, 4, 12000, 18000]);
     expect(sticker.onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -6004, -9004]);

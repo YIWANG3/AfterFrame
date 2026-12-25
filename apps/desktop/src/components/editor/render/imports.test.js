@@ -14,8 +14,6 @@ const FILES = [
     .filter((path) => path.endsWith(".js") && !path.includes(".test.") && !path.startsWith("testing/")),
   "../state/useSplitPicture.js",
 ];
-// What the layers are drawn from is still made of nodes there.
-const STILL = { "drawables.js": ["../doc/legacyLayers"] };
 
 const IMPORTS = /^(?:import|export)\s+(?:([^"';]*?)\s+from\s+)?"([^"]+)"/gm;
 const OLD = /(?:^|\/)legacy\w*(?:\.js)?$/;
@@ -30,7 +28,7 @@ describe("the renderer", () => {
     expect(FILES.length).toBeGreaterThan(40);
     expect(FILES).toEqual(expect.arrayContaining(["renderPlan.js", "executors/canvas2d.js", "executors/index.js"]));
     const found = FILES.map((file) => [file, oldImportsOf(readFileSync(join(HERE, file), "utf8"))]).filter(([, from]) => from.length > 0);
-    expect(Object.fromEntries(found)).toEqual(STILL);
+    expect(Object.fromEntries(found)).toEqual({});
   });
 
   it("would be seen to, by the file it is of or by the name", () => {

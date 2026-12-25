@@ -5,10 +5,10 @@ import { stableHash } from "../../../../shared/editGeometry.mjs";
 
 // A number to 1e-6 of what it is in: a turn or a drag leaves rounding errors in a crop or an
 // angle that draw the same pixels, a move of the crop is more than that.
-function steady(value) {
+function keyed(value) {
   if (typeof value === "number") return Math.round(value * 1e6) / 1e6 + 0;
-  if (Array.isArray(value)) return value.map(steady);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, steady(v)]));
+  if (Array.isArray(value)) return value.map(keyed);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, keyed(v)]));
   return value;
 }
 
@@ -22,5 +22,5 @@ function steady(value) {
  *   s1: that picture's size { w, h }
  */
 export function contentKey0({ geometry, rendition, s1 }) {
-  return stableHash({ geometry: steady(geometry), rendition, s1: { w: s1.w, h: s1.h } });
+  return stableHash({ geometry: keyed(geometry), rendition, s1: { w: s1.w, h: s1.h } });
 }

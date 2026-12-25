@@ -75,6 +75,7 @@
 // RESIZE_SETTLE_MS (stats().stillIn, as a piece's). These canvases are not of what is kept
 // (maxBytes): one a group, let go of once a compose has nothing of the group.
 
+import { LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { blurOf, pressEffects, pressedBox } from "./layerShadows";
@@ -84,7 +85,7 @@ import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { drawInGroups } from "./drawInGroups";
 import { editedLook } from "./editedLook";
 import { fontLoaded } from "../fontFaces";
-import { layerSize, sizeFieldsOf } from "../layerSizeFields";
+import { layerSize } from "../layerSizeFields";
 import { applyTextCase, fontWeightOf } from "../textState";
 import {
   beginLayer, drawWash, finishLayer, layerBox, measureText, pictureBox, pictureOf, rasterLayer, setTextHead, shadowsOf, textBackgroundBox,
@@ -101,7 +102,7 @@ export const TEXT_KEY = [
   "strokeGradToOpacity", "strokeGradAngle", "underline", "strikethrough", ...SHADOW, ...GLOW,
 ];
 /** What a sticker's picture is made from, besides the picture itself (its generation). */
-export const STICKER_KEY = ["type", "stickerPath", "scale", "outlineWidth", "outlineColor", "outlineOpacity", ...SHADOW, ...GLOW];
+export const STICKER_KEY = ["type", "src", "scale", "outlineWidth", "outlineColor", "outlineOpacity", ...SHADOW, ...GLOW];
 
 // The density a node is drawn at: the target's width, to 1/64 px.
 const densityOf = (W) => Math.round(W * 64) / 64;
@@ -144,7 +145,7 @@ function onCtx(rect, at, rotation) {
 const onCtxAt = (rect, k, at, rotation) => onCtx({ x: rect.x * k - 1, y: rect.y * k - 1, width: rect.width * k + 2, height: rect.height * k + 2 }, at, rotation);
 // What a node's picture grows with: a text's font size, a sticker's scale (each of the
 // target's width).
-const sizeOf = (layer) => (layer.type === "sticker" ? layer.scale ?? 0.4 : layer.fontSize) || 1;
+const sizeOf = (layer) => (layer.type === "image" ? layer.scale ?? 0.4 : layer.fontSize) || 1;
 // How much larger a picture (an entry: made at `W` of a node `size` large) is drawn of a
 // node `layer` on a target `width` wide: 1 where it is of the same density (to 1/64 px, as
 // its key has it) and size; else the two together (a sticker resized drawn from the
@@ -307,13 +308,12 @@ export function createLayerCompositor({
     if (!pathIds.has(path)) pathIds.set(path, ++pathCount);
     return pathIds.get(path);
   }
-  // A node's content fields, its sticker's path by its number; `but` left out.
+  // A node's content fields, its picture's `src` by its number; `but` left out.
   function contentOf(layer, but = null) {
-    const sticker = layer.type === "sticker";
-    const fields = sticker ? STICKER_KEY : TEXT_KEY;
-    return fields.map((field) => (field === but ? 0 : field === "stickerPath" ? pathId(layer.stickerPath) : steady(layer[field]) ?? null));
+    const fields = layer.type === "image" ? STICKER_KEY : TEXT_KEY;
+    return fields.map((field) => (field === but ? 0 : field === "src" ? pathId(layer.src) : steady(layer[field]) ?? null));
   }
-  const generationOf = (layer) => (layer.type === "sticker" ? generations.get(layer.stickerPath) ?? 0 : 0);
+  const generationOf = (layer) => (layer.type === "image" ? generations.get(layer.src) ?? 0 : 0);
   function keyOf(layer, W) {
     return JSON.stringify([contentOf(layer), densityOf(W), generationOf(layer)]);
   }
@@ -324,13 +324,13 @@ export function createLayerCompositor({
   // What a node looks like but for its size (a text's font size, a sticker's scale) and the
   // density: what a picture held is drawn stretched for (a resize, a zoom), and not for more.
   function lookOf(layer) {
-    return JSON.stringify([contentOf(layer, layer.type === "sticker" ? "scale" : "fontSize"), generationOf(layer)]);
+    return JSON.stringify([contentOf(layer, layer.type === "image" ? "scale" : "fontSize"), generationOf(layer)]);
   }
   // The same of one scaled with its stroke, shadows and glow (several, or a group, by one box):
   // each of those as so much of its size, for they are stretched with it in the picture held.
   function scaledLookOf(layer) {
-    const fields = sizeFieldsOf(layer).filter((field) => field !== "fontSize");
-    const size = layer.type === "sticker" ? layer.scale : layer.fontSize;
+    const fields = (LAYER_SIZE_FIELDS[layer.type] ?? []).filter((field) => field !== "fontSize");
+    const size = layer.type === "image" ? layer.scale : layer.fontSize;
     const without = { ...layer, ...Object.fromEntries(fields.map((field) => [field, 0])) };
     return { look: lookOf(without), parts: fields.map((field) => layerSize(layer, field) / size) };
   }
@@ -347,9 +347,9 @@ export function createLayerCompositor({
   // 131 hold occlusionBuilds over a pan), moved by the pan (drawOccluded); one by a part of
   // a px is too while it goes on, and made again once it is over (occludedAt).
   function occludedKeyOf(of, layer, view) {
-    const { id: _id, stickerPath, ...placed } = layer;
+    const { id: _id, src, ...placed } = layer;
     const { depth } = view;
-    return JSON.stringify(["occluded", of, placed, pathId(stickerPath), view.width, view.height, fieldId(depth.field), depth.feather ?? 0,
+    return JSON.stringify(["occluded", of, placed, pathId(src), view.width, view.height, fieldId(depth.field), depth.feather ?? 0,
       depth.matrix.slice(0, 6).map(near), depth.clip ?? null, depth.placement?.slice(0, 6).map(near) ?? null]);
   }
 
@@ -358,7 +358,7 @@ export function createLayerCompositor({
   // What rasterLayer takes of the target, without the target: a text measured on a canvas
   // of the compositor's, set as beginLayer sets the target.
   function headOf(layer, W) {
-    if (layer.type === "sticker") return {};
+    if (layer.type === "image") return {};
     measuring ??= { canvas: document.createElement("canvas") };
     const ctx = measuring.canvas.getContext("2d");
     const { fontSize, letterSpacing } = setTextHead(ctx, layer, W);
@@ -389,7 +389,7 @@ export function createLayerCompositor({
   // A text's face (textFace) where it has not loaded: what it is measured and drawn in now is
   // the face standing in for it. Null where it has, and for a sticker.
   function faceToCome(layer) {
-    const face = layer.type !== "sticker" ? textFace(layer) : null;
+    const face = layer.type === "text" ? textFace(layer) : null;
     return face && !loaded(face) ? face : null;
   }
 
@@ -412,7 +412,7 @@ export function createLayerCompositor({
     // What may be kept: maxBytes, more past 16 MP of what is on ctx (R5's C6d).
     const budget = layerCacheBytesOf(areaOfRect(area), maxBytes);
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2, width: 0, height: 0 };
-    const behind = (layer) => !!view.depth && layer.zPosition != null && layer.zPosition < 1;
+    const behind = (layer) => !!view.depth && layer.z != null && layer.z < 1;
     const holds = given.hold === true ? () => true : given.hold ? (id) => given.hold.has(id) : () => false;
     // Held: one that has a picture from before, of what it looks like now but for its size, or
     // scaled with all it has, is drawn from that, none made.
@@ -444,17 +444,17 @@ export function createLayerCompositor({
 
     const waiting = [];
     const items = nodes.map(({ id, layer: given, within }) => {
-      const text = given.type !== "overlay" && given.type !== "sticker";
+      const text = given.type === "text";
       const draft = text ? drafts.get(id) : null;
       // The text typed in, in its look while it is (R5's C5c).
       const look = text && id === view.editing ? editedLook(given) : given;
       const layer = draft ? drafted(look, draft) : look;
-      if (layer.type === "overlay") return { id, layer, within, wash: true };
+      if (layer.type === "shape") return { id, layer, within, wash: true };
       const item = { id, layer, within, at: [view.x + layer.x * view.width, view.y + layer.y * view.height], draft: !!draft };
-      if (layer.type === "sticker") {
+      if (layer.type === "image") {
         item.picture = pictureOf(layer, pictures);
         if (!item.picture) {
-          if (layer.stickerPath && !pictures.get(layer.stickerPath)?.complete) waiting.push(layer.stickerPath);
+          if (layer.src && !pictures.get(layer.src)?.complete) waiting.push(layer.src);
           return { ...item, missing: true };
         }
       }
@@ -684,16 +684,16 @@ export function createLayerCompositor({
     }
     // Where an item is on ctx: its place, a wash its box's corner.
     function placeOf({ at, layer }) {
-      return at ?? [view.x + (layer.overlayRect?.x ?? 0) * view.width, view.y + (layer.overlayRect?.y ?? 0) * view.height];
+      return at ?? [view.x + (layer.rect?.x ?? 0) * view.width, view.y + (layer.rect?.y ?? 0) * view.height];
     }
     // What of a group's canvas an item drawn on it is: the groups in it that it is in, what it
-    // is drawn from (begin's: a sticker's path is that picture's to say), where it is from
+    // is drawn from (begin's: a picture's `src` is that picture's to say), where it is from
     // `from`, and all its fields but its id and its place on the target. How much a picture is
     // stretched is the target's size's and the fields' to say.
     function partOf(item, from) {
-      const { layer: { id: _id, x: _x, y: _y, overlayRect, stickerPath: _path, ...fields }, within, shown } = item;
+      const { layer: { id: _id, x: _x, y: _y, rect, src: _src, ...fields }, within, shown } = item;
       const at = placeOf(item).map((v, i) => near(v - from[i]));
-      return [within.slice(1), shown.of, shown.made?.serial, at, overlayRect && [overlayRect.width, overlayRect.height], fields];
+      return [within.slice(1), shown.of, shown.made?.serial, at, rect && [rect.width, rect.height], fields];
     }
     // What is said of a thing in the group open now, drawn as it was: where it was put then,
     // moved with the group.
@@ -1080,7 +1080,7 @@ export function createLayerCompositor({
   // A node's block about its place at W, before it is turned: a text's lines (their middle
   // on the place, layerRaster's textGeometry), a sticker's picture.
   function blockOf(layer, W, measured, picture) {
-    if (layer.type === "sticker") {
+    if (layer.type === "image") {
       const width = sizeOf(layer) * W;
       const height = picture?.naturalWidth ? (width * picture.naturalHeight) / picture.naturalWidth : width;
       return { x: -width / 2, y: -height / 2, width, height };
@@ -1112,7 +1112,7 @@ export function createLayerCompositor({
   }
   // What a wash covers on ctx (scrimCoverageRect of its box), not turned.
   function washBox(layer, view) {
-    const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+    const r = layer.rect || { x: 0, y: 0, width: 1, height: 1 };
     return scrimCoverageRect(layer, { x: view.x + r.x * view.width, y: view.y + r.y * view.height, width: r.width * view.width, height: r.height * view.height });
   }
 
@@ -1135,7 +1135,7 @@ export function createLayerCompositor({
     : union(item.box, onCtxAt(entry.extent, stretchFor(entry, item.layer, view.width), item.at, item.layer.rotation)));
   // What a wash covers on ctx, turned as it is.
   function washReach(layer, view) {
-    const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+    const r = layer.rect || { x: 0, y: 0, width: 1, height: 1 };
     const [w, h] = [r.width * view.width, r.height * view.height];
     const centre = [view.x + r.x * view.width + w / 2, view.y + r.y * view.height + h / 2];
     return onCtx({ x: -w / 2 - 1, y: -h / 2 - 1, width: w + 2, height: h + 2 }, centre, layer.rotation);
@@ -1189,7 +1189,7 @@ export function createLayerCompositor({
   // in the target's px.
   function hiddenBy(layer, { depth, width, height }) {
     return {
-      field: depth.field, z: layer.zPosition, feather: depth.feather ?? 0, placement: depth.placement, matrix: depth.matrix,
+      field: depth.field, z: layer.z, feather: depth.feather ?? 0, placement: depth.placement, matrix: depth.matrix,
       clip: depth.clip ?? null, width, height,
     };
   }

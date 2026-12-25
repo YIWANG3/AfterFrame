@@ -5,9 +5,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLayerCompositor } from "./layerCompositor";
 import { RESIZE_SETTLE_MS } from "./stageLattice";
-import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { createTestHooks } from "../../../testing/createTestHooks";
 import { SoftCanvas } from "../../../testing/softCanvas";
+import { drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -20,8 +20,8 @@ const createCompositor = (options) => createLayerCompositor({ isLoaded: () => tr
 
 const W = 1920;
 const H = 1080;
-const text = (fields) => createDefaultLayer({ id: "t", text: "Hello", fontFamily: "Inter", fontSize: 64, x: 0.4, y: 0.55, ...fields });
-const sticker = (fields) => ({ id: "s", type: "sticker", stickerPath: "/s.png", x: 0.45, y: 0.5, scale: 0.1, rotation: 0, opacity: 100, ...fields });
+const text = (fields) => drawnText({ id: "t", text: "Hello", fontFamily: "Inter", fontSize: 64, x: 0.4, y: 0.55, ...fields });
+const sticker = (fields) => ({ id: "s", type: "image", src: "/s.png", x: 0.45, y: 0.5, scale: 0.1, rotation: 0, opacity: 100, ...fields });
 const px = (layer, dx, dy = 0) => ({ ...layer, x: layer.x + dx / W, y: layer.y + dy / H });
 
 // A compositor on a target of W × H, all it is told written down (the target is c0).
@@ -120,16 +120,16 @@ describe("a group that is seen through, on the stage", () => {
   it("is composed again for another picture of a sticker, and for the same one come again", () => {
     const { compose, comp } = setup();
     compose([node(over, G), node(under, G)]);
-    expect(compose([node({ ...over, stickerPath: "/t.png" }, G), node(under, G)]).composes).toBe(1);
+    expect(compose([node({ ...over, src: "/t.png" }, G), node(under, G)]).composes).toBe(1);
     comp.pictureLoaded("/t.png");
-    expect(compose([node({ ...over, stickerPath: "/t.png" }, G), node(under, G)]).composes).toBe(1);
+    expect(compose([node({ ...over, src: "/t.png" }, G), node(under, G)]).composes).toBe(1);
   });
 
   it("is composed again for a wash in it: its size, its colour; not for where it is with the rest", () => {
     const { compose } = setup();
-    const wash = createOverlayLayer({ id: "wash" });
+    const wash = drawnWash({ id: "wash" });
     const nodes = (fields, by = 0) => [node({ ...wash, ...fields }, G), node(px(under, by), G)];
-    const rect = (width, by = 0) => ({ overlayRect: { x: 0.1 + by / W, y: 0.1, width, height: 0.5 } });
+    const rect = (width, by = 0) => ({ rect: { x: 0.1 + by / W, y: 0.1, width, height: 0.5 } });
     compose(nodes(rect(0.5)));
     expect(compose(nodes(rect(0.6))).composes).toBe(1);
     expect(compose(nodes({ ...rect(0.6), opacity: 33 })).composes).toBe(1);
@@ -187,7 +187,7 @@ describe("a group that is seen through, on the stage", () => {
 
   it("with a thing behind the subject, is composed once a move, and what hides that made once", () => {
     const { compose, depth, comp } = setup();
-    const nodes = (by) => [node(px({ ...under, zPosition: 0.5 }, by), G), node(px(over, by), G)];
+    const nodes = (by) => [node(px({ ...under, z: 0.5 }, by), G), node(px(over, by), G)];
     compose(nodes(0), { depth });
     for (const by of [1, 2, 3.5]) {
       const { composes, stats } = compose(nodes(by), { depth });
@@ -195,7 +195,7 @@ describe("a group that is seen through, on the stage", () => {
     }
     expect(comp.stats().occlusionBuilds).toBe(4);
     // Farther back, and with the depth elsewhere: hidden by more of it, or other of it.
-    const back = [node({ ...under, zPosition: 0.4 }, G), node(over, G)];
+    const back = [node({ ...under, z: 0.4 }, G), node(over, G)];
     expect(compose(back, { depth }).composes).toBe(1);
     expect(compose(back, { depth: { ...depth, matrix: [W / 5, 0, 0, 0, H / 5, 0, 0, 0, 1] } }).composes).toBe(1);
     expect(comp.occlusionOf("under")).not.toBe(null);
@@ -203,7 +203,7 @@ describe("a group that is seen through, on the stage", () => {
 
   it("two the same behind the subject, one where the other was: each is drawn", () => {
     const { compose, depth } = setup();
-    const at = (id, x) => node({ ...under, id, x, zPosition: 0.5 }, G);
+    const at = (id, x) => node({ ...under, id, x, z: 0.5 }, G);
     compose([at("a", 0.3), at("b", 0.6)], { depth });
     const { stats, log, draws } = compose([at("a", 0.5), at("b", 0.3)], { depth });
     expect(stats.nodes.map(({ drawn }) => drawn)).toEqual([true, true]);
@@ -320,7 +320,7 @@ describe("a group that is seen through, on the stage", () => {
   });
 
   describe("larger than a canvas may be", () => {
-    const wash = createOverlayLayer({ id: "wash", overlayRect: { x: 0, y: 0, width: 1, height: 1 } });
+    const wash = drawnWash({ id: "wash", rect: { x: 0, y: 0, width: 1, height: 1 } });
     const nodes = (layer = under) => [node(wash, G), node(layer, G)];
     const area = { x: 0, y: 0, width: W, height: H };
     const view = { width: 8 * W, height: 8 * H, area };
@@ -366,7 +366,7 @@ describe("a group that is seen through, by its pixels", () => {
     c.fillRect(0, 0, 4, 3);
     return Object.assign(canvas, { complete: true, naturalWidth: 12, naturalHeight: 8 });
   }
-  const at = (id, x, y, fields) => ({ id, type: "sticker", stickerPath: id, x: x / w, y: y / h, scale: 24 / w, rotation: 0, opacity: 100, ...fields });
+  const at = (id, x, y, fields) => ({ id, type: "image", src: id, x: x / w, y: y / h, scale: 24 / w, rotation: 0, opacity: 100, ...fields });
   const by = (dx, dy) => (layer) => ({ ...layer, x: layer.x + dx / w, y: layer.y + dy / h });
 
   function setupPixels() {
@@ -450,7 +450,7 @@ describe("a group that is seen through, by its pixels", () => {
 
   it("is, with a thing in it behind the subject, what it is drawn as there anew, wherever it goes", () => {
     const { comp, depth, drawn, byHand } = setupPixels();
-    const behind = { ...blue, zPosition: 0.5 };
+    const behind = { ...blue, z: 0.5 };
     const nodes = (move) => [node(move(red), G), node(move(behind), G, inner)];
     const hidden = (move) => [{ opacity: 50, of: [move(red), { opacity: 70, of: [move(behind)] }] }];
     for (const move of [by(0, 0), by(7, 3), by(20.6, 0), by(-4, 10)]) expect(drawn(nodes(move), { depth })).toEqual(byHand(hidden(move), { depth }));

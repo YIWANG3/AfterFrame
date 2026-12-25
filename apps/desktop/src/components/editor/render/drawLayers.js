@@ -1,5 +1,5 @@
-// Layer renderer — turns layer state (text + sticker) into pixels on a canvas
-// context. Pure: takes everything it needs as args, no React, no globals
+// Layer renderer — turns drawn nodes (drawables.js: texts, pictures and washes) into pixels
+// on a canvas context. Pure: takes everything it needs as args, no React, no globals
 // (loadLayerFonts, which a caller awaits before drawing, and missingFonts read
 // document.fonts, and layerDrawer's loadLayerPictures loads pictures).
 // The render plan's canvas executor draws a document's nodes with it (drawables.js,
@@ -17,26 +17,26 @@ import { loadStickers } from "./stickerPictures";
 export { TEXT_RENDERING, lineBaselines } from "./layerRaster";
 
 /**
- * Draw a list of text + sticker layers onto a canvas context.
+ * Draw a list of layers, drawn nodes (drawables.js), onto a canvas context.
  * Throws LayerTooLarge (layerCut.js) for a layer whose part on the canvas is itself past
  * what a canvas draws.
  * @param {CanvasRenderingContext2D} ctx
  * @param {number} canvasWidth - in destination pixels
  * @param {number} canvasHeight - in destination pixels
  * @param {Array} layersToRender
- * @param {Map<string, HTMLImageElement>} stickerImageCache - pre-loaded sticker images keyed by path
+ * @param {Map<string, HTMLImageElement>} stickerImageCache - pre-loaded pictures, by the `src` they are drawn by
  * @returns {Array} the stickers left out, their picture not there
  */
 export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender, stickerImageCache) {
   const target = { width: canvasWidth, height: canvasHeight };
   const leftOut = [];
   for (const layer of layersToRender) {
-    if (layer.type === "overlay") {
+    if (layer.type === "shape") {
       drawWash(ctx, layer, canvasWidth, canvasHeight);
       continue;
     }
-    const picture = layer.type === "sticker" ? pictureOf(layer, stickerImageCache) : null;
-    if (layer.type === "sticker" && !picture) {
+    const picture = layer.type === "image" ? pictureOf(layer, stickerImageCache) : null;
+    if (layer.type === "image" && !picture) {
       leftOut.push(layer);
       continue;
     }
@@ -74,8 +74,8 @@ export function layerDrawer(stickerImageCache) {
   const leftOut = new Set(); // by their ids: a layer is drawn once for each strip or slice
   return {
     loadLayerPictures(layers) {
-      for (const { stickerPath } of layers) {
-        if (!pictures.has(stickerPath) && stickerImageCache.has(stickerPath)) pictures.set(stickerPath, stickerImageCache.get(stickerPath));
+      for (const { src } of layers) {
+        if (!pictures.has(src) && stickerImageCache.has(src)) pictures.set(src, stickerImageCache.get(src));
       }
       return loadStickers(layers, pictures);
     },
@@ -86,8 +86,7 @@ export function layerDrawer(stickerImageCache) {
   };
 }
 
-// What drawLayersOnCanvas draws as text: every layer but overlays and stickers.
-const isDrawnAsText = (layer) => layer?.type !== "overlay" && layer?.type !== "sticker";
+const isText = (layer) => layer?.type === "text";
 
 /**
  * The font families these texts are in that are not here, each once: a text in one is drawn
@@ -97,7 +96,7 @@ const isDrawnAsText = (layer) => layer?.type !== "overlay" && layer?.type !== "s
  * @returns {string[]}
  */
 export function missingFonts(layers) {
-  const families = new Set(layers.filter(isDrawnAsText).map(({ fontFamily }) => fontFamily));
+  const families = new Set(layers.filter(isText).map(({ fontFamily }) => fontFamily));
   const unlisted = [...families].filter((family) => family && !fontFamilyAvailable(family));
   if (!unlisted.length) return [];
   // The frames' fonts are the page's, and in no list.
@@ -126,7 +125,7 @@ export async function loadLayerFonts(layers, { timeoutMs = 5000 } = {}) {
   if (!fonts?.load) return;
   const jobs = [];
   for (const layer of layers || []) {
-    if (!isDrawnAsText(layer)) continue;
+    if (!isText(layer)) continue;
     const text = applyTextCase(layer.text, layer.textCase) || " ";
     try {
       jobs.push(fonts.load(layerFont(layer, 16), text).catch(() => {}));
