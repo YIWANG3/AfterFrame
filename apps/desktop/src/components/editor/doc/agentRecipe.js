@@ -1,10 +1,10 @@
 // The MCP edit_asset shorthand (electron/mcp/tools/render.js) as a document,
 // which src/agent/editRecipe.js saves (R2's C7). The output is the one the save
-// before drew of it (render/testing/legacySave.js legacyEditArgs): positions are
-// fractions of the turned photo, text sizes of its width. But for the order:
-// what is on the artboard is over everything on the photo, whichever came first,
-// where it drew all layers in the order they came (K5); and half a quarter turn
-// is refused (K7). agentRecipe.test.js keeps the layers the same.
+// before drew of it: positions are fractions of the turned photo, text sizes of
+// its width. But for the order: what is on the artboard is over everything on the
+// photo, whichever came first, where it drew all layers in the order they came;
+// and half a quarter turn is refused. agentRecipe.test.js keeps the layers the
+// same.
 
 import { createShapeLayer } from "../../../../shared/editDocument.mjs";
 import { cropFits, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";

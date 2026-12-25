@@ -1,30 +1,31 @@
 // The render plan (renderPlan.js) of the documents of the save's corpus (testing/saveCorpus.js):
-// what it draws is what the save before it drew, in the order that save drew it, with the
-// same background, style, camera, edit and depth. Its whole pixels are its own (latticeOf):
-// the photo on whole pixels inside the file, the file the size its label says, the save
-// before's but where that was wrong.
+// what it draws is what the document shows, in the order it has it, with the document's
+// background, style, camera, edit and depth. Its whole pixels are its own (latticeOf):
+// the photo on whole pixels inside the file, the file the size its label says, that of the
+// save before the plan but where that was wrong.
 
 import { describe, expect, it } from "vitest";
 import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
-import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { componentFromBuiltin } from "../doc/components";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
-import { exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
+import { cameraOf, exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
+import { fillToLegacy } from "../doc/legacy";
 import { withChildren } from "../doc/nodeTree";
 import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
-import { canvasActive, canvasMockupAsset, resolveCanvasPad } from "../imageMath";
+import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { mockupOutputScale } from "./mockupLayout";
 import { REGION_MAX_EDGE, drawOrder, drawnNodes, exportPixelsOf, imageOf, latticeOf, pictureCutOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 import { crowded, inGroups } from "./testing/groupedDocs";
 import { contentRect, getOutputDimensions } from "./testing/legacyCuts";
-import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
 
 const EXPORT = { kind: "export" };
@@ -43,44 +44,49 @@ const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sour
   planDocument(doc, transition.layoutOf(doc), EXPORT, { sources })
 );
 
-/** The save before the plan (render/saveImage.js, the canvas path, until R2's C10) of an
- *  entry, from what the editor gave it (testing/legacySave.js): the output's size, the
- *  photo's box on it, the depth's softness. But for
- *  what the user moved wholly off the artboard, which it drew and the plan does not (R2's
- *  C6, question 8): its layers are those it drew of the rest. */
-function todays(entry, transition) {
-  const layout = transition.layoutOf(entry.doc);
-  const all = transition.layers(entry.doc);
-  const edit = legacySavedEdit({ state: transition.state(entry.doc), layers: all, depthFeather: featherOf(entry.doc), layout });
-  const layers = all.filter(({ id }) => !edit.offBoard.includes(id));
-  const { quarterTurns, normalizedCrop } = edit;
-  const [fullW, fullH] = quarterTurns % 2 ? [entry.s1.h, entry.s1.w] : [entry.s1.w, entry.s1.h];
+/** What there is to draw of an entry, read off its document and its layout and not off a
+ *  plan: what is shown, in the order the panels have it, but for what the user moved wholly
+ *  off the artboard (R2's C6, question 8); the turns, the crop, the background, the photo's
+ *  style, the camera and the depth's softness. And the whole pixels it had in the save
+ *  before the plan (the canvas path, until R2's C10; testing/legacyCuts.js), which the plan's
+ *  own are held against: the output's size and the photo's box on it. */
+function todays({ doc, s1 }, transition) {
+  const layout = transition.layoutOf(doc);
+  // A template's element is the template's, wherever it is.
+  const isAway = ({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`);
+  const layers = transition.layers(doc).filter((layer) => !isAway(layer));
+  const { geometry, style } = photoOf(doc);
+  const { size: { pad: margins, aspect }, fill } = boardOf(doc);
+  const { quarterTurns, flipX, flipY, freeAngle, overflow } = legacyFromGeometry(geometry);
+  const normalizedCrop = getNormalizedCrop({ crop: geometry.crop, freeAngle, overflow });
+  const mockup = cameraOf(layout);
+  const padActive = canvasActive({ pad: margins, aspect, mockup });
+  const asset = canvasMockupAsset({ mockup });
+  const [fullW, fullH] = quarterTurns % 2 ? [s1.h, s1.w] : [s1.w, s1.h];
   const cut = contentRect(normalizedCrop, fullW, fullH);
-  const padActive = canvasActive({ pad: edit.canvasPad, aspect: edit.canvasAspect, mockup: edit.canvasMockup });
-  const asset = canvasMockupAsset({ mockup: edit.canvasMockup });
   let size = { w: cut.width, h: cut.height };
-  let rect = { x: 0, y: 0, width: cut.width, height: cut.height };
-  let outScale = 1;
+  let place = { x: 0, y: 0, ...size };
   if (padActive) {
     const short = Math.min(cut.width, cut.height);
-    const pad = edit.layoutPad ?? resolveCanvasPad({ pad: edit.canvasPad, aspect: edit.canvasAspect, mockup: edit.canvasMockup }, cut.width, cut.height);
-    const dims = getOutputDimensions({ width: fullW, height: fullH }, pad, normalizedCrop);
-    if (asset) outScale = mockupOutputScale(asset, edit.canvasMockup, cut.width, cut.height);
-    size = { w: Math.max(1, Math.round(dims.width * outScale)), h: Math.max(1, Math.round(dims.height * outScale)) };
-    rect = { x: pad.left * short * outScale, y: pad.top * short * outScale, width: cut.width * outScale, height: cut.height * outScale };
+    const dims = getOutputDimensions({ width: fullW, height: fullH }, layout.pad, normalizedCrop);
+    const k = asset ? mockupOutputScale(asset, mockup, cut.width, cut.height) : 1;
+    size = { w: Math.max(1, Math.round(dims.width * k)), h: Math.max(1, Math.round(dims.height * k)) };
+    place = { x: layout.pad.left * short * k, y: layout.pad.top * short * k, w: cut.width * k, h: cut.height * k };
   }
   return {
-    edit, layers, padActive, camera: padActive && asset ? edit.canvasMockup : null, size, cut, outScale,
-    place: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
-    depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1) ? { feather: edit.depthFeather } : null,
+    ids: layers.map(({ id }) => id),
+    edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop },
+    padActive, bg: fillToLegacy(fill), style: padActive ? style : null, camera: padActive && asset ? mockup : null,
+    depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1) ? { feather: featherOf(doc) } : null,
+    size, place,
   };
 }
 
 describe("a document's render plan", () => {
-  // Until R2's C10 the plan was also held to the save before in its numbers, by that save's
-  // rule (latticeOf's "today"); its own are held below ("the plan's whole pixels").
+  // Its numbers are held below ("the plan's whole pixels") and, as they come out in a
+  // save's calls, by saveDocument.calls.test.js.
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`draws what the save before it drew, in its order, as it drew it: ${group}`, () => {
+    it(`draws what the document shows, in its order, as it says: ${group}`, () => {
       for (const entry of make()) {
         const transition = transitionOf(entry);
         const plan = planOf(entry, { transition });
@@ -88,12 +94,11 @@ describe("a document's render plan", () => {
         const today = todays(entry, transition);
         const at = entry.name;
         // What is drawn, in the order it is drawn: the strong invariant of R2's C1.
-        expect(drawOrder(plan), at).toEqual(today.layers.map(({ id }) => id));
-        expect(plan.fill, at).toEqual({ drawn: today.padActive, bg: today.edit.canvasBg });
-        expect(image.style, at).toEqual(today.padActive ? today.edit.canvasPhoto : null);
+        expect(drawOrder(plan), at).toEqual(today.ids);
+        expect(plan.fill, at).toEqual({ drawn: today.padActive, bg: today.bg });
+        expect(image.style, at).toEqual(today.style);
         expect(plan.ops.find(({ op }) => op === "camera")?.spec ?? null, at).toEqual(today.camera);
-        const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = today.edit;
-        expect(image.source.edit, at).toEqual({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop });
+        expect(image.source.edit, at).toEqual(today.edit);
         // The depth goes with the photo, on the pixels the plan draws it with (R4's C7: the
         // save before put it by the crop's corner, today's), clipped to it in margins.
         const rect = { x: image.place.x, y: image.place.y, width: image.place.w, height: image.place.h };
@@ -112,7 +117,7 @@ describe("a document's render plan", () => {
     for (const doc of docs) {
       const transition = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
       const entry = { doc, s1: photo.s1, blobs: history.blobs, exif: null };
-      expect(drawOrder(planOf(entry, { transition }))).toEqual(todays(entry, transition).layers.map(({ id }) => id));
+      expect(drawOrder(planOf(entry, { transition }))).toEqual(todays(entry, transition).ids);
     }
   });
 

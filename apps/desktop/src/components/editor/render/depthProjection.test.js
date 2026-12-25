@@ -430,7 +430,7 @@ function withLayerBehind(doc) {
 // or more, at most 0.747 px not straightened and 1.159 px straightened
 // ("layers/depth-behind-straight"). Now none, to 1e-9. Each document is planned with a
 // layer behind the subject, so that every one has its depth drawn. 374 from R5's C4b: the
-// corpus has edge/4032x3024/pad-text, the parity test's K3-text's witness. 388 from T2:
+// corpus has edge/4032x3024/pad-text, whose text rounds to the next pixel. 388 from T2:
 // eight more, what the long random edits came to (saveCorpus.js, `met`). 390 from RC1: two
 // with a handwriting (`layers/handwriting`, `layers/handwriting-margin`).
 describe("the depth's place in a file against the photo's, over the corpus", () => {

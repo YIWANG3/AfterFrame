@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { normalizeScrim } from "../render/canvasHelpers";
-import { legacyEditArgs } from "../render/testing/legacySave";
+import { createDefaultLayer, createStickerLayer } from "../textState";
 import { docFromAgentRecipe, recipeLayers } from "./agentRecipe";
 import { resolveArtboard } from "./layout";
 import { legacyFromDoc } from "./legacy";
@@ -10,13 +10,6 @@ import { legacyFromAttached } from "./legacyLayers";
 
 const S1 = { w: 6000, h: 4000 };
 const STICKER = { width: 900, height: 600 };
-
-// The save before the document (R2's C7 made handleEdit save one): what it would draw,
-// the frozen copy of what its handler gave the save (testing/legacySave.js).
-async function todays(payload) {
-  const loadImage = async (path) => ({ src: `media://${path}`, naturalWidth: STICKER.width, naturalHeight: STICKER.height });
-  return legacyEditArgs({ imagePath: "/photo.jpg", savePath: "/out.jpg", ...payload }, { width: S1.w, height: S1.h }, { loadImage });
-}
 
 // Monospace stand-in for the DOM measure: half an em per character.
 const measure = (text, { fontPx }) => String(text).length * fontPx * 0.5;
@@ -34,41 +27,69 @@ const LAYERS = [
   { type: "sticker", path: "/stickers/cat.png", x: 0.8, y: 0.2, scale: 0.15, rotation: -8, opacity: 0.8 },
   { type: "sticker", path: "/stickers/dog.png" },
 ];
+// What each of them is as a layer of the editor's, written out: what the save before the
+// document drew of it (R2's C7 made the agent's handler save one). What a recipe leaves out
+// is the middle of the photo, 0.06 of its width for a text and 0.4 for a sticker, whole.
+const textLayer = (fields) => createDefaultLayer({ x: 0.5, y: 0.5, fontSize: 0.06 * 1920, align: "center", rotation: 0, opacity: 100, ...fields });
+const stickerLayer = (stickerPath, fields) => createStickerLayer(
+  { stickerPath, naturalWidth: 900, naturalHeight: 600 },
+  { x: 0.5, y: 0.5, scale: 0.4, rotation: 0, opacity: 100, ...fields },
+);
+const LAYERS_DRAWN = [
+  textLayer({ text: "AfterFrame 测试", x: 0.4, y: 0.3, fontSize: 96, fillColor: "#222222", fontFamily: "Caveat", bold: true, fontWeight: 700, italic: false, rotation: 12, opacity: 50, align: "left" }),
+  textLayer({ text: "bare" }),
+  textLayer({
+    text: "fx", fontFamily: "Some Other", bold: false, fontWeight: 400,
+    strokeEnabled: true, strokeColor: "#000000", strokeWidth: 3,
+    glow: true, glowColor: "#ffd76a", glowBlur: 40, glowOpacity: 90,
+    shadow: true, shadowX: 2, shadowY: 4, shadowBlur: 12, shadowColor: "#ff0000", shadowOpacity: 60,
+  }),
+  textLayer({
+    text: "outlined", x: 0, y: 1,
+    strokeEnabled: true, strokeColor: "#000000", strokeWidth: 2,
+    glow: true, glowColor: "#ffd76a", glowBlur: 24, glowOpacity: 80,
+    shadow: true, shadowX: 0, shadowY: 4, shadowBlur: 8, shadowColor: "#000000", shadowOpacity: 60,
+  }),
+  stickerLayer("/stickers/cat.png", { x: 0.8, y: 0.2, scale: 0.15, rotation: -8, opacity: 80 }),
+  stickerLayer("/stickers/dog.png"),
+];
 const MARGINS = { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 };
 const CROP = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
 
-// The layers as saveImage would get them, but for their ids (counters there) and
-// a sticker's URL.
-const comparable = ({ id: _id, stickerPath, ...layer }) => ({ ...layer, stickerPath: stickerPath?.replace("media://", "") });
+// A layer but for its id, a counter where one is made on its own.
+const comparable = ({ id: _id, ...layer }) => layer;
 
 describe("the edit_asset shorthand as a document", () => {
-  it("without margins, every layer is on the photo, and the layers are today's to the last bit", async () => {
+  it("without margins, every layer is on the photo, and the layers are today's to the last bit", () => {
     const doc = docOf({ layers: LAYERS });
     sound(doc);
     expect(around(doc)).toEqual([]);
     const { layers } = legacyFromDoc(doc, { s1: S1 });
-    const { layers: built } = await todays({ layers: LAYERS });
-    expect(layers.map(comparable)).toEqual(built.map(comparable));
+    expect(layers.map(comparable)).toEqual(LAYERS_DRAWN.map(comparable));
     expect(photo(doc).children.map((node) => node.id)).toEqual(LAYERS.map((_, i) => `layer-${i}`));
   });
 
-  it("turned, mirrored, cropped, straightened: the same layers and the same geometry", async () => {
-    for (const geometry of [
-      { quarter_turns: 1 }, { quarter_turns: -1, flip_x: true }, { flip_x: true, flip_y: true }, { quarter_turns: 6, flip_y: true },
-      { crop: CROP }, { quarter_turns: 3, crop: { x: 0.05, y: 0.2, w: 0.9, h: 0.5 }, free_angle: 4 }, { free_angle: -12 },
+  it("turned, mirrored, cropped, straightened: the same layers and the same geometry", () => {
+    for (const [geometry, drawn] of [
+      [{ quarter_turns: 1 }, { quarterTurns: 1 }],
+      [{ quarter_turns: -1, flip_x: true }, { quarterTurns: -1, flipX: true }],
+      [{ flip_x: true, flip_y: true }, { flipX: true, flipY: true }],
+      [{ quarter_turns: 6, flip_y: true }, { quarterTurns: 6, flipY: true }],
+      [{ crop: CROP }, { normalizedCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } }],
+      [{ quarter_turns: 3, crop: { x: 0.05, y: 0.2, w: 0.9, h: 0.5 }, free_angle: 4 }, { quarterTurns: 3, freeAngle: 4, normalizedCrop: { x: 0.05, y: 0.2, width: 0.9, height: 0.5 } }],
+      [{ free_angle: -12 }, { freeAngle: -12 }],
     ]) {
       const at = JSON.stringify(geometry);
       const doc = docOf({ geometry, layers: LAYERS });
       sound(doc);
-      const { layers: built, quarterTurns, freeAngle, flipX, flipY, normalizedCrop } = await todays({ geometry, layers: LAYERS });
-      const today = geometryFromLegacy({ quarterTurns, freeAngle, flipX, flipY, normalizedCrop });
+      const today = geometryFromLegacy({ quarterTurns: 0, freeAngle: 0, flipX: false, flipY: false, normalizedCrop: null, ...drawn });
       expect({ ...photo(doc).geometry, overflow: false }, at).toEqual(today);
       expect(photo(doc).geometry.orient, at).toEqual(d4FromLegacy({ quarterTurns: geometry.quarter_turns, flipX: geometry.flip_x, flipY: geometry.flip_y }));
       const frames = makeFrames(photo(doc).geometry, { s1: S1 });
       expect(photo(doc).children.length + around(doc).length, at).toBe(LAYERS.length);
       for (const node of photo(doc).children) {
         const back = comparable(legacyFromAttached(node, frames));
-        const layer = comparable(built[Number(node.id.split("-")[1])]);
+        const layer = comparable(LAYERS_DRAWN[Number(node.id.split("-")[1])]);
         for (const [key, value] of Object.entries(layer)) {
           if (typeof value === "number") expect(Math.abs(back[key] - value), `${key} ${at}`).toBeLessThan(1e-9);
           else expect(back[key], `${key} ${at}`).toEqual(value);
@@ -84,7 +105,7 @@ describe("the edit_asset shorthand as a document", () => {
     expect(size({ quarter_turns: 1 })).toBeCloseTo((0.05 * 1920 * 4000) / 6000, 9);
   });
 
-  it("with margins, what is centred outside the content is on the artboard: the caption of e2e 28", async () => {
+  it("with margins, what is centred outside the content is on the artboard: the caption of e2e 28", () => {
     const payload = { geometry: { crop: CROP }, canvas: { pad: MARGINS, bg: "#ffffff" }, layers: [
       { type: "text", text: "AfterFrame 测试", y: 0.93, size: 0.05, color: "#222222" },
       { type: "text", text: "on it", y: 0.5 },
@@ -99,9 +120,13 @@ describe("the edit_asset shorthand as a document", () => {
     expect(cat).toMatchObject({ id: "layer-2", type: "image", children: [], source: { kind: "file", path: "/stickers/cat.png" }, place: { h: { edge: "right" }, v: { edge: "top" } } });
     expect(cat).not.toHaveProperty("scale");
 
-    // Where and how big today's save draws them: saveImage.mapLayer, on an
-    // output of 4800 + 10% × 3200 by 3200 + 23% × 3200 px.
-    const { layers: built } = await todays(payload);
+    // Where and how big the save draws them: by their centres on the photo's 6000 × 4000,
+    // on an output of 4800 + 10% × 3200 by 3200 + 23% × 3200 px.
+    const built = [
+      textLayer({ text: "AfterFrame 测试", y: 0.93, fontSize: 96, fillColor: "#222222" }),
+      textLayer({ text: "on it" }),
+      stickerLayer("/stickers/cat.png", { x: 0.95, y: 0.12, scale: 0.1 }),
+    ];
     const short = 3200;
     const out = { w: 4800 + 0.1 * short, h: 3200 + 0.23 * short };
     const today = (layer) => ({ x: 0.05 * short + layer.x * 6000 - 600, y: 0.05 * short + layer.y * 4000 - 400 });
@@ -123,18 +148,23 @@ describe("the edit_asset shorthand as a document", () => {
     }
   });
 
-  it("laid out, every layer is today's again, what is on the artboard too", async () => {
+  it("laid out, every layer is today's again, what is on the artboard too", () => {
     const around = [
       { type: "text", text: "under it", x: 0.2, y: 1.08, size: 0.04, rotation: -5, align: "left", glow: { radius: 12 } },
       { type: "text", text: "beside it, longer", x: 0.98, y: 0.4, rotation: 90, opacity: 0.4 },
       { type: "sticker", path: "/stickers/cat.png", x: 0.5, y: 1.1, scale: 0.08, rotation: 30 },
+    ];
+    const built = [
+      ...LAYERS_DRAWN,
+      textLayer({ text: "under it", x: 0.2, y: 1.08, fontSize: 0.04 * 1920, rotation: -5, align: "left", glow: true, glowColor: "#ffd76a", glowBlur: 12, glowOpacity: 80 }),
+      textLayer({ text: "beside it, longer", x: 0.98, y: 0.4, rotation: 90, opacity: 40 }),
+      stickerLayer("/stickers/cat.png", { x: 0.5, y: 1.1, scale: 0.08, rotation: 30 }),
     ];
     for (const geometry of [{}, { crop: CROP }, { quarter_turns: 1, flip_x: true }, { quarter_turns: 3, crop: { x: 0.05, y: 0.2, w: 0.9, h: 0.5 }, free_angle: 4 }]) {
       for (const pad of [MARGINS, {}]) {
         const at = JSON.stringify({ geometry, pad });
         const payload = { geometry, canvas: { pad }, layers: [...LAYERS, ...around] };
         const doc = docOf(payload);
-        const { layers: built } = await todays(payload);
         const { layers } = legacyFromDoc(doc, { s1: S1, layout: resolveArtboard(doc, { measure, pictureSize: () => ({ w: 900, h: 600 }) }) });
         expect(layers, at).toHaveLength(built.length);
         for (const layer of layers) {
@@ -195,14 +225,13 @@ describe("the edit_asset shorthand as a document", () => {
     }
   });
 
-  it("the margins are white unless told otherwise", async () => {
+  it("the margins are white unless told otherwise", () => {
     const pad = { bottom: 0.2 };
     expect(board(docOf({ canvas: { pad } })).fill).toEqual({ kind: "solid", color: "#ffffff" });
     expect(board(docOf({ canvas: { pad, bg: "#112233" } })).fill).toEqual({ kind: "solid", color: "#112233" });
     expect(board(docOf({ canvas: { pad } })).size).toEqual({ mode: "hug", target: "photo", pad: { top: 0, right: 0, bottom: 0.2, left: 0 }, aspect: null });
     const each = { top: 0.01, right: 0.02, bottom: 0.03, left: 0.04 };
     expect(board(docOf({ canvas: { pad: each } })).size.pad).toEqual(each);
-    expect((await todays({ canvas: { pad } })).canvasBg).toEqual({ mode: "solid", color: "#ffffff" });
   });
 
   it("without margins there is no background, whatever is asked for: a free angle's corners are empty", () => {
@@ -214,7 +243,7 @@ describe("the edit_asset shorthand as a document", () => {
     }
   });
 
-  it("what is on the artboard is over everything on the photo, though it came first", async () => {
+  it("what is on the artboard is over everything on the photo, though it came first", () => {
     const payload = { canvas: { pad: { bottom: 0.2 } }, layers: [
       { type: "text", text: "CAPTION", y: 1.01, size: 0.1 },
       { type: "sticker", path: "/stickers/cat.png", y: 0.95, scale: 0.3 },
@@ -224,7 +253,6 @@ describe("the edit_asset shorthand as a document", () => {
     // Among themselves they keep the order they came in.
     expect(photo(doc).children.map((node) => node.id)).toEqual(["layer-1", "layer-2"]);
     expect(around(doc).map((node) => node.id)).toEqual(["layer-0"]);
-    expect((await todays(payload)).layers.map((layer) => layer.type)).toEqual(["text", "sticker", "text"]);
   });
 
   it("a caption under a turned photo: in short edges, which is then the width", () => {
@@ -282,10 +310,12 @@ describe("the edit_asset shorthand as a document", () => {
     expect(written).toEqual(styled(Number));
   });
 
-  it("refuses what today's does, in the same words", async () => {
-    for (const layers of [[{ type: "text" }], [{ type: "sticker" }], [{ type: "video" }]]) {
-      const error = await todays({ layers }).then(() => null, (e) => e.message);
-      expect(error).toBeTruthy();
+  it("refuses what today's does, in the same words", () => {
+    for (const [layers, error] of [
+      [[{ type: "text" }], "text layer requires text"],
+      [[{ type: "sticker" }], "sticker layer requires path (absolute file path of a PNG)"],
+      [[{ type: "video" }], "unsupported layer type: video (supported: text, sticker)"],
+    ]) {
       expect(() => docOf({ layers })).toThrow(error);
       // Before anything is loaded for the save (src/agent/editRecipe.js).
       expect(() => recipeLayers({ layers })).toThrow(error);

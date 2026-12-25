@@ -1,6 +1,6 @@
-// A document saved (saveDocument.js): which way, with what, and what it ends in. Every
-// corpus document is held to the save before it call by call in
-// saveDocument.parity.test.js; these are its ways one by one.
+// A document saved (saveDocument.js): which way, with what, and what it ends in. Every call
+// a save of the corpus makes is kept by saveDocument.calls.test.js; these are its ways one
+// by one.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";

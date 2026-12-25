@@ -52,8 +52,8 @@ function backgroundAsDrawn(ctx, bg, { W, H, source, short }) {
   ctx.fillRect(0, 0, W, H);
 }
 
-// render/saveImage.js (gone since R2's C10), the output with margins. A save with margins
-// is held to the one before by saveDocument.parity.test.js (saveCorpus.js, marginGroups).
+// render/saveImage.js (gone since R2's C10), the output with margins. The calls of whole
+// saves with margins are kept by saveDocument.calls.test.js (saveCorpus.js, marginGroups).
 function savedArtboard(outCtx, { compW, compH, contentRect, outShort, content, canvasBg, canvasPhoto, canvasMockup, mockupAsset, image }) {
   backgroundAsDrawn(outCtx, canvasBg, { W: compW, H: compH, source: content, short: outShort });
   if (mockupAsset) {
@@ -250,8 +250,8 @@ describe("a built-in template", () => {
 // What composeArtboard draws today, call by call, for each kind of artboard: R4's C3 splits
 // it into the background's, the camera's and the photo's node functions and keeps it as
 // the wrapper that calls them in this order, and the calls stay these, to the last one.
-// The frozen saves (testing/legacySave.js, doc/testing/frozenFrameRender.js) call the live
-// composeArtboard, so this holds their side as well. R4_COMPOSE_UPDATE=1 writes them anew.
+// The frozen frame render (doc/testing/frozenFrameRender.js) calls the live composeArtboard,
+// so this holds its side as well. R4_COMPOSE_UPDATE=1 writes them anew.
 const KEPT = new URL("./testing/composeArtboard.calls.json", import.meta.url);
 const UPDATE = env.R4_COMPOSE_UPDATE === "1";
 const kept = UPDATE ? {} : JSON.parse(readFileSync(KEPT, "utf8"));

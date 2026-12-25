@@ -1,14 +1,16 @@
 // What the plan draws over the photo (drawables.js), projected straight from the document,
-// is where the save before it put each layer (saveImage.js's mapLayer, of the editor's v1
-// layers): on the whole pixels of that save (testing/legacySave.js, legacyLattice), over
-// the save's whole corpus, to the last digits a sum of floats can differ in; on the plan's
-// own, within a pixel. doc/projectLayers.test.js proves the same of one attached layer and
-// its numbers alone.
+// is each layer the panels have (transition.layers) where the save before the plan put it
+// (saveImage.js's mapLayer): over the save's whole corpus, its fields and sizes to the last
+// digits a sum of floats can differ in, its place by what the plan rounds the photo's box by.
+// doc/projectLayers.test.js proves the same of one attached layer and its numbers alone; the
+// numbers as they come out in a save's calls, to the last digit, saveDocument.calls.test.js.
 
 import { describe, expect, it } from "vitest";
-import { constrainCrop, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { constrainCrop, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { createBlobStore } from "../doc/blobStore";
-import { boardOf, featherOf, patchBoard, photoOf, setGeometry } from "../doc/commands";
+import { isOffBoard } from "../doc/boardLayers";
+import { boardOf, patchBoard, photoOf, setGeometry } from "../doc/commands";
 import { docFromLegacy } from "../doc/legacy";
 import { createTransition } from "../doc/transition";
 import { scaledSizes } from "../layerSizeFields";
@@ -17,7 +19,6 @@ import { createDefaultLayer } from "../textState";
 import { drawablesOf, projectPlaced } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
 import { crowded, inGroups } from "./testing/groupedDocs";
-import { legacyLattice, legacySavedEdit } from "./testing/legacySave";
 import { differences } from "./testing/nearly";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
@@ -48,44 +49,28 @@ function mapLayerOf(plan) {
   };
 }
 
-// Without what the user moved wholly off the artboard, which today's save drew out of
-// sight and the plan does not draw (R2's question 8).
-function todaysLayers(entry, transition, layout) {
-  const layers = transition.layers(entry.doc);
-  const { offBoard } = legacySavedEdit({ state: transition.state(entry.doc), layers, depthFeather: featherOf(entry.doc), layout });
-  return layers.filter(({ id }) => !offBoard.includes(id));
-}
-
-// The plan on the whole pixels of the save before it: its size, and the photo's box, scale,
-// cut and M(S3 → target) on it.
-function onLegacyLattice(plan, entry, layout) {
-  const image = imageOf(plan);
-  const { pad, aspect } = boardOf(entry.doc).size;
-  const canvas = { pad: { ...pad }, aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect, mockup: layout.camera ?? null };
-  const lattice = legacyLattice(makeFrames(image.geometry, { s1: image.s1 }), layout, { normalizedCrop: image.source.edit.normalizedCrop, canvas });
-  const moved = { ...image, place: lattice.photo, k: lattice.k, toTarget: lattice.toTarget, source: { ...image.source, cut: lattice.cut } };
-  return { ...plan, size: lattice.size, ops: plan.ops.map((op) => (op === image ? moved : op)) };
-}
-
-function drawnBoth(entry, { legacy = true } = {}) {
+function drawnBoth(entry) {
   const transition = transitionOf(entry);
   const layout = transition.layoutOf(entry.doc);
   const sources = { [photoOf(entry.doc).source.sid]: { ...entry.s1, downsampled: false } };
-  const planned = planDocument(entry.doc, layout, { kind: "export" }, { sources });
-  const plan = legacy ? onLegacyLattice(planned, entry, layout) : planned;
+  const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
+  // Without what the user moved wholly off the artboard, which is not drawn (R2's question
+  // 8). A template's element is the template's, wherever it is.
+  const isAway = ({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`);
   return {
     plan,
     planned: drawablesOf(plan, { layout, blobs: entry.blobs }).map(({ layer }) => layer),
-    today: todaysLayers(entry, transition, layout).map(mapLayerOf(plan)),
+    today: transition.layers(entry.doc).filter((layer) => !isAway(layer)).map(mapLayerOf(plan)),
   };
 }
+const withoutPlace = ({ x: _x, y: _y, overlayRect: _rect, ...layer }) => layer;
 
 describe("what the plan draws over the photo", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`is where the save before drew it, on its whole pixels, to 1e-9: ${group}`, () => {
+    it(`is every layer the panels have, field for field, sized by the output's width, to 1e-9: ${group}`, () => {
       const wrong = make().flatMap((entry) => {
         const { planned, today } = drawnBoth(entry);
-        return differences(planned, today, { at: entry.name });
+        return differences(planned.map(withoutPlace), today.map(withoutPlace), { at: entry.name });
       });
       expect(wrong).toEqual([]);
     });
@@ -99,7 +84,7 @@ describe("what the plan draws over the photo", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
     it(`goes, by the plan's own whole pixels, with the photo's box from where mapLayer puts it on that file: ${group}`, () => {
       const far = make().flatMap((entry) => {
-        const { plan, planned, today } = drawnBoth(entry, { legacy: false });
+        const { plan, planned, today } = drawnBoth(entry);
         const { w, h } = plan.size;
         const { place, k, geometry, source: { cut } } = imageOf(plan);
         const withBox = (at, corner, side, of) => ((at - corner) / (k * of)) * (side - k * of);

@@ -250,24 +250,23 @@ row (`getAssetDetail`), as 140, 159 and 164 do. To compare saved files, use
 the stage's words against the file's with it.
 
 The editor's save is held by a unit test, not only by e2e:
-`src/components/editor/render/saveDocument.parity.test.js` saves a fixed
-corpus of edits (`render/testing/saveCorpus.js`, about 380) on canvases that
-write down every call, both with `saveDocument` and with the frozen copy of
-the save before the render plan (`render/testing/legacySave.js`), and expects
-the same calls to 1e-6, except where a row of its `KNOWN` table names a
-difference a commit meant (each row has a witness document the difference
-must show on). The frozen side's calls are kept as hashes in
-`render/testing/saveCorpus.calls.json`, so a change to what the save draws
-with fails there too. `R2_PARITY_UPDATE=1` writes the hashes anew (only when
-the change was meant, and say so in the PR); `R2_PARITY_RUNS=n` adds n long
-random edits (one by default, as on CI), e.g. `R2_PARITY_RUNS=40 npx vitest
-run src/components/editor/render/saveDocument.parity.test.js` in
-`apps/desktop`; 1,000 pass, in about three minutes. An edit that fails gets an
-answer: the code fixed, or a row of `KNOWN` with a witness and the formula of
-what it allows (`R2_PARITY_READINGS=1` prints how near each row came to it),
-never a wider number; and its number goes into `FAILED`, whose edits always
-run. `doc/editHistory.sequences.test.js` has the same list for the history's
-(`EDIT_FUZZ_RUNS=50`, `EDIT_FUZZ_SEED=1`).
+`src/components/editor/render/saveDocument.calls.test.js` saves a fixed corpus
+of edits (`render/testing/saveCorpus.js`, 410 with the margins' and the
+agent's) on canvases that write down every call, and keeps the calls of each
+as one hash in `render/testing/saveCorpus.calls.json`: every number to its
+last digit, nothing rounded. So a change to what a save draws fails there with
+the names of the documents it moves. A hash does not say how: run the test
+with `CALLS_OUT=<folder>` in `apps/desktop` before the change and after it,
+and compare the folders (a file a document, a call a line).
+`CALLS_UPDATE=1` writes the hashes anew; only when the change was meant, and
+say in the PR which calls moved. The test puts its own `Math.sin` and
+`Math.cos` in (`render/testing/nearestSines.js`), as their last digit is not
+the same in every build of Node.
+
+`doc/editHistory.sequences.test.js` makes long random edits
+(`EDIT_FUZZ_RUNS=50`, `EDIT_FUZZ_SEED=1`). One that fails gets an answer in
+the code, never a wider number, and its number goes into the test's list of
+those that always run.
 
 To click through the editor by hand without the dev server (port 5173 is
 `strictPort`, and a dev app may already be on it), build and start Electron on
