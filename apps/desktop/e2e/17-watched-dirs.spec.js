@@ -1,5 +1,5 @@
 // Watched directories — a file dropped into a watched folder auto-imports.
-// Exercises the full path: chokidar (main) → workspace:watched-import →
+// Exercises the full path: fs.watch (electron/watcher.js) → workspace:watched-import →
 // renderer addImagesFromPaths → import job → gallery.
 
 const { test, expect } = require("@playwright/test");
@@ -9,9 +9,26 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, byImagePath, importThroughToolbar } = require("./helpers/app");
 
 const SRC_IMAGE = path.resolve(__dirname, "fixtures", "test-image.jpg");
+
+// File › Open Catalog…, the picker answering with `target`: the window follows, as it does
+// for a user. mediaWorkspace.switchCatalog alone moves only the main process. The window,
+// still reading the catalog after the import that adding a folder starts, then now and then
+// took the other catalog for the open one, was never told of the switch back, and every file
+// the watcher reported later was turned away as another catalog's.
+async function openCatalog(app, window, target) {
+  await chooseCatalog(app, target);
+  await expect(window.getByText(path.basename(target), { exact: true })).toBeVisible({ timeout: 15_000 });
+}
+const chooseCatalog = (app, target) => app.evaluate(({ dialog, Menu }, picked) => {
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+  const file = Menu.getApplicationMenu().items.find((item) => item.label === "File");
+  file.submenu.items.find((item) => item.label === "Open Catalog…").click();
+}, target);
+
+const cardOf = (window, file) => galleryCards(window).and(window.locator(byImagePath(fs.realpathSync(file))));
 
 test.describe("Watched directories", () => {
   // Runs nightly for the record, but the assertions cannot hold on the CI VM
@@ -50,7 +67,8 @@ test.describe("Watched directories", () => {
       });
     });
 
-    await window.evaluate((catalogPath) => window.mediaWorkspace.switchCatalog(catalogPath), otherCatalog);
+    await openCatalog(app, window, otherCatalog);
+    await expect(galleryCards(window)).toHaveCount(0);
     expect(await window.evaluate(() => window.mediaWorkspace.getWatchedDirs())).toEqual([]);
 
     // An event from the old catalog must not leak through after the switch.
@@ -58,7 +76,8 @@ test.describe("Watched directories", () => {
     await new Promise((resolve) => setTimeout(resolve, 4_000));
     expect(await window.evaluate(() => window.__watchedImportCount)).toBe(0);
 
-    await window.evaluate((catalogPath) => window.mediaWorkspace.switchCatalog(catalogPath), catalogDir);
+    await openCatalog(app, window, catalogDir);
+    await expect(galleryCards(window).first()).toBeVisible({ timeout: 15_000 });
     expect(await window.evaluate(() => window.mediaWorkspace.getWatchedDirs())).toContain(watchDir);
     await window.evaluate(() => window.__stopWatchedProbe?.());
   });
@@ -66,11 +85,11 @@ test.describe("Watched directories", () => {
   test("a new file in the watched dir auto-imports into the gallery", async () => {
     const before = await galleryCards(window).count();
     // Drop a (catalog-new) image into the watched folder.
-    fs.copyFileSync(SRC_IMAGE, path.join(watchDir, "watched-drop.jpg"));
-    // chokidar awaitWriteFinish (~1.5s) + debounce (1s) + import job — be patient.
-    await expect
-      .poll(() => galleryCards(window).count(), { timeout: 25_000, intervals: [500] })
-      .toBeGreaterThan(before);
+    const dropped = path.join(watchDir, "watched-drop.jpg");
+    fs.copyFileSync(SRC_IMAGE, dropped);
+    // The watcher's quiet period (3 s) + the sidecar's check + the import job.
+    await expect(cardOf(window, dropped)).toBeVisible({ timeout: 25_000 });
+    expect(await galleryCards(window).count()).toBeGreaterThan(before);
   });
 
   test("overwriting a watched image refreshes its preview without duplicating the asset", async () => {
@@ -157,4 +176,60 @@ test.describe("Watched directories", () => {
       .toEqual([newPhoto]);
     await window.evaluate(() => window.__stopWatchedProbe?.());
   });
+});
+
+// Adding a folder imports what is in it: a row in the catalog, then the import's process.
+// A switch to another catalog between the two left the row with no process, and every later
+// import of that catalog, a watched folder's too, stood "Queued" behind it for ten minutes.
+// No file event in this one, so it runs on CI too.
+test("an import being started as the catalog is switched goes on in its own catalog, and the next one isn't held up", async () => {
+  test.setTimeout(120_000);
+  const watchDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-watch-"));
+  const found = path.join(watchDir, "in-the-folder.jpg");
+  fs.copyFileSync(SRC_IMAGE, found);
+  const { app, window, userDataDir, catalogDir } = await launchApp({ testName: "watched-switch" });
+  try {
+    await galleryCards(window).first().waitFor({ timeout: 15_000 });
+    const otherCatalog = path.join(userDataDir, "portraits.afcatalog");
+    fs.mkdirSync(otherCatalog);
+    // The switch is asked for first and let through as the sidecar is asked for the row,
+    // before main has its answer: the moment the two used to miss each other.
+    await app.evaluate(({ ipcMain }) => {
+      const { Socket } = process.getBuiltinModule("node:net");
+      const { write } = Socket.prototype;
+      const rowAskedFor = new Promise((resolve) => {
+        Socket.prototype.write = function (chunk, ...rest) {
+          const sent = write.call(this, chunk, ...rest);
+          if (/"create-job".*"import"/.test(String(chunk))) {
+            Socket.prototype.write = write;
+            resolve();
+          }
+          return sent;
+        };
+      });
+      const channel = "workspace:switch-catalog";
+      const switchCatalog = ipcMain._invokeHandlers.get(channel);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (...args) => {
+        globalThis.switchAskedFor = true;
+        await rowAskedFor;
+        return switchCatalog(...args);
+      });
+    });
+    await chooseCatalog(app, otherCatalog);
+    await expect.poll(() => app.evaluate(() => Boolean(globalThis.switchAskedFor)), { timeout: 15_000 }).toBe(true);
+    await window.evaluate((dir) => window.mediaWorkspace.addWatchedDir(dir), watchDir);
+    await expect(window.getByText(path.basename(otherCatalog), { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(galleryCards(window)).toHaveCount(0);
+
+    await openCatalog(app, window, catalogDir);
+    await expect(cardOf(window, found)).toBeVisible({ timeout: 30_000 });
+    const next = path.join(userDataDir, "next.jpg");
+    fs.copyFileSync(SRC_IMAGE, next);
+    await importThroughToolbar(app, window, [next]);
+    await expect(cardOf(window, next)).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await closeApp(app, userDataDir);
+    fs.rmSync(watchDir, { recursive: true, force: true });
+  }
 });

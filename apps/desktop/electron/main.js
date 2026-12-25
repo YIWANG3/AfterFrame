@@ -330,6 +330,9 @@ async function performSwitch(nextCatalogPath, recent) {
   if (existing && !(await history.checkExisting(target, recent?.hadDb))) {
     throw new Error("Catalog unavailable");
   }
+  // Last before the switch, with nothing awaited in between: an import being started
+  // gets its runner in the catalog it was asked for in, and goes on there.
+  while (tasks.importLaunch()) await tasks.importLaunch().catch(() => {});
   sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
