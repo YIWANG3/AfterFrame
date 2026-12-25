@@ -58,7 +58,7 @@ test("an <img> shows JPEG-like originals and a transcoded HEIF, PSD or TIFF, not
 });
 
 test("standalone audio is watched and streamed, never decoded as a photo", () => {
-  for (const [ext, mime] of Object.entries({ MP3: "mpeg", wav: "wav", flac: "flac", m4a: "mp4", aac: "aac", ogg: "ogg" })) {
+  for (const [ext, mime] of Object.entries({ MP3: "mpeg", wav: "wav", flac: "flac", m4a: "mp4", aac: "aac", ogg: "ogg", opus: "ogg" })) {
     const path = "track." + ext;
     assert.equal(kindOf(path), "audio");
     assert.ok(isImportable(path) && MEDIA_RE.test(path));

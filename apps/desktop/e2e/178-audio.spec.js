@@ -472,3 +472,26 @@ test("a track's cover plays it and shows which track is in the player", async ()
     await closeApp(ctx.app, ctx.userDataDir);
   }
 });
+
+test("an Opus recording shows its title, length and waveform, and plays", async () => {
+  const ctx = await launchApp({ testName: "audio-opus", catalogFixture: "empty" });
+  const page = ctx.window;
+  try {
+    const dir = path.join(ctx.userDataDir, "music");
+    fs.mkdirSync(dir);
+    fs.copyFileSync(path.join(__dirname, "fixtures/formats/tone.opus"), path.join(dir, "download.opus"));
+    await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
+    await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    const track = page.locator('[data-gallery-item][data-image-path$="download.opus"]');
+    const player = page.locator("[data-audio-player]");
+    await expect(track.getByText("Night Drive", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(track.getByText("0:03")).toBeVisible();
+    await expectGrid(track.locator("[data-audio-envelope]"));
+    await track.dblclick();
+    await expect(player).toContainText("Sea Breeze");
+    await expect.poll(() => page.locator("audio").evaluate((el) => el.currentTime)).toBeGreaterThan(0.2);
+    await expect(player.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});

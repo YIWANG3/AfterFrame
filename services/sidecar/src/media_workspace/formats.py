@@ -152,6 +152,8 @@ _AUDIO_FORMATS: tuple[MediaFormat, ...] = (
     MediaFormat("m4a", "audio", "M4A", (".m4a",), mime="audio/mp4"),
     MediaFormat("aac", "audio", "AAC", (".aac",), mime="audio/aac"),
     MediaFormat("ogg", "audio", "Ogg", (".ogg",), mime="audio/ogg"),
+    # An Ogg file too. A family of its own, as M4A and AAC are: that is the name people know it by.
+    MediaFormat("opus", "audio", "Opus", (".opus",), mime="audio/ogg"),
 )
 
 REGISTRY: tuple[MediaFormat, ...] = _IMAGE_FORMATS + _RAW_FORMATS + _VIDEO_FORMATS + _AUDIO_FORMATS
