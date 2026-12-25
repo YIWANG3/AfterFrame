@@ -4,7 +4,6 @@
 
 import { deepFreeze, docEquals, validateDoc } from "../../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../../shared/editGeometry.mjs";
-import { BASE_STATE } from "../../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../../textState";
 import { createBlobStore } from "../blobStore";
 import { createBoardLayers } from "../boardTransition";
@@ -12,9 +11,9 @@ import { addAttached, boardOf, patchBoard, photoOf, setGeometry } from "../comma
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { applyTemplate, withCameraPad } from "../frameCommands";
 import { resolveArtboard } from "../layout";
-import { docFromLegacy } from "../legacy";
 import { attachedFromLegacy } from "../legacyLayers";
 import { EXIF, envOf, savedTemplate } from "./todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./v1Edit";
 
 const S1 = { w: 6000, h: 4000 };
 

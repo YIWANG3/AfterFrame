@@ -11,9 +11,9 @@ import { groupNodes } from "../doc/groupCommands";
 import { setLocked, setOpacity, setShown } from "../doc/layerCommands";
 import { placeIn } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { startGesture } from "../doc/transformNodes";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
 import { boxesOf, opacitiesOf, useSelectionEdits } from "./useSelectionEdits";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));

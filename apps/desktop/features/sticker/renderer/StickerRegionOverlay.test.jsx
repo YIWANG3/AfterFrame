@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { getBasePlacement, getNormalizedCrop } from "../../../src/components/editor/imageMath";
 import { panCrop, straighten } from "../../../src/components/editor/state/cropGestures";
-import { BASE_STATE } from "../../../src/components/editor/state/editorStateModel";
+import { BASE_STATE } from "../../../src/components/editor/doc/testing/v1Edit";
 import { baseViewFor, placeEdit, screenViewFor, viewKind, zoomFor } from "../../../src/components/editor/state/editorView";
 import { DIM, dragQuad, overlayLayout, photoQuad, selectionFromDrag, stageMatrix } from "./selection";
 import StickerRegionOverlay from "./StickerRegionOverlay";

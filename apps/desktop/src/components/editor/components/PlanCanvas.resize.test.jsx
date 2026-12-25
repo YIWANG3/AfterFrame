@@ -10,7 +10,7 @@ vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) =>
 import { transformOutputView } from "../imageMath";
 import { plainCutOf } from "../render/plainLayer";
 import { recorder } from "../render/testing/recordingContext";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { fitTransformFor } from "../state/editorView";
 import { useArtboardFit } from "../state/useArtboardFit";
 import { useEditorViewport } from "../state/useEditorViewport";

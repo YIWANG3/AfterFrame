@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { patchLayers } from "../layerEdits";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { addAttached, boardOf, patchBoard, photoOf, removeNode, setBoardChildren, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
@@ -18,6 +17,7 @@ import { takeSource } from "./photoSources";
 import { shownBasisOf } from "./shownBasis";
 import { convertNode, placeOnBoard, putConverted } from "./sides";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 import { asOne, perLeaf, startGesture, transformed } from "./transformNodes";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });

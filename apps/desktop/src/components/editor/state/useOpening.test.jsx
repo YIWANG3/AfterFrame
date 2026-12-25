@@ -5,7 +5,7 @@ import { act, StrictMode, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDefaultLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";

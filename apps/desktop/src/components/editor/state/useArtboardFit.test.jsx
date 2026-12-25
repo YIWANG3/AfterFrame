@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBasePlacement, getStageBounds, transformOutputView } from "../imageMath";
 import { laidOut } from "../render/testing/legacyCuts";
 import { carryCrop, turnedSize } from "./cropGestures";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { baseViewFor, fitTransformFor, placeEdit, viewOnPicture } from "./editorView";
 import { useArtboardFit } from "./useArtboardFit";
 import { useCarriedCrop } from "./useCarriedCrop";

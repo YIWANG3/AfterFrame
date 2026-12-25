@@ -20,7 +20,7 @@ import { createEditHistory } from "../doc/editHistory";
 import { setShown } from "../doc/layerCommands";
 import { shownBasisOf } from "../doc/shownBasis";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { inspectedOf } from "./inspected";
 import RECORDED from "./inspected.reference.json";

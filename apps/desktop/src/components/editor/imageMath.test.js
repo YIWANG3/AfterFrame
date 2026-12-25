@@ -9,7 +9,7 @@ import {
 } from "./imageMath";
 import { getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
 import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
-import { BASE_STATE } from "./state/editorStateModel";
+import { BASE_STATE } from "./doc/testing/v1Edit";
 import { placeEdit } from "./state/editorView";
 
 // Turned, an artboard has its ratio in numbers (doc/artboardCommands.js rotateArtboard).

@@ -7,7 +7,7 @@ import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { createEditHistory } from "../doc/editHistory";
 import { deleteNodes } from "../doc/layerCommands";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { createDefaultLayer } from "../textState";
 import LayerRow from "./LayerRow";
 import LayersPanel from "./LayersPanel";

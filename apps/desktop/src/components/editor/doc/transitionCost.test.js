@@ -3,7 +3,6 @@
 // on a slow machine too, and a conversion too many is seen at once.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
@@ -13,6 +12,7 @@ import { placedOf } from "./frameCommands";
 import { createEditHistory } from "./editHistory";
 import { setSliceRegion } from "./slices";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 import { startGesture, transformed } from "./transformNodes";
 
 const { calls, counted } = vi.hoisted(() => {
@@ -36,7 +36,7 @@ vi.mock("./layout", async (original) => {
 });
 vi.mock("./legacyLayers", counted.module({ attachedFromLegacy: "written", placedFromLegacy: "placed", legacyFromAttached: "read" }));
 vi.mock("./legacy", counted.module({
-  docFromLegacy: "docFromLegacy", legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", lutToLegacy: "lut",
+  legacyFromDoc: "legacyFromDoc", canvasToLegacy: "canvas", lutToLegacy: "lut",
 }));
 vi.mock("../../../../shared/editDocument.mjs", counted.module({ docEquals: "docEquals", validateDoc: "validateDoc", stableHash: "stableHash" }));
 vi.mock("./blobStore", async (original) => {

@@ -21,7 +21,8 @@ import { getBasePlacement } from "../imageMath";
 import {
   carryCrop, editOf, minZoomOf, panCrop, resizeCrop, screenCrop, straighten, turnedSize, turnEdit, zoomCrop,
 } from "./cropGestures";
-import { BASE_STATE, stateEquals } from "./editorStateModel";
+import { stateEquals } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useCropTool } from "./useCropTool";
 import { useEditDocument } from "./useEditDocument";

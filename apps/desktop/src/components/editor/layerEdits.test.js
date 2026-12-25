@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
 import { shownView } from "./doc/testing/shownView";
+import { BASE_STATE } from "./doc/testing/v1Edit";
 import { addLayers, patchLayers } from "./layerEdits";
-import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
 // 2000×1000, cropped to 1200×600, and margins around it: 1440 px wide, so a size is

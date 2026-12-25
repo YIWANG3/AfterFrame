@@ -12,7 +12,7 @@ import { sourceIdOf, switchSource, takeSource } from "../doc/photoSources";
 import { shownBasisOf } from "../doc/shownBasis";
 import { carryCrop } from "./cropGestures";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";

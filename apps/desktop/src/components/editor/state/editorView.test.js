@@ -4,9 +4,9 @@ import { createBlobStore } from "../doc/blobStore";
 import { rotateArtboard } from "../doc/artboardCommands";
 import { boardOf, setNodeFields } from "../doc/commands";
 import { applyTemplate, frameOf } from "../doc/frameCommands";
-import { docFromLegacy } from "../doc/legacy";
 import { builtin, openBoard } from "../doc/testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "../doc/testing/v1Edit";
 import { createTransition } from "../doc/transition";
 import {
   fitViewTransformToStage, getBasePlacement, getImageRect, getStageBounds, IDENTITY_VIEW_TRANSFORM,
@@ -14,7 +14,6 @@ import {
 } from "../imageMath";
 import { laidOut } from "../render/testing/legacyCuts";
 import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
-import { BASE_STATE } from "./editorStateModel";
 import {
   baseViewFor, clampViewPan, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, placeEdit, screenViewFor,
   shownTransformFor, showsFrame, splitBoxOf, splitPhotoRectOf, viewAfterStep, viewKind, viewOnPicture, zoomFor, zoomViewBy,

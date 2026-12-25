@@ -15,6 +15,7 @@ import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
 import { EXIF, envOf, savedTemplate } from "./doc/testing/todaysFrame";
+import { BASE_STATE } from "./doc/testing/v1Edit";
 import { gathered } from "./doc/nodeTree";
 import { artboardLayersOf, createEditorTestApi, framedLike, nodesOf } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
@@ -26,7 +27,6 @@ import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
 import { recorder } from "./render/testing/recordingContext";
 import { editOf, screenCrop } from "./state/cropGestures";
-import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer } from "./textState";
 
 // The methods over a bag of handles, or over what `latest` gives of it now.

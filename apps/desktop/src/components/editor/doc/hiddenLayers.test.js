@@ -4,17 +4,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, createTextLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { patchLayers } from "../layerEdits";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { addPlaced, applyTemplate, frameOf, patchOverride, setHidden } from "./frameCommands";
 import { nodeLayerOf, writeHiddenNode } from "./hiddenLayers";
-import { docFromLegacy } from "./legacy";
 import { gathered, placeIn } from "./nodeTree";
 import { shownView } from "./testing/shownView";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 import { createTransition } from "./transition";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });

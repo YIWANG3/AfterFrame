@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
-import { BASE_STATE, withGeometryOf } from "../state/editorStateModel";
+import { withGeometryOf } from "../state/editorStateModel";
 import { rotateArtboard } from "./artboardCommands";
 import { boardOf } from "./commands";
 import { componentFromBuiltin } from "./components";
@@ -13,6 +13,7 @@ import { createEditHistory } from "./editHistory";
 import { resolveArtboard } from "./layout";
 import { initialSlices, panelAspectOf, resolveSlices, setSliceCount, setSliceRegion, sliceInputsOf } from "./slices";
 import { EXIF, envOf } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 
 const S1 = { w: 6048, h: 4024 };
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };

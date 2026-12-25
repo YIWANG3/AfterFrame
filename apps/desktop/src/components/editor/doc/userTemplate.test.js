@@ -3,19 +3,18 @@ import { createGroup, createImageLayer, createShapeLayer, createTextLayer } from
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { addAttached, patchBoard, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { withColors } from "./frameColors";
 import { addPlaced, applyTemplate, fillOfBg, placedOf, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { docFromLegacy } from "./legacy";
 import { gathered } from "./nodeTree";
 import { photoDoc } from "./photoDoc";
 import {
   LIBRARY, EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
 } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 import { userTemplateFromArtboard } from "./userTemplate";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });

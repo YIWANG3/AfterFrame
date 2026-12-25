@@ -14,7 +14,7 @@ import { createEditHistory } from "../doc/editHistory";
 import { flattenedPart, onFlattened } from "../doc/flattened";
 import { ORIGINAL, sourceIdOf, switchSource, takeSource } from "../doc/photoSources";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { createStickerLayer } from "../textState";
 import { saveDocument } from "./saveDocument";
 

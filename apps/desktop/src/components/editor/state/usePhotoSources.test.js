@@ -14,7 +14,7 @@ import { setOcclusion } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
 import { sourceEntry, sourceIdOf, sourceRowsOf, takeSource } from "../doc/photoSources";
 import { createDefaultLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { lookOf } from "./photoLook";
 import { createPhotoPictures } from "./photoPictures";
 import { rowStateOf, sourcePathOf, usePhotoSources } from "./usePhotoSources";

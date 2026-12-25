@@ -8,10 +8,10 @@ import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { deleteNodes, setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { createEditorTestApi } from "../editorTestApi";
 import { createDefaultLayer } from "../textState";
 import { createTestHooks } from "../../../testing/createTestHooks";
-import { BASE_STATE } from "./editorStateModel";
 import { keepable, kept, useLayerSelection } from "./useLayerSelection";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };

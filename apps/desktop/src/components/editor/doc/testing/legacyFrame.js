@@ -5,16 +5,16 @@
 //
 // A layer is held against what the template makes of this photo in the document,
 // not against what it made when it was put on: nothing is recorded of a frame
-// that only was.
+// that only was. Only tests' fixtures are made so (v1Edit.js).
 
-import { BUILTIN_FRAME_FORMAT, LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
-import { affine, stableHash } from "../../../../shared/editGeometry.mjs";
-import { FRAME_TEMPLATES } from "../frameTemplates";
-import { isOverlayLayer, isStickerLayer } from "../layerStack";
-import { readableLogoColor, readableTextColor } from "../logoPlacement";
-import { componentFromBuiltin, componentFromUserTemplate } from "./components";
-import { attachedFromLegacy, boardOf, centreOnBoard, isBehindSubject, isOfFrame, legacyFromNode, placedFromLegacy } from "./legacyLayers";
-import { logoPicture } from "./pictures";
+import { BUILTIN_FRAME_FORMAT, LAYER_SIZE_FIELDS } from "../../../../../shared/editDocument.mjs";
+import { affine, stableHash } from "../../../../../shared/editGeometry.mjs";
+import { FRAME_TEMPLATES } from "../../frameTemplates";
+import { isOverlayLayer, isStickerLayer } from "../../layerStack";
+import { readableLogoColor, readableTextColor } from "../../logoPlacement";
+import { componentFromBuiltin, componentFromUserTemplate } from "../components";
+import { attachedFromLegacy, boardOf, centreOnBoard, isBehindSubject, isOfFrame, legacyFromNode, placedFromLegacy } from "../legacyLayers";
+import { logoPicture } from "../pictures";
 
 /**
  * The template a frame is of: the one its layers name, or for a camera without

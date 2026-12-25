@@ -10,7 +10,7 @@ import { createEditHistory } from "../doc/editHistory";
 import { moveSiblings, setLocked, setShown } from "../doc/layerCommands";
 import { childrenOf, gathered, placeIn } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import LayerMenu from "./LayerMenu";
 import LayerRow from "./LayerRow";

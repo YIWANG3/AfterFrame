@@ -9,8 +9,8 @@ import { photoPoint } from "../../../testing/photoPoint";
 import { boardOf, mapAttached, patchBoard, patchPhoto, photoOf } from "./commands";
 import { builtin, framed, openBoard, ownText } from "./testing/boardEdit";
 import { EXIF, envOf } from "./testing/todaysFrame";
+import { adjustmentsFromLegacy } from "./testing/v1Edit";
 import { resolveArtboard } from "./layout";
-import { adjustmentsFromLegacy } from "./legacy";
 import { gathered, placeIn } from "./nodeTree";
 import { thumbnailBase, thumbnailDepth, thumbnailKey } from "./thumbnailDoc";
 

@@ -68,7 +68,7 @@ const SAID_BY = {
  * Reads and writes the frame's layers of one photo's documents. What writes returns the
  * next document, which is the same one where nothing of it is changed.
  * @param {object} options
- *   s1: the photo's size { w, h }, as in docFromLegacy
+ *   s1: the photo's size { w, h }, of the full-size source
  *   blobs: createBlobStore()
  *   env: () => resolveArtboard's, as it is now. Its data (exif, profile, label, renditions)
  *     is another object when it is otherwise

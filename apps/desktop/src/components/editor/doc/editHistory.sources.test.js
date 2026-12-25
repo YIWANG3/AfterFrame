@@ -6,7 +6,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer } from "../textState";
 import { rotateArtboard } from "./artboardCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
@@ -17,6 +16,7 @@ import { componentOf, frameOf, unitOf } from "./frameCommands";
 import { sourceEntry, sourceIdOf, switchSource, takeSource } from "./photoSources";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 
 const S1 = { w: 6000, h: 4000 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };

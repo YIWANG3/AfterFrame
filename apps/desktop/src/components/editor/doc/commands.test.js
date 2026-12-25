@@ -2,16 +2,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_FEATHER, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, deepFreeze, docEquals, findNode, validateDoc,
 } from "../../../../shared/editDocument.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import {
   addAttached, boardOf, featherOf, mapAttached, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields,
   setOcclusion,
 } from "./commands";
-import { docFromLegacy } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 import { createTransition } from "./transition";
 
 const S1 = { w: 6000, h: 4000 };

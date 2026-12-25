@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { createDefaultLayer, newGroupId } from "../textState";
 import { photoOf, setNodeFields } from "./commands";
@@ -12,6 +11,7 @@ import { addPlaced } from "./frameCommands";
 import { gathered, leavesOn, placeIn } from "./nodeTree";
 import { UNKNOWN_CAMERA } from "./testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());

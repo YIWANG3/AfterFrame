@@ -8,7 +8,6 @@ import { FRAME_TEMPLATES } from "../frameTemplates";
 import { readableTextColor } from "../logoPlacement";
 import { MOCKUPS } from "../mockups";
 import { planDocument } from "../render/renderPlan";
-import { BASE_STATE } from "../state/editorStateModel";
 import { docFromAgentRecipe } from "./agentRecipe";
 import { createBlobStore } from "./blobStore";
 import { boardOf } from "./commands";
@@ -17,9 +16,9 @@ import { withColors } from "./frameColors";
 import { applyTemplate, frameOf } from "./frameCommands";
 import { frameDocument } from "./frameDocument";
 import { resolveArtboard } from "./layout";
-import { docFromLegacy } from "./legacy";
 import { photoDoc } from "./photoDoc";
 import { EXIF, envOf, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());

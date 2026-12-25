@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, createShapeLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { addAttached, boardOf, featherOf, patchFeather, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
@@ -12,6 +11,7 @@ import {
 } from "./layerCommands";
 import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
 import { EXIF, envOf, savedTemplate } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const text = (id, more) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5, fontSize: 40, ...more });

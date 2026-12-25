@@ -2,8 +2,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
-import { docFromLegacy } from "./legacy";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 import { blankDoc, photoDoc } from "./photoDoc";
 import { initialSlices } from "./slices";
 

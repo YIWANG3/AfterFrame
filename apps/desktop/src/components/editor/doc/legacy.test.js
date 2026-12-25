@@ -4,12 +4,15 @@ import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { tokenSourceOf } from "../frameUserTemplates";
 import { formatExif, resolveTokens } from "../render/frameRender";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { layOutColoured } from "./boardLayout";
-import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { componentFromBuiltin } from "./components";
+import { applyTemplate } from "./frameCommands";
+import { legacyFromDoc } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { blankDoc } from "./photoDoc";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -253,8 +256,8 @@ function roundTrip({ state = editorState(), layers = [], depth = null, crop = nu
 }
 
 // A layer off what is shown of the photo, where there are no margins, is on the artboard
-// over the others, unless its anchor is on the photo (legacyFinal.test.js). There, words
-// bound to the photo say what this one has, and grow from the edges they are pinned to.
+// over the others, unless its anchor is on the photo. There, words bound to the photo say
+// what this one has, and grow from the edges they are pinned to.
 function expectRead(back, layers, doc, at) {
   const onBoard = new Set(doc.artboards[0].children.slice(1).map(({ id }) => id));
   const kept = layers.filter(({ id }) => !onBoard.has(id));
@@ -478,6 +481,8 @@ describe("the parts of an edit", () => {
       [[layer("a", "t"), layer("b", "t"), { ...layer("c", "t"), fromPreset: true }], ["t", "legacy-1", "legacy-2"]],
       [[layer("a", null), layer("b", null)], ["legacy-0", "legacy-1"]],
       [[layer("a", "photo")], ["legacy-0"]],
+      // That of an element of the template, which nothing else can have.
+      [[layer("a", "frame/model"), layer("b", "frames/mine")], ["legacy-0", "frames/mine"]],
     ]) {
       const { doc, back } = roundTrip({ layers });
       expect(validateDoc(doc)).toEqual([]);
@@ -489,7 +494,7 @@ describe("the parts of an edit", () => {
     expect(attachedFromLegacy(layer("a", null), UPRIGHT, { index: 3 }).id).toBe("legacy-3");
   });
 
-  // The plain template of the camera, and the scrim a wash on the photo (legacyFinal.test.js).
+  // The plain template of the camera, and the scrim a wash on the photo.
   it("a camera without any frame layer, and a scrim of before overlay layers", () => {
     const mockup = { id: "x100vi", fit: "fill", rotation: "auto", layout: "stack", reflection: false, exposure: 0.3 };
     const scrim = { mode: "gradient", color: "#000000", opacity: 60, edge: "bottom", coverage: 0.5, gradient: GRADIENT };
@@ -508,6 +513,29 @@ describe("the parts of an edit", () => {
     expect("split" in back.state).toBe(false);
     expect(back.state.canvas).toEqual(canvas({ pad: { top: 0, right: 0, bottom: 0.1, left: 0 }, bg: WHITE }));
     expect(back.layers).toEqual([]);
+  });
+
+  it("needs a layout to say where things on the artboard are, and cannot say what today's editor has not", () => {
+    const framed = applyTemplate(blankDoc({ s1: S1 }), componentFromBuiltin({ id: "bar-id" }));
+    const [board] = framed.artboards;
+    const [photo, frame] = board.children;
+    const layout = layOutColoured(framed, ENV);
+    const read = (children, laidOut = layout) => legacyFromDoc({ ...framed, artboards: [{ ...board, children }] }, { s1: S1, blobs: blobStore(), layout: laidOut });
+    expect(() => read(board.children, null)).toThrow(/once it is laid out/);
+    const node = (more) => ({ id: "x", visible: true, ...more });
+    for (const odd of [{ type: "shape", shape: "wash" }, { type: "image", source: { kind: "source", sid: "s1" }, place: {} }]) {
+      for (const own of [node(odd), node({ type: "group", children: [{ ...node(odd), id: "y" }] })]) {
+        expect(() => read([...board.children, own]), own.type).toThrow(/has nothing like [xy]$/);
+      }
+    }
+    // Words of the photo's are what they are now.
+    const said = { ...layout, texts: { ...layout.texts, x: "after" }, boxes: { ...layout.boxes, x: layout.boxes["frame/model"] } };
+    const words = node({ ...layout.resolved.frame[0], id: "x", element: undefined, text: "before" });
+    expect(read([...board.children, words], said).layers.at(-1)).toMatchObject({ id: "x", text: "after" });
+    // What is not shown is not a layer.
+    const washes = [{ id: "y", visible: false, type: "shape" }, { id: "z", visible: true, type: "shape" }];
+    const hidden = node({ visible: false, type: "group", children: [{ id: "w", visible: true, type: "shape" }] });
+    expect(read([{ ...photo, children: washes }, { ...frame, visible: false }, hidden]).layers.map(({ id }) => id)).toEqual(["z"]);
   });
 
   it("no photo's pixels, nor the layers' on it", () => {

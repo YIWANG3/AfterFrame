@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { LAYER_SIZE_FIELDS } from "../layerSizeFields";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
@@ -13,6 +12,7 @@ import { placedOf } from "./frameCommands";
 import { basisKeyOf, shownBasisOf } from "./shownBasis";
 import { shownView } from "./testing/shownView";
 import { EXIF, envOf } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 
 // 2000×1000, cropped to 1200×600: the composed output with these margins is
 // 1200 + 0.4 × 600 = 1440 px wide, so a stored size is 2000 / 1440 as big there.

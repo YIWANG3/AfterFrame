@@ -4,11 +4,11 @@
 
 import { describe, expect, it } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { patchOverride, restoreAll, restoreElement, setHidden } from "../doc/frameCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { layerTreeOf } from "./layerTree";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };

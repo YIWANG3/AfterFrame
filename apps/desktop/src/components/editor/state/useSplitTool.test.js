@@ -62,7 +62,7 @@ vi.mock("../../../utils/prefs", async (original) => ({
 import { boardOf } from "../doc/commands";
 import { getBasePlacement } from "../imageMath";
 import { exportPixelsOf } from "../render/renderPlan";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { splitBoxOf } from "./editorView";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";

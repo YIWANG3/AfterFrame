@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
-import { BASE_STATE } from "../../../src/components/editor/state/editorStateModel";
+import { BASE_STATE } from "../../../src/components/editor/doc/testing/v1Edit";
 import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
 import { useEditorView } from "../../../src/components/editor/state/useEditorView";
 import { createDefaultLayer } from "../../../src/components/editor/textState";

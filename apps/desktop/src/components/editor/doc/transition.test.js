@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { layOutColoured } from "./boardLayout";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, removeNode, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { frameOf, placedOf, withCameraPad } from "./frameCommands";
-import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { legacyFromDoc } from "./legacy";
 import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
 import { PHOTO_ID } from "./photoDoc";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE, cloneState, docFromLegacy } from "./testing/v1Edit";
 import { createBoardLayers } from "./boardTransition";
 import { resolveArtboard } from "./layout";
 import { createTransition } from "./transition";

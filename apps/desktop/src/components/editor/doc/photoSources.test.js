@@ -5,11 +5,10 @@ import { describe, expect, it } from "vitest";
 import { createGroup, deepFreeze, docEquals, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { settle } from "../state/cropGestures";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { photoOf, setGeometry } from "./commands";
-import { docFromLegacy } from "./legacy";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 import { gathered } from "./nodeTree";
 import {
   ORIGINAL, addSource, carriedOver, isOnOriginal, onNextRendition, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource,

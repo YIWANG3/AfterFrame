@@ -8,13 +8,11 @@ import { resolveCanvasPad } from "../imageMath";
 import { mockupById } from "../mockups";
 import { logoHeightFactor, withBrandLogos } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
 import { boundSidOf, cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
-import { docFromLegacy } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { sampledBoard } from "./sampledBoard";
@@ -22,6 +20,7 @@ import {
   EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
   swapLogo, todaysBuiltin, todaysUser, withLogoShadow, withMockup,
 } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -1073,6 +1072,8 @@ describe("what the user changed of a template", () => {
     const mine = inTemplate("bar-full", { overrides: { logo: { source: { kind: "personal-logo", key: "me" } } } });
     expect(mine.nodes.logo).toMatchObject({ source: { kind: "personal-logo", key: "me" }, src: "data:logo,me,null", natural: { w: 300, h: 100 }, name: null });
     expect(mine.nodes.logo.tint).toBeUndefined();
+    const both = { source: { kind: "personal-logo", key: "me" }, tint: { color: "#b08d57" } };
+    expect(inTemplate("bar-full", { overrides: { logo: both } }).nodes.logo).toMatchObject({ ...both, src: "data:logo,me,#b08d57" });
     expect(inTemplate("bar-full", { overrides: { logo: { source: { kind: "library", id: "ab" } } } }).nodes.logo).toBeUndefined(); // not a logo
     // The template's colour goes with its logo.
     const gold = framed({ s1: S1, component: everything, canvas: EVERYTHING.canvas, instance: { overrides: { k: { source: { kind: "personal-logo", key: "me" } } } } });

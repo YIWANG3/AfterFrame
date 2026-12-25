@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 vi.mock("../render/canvasHelpers", async (original) => ({ ...(await original()), buildTransformedCanvas: (_, w, h, turn) => ({ w, h, turn }) }));
 
 import { createEditHistory } from "../doc/editHistory";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { isLookReady, lookOf, prepareLook } from "./photoLook";
 import { turnedPreview } from "./photoPictures";
 

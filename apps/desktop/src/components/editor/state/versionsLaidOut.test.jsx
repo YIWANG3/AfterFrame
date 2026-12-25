@@ -22,7 +22,7 @@ vi.mock("../textState", async (original) => ({ ...(await original()), measureTex
 
 const { patchPhoto } = await import("../doc/commands");
 const { componentFromBuiltin } = await import("../doc/components");
-const { BASE_STATE } = await import("./editorStateModel");
+const { BASE_STATE } = await import("../doc/testing/v1Edit");
 const { useEditDocument } = await import("./useEditDocument");
 const { useLayerSelection } = await import("./useLayerSelection");
 const { useLayoutEnv } = await import("./useLayoutEnv");

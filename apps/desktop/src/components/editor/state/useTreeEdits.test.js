@@ -4,7 +4,6 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
-import { BASE_STATE } from "./editorStateModel";
 import { logoImage, logoNeed } from "../doc/bindings";
 import { boardOf, photoOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
@@ -13,6 +12,7 @@ import { frameOf } from "../doc/frameCommands";
 import { childrenOf, placeIn } from "../doc/nodeTree";
 import { FULL, S1 } from "../doc/testing/groupedEdit";
 import { EXIF, measure, stubbedDocument } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { useTreeEdits } from "./useTreeEdits";
 

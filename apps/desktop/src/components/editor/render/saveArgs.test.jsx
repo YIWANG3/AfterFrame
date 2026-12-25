@@ -9,7 +9,7 @@ import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
 import { frameOf } from "../doc/frameCommands";
 import { gathered } from "../doc/nodeTree";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
 import { useEditDocument } from "../state/useEditDocument";
 import { useEditorView } from "../state/useEditorView";

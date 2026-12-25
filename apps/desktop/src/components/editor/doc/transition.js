@@ -128,7 +128,7 @@ function inPlaceOf(ids, back, before) {
  * Reads and writes the documents of one photo. What writes returns the next document,
  * which is the same one where nothing of it is changed.
  * @param {object} options
- *   s1: the photo's size { w, h }, as in docFromLegacy
+ *   s1: the photo's size { w, h }, of the full-size source
  *   blobs: createBlobStore()
  *   env: () => what the artboard is laid out with now, as in createBoardLayers
  *   layOut: as in createBoardLayers; by default with the colours the app gives

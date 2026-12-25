@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_GEOMETRY, createImageLayer, createInstance, createTextLayer, deepFreeze, docEquals, findNode } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
+import { BASE_STATE } from "./testing/v1Edit";
 import { createStickerLayer } from "../textState";
 import { blobKeysOf, createBlobStore, holdBlobs } from "./blobStore";
 import { addAttached, boardOf, photoOf, removeNode, setNodeFields } from "./commands";

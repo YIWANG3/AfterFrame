@@ -11,7 +11,7 @@ import {
   straighten, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
 import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./testing/cropPixels.reference";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 
 const WINDOWS = [{ width: 1440, height: 860 }, { width: 1100, height: 700 }, { width: 2000, height: 1200 }];
 const PHOTO = { width: 2200, height: 1467 };

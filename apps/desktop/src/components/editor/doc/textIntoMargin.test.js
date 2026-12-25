@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { savedEdit } from "../render/saveArgs";
-import { BASE_STATE } from "../state/editorStateModel";
 import { boxesOf } from "../state/useSelectionEdits";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { photoOf, setNodeFields } from "./commands";
@@ -17,6 +16,7 @@ import { renameNode, setLocked } from "./layerCommands";
 import { boardOf as boardBox, centreOnBoard } from "./legacyLayers";
 import { aligned } from "../textAlign";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
+import { BASE_STATE } from "./testing/v1Edit";
 import { perLeaf, startGesture, transformed } from "./transformNodes";
 import { userTemplateFromArtboard } from "./userTemplate";
 

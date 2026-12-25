@@ -5,7 +5,7 @@ vi.mock("react", async (original) => ({ ...(await original()), ...(await import(
 import { effectHost } from "../../../testing/effectHost";
 import { createEditHistory } from "../doc/editHistory";
 import { sourceRowsOf, takeSource } from "../doc/photoSources";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { useRepaintResults } from "./useRepaintResults";
 
 const STAY = {};

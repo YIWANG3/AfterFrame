@@ -6,7 +6,7 @@ import {
 import { ASPECT_PRESETS, createCenteredCrop, getAspectRatio, MIN_CROP_SIZE } from "../cropMath";
 import { getBasePlacement, getImageRect, getNormalizedCrop, getStageBounds, MAX_IMAGE_ZOOM } from "../imageMath";
 import { panCrop, screenCrop, straighten, turnEdit, zoomCrop } from "./cropGestures";
-import { BASE_STATE } from "./editorStateModel";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 
 const VIEWPORT = { width: 1440, height: 860 };
 const LANDSCAPE = { width: 2200, height: 1467 };

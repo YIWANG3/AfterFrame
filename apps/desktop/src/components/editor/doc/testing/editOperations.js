@@ -8,7 +8,8 @@ import { cropFits, d4Dims, geometryFromLegacy, makeFrames, mirrorGeometry, turnG
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { MOCKUPS } from "../../mockups";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
-import { BASE_STATE, cloneState, withGeometryOf } from "../../state/editorStateModel";
+import { withGeometryOf } from "../../state/editorStateModel";
+import { BASE_STATE, cloneState } from "./v1Edit";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";

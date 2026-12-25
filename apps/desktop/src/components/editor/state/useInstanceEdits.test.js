@@ -4,13 +4,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { hookHost } from "../../../testing/hookHost";
-import { BASE_STATE } from "./editorStateModel";
 import { boardOf, photoOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, patchOverride, setHidden } from "../doc/frameCommands";
 import { childrenOf } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { detachedIdOf, keyOfElement, useInstanceEdits } from "./useInstanceEdits";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));

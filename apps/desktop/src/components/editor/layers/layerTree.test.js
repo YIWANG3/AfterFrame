@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { deepFreeze, findNode } from "../../../../shared/editDocument.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
@@ -8,6 +7,7 @@ import { createEditHistory } from "../doc/editHistory";
 import { patchOverride, setHidden } from "../doc/frameCommands";
 import { moveSiblings, renameNode, setLocked, setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import en from "../../../i18n/locales/en/editor.json";
 import zh from "../../../i18n/locales/zh-CN/editor.json";
 import { FRAME_TEMPLATES } from "../frameTemplates";

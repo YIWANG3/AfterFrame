@@ -17,11 +17,12 @@ import { takeSource } from "../doc/photoSources";
 import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
 import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
+import { BASE_STATE } from "../doc/testing/v1Edit";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { patchLayers } from "../layerEdits";
 import { MOCKUPS } from "../mockups";
 import { createDefaultLayer, createStickerLayer } from "../textState";
-import { BASE_STATE, withGeometryOf } from "./editorStateModel";
+import { withGeometryOf } from "./editorStateModel";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 

@@ -7,7 +7,6 @@ import { DEFAULT_FEATHER, createGroup, deepFreeze, docEquals, validateDoc, value
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { patchPhotoStyle } from "../photoStyle";
 import { carriedNodes, carryCrop, turnEdit } from "../state/cropGestures";
-import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { rotateArtboard, setExportScale } from "./artboardCommands";
@@ -17,12 +16,13 @@ import { componentFromBuiltin } from "./components";
 import { componentOf, detachElement, frameOf, patchOverride, placedOf, restoreAll, restoreElement, setOverride, unitOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { createEditHistory, sameView } from "./editHistory";
-import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { legacyFromDoc } from "./legacy";
 import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
 import { convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 import { gathered } from "./nodeTree";
 import { createTransition } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { BASE_STATE, cloneState, docFromLegacy } from "./testing/v1Edit";
 
 const S1 = { w: 6048, h: 4024 };
 const OTHER_SHAPE = { w: 1620, h: 1080 };

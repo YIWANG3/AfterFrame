@@ -11,16 +11,14 @@
 
 import { constrainCrop, d4Dims, geometryFromLegacy } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
-import { BASE_STATE } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { createBlobStore } from "../../doc/blobStore";
 import { boardOf, patchBoard, patchPhoto, photoOf, setGeometry, setNodeFields } from "../../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../../doc/components";
-import { applyTemplate, fillOfBg, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
+import { addPlaced, applyTemplate, fillOfBg, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
 import { setShown } from "../../doc/layerCommands";
-import { adjustmentsFromLegacy, docFromLegacy } from "../../doc/legacy";
-import { createTransition } from "../../doc/transition";
 import { EXIF, envOf, savedTemplate } from "../../doc/testing/todaysFrame";
+import { BASE_STATE, adjustmentsFromLegacy, docFromLegacy } from "../../doc/testing/v1Edit";
 
 export const CAMERA_EXIF = EXIF["Canon R5"];
 /** What a corpus document is laid out with: the env of doc/testing/todaysFrame.js. */
@@ -76,7 +74,7 @@ function entry(name, { doc, blobs }, more = {}) {
 
 const usesBlobs = (doc) => JSON.stringify(doc).includes('"kind":"blob"');
 
-/** A document from today's state and layers, as docFromLegacy makes it. */
+/** A document from a v1 state and layers, as docFromLegacy makes it. */
 function fromLegacy({ s1, state = {}, layers = [], depth = null, exif = CAMERA_EXIF }) {
   const blobs = createBlobStore();
   const editorState = { ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } };
@@ -270,9 +268,16 @@ export function edgeGroups() {
       const farText = () => {
         const crop = { x: 0.3, y: 0.02, width: 0.14, height: 0.96 };
         const made = onCamera(crop, "camera-screen-plain", { id: "leica-m11-p", layout: "screen", fit: "contain" }, { ...inMargins(0.34).pad, top: 0 });
-        const transition = createTransition({ s1: fourK, blobs: made.blobs, env: () => corpusEnv() });
-        const far = text({ id: "far", x: crop.x + 4 * crop.width, y: 0.5, fontSize: 40 });
-        return { ...made, doc: transition.writeLayers(made.doc, [...transition.layers(made.doc), far], null, { onBoard: ["far"] }) };
+        // A text of 40 on the photo: on the artboard its sizes are against the crop's width, 0.14
+        // of the photo's. It is pinned off the right side. The look is text()'s, which counts it
+        // too: the layers made after it are called by that count.
+        const { type, text: said, x: _x, y: _y, zPosition: _z, ...look } = text({ id: "far" });
+        return { ...made, doc: addPlaced(made.doc, {
+          ...look, fontSize: 285.71428571428567, shadowY: 28.57142857142857, shadowBlur: 57.14285714285714, glowBlur: 171.42857142857142,
+          name: null, text: said, bind: null, type,
+          place: { h: { edge: "right", d: -0.6118528895615274 }, v: { edge: "center", d: -0.12878929450722953 }, of: "parent" },
+          visible: true, locked: false, blend: "normal", autoColor: true,
+        }) };
       };
       return [
         entry("edge/straight-pad-text", straight(inMargins(0.05)), { s1: big }),
