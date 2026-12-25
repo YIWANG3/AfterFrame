@@ -12,7 +12,10 @@ function python(script, ...args) {
 
 async function openSources(app, file) {
   await app.evaluate(({ Menu, dialog }, target) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+    dialog.showOpenDialog = async (...args) => {
+      globalThis.lastPicker = args.at(-1);
+      return { canceled: false, filePaths: [target] };
+    };
     const fileMenu = Menu.getApplicationMenu().items.find((i) => i.label === "File");
     fileMenu.submenu.items.find((i) => i.label === "Import and Sync Catalogs…").click();
   }, file);
@@ -141,5 +144,73 @@ INSERT INTO ZVARIANTMETADATA VALUES(11,3),(12,4);
     }, [catalogDir, other]);
     expect(blocked).toEqual(["changed", "changed"]);
     expect(fs.existsSync(path.join(other, "catalog.sqlite3"))).toBe(false);
+  } finally { await closeApp(app, userDataDir); }
+});
+
+// TrackCrate runs on the Mac only, and so does its button.
+test("a TrackCrate catalog brings its songs and playlists in, ready to play, and is never written to", async ({}, testInfo) => {
+  test.skip(process.platform !== "darwin", "TrackCrate is a Mac app");
+  const { app, window, userDataDir } = await launchApp({ testName: "trackcrate", catalogFixture: "empty" });
+  const source = path.join(userDataDir, "Road Songs.tccatalog");
+  const songs = path.join(userDataDir, "BGM");
+  const panel = window.getByRole("dialog", { name: "Import and Sync Catalogs" });
+  const button = (name) => panel.getByRole("button", { name, exact: true });
+  const contents = () => fs.readdirSync(source).map((name) => {
+    const file = path.join(source, name);
+    return [name, fs.statSync(file).mtimeMs, fs.readFileSync(file, "base64")];
+  });
+  try {
+    for (const dir of [source, songs]) fs.mkdirSync(dir);
+    fs.copyFileSync(path.join(__dirname, "fixtures/formats/tone.opus"), path.join(songs, "drive.opus"));
+    python(`import sqlite3,sys,pathlib
+p=pathlib.Path(sys.argv[1])
+songs=(p.parent / "BGM").resolve()
+db=sqlite3.connect(p / "catalog.sqlite3")
+db.executescript("""
+CREATE TABLE tc_info(key,value);
+INSERT INTO tc_info VALUES('format_version','1'),('catalog_uuid','songs');
+CREATE TABLE assets(asset_id,asset_type,canonical_path,metadata_json);
+CREATE TABLE asset_tags(asset_id,tag);
+INSERT INTO asset_tags VALUES('one','Ambient');
+CREATE TABLE collections(collection_id,name,kind,sort_order);
+INSERT INTO collections VALUES('B','Not yet','manual',1),('A','Night Drive','manual',0);
+CREATE TABLE collection_items(collection_id,asset_id);
+INSERT INTO collection_items VALUES('A','one'),('B','two');
+""")
+db.executemany("INSERT INTO assets VALUES(?,'audio',?,'{}')",[("one",str(songs/"drive.opus")),("two",str(songs/"gone.opus"))])
+db.commit()`, source);
+    const before = contents();
+    await openSources(app, source);
+    await button("TrackCrate").click();
+    await expect(panel.locator('[data-stat="added"]')).toHaveText("1");
+    await expect(panel.locator('[data-stat="offline"]')).toHaveText("1");
+    await expect(panel.locator('[data-stat="albums"]')).toHaveText("2");
+    const picker = await app.evaluate(() => globalThis.lastPicker);
+    expect(picker.filters).toEqual([{ name: "TrackCrate", extensions: ["tccatalog"] }]);
+    expect(picker.properties).toEqual(["openFile", "openDirectory"]);
+    await button("Import").click();
+    await expect(panel.getByText("Import complete")).toBeVisible({ timeout: 30000 });
+    await button("Close").last().click();
+    await expect(galleryCards(window)).toHaveCount(1);
+    await galleryCards(window).first().dblclick();
+    await expect(window.locator("[data-audio-player]").getByRole("button", { name: "Pause" })).toBeVisible();
+
+    // The playlists are in a collection named after the catalog, in their own order. The missing song is in none.
+    const row = (name) => window.getByTestId("sidebar-folder-scroll").locator("[data-collection-id]").filter({ hasText: name });
+    await row("Road Songs").getByRole("button", { name: "Expand", exact: true }).click();
+    await expect(window.getByTestId("sidebar-folder-scroll").locator("[data-collection-id] span.truncate")).toHaveText(["Road Songs", "Night Drive", "Not yet"]);
+    await row("Not yet").click();
+    await expect(galleryCards(window)).toHaveCount(0);
+    await row("Night Drive").click();
+    await expect(galleryCards(window)).toHaveCount(1);
+
+    // The linked list names the catalog, and checking it again finds nothing new.
+    await openSources(app, source);
+    await expect(panel.getByText("Road Songs.tccatalog", { exact: true })).toBeVisible();
+    await testInfo.attach("catalog-choices", { body: await panel.screenshot({ path: testInfo.outputPath("trackcrate.png") }), contentType: "image/png" });
+    await button("Check Changes").click();
+    await expect(panel.locator('[data-stat="existing"]')).toHaveText("1");
+    await expect(panel.locator('[data-stat="added"]')).toHaveText("0");
+    expect(contents()).toEqual(before);
   } finally { await closeApp(app, userDataDir); }
 });

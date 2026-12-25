@@ -63,6 +63,24 @@ def _riff_text(value: str) -> str:
         return value
 
 
+def _opus_seconds(path: Path) -> float | None:
+    """The last Ogg page counts the samples so far, at 48 kHz whatever the
+    recording's own rate, with the encoder's padding at the start (RFC 7845)."""
+    try:
+        with path.open("rb") as track:
+            head = track.read(64)
+            track.seek(max(0, path.stat().st_size - 65536))  # a page is never larger
+            tail = track.read()
+    except OSError:
+        return None
+    start, page = head.find(b"OpusHead"), tail.rfind(b"OggS\0")
+    if start < 0 or page < 0:
+        return None
+    padding = int.from_bytes(head[start + 10:start + 12], "little")
+    samples = int.from_bytes(tail[page + 6:page + 14], "little", signed=True) - padding
+    return samples / 48000 if samples > 0 else None
+
+
 def probe(path: Path) -> dict[str, Any]:
     try:
         tags = exiftool.read(path) or {}
@@ -103,4 +121,8 @@ def probe(path: Path) -> dict[str, Any]:
             metadata["has_cover"] = True
         if seconds_from_stream and seconds_from_stream > 0:
             metadata["duration"] = seconds_from_stream
+    # ExifTool reads an Opus file's tags and cover but not its length.
+    if path.suffix.lower() == ".opus" and "duration" not in metadata:
+        if length := _opus_seconds(path):
+            metadata["duration"] = length
     return metadata

@@ -3,6 +3,13 @@
 const { randomUUID } = require("node:crypto");
 const { stat } = require("node:fs/promises");
 
+// Packages are folders. macOS shows one as a file only while its app is installed.
+const SOURCES = {
+  lightroom: { name: "Lightroom Classic", extensions: ["lrcat"] },
+  captureOne: { name: "Capture One", extensions: ["cocatalog", "cocatalogdb"], isPackage: true },
+  trackcrate: { name: "TrackCrate", extensions: ["tccatalog"], isPackage: true },
+};
+
 async function targetIdentity(target) {
   const dir = await stat(target, { bigint: true });
   if (!dir.isDirectory()) throw new Error("Target unavailable");
@@ -27,12 +34,11 @@ function register({ ipcMain, catalog, commands, dialogs, services, media, platfo
         plans.delete(event.sender);
         const selection = { action, id };
         if (!id) {
-          const c1 = request.kind === "captureOne";
-          const name = c1 ? "Capture One" : "Lightroom Classic";
+          const { name, extensions, isPackage } = SOURCES[request.kind];
           const picked = await dialogs.showOpenDialogFor(event, {
             title: name,
-            filters: [{ name, extensions: c1 ? ["cocatalog", "cocatalogdb"] : ["lrcat"] }],
-            properties: c1 && platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"],
+            filters: [{ name, extensions }],
+            properties: isPackage && platform === "darwin" ? ["openFile", "openDirectory"] : ["openFile"],
           });
           if (picked.canceled || !picked.filePaths[0]) return null;
           selection.path = picked.filePaths[0];

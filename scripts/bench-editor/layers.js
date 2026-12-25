@@ -854,7 +854,7 @@ async function togetherRow(env, photo, label, { layers, parts }, { depth }) {
   }
   medians.forEach((more, i) => {
     for (const less of medians.slice(0, i)) {
-      const over = ["perEventMs", "perComposeMs", "p95"].map((key) => [key, [more[key] - less[key], less[key], more[key]].map((v) => +v.toFixed(2))]);
+      const over = ["perEventMs", "perEventMInstr", "perComposeMs", "p95"].filter((key) => key in more && key in less).map((key) => [key, [more[key] - less[key], less[key], more[key]].map((v) => +v.toFixed(2))]);
       console.log("layers", label, more.name, `over ${less.name}`, fmt(Object.fromEntries(over)));
     }
   });

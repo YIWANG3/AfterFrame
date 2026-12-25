@@ -67,6 +67,7 @@ export const FORMATS = Object.freeze([
   {"family": "m4a", "kind": "audio", "label": "M4A", "extensions": [".m4a"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/mp4"},
   {"family": "aac", "kind": "audio", "label": "AAC", "extensions": [".aac"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/aac"},
   {"family": "ogg", "kind": "audio", "label": "Ogg", "extensions": [".ogg"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/ogg"},
+  {"family": "opus", "kind": "audio", "label": "Opus", "extensions": [".opus"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/ogg"},
 ]);
 
 // Lower-case, with the dot.
@@ -120,6 +121,7 @@ export const IMPORTABLE_EXTENSIONS = new Set([
   ".nef",
   ".nrw",
   ".ogg",
+  ".opus",
   ".orf",
   ".pef",
   ".png",
@@ -143,7 +145,7 @@ export const IMPORTABLE_EXTENSIONS = new Set([
 ]);
 
 // Anything the import would take: the watcher's pre-filter.
-export const MEDIA_RE = /\.(3fr|3gp|aac|ari|arw|avi|avif|bay|bmp|cap|cr2|cr3|crw|dcr|dcs|dng|drf|eip|erf|fff|flac|gif|gpr|heic|heif|hif|iiq|insp|jfif|jpe|jpeg|jpg|k25|kdc|m2ts|m4a|m4v|mdc|mef|mkv|mos|mov|mp3|mp4|mrw|mts|nef|nrw|ogg|orf|pef|png|psd|ptx|pxn|raf|raw|rw2|rwl|rwz|sr2|srf|srw|tif|tiff|wav|webm|webp|x3f)$/i;
+export const MEDIA_RE = /\.(3fr|3gp|aac|ari|arw|avi|avif|bay|bmp|cap|cr2|cr3|crw|dcr|dcs|dng|drf|eip|erf|fff|flac|gif|gpr|heic|heif|hif|iiq|insp|jfif|jpe|jpeg|jpg|k25|kdc|m2ts|m4a|m4v|mdc|mef|mkv|mos|mov|mp3|mp4|mrw|mts|nef|nrw|ogg|opus|orf|pef|png|psd|ptx|pxn|raf|raw|rw2|rwl|rwz|sr2|srf|srw|tif|tiff|wav|webm|webp|x3f)$/i;
 
 // An original an <img> can show over media://, directly or transcoded.
 export const BROWSER_IMAGE_RE = /\.(avif|bmp|gif|heic|heif|hif|insp|jfif|jpe|jpeg|jpg|png|psd|tif|tiff|webp)$/i;

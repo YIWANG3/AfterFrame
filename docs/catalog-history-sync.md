@@ -1,6 +1,6 @@
 # 图库切换和外部目录单向同步
 
-> **状态（2026-12-23）** 桌面版已实现。Lightroom Classic 和 Capture One 均为本地只读导入，手动检查后同步。兼容性验证范围见文末。
+> **状态（2026-12-24）** 桌面版已实现。Lightroom Classic、Capture One 和 TrackCrate 均为本地只读导入，手动检查后同步。兼容性验证范围见文末。
 
 GitHub 跟踪记录包括 [#710 历史图库切换](https://github.com/YIWANG3/AfterFrame/issues/710)、[#711 Lightroom Classic 导入及同步](https://github.com/YIWANG3/AfterFrame/issues/711) 和 [#712 Capture One 导入及同步](https://github.com/YIWANG3/AfterFrame/issues/712)。
 
@@ -39,6 +39,16 @@ GitHub 跟踪记录包括 [#710 历史图库切换](https://github.com/YIWANG3/A
 选择 macOS 的 `.cocatalog` 包或其中的 `.cocatalogdb` 文件。Windows 可直接选数据库。忽略备份、缓存、回收站以及系统合集。检查 `ZDOCUMENTCONTENT`、`ZIMAGE`、`ZPATHLOCATION`、`ZVARIANT` 和元数据表。实体类型由 `ZENTITIES` 给出，不能写死数字。合并层提供可见的评分和颜色，按图像和变体两种成员关系还原 Group、Project、Album。首个变体作为默认代表，标明其余版本数。
 
 外部引用原地索引。托管在 `Originals` 下的照片需要复制到用户选择的位置，或明确跳过。禁止直接把包内文件交给 AfterFrame 的移动、覆盖、删除操作。复制不能覆盖既有文件，路径不得逃出选择的位置。保留源和副本的对应关系，避免刷新时再次复制。变体元数据与 Lightroom 虚拟副本复用同一模型。
+
+## 五、TrackCrate
+
+[TrackCrate](https://github.com/YIWANG3/TrackCrate) 是下载和整理音乐的 Mac 应用，只在 macOS 上显示这个来源。选择 `.tccatalog` 包，读取其中的 `catalog.sqlite3`。歌曲留在原来的音乐文件夹，包里没有需要复制的原件。
+
+- 只接受 `tc_info` 中 `format_version` 为 `1` 且有 `catalog_uuid` 的图库。遇到更新的格式时停止，不猜测内容。用 `catalog_uuid` 核对身份。
+- 读取 `assets` 里的音频路径和 `asset_tags` 里的标签。歌曲移动后 `asset_id` 不变，AfterFrame 沿用同一素材。来源没有评分。
+- 歌单成为合集，放在以图库命名的合集下，按 TrackCrate 里的顺序排列。成员取自 `collection_items`，只有已下载的歌。歌单内的曲目顺序不导入。在 TrackCrate 里改名、增减歌曲后，再次检查时更新。
+- 曲名只存进版本记录。卡片显示文件内嵌的曲名，没有时显示文件名。TrackCrate 的备注、来源链接和尚未下载的歌不导入。
+- 找不到的文件，以及 AfterFrame 不支持的格式（如 AIFF），计入「离线或不支持」。
 
 ## 如何使用
 
