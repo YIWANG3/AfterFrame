@@ -116,6 +116,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   }, []);
   const [browserLoading, setBrowserLoading] = useState(false);
   const [browserReady, setBrowserReady] = useState(false);
+  // Which opening of a catalog the window shows: 1 for the one it started
+  // with, one more for each switch, back to a catalog opened before too. It
+  // moves when all of the new catalog is in; `browserReady` with `info` can't
+  // tell, as the first photos come before the new catalog's path does.
+  const [catalogOpening, setCatalogOpening] = useState(1);
+  const latestOpeningRef = useRef(1);
   const [browserLoadingMore, setBrowserLoadingMore] = useState(false);
   const [browserHasMore, setBrowserHasMore] = useState(true);
   const [browserOffset, setBrowserOffset] = useState(0);
@@ -1162,6 +1168,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // restart the resident sidecar it has just started: seconds on a slow PC.
   async function switchCatalog(nextCatalogPath, { switched = null } = {}) {
     const importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+    const opening = ++latestOpeningRef.current;
     // Facet filters reference catalog-local entities (person groups, tags) —
     // carrying them across catalogs yields empty or nonsense views. The sort
     // goes back to the remembered one.
@@ -1184,6 +1191,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     resetJobs(importJobId ? { jobId: importJobId, jobType: "import" } : undefined);
     await refreshAll({ scope: fresh });
     pokeJobs();
+    // Switched again meanwhile: the later switch says when its catalog is in.
+    if (opening === latestOpeningRef.current) setCatalogOpening(opening);
   }
 
   // Initial load, once. The browse effect above does the first browse; this
@@ -1379,6 +1388,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     facetsReady: facetsFor === scopeKey,
     browserLoading,
     browserReady,
+    catalogOpening,
     browserLoadingMore,
     browserHasMore,
     loadMoreBrowser,

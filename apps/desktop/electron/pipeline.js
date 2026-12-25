@@ -17,8 +17,9 @@
 //      lifts once imports are over (pause_requested 2, db/jobs.py); the
 //      user's pause stays theirs, and a scan the user resumes meanwhile is
 //      left to run. The automatic colour, look-alike and orientation
-//      catch-ups and batch HD previews asked for meanwhile are noted and
-//      started then (tasks.js deferUntilImportsEnd);
+//      catch-ups, the check of the watched folders and batch HD previews
+//      asked for meanwhile are noted and started then (tasks.js
+//      deferUntilImportsEnd);
 //   3. follows up the imports that ended (succeeded, cancelled or failed)
 //      with photos they added: people (Settings → People "after import") and
 //      annotation (Settings → AI "after import", only the photos those
@@ -93,6 +94,11 @@ function createImportPipeline({
     visual: (options) => tasks.startVisualTask(options),
     orientation: () => tasks.startOrientationTask(),
     preview: (options) => tasks.startPreviewTask(options.kind || "preview"),
+    // Cancelling an import stops what waits behind it (advanceImports): the
+    // check too, which would only bring in the rest of the same folder.
+    watched_scan: async ({ dirs }) => (
+      (await tasks.latestJobStatus("import")).status === "cancelled" ? null : tasks.startWatchedScanTask(dirs)
+    ),
   };
 
   // ── imports ──────────────────────────────────────────────────────────────
@@ -220,7 +226,8 @@ function createImportPipeline({
 
   function deferUntilImportsEnd(type, options) {
     if (startDeferred[type]) {
-      deferred.set(type, { ...(options || {}) });
+      const dirs = [...(deferred.get(type)?.dirs || []), ...(options?.dirs || [])];
+      deferred.set(type, { ...(options || {}), ...(dirs.length ? { dirs } : {}) });
       armTimer();
     }
   }

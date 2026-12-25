@@ -416,15 +416,19 @@ export default function App() {
     followJob("orientation")(await api.startOrientationScan());
   });
   // Files that landed in the synced (watched) folders while the app was
-  // closed. A cheap check, not a re-import: a job lists the folders and
+  // closed or another catalog was open, whose folders are the only ones
+  // watched: so each time a catalog is opened, not once per catalog. A cheap
+  // check, not a re-import: a job lists the folders and
   // looks their files up in the catalog (no EXIF, no matching), and only
   // what it finds new is imported, when it is over (onJobFinished). An
   // unchanged library shows nothing but the job while it runs. A job, not
   // a sidecar request, because on a network share the listing takes a
   // minute and more: as a request it timed out every time and held up the
   // grid while it ran (docs/review/2026-12-05-前后台资源争用梳理.md, A1).
-  // Watched directories that mounted while another watched_scan was already
-  // running wait here so they get their own catch-up pass once it finishes.
+  // Folders to check asked for while another watched_scan was already running
+  // (a drive mounted, or the catalog was left and opened again: what is
+  // running may be past the folder a file landed in since) wait here, so they
+  // get their own catch-up pass once it finishes.
   const pendingWatchedCatchUpRef = useRef(new Set());
   const runWatchedCatchUpRef = useRef(null);
   runWatchedCatchUpRef.current = async (dirs) => {
@@ -440,7 +444,7 @@ export default function App() {
     }
     followJob("watched_scan")(status);
   };
-  useCatalogCatchUp(readyCatalogKey, async () => {
+  useCatalogCatchUp(readyCatalogKey ? workspace.catalogOpening : null, async () => {
     pendingWatchedCatchUpRef.current.clear();
     const dirs = await api.getWatchedDirs?.();
     if (!dirs?.length) return;
@@ -847,23 +851,26 @@ export default function App() {
         pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
       }
     } else if (fin.jobType === "watched_scan") {
-      if (fin.status === "succeeded") {
-        // The synced folders' catch-up (with the catalog catch-ups above) found
-        // files that landed in them while the app was closed: imported now, as
-        // the folders' own imports are. An unchanged library found nothing,
-        // and nothing is said.
-        const newFiles = fin.result?.new_files || [];
-        if (newFiles.length) {
-          pushToast?.({ title: t("watchedCatchUpTitle", { count: newFiles.length }), message: t("watchedCatchUpMsg"), ttl: 5000 });
-          workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
+      // The synced folders' catch-up (with the catalog catch-ups above) found
+      // files that landed in them while the app was closed or another catalog
+      // was open: imported now, as the folders' own imports are. An unchanged
+      // library found nothing, and nothing is said.
+      const newFiles = (fin.status === "succeeded" && fin.result?.new_files) || [];
+      // The folders to check again, asked for while this catch-up ran.
+      const queued = [...pendingWatchedCatchUpRef.current];
+      pendingWatchedCatchUpRef.current.clear();
+      void (async () => {
+        try {
+          if (newFiles.length) {
+            pushToast?.({ title: t("watchedCatchUpTitle", { count: newFiles.length }), message: t("watchedCatchUpMsg"), ttl: 5000 });
+            await workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
+          }
+        } finally {
+          // After the import is asked for, which the next check then waits for
+          // (tasks.js): at once, it would find the same files again.
+          if (queued.length) void runWatchedCatchUpRef.current?.(queued);
         }
-      }
-      // If a watched folder mounted while this catch-up ran, scan it now.
-      if (pendingWatchedCatchUpRef.current.size) {
-        const queued = [...pendingWatchedCatchUpRef.current];
-        pendingWatchedCatchUpRef.current.clear();
-        void runWatchedCatchUpRef.current?.(queued);
-      }
+      })();
     } else if (fin.jobType === "import" && (
       (fin.status === "succeeded" && fin.result?.partial) ||
       (fin.status === "failed" && unavailableImportSource(fin.error))

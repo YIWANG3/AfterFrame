@@ -18,6 +18,7 @@
 //                                    while an import runs, started once it is over
 //   onJobResumed(jobId)              ./pipeline.js: the user (or an agent) resumed
 //                                    a job, which an import then doesn't pause
+//   isWatchedDir(dir)                ./watcher.js: the open catalog watches it
 // The job-list projection, the resume routing and the default repaint
 // provider live here too (review 2026-10-14 §D): the IPC handlers and the
 // MCP tools used to carry a copy each, and a people_index resume that only
@@ -48,6 +49,7 @@ function createTaskStarters({
   onSemanticIdle = () => {},
   pinRepaintInput = () => {},
   getCatalogPath = () => null,
+  isWatchedDir = () => true,
 }) {
   function formatJobStatus(job) {
     if (!job) {
@@ -188,12 +190,20 @@ function createTaskStarters({
     return formatJobStatus(job);
   }
 
-  // An import between its row in the catalog and its runner, or null. A catalog
-  // switch waits for it (main.js performSwitch): one that came in between left the
-  // row queued with nothing running it, and every later import of that catalog, a
-  // watched folder's too, waited behind it until the row was given up as stalled
-  // (ten minutes, db/jobs.py).
-  let importLaunch = null;
+  // The imports and checks of the watched folders between their row in the
+  // catalog and their runner. A catalog switch waits for them (main.js
+  // performSwitch): one that came in between left the row queued with nothing
+  // running it, and every later import (or check) of that catalog, a watched
+  // folder's too, waited behind it until the row was given up as stalled (ten
+  // minutes, db/jobs.py).
+  const launches = new Set();
+
+  // `start` creates the row and launches its runner.
+  async function handOver(start) {
+    const launch = start();
+    launches.add(launch);
+    try { return await launch; } finally { launches.delete(launch); }
+  }
 
   // The pipeline serializes this check and the launch, and keeps a busy
   // request in its queue until the current import ends.
@@ -214,15 +224,15 @@ function createTaskStarters({
     if (current.running) {
       return { ...current, busy: true };
     }
-    const launch = (async () => {
-      const job = await createJob("import", {
+    const job = await handOver(async () => {
+      const row = await createJob("import", {
         raw_dirs: rawDirs, image_dirs: imageDirs, mode,
         ...(annotationGrant ? { annotation_grant: annotationGrant } : {}),
       },
         { priority: options?.auto === true ? PRIORITY.auto : PRIORITY.user });
       checkCatalog();
       launchSidecarJob(jobArgv.importJob({
-        jobId: job.job_id,
+        jobId: row.job_id,
         mode,
         rawDirs,
         imageDirs,
@@ -232,15 +242,8 @@ function createTaskStarters({
         // manual re-import is the user's way to clear one.
         respectTombstones: options?.auto === true,
       }));
-      return job;
-    })();
-    importLaunch = launch;
-    let job;
-    try {
-      job = await launch;
-    } finally {
-      if (importLaunch === launch) importLaunch = null;
-    }
+      return row;
+    });
     onImportStarted(job.job_id);
     return formatJobStatus(job);
   }
@@ -400,8 +403,10 @@ function createTaskStarters({
   }
 
   // The catch-up on opening a catalog: which files landed in its watched
-  // folders while the app was closed. The renderer imports what it finds,
-  // once the job is over (App.jsx). A job of its own, not a sidecar request:
+  // folders while the app was closed or another catalog was open. The renderer
+  // imports what it finds, once the job is over (App.jsx). It waits for an
+  // import that runs: what that one hasn't got to yet would read as new, and
+  // be announced and imported once more. A job of its own, not a sidecar request:
   // listing watched folders on a network share takes longer than a request
   // may hold the resident sidecar (docs/review/2026-12-05-前后台资源争用梳理.md,
   // A1). One at a time: a run that is still going, from before the app was
@@ -411,8 +416,17 @@ function createTaskStarters({
     const current = await latestJobStatus("watched_scan");
     if (current.running) return { ...current, alreadyRunning: true };
     if (!list.length) return current;
-    const job = await createJob("watched_scan", { dirs: list }, { priority: PRIORITY.auto });
-    launchSidecarJob(jobArgv.watchedScanJob({ jobId: job.job_id }));
+    const deferred = await deferredForImport("watched_scan", { dirs: list });
+    if (deferred) return deferred;
+    // Asked for by a window whose catalog was switched meanwhile: another
+    // catalog's folders are none of this one's to import.
+    const watched = list.filter(isWatchedDir);
+    if (!watched.length) return current;
+    const job = await handOver(async () => {
+      const row = await createJob("watched_scan", { dirs: watched }, { priority: PRIORITY.auto });
+      launchSidecarJob(jobArgv.watchedScanJob({ jobId: row.job_id }));
+      return row;
+    });
     return formatJobStatus(job);
   }
 
@@ -657,7 +671,7 @@ function createTaskStarters({
     startImportTask,
     startPreviewTask,
     startAiRepaintTask,
-    importLaunch: () => importLaunch,
+    jobLaunch: () => [...launches][0] ?? null,
     semanticLaunch: () => semanticLaunch,
     semanticInUse: () => !!semanticLaunch || semanticWorkers.size > 0,
     startColorsTask, startVisualTask, startLocalOcrTask, startSemanticTask,

@@ -262,6 +262,7 @@ const tasks = createTaskStarters({
   onJobResumed: (jobId) => services.pipeline?.jobResumed(jobId),
   onSemanticIdle: () => services.pipeline?.requestSweep(),
   pinRepaintInput: heldOriginals.pin,
+  isWatchedDir: (dir) => services.watcher.watchedDirs().includes(dir),
 });
 
 async function registerRoots(rootType, paths, catalogPath = catalog.path()) {
@@ -330,9 +331,10 @@ async function performSwitch(nextCatalogPath, recent) {
   if (existing && !(await history.checkExisting(target, recent?.hadDb))) {
     throw new Error("Catalog unavailable");
   }
-  // Last before the switch, with nothing awaited in between: an import being started
-  // gets its runner in the catalog it was asked for in, and goes on there.
-  while (tasks.importLaunch()) await tasks.importLaunch().catch(() => {});
+  // Last before the switch, with nothing awaited in between: an import or a check of
+  // the watched folders being started gets its runner in the catalog it was asked for
+  // in, and goes on there.
+  while (tasks.jobLaunch()) await tasks.jobLaunch().catch(() => {});
   sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
