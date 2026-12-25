@@ -228,7 +228,7 @@ test("3: Playfair, Caveat and Outfit: the drawing's width of a line is the page'
       const g = raw.data[(y * raw.width + x) * 4 + 1];
       covered += Math.max(0, Math.min(1, (GREY - g) / GREY));
     }
-    const css = covered * ((await state()).outputContentRect.width / raw.width);
+    const css = covered * ((await state()).stageRect.width / raw.width);
     note(`3 ${family} "${words}": the drawing's width, the page's (css px)`, { drawing: round(css), page: round(page), apart: round(css - page) });
     if (Math.abs(css - page) > 0.1) problems.push(`${family} "${words}": ${round(css - page)} css px`);
   }
@@ -364,8 +364,8 @@ async function caretsOf(id, layer) {
   const lc = await layerCanvas();
   const node = lc.nodes.find((n) => n.id === id);
   // The output's width in the canvas's px: in a frame on the export's lattice (R5's C5b), its
-  // plan's, W.
-  const W = s.stageLattice?.exact ? s.stageLattice.W : s.outputRect.width * lc.density;
+  // plan's, W; else where the stage has it, the photo's edges on the screen's px (234).
+  const W = s.stageLattice?.exact ? s.stageLattice.W : s.stageRect.width * lc.density;
   return ctx.window.evaluate(({ id, layer, words, box, d, W }) => {
     const el = document.querySelector(`[data-editor-layer-wrapper="${id}"] [data-text-editor]`);
     const texts = [];
@@ -720,11 +720,29 @@ function lineUnder({ data, width }, area, box, line, dpr, from, fade = 1) {
   const at = (Math.round(bottom - 4 * dpr) * width + Math.round((col(box.x) + col(box.x + box.width)) / 2)) * 4;
   const below = [data[at], data[at + 1], data[at + 2]];
   const colour = line.map((c, i) => Math.round(c * fade + below[i] * (1 - fade)));
+  const px = (x, y) => [0, 1, 2].map((i) => data[(y * width + x) * 4 + i]);
+  const alike = (a, b, by) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+  // The browser draws its line in one row, or, where it has the words on a part of a px (on `main`
+  // too, with the text 0.4 px lower: 2026-12-25), a part of it in one and the rest in the next.
+  // How much is in the row over the box's bottom, all of it on `below`:
+  const way = colour.map((c, i) => c - below[i]);
+  const upper = (x, y) => {
+    const p = px(x, y);
+    const t = Math.max(0, Math.min(1, p.reduce((sum, v, i) => sum + (v - below[i]) * way[i], 0) / way.reduce((sum, v) => sum + v * v, 0)));
+    return alike(p, below.map((v, i) => v + t * way[i]), 40) ? t : 0;
+  };
+  // and in the one the bottom is in, which `below` covers as much of as the line, over what is under the box.
+  const under = px(Math.round((col(box.x) + col(box.x + box.width)) / 2), Math.round(bottom + 4 * dpr));
+  const LOWER = Array.from({ length: 21 }, (_, k) => k / 20).map((t) => [t, under.map((v, i) => {
+    const ground = v + t * (below[i] - v);
+    return ground + fade * t * (line[i] - ground);
+  })]).reverse();
+  const lower = (x, y) => (LOWER.find(([, c]) => alike(px(x, y), c, 8)) ?? [0])[0];
   const lined = (x0, x1) => {
     let n = 0;
     for (let x = x0; x < x1; x++) {
       for (let y = y0; y < y1; y++) {
-        if (near(data, (y * width + x) * 4, colour, 40)) { n += 1; break; }
+        if (upper(x, y) + lower(x, y + 1) >= 0.9) { n += 1; break; }
       }
     }
     return x1 > x0 ? n / (x1 - x0) : 0;

@@ -44,8 +44,8 @@ import { addLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { plainCutOf } from "./editor/render/plainLayer";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
-import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
-import { photoOnStage } from "./editor/render/photoOnStage";
+import { layerDensityOf, parentCornerOf, stageBoxOf } from "./editor/render/stageLattice";
+import { onScreenPx, photoOnStage } from "./editor/render/photoOnStage";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import { entered, escaped, press } from "./editor/layers/picking";
@@ -677,7 +677,7 @@ export default function EditorOverlay({
 
   // Viewport geometry (ref, measured size, placement, crop and image rect,
   // normalized crop, composed output view, coord mapping).
-  const { viewportRef, viewportSize, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
+  const { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
     useEditorViewport({ open, transformedPreview, editorState, kind: view, cropZoom: cropView.zoom, pad: layoutPad, inset: layersPanel.insetOf });
   // The panel shows open where the stage gives up its left to it.
   const layersShown = viewportSize.left > 0;
@@ -984,7 +984,15 @@ export default function EditorOverlay({
   // layout's box on screen (screenOutputRect itself).
   // What is drawn or placed on the output goes by it; the keyboard's nudge, the layout's
   // own fractions, by screenOutputRect.
-  const stageRect = stageBoxOf(screenOutputRect, stageView.plan, dpr, { on: latticeOn && !stageView.alone });
+  // Without a frame, in Properties, it is where the photo is painted, on whole px of the screen
+  // (onScreenPx).
+  const paintedView = useMemo(
+    () => (screenOutputView && inWindow && !framed
+      ? onScreenPx(screenOutputView, { turned: !!freeAngle, dpr, corner: parentCornerOf(viewportCorner, dpr) })
+      : screenOutputView),
+    [screenOutputView, inWindow, framed, freeAngle, dpr, viewportCorner],
+  );
+  const stageRect = stageBoxOf(paintedView?.rect ?? null, stageView.plan, dpr, { on: latticeOn && !stageView.alone });
 
   // Cut Out Subject: the part of the photo that is selected, and the picture of it
   // that detection looks at, held as on screen. No geometry until there is a photo and
@@ -1011,8 +1019,8 @@ export default function EditorOverlay({
   // Where the photo is on screen, what the crop keeps of it and all of it: where that plan
   // puts it in a frame, else where the layout has it (photoOnStage).
   const { photo: photoBox, whole: wholeBox } = useMemo(
-    () => photoOnStage({ view: screenOutputView, stageRect, plan: layerPlan }),
-    [screenOutputView, stageRect, layerPlan],
+    () => photoOnStage({ view: paintedView, stageRect, plan: layerPlan }),
+    [paintedView, stageRect, layerPlan],
   );
   // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
   // its order; and what is shown and is no node of it (a node dragged wholly off the
@@ -1521,7 +1529,7 @@ export default function EditorOverlay({
     edit, editRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
-    imageRect, screenOutputRect, photoBox, viewTransform: shownTransform, placement, viewportSize,
+    imageRect, screenOutputRect, photoBox: framed ? photoBox : screenOutputView?.contentRect ?? null, viewTransform: shownTransform, placement, viewportSize,
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
@@ -1980,6 +1988,7 @@ export default function EditorOverlay({
                           ref={planCanvasRef}
                           rect={wholeInWindow}
                           view={stageView}
+                          onPx={freeAngle ? "window" : "photo"}
                           stage
                           onDraw={countPlanDraw}
                         />

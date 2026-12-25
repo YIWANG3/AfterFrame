@@ -67,7 +67,7 @@ test.describe("Glow and shadow, on screen and in the file", () => {
       await toasts.first().getByRole("button", { name: "Dismiss" }).click();
     }
     const view = window.locator("[data-editor-viewport]");
-    const rect = await window.evaluate(() => window.__afterframeTest.getState().outputRect);
+    const rect = await window.evaluate(() => window.__afterframeTest.getState().stageRect);
     const box = await view.boundingBox();
     const shot = sharp(await captureElement(app, window, view)).removeAlpha();
     const k = (await shot.metadata()).width / box.width;
@@ -203,7 +203,7 @@ test.describe("Sticker outlines, on screen and in the file", () => {
       await toasts.first().getByRole("button", { name: "Dismiss" }).click();
     }
     const view = window.locator("[data-editor-viewport]");
-    const rect = await window.evaluate(() => window.__afterframeTest.getState().outputRect);
+    const rect = await window.evaluate(() => window.__afterframeTest.getState().stageRect);
     const box = await view.boundingBox();
     const shot = sharp(await captureElement(app, window, view)).removeAlpha();
     const k = (await shot.metadata()).width / box.width;
