@@ -636,14 +636,15 @@ test("repaints of the photo that only the library has are put in use from its li
   await rows.nth(1).click();
   await expect.poll(sidNow).toBe("s2");
   await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
-  expect(near(await call("sampleSourcePixel"), RED)).toBe(true);
+  // The document names it before it is drawn.
+  await expect.poll(async () => near(await call("sampleSourcePixel"), RED)).toBe(true);
   expect(await stepsNow()).toEqual([1, 2]);
   await expect(rows).toHaveText(["Original", "Repaint 1In use", names[1]]);
 
   // The one that was made first is the last also where it is used after the other.
   await rows.nth(2).click();
   await expect.poll(sidNow).toBe("s3");
-  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  await expect.poll(async () => near(await call("sampleSourcePixel"), BLUE)).toBe(true);
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
   await openVersions();
@@ -1333,12 +1334,13 @@ for (const [how, closes] of [["over one on its repaint", false], ["after one on 
     }, [other, !closes]);
     await expect(ctx.window.locator(".editor-header-title")).toContainText(path.basename(other));
     await waitForEditor(ctx.window, { preview: true });
+    // The editor can be ready before the next frame has looked at it.
+    await expect.poll(() => ctx.window.evaluate(() => window.__opening.length)).toBeGreaterThan(0);
     const seen = await ctx.window.evaluate(() => {
       const all = window.__opening;
       window.__opening = null;
       return all;
     });
-    expect(seen.length).toBeGreaterThan(0);
     for (const rgb of seen) expect(isPhoto(rgb), `${rgb}`).toBe(true);
     expect([await sidsNow(), await stepsNow()]).toEqual([["s1"], [0, 1]]);
     await openTool(ctx.window, "repaint");
