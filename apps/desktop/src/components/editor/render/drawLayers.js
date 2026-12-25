@@ -47,16 +47,15 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
     // a text's by beginLayer once it is measured, before its background.
     const stickerCut = picture ? fileCutOf(layer, canvasWidth, px, py, target, { picture }) : null;
     if (isEmptyCut(stickerCut)) continue;
-    // The three steps in order, nothing kept: the shadows pressed after a text's opacity is
-    // set (finishLayer), where they always were, a cut's too.
+    // The three steps in order, nothing kept.
     const head = beginLayer(ctx, layer, canvasWidth, px, py, { cutTo: target });
     const cut = picture ? stickerCut : head.cut;
     if (isEmptyCut(cut)) {
       ctx.restore();
       continue;
     }
-    const raster = rasterLayer(layer, canvasWidth, { ...head, pictures: stickerImageCache, press: false, cut });
-    finishLayer(ctx, raster, layer, px, py, { release: true, pressCut: true });
+    const raster = rasterLayer(layer, canvasWidth, { ...head, pictures: stickerImageCache, cut });
+    finishLayer(ctx, raster, layer, px, py, { release: true });
   }
   return leftOut;
 }

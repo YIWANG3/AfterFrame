@@ -140,7 +140,7 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 - [x] **R5H-15 绑定字的词有两份缓存（N43），都在过渡模块里**（CONFIRMED（部分），低）`doc/boardTransition.js`、`doc/transition.js`。推翻的一半：两份缓存守的身份范围不同，直接共用会打破 `transition` 的 memo。去处：R5，C4b 已改（5dd2efc0）：一份缓存，`layout.boundSidOf` 一条规则；两个模块本身 R6 去掉。
 - [x] **R5D-14 N43 绑定的词：两份 memo、两处找源 id**（CONFIRMED（部分），低）同 R5H-15。去处：R5，C4b（5dd2efc0）。
 - [x] **R5D-15 取整和默认值又写了一遍：`wholePixel`、`near`、`washKey`、`fontWeight` 的默认**（CONFIRMED（部分），低）去处：R5，C4b 改了字重（7ee4d5e1，`textState.fontWeightOf`）；共用的取到百万分之一不做，几处取整为的是不同的事。
-- [ ] **CR-1 `rasterLayer` 的 `press` 和 `finishLayer` 的第三支只为让冻结的调用记录次序不变**（PLAUSIBLE，低）`render/layerRaster.js`、`render/drawLayers.js`、`render/layerCompositor.js`。舞台在 `rasterLayer` 里压阴影，文件在 `finishLayer` 里压；像素一样，分开只因为在 `rasterLayer` 里压会挪动记录里的一次 `globalAlpha`。去处：R5 不做（这一步不许重录冻结的调用记录，它们就是守门的），落在 **R6**：R6 改画法的输入、本来就要重录，同一个提交里比存图语料逐字节相同，然后只留一种次序。
+- [x] **CR-1 `rasterLayer` 的 `press` 和 `finishLayer` 的第三支只为让冻结的调用记录次序不变**（PLAUSIBLE，低）`render/layerRaster.js`、`render/drawLayers.js`、`render/layerCompositor.js`。舞台在 `rasterLayer` 里压阴影，文件在 `finishLayer` 里压；像素一样，分开只因为在 `rasterLayer` 里压会挪动记录里的一次 `globalAlpha`。去处：R5 不做（这一步不许重录冻结的调用记录，它们就是守门的），落在 **R6**：R6 改画法的输入、本来就要重录，同一个提交里比存图语料逐字节相同，然后只留一种次序。做了（2026-12-25，R6 的 `refactor(editor): one way to press a text's glow and shadows`）：文件也在 `rasterLayer` 里压，超过画布上限切出来的一块也是；`finishLayer` 的第三支和 `pressCut` 删了，`press: false` 只剩舞台合成器用（阴影由它自己垫）；调用记录重录，带发光或阴影的文字挪了一行 `globalAlpha`，别的没变。
 - [x] **CR-2 CSS 角度的渐变在 `layerRaster` 里写了三遍，旁边 `canvasHelpers.angledLinearGradient` 说自己是文字填充的唯一出处**（PLAUSIBLE，低）去处：R5，C4b 已改（22772e7c）：`canvasHelpers.angledGradientAbout`，`GRADIENT_ANGLE` 一个默认 90；没给角度的填充原来是 NaN 抛错，现在按 90，PR 写明。
 
 #### 深度

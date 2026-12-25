@@ -983,7 +983,7 @@ export function createLayerCompositor({
   function makePiece(item, attrs) {
     const { layer, id, d, need, standIn, geometry, cut: { head, glyph } } = item;
     const scratches = [];
-    const raster = rasterLayer(layer, d, { ...head, attrs, pictures, scratches, cut: need });
+    const raster = rasterLayer(layer, d, { ...head, attrs, pictures, press: false, scratches, cut: need });
     for (const canvas of scratches) releaseCanvasImage(canvas);
     if (raster.shadows.length && geometry.hard) pressUnder(item, raster.picture, attrs);
     else if (raster.shadows.length) {
