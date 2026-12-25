@@ -6,7 +6,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useLutTool } from "../../../../features/lut/renderer/useLutTool";
-import { UPRIGHT } from "../doc/photoDoc";
+import { setLut } from "../doc/canvasCommands";
+import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { recorder } from "../render/testing/recordingContext";
 import { usePlainLayer } from "./usePlainLayer";
 
@@ -39,7 +40,7 @@ const seen = []; // of each render: whether the LUT is seen, and the colours are
 function Host({ picture, lut }) {
   const { preview, turned } = picture;
   const tool = useLutTool({
-    open: true, active: false, previewSource: preview, lut, editorStateRef: { current: { lut } }, apply: () => {}, record: () => {}, geometry: UPRIGHT,
+    open: true, active: false, previewSource: preview, lut, editRef: { current: { doc: setLut(blankDoc({ s1: S1 }), lut) } }, apply: () => {}, record: () => {}, geometry: UPRIGHT,
   });
   const plain = usePlainLayer({
     open: true, geometry: UPRIGHT, paletteWanted: true, strength: tool.strength, gradedRevision: tool.gradedRevision, gradeCurrent: tool.gradeCurrent,

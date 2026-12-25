@@ -256,7 +256,7 @@ export default function EditorOverlay({
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
     edit, editRef, geometryRef, edited: editIsEdited, onItsWay,
-    editorState, editorStateRef,
+    editorState,
     layers, layersRef,
     layout: editLayout, layoutRef, offBoard,
     depthFeather, setDepthFeather,
@@ -877,10 +877,11 @@ export default function EditorOverlay({
     source: sourceImage, previewSource, viewTransform: artboardView, geometry: heldGeometry,
   });
 
+  const lut = lutOf(photoOf(edit.doc).adjustments);
   // The LUT (docs/lut-plan.md): the graded preview is drawn over the photo
   // at the chosen strength, and the save gets the LUT as a full-size step.
   const lutTool = useLutTool({
-    open, opening: openingKey, active: page === "lut", previewSource, editorStateRef, lut: editorState.lut,
+    open, opening: openingKey, active: page === "lut", previewSource, editRef, lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
     geometry: heldGeometry, roi, roiBusy, viewTransform: artboardView,
@@ -1148,7 +1149,7 @@ export default function EditorOverlay({
     shownEdit: {
       ...savedEdit({
         state: editorState, layers, groups: savedGroups(edit.doc, { offBoard, isAgain: !!recipe }), depthFeather, layout: editLayout, offBoard,
-        exportScale: savedScale, lutRevision: lutTool.versionOf(editorState.lut?.id),
+        exportScale: savedScale, lutRevision: lutTool.versionOf(lut?.id),
       }),
       depthField, rendition: savedPictureOf(edit.doc),
     },
@@ -1507,7 +1508,7 @@ export default function EditorOverlay({
     executeSaveRef, previewSource, editBegun, hasBegunRef, sourceImageRef,
     addTextLayer, depthAdopting, card, panel, t, layersLocked,
     edit, editRef, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
-    editorState, editorStateRef, cropView, cropViewRef, setCropView, artboardView,
+    cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, photoBox: framed ? photoBox : screenOutputView?.contentRect ?? null, viewTransform: shownTransform, placement, viewportSize,
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
@@ -2271,7 +2272,7 @@ export default function EditorOverlay({
                   <Suspense fallback={null}>
                     <LutPanel
                       tool={lutTool}
-                      lut={editorState.lut}
+                      lut={lut}
                       base={lutTool.base}
                       onUndo={handleUndo}
                       canUndo={canUndo}
@@ -2292,7 +2293,7 @@ export default function EditorOverlay({
                       cropped={stickerTool.cropped}
                       ready={stickerTool.ready}
                       picture={stickerTool.picture}
-                      lut={editorState.lut}
+                      lut={lut}
                       grader={lutTool.grader}
                       onPlace={placeCutout}
                     />
@@ -2326,8 +2327,8 @@ export default function EditorOverlay({
                       canOpen: editBegun,
                       lacking: lackingPages(),
                       lockedHint,
-                      lut: editBegun && editorState.lut ? {
-                        ...editorState.lut,
+                      lut: editBegun && lut ? {
+                        ...lut,
                         fault: lutTool.fault,
                         onStrength: lutTool.setStrength,
                         onRemove: () => lutTool.select(null),

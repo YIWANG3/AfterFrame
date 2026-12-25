@@ -7,15 +7,16 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lutOf } from "../../../src/components/editor/doc/canvasCommands";
+import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
 import { newText } from "../../../src/components/editor/doc/newNodes";
-import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
+import { UPRIGHT, blankDoc } from "../../../src/components/editor/doc/photoDoc";
 import { put } from "../../../src/components/editor/doc/testing/edit";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
 import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
 import { useEditorView } from "../../../src/components/editor/state/useEditorView";
 import { cropOfBox } from "../../../src/testing/cropOfBox";
+import { readPref } from "../../../src/utils/prefs";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -103,7 +104,7 @@ const renders = []; // whether the grade was the one asked for, in each render
 const seen = []; // what each render had to show: the LUT's grade of which photo, and how
 function Host(props) {
   tool = useLutTool({
-    open: true, active: true, previewSource: null, lut: null, editorStateRef: { current: { lut: null } },
+    open: true, active: true, previewSource: null, lut: null, editRef: { current: { doc: blankDoc({ s1: { w: 600, h: 400 } }) } },
     apply: () => {}, record: () => {}, ...props,
   });
   renders.push(tool.gradeCurrent);
@@ -545,6 +546,14 @@ describe("the sharp raster's grade", () => {
     expect([tool.gradedId, tool.gradedRoi.id]).toEqual(["a", "a"]);
     await wait(1000);
     expect(underWay()).toEqual([]);
+  });
+
+  it("at no strength is not shown, though it is there", async () => {
+    await use("a", { strength: 0 });
+    await landed();
+    expect([tool.shown, tool.gradedId, tool.strength]).toEqual([false, "a", 0]);
+    await use("a", { strength: 0.01 });
+    expect(tool.shown).toBe(true);
   });
 
   it("is none of a LUT taken off, and of no LUT", async () => {
@@ -1284,9 +1293,9 @@ describe("the LUT in the editor's history", () => {
   function Editor(props) {
     const view = useEditorView();
     editor = { ...view, ...useEditDocument(view) };
-    const { editorState, editorStateRef, apply, record, browse, endBrowse } = editor;
+    const { editRef, apply, record, browse, endBrowse } = editor;
     tool = useLutTool({
-      open: true, opening: "1", active: true, previewSource: null, lut: editorState.lut, editorStateRef,
+      open: true, opening: "1", active: true, previewSource: null, lut: lut(), editRef,
       apply, record, browse, endBrowse, ...props,
     });
     return null;
@@ -1454,6 +1463,80 @@ describe("the LUT in the editor's history", () => {
     expect(at()).toEqual([3, 4]);
     await run(() => editor.undo());
     expect([on(), strength()]).toEqual(["a", 1]);
+  });
+
+  it("one chosen again is taken off, and chosen once more is on: each a step", async () => {
+    const seen = [];
+    for (let i = 0; i < 3; i += 1) {
+      await run(() => tool.select(entry("a"), "pack"));
+      seen.push([on(), ...at()]);
+    }
+    expect(seen).toEqual([["a", 2, 3], [null, 3, 4], ["a", 4, 5]]);
+    expect(library.used).toEqual(["a", "a"]);
+    await press("b");
+    await run(() => tool.select(entry("b"), "pack")); // the arrows' own, before they have stopped
+    expect([on(), ...at()]).toEqual([null, 6, 7]);
+  });
+
+  it("the next LUT has the strength of the one before it, by a click and by the arrows, with none between them that last set", async () => {
+    await run(() => tool.select(entry("a")));
+    expect(lut()).toEqual({ id: "a", name: "a", strength: 1 });
+    for (const value of [0.8, 0.6]) await run(() => tool.setStrength(value));
+    // On its way it is this LUT's alone, and no photo's to come.
+    expect(readPref("lut.strength", 1)).toBe(1);
+    await run(() => tool.select(entry("b")));
+    expect(lut()).toEqual({ id: "b", name: "b", strength: 0.6 });
+    await press("c");
+    expect(lut()).toEqual({ id: "c", name: "c", strength: 0.6 });
+    await run(() => tool.setStrength(0.35, { commit: true }));
+    expect(readPref("lut.strength", 1)).toBe(0.35);
+    await run(() => tool.select(null));
+    await run(() => tool.select(entry("a")));
+    expect(lut()).toEqual({ id: "a", name: "a", strength: 0.35 });
+    await showEditor({ opening: "2" });
+    await openPhoto("/b.jpg");
+    await press("b");
+    expect(lut()).toEqual({ id: "b", name: "b", strength: 0.35 });
+  });
+
+  it("the strength is held to 0 to 1, and is of nothing without a LUT", async () => {
+    await run(() => tool.setStrength(0.5, { commit: true }));
+    expect([on(), ...at(), readPref("lut.strength", 1)]).toEqual([null, 1, 2, 1]);
+    await run(() => tool.select(entry("a")));
+    for (const [given, held] of [[1.4, 1], [-0.2, 0]]) {
+      await run(() => tool.setStrength(given));
+      expect(lut().strength).toBe(held);
+      await run(() => tool.setStrength(given, { commit: true }));
+      expect([lut().strength, readPref("lut.strength", 1)]).toEqual([held, held]);
+    }
+  });
+
+  it("the strength let go of where it was is no step", async () => {
+    await run(() => tool.select(entry("a")));
+    const steps = at();
+    for (const value of [0.4, 1]) await run(() => tool.setStrength(value));
+    await run(() => tool.setStrength(1, { commit: true }));
+    expect(at()).toEqual(steps);
+  });
+
+  // It is found by it where the library has another id for the file (openRecipe.js).
+  it("the LUT of an edit opened again keeps its file's hash as its strength changes, and another has none", async () => {
+    const saved = { id: "gone", name: "Gone", strength: 0.7, hash: "h" };
+    await run(() => editor.record((doc, { head }) => setLut(doc, saved, head)));
+    await run(() => tool.setStrength(0.4, { commit: true }));
+    expect(lut()).toEqual({ ...saved, strength: 0.4 });
+    await run(() => tool.select(entry("a")));
+    expect(lut()).toEqual({ id: "a", name: "a", strength: 0.4 });
+  });
+
+  it("there and back, by the arrows or the strength, is the LUT the step had, its file's hash with it", async () => {
+    await run(() => editor.record((doc, { head }) => setLut(doc, { id: "gone", name: "Gone", strength: 0.7, hash: "h" }, head)));
+    const [had, steps] = [photo().adjustments, at()];
+    await press("a", "gone");
+    await wait(REST);
+    expect([photo().adjustments, at()]).toEqual([had, steps]);
+    for (const value of [0.4, 0.7]) await run(() => tool.setStrength(value));
+    expect(photo().adjustments).toBe(had);
   });
 
   it("a strength from 0 asks for the render a RAW is graded on, once, where it is the camera's JPEG still", async () => {

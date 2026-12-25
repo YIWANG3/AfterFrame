@@ -1,5 +1,5 @@
 // The LUT of the editor (docs/lut-plan.md §4): the library list, the chosen
-// LUT and its strength (in the editor history, editorState.lut), the graded
+// LUT and its strength (the photo's, in the editor's document), the graded
 // preview, and the per-LUT thumbnails of the current photo.
 //
 // The preview is graded once at full strength; the strength slider only
@@ -14,6 +14,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
+import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
+import { photoOf } from "../../../src/components/editor/doc/commands";
 import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
 import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
 import { IN_MEMORY, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
@@ -52,6 +54,11 @@ const revisionOf = (id) => cachedLibrary?.revisions.get(id) ?? null;
 // (utils/prefs.js): someone who grades at 60 % keeps grading at 60 %.
 const STRENGTH_PREF = "lut.strength";
 const startStrength = (current) => current?.strength ?? readPref(STRENGTH_PREF, 1, numberIn(0, 1));
+// The command that puts this one of the library on, where `current` is on.
+function chosen({ id, name }, current) {
+  const lut = { id, name, strength: startStrength(current) };
+  return (doc, { head }) => setLut(doc, lut, head);
+}
 
 // A copy of a canvas whose pixels were worked on in memory (gradeCanvas), where a
 // canvas is drawn from: the raster is drawn again with every step of the strength
@@ -76,15 +83,17 @@ function errorCode(error) {
 const listOf = (stay) => ({ stay, query: "", collapsed: new Set(), scrollTop: { current: 0 }, cursor: null });
 
 // `opening`: which opening of the editor it is (useOpening's openingOf): what is left of the
-// photo before is not this one's. `apply` shows a state, `record` makes it a step; `browse`
-// and `endBrowse` are useEditDocument's, for the arrow keys. `prepareSource`: useLutSource's
-// prepare. `base` and `baseReady` come from useLutSource (what the LUT grades, and
-// whether that picture is on screen yet); `geometry`, the photo's as its thumbnails are cut
-// (render/editOf.js clampedGeometry), turns the graded preview like the photo; `roi` is the
-// sharp raster laid over the preview, if there is one (useRoiRaster), and is not graded while
-// the pointer holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`).
+// photo before is not this one's. `lut`: the photo's (canvasCommands.lutOf), or null. `editRef`
+// is useEditDocument's, the edit as it is by then, and so are `apply`, which shows what a
+// command makes of it, `record`, which makes that a step, and `browse` and `endBrowse`, for
+// the arrow keys. `prepareSource`: useLutSource's prepare. `base` and `baseReady` come from
+// useLutSource (what the LUT grades, and whether that picture is on screen yet); `geometry`,
+// the photo's as its thumbnails are cut (render/editOf.js clampedGeometry), turns the graded
+// preview like the photo; `roi` is the sharp raster laid over the preview, if there is one
+// (useRoiRaster), and is not graded while the pointer holds the view or the crop (`roiBusy`)
+// nor while the view moves (`viewTransform`).
 export function useLutTool({
-  open, opening, active, previewSource, editorStateRef, lut,
+  open, opening, active, previewSource, editRef, lut,
   base = null, baseReady = true, geometry = UPRIGHT, roi = null, roiBusy = false, viewTransform = null,
   apply, record, browse, endBrowse, prepareSource, pushToast,
 }) {
@@ -110,8 +119,8 @@ export function useLutTool({
   // What the callbacks below act on, as it is by then: they stay the same ones, or every cell
   // of the list would be drawn again with each render of the editor.
   const latestRef = useRef(null);
-  latestRef.current = { stay, base, editorStateRef, apply, record, browse, endBrowse, prepareSource };
-  const stateNow = useCallback(() => latestRef.current.editorStateRef.current, []);
+  latestRef.current = { stay, base, editRef, apply, record, browse, endBrowse, prepareSource };
+  const lutNow = useCallback(() => lutOf(photoOf(latestRef.current.editRef.current.doc).adjustments), []);
 
   // An error said again, or none where none was, renders nothing.
   const errorsRef = useRef(errors);
@@ -225,8 +234,8 @@ export function useLutTool({
     clearTimeout(browsed.timer);
     browsedRef.current = null;
     latestRef.current.endBrowse();
-    if (stateNow().lut?.id === browsed.id) void noteUsed(browsed.id, browsed.groupKey);
-  }, [stateNow, noteUsed]);
+    if (lutNow()?.id === browsed.id) void noteUsed(browsed.id, browsed.groupKey);
+  }, [lutNow, noteUsed]);
   // The list is left: what it had on its way ends. By another photo, or as the editor closes,
   // it is dropped: the edit there is by then is not the one it was of.
   useLayoutEffect(() => {
@@ -248,44 +257,44 @@ export function useLutTool({
 
   const select = useCallback((entry, groupKey = null) => {
     flushBrowse();
-    const s = stateNow();
+    const now = lutNow();
     const { record } = latestRef.current;
-    if (!entry || s.lut?.id === entry.id) {
-      record({ ...s, lut: null });
+    if (!entry || now?.id === entry.id) {
+      record((doc, { head }) => setLut(doc, null, head));
       return;
     }
     setCursor({ groupKey, id: entry.id });
-    record({ ...s, lut: { id: entry.id, name: entry.name, strength: startStrength(s.lut) } });
+    record(chosen(entry, now));
     void noteUsed(entry.id, groupKey);
-  }, [stateNow, flushBrowse, noteUsed, setCursor]);
+  }, [lutNow, flushBrowse, noteUsed, setCursor]);
 
   // The arrow keys browse: each press shows the next LUT at once, but only
   // the one the user stops on becomes an undo step (and a recent one), so
   // flicking through fifty LUTs isn't fifty undos. Whatever is done before
   // that ends the run in the history, a step of its own (editHistory.browse).
   const browseTo = useCallback((entry, groupKey) => {
-    const s = stateNow();
     setCursor({ groupKey, id: entry.id });
-    latestRef.current.browse({ ...s, lut: { id: entry.id, name: entry.name, strength: startStrength(s.lut) } });
+    latestRef.current.browse(chosen(entry, lutNow()));
     clearTimeout(browsedRef.current?.timer);
     browsedRef.current = { id: entry.id, groupKey, timer: setTimeout(flushBrowse, BROWSE_REST_MS) };
-  }, [stateNow, flushBrowse, setCursor]);
+  }, [lutNow, flushBrowse, setCursor]);
 
   // Live while dragging (no history entry), recorded once on release. A LUT that begins to
   // show on a RAW that is still the camera's JPEG asks for the render it is graded on, as
   // opening the list does.
   const setStrength = useCallback((value, { commit = false } = {}) => {
     flushBrowse();
-    const s = stateNow();
-    if (!s.lut) return;
+    const now = lutNow();
+    if (!now) return;
     const { base: gradedOn, apply, record, prepareSource: ask } = latestRef.current;
-    const next = { ...s, lut: { ...s.lut, strength: Math.min(1, Math.max(0, value)) } };
-    if (gradedOn === "embedded" && s.lut.strength === 0 && next.lut.strength > 0) void ask?.();
+    const strength = Math.min(1, Math.max(0, value));
+    if (gradedOn === "embedded" && now.strength === 0 && strength > 0) void ask?.();
+    const make = (doc, { head }) => setLut(doc, { ...now, strength }, head);
     if (commit) {
-      record(next);
-      writePref(STRENGTH_PREF, next.lut.strength);
-    } else apply(next);
-  }, [stateNow, flushBrowse]);
+      record(make);
+      writePref(STRENGTH_PREF, strength);
+    } else apply(make);
+  }, [lutNow, flushBrowse]);
 
   // ── graded preview ──────────────────────────────────────────────────────
   // Again for another version of the LUT's file, too: until that grade is there, the old
@@ -610,7 +619,7 @@ export function useLutTool({
     // that is on stays: selected again it would be taken off.
     const firstId = res.imported?.[0] || res.duplicates?.[0];
     const entry = next?.luts?.find((l) => l.id === firstId);
-    if (entry && (imported + duplicates) === 1 && latestRef.current.stay === asked && stateNow().lut?.id !== entry.id) select(entry);
+    if (entry && (imported + duplicates) === 1 && latestRef.current.stay === asked && lutNow()?.id !== entry.id) select(entry);
     const parts = [];
     if (imported) parts.push(t("importedCount", { count: imported }));
     if (duplicates) parts.push(t("duplicateCount", { count: duplicates }));
@@ -622,7 +631,7 @@ export function useLutTool({
       tone: failed.length && !imported && !duplicates ? "error" : undefined,
       ttl: failed.length ? 9000 : 4000,
     });
-  }, [stateNow, rescan, select, pushToast, t]);
+  }, [lutNow, rescan, select, pushToast, t]);
 
   const importPaths = useCallback(async (paths) => {
     if (!api.has?.("importLuts")) return;
@@ -685,9 +694,9 @@ export function useLutTool({
     }
     forgetLut(entry.id);
     grades.forgetLut(entry.id);
-    if (stateNow().lut?.id === entry.id) select(null);
+    if (lutNow()?.id === entry.id) select(null);
     await rescan();
-  }, [stateNow, grades, rescan, select, pushToast, t]);
+  }, [lutNow, grades, rescan, select, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);
