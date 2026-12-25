@@ -2843,6 +2843,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 藏着的相机模板，给它的字打开发光，从 24 开始，和别的字一样。以前是 43.9。
   - 画板的比例转过以后，改留白不再把它换一种写法存（`{ w, h }` 变成 `"w:h"`）。像素和步都没有变。
   - 改回原样、中间转过照片的编辑，尺寸只差最后一位小数时也算没改过。以前「已编辑」可能还亮着。
+  - 尺寸的滑杆拖出去又拖回原来的数、或者把原来的数再填一遍，不留撤销的步。以前可能多出一步什么都不改的。
 - 测试：
   - 新 e2e `235-hidden-and-waiting` 管上面前三条。别的 spec 只在第 1 批换了读写的写法，意图不变，产品换的时候没有再改；另外 229、230 各有本来就会抢跑的地方，改成等到该看的东西出来再看。
   - 新单测：`doc/` 的 `seenNodes`、`fieldCommands`、`canvasCommands`、`newNodes`、`clipboard`、`same`、`boardLayout`、`templateLayers`、`commandCost`、`editHistory.follow`、`editHistory.pixels`；`render/` 的 `saveDocument.calls`、`drawnNodes`、`editOf`、`imports`；`state/useLayerFields`；`backdoorNames`。删掉的模块的用例逐条记了去处：挪走、别的用例已经说了、或者为什么不再守着什么。
