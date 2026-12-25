@@ -21,7 +21,9 @@ const { otherShards } = require("./scripts/lib/e2e-shards.cjs");
 // opens the app's window and takes the focus. Its owner sets this for the
 // agents there (docs/developer-setup.md, "E2E on another machine"); nothing in
 // the repository does. The command below sets E2E_HERE when it falls back.
-if (process.env.AFTERFRAME_E2E_REMOTE_FIRST === "1" && process.env.AFTERFRAME_E2E_HERE !== "1" && !process.argv.includes("--list")) {
+// Only `playwright test` is stopped: a unit test reads this file too.
+if (process.env.AFTERFRAME_E2E_REMOTE_FIRST === "1" && process.env.AFTERFRAME_E2E_HERE !== "1" &&
+  process.argv[2] === "test" && !process.argv.includes("--list")) {
   throw new Error(
     "Someone is working at this computer, and the specs' windows would interrupt them.\n" +
     "Start the specs with this, from apps/desktop. It uses another machine, or this one when none is free:\n\n" +

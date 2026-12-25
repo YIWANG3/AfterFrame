@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -105,4 +106,21 @@ test("the specs' output is read out of the job's log", () => {
   assert.equal(digest("a\nb\nc", 2), "… 1 lines before these\nb\nc");
   assert.equal(specsOutput(at + "npm error"), null);
   assert.equal(specsOutput(`${at}${OUTPUT_STARTS}\n${at}Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m`), "Error: expect(locator");
+});
+
+test("where the specs try another machine first, Playwright doesn't start by itself", () => {
+  const desktop = path.join(import.meta.dirname, "..", "..");
+  const cli = createRequire(import.meta.url).resolve("@playwright/test/cli");
+  const run = (args, env) => spawnSync(process.execPath, args, {
+    cwd: desktop, encoding: "utf8", env: { ...process.env, AFTERFRAME_E2E_HERE: "", AFTERFRAME_E2E_REMOTE_FIRST: "1", ...env },
+  });
+  const nothing = ["test", "no-such-spec"];
+  const refused = run([cli, ...nothing]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr + refused.stdout, /npm run e2e:remote/);
+  for (const env of [{ AFTERFRAME_E2E_HERE: "1" }, { AFTERFRAME_E2E_REMOTE_FIRST: "" }]) {
+    const { stderr, stdout } = run([cli, ...nothing], env);
+    assert.match(stderr + stdout, /No tests found/);
+  }
+  assert.equal(run(["-e", "require('./playwright.config.js')"]).status, 0, "reading the config is no start");
 });
