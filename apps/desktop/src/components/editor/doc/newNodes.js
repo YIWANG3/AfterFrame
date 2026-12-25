@@ -112,6 +112,16 @@ export function attachedAt(node, at, frames) {
   return anchoredAt(t === 1 ? node : { ...node, ...scaledNodeSizes(node, t) }, anchorAt(at, frames));
 }
 
+// A picture a document says no `scale` of is as wide against the photo as a new one is.
+const withScale = (node) => (node.type === "image" ? { ...node, scale: node.scale ?? PICTURE_LOOK.scale } : node);
+
+/** And back, of a node that has a point of the photo, as a patch for it: its place in W, { x, y },
+ *  and its sizes of the turned photo's width where that is another than the photo's. */
+export function seenAttached(node, frames) {
+  const k = 1 / turnedWidth(frames);
+  return { ...(k === 1 ? null : scaledNodeSizes(withScale(node), k)), ...placeOfAnchor(node.anchor, frames) };
+}
+
 /** A node whose sizes are as they are shown, with those it is stored with on the photo
  *  (nodeSizes.sizeWays). A size it has none of is the default as shown, unless both are one.
  *  `ctx`: the history's contextOf(doc). */

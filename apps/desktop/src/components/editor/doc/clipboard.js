@@ -10,13 +10,12 @@
 // its sizes against the photo's width.
 
 import { affine, makeFrames, placeDriver } from "../../../../shared/editGeometry.mjs";
-import { PICTURE_LOOK } from "../textState";
 import { withLaidOutWords } from "./bindings";
 import { DEPTH_MASK_ID, addAttached, boardOf, featherOf, patchFeather, photoOf } from "./commands";
 import { regroupOf, regrouped, treesOf } from "./copiedTrees";
 import { addPlaced, frameOf } from "./frameCommands";
 import {
-  anchorFrames, attachedAt, contentPoint, freeId, newPicture, newText, newWash, placeOfAnchor, placeOfContent, placedAt, turnedWidth,
+  anchorFrames, attachedAt, contentPoint, freeId, newPicture, newText, newWash, placeOfContent, placedAt, seenAttached,
 } from "./newNodes";
 import { scaledNodeSizes } from "./nodeSizes";
 import { isShownIn, leafIdsOf, leavesOf, placeIn } from "./nodeTree";
@@ -111,14 +110,10 @@ export function copyOf(doc, ids, ctx) {
 
 const drawnOf = (node, blobs) => (node.type === "text" ? { text: node.text } : { src: node.src || drawnPath(node, blobs) });
 
-// A picture a document says no `scale` of is as wide against the photo as a new one is.
-const withScale = (node) => (node.type === "image" ? { ...node, scale: node.scale ?? PICTURE_LOOK.scale } : node);
-
 // `frames`: those its point of the photo is a place in W by.
 function seenOnPhoto(node, frames, { layout, blobs }) {
   if (!node.anchor) return {}; // a wash
-  const k = 1 / turnedWidth(frames);
-  return { ...(k === 1 ? null : scaledNodeSizes(withScale(node), k)), ...placeOfAnchor(node.anchor, frames), ...drawnOf(withLaidOutWords(node, layout.texts), blobs) };
+  return { ...seenAttached(node, frames), ...drawnOf(withLaidOutWords(node, layout.texts), blobs) };
 }
 
 // The turned photo's width, in R: what W's sizes are times, on the artboard.

@@ -4,7 +4,6 @@
 import { deepFreeze, docEquals, validateDoc } from "../../../../../shared/editDocument.mjs";
 import { createBlobStore } from "../blobStore";
 import { createBoardLayout } from "../boardLayout";
-import { createBoardLayers } from "../boardTransition";
 import { setCrop, setFill, setMargins } from "../canvasCommands";
 import { DEPTH_MASK_ID, boardOf, photoOf } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
@@ -115,14 +114,6 @@ export function openBoard({ s1 = S1, exif = EXIF["Canon R5"], env: more, layOut 
       Object.assign(env, patch);
       return edit;
     },
-
-    // The v1 layers the logo tools read until they read nodes, for their tests
-    // (state/useFramePlacement.test.jsx), with which these go.
-    get layers() {
-      const { onPhoto, onBoard } = createBoardLayers({ s1, blobs, env: () => env }).read(live);
-      return [...onPhoto, ...onBoard];
-    },
-    layer: (id) => edit.layers.find((layer) => layer.id === id),
   };
   // As the history has it: a camera's margins go with the photo.
   const cropped = (doc, geometry) => withCameraPad(setCrop(doc, geometry, { head: head() }), doc, { head: head(), exif: env.exif.s1 });

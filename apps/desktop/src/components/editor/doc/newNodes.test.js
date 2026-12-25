@@ -2,22 +2,24 @@
 // on a photo that is cut, turned and in margins. legacyLayers.test.js holds its nodes against
 // those that were made of layers, to the last bit.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createGroup, createShapeLayer, createTextLayer, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
+import { LAYER_SIZE_FIELDS, createGroup, createShapeLayer, createTextLayer, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { drawOrder, planDocument } from "../render/renderPlan";
-import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK } from "../textState";
+import { PICTURE_LOOK, PRESETS, TEXT_LOOK, WASH_LOOK } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { addAttached, boardOf, featherOf, patchFeather, patchPhoto, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { placedOf } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import {
-  anchoredAt, attachInMiddle, attachNode, attachedAt, contentPoint, freeId, newPicture, newText, newWash, placeNew, placedAt, sizedForPhoto,
+  anchoredAt, attachInMiddle, attachNode, attachedAt, contentPoint, freeId, newPicture, newText, newWash, placeNew, placedAt,
+  seenAttached, sizedForPhoto,
 } from "./newNodes";
+import { sizeWays } from "./nodeSizes";
 import { placeIn } from "./nodeTree";
 import { photoDoc } from "./photoDoc";
 import { inkFields, logoPicture, pictureRef } from "./pictures";
 import { builtin } from "./testing/boardEdit";
-import { ENV, S1, geometry, margins, opened } from "./testing/edit";
+import { ENV, S1, boardPoint, geometry, margins, onTurned, opened } from "./testing/edit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
 import { startGesture, transformed } from "./transformNodes";
 
@@ -88,6 +90,10 @@ describe("at a place on the photo", () => {
     expect((t.fontSize / 1920) * S1.w).toBeCloseTo((96 / 1920) * s2.w, 6);
     expect(p.scale * S1.w).toBeCloseTo(0.2 * s2.w, 6);
     expect([t.occlusion, p.occlusion]).toEqual([null, null]);
+    // And read there, it is where it was put and as large.
+    expect(seenAttached(t, frames)).toMatchObject({ x: expect.closeTo(0.31, 12), y: expect.closeTo(0.62, 12) });
+    expect({ ...t, ...seenAttached(t, frames) }.fontSize).toBeCloseTo(96, 9);
+    expect({ ...p, ...seenAttached(p, frames) }.scale).toBeCloseTo(0.2, 12);
   });
 
   it("is over all that is there, as far behind the subject as it says", () => {
@@ -123,6 +129,86 @@ describe("in the middle", () => {
     expect((t.fontSize / 1920) * S1.w).toBeCloseTo((96 / 1920) * wide, 6);
     expect(p.scale * S1.w).toBeCloseTo(0.2 * wide, 6);
     expect((p.shadowY / 1920) * S1.w).toBeCloseTo((10 / 1920) * wide, 6);
+  });
+
+  // Those of a new text and sticker of the insert bar's (state/useInsert.js), on a photo of
+  // 1200 x 800, by their numbers.
+  describe("a new one", () => {
+    const PHOTO = { w: 1200, h: 800 };
+    const LEFT_HALF = { cx: 0.25, cy: 0.5, w: 0.5, h: 1 };
+    const RIGHT_HALF = { cx: 0.75, cy: 0.5, w: 0.5, h: 1 };
+    // Put on a photo cut so: it, and where its middle is on the output and how large it is there.
+    const added = (node, { crop, angle = 0, pad = null }) => {
+      const h = opened({ s1: PHOTO });
+      if (pad) margins(h, pad);
+      if (crop) h.command((doc) => patchPhoto(doc, { geometry: { ...photoOf(doc).geometry, crop, angle, overflow: angle !== 0 } }));
+      h.command((doc) => attachInMiddle(doc, node, h.contextOf(doc)));
+      const { id } = node;
+      const made = nodeOf(h.live.doc, id);
+      const [x, y] = boardPoint(h, onTurned(h, id));
+      const { shown } = sizeWays(h.contextOf(h.live.doc)).attached;
+      return { node: made, at: onTurned(h, id), seen: { x, y, size: shown(made.scale ?? made.fontSize) } };
+    };
+
+    it("on the whole photo is in its middle, to the bit", () => {
+      expect(added(text("t"), {}).node).toMatchObject({ anchor: { u: 0.5, v: 0.5 }, fontSize: 120, shadowBlur: 8, glowBlur: 24 });
+    });
+
+    it("in a crop is in the crop's middle, as large against it as on a whole photo", () => {
+      const { node, seen } = added(text("t"), { crop: LEFT_HALF });
+      expect(node.anchor).toEqual({ u: expect.closeTo(0.25, 9), v: expect.closeTo(0.5, 9) });
+      expect(node.fontSize).toBeCloseTo(60, 9);
+      expect(seen).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(0.5, 9), size: expect.closeTo(120, 9) });
+    });
+
+    // Not in the output's: that of a 600 × 1100 one here, the photo its upper 800.
+    it("with margins is in the middle of what the crop keeps", () => {
+      const { node, seen } = added(text("t"), { crop: RIGHT_HALF, pad: { bottom: 0.5 } });
+      expect(node.anchor).toEqual({ u: 0.75, v: 0.5 });
+      expect(node.fontSize).toBeCloseTo(60, 9);
+      expect(seen).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(400 / 1100, 9), size: expect.closeTo(120, 9) });
+    });
+
+    it("with margins on the whole photo is in its middle, to the bit, as large on the output as without", () => {
+      const { node, seen } = added(text("t"), { pad: { top: 0.1, right: 0.05, bottom: 0.3, left: 0.6 } });
+      expect(node.anchor).toEqual({ u: 0.5, v: 0.5 });
+      expect(seen.size).toBeCloseTo(120, 9);
+    });
+
+    it("with the same margins on both sides is in the output's middle too", () => {
+      const { seen } = added(text("t"), { crop: { cx: 0.4, cy: 0.62, w: 0.5, h: 0.3 }, pad: { top: 0.2, right: 0.1, bottom: 0.2, left: 0.1 } });
+      expect(seen).toMatchObject({ x: expect.closeTo(0.5, 9), y: expect.closeTo(0.5, 9) });
+    });
+
+    // The upright box of a straightened crop can reach past the photo.
+    it("in a straightened crop is in its middle", () => {
+      const crop = { cx: 0.5, cy: 0.45, w: 1.12, h: 0.28 };
+      for (const pad of [null, { top: 0.2, right: 0, bottom: 0.5, left: 0.1 }]) {
+        const { at, seen } = added(text("t"), { crop, angle: 12, pad });
+        expect([at.x, at.y]).toEqual([expect.closeTo(0.5, 12), expect.closeTo(0.45, 12)]);
+        const [width, height] = [1.12 * 1200, 0.28 * 800];
+        const { top = 0, right = 0, bottom = 0, left = 0 } = pad ?? {};
+        expect(seen).toMatchObject({
+          x: expect.closeTo((left * height + width / 2) / (width + (left + right) * height), 9),
+          y: expect.closeTo((top + 0.5) / (1 + top + bottom), 9),
+        });
+      }
+    });
+
+    // What the insert bar adds: a text of the look last used, which can be a preset's, and a sticker.
+    it("of a look is there too, as a sticker is, as large as it says", () => {
+      const preset = PRESETS.find(({ style }) => style.rotation);
+      const looks = [text("t", { fontSize: 90, italic: true }), text("t", { ...preset.style, preset: preset.name }), cat("p")];
+      for (const given of looks) {
+        const { node, seen } = added(given, { crop: RIGHT_HALF, pad: { bottom: 0.5 } });
+        expect(node.anchor).toEqual({ u: 0.75, v: 0.5 });
+        expect(seen.size).toBeCloseTo(given.scale ?? given.fontSize, 9);
+        // On half of the photo all its sizes are half as large, and nothing else of it is another.
+        const sizes = Object.fromEntries([...LAYER_SIZE_FIELDS[given.type], "scale"].filter((field) => given[field])
+          .map((field) => [field, expect.closeTo(given[field] / 2, 9)]));
+        expect(node).toMatchObject({ ...given, ...sizes });
+      }
+    });
   });
 
   it("where the artboard is the photo, the sizes are as they are given", () => {

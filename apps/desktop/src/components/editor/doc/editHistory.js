@@ -12,12 +12,10 @@ import { padEquals } from "../imageMath";
 import { followTurn } from "./artboardCommands";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { setCrop } from "./canvasCommands";
-import { canCopy, carriedBy as carriedClip, copyOf, drawnIds, leftPhoto, nodesOf, pasted } from "./clipboard";
+import { canCopy, carriedBy as carriedClip, copyOf, leftPhoto, nodesOf, pasted } from "./clipboard";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
 import { createCrossings } from "./crossings";
-import { regrouped, treesOf } from "./copiedTrees";
 import { applyTemplate, removeFrame, setMockup, withCameraPad } from "./frameCommands";
-import { leafIdsOf, leavesOn } from "./nodeTree";
 import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, sourceEntry, sourceIdOf } from "./photoSources";
 import { blankDoc } from "./photoDoc";
 import { sameCrop } from "./same";
@@ -78,9 +76,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let clip = null; // what was copied last (clipboard.copyOf), or null
-  // The same for the tools that still paste layers.
-  let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
-  let copiedTrees = []; // how they are grouped (copiedTrees.treesOf)
   let kept = 0; // how many blobs the last pruning left
   let named = 1; // the last number a picture of the photo was named by, in this opening
   let known = {}; // sid → what is known of its file (knowSource)
@@ -141,8 +136,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     for (const { doc } of [live, ...steps]) {
       for (const key of blobKeysOf(boardOf(doc).children)) keys.add(key);
     }
-    const copiedNodes = [...copied.flatMap(({ node }) => (node ? [node] : [])), ...(clip ? nodesOf(clip) : [])];
-    if (copiedNodes.length) for (const key of blobKeysOf(copiedNodes)) keys.add(key);
+    if (clip) for (const key of blobKeysOf(nodesOf(clip))) keys.add(key);
     blobs.prune(keys);
     kept = blobs.size();
   }
@@ -305,12 +299,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // What is copied of what is attached to the photo goes from picture to picture with that, in
   // the step from one document to another, or back as far as that step had taken it.
   function carryCopies(from, to, { isUndo = false } = {}) {
-    if (sourceIdOf(from) === sourceIdOf(to)) return;
+    if (!clip || sourceIdOf(from) === sourceIdOf(to)) return;
     const [before, after] = isUndo ? [to, from] : [from, to];
     const { mapNode, mapBack } = carriedOver(before, sourceIdOf(after), sourceEntry(after));
-    const map = isUndo ? mapBack : mapNode;
-    clip = clip && carriedClip(clip, map);
-    copied = copied.map((copy) => (copy.node ? { ...copy, node: map(copy.node) } : copy));
+    clip = carriedClip(clip, isUndo ? mapBack : mapNode);
   }
 
   // One step back or on. The zoom only moves with the crop: zoomed in, a letter typed
@@ -327,23 +319,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     zoomTo(view);
   }
 
-  /** What copyNodes copies of these of the document's nodes (the layers panel's rows, an
-   *  array of ids), in the order they are drawn: what is attached to the photo and what
-   *  the user put on the artboard, hidden or not, all that is in a group for the group, and a
-   *  template's elements that are shown. Not the template, the photo or the artboard. */
-  function copiesOf(ids) {
-    const { doc, transition } = live;
-    const chosen = new Set(leafIdsOf(doc, ids));
-    const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
-    const attached = new Map(leavesOn(doc, "photo").map((node) => [node.id, node]));
-    return drawnIds(doc, layoutOf(doc)).filter((id) => chosen.has(id)).flatMap((id) => {
-      const node = attached.get(id);
-      if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];
-      const layer = read.get(id) ?? transition.placedLayer(doc, id);
-      return layer ? [{ layer, node: null, onBoard: true }] : [];
-    });
-  }
-
   const history = {
     get live() { return live; },
     get state() { return stateOf(live); },
@@ -353,19 +328,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get headLayers() {
       return index >= 0 && sameGeometry(head().doc, live.doc) ? layersOf(head()) : null;
     },
-    /** What was copied last (copyNodes), as layers of the photo as it is now. */
-    get copiedLayers() {
-      const { doc, transition } = live;
-      return copied.map(({ layer, node }) => (node ? transition.read(doc, node) : layer));
-    },
-    /** The ids of what was copied last that was on the artboard, not on the photo: a copy
-     *  of it goes there too. */
-    get copiedOnBoard() {
-      return new Set(copied.filter(({ onBoard }) => onBoard).map(({ layer }) => layer.id));
-    },
-    /** The groups what was copied last was in, by where each layer is in copiedLayers
-     *  (copiedTrees.treesOf). */
-    get copiedTrees() { return copiedTrees; },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
@@ -394,7 +356,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       untouched = null;
       problems = [];
       clip = clip && leftPhoto(clip);
-      copied = copied.map((copy) => ({ ...copy, node: null })); // another photo gets the numbers
       forgetPictures();
       begin(NO_PHOTO);
       live = editOn(blank);
@@ -559,12 +520,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const paths = documents().flatMap(({ sources }) => Object.values(sources).map(({ path }) => path));
       return [...new Set(paths)].filter(Boolean);
     },
-    /** `regroup`: the groups new ones among them are put in (copiedTrees.regroupOf), in the
-     *  same step. `options`: writeLayers's. */
-    commitLayers(layers, { regroup = [], ...options } = {}) {
+    /** `options`: writeLayers's. */
+    commitLayers(layers, options) {
       flushLayerCommit();
       applyLayers(layers, options);
-      setLive(regrouped(live.doc, regroup));
       push();
     },
     /** What a command of the document's makes of it (doc/commands.js …), as a step.
@@ -643,22 +602,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     undo: () => step(-1),
     redo: () => step(1),
 
-    copiesOf,
-
     /** Whether copyNodes copies something of these of the document's nodes (an array of ids). */
     canCopy: (ids) => canCopy(live.doc, ids, layoutOf(live.doc)),
-    /** Copies these of the document's nodes, if there is something to copy of them; else what
-     *  was copied stays. On the photo they stay at their points of it, whatever is done to it,
-     *  or to them, meanwhile, and go from picture to picture of it with what is attached to
-     *  it (carryCopies). Each remembers whether it was on the photo or on the
-     *  artboard (copiedOnBoard), and the groups it was in (copiedTrees). A copy of a hidden
-     *  one is shown, but for what is hidden in a group that is copied. */
+    /** Copies these of the document's nodes (clipboard.copyOf), if there is something to copy
+     *  of them; else what was copied stays. On the photo they stay at their points of it,
+     *  whatever is done to it, or to them, meanwhile, and go from picture to picture of it with
+     *  what is attached to it (carryCopies). */
     copyNodes(ids) {
       clip = copyOf(live.doc, ids, history.contextOf(live.doc)) ?? clip;
-      const copies = copiesOf(ids);
-      if (!copies.length) return;
-      copied = copies;
-      copiedTrees = treesOf(live.doc, ids, copies);
     },
     /** Whether there is something to paste. */
     get hasCopied() { return clip !== null; },
@@ -710,7 +661,6 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       if (!isOnOriginal(live.doc)) return;
       setLive(mapAttached(live.doc, mapNode, head()?.doc));
       clip = clip && carriedClip(clip, mapNode);
-      copied = copied.map((copy) => (copy.node ? { ...copy, node: mapNode(copy.node) } : copy));
     },
   };
   return history;

@@ -22,16 +22,18 @@ import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { photoOf, setNodeFields } from "../doc/commands";
 import { patchOverride, placedOf, setHidden } from "../doc/frameCommands";
+import { setFill, setLut } from "../doc/canvasCommands";
 import { exportScaleOf } from "../doc/layout";
-import { legacyFromDoc } from "../doc/legacy";
+import { attachInMiddle, newText } from "../doc/newNodes";
 import { gathered } from "../doc/nodeTree";
-import { builtin, framed, openBoard, ownLogo, ownText } from "../doc/testing/boardEdit";
+import { drawnPath } from "../doc/pictures";
+import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, textAt } from "../doc/testing/boardEdit";
+import { margins, opened } from "../doc/testing/edit";
 import { measure } from "../doc/testing/todaysFrame";
 import { FRAME_FONTS } from "../frameTemplates";
 import { outputGeometry } from "../frameUserTemplates";
 import { placeLogo, placeText } from "../logoPlacement";
 import { photoLightness } from "../render/sampleBase";
-import { createDefaultLayer } from "../textState";
 import { createTurns } from "./useTurns";
 import { occupiedOn, useFramePlacement } from "./useFramePlacement";
 
@@ -39,6 +41,7 @@ const S1 = { w: 6000, h: 4000 };
 const BASE = { width: 3000, height: 2000 }; // the photo as it is seen, half its 6000 × 4000
 const CROP = { x: 0.5, y: 0, width: 0.5, height: 1 }; // 1500×2000 of it
 const AS_CROPPED = { cx: 0.75, cy: 0.5, w: 0.5, h: 1 }; // the same, in the document
+const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
 const PAD = { top: 0.1, right: 0.1, bottom: 0.2, left: 0.1 }; // 150 px, 300 under it
 const NO_MARGINS = { top: 0, right: 0, bottom: 0, left: 0 };
 const BLUR = { kind: "derived", from: "photo", mode: "blur" };
@@ -101,12 +104,13 @@ const flush = () => act(async () => {});
 // The edit of a photo cut as CROP, with these margins (or this template) and this background.
 function open({ pad = PAD, fill = BLUR, template = null } = {}) {
   edit = openBoard();
-  edit.geometry({ ...photoOf(edit.doc).geometry, crop: AS_CROPPED });
+  edit.geometry(cutTo(AS_CROPPED));
   if (template) edit.template(builtin(template));
   else edit.margins(pad);
   edit.fill(fill);
-  return show({ blobs: edit.blobs });
+  return show({ blobs: edit.blobs, geometry: photoOf(edit.doc).geometry });
 }
+const cutTo = (crop) => ({ ...photoOf(edit.doc).geometry, crop });
 
 // What the user has put on the artboard, and where it is laid out (R).
 const own = () => placedOf(edit.doc);
@@ -131,7 +135,7 @@ beforeEach(async () => {
   colors = undefined;
   root = createRoot(stubDocument());
   props = {
-    transformedPreview: BASE, normalizedCrop: CROP,
+    transformedPreview: BASE, geometry: null, // open's
     // The photo as it is seen, read at the time it is asked for: what it is then.
     photoLight: async (geom) => {
       await reading?.();
@@ -142,7 +146,7 @@ beforeEach(async () => {
     palette: { get: () => (colors === undefined ? (grey < 128 ? DARK : LIGHT) : colors) },
     whenGraded: () => new Promise((resolve) => { waiting.push(resolve); }),
     editRef: { get current() { return { doc: edit.doc }; } },
-    layersRef: { get current() { return edit.layers; } },
+    contextOf: (doc) => edit.board.contextOf(doc),
     layoutRef: { get current() { return layout(); } },
     measure, s1: S1,
     command: (make) => {
@@ -188,7 +192,7 @@ describe("what is in the way", () => {
     const { x, y, w, h } = affine.bbox(layout.boxes[id].quad);
     return { x: x * SHORT, y: y * SHORT, w: w * SHORT, h: h * SHORT };
   };
-  const inTheWay = (doc, edit) => occupiedOn({ short: SHORT }, { doc, layout: edit.board.layoutOf(doc), layers: [], measure });
+  const inTheWay = (doc, edit) => occupiedOn({ short: SHORT }, { doc, layout: edit.board.layoutOf(doc), s1: S1, measure });
   const boxesOf = (doc, edit, ids) => ids.map((id) => boxOf(edit.board.layoutOf(doc), id));
 
   it("is the template's elements and the user's own there, but not what is hidden", () => {
@@ -213,16 +217,49 @@ describe("what is in the way", () => {
       .attach(ownText({ id: "on", x: 0.2, y: 0.5 })).attach(ownText({ id: "too", x: 0.8, y: 0.5 }));
     const { doc } = edit;
     const grouped = (more) => gathered(gathered(doc, ["mine", "far"], createGroup({ id: "g", ...more })), ["on", "too"], createGroup({ id: "h", ...more }));
-    const given = (of) => {
-      const layout = edit.board.layoutOf(of);
-      return { doc: of, layout, layers: legacyFromDoc(of, { s1: S1, blobs: edit.blobs, layout }).layers, measure };
-    };
+    const given = (of) => ({ doc: of, layout: edit.board.layoutOf(of), s1: S1, measure });
     const geom = outputGeometry({ fullW: S1.w, fullH: S1.h, crop: null, pad: edit.board.layoutOf(doc).pad });
     const flat = occupiedOn(geom, given(doc));
     const elements = edit.board.layoutOf(doc).resolved.frame.filter(({ type }) => type !== "shape").length;
     expect(flat).toHaveLength(elements + 4);
     expect(occupiedOn(geom, given(grouped()))).toEqual(flat);
     expect(occupiedOn(geom, given(grouped({ visible: false })))).toHaveLength(elements);
+  });
+
+  // By its numbers on the photo as it is turned: its place in fractions of that, its sizes of
+  // its width. None is turned by its rotation, nor measured in bold (docs/edit-document.md).
+  it("is what is on the photo, over the photo as it is turned, mirrored and cut", () => {
+    const edit = openBoard();
+    edit.margins(PAD).geometry({ ...photoOf(edit.doc).geometry, orient: { q: 1, flop: true }, crop: { cx: 0.6, cy: 0.5, w: 0.8, h: 0.5 } });
+    edit.attach(ownSticker({ x: 0.5, y: 0.4, scale: 0.3, rotation: 30 })).attach(ownText({ x: 0.7, y: 0.6, fontSize: 96, bold: true }))
+      .attach(ownText({ id: "unseen" }));
+    const { doc } = edit.run((now) => setNodeFields(now, "unseen", { visible: false }));
+    const geom = outputGeometry({ fullW: 1000, fullH: 1500, crop: { x: 0.2, y: 0.25, width: 0.8, height: 0.5 }, pad: PAD });
+    const [left, top] = [geom.left - 200, geom.top - 375]; // the photo's corner on the output
+    const layout = edit.board.layoutOf(doc);
+    const measured = vi.fn(measure);
+    const [sticker, text, ...others] = occupiedOn(geom, { doc, layout, s1: S1, measure: measured });
+    expect(others).toEqual([]);
+    expect(measured.mock.calls).toEqual([["Mine", expect.objectContaining({ fontPx: expect.closeTo(50, 9), weight: 400 })]]);
+    const [w, h] = [measure("Mine", { fontPx: 50 }), 50 * 1.2];
+    const close = (box, expected) => ["x", "y", "w", "h"].forEach((side, i) => expect(box[side], side).toBeCloseTo(expected[i], 6));
+    close(sticker, [left + 500 - 150, top + 600 - 50, 300, 100]);
+    close(text, [left + 700 - w / 2, top + 900 - h / 2, w, h]);
+  });
+
+  it("is a text by its own look, its lines, and the words it is laid out with", () => {
+    const edit = openBoard();
+    const look = { fontSize: 96, fontWeight: 700, italic: true, fontFamily: "Menlo", tracking: 0.1, lineHeight: 1.5 };
+    edit.attach(ownText({ text: "one\ntwo", x: 0.5, y: 0.5, ...look })).attach(ownText({ id: "bound", text: "as stored", bind: { content: "{camera_model}" }, x: 0.5, y: 0.5 }));
+    const geom = outputGeometry({ fullW: BASE.width, fullH: BASE.height, crop: null, pad: NO_MARGINS });
+    const measured = vi.fn(measure);
+    const [box] = occupiedOn(geom, { doc: edit.doc, layout: edit.board.layoutOf(edit.doc), s1: S1, measure: measured });
+    const fontPx = (96 * BASE.width) / 1920;
+    expect(measured.mock.calls).toEqual([
+      ["one\ntwo", { fontPx, weight: 700, italic: true, family: "Menlo", tracking: 0.1 }],
+      ["Canon EOS R5", expect.objectContaining({ weight: 400, italic: false, tracking: 0 })],
+    ]);
+    near(box.h, fontPx * 1.5 * 2);
   });
 });
 
@@ -238,9 +275,8 @@ describe("what is put in the frame", () => {
     expect(node).toMatchObject({ type: "image", source: { kind: "personal-logo", key: "other" }, name: "Mine" });
     expect(node.place).toMatchObject({ of: "parent" });
     expect([edit.steps - steps, photoOf(edit.doc).children, [...selected]]).toEqual([1, [], [node.id]]);
-    // Read as a layer, it is of the artboard, as it was: its layer says nothing of it.
-    expect(edit.layer(node.id)).toMatchObject({ logoRef: { source: "personal", id: "other", color: null } });
-    expect(edit.layer(node.id)).not.toHaveProperty("fromPreset");
+    expect(node).not.toHaveProperty("tint"); // its own colours
+    expect(drawnPath(node, edit.blobs)).toBe("data:other");
   });
 
   it("is a line of text centred on its spot, its size the spot's, its colour the app's to give", async () => {
@@ -248,12 +284,17 @@ describe("what is put in the frame", () => {
     const family = FRAME_FONTS.grotesk;
     const spot = placeText({ geom, pad: PAD, widthAt: (fontPx) => measure("f/8", { fontPx, weight: 400, family }), occupied: [] });
     const [node] = own();
-    expect(node).toMatchObject({ type: "text", text: "f/8", fontFamily: family, autoColor: true });
+    expect(node).toMatchObject({ type: "text", text: "f/8", fontFamily: family, fontWeight: 400, bind: null, autoColor: true });
     near(node.fontSize, (spot.fontPx * 1920) / R);
     const centre = centreOf(node.id);
     near(centre.x, spot.cx / R);
     near(centre.y, spot.cy / R);
     expect(spot.region).toBe("bottom");
+  });
+
+  it("is photo info bound to what it is of, so that it says it of another photo too", async () => {
+    await act(() => hook.addFrameText({ text: "Canon EOS R5", bind: { content: "{camera_model}" } }));
+    expect(own()).toEqual([expect.objectContaining({ text: "Canon EOS R5", bind: { content: "{camera_model}", from: "driver", resolved: "Canon EOS R5" } })]);
   });
 
   it("is a logo as wide as its spot, at the right end of the bar", async () => {
@@ -300,6 +341,25 @@ describe("what is put in the frame", () => {
     expect(box.y + box.h).toBeLessThan(size.h);
   });
 
+  // The preview is of the photo as it is turned; what is attached has its sizes of the photo as
+  // it is not, and its point of it.
+  it("goes clear of what is on a turned photo, as it is seen there", async () => {
+    await open({ pad: NO_MARGINS });
+    edit.geometry({ ...cutTo(WHOLE), orient: { q: 1, flop: false } });
+    const turned = { width: 2000, height: 3000 };
+    await show({ transformedPreview: turned, geometry: photoOf(edit.doc).geometry });
+    const geom = outputGeometry({ fullW: turned.width, fullH: turned.height, crop: null, pad: NO_MARGINS });
+    const free = placeLogo({ geom, pad: NO_MARGINS, aspect: 3, occupied: [] });
+    edit.attach(ownText({ text: "on it", x: free.cx / turned.width, y: free.cy / turned.height, fontSize: 60 }));
+    const occupied = occupiedOn(geom, { doc: edit.doc, layout: layout(), s1: S1, measure });
+    const spot = placeLogo({ geom, pad: NO_MARGINS, aspect: 3, occupied });
+    expect(Math.hypot(spot.cx - free.cx, spot.cy - free.cy)).toBeGreaterThan(50);
+    await act(() => hook.placePersonalLogo(OWN_COLOURS));
+    const centre = centreOf(own()[0].id);
+    near(centre.x, spot.cx / geom.short);
+    near(centre.y, spot.cy / geom.short);
+  });
+
   it("goes in the photo's corner without margins", async () => {
     await open({ pad: NO_MARGINS });
     await act(() => hook.placePersonalLogo(OWN_COLOURS));
@@ -330,7 +390,7 @@ describe("a picture from a file", () => {
     const { x, y } = centreOf(node.id);
     near(x, size.w / 2);
     near(y, size.h / 2);
-    expect(edit.layer(node.id)).toMatchObject({ stickerPath: PATH, sourceLabel: "Paris" });
+    expect(drawnPath(node, edit.blobs)).toBe(PATH);
   });
 
   // The artboard is 1.2 × 1.633 of the photo's short side as cropped, 3000 px.
@@ -359,7 +419,7 @@ describe("a picture from a file", () => {
   it("goes by the crop of the document, not by the one that was last shown", async () => {
     await putIn(picture(300, 150));
     const [before] = own();
-    await show({ normalizedCrop: null, transformedPreview: { width: 10, height: 10 } });
+    await show({ geometry: cutTo(WHOLE), transformedPreview: { width: 10, height: 10 } });
     await putIn(picture(300, 150));
     const { id: _id, ...after } = own().at(-1);
     expect({ id: before.id, ...after }).toEqual(before);
@@ -370,6 +430,39 @@ describe("a picture from a file", () => {
     await putIn(picture(300, 150), null);
     expect(own()[0].name ?? null).toBeNull();
     expect(validateDoc(edit.doc)).toEqual([]);
+  });
+});
+
+// A picture's pixels go into the edit's store as its node is made, and with a step the store lets
+// go of what no document has: the node is made once what waits is a step of its own.
+describe("a picture put in while something waits to become a step", () => {
+  const LUT = { id: "k", name: "K", strength: 0.4 };
+  it.each([
+    ["a run of a field's", (h) => h.commandCoalesced("t:opacity", (doc) => setNodeFields(doc, "t", { opacity: 40 }))],
+    ["LUTs that are browsed", (h) => h.browse((doc, { head }) => setLut(doc, LUT, head))],
+  ])("%s: has its pixels, after that step and its own", async (_what, wait) => {
+    const h = opened();
+    margins(h, PAD);
+    h.command((doc) => setFill(doc, WHITE));
+    h.command((doc) => attachInMiddle(doc, newText({ text: "t" }, { id: "t" }), h.contextOf(doc)));
+    const { blobs } = h.contextOf(h.live.doc);
+    cameraLogo();
+    await show({
+      blobs, command: h.command, contextOf: h.contextOf, geometry: photoOf(h.live.doc).geometry,
+      editRef: { get current() { return h.live; } }, layoutRef: { get current() { return h.layoutOf(h.live.doc); } },
+    });
+    for (const [place, src] of [
+      [() => hook.placePersonalLogo(OWN_COLOURS), "data:other"],
+      [() => hook.placeCameraLogo(), "data:#141414"],
+      [() => hook.putPicture({ path: "data:cat", img: { naturalWidth: 300, naturalHeight: 100 }, name: "Cat" }), "data:cat"],
+    ]) {
+      const { index } = h;
+      wait(h);
+      await act(async () => place());
+      expect([h.index - index, drawnPath(placedOf(h.live.doc).at(-1), blobs)]).toEqual([2, src]);
+      h.undo();
+      h.undo();
+    }
   });
 });
 
@@ -409,7 +502,7 @@ describe("a logo of mine", () => {
     await open({ pad: NO_MARGINS, fill: null });
     const done = hook.placePersonalLogo(LOGO);
     const turned = { width: 2000, height: 3000 };
-    await show({ transformedPreview: turned, normalizedCrop: null });
+    await show({ transformedPreview: turned, geometry: cutTo(WHOLE) });
     await graded();
     await act(() => done);
     expect(cuts.map(({ geom }) => [geom.fullW, geom.fullH, geom.contentW, geom.contentH])).toEqual([[2000, 3000, 2000, 3000]]);
@@ -669,13 +762,13 @@ describe("what is placed while a change of the frame waits", () => {
 
 describe("Save as template", () => {
   // What is kept of it, and how, is doc/userTemplate.js's: the hook gives it the artboard
-  // as it is seen, not the layers the tools have.
+  // as it is seen.
   it("is of the edit's document as it is laid out, with what text is measured with there", async () => {
     await open({ template: "overlay-exif" });
-    edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 })).add(ownLogo());
+    edit.attach(textAt("on it", { text: "on it" })).add(ownLogo());
     const saveTemplate = vi.fn(async () => null);
     props.frameToolRef.current = { saveTemplate };
-    await show({ layersRef: { get current() { throw new Error("the layers are not what is saved"); } } });
+    await show();
     await act(() => hook.saveFrameTemplate("Mine"));
     expect(saveTemplate.mock.calls).toEqual([["Mine", { doc: edit.doc, layout: layout(), measure }]]);
     const [[, given]] = saveTemplate.mock.calls;

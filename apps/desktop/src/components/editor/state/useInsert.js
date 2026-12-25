@@ -1,13 +1,16 @@
-// What the insert bar and the stickers page put into the edit. A layer lands in the middle of
-// what the crop keeps, selected, and so its panel shows; from Crop, that is left first, what
-// it had waiting a step of its own before the layer's. A new text's words are typed at once.
+// What the insert bar and the stickers page put into the edit. A node lands in the middle of
+// what the crop keeps, as large as it says on the output, selected, and so its panel shows; from
+// Crop, that is left first, what it had waiting a step of its own before the node's. A new
+// text's words are typed at once.
 
 import { useEffect, useRef, useState } from "react";
 import { pressedByKeys } from "../../../ui/layers";
 import { readPref } from "../../../utils/prefs";
+import { attachInMiddle, attachNode, newPicture, newText, newWash } from "../doc/newNodes";
+import { inkFields, pictureRef } from "../doc/pictures";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { TEXT_STYLE_PREF, rememberedTextStyle } from "../text/textStyleMemory";
-import { FONT_OPTIONS, createDefaultLayer, createOverlayLayer, createStickerLayer, pickTextStyle } from "../textState";
+import { FONT_OPTIONS, newPictureId, newTextId, newWashId, pickTextStyle } from "../textState";
 
 // Once the window has nothing else to do, or 2 s on: one that is covered or drawing all the
 // while may never say so. → what calls it off. (Safari has no idle callback.)
@@ -25,7 +28,8 @@ function whenIdle(run) {
  *   owner: what tells this opening of a photo from the next, null while the editor is closed
  *   card: useRightCard's
  *   canInsert, canSwitch: the edit can take something now; nothing is dragged
- *   addLayer(layer): useTextTool's; addShownLayers(layers), setSelectedIds: the editor's
+ *   command, contextOf: useEditDocument's
+ *   setSelectedIds: the editor's
  *   insertImage(): useImageInsert's
  *   hand(target, press): usePanelFocus's
  * @returns {object}
@@ -35,7 +39,7 @@ function whenIdle(run) {
  *   handwriting: { isOpen, open(button), close() }, whether that is open
  *   typeIn, onTypeInTaken, onTypingEnded: TextCanvas's, of a text the bar put there
  */
-export function useInsert({ owner, card, canInsert, canSwitch, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t }) {
+export function useInsert({ owner, card, canInsert, canSwitch, command, contextOf, setSelectedIds, insertImage, hand, t }) {
   // Of one opening: with another photo there is no text to type in and no handwriting to make.
   const [state, setState] = useState({ owner, isWriting: false, typeIn: null });
   let now = state;
@@ -65,19 +69,30 @@ export function useInsert({ owner, card, canInsert, canSwitch, addLayer, addShow
   // → whether something can be put in: out of Crop, and off the page there is.
   const comesOut = () => canInsert && card.toProperties();
 
+  // A step with one more on the photo, and that selected. `make(ctx)`: the node, made in the
+  // command: the store lets go of a picture's pixels where no document has them (newNodes.js).
+  function putInMiddle(id, make) {
+    command((doc) => {
+      const ctx = contextOf(doc);
+      return attachInMiddle(doc, make(ctx), ctx);
+    });
+    setSelectedIds(new Set([id]));
+  }
+
   const isTextOfKeysRef = useRef(false);
   function onText(button) {
     if (!comesOut()) return;
-    const layer = createDefaultLayer({ text: t("frame.newText"), ...rememberedTextStyle() });
-    addLayer(layer);
+    const id = newTextId();
+    const look = { text: t("frame.newText"), ...rememberedTextStyle() };
+    putInMiddle(id, () => newText(look, { id }));
     isTextOfKeysRef.current = pressedByKeys(button);
-    patch({ typeIn: layer.id });
+    patch({ typeIn: id });
   }
   function onShape() {
     if (!comesOut()) return;
-    const layer = createOverlayLayer({ sourceLabel: t("text.overlayLayer") });
-    addShownLayers([layer]);
-    setSelectedIds(new Set([layer.id]));
+    const id = newWashId();
+    command((doc) => attachNode(doc, newWash({}, { id, name: t("text.overlayLayer") })));
+    setSelectedIds(new Set([id]));
   }
   function onImage() {
     if (canInsert && canSwitch) void insertImage();
@@ -89,13 +104,17 @@ export function useInsert({ owner, card, canInsert, canSwitch, addLayer, addShow
     else if (card.mode !== "crop" || card.back()) card.openPage(page, { button });
   };
 
+  // The library may not know how large its picture is.
   function placeSticker({ path, width, height, name, sourceLabel }) {
     if (!comesOut()) return;
-    addLayer(createStickerLayer({ stickerPath: path, naturalWidth: width, naturalHeight: height, sourceLabel: name || sourceLabel }));
+    const id = newPictureId();
+    const natural = { w: width || 0, h: height || 0 };
+    putInMiddle(id, ({ blobs }) => newPicture({ source: pictureRef(path, blobs), natural, name: name || sourceLabel || null }, {}, { id }));
   }
-  function placeHandwriting({ handwriting, ...sticker }) {
+  function placeHandwriting({ name, ...ink }) {
     if (!comesOut()) return;
-    addLayer(createStickerLayer(sticker, { handwriting }));
+    const id = newPictureId();
+    putInMiddle(id, ({ blobs }) => newPicture({ ...inkFields(ink, blobs), name: name || null }, {}, { id }));
     patch({ isWriting: false });
     if (pressedByKeys(document.activeElement)) hand({ panel: "layer" }, { byKeys: true });
   }

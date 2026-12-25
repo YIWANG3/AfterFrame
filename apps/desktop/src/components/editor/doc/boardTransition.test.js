@@ -333,7 +333,7 @@ describe("write", () => {
     },
   );
 
-  // A paste of a template's line (useTextTool.pasteClipboard) is a text of the user's own:
+  // A copy of a template's line, given as a layer, is a text of the user's own:
   // its node keeps nothing of which template the line was of.
   it("a copy of an element's layer put on the artboard is a node of the user's own", () => {
     const edit = framed("bar-id");

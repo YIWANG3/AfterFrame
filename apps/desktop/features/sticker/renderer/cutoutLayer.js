@@ -10,15 +10,14 @@
 
 import { affine, makeFrames } from "../../../shared/editGeometry.mjs";
 import { photoDoc } from "../../../src/components/editor/doc/photoDoc";
-import { attachedFromLegacy } from "../../../src/components/editor/doc/legacyLayers";
-import { storedFramesOf } from "../../../src/components/editor/doc/shownBasis";
+import { anchoredAt, newPicture, sizedForPhoto } from "../../../src/components/editor/doc/newNodes";
+import { pictureRef } from "../../../src/components/editor/doc/pictures";
 import { CANVAS_LIMIT, fitFactor, fitsCanvas } from "../../../src/components/editor/render/canvasLimit";
 import { decodeWithin, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
 import { encodeCanvas } from "../../../src/components/editor/render/encodeCanvas";
 import { gradingInMemory } from "../../../src/components/editor/render/executors/canvas2d";
 import { planDocument } from "../../../src/components/editor/render/renderPlan";
 import { regionPlanOf, renderPhotoRegion } from "../../../src/components/editor/render/renderPhotoRegion";
-import { createStickerLayer } from "../../../src/components/editor/textState";
 import { localFileUrl } from "../../../src/utils/format";
 import { loadImage } from "./bakeOutline";
 
@@ -128,16 +127,17 @@ function dataUrlOf(bytes) {
 }
 
 /**
- * The node of a subject that goes on the photo (commands.addAttached): a new sticker's, with
- * its look and an id of its own, of these pixels at this place.
+ * The node of a subject that goes on the photo (newNodes.attachNode): a new picture's, with its
+ * look, of these pixels at this place. Made in the command that puts it there, as they go into
+ * the document's store with it (newNodes.js).
  * @param {object} cut  cutoutPixels's, and its `name`
- * @param {object} ctx
- *   blobs: the document's pixels; geometry, s1: how the photo is held now, and its size
- *   view: the way the editor shows the layers' numbers (doc/shownBasis.js): a new sticker's
- *     sizes, its shadow's and glow's, are of what is on screen
+ * @param {object} of
+ *   id: the node's
+ *   blobs: the document's pixels
+ *   ctx: the history's contextOf(doc): a new picture's sizes, its shadow's and glow's, are of
+ *     what is on screen
  */
-export function cutoutNode({ dataUrl, natural, anchor, scale, name }, { blobs, geometry, s1, view }) {
-  const shown = createStickerLayer({ stickerPath: dataUrl, naturalWidth: natural.w, naturalHeight: natural.h, sourceLabel: name });
-  const [layer] = view.fromDisplay([shown]);
-  return { ...attachedFromLegacy(layer, storedFramesOf(geometry, s1), { blobs }), anchor, scale };
+export function cutoutNode({ dataUrl, natural, anchor, scale, name }, { id, blobs, ctx }) {
+  const cut = newPicture({ source: pictureRef(dataUrl, blobs), natural, name }, {}, { id });
+  return anchoredAt({ ...sizedForPhoto(cut, ctx), scale }, anchor);
 }

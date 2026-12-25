@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
 import { shownView } from "./doc/testing/shownView";
 import { BASE_STATE } from "./doc/testing/v1Edit";
-import { addLayers, patchLayers } from "./layerEdits";
+import { patchLayers } from "./layerEdits";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
 // 2000×1000, cropped to 1200×600, and margins around it: 1440 px wide, so a size is
@@ -26,7 +26,6 @@ const viewOf = (crop = CROP, pad = PAD) => {
   const basis = shownView({ s1: PHOTO, crop, pad });
   return { ...basis, toDisplay: vi.fn(basis.toDisplay), fromDisplay: vi.fn(basis.fromDisplay) };
 };
-const stored = (layers) => shownView({ s1: PHOTO, crop: CROP, pad: PAD }).fromDisplay(layers);
 const view = viewOf();
 const shown = view.toDisplay(STORED);
 const [shownText, shownSticker] = shown;
@@ -105,26 +104,6 @@ describe("a field that is back to what it was in the history's current step", ()
 
   it("is the live one's where the step has no such layer", () => {
     expect(patchLayers(moved, { t: { x: 0.5 } }, view, [STICKER])[0].x).toBeCloseTo((0.2 * 2000 - 0.2 * 600 + 0.5 * 1440) / 2000, 9);
-  });
-});
-
-describe("new layers", () => {
-  it("come on top, as they are displayed", () => {
-    const added = { ...shownText, id: "n" };
-    const next = addLayers(STORED, [added], view);
-    expect(idsOf(next)).toEqual(["t", "s", "o", "n"]);
-    STORED.forEach((layer, i) => expect(next[i]).toBe(layer));
-    expect(next[3]).toEqual(stored([added])[0]);
-    expect(next[3].x).toBeCloseTo(TEXT.x, 9);
-  });
-
-  it("or at a point as it is stored, to the bit, as large as they are displayed", () => {
-    const added = { ...shownText, id: "n" };
-    const at = { x: 0.1 + 0.2, y: 0.7 };
-    const [, , , layer] = addLayers(STORED, [added], view, at);
-    expect(layer).toEqual({ ...stored([added])[0], ...at });
-    expect(addLayers(STORED, [added], viewOf(null, null), at)[3]).toEqual({ ...added, ...at });
-    expect(added).toEqual({ ...shownText, id: "n" });
   });
 });
 

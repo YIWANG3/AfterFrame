@@ -242,9 +242,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
 
     copyNodes: edits.copyNodes,
     /** Whether copyNodes would copy something of these: the menu's Copy, by the same rule. */
-    canCopy: (ids) => edits.copiesOf(ids).length > 0,
-    getCopiedLayers: () => edits.copiedLayers,
-    getCopiedOnBoard: () => edits.copiedOnBoard,
-    getCopiedTrees: () => edits.copiedTrees,
+    canCopy: edits.canCopy,
+    hasCopied: () => edits.hasCopied,
+    /** What was copied once more, as a step (editHistory.paste). Returns the ids of what to
+     *  select. */
+    paste: (options) => {
+      let top;
+      rendering(() => { top = edits.paste(options); })();
+      return top;
+    },
   };
 }

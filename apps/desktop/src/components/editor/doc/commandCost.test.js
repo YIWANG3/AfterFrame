@@ -9,7 +9,7 @@ import { lutOf, setBackground, setCrop, setFill, setLut, setMargins, setPhotoSty
 import { boardOf, patchFeather, photoOf, setNodeFields, setOcclusion } from "./commands";
 import { componentFromUserTemplate } from "./components";
 import { frameOf, placedOf } from "./frameCommands";
-import { newText, newWash } from "./newNodes";
+import { attachInMiddle, newText, newWash } from "./newNodes";
 import { seenLeaves } from "./seenNodes";
 import { resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { opened, put } from "./testing/edit";
@@ -93,6 +93,10 @@ const dragOf = (ids, i = 1) => (doc) => {
   return transformed(doc, gesture, Object.fromEntries(ids.map((id) => [id, { dx: i / 100, dy: 0 }])), { judges: "drag" });
 };
 const idsOf = (things) => things.map(([{ id }]) => id);
+const pasteOf = (ids) => {
+  h.copyNodes(ids);
+  h.paste({ idOf: ({ id }) => `${id} again`, groupIdOf: () => "group" });
+};
 
 // [what, the move, how often it lays out with a frame, and without]. `isEqual` is asked with
 // docEquals of what is on its way, once a move, and is said apart.
@@ -205,6 +209,9 @@ describe("a step", () => {
     ["a LUT", () => h.record((doc, { head }) => setLut(doc, LUT, head)), 0],
     ["a field of one of the photo's", () => h.command((doc) => setNodeFields(doc, "t3", { opacity: 40 })), 0],
     ["one of the photo's behind the subject", () => h.command((doc) => setOcclusion(doc, "t3", 0.4), { ifChanged: true }), 0],
+    ["a new text", () => h.command((doc) => attachInMiddle(doc, newText({ text: "new" }, { id: "new" }), h.contextOf(doc))), 0],
+    ["a paste of all of the photo's", () => pasteOf(idsOf(FORTY)), 0],
+    ["a paste of the user's own", () => pasteOf(idsOf(OWN)), 1],
   ];
   it.each(STEPS)("of %s compares and checks the document once, and undo and redo lay out nothing", (_what, make, layouts) => {
     expect(costOf(make)).toEqual({ layouts, docEquals: 1, validateDoc: 1 });

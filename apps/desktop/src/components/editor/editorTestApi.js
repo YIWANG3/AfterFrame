@@ -24,6 +24,7 @@ import { componentFromBuiltin, componentFromUserTemplate } from "./doc/component
 import { applyTemplate, componentOf, frameOf } from "./doc/frameCommands";
 import { deleteNodes, orderSiblings } from "./doc/layerCommands";
 import { resolveArtboard } from "./doc/layout";
+import { attachInMiddle, newText } from "./doc/newNodes";
 import { childrenOf, isShownIn, leavesOf, placeIn } from "./doc/nodeTree";
 import { photoDoc } from "./doc/photoDoc";
 import { projectAttached } from "./doc/projectLayers";
@@ -39,6 +40,7 @@ import { imageOf, pictureCutOf, planDocument, stageOwnWidthOf } from "./render/r
 import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
 import { mixInto } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
+import { newTextId } from "./textState";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop, turnedSize } from "./state/cropGestures";
 import { cameraOf } from "./state/usePlanView";
@@ -644,6 +646,12 @@ async function inksOf(nodes, blobs) {
 
 const COMMANDS = { setNodeFields, setOcclusion, orderSiblings, deleteNodes };
 
+// The one of this name, on the document it is given.
+function commandOf(name, args) {
+  if (!Object.hasOwn(COMMANDS, name)) throw new Error(`command: there is no ${JSON.stringify(name)} (${Object.keys(COMMANDS).join(", ")})`);
+  return (doc) => COMMANDS[name](doc, ...args);
+}
+
 // What a command makes of the document as it is now, as a step of its own; what waited to be
 // one is one first. → whether it was one: none is where nothing changes.
 function isStep(h, make) {
@@ -784,13 +792,22 @@ export function createEditorTestApi(latest, hooks) {
       sample.getContext("2d").drawImage(source, sx, sy, 1, 1, 0, 0, 1, 1);
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
-    addTextLayer: (h, text) => h.addTextLayer(text),
+    // A text as the insert bar's, in the look a new one has where none is remembered, and
+    // selected. `count`: how many things the edit shows with it.
+    addTextLayer: (h, text) => {
+      const id = newTextId();
+      const { transition } = h.editRef.current;
+      h.command((doc) => attachInMiddle(doc, newText({ text: text || "Test Text" }, { id }), transition.contextOf(doc)));
+      h.selectLayers([id]);
+      const { doc } = h.editRef.current;
+      return { id, count: seenLeaves(doc, transition.layoutOf(doc)).length };
+    },
     // One of COMMANDS on the document as it is now, by its name, done when it returns; the
     // render follows (waitForRender). → whether it was a step.
-    command: (h, name, ...args) => {
-      if (!Object.hasOwn(COMMANDS, name)) throw new Error(`command: there is no ${JSON.stringify(name)} (${Object.keys(COMMANDS).join(", ")})`);
-      return isStep(h, (doc) => COMMANDS[name](doc, ...args));
-    },
+    command: (h, name, ...args) => isStep(h, commandOf(name, args)),
+    // The same in a run, as a panel's slider makes: no step yet, but one with those that follow,
+    // once none has for a while.
+    commandInRun: (h, name, ...args) => h.commandCoalesced("the back door", commandOf(name, args)),
     // What the user has shown on the photo and on the artboard is these nodes, on each side in
     // the order given (doc/testing/givenNodes.js): in one step, done when it returns, as
     // command has it. `add`: with what there is, which stays where it is.

@@ -11,7 +11,7 @@
 // or a function of the measured size that says it (imageMath.layersInsetFor).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getBasePlacement, getNormalizedCrop } from "../imageMath";
+import { getBasePlacement } from "../imageMath";
 import { placeEdit, zoomFor } from "./editorView";
 
 const NOWHERE = { cropRect: null, imageRect: null, outputView: null };
@@ -52,12 +52,7 @@ export function useEditorViewport({ open, transformedPreview, geometry, kind, cr
 
   // Of the crop's numbers, not of the geometry: what goes by it is not made anew for a turn
   // or another ratio of the same crop.
-  const { crop: { cx, cy, w, h }, angle, overflow } = geometry;
-  const placed = !!placement;
-  const normalizedCrop = useMemo(
-    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle: angle, overflow }) : null),
-    [placed, cx, cy, w, h, angle, overflow],
-  );
+  const { crop: { cx, cy, w, h }, angle } = geometry;
 
   // Where the crop box and the photo are on the stage, and the composed output view
   // (cropped content + margins): the basis for LAYER positioning and what the
@@ -78,5 +73,5 @@ export function useEditorViewport({ open, transformedPreview, geometry, kind, cr
     };
   }
 
-  return { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient };
+  return { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, outputView, pointFromClient };
 }

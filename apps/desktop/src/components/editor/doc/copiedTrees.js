@@ -12,11 +12,10 @@ import { gathered, placeIn, topmost } from "./nodeTree";
  * them: { leaf, visible, locked }, `leaf` its place in `copies`, or { group: { name, opacity,
  * visible, locked }, children }. What was not copied (a logo with no picture) is in none, and
  * neither is a group that has nothing else.
- * @param {{ node: object }[]} copies  clipboard.copyOf's items of the same nodes; or
- *   editHistory.copiesOf's, which have a `layer` where they have no node
+ * @param {{ node: object }[]} copies  clipboard.copyOf's items of the same nodes
  */
 export function treesOf(doc, ids, copies) {
-  const leafOf = new Map(copies.map(({ node, layer }, i) => [(node ?? layer).id, i]));
+  const leafOf = new Map(copies.map(({ node }, i) => [node.id, i]));
   const treeOf = ({ id, type, name, opacity, visible, locked, children }) => {
     if (type !== "group") return leafOf.has(id) ? [{ leaf: leafOf.get(id), visible, locked }] : [];
     const trees = children.flatMap(treeOf);

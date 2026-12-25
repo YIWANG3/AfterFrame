@@ -313,8 +313,10 @@ export async function todaysFrameColors(layers, canvas, { view, layoutPlain, pal
     return photoLightness(content, geom, spot);
   };
   const marginLight = (spot) => marginLightness({ geom, layout, fill: fillOfBg(canvas?.bg), palette, photoLight }, spot);
+  // A sticker's box is that of the picture it is.
+  const asPicture = ({ naturalWidth: w, naturalHeight: h, ...layer }) => ({ ...layer, type: "image", natural: { w, h } });
   const lightBehind = (layer) => {
-    const box = layerBoxes([layer], geom, measure)[0];
+    const box = layerBoxes([layer.type === "sticker" ? asPicture(layer) : layer], geom, measure)[0];
     if (!box) return null;
     const spot = { cx: box.x + box.w / 2, cy: box.y + box.h / 2, width: Math.max(4, box.w), height: Math.max(4, box.h) };
     const onPhoto = spot.cx >= geom.left && spot.cx <= geom.left + geom.contentW

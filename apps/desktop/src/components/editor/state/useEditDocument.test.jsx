@@ -22,7 +22,7 @@ import { takeSource } from "../doc/photoSources";
 import { pictureRef } from "../doc/pictures";
 import { seenLeaves } from "../doc/seenNodes";
 import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
-import { adding, atPlace, boardPoint, drag, grab, having, put } from "../doc/testing/edit";
+import { adding, atPlace, boardPoint, copiedOf, drag, grab, having, numbersOf, put } from "../doc/testing/edit";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { BASE_STATE } from "../doc/testing/v1Edit";
 import { asOne, startGesture, transformed } from "../doc/transformNodes";
@@ -662,6 +662,11 @@ for (const strict of [false, true]) {
   // What is drawn of it, with the words and the logos it is laid out with; and of the history
   // without React.
   const seen = () => seenLeaves(editor.edit.doc, editor.layout);
+  const copied = () => {
+    let copies;
+    run((h) => { copies = copiedOf(h); });
+    return copies;
+  };
   const seenBy = ({ live: { doc }, layoutOf }) => seenLeaves(doc, layoutOf(doc));
   const imagesOf = ({ doc }) => Object.values(doc.sources).map(({ path, s1Aspect }) => [path, s1Aspect]);
 
@@ -793,18 +798,23 @@ for (const strict of [false, true]) {
       expect([editor.edit, editor.historyIndex]).toEqual([edit, historyIndex]);
     });
 
-    it("says how what is copied is grouped, and groups what is pasted so, in one step", () => {
+    it("pastes what was copied, grouped as it was, in one step, and says what of it to select", () => {
+      let pasted;
+      const paste = () => run((h) => { pasted = h.paste({ idOf: () => "pasted", groupIdOf: () => "g2" }); });
       run((h) => h.command(textAt(0.5)));
+      const [before, { historyIndex }] = [rendered, editor];
+      expect(editor.hasCopied()).toBe(false);
+      paste();
+      expect([pasted, editor.historyIndex, rendered]).toEqual([[], historyIndex, before]);
+
       const { id } = TEXT;
-      run((h) => h.command((doc) => gathered(doc, [id], createGroup({ id: "g", name: "Sky" }))));
+      run((h) => h.command((doc) => gathered(setNodeFields(doc, id, { visible: false, locked: true }), [id], createGroup({ id: "g", name: "Sky" }))));
       editor.copyNodes(["g"]);
-      expect(editor.getCopiedTrees()).toEqual([{ group: { name: "Sky", opacity: 100, visible: true, locked: false }, children: [{ leaf: 0, visible: true, locked: false }] }]);
-      const { historyIndex } = editor;
-      const regroup = [{ id: "g2", ids: ["pasted"], group: editor.getCopiedTrees()[0].group, leaves: { pasted: { visible: false, locked: true } } }];
-      run((h) => h.commitLayers((now) => [...now, { ...h.getCopiedLayers()[0], id: "pasted" }], { regroup }));
-      expect(editor.historyIndex).toBe(historyIndex + 1);
+      expect(editor.hasCopied()).toBe(true);
+      paste();
+      expect([pasted, editor.historyIndex, rendered]).toEqual([["g2"], historyIndex + 2, before + 2]);
+      expect(placeIn(editor.edit.doc, "g2").node).toMatchObject({ name: "Sky", opacity: 100, visible: true, locked: false });
       expect(placeIn(editor.edit.doc, "pasted")).toMatchObject({ groups: ["g2"], node: { visible: false, locked: true } });
-      expect(seen()).toEqual([TEXT]);
     });
 
     it("renders what it was before as what it was, and nothing for a write of nothing", () => {
@@ -839,26 +849,30 @@ for (const strict of [false, true]) {
       act(() => {
         editor.command(textAt(0.3));
         editor.copyNodes([TEXT.id]);
-        expect(editor.getCopiedLayers()).toEqual([layerAt(0.3, 0.5)]);
       });
       expect(rendered).toBe(before + 1);
+      const was = numbersOf(editor, TEXT.id);
+      expect(was).toMatchObject({ side: "photo", x: 0.3, y: 0.5, text: "a", fontSize: 40 });
+      expect(copied()).toEqual([was]);
       run((h) => h.recordGeometry(turnGeometry(h.geometryRef.current, 1)));
-      expect(editor.getCopiedLayers()).toEqual(editor.layers);
-      expect(editor.layers[0].y).toBeCloseTo(0.3, 12);
-      run((h) => h.end());
-      expect(editor.getCopiedLayers()).toEqual([layerAt(0.3, 0.5)]);
+      const turned = numbersOf(editor, TEXT.id);
+      expect(turned.y).toBeCloseTo(0.3, 12);
+      expect(copied()).toEqual([turned]);
+      open();
+      expect(copied()).toEqual([was]);
     });
 
-    // Where a paste goes (useTextTool.pasteClipboard): where what it is a copy of was.
-    it("says which of what was copied was on the artboard", () => {
+    // Where a paste goes: where what it is a copy of was.
+    it("is on the artboard where it was there, by what was copied last", () => {
+      const sides = () => copied().map(({ id, side }) => [id, side]);
       run((h) => put(h, [TEXT, newText({ text: "own", at: [0.5, 0.5], fontSize: 40 }, { id: "own" })]));
       expect(nodesNow().map(({ id }) => id)).toEqual([TEXT.id]);
       editor.copyNodes(["own"]);
-      expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
+      expect(sides()).toEqual([["own", "board"]]);
       editor.copyNodes([TEXT.id, "own"]);
-      expect(editor.getCopiedOnBoard()).toEqual(new Set(["own"]));
+      expect(sides()).toEqual([[TEXT.id, "photo"], ["own", "board"]]);
       editor.copyNodes([TEXT.id]);
-      expect(editor.getCopiedOnBoard()).toEqual(new Set());
+      expect(sides()).toEqual([[TEXT.id, "photo"]]);
     });
 
     // The layers panel's menu offers Copy by the same rule copyNodes copies by.

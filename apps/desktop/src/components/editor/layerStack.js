@@ -19,14 +19,3 @@ export function isStickerLayer(layer) {
 export function isOverlayLayer(layer) {
   return layer && layer.type === LAYER_TYPES.OVERLAY;
 }
-
-export function moveLayerBy(layers, id, direction) {
-  const idx = layers.findIndex((l) => l.id === id);
-  if (idx < 0) return layers;
-  const target = idx + direction;
-  if (target < 0 || target >= layers.length) return layers;
-  const next = layers.slice();
-  const [moved] = next.splice(idx, 1);
-  next.splice(target, 0, moved);
-  return next;
-}

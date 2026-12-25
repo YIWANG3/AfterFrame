@@ -31,18 +31,18 @@ import { holdBlobs } from "./editor/doc/blobStore";
 import {
   backgroundMode, isOfPhoto, lutOf, sameGeometryAs, sameOutputShape, setBackground, setCrop, setFill, setMargins, setPhotoStyle, setRatio,
 } from "./editor/doc/canvasCommands";
-import { addAttached, boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
+import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
 import {
   deletable, deleteNodes, kindOf, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
+import { attachNode } from "./editor/doc/newNodes";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
-import { addLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { clampedGeometry, freedGeometry } from "./editor/render/editOf";
 import { plainCutOf } from "./editor/render/plainLayer";
@@ -101,7 +101,7 @@ import { filesOf, openingOf, useOpening } from "./editor/state/useOpening";
 import { useReopenedEdit } from "./editor/state/useReopenedEdit";
 import { openRecipe, toastOf, withCameraMissing } from "./editor/openRecipe";
 import { mockupById } from "./editor/mockups";
-import { skipIdsOf } from "./editor/textState";
+import { newPictureId, skipIdsOf } from "./editor/textState";
 import { useCropTool } from "./editor/state/useCropTool";
 import { rememberedSlices, useSplitTool } from "./editor/state/useSplitTool";
 import { useSplitPicture } from "./editor/state/useSplitPicture";
@@ -257,15 +257,15 @@ export default function EditorOverlay({
   const {
     edit, editRef, geometryRef, edited: editIsEdited, onItsWay,
     editorState,
-    layers, layersRef,
+    layers,
     layout: editLayout, layoutRef, offBoard,
     depthFeather, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, hasBegunRef, untouchedGeometryRef, partsNow,
     end: endEdit, seed: seedEdit, reopen: reopenEdit, setPhoto: setEditedPhoto,
     changeSource, newSid, knowSource, knownSources, sourceFiles, getProblems: getDocumentProblems, blobs,
-    copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard, getCopiedTrees,
+    copyNodes, canCopy, hasCopied, paste,
     mapHistory, apply: applyState, applyDoc: applyDocEdit, record: recordState, recordGeometry, commitCurrent,
-    commitLayers, browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, contextOf, crossings,
+    browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, contextOf, crossings,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
@@ -285,7 +285,7 @@ export default function EditorOverlay({
   const openingKey = openingOf({ output, source });
   const owner = open ? openingKey : null;
   const [compareState, setCompareState] = useState(null); // { afterPath, layout: "side"|"stack", name? }
-  // Stored layers ⇄ the output on screen, for what puts layers in: set below,
+  // Stored layers ⇄ the output on screen, for what writes a layer's fields: set below,
   // once this render has derived the output.
   const displayBasisRef = useRef(null);
   // What is selected, of the whole document, whatever picks it.
@@ -310,10 +310,7 @@ export default function EditorOverlay({
   const [framesKept, setFramesKept] = useState(null);
   const framesFor = framesShown || (mode === "properties" && framesKept === owner) ? owner : null;
   if (framesFor !== framesKept) setFramesKept(framesFor);
-  // New layers and the clipboard (commits into the shared history via commitLayers).
-  const { addLayer, addTextLayer, copySelection, pasteClipboard } = useTextTool({
-    layersRef, commit: commitLayers, copyNodes, getCopiedLayers, getCopiedOnBoard, getCopiedTrees, displayBasisRef, selectedIds, setSelectedIds,
-  });
+  const { copySelection, pasteClipboard } = useTextTool({ copyNodes, paste, selectedIds, setSelectedIds });
   const lutAvailable = api.can("lut");
   const layersPanel = useLayersPanel(owner);
   // What the pointer is over, a layer on the canvas (`onStage`) or a row: outlined on the canvas.
@@ -666,8 +663,8 @@ export default function EditorOverlay({
   const mockupAsset = canvasMockupAsset({ mockup: camera });
 
   // Viewport geometry (ref, measured size, placement, crop and image rect,
-  // normalized crop, composed output view, coord mapping).
-  const { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, normalizedCrop, outputView, pointFromClient } =
+  // composed output view, coord mapping).
+  const { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, outputView, pointFromClient } =
     useEditorViewport({ open, transformedPreview, geometry, kind: view, cropZoom: cropView.zoom, pad: layoutPad, inset: layersPanel.insetOf });
   // The panel shows open where the stage gives up its left to it.
   const layersShown = viewportSize.left > 0;
@@ -722,12 +719,10 @@ export default function EditorOverlay({
   // Layers are STORED on the whole photo; the canvas shows them on the output, the crop with
   // its margins. The way between is read of the document (its photo's geometry, the pixels
   // the history reads the layers with, the artboard's layout: doc/shownBasis.js), not of the
-  // preview. Its `contentCentre` is the middle of what the crop keeps, as a layer's place is
-  // stored: an angle turns the photo about it.
+  // preview.
   const shownBasis = shownBasisOf({ geometry, s1: edit.transition.s1, layout: editLayout });
   const displayLayers = useMemo(() => shownBasis.toDisplay(layers), [layers, shownBasis]);
   displayBasisRef.current = shownBasis;
-  const addShownLayers = (shown) => commitLayers((now) => addLayers(now, shown, displayBasisRef.current));
 
   // What the inspector shows of a layer and writes of it, and the words typed on the canvas:
   // the document's own nodes and the template's elements. (So is what the canvas, the arrow
@@ -1449,9 +1444,9 @@ export default function EditorOverlay({
     placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate, putPicture,
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
-    transformedPreview, normalizedCrop, photoLight: layoutEnv.photoLight, palette: plain.palette, whenGraded: lutTool.whenGraded,
-    editRef, layersRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, s1, blobs, stickerImageCache, frameToolRef,
-    command: documentCommand, setSelectedIds, pushToast, t, inTurn: frameTurns.take, locked: layersLocked || isReadAgain, owner,
+    transformedPreview, geometry, photoLight: layoutEnv.photoLight, palette: plain.palette, whenGraded: lutTool.whenGraded,
+    editRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, s1, blobs, stickerImageCache, frameToolRef,
+    command: documentCommand, contextOf, setSelectedIds, pushToast, t, inTurn: frameTurns.take, locked: layersLocked || isReadAgain, owner,
     onLogoDropped: () => mode !== "crop" || card.toProperties(),
   });
 
@@ -1464,14 +1459,14 @@ export default function EditorOverlay({
     isIdle: () => canInsert && canSwitch && isNothingInHand() && !shouldIgnoreKey({ target: document.activeElement }),
     beforePut: () => card.toProperties(), putPicture,
   });
-  const insert = useInsert({ owner, card, canInsert, canSwitch, addLayer, addShownLayers, setSelectedIds, insertImage, hand, t });
+  const insert = useInsert({ owner, card, canInsert, canSwitch, command: documentCommand, contextOf, setSelectedIds, insertImage, hand, t });
 
   // What the test api's methods read (editorTestApi.js), this render's: none in the product.
   const testBagRef = useRef(null);
   testBagRef.current = testHooks() && {
     executeSaveRef, previewSource, editBegun, hasBegunRef, sourceImageRef,
-    addTextLayer, depthAdopting, card, panel, t, layersLocked,
-    edit, editRef, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand,
+    depthAdopting, card, panel, t, layersLocked,
+    edit, editRef, geometryRef, layoutRef, getDocumentProblems, knownSources, command: documentCommand, commandCoalesced,
     cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, photoBox: framed ? photoBox : screenOutputView?.contentRect ?? null, viewTransform: shownTransform, placement, viewportSize,
@@ -1498,18 +1493,17 @@ export default function EditorOverlay({
   useEffect(() => (open ? testHooks()?.installEditor(() => testBagRef.current) : undefined), [open]);
 
   // A subject cut out of the photo, over itself: a layer on the photo like any other, on top
-  // of those it has, in a step of its own; selected, so its panel shows. All in one turn: the
-  // document's pixels are let go of with the next change if no layer is of them.
+  // of those it has, in a step of its own; selected, so its panel shows. The node is made in
+  // the command: the document's pixels are let go of with the next change if no layer is of
+  // them, and what waits is made a step first.
   function placeCutout(cut) {
-    const { doc, transition } = editRef.current;
-    const photo = photoOf(doc);
     // Turned, or another picture of it in use, and not rendered yet: it was cut of the one on
     // screen. The panel says it could not.
-    const shown = photoOf(edit.doc);
+    const [photo, shown] = [editRef.current, edit].map(({ doc }) => photoOf(doc));
     if (photo.source !== shown.source || photo.geometry !== shown.geometry) throw new Error("The photo is another by now");
-    const node = cutoutNode(cut, { blobs, geometry: photo.geometry, s1: transition.s1, view: displayBasisRef.current });
-    documentCommand((now) => addAttached(now, { layerId: photo.id, node }));
-    setSelectedIds(new Set([node.id]));
+    const id = newPictureId();
+    documentCommand((doc) => attachNode(doc, cutoutNode(cut, { id, blobs, ctx: contextOf(doc) })));
+    setSelectedIds(new Set([id]));
   }
 
   // A surface layer (ui/layers.js): Escape closes the editor unless a field
@@ -1727,8 +1721,8 @@ export default function EditorOverlay({
     onRestoreAll: instanceEdits.restoreAll,
     onRestoreRemoved: instanceEdits.restore,
     detachFrame: { onDetach: treeEdits.detachFrame, reason: whyFrameStays(edit.doc, editLayout) },
-    onAddFrameInfo: (key, tokenSource) => addFrameText({
-      text: frameTool.resolveSource(tokenSource), tokenSource, secondary: key === "lens_model" || key === "exif",
+    onAddFrameInfo: (key, bind) => addFrameText({
+      text: frameTool.resolveSource(bind), bind, secondary: key === "lens_model" || key === "exif",
     }),
     onAddFrameText: () => addFrameText({ text: t("frame.newText") }),
     onPlaceLogo: (logo) => placePersonalLogo(logo),
@@ -2140,7 +2134,7 @@ export default function EditorOverlay({
           actionsOf={treeEdits.actionsOf}
           newVersion={newVersion}
           onAction={layerMenuAction}
-          canPaste={() => getCopiedLayers().length > 0}
+          canPaste={hasCopied}
           canCopy={canCopy}
           onOpen={() => layersPanel.open(viewportSize)}
           onCollapse={collapseLayersPanel}

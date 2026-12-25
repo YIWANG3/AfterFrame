@@ -46,10 +46,10 @@ const show = (props = {}) => act(() => root.render(
 
 it("has nothing before the stage is measured, nor without a photo", () => {
   show();
-  const nothing = { placement: null, cropRect: null, imageRect: null, outputView: null, normalizedCrop: null };
+  const nothing = { placement: null, cropRect: null, imageRect: null, outputView: null };
   expect(result).toMatchObject(nothing);
   measure(SIZE);
-  expect(result.normalizedCrop).toEqual({ x: 0.25, y: expect.closeTo(0.2, 12), width: 0.3, height: 0.6 });
+  expect(Object.values(result)).not.toContain(null);
   show({ transformedPreview: null });
   expect(result).toMatchObject(nothing);
 });
@@ -79,20 +79,19 @@ it("has where the stage's corner is on the page, the same one until it moves", (
   expect(result.viewportCorner).toBe(viewportCorner);
 });
 
-it("another window moves it on the stage, and none of the crop", () => {
+it("another window moves it on the stage", () => {
   show();
   measure(SIZE);
-  const { normalizedCrop, imageRect } = result;
+  const { imageRect } = result;
   measure({ width: 1000, height: 600 });
   expect(result.imageRect.width).toBeLessThan(imageRect.width);
-  expect(result.normalizedCrop).toBe(normalizedCrop);
 });
 
-it("the layers panel opened moves it on the stage as a narrower window would, and none of the crop", () => {
+it("the layers panel opened moves it on the stage as a narrower window would", () => {
   show();
   measure(SIZE);
   expect(result.viewportSize).toEqual({ ...SIZE, left: 0 });
-  const { normalizedCrop, placement } = result;
+  const { placement } = result;
   expect(placement).toEqual(getBasePlacement(SIZE, PREVIEW));
   show({ inset: 264 });
   expect(result.viewportSize).toEqual({ ...SIZE, left: 264 });
@@ -100,7 +99,6 @@ it("the layers panel opened moves it on the stage as a narrower window would, an
   expect(result.placement.centerX - placement.centerX).toBeCloseTo(132, 9);
   expect(result.placement.fitScale).toBeLessThan(placement.fitScale);
   expect(result).toMatchObject(placeEdit(CROPPED, 1, PREVIEW, result.placement));
-  expect(result.normalizedCrop).toBe(normalizedCrop);
   // Closed again: as it was.
   show({ inset: 0 });
   expect(result.placement).toEqual(placement);
@@ -159,19 +157,23 @@ it("has the output in the margins it is given, as laid out", () => {
   expect(result.outputView.rect).toEqual(result.cropRect);
 });
 
-describe("the crop's fractions are the same ones", () => {
-  it("for other margins, another ratio or turn with the same crop; and others for another crop or angle", () => {
+describe("where the crop is on the stage is the same one", () => {
+  it("for another ratio or turn with the same crop, and as good as that for other margins; and another for another crop or angle", () => {
     show();
     measure(SIZE);
-    const { normalizedCrop } = result;
+    const { cropRect, imageRect } = result;
     const copy = { ...CROPPED, crop: { ...CROPPED.crop } };
-    for (const props of [{ pad: PAD }, { geometry: { ...copy, aspect: "3:2" } }, { geometry: { ...copy, orient: { q: 0, flop: true } } }]) {
-      show({ geometry: copy, ...props });
-      expect(result.normalizedCrop).toBe(normalizedCrop);
+    for (const more of [{}, { aspect: "3:2" }, { orient: { q: 0, flop: true } }]) {
+      show({ geometry: { ...copy, ...more } });
+      expect(result.cropRect).toBe(cropRect);
     }
+    show({ geometry: copy, pad: PAD });
+    expect(result.cropRect).toEqual(cropRect);
+    show({ pad: null });
     show({ geometry: { ...copy, angle: 2 } });
-    expect(result.normalizedCrop).not.toBe(normalizedCrop);
+    expect(result.cropRect).not.toBe(cropRect);
     show({ geometry: { ...copy, crop: { ...copy.crop, cx: 0.41 } } });
-    expect(result.normalizedCrop.x).toBeCloseTo(0.26, 12);
+    expect(result.cropRect).not.toBe(cropRect);
+    expect(result.imageRect.x - imageRect.x).toBeCloseTo(-0.01 * imageRect.width, 9);
   });
 });

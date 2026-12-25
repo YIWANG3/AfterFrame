@@ -11,20 +11,23 @@
 import { useRef, useState } from "react";
 import api from "../../../api";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { createDefaultLayer, createStickerLayer } from "../textState";
+import { newPictureId, newTextId } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
-import { scaledSizes } from "../layerSizeFields";
 import { outputGeometry } from "../frameUserTemplates";
 import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
 import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personalLogos";
+import { editOf } from "../render/editOf";
 import { marginLightness } from "../render/sampleBase";
+import { withLaidOutWords } from "../doc/bindings";
 import { backgroundMode, isOfPhoto } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
-import { addPlaced, frameOf, hasCameraLogo } from "../doc/frameCommands";
+import { frameOf, hasCameraLogo } from "../doc/frameCommands";
 import { exportScaleOf } from "../doc/layout";
-import { placedAt } from "../doc/legacyLayers";
+import { anchorFrames, newPicture, newText, placeNew, placedAt, seenAttached } from "../doc/newNodes";
+import { scaledNodeSizes } from "../doc/nodeSizes";
 import { isShownIn, leavesOn } from "../doc/nodeTree";
+import { logoPicture, pictureRef } from "../doc/pictures";
 import { until } from "./until";
 
 // A layer's sizes are of 1920 px across the photo it is stored on.
@@ -41,18 +44,20 @@ function insideBands(geom, bands) {
   return { ...geom, top, contentH: geom.outH - top - bands.bottom * geom.short };
 }
 
-// The rectangles what is on the artboard covers (logoPlacement.layerBoxes), in output px
-// of `geom`: what is on the photo by its layer, the rest by its box as laid out. What is in a
+// The rectangles what is on the artboard covers, in output px of `geom`: what is on the photo
+// by its numbers (logoPlacement.layerBoxes), the rest by its box as laid out. What is in a
 // group covers what it covers by itself, not all of the group's box. A wash is nothing a logo
 // would collide with, and what is hidden is not drawn (the layout has a box for it all the
-// same). `layers`: the v1 layers, which have nothing hidden.
-export function occupiedOn(geom, { doc, layout, layers, measure }) {
-  const attached = new Set(leavesOn(doc, "photo").map(({ id }) => id));
+// same). `s1`: the photo's size, or its shape, that its layout is made with.
+export function occupiedOn(geom, { doc, layout, s1, measure }) {
+  const covering = (side) => leavesOn(doc, side).filter(({ id, type }) => type !== "shape" && isShownIn(doc, id));
+  const frames = anchorFrames(photoOf(doc).geometry, s1);
+  const attached = covering("photo").map((node) => ({ ...withLaidOutWords(node, layout.texts), ...seenAttached(node, frames) }));
   const frame = frameOf(doc);
   const elements = frame?.visible ? layout.resolved[frame.id] ?? [] : [];
   const ids = [
     ...elements.filter(({ type, visible }) => type !== "shape" && visible !== false).map(({ id }) => id),
-    ...leavesOn(doc, "board").filter(({ id, type }) => type !== "shape" && isShownIn(doc, id)).map(({ id }) => id),
+    ...covering("board").map(({ id }) => id),
   ];
   const boxes = ids.flatMap((id) => {
     const box = layout.boxes[id];
@@ -60,34 +65,34 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
     const { x, y, w, h } = affine.bbox(box.quad);
     return [{ x: x * geom.short, y: y * geom.short, w: w * geom.short, h: h * geom.short }];
   });
-  return [...layerBoxes(layers.filter(({ id }) => attached.has(id)), geom, measure), ...boxes];
+  return [...layerBoxes(attached, geom, measure), ...boxes];
 }
 
-// `photoLight`: useLayoutEnv's, how light the photo as it is seen is, read once it is graded
-// by its LUT; `palette`: usePlainLayer's, the colours of a palette background. `whenGraded`:
-// useLutTool's. What waits for the LUT does so before it reads the edit, which may change
-// meanwhile. `inTurn`: what is placed comes after what
-// was asked for before (EditorOverlay's frameTurns): a template still on its way would
-// be put on after it. `layoutRef`: useEditDocument's, the artboard as it is laid out;
-// `measure`, `pictureSize`: useLayoutEnv's, what a text is measured with there and a
-// sticker's picture's size. `s1`: the photo's own pixels, { w, h }, for a picture from a
-// file. `command`: a step of the document's (useEditDocument). `onLogoDropped()`: a logo
-// that was dropped in is one of mine now and about to be placed; false where the edit can't
-// take it yet (a drag of the crop), and it is asked again.
-// `owner`: what tells this opening of a photo from the next (useImageInsert's): a logo is
-// placed in the one it was dropped in alone.
+// `transformedPreview`, `geometry`: the picture there is of the photo as it is turned, and the
+// photo's geometry, both of the last render. `photoLight`: useLayoutEnv's, how light the photo as
+// it is seen is, read once it is graded by its LUT; `palette`: usePlainLayer's, the colours of a
+// palette background. `whenGraded`: useLutTool's. What waits for the LUT does so before it reads
+// the edit, which may change meanwhile. `inTurn`: what is placed comes after what was asked for
+// before (EditorOverlay's frameTurns): a template still on its way would be put on after it.
+// `layoutRef`: useEditDocument's, the artboard as it is laid out; `measure`, `pictureSize`:
+// useLayoutEnv's, what a text is measured with there and a picture's size. `s1`: the photo's own
+// pixels, { w, h }, for a picture from a file. `command`, `contextOf`: useEditDocument's.
+// `onLogoDropped()`: a logo that was dropped in is one of mine now and about to be placed; false
+// where the edit can't take it yet (a drag of the crop), and it is asked again. `owner`: what
+// tells this opening of a photo from the next (useImageInsert's): a logo is placed in the one it
+// was dropped in alone.
 export function useFramePlacement({
-  transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editRef, layersRef, layoutRef, measure,
-  blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, setSelectedIds, onLogoDropped, pushToast, t,
+  transformedPreview, geometry, photoLight, palette, whenGraded, editRef, layoutRef, measure,
+  blobs, pictureSize, s1 = null, stickerImageCache, frameToolRef, command, contextOf, setSelectedIds, onLogoDropped, pushToast, t,
   inTurn, locked = false, owner = null,
 }) {
-  const geometryRef = useRef(null);
-  geometryRef.current = { transformedPreview, normalizedCrop, palette };
+  const shownRef = useRef(null);
+  shownRef.current = { transformedPreview, geometry, palette };
   // A palette background's colours, once they are read: waited for a moment, not guessed.
   async function paletteColors(limit = PALETTE_WAIT_MS) {
     const until = performance.now() + limit;
     for (;;) {
-      const colors = geometryRef.current.palette?.get() ?? null;
+      const colors = shownRef.current.palette?.get() ?? null;
       if (colors || performance.now() > until) return colors;
       await new Promise((resolve) => { setTimeout(resolve, 30); });
     }
@@ -96,13 +101,14 @@ export function useFramePlacement({
   // the crop and the layout's margins (frameUserTemplates.outputGeometry), its bands, and
   // what is on it. Null without a picture.
   function currentGeometry() {
-    const { transformedPreview: source, normalizedCrop: crop } = geometryRef.current;
+    const { transformedPreview: source, geometry: shown } = shownRef.current;
     if (!source) return null;
+    const { doc } = editRef.current;
     const layout = layoutRef.current;
     const fullW = source.width || source.naturalWidth;
     const fullH = source.height || source.naturalHeight;
-    const geom = outputGeometry({ fullW, fullH, crop, pad: layout.pad });
-    const occupied = occupiedOn(geom, { doc: editRef.current.doc, layout, layers: layersRef.current, measure });
+    const geom = outputGeometry({ fullW, fullH, crop: editOf(shown).normalizedCrop, pad: layout.pad });
+    const occupied = occupiedOn(geom, { doc, layout, s1: contextOf(doc).frames.s1, measure });
     // How light what is behind a spot is, 0..1: the photo as it is seen there, or the margin
     // (marginLightness). Where that is the photo, or made of it, the photo is read first
     // (in a worker): never by what was read of the edit before. What could not be read is
@@ -120,15 +126,17 @@ export function useFramePlacement({
     return { geom, around, bands: layout.bands, size: layout.size, occupied, lightAt };
   }
 
-  // What is put in the frame: one of the user's own, made as a layer of the frame (its sizes
-  // of the turned photo's width), where `spot` is (px of `g.geom`), pinned to the edges it
-  // is nearest. A step of its own, and what is selected.
-  function put(layer, { cx, cy }, g) {
-    const { fullW, short } = g.geom;
-    const sized = { ...layer, ...scaledSizes(layer, fullW / short) };
-    const node = placedAt(sized, { x: cx / short, y: cy / short }, g.size, { measure, blobs, pictureSize });
-    command((doc) => addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node));
-    setSelectedIds(new Set([node.id]));
+  // What is put in the frame: one of the user's own, its sizes of the turned photo's width, where
+  // `spot` is (px of `g.geom`), pinned to the edges it is nearest. A step of its own, and what is
+  // selected. `make()`: the node of this id, made in the command: the store lets go of a picture's
+  // pixels where no document has them (newNodes.js).
+  function put(id, make, { cx, cy }, { geom: { fullW, short }, size }) {
+    command((doc) => {
+      const node = make();
+      const sized = { ...node, ...scaledNodeSizes(node, fullW / short) };
+      return placeNew(doc, placedAt(sized, { x: cx / short, y: cy / short }, size, { width: sized.scale, measure, pictureSize }));
+    });
+    setSelectedIds(new Set([id]));
   }
 
   // Where a logo goes (placeLogo), with the geometry it was worked out in; null
@@ -152,11 +160,13 @@ export function useFramePlacement({
     return dropped() ? null : { ...placed, dark: light < 0.55 };
   }
 
-  // A picture's layer at a spot, its width the spot's.
-  const logoLayer = (img, sourceLabel, spot, g, more) => createStickerLayer(
-    { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel },
-    { scale: spot.width / g.geom.fullW, ...more },
-  );
+  // The logo `ref`, drawn of `img`, at a spot, its width the spot's.
+  function putLogo(ref, img, name, { spot, g }) {
+    const id = newPictureId();
+    const natural = { w: img.naturalWidth, h: img.naturalHeight };
+    const make = () => newPicture({ ...logoPicture(ref), pixels: pictureRef(img.src, blobs), natural, name }, { scale: spot.width / g.geom.fullW }, { id });
+    put(id, make, spot, g);
+  }
 
   // "My logo" into the frame. Where and at what size come from logoPlacement
   // (a bar's right end, or beside what is already there; the photo's corner
@@ -171,7 +181,7 @@ export function useFramePlacement({
     const img = await preparePersonalLogo(logo, color);
     if (dropped()) return;
     stickerImageCache.set(img.src, img);
-    put(logoLayer(img, logo.name, placed.spot, placed.g, { logoRef: { source: "personal", id: logo.id, color } }), placed.spot, placed.g);
+    putLogo({ source: "personal", id: logo.id, color }, img, logo.name, placed);
   }
   const placePersonalLogo = (logo) => inTurn((dropped) => addPersonalLogo(logo, dropped));
 
@@ -189,10 +199,10 @@ export function useFramePlacement({
     if (!placed) return;
     if (placed.dark) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
-    const sourceLabel = await tool.cameraLogoLabel(level);
+    const name = await tool.cameraLogoLabel(level);
     if (dropped()) return;
     stickerImageCache.set(img.src, img);
-    put(logoLayer(img, sourceLabel, placed.spot, placed.g, { logoRef: ref }), placed.spot, placed.g);
+    putLogo(ref, img, name, placed);
   }
   const placeCameraLogo = (mark) => inTurn((dropped) => addCameraLogo(mark, dropped));
 
@@ -217,7 +227,7 @@ export function useFramePlacement({
   // centre, its right end), dark on a light background and light on a dark
   // one; with no bar, the photo's bottom-left corner. Gives whether there was
   // anything to add (a photo without a lens has no lens line).
-  const addFrameText = ({ text: asGiven, tokenSource = null, secondary = false }) => inTurn(async (dropped) => {
+  const addFrameText = ({ text: asGiven, bind = null, secondary = false }) => inTurn(async (dropped) => {
     const g = currentGeometry();
     if (!g || !asGiven) return false;
     const family = FRAME_FONTS.grotesk;
@@ -229,19 +239,20 @@ export function useFramePlacement({
     const under = { cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 };
     const light = await g.lightAt(under, onPhoto);
     if (dropped()) return false;
-    put(createDefaultLayer({
-      text, ...(tokenSource ? { tokenSource } : {}),
+    const id = newTextId();
+    put(id, () => newText({
+      text, bind,
       fontFamily: family, fontWeight: 400, fontSize: (spot.fontPx * TEXT_SIZE_BASIS) / g.geom.fullW,
       fillColor: light < 0.55 ? "#f4f4f4" : "#1a1a1a",
       shadow: onPhoto, shadowColor: light < 0.55 ? "#000000" : "#ffffff",
-    }), spot, g);
+    }, { id }), spot, g);
     return true;
   });
 
   // A picture from a file, decoded: in the middle of the artboard, as large as fits half its
   // width and half its height, and never larger than its own pixels are in the file that is
   // saved. By the document and its layout alone, which have a crop that was landed in this
-  // very event: in units of the photo's short side as cropped (a short side of 1). The layer
+  // very event: in units of the photo's short side as cropped (a short side of 1). The node
   // has the path it was chosen by, whatever the picture's URL is.
   function putPicture({ path, img, name }) {
     const { doc } = editRef.current;
@@ -251,8 +262,9 @@ export function useFramePlacement({
     const fullW = s2.w / Math.min(s3.w, s3.h);
     const { naturalWidth, naturalHeight } = img;
     const width = Math.min(w / 2, (h / 2) * (naturalWidth / naturalHeight), naturalWidth / exportScaleOf(doc, layout, s1));
-    const layer = createStickerLayer({ stickerPath: path, naturalWidth, naturalHeight, sourceLabel: name }, { scale: width / fullW });
-    put(layer, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size });
+    const id = newPictureId();
+    const make = () => newPicture({ source: pictureRef(path, blobs), natural: { w: naturalWidth, h: naturalHeight }, name }, { scale: width / fullW }, { id });
+    put(id, make, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size });
   }
 
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not

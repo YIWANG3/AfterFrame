@@ -804,11 +804,11 @@ describe("the nodes, as the specs read and write them", () => {
     const { edits } = opening({ w: 6000, h: 4000 }, { env: () => ({ ...envOf(exif), version: 1 }) });
     if (component) edits.applyTemplate(component, { exif });
     const handles = {
-      lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, blobs: edits.blobs, edit: edits.live,
+      lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, commandCoalesced: edits.commandCoalesced, blobs: edits.blobs, edit: edits.live,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
-      displayLayers: [], selectedIds: [],
+      displayLayers: [], selectedIds: [], selectLayers: (selected) => { handles.selectedIds = selected; },
     };
     const api = buildEditorTestApi(handles, () => handles);
     return {
@@ -963,6 +963,30 @@ describe("the nodes, as the specs read and write them", () => {
     edits.commandCoalesced("typing", (doc) => setNodeFields(doc, "a", { text: "typed" }));
     expect(api.command("setNodeFields", "a", { text: "typed" })).toBe(false);
     expect(edits.steps.length).toBe(steps + 1);
+  });
+
+  it("commandInRun is one too, of all that are one after the other", () => {
+    const { edits, api } = opened();
+    api.putLayers([words("a")]);
+    const steps = edits.steps.length;
+    for (const opacity of [40, 50]) api.commandInRun("setNodeFields", "a", { opacity });
+    expect([edits.steps.length, photoOf(edits.live.doc).children[0].opacity]).toEqual([steps, 50]);
+    api.command("setNodeFields", "a", { opacity: 60 });
+    expect(edits.steps.length).toBe(steps + 2);
+    expect(() => api.commandInRun("removeNode", "a")).toThrow(/there is no "removeNode"/);
+  });
+
+  it("addTextLayer puts a text in the middle of the photo, over what there is, as a step, and selects it", () => {
+    const { edits, api } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), { ...words("b"), visible: false }]);
+    const steps = edits.steps.length;
+    const { id, count } = api.addTextLayer("said");
+    expect(count).toBe(BAR.length + 2);
+    expect(edits.steps.length).toBe(steps + 1);
+    expect(photoOf(edits.live.doc).children.at(-1)).toMatchObject({ id, type: "text", text: "said", anchor: { u: 0.5, v: 0.5 } });
+    expect(api.getState().selectedIds).toEqual([id]);
+    api.addTextLayer();
+    expect(photoOf(edits.live.doc).children.at(-1).text).toBe("Test Text");
   });
 
   it("inksOf has the colour of what a logo is drawn of, and null of what has no picture", async () => {
