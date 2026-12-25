@@ -17,7 +17,8 @@ export const LAYER_SIZE_FIELDS = {
 
 // What the renderers draw for a layer without the field.
 const DEFAULT_SIZE = { glowBlur: 24 };
-const DEFAULT_STICKER_SCALE = 0.4;
+/** How wide a picture is drawn that says nothing of it: a fraction of the photo's width. */
+export const DEFAULT_PICTURE_SCALE = 0.4;
 
 /** The size fields of a layer's style (none for an overlay). */
 export function sizeFieldsOf(layer) {
@@ -34,6 +35,6 @@ export function layerSize(layer, field) {
 export function scaledSizes(layer, k) {
   const patch = {};
   for (const field of sizeFieldsOf(layer)) patch[field] = layerSize(layer, field) * k;
-  if (layer.type === "sticker") patch.scale = (layer.scale ?? DEFAULT_STICKER_SCALE) * k;
+  if (layer.type === "sticker") patch.scale = (layer.scale ?? DEFAULT_PICTURE_SCALE) * k;
   return patch;
 }

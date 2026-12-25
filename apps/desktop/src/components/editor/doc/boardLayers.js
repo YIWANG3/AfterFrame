@@ -6,7 +6,7 @@
 import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent } from "../frameUserTemplates";
-import { layerSize, scaledSizes } from "../layerSizeFields";
+import { DEFAULT_PICTURE_SCALE, layerSize, scaledSizes } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { withLaidOutWords } from "./bindings";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
@@ -85,12 +85,9 @@ export function offBoardIds(doc, ctx) {
   return [...placed, ...attached].map(({ id }) => id);
 }
 
-// How wide a picture is drawn that says nothing of it, of the photo's width.
-const NO_SCALE = 0.4;
-
 function timesAsLarge(node, k) {
   const sized = { ...node, ...scaledNodeSizes(node, k) };
-  return node.type === "image" ? { ...sized, scale: (node.scale ?? NO_SCALE) * k } : sized;
+  return node.type === "image" ? { ...sized, scale: (node.scale ?? DEFAULT_PICTURE_SCALE) * k } : sized;
 }
 
 /** What is attached to the photo with its sizes against the photo's width as it is turned, and

@@ -21,7 +21,7 @@ import {
 import { scaledNodeSizes } from "./nodeSizes";
 import { isShownIn, leafIdsOf, leavesOf, placeIn } from "./nodeTree";
 import { drawnPath, pictureLike, pictureRef } from "./pictures";
-import { seenNode } from "./seenNodes";
+import { seenNode, takenAlong } from "./seenNodes";
 
 const idsOf = (nodes) => nodes.map(({ id }) => id);
 
@@ -54,13 +54,6 @@ function copiedOf(doc, ids, layout) {
 
 /** Whether there is something to copy of these. */
 export const canCopy = (doc, ids, layout) => copiedOf(doc, ids, layout).length > 0;
-
-// What a copy has nothing of: which element it was, whether it was shown and locked, whose its
-// colour was, and what only a photo has.
-const LEFT_BEHIND = new Set([
-  "element", "visible", "locked", "blend", "autoColor", "adjustments", "masks", "geometry", "sourceVersions", "style", "fit", "process", "matte",
-]);
-const takenAlong = (node) => Object.fromEntries(Object.entries(node).filter(([field]) => !LEFT_BEHIND.has(field)));
 
 // Whether the colour of something on the artboard is one the user picked, which it keeps
 // wherever it is pasted: its own, or one its template's line was given.

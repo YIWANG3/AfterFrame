@@ -10,7 +10,7 @@
 // history's contextOf(doc), with its `layoutOf`.
 
 import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
-import { layerSize } from "../layerSizeFields";
+import { DEFAULT_PICTURE_SCALE, layerSize } from "../layerSizeFields";
 import { withLaidOutWords } from "./bindings";
 import { isLayer } from "./boardLayers";
 import { componentOf, frameOf, replaceOnBoard } from "./frameCommands";
@@ -162,9 +162,6 @@ export function partOnBoard(doc, id, ctx) {
 
 // ── As a panel shows it ──────────────────────────────────────────────────────
 
-// How wide a picture on the photo is that says nothing of it, of the photo's width.
-const NO_SCALE = 0.4;
-
 const widthOf = ({ matrix: [a, , , b] }) => Math.hypot(a, b);
 
 /**
@@ -193,7 +190,7 @@ export function shownNode(doc, id, ctx) {
   // hidden has it laid out on another artboard than the one it is shown on.
   const none = layerSize({}, "glowBlur");
   if (layout !== ctx.layout && near(node.glowBlur, none * layout.size.w)) shown.glowBlur = none;
-  if (node.type === "image") shown.width = whole(way.shown(node.place ? widthOf(layout.boxes[id]) : scale ?? NO_SCALE));
+  if (node.type === "image") shown.width = whole(way.shown(node.place ? widthOf(layout.boxes[id]) : scale ?? DEFAULT_PICTURE_SCALE));
   return shown;
 }
 
@@ -205,11 +202,13 @@ const UNSAID = new Set([
   "element", "visible", "locked", "blend", "autoColor", "adjustments", "masks", "geometry", "sourceVersions", "style", "fit", "process", "matte",
 ]);
 
-/** A node with only what it says of how it looks: what a copy of it takes along, and what two
- *  are told apart by. A wash is not turned, and words that are bound say to what, not to whose
- *  data nor what came of it last. */
+/** What a copy of a node takes along of it. */
+export const takenAlong = (node) => Object.fromEntries(Object.entries(node).filter(([field]) => !UNSAID.has(field)));
+
+/** A node with only what it says of how it looks, which is what two are told apart by. A wash is
+ *  not turned, and words that are bound say to what, not to whose data nor what came of it last. */
 export function saidOf(node) {
-  const said = Object.fromEntries(Object.entries(node).filter(([field]) => !UNSAID.has(field)));
+  const said = takenAlong(node);
   if (node.type === "shape") {
     delete said.shape;
     delete said.rotation;
