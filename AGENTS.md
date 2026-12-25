@@ -16,6 +16,10 @@ repository. People: start with [CONTRIBUTING.md](CONTRIBUTING.md).
 - Don't change a default or an established behaviour without saying so
   explicitly in the pull request.
 - One change per branch, branched from `main`. Don't stack branches.
+- When `AFTERFRAME_E2E_REMOTE_FIRST=1` is set, someone is working at this
+  computer: start specs with `npm run e2e:remote`, not Playwright. It uses
+  another machine, and this one when none is free. Don't open the app here to
+  check something a spec or its screenshots can show.
 - Localize UI strings. See `apps/desktop/src/i18n/locales.test.js`.
 
 ## Map
@@ -37,6 +41,7 @@ repository. People: start with [CONTRIBUTING.md](CONTRIBUTING.md).
 npm run check                    # lint + unit tests + build (repository root)
 npm test                         # unit tests only
 cd apps/desktop && npm run build && npx playwright test e2e/<spec>.spec.js
+cd apps/desktop && npm run e2e:remote -- [mac|windows|both] <spec>   # on another machine if one is free
 npm run test:e2e                 # the whole e2e suite, one worker (~30 min)
 cd apps/desktop && npm run build && npx playwright test --workers=3   # the same in ~9 min
 ```
