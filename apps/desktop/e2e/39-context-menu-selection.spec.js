@@ -212,7 +212,7 @@ test("Delete from Disk… moves the file to the Trash after the in-app confirm",
     await card.click({ button: "right" });
     await ctx.window.getByText("Delete from Disk…", { exact: true }).click();
     await expect(ctx.window.getByText("Delete from disk", { exact: true })).toBeVisible();
-    await ctx.window.getByRole("button", { name: "Cancel" }).click();
+    await ctx.window.locator("[data-top-layer]").getByRole("button", { name: "Cancel" }).click();
     expect(fs.existsSync(file)).toBe(true);
 
     await card.click({ button: "right" });
