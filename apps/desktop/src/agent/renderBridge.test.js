@@ -101,7 +101,7 @@ describe("edit_asset's handler", () => {
     const reply = await edit({ ...RAW, textOverlay: { text: "雪" }, quality: 95 });
     expect(reply).toMatchObject({ layers: 1, asset: { asset_id: "new" }, width: 1200, height: 800, route: "canvas" });
     expect(fonts.mock.calls[0][0][0]).toMatchObject({
-      text: "雪", x: 0.5, y: 0.9, align: "center", fontSize: 40 * 1920 / 1200,
+      text: "雪", align: "center", fontSize: 40 * 1920 / 1200,
       fillColor: "#FFFFFF", opacity: 100, strokeEnabled: true, strokeColor: "#000000", strokeWidth: 2 * 1920 / 1200,
     });
     expect(calls("encodeCanvas")).toEqual([["image/jpeg", 0.95]]);
@@ -113,13 +113,24 @@ describe("edit_asset's handler", () => {
     io.fonts = fonts;
     await edit({ ...RAW, textOverlay: { text: "雪", x: 0, y: 0, size: 0, opacity: 0, strokeWidth: 0 } });
     expect(fonts.mock.calls[0][0][0]).toMatchObject({
-      x: 0, y: 0, fontSize: 8 * 1920 / 1200, opacity: 0, strokeEnabled: false,
+      fontSize: 8 * 1920 / 1200, opacity: 0, strokeEnabled: false,
     });
     await edit({ ...RAW, textOverlay: { text: "雪", size: 50.5 / 800, opacity: 1.3, color: "#f0a8" } });
     expect(fonts.mock.calls[1][0][0]).toMatchObject({
       fontSize: 50 * 1920 / 1200, opacity: 100, strokeWidth: 2 * 1920 / 1200,
       fillColor: "#ff00aa", fillOpacity: 136 / 255 * 100,
     });
+  });
+
+  it("puts add_text's text low in the middle, or where it is asked for", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const saved = [];
+    io.prepare = async ({ doc }) => {
+      saved.push(doc.artboards[0].children[0].children[0]);
+      return { doc: null, reason: "too_large", at: "" };
+    };
+    for (const at of [{}, { x: 0, y: 0 }]) await edit({ ...RAW, source: "full-render", version: "of the RAW", textOverlay: { text: "雪", ...at } });
+    expect(saved).toMatchObject([{ text: "雪", anchor: { u: 0.5, v: 0.9 } }, { text: "雪", anchor: { u: 0, v: 0 } }]);
   });
 
   it("on a canvas: reads the rendition, writes the RAW's EXIF, registers a version of the RAW, at the quality asked", async () => {

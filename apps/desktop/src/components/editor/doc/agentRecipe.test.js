@@ -322,11 +322,15 @@ describe("the edit_asset shorthand as a document", () => {
     }
   });
 
-  it("gives the layers of the document, the editor's, for their fonts to be loaded", () => {
-    const layers = recipeLayers({ layers: LAYERS }, (path) => (path.endsWith("cat.png") ? STICKER : null));
-    expect(layers.map(({ id, type }) => [id, type])).toEqual(LAYERS.map((spec, i) => [`layer-${i}`, spec.type]));
-    expect(layers[0]).toMatchObject({ text: "AfterFrame 测试", fontFamily: "Caveat", bold: true });
-    expect(layers[4]).toMatchObject({ stickerPath: "/stickers/cat.png", naturalWidth: 900, naturalHeight: 600 });
+  // Whose fonts a save loads before it makes the document (src/agent/editRecipe.js). A picture
+  // has none.
+  it("gives the texts of the document, for their fonts to be loaded", () => {
+    const texts = recipeLayers({ layers: LAYERS });
+    expect(texts.map(({ id, type }) => [id, type])).toEqual([0, 1, 2, 3].map((i) => [`layer-${i}`, "text"]));
+    expect(texts[0]).toMatchObject({ text: "AfterFrame 测试", fontFamily: "Caveat", bold: true });
+    // What the document says of them, but for where they are.
+    const { children } = photo(docOf({ layers: LAYERS }));
+    texts.forEach((text, i) => expect(children[i]).toMatchObject(text));
     expect(recipeLayers({})).toEqual([]);
   });
 

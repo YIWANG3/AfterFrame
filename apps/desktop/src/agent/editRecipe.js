@@ -5,9 +5,9 @@
 
 import { createBlobStore } from "../components/editor/doc/blobStore";
 import { docFromAgentRecipe, recipeLayers } from "../components/editor/doc/agentRecipe";
+import { layOutBoard } from "../components/editor/doc/boardLayout";
 import { photoOf } from "../components/editor/doc/commands";
 import { createMeasure } from "../components/editor/doc/measure";
-import { createTransition } from "../components/editor/doc/transition";
 import { getSourceDimensions } from "../components/editor/render/canvasHelpers";
 import { layerDrawer, loadLayerFonts } from "../components/editor/render/drawLayers";
 import { saveDocument } from "../components/editor/render/saveDocument";
@@ -43,7 +43,8 @@ function textOverlayLayer(overlay, width, height) {
  *   measure: a text's width, as resolveArtboard's env has it
  *   stickers: Map path → the sticker's picture, loaded
  *   blobs: the document's pixels (createBlobStore), a new store by default
- * @returns {{ doc, transition, blobs }} transition: whose layoutOf(doc) is the editor's
+ * @returns {{ doc, layout, blobs }} layout: where everything on its artboard is, as the editor
+ *   lays it out
  */
 export function recipeDocument(recipe, { s1, source = null, measure, stickers = new Map(), blobs = createBlobStore() }) {
   const sizeOf = (path) => {
@@ -55,8 +56,7 @@ export function recipeDocument(recipe, { s1, source = null, measure, stickers = 
     const size = from?.kind === "file" ? sizeOf(from.path) : null;
     return size ? { w: size.width, h: size.height } : null;
   };
-  const env = Object.freeze({ measure, renditions: { [photoOf(doc).source.sid]: s1 }, pictureSize, version: 1 });
-  return { doc, transition: createTransition({ s1, blobs, env: () => env }), blobs };
+  return { doc, layout: layOutBoard(doc, { measure, renditions: { [photoOf(doc).source.sid]: s1 }, pictureSize }), blobs };
 }
 
 /**
@@ -70,7 +70,7 @@ export function recipeDocument(recipe, { s1, source = null, measure, stickers = 
  * @param {object} options
  *   picture: pixelPath's picture, loaded; loadImage(path) → a sticker's picture, loaded
  *   measure: a text's width (a new createMeasure of the DOM's by default: one save's
- *     words are measured as the next one's are); fonts(layers): loads the layers' fonts
+ *     words are measured as the next one's are); fonts(texts): loads the texts' fonts
  *     (loadLayerFonts); api: the bridge, src/api by default
  * @returns {Promise<object>} saveDocument's: { assetId, asset, path, width, height, route, … }
  */
@@ -80,19 +80,19 @@ export async function saveRecipe(payload, { picture, loadImage, measure = create
   const layers = textOverlay ? [textOverlayLayer(textOverlay, width, height)] : payload.layers;
   const recipe = { geometry, canvas, layers };
   // What is refused, before anything is loaded: a layer that is no layer.
-  const editorLayers = recipeLayers(recipe);
+  const texts = recipeLayers(recipe);
   const stickers = new Map();
   for (const spec of layers ?? []) {
     if (spec.type === "sticker" && !stickers.has(spec.path)) stickers.set(spec.path, await loadImage(spec.path));
   }
   // A text in a margin is measured as the document is made: in its own font. add_text's
   // block is centred at x whatever its lines' alignment, as the editor's is.
-  await fonts(editorLayers);
+  await fonts(texts);
   const s1 = { w: width, h: height };
-  const { doc, transition, blobs } = recipeDocument(recipe, { s1, source: { assetId, path: originPath }, measure, stickers });
+  const { doc, layout, blobs } = recipeDocument(recipe, { s1, source: { assetId, path: originPath }, measure, stickers });
   const { sid } = photoOf(doc).source;
   return saveDocument(doc, {
-    layout: transition.layoutOf(doc),
+    layout,
     sources: { [sid]: { picture, pixelPath, version: null } },
     blobs,
     pictures: layerDrawer(stickers),

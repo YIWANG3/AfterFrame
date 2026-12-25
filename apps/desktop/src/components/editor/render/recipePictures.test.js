@@ -1,22 +1,24 @@
 // A saved edit opened again: every document of the corpus (testing/saveCorpus.js) put in a
 // recipe with its pictures in edit-assets, read back and given where they are, is laid out
 // and drawn as it was, but for the pictures' own addresses; stored again it is the same
-// recipe, and a tool that writes its layers makes the same pictures of them.
+// recipe, and its pictures put on anew are the same ones.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stableHash } from "../../../../shared/editDocument.mjs";
 import {
   assetPathOf, checkRecipe, createRecipe, mapPictures, picturesToKeep, readRecipe, storedDoc,
 } from "../../../../shared/editRecipe.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { recipeDocument } from "../../../agent/editRecipe";
-import { photoOf } from "../doc/commands";
+import { photoOf, removeNode } from "../doc/commands";
 import { createBlobStore } from "../doc/blobStore";
-import { placedOf } from "../doc/frameCommands";
-import { BASE_STATE, docFromLegacy } from "../doc/testing/v1Edit";
-import { createTransition } from "../doc/transition";
+import { createBoardLayout } from "../doc/boardLayout";
+import { addPlaced, placedOf } from "../doc/frameCommands";
+import { attachNode, attachedAt, newPicture, placedAt } from "../doc/newNodes";
+import { photoDoc } from "../doc/photoDoc";
+import { handwritingOf, inkFields, logoPicture, logoRefOfPicture, pictureRef } from "../doc/pictures";
+import { seenLeaves } from "../doc/seenNodes";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
-import { isStickerLayer } from "../layerStack";
-import { createStickerLayer } from "../textState";
 import { layerDrawer } from "./drawLayers";
 import * as canvas2d from "./executors/canvas2d";
 import { planDocument } from "./renderPlan";
@@ -56,10 +58,13 @@ function opened(recipe) {
 
 // ── What it comes to ─────────────────────────────────────────────────────────
 
-const transitionOf = ({ s1, exif }, blobs) => {
+function layoutOf({ s1, exif }, doc, blobs) {
   const env = corpusEnv(exif);
-  return createTransition({ s1, blobs, env: () => env });
-};
+  return createBoardLayout({ s1, blobs, env: () => env }).layoutOf(doc);
+}
+const isPicture = ({ type }) => type === "image";
+// The address a picture is drawn from.
+const drawnFrom = ({ source, pixels = source, src }, blobs) => src ?? (pixels.kind === "blob" ? blobs.get(pixels.sha1) : pixels.path);
 
 // The LUT's step: a copy of the cut.
 const grade = async (canvas) => {
@@ -75,10 +80,11 @@ const grade = async (canvas) => {
 async function drawn({ s1, depth, exif }, doc, blobs) {
   const r = recorder();
   vi.stubGlobal("document", r.document);
-  const transition = transitionOf({ s1, exif }, blobs);
-  const layout = transition.layoutOf(doc);
-  const stickers = transition.layers(doc).filter(isStickerLayer);
-  const drawer = layerDrawer(new Map(stickers.map((layer) => [layer.stickerPath, r.picture(layer.stickerPath, layer.naturalWidth, layer.naturalHeight)])));
+  const layout = layoutOf({ s1, exif }, doc, blobs);
+  const drawer = layerDrawer(new Map(seenLeaves(doc, layout).filter(isPicture).map((node) => {
+    const from = drawnFrom(node, blobs);
+    return [from, r.picture(from, node.natural.w, node.natural.h)];
+  })));
   const field = depth ? { canvas: Object.assign(document.createElement("canvas"), { width: 48, height: 32 }), fw: 48, fh: 32 } : null;
   const plan = planDocument(doc, layout, { kind: "export" }, { sources: { s1 }, measure: corpusEnv(exif).measure, blobs });
   await canvas2d.run(plan, {
@@ -91,10 +97,22 @@ async function drawn({ s1, depth, exif }, doc, blobs) {
 
 // What the user put on the photo and on the artboard, as it is seen.
 const ownOf = (doc) => [...photoOf(doc).children, ...placedOf(doc)].filter(({ visible }) => visible);
-// What each picture of it is made of. A logo on the artboard is drawn of the layout's picture
-// of it, which a tool writes back as its pixels.
-const picturesOf = (doc) => ownOf(doc).filter(({ type }) => type === "image")
-  .map(({ id, source, generation, pixels, place }) => ({ id, source, generation, ...(place ? null : { pixels }) }));
+const picturesOf = (doc) => ownOf(doc).filter(isPicture);
+
+// A picture as a tool puts on a new one, of what this one says it is. A recipe has none of a
+// camera's logo on the artboard, which is the layout's.
+function madeAnew(node, blobs) {
+  const url = drawnFrom(node, blobs);
+  const { natural } = node;
+  const logoRef = logoRefOfPicture(node);
+  const picture = () => {
+    if (node.generation) return inkFields({ dataUrl: url, natural, handwriting: handwritingOf(node) }, blobs);
+    if (logoRef) return { ...logoPicture(logoRef), ...(node.pixels ? { pixels: pictureRef(url, blobs) } : null), natural };
+    return { source: pictureRef(url, blobs), natural };
+  };
+  const { source: _source, pixels: _pixels, tint: _tint, matte: _matte, generation: _generation, ...where } = node;
+  return { ...where, ...picture() };
+}
 
 async function expectTheSame(entry) {
   const { name, doc, blobs } = entry;
@@ -113,12 +131,9 @@ async function expectTheSame(entry) {
 
   expect(recipeOf(again, none), name).toEqual(recipe);
 
-  // The layers over the photo and beside it taken off, and written as a tool puts on new ones.
-  const transition = transitionOf(entry, none);
-  const layers = transition.layers(again);
-  const own = new Set(ownOf(again).map(({ id }) => id));
-  const without = transition.writeLayers(again, layers.filter(({ id }) => !own.has(id)));
-  const written = transition.writeLayers(without, layers, null, { onBoard: placedOf(again).map(({ id }) => id) });
+  // What is on the photo and beside it taken off, and its pictures put on as new ones.
+  const without = ownOf(again).reduce((left, { id }) => removeNode(left, id), again);
+  const written = picturesOf(again).map((node) => madeAnew(node, none)).reduce((left, node) => (node.place ? addPlaced(left, node) : attachNode(left, node)), without);
   expect(ownOf(without), name).toEqual([]);
   expect(picturesOf(written), name).toEqual(picturesOf(again));
 }
@@ -127,23 +142,28 @@ async function expectTheSame(entry) {
 
 const LOGO = { variant: "wordmark", kind: null, strict: false, color: "#141414" };
 const CAT = `/stickers/${stableHash("cat")}.png`;
-const picture = (stickerPath, more) => createStickerLayer({ stickerPath, naturalWidth: 300, naturalHeight: 100 }, { x: 0.4, y: 0.4, scale: 0.2, ...more });
+const natural = { w: 300, h: 100 };
 const ofTheSession = {
   // The modal's: its ink pixels, the page they were cut of a file, and the picture it was to look like.
-  handwriting: (at) => picture("data:ink", { ...at, handwriting: { rawPath: HANDWRITING.page.path, text: "by hand", prompt: "", refImagePath: "/look.jpg", fill: { mode: "solid", color: "#203080" } } }),
-  "my logo": (at) => picture("data:mine", { ...at, logoRef: { source: "personal", id: "me", color: "#ffffff" } }),
-  "the camera's logo": (at) => picture("data:canon", { ...at, logoRef: LOGO }),
-  "a library sticker": (at) => picture(CAT, at),
-  "a photo of a file": (at) => picture("/pictures/look.jpg", at),
+  handwriting: (blobs) => inkFields({
+    dataUrl: "data:ink", natural, handwriting: { rawPath: HANDWRITING.page.path, text: "by hand", prompt: "", refImagePath: "/look.jpg", fill: { mode: "solid", color: "#203080" } },
+  }, blobs),
+  "my logo": (blobs) => ({ ...logoPicture({ source: "personal", id: "me", color: "#ffffff" }), pixels: pictureRef("data:mine", blobs), natural }),
+  "the camera's logo": (blobs) => ({ ...logoPicture(LOGO), pixels: pictureRef("data:canon", blobs), natural }),
+  "a library sticker": (blobs) => ({ source: pictureRef(CAT, blobs), natural }),
+  "a photo of a file": (blobs) => ({ source: pictureRef("/pictures/look.jpg", blobs), natural }),
 };
 
+// One of them on a photo with margins, and one in the margin under it.
 function sessionEntries(make) {
-  const s1 = { w: 1200, h: 800 };
-  return Object.entries({ "on the photo": { y: 0.4 }, "in the margin": { y: 1.05, scale: 0.1 } }).map(([where, at]) => {
+  const s1 = { w: 1200, h: 800 }; // 1.5 × 1 R
+  const pad = { top: 0.06, right: 0.06, bottom: 0.3, left: 0.06 };
+  const bare = photoDoc({ s1, size: { pad }, artboard: { fill: { kind: "solid", color: "#fafafa" } } });
+  const onPhoto = (node) => attachNode(bare, attachedAt({ ...node, scale: 0.2 }, { x: 0.4, y: 0.4 }, makeFrames(photoOf(bare).geometry, { s1 })));
+  const inMargin = (node) => addPlaced(bare, placedAt(node, { x: pad.left + 0.4 * 1.5, y: pad.top + 1.05 }, { w: 1.62, h: 1.36 }, { width: 0.1 * 1.5, measure: corpusEnv().measure }));
+  return Object.entries({ "on the photo": onPhoto, "in the margin": inMargin }).map(([name, put]) => {
     const blobs = createBlobStore();
-    const canvas = { ...BASE_STATE.canvas, pad: { top: 0.06, right: 0.06, bottom: 0.3, left: 0.06 }, bg: { mode: "solid", color: "#fafafa" } };
-    const doc = docFromLegacy({ editorState: { ...BASE_STATE, canvas }, layers: [make(at)] }, { s1, blobs, env: corpusEnv() });
-    return { name: where, doc, blobs, s1 };
+    return { name, doc: put(newPicture(make(blobs), {}, { id: "picture" })), blobs, s1 };
   });
 }
 
@@ -174,7 +194,7 @@ describe("a saved edit opened again is what it was", () => {
       const again = opened(recipeOf(entry.doc, entry.blobs, moved));
       const stickers = [...moved.keys()].map((path) => ({ id: stableHash(path), path }));
       const [was, is] = [entry.doc, again].map((doc) => (
-        userTemplateFromArtboard(doc, transitionOf(entry, createBlobStore()).layoutOf(doc), { id: "user:9", name: "Again", measure, exif: entry.exif, stickers })
+        userTemplateFromArtboard(doc, layoutOf(entry, doc, createBlobStore()), { id: "user:9", name: "Again", measure, exif: entry.exif, stickers })
       ));
       expect(is, entry.name).toEqual(was);
       expect(is.template.layers.some(({ stickerPath }) => stickerPath), entry.name).toBe(true);

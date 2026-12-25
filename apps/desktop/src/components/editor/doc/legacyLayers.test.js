@@ -3,13 +3,16 @@
 
 import { describe, expect, it } from "vitest";
 import { createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
-import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
 import { resolveArtboard } from "./layout";
 import { legacyFromDoc } from "./legacy";
-import { legacyFromNode, placedAt } from "./legacyLayers";
+import { attachedFromLegacy, boardOf, legacyFromNode, placedAt, placedFromLegacy } from "./legacyLayers";
+import * as made from "./newNodes";
+import { scaledNodeSizes } from "./nodeSizes";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { inkFields, logoPicture, pictureRef } from "./pictures";
 import { EXIF, envOf, measure } from "./testing/todaysFrame";
 
 const S1 = { w: 3000, h: 2000 };
@@ -173,5 +176,88 @@ describe("placedAt", () => {
         expect([w, h]).toEqual([expect.closeTo(0.08, 12), expect.closeTo(0.08, 12)]);
       }
     });
+  });
+});
+
+// The nodes newNodes.js makes, against those these made of a new layer: the same to the last
+// bit, their fields in the same order (a recipe is compared by its text).
+describe("the makers of newNodes.js give what a layer gave", () => {
+  const LOOK = { fontSize: 220, strokeWidth: 2.5, shadowX: -3, glowBlur: 31, rotation: 12, opacity: 70 };
+  const HOW = { rawPath: "/gen/raw.png", text: "东京", prompt: "", styleId: "brush", refImagePath: null, provider: "gemini", model: "m", fill: { mode: "solid", color: "#203080" } };
+  const MINE = { source: "personal", id: "me", color: "#ffffff" };
+  const picture = (stickerPath, more) => createStickerLayer({ stickerPath, naturalWidth: 900, naturalHeight: 600, sourceLabel: "猫" }, { ...LOOK, ...more });
+  const drawn = (more) => ({ natural: { w: 900, h: 600 }, name: "猫", ...more });
+  // What a layer of each kind says, and the maker's node of the same.
+  const KINDS = {
+    "a text": [() => createDefaultLayer({ ...LOOK, id: "n", text: "a b" }), () => made.newText({ ...LOOK, text: "a b" }, { id: "n" })],
+    "a new one's look": [() => createDefaultLayer({ id: "n" }), () => made.newText({ text: "New Text" }, { id: "n" })],
+    "words of the photo's": [
+      () => createDefaultLayer({ ...LOOK, id: "n", text: "R5", tokenSource: { content: "{camera_model}", secondary: true }, strokeMode: "outside" }),
+      () => made.newText({ ...LOOK, text: "R5", bind: { content: "{camera_model}", secondary: true }, strokeMode: "outside" }, { id: "n" }),
+    ],
+    "a picture": [() => picture("/cat.png", { id: "n", scale: 0.18 }), (blobs) => made.newPicture(drawn({ source: pictureRef("/cat.png", blobs) }), { ...LOOK, scale: 0.18 }, { id: "n" })],
+    "handwriting": [
+      () => picture("data:ink", { id: "n", handwriting: HOW }),
+      (blobs) => made.newPicture({ ...inkFields({ dataUrl: "data:ink", natural: { w: 900, h: 600 }, handwriting: HOW }, blobs), name: "猫" }, LOOK, { id: "n" }),
+    ],
+    "a logo": [
+      () => picture("data:mine", { id: "n", logoRef: MINE }),
+      (blobs) => made.newPicture(drawn({ ...logoPicture(MINE), pixels: pictureRef("data:mine", blobs) }), LOOK, { id: "n" }),
+    ],
+  };
+  // Turned, mirrored, cut, straightened, in a photo that is wide and one that is high.
+  const VIEWS = [{ w: 6048, h: 4024 }, { w: 3000, h: 4000 }].flatMap((s1) => [
+    {}, { quarterTurns: 1 }, { quarterTurns: 3, flipX: true }, { quarterTurns: 2, flipY: true }, { crop: { x: 0.13, y: 0.21, width: 0.61, height: 0.47 } },
+    { freeAngle: 7.3, crop: { x: 0.2, y: 0.22, width: 0.5, height: 0.5 } }, { quarterTurns: 1, flipX: true, freeAngle: -12.5, crop: { x: 0.24, y: 0.3, width: 0.41, height: 0.43 } },
+  ].map(({ crop = null, ...turned }) => makeFrames(geometryFromLegacy({ ...turned, normalizedCrop: crop }), { s1 })));
+  const PLACES = [{ x: 0.5, y: 0.5 }, { x: 0.31, y: 0.62 }, { x: 0.07, y: 1.13 }];
+  const same = (node, was, at) => expect(JSON.stringify(node), at).toBe(JSON.stringify(was));
+
+  it.each(Object.entries(KINDS))("on the photo: %s", (_name, [layerOf, nodeOf]) => {
+    const blobs = createBlobStore();
+    for (const frames of VIEWS) {
+      for (const at of PLACES) {
+        const node = made.attachedAt(nodeOf(blobs), at, frames);
+        same(node, attachedFromLegacy({ ...layerOf(), ...at }, frames, { blobs }), JSON.stringify([frames.angle, frames.orient, at]));
+      }
+    }
+  });
+
+  it("on the photo, behind the subject as far", () => {
+    const blobs = createBlobStore();
+    const occlusion = { mask: "depth", invert: false, z: 0.4 };
+    for (const [layerOf, nodeOf] of Object.values(KINDS)) {
+      same(made.attachedAt({ ...nodeOf(blobs), occlusion }, PLACES[1], VIEWS[1]), attachedFromLegacy({ ...layerOf(), ...PLACES[1], zPosition: 0.4 }, VIEWS[1], { blobs }));
+    }
+  });
+
+  it.each(Object.entries(KINDS))("on the artboard, its sizes in R: %s", (_name, [layerOf, nodeOf]) => {
+    const blobs = createBlobStore();
+    for (const pictureSize of [undefined, () => ({ w: 924, h: 324 }), () => null]) {
+      for (const [centre, board] of [[{ x: 0.2, y: 0.1 }, { w: 1.5, h: 1.3 }], [{ x: 0.75, y: 1.21 }, { w: 1.5, h: 1.3 }], [{ x: 1.31, y: 0.66 }, { w: 1.37, h: 1.09 }]]) {
+        const { scale = 0.4 } = layerOf();
+        same(made.placedAt(nodeOf(blobs), centre, board, { width: scale, measure, pictureSize }), placedAt(layerOf(), centre, board, { measure, blobs, pictureSize }));
+      }
+    }
+  });
+
+  it.each(Object.entries(KINDS))("around the photo, over crop, margins, turn, mirror and angle: %s", (_name, [layerOf, nodeOf]) => {
+    const blobs = createBlobStore();
+    for (const frames of VIEWS) {
+      const { s2, s3 } = frames;
+      const short = Math.min(s3.w, s3.h);
+      for (const [left, top, right, bottom] of [[0.05, 0.05, 0.05, 0.18], [0.31, 0, 0.07, 0.6]]) {
+        const layout = { size: { w: s3.w / short + left + right, h: s3.h / short + top + bottom }, photo: { box: { x: left, y: top } } };
+        for (const at of PLACES) {
+          const node = nodeOf(blobs);
+          const sized = { ...node, ...scaledNodeSizes(node, s2.w / short) };
+          const [x, y] = made.contentPoint(at, frames);
+          same(
+            made.placedAt(sized, { x: left + x / short, y: top + y / short }, layout.size, { width: sized.scale, measure }),
+            placedFromLegacy({ ...layerOf(), ...at }, frames, boardOf(layout), { measure, blobs }),
+          );
+        }
+      }
+    }
   });
 });

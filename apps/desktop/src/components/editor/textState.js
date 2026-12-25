@@ -20,7 +20,12 @@ export function skipIdsOf(doc) {
   });
 }
 
-/** The id of a new group. */
+/** The id of a new node of each kind; a logo and handwriting are pictures too. One made here is
+ *  no other's, so it is asked for once for each: before the command that makes the node, which
+ *  can be run twice. */
+export const newTextId = () => `text-${nextId++}`;
+export const newPictureId = () => `sticker-${nextId++}`;
+export const newWashId = () => `overlay-${nextId++}`;
 export const newGroupId = () => `group-${nextId++}`;
 
 /** Which layer an id is of, for what is written to it only later: a document opened
@@ -137,7 +142,7 @@ export const COLOR_SWATCHES = [
 
 // Every preset spreads PRESET_BASE so switching presets fully resets the
 // previous one's look (no leftover bg blocks / strokes / shadows). Field
-// semantics match createDefaultLayer. Designed from a movie-poster /
+// semantics match TEXT_LOOK. Designed from a movie-poster /
 // photo-typography survey — see docs history: DUNE, Blade Runner 2049,
 // 花样年华 (vertical + red), international one-sheets, billing blocks, noir.
 const PRESET_BASE = {
@@ -240,60 +245,98 @@ export const PRESETS = [
   }),
 ];
 
+// ── What a new one looks like ────────────────────────────────────────────────
+// One table for each kind, for the layers made here and the nodes made of them
+// (doc/newNodes.js). Sizes are in 1/1920 of the width they are shown against.
+
+/** A text, but for what it says and where it is. */
+export const TEXT_LOOK = Object.freeze({
+  fontFamily: "Plus Jakarta Sans",
+  fontSize: 120,
+  bold: false,
+  fontWeight: 400,
+  italic: false,
+  underline: false,
+  strikethrough: false,
+  // Tracking is an em fraction (0.05 = 5% of font size); lineHeight is a
+  // multiplier. Both match what drawLayers/frameRender already consume.
+  tracking: 0,
+  lineHeight: 1.2,
+  textCase: "none",
+  align: "center",
+  fillEnabled: true,
+  fillMode: "solid",
+  fillColor: "#ffffff",
+  fillOpacity: 100,
+  gradientFrom: "#ffffff",
+  gradientFromOpacity: 100,
+  gradientTo: "#d2a05a",
+  gradientToOpacity: 100,
+  gradientAngle: GRADIENT_ANGLE,
+  opacity: 100,
+  strokeEnabled: false,
+  strokeColor: "#000000",
+  strokeWidth: 0,
+  bgMode: "none",
+  bgColor: "#000000",
+  bgOpacity: 80,
+  bgPadTop: 15,
+  bgPadRight: 25,
+  bgPadBottom: 15,
+  bgPadLeft: 25,
+  shadow: false,
+  shadowX: 0,
+  shadowY: 4,
+  shadowBlur: 8,
+  shadowColor: "#000000",
+  shadowOpacity: 60,
+  // Outer glow — zero-offset colored blur stacked `glowIntensity` times.
+  glow: false,
+  glowColor: "#ffd76a",
+  glowBlur: 24,
+  glowOpacity: 80,
+  glowIntensity: 2,
+  rotation: 0,
+  preset: null,
+});
+
+/** A picture: a sticker, handwriting, a logo, a cut-out. */
+export const PICTURE_LOOK = Object.freeze({
+  // Its width, a fraction of what it is shown against: one added to a 4000px photo starts at
+  // 4000 * scale wide, whatever its own picture's size.
+  scale: 0.4,
+  rotation: 0,
+  opacity: 100,
+  shadow: false,
+  shadowX: 0,
+  shadowY: 8,
+  shadowBlur: 20,
+  shadowColor: "#000000",
+  shadowOpacity: 60,
+  // Runtime outline — stacks on top of whatever was baked into the PNG.
+  // 0 = no extra outline.
+  outlineWidth: 0,
+  outlineColor: "#ffffff",
+  outlineOpacity: 100,
+  // Outer glow — zero-offset colored blur stacked `glowIntensity` times.
+  glow: false,
+  glowColor: "#ffd76a",
+  glowBlur: 24,
+  glowOpacity: 80,
+  glowIntensity: 2,
+});
+
+/** A wash: what normalizeScrim makes of one that says nothing. */
+export const WASH_LOOK = Object.freeze(normalizeScrim({}));
+
 export function createDefaultLayer(overrides = {}) {
   return {
-    id: `text-${nextId++}`,
+    id: newTextId(),
     type: "text",
     text: "New Text",
-    fontFamily: "Plus Jakarta Sans",
-    fontSize: 120,
-    bold: false,
-    fontWeight: 400,
-    italic: false,
-    underline: false,
-    strikethrough: false,
-    // Tracking is an em fraction (0.05 = 5% of font size); lineHeight is a
-    // multiplier. Both match what drawLayers/frameRender already consume.
-    tracking: 0,
-    lineHeight: 1.2,
-    textCase: "none",
-    align: "center",
-    fillEnabled: true,
-    fillMode: "solid",
-    fillColor: "#ffffff",
-    fillOpacity: 100,
-    gradientFrom: "#ffffff",
-    gradientFromOpacity: 100,
-    gradientTo: "#d2a05a",
-    gradientToOpacity: 100,
-    gradientAngle: GRADIENT_ANGLE,
-    opacity: 100,
-    strokeEnabled: false,
-    strokeColor: "#000000",
-    strokeWidth: 0,
-    bgMode: "none",
-    bgColor: "#000000",
-    bgOpacity: 80,
-    bgPadTop: 15,
-    bgPadRight: 25,
-    bgPadBottom: 15,
-    bgPadLeft: 25,
-    shadow: false,
-    shadowX: 0,
-    shadowY: 4,
-    shadowBlur: 8,
-    shadowColor: "#000000",
-    shadowOpacity: 60,
-    // Outer glow — zero-offset colored blur stacked `glowIntensity` times.
-    glow: false,
-    glowColor: "#ffd76a",
-    glowBlur: 24,
-    glowOpacity: 80,
-    glowIntensity: 2,
     x: 0.5,
     y: 0.5,
-    rotation: 0,
-    preset: null,
+    ...TEXT_LOOK,
     // Depth occlusion: 1.0 = always in front (no occlusion); lower = sits deeper
     // in the scene. Pixels with depth > zPosition occlude the text.
     zPosition: 1.0,
@@ -344,7 +387,7 @@ export function pickTextStyle(layer) {
 // font-related is N/A.
 export function createStickerLayer({ stickerPath, naturalWidth, naturalHeight, sourceLabel }, overrides = {}) {
   return {
-    id: `sticker-${nextId++}`,
+    id: newPictureId(),
     type: "sticker",
     stickerPath,
     naturalWidth: naturalWidth || 0,
@@ -352,29 +395,7 @@ export function createStickerLayer({ stickerPath, naturalWidth, naturalHeight, s
     sourceLabel: sourceLabel || null,
     x: 0.5,
     y: 0.5,
-    // `scale` here is "size relative to image width" — 0..1 — so a sticker added
-    // to a 4000px image starts at 4000 * scale wide. Lets stickers feel similar
-    // sized regardless of source image dimensions.
-    scale: 0.4,
-    rotation: 0,
-    opacity: 100,
-    shadow: false,
-    shadowX: 0,
-    shadowY: 8,
-    shadowBlur: 20,
-    shadowColor: "#000000",
-    shadowOpacity: 60,
-    // Runtime outline — stacks on top of whatever was baked into the PNG.
-    // 0 = no extra outline.
-    outlineWidth: 0,
-    outlineColor: "#ffffff",
-    outlineOpacity: 100,
-    // Outer glow — zero-offset colored blur stacked `glowIntensity` times.
-    glow: false,
-    glowColor: "#ffd76a",
-    glowBlur: 24,
-    glowOpacity: 80,
-    glowIntensity: 2,
+    ...PICTURE_LOOK,
     zPosition: 1.0,
     ...overrides,
   };
@@ -397,7 +418,7 @@ export function createOverlayLayer(overrides = {}) {
   const { id, type, sourceLabel, ...scrim } = overrides || {};
   const normalized = normalizeScrim(scrim);
   return {
-    id: id || `overlay-${nextId++}`,
+    id: id || newWashId(),
     type: type || "overlay",
     sourceLabel: sourceLabel || "Overlay",
     mode: normalized.mode,
