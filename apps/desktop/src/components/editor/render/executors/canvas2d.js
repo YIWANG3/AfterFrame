@@ -312,7 +312,7 @@ function paintContent(plan, assets, ctx, image, camera) {
     smooth(ctx);
     composeArtboard(ctx, {
       W: size.w, H: size.h, contentRect: { x: place.x, y: place.y, width: place.w, height: place.h }, short: image.short, photo: content,
-      bg: plan.fill.bg, photoStyle: image.style,
+      fill: plan.fill.fill, photoStyle: image.style,
       mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null, limit,
     });
     releaseCanvasImage(content);

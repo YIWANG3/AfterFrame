@@ -12,6 +12,7 @@ import { Link2, Link2Off, RectangleHorizontal, RectangleVertical } from "lucide-
 import { Chip, NumberInput, SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
+import { fillOfBg } from "../../doc/frameCommands";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
@@ -70,7 +71,7 @@ export default function ArtboardSection({
   const bgColor = bg?.color || "#ffffff";
   const grad = bg?.gradient || DEFAULT_GRAD;
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
-  const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
+  const swatchBg = bgToCss(fillOfBg(photoBg ? { color: bgColor } : (bg || { color: bgColor })));
   // A ratio the other way round lights the cell it is the other way of.
   const lit = (key) => (orientation ? orientation.cell === (key || "photo") : aspectWords(aspect) === key);
   const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;

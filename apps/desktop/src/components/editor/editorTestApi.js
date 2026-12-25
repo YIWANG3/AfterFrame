@@ -18,12 +18,12 @@ import { validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer, quadOfBox } from "./doc/boardLayers";
 import { boxAbout, nodeSize } from "./doc/boxes";
+import { backgroundMode } from "./doc/canvasCommands";
 import { boardOf, patchBoard, photoOf, setNodeFields, setOcclusion } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { applyTemplate, componentOf, frameOf } from "./doc/frameCommands";
 import { deleteNodes, orderSiblings } from "./doc/layerCommands";
 import { resolveArtboard } from "./doc/layout";
-import { fillToLegacy } from "./doc/legacy";
 import { childrenOf, isShownIn, leavesOf, placeIn } from "./doc/nodeTree";
 import { photoDoc } from "./doc/photoDoc";
 import { projectAttached } from "./doc/projectLayers";
@@ -189,7 +189,7 @@ function drawFramedAt(h, plan, backing, tier) {
   if (!draft?.width) {
     throw new Error(tier === "roi" ? "renderPreviewAt: there is no sharp raster for the crop to draw from" : "renderPreviewAt: the artboard has no picture of the photo yet");
   }
-  const palette = plan.fill.bg?.mode === "palette" ? h.palette?.get() : undefined;
+  const palette = backgroundMode(plan.fill.fill) === "palette" ? h.palette?.get() : undefined;
   if (palette === null) throw new Error("renderPreviewAt: the photo's colours are not read yet");
   let camera = cameraOf(plan, h.contentDims);
   if (camera) {
@@ -442,8 +442,8 @@ async function paletteRead(latest, caller, timeoutMs = 5000) {
   const deadline = performance.now() + timeoutMs;
   for (;;) {
     const h = latest();
-    const fill = h.docFramed ? fillToLegacy(boardOf(h.editRef.current.doc).fill) : null;
-    if (fill?.mode !== "palette" || !h.palette || h.palette.ready) return;
+    const fill = h.docFramed ? boardOf(h.editRef.current.doc).fill : null;
+    if (backgroundMode(fill) !== "palette" || !h.palette || h.palette.ready) return;
     if (performance.now() > deadline) throw new Error(`${caller}: the photo's colours had not been read after ${timeoutMs} ms`);
     await nextTask();
   }

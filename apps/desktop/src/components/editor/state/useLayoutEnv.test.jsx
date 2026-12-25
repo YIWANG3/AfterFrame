@@ -542,7 +542,7 @@ describe("the photo read before a background made from it", () => {
   ])("by prepare, the artboard under a template's text %s, once the photo is under its LUT", async (_where, reads, photos) => {
     await show({ doc: docOf(), ...grading() });
     await later();
-    const board = { reads, bg: { mode: "blur" } };
+    const board = { reads, fill: { kind: "derived", mode: "blur" } };
     let prepared;
     env.prepare(() => docOf([TEXT], { sampled: board })).then((given) => { prepared = given; });
     for (let i = 0; i < 4; i++) await later(1);

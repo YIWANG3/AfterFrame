@@ -21,7 +21,7 @@ import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personal
 import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightness } from "../render/sampleBase";
 import { photoOf } from "../doc/commands";
-import { addPlaced, frameOf, hasCameraLogo } from "../doc/frameCommands";
+import { addPlaced, fillOfBg, frameOf, hasCameraLogo } from "../doc/frameCommands";
 import { exportScaleOf } from "../doc/layout";
 import { placedAt } from "../doc/legacyLayers";
 import { isShownIn, leavesOn } from "../doc/nodeTree";
@@ -113,7 +113,7 @@ export function useFramePlacement({
       const photoAt = (where) => ofPhoto?.(where) ?? 1;
       if (onPhoto) return photoAt(spot);
       const colors = bg?.mode === "palette" ? await paletteColors() : null;
-      return marginLightness({ geom, layout: geom, bg, palette: () => colors, photoLight: photoAt }, spot);
+      return marginLightness({ geom, layout: geom, fill: fillOfBg(bg), palette: () => colors, photoLight: photoAt }, spot);
     };
     // A bar is in what of a margin is outside a camera's body; with none, things go on the photo.
     const around = bandEdge(layout.bands) ? insideBands(geom, layout.bands) : geom;

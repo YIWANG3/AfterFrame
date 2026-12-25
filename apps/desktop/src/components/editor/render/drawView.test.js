@@ -49,7 +49,7 @@ describe("drawFramed", () => {
       const byHand = r.document.createElement("canvas");
       composeArtboard(byHand.getContext("2d"), {
         W: backing.W, H: backing.H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft,
-        bg: plan.fill.bg, photoStyle: style, mockup, palette,
+        fill: plan.fill.fill, photoStyle: style, mockup, palette,
       });
       const [first, second] = [r.nameOf(drawn), r.nameOf(byHand)].map((canvas) => callsOn(`${canvas}.ctx`));
       expect(first.length, name).toBeGreaterThan(2);
@@ -66,7 +66,7 @@ describe("drawFramed", () => {
 
   it("makes no canvas past `limit` where one is given (the stage's window): the photo blurred behind a frame from a smaller copy; Chromium's where none is", () => {
     const plan = viewOf("frame/bar-id/3x2", 1);
-    const blurred = { ...plan, fill: { ...plan.fill, bg: { ...plan.fill.bg, mode: "blur", blur: 2 } } };
+    const blurred = { ...plan, fill: { ...plan.fill, fill: { kind: "derived", mode: "blur", blur: 2 } } };
     const backing = { W: 6000, H: 4000 };
     const limit = { area: 16e6, edge: 4096 };
     // The canvases drawFramed made, as large as they were made.

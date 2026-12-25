@@ -236,7 +236,7 @@ describe("photoPalette", () => {
     const source = photo();
     const stops = [];
     const ctx = { createLinearGradient: () => ({ addColorStop: (_, colour) => stops.push(colour) }), fillRect() {} };
-    drawCanvasBackground(ctx, { mode: "palette" }, { W: 10, H: 10, source, short: 10 });
+    drawCanvasBackground(ctx, { kind: "derived", mode: "palette" }, { W: 10, H: 10, source, short: 10 });
     const css = (hex) => `rgba(${rgbOf(hex).join(",")},1)`;
     const palette = photoPalette(source);
     expect(stops).toEqual([css(palette.top), css(palette.bottom)]);
@@ -309,8 +309,8 @@ describe("the photo-colour background", () => {
     vi.stubGlobal("document", r.document);
     const ctx = document.createElement("canvas").getContext("2d");
     const palette = { top: "#112233", bottom: "#ddaa44" };
-    const bg = { mode: "palette", angle: 0 };
-    drawCanvasBackground(ctx, bg, { W: 300, H: 200, source: untouchable, short: 100, palette });
+    const fill = { kind: "derived", mode: "palette", angle: 0 };
+    drawCanvasBackground(ctx, fill, { W: 300, H: 200, source: untouchable, short: 100, palette });
     expect(r.log.slice(1)).toEqual([
       ["c0.ctx", "createLinearGradient", "g0", 150, 200, 150, 0],
       ["g0", "addColorStop", 0, "rgba(17,34,51,1)"],
@@ -320,9 +320,38 @@ describe("the photo-colour background", () => {
     ]);
     // The same without a photo at all; without the colours, it takes the photo's.
     const before = r.log.length;
-    drawCanvasBackground(ctx, bg, { W: 300, H: 200, short: 100, palette });
+    drawCanvasBackground(ctx, fill, { W: 300, H: 200, short: 100, palette });
     expect(r.log.length - before).toBe(5);
-    expect(() => drawCanvasBackground(ctx, bg, { W: 300, H: 200, source: untouchable, short: 100 })).toThrow("read ");
+    expect(() => drawCanvasBackground(ctx, fill, { W: 300, H: 200, source: untouchable, short: 100 })).toThrow("read ");
+  });
+});
+
+describe("an artboard's background", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // What a rectangle over the whole artboard is filled with.
+  const filledWith = (fill) => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    drawCanvasBackground(document.createElement("canvas").getContext("2d"), fill, { W: 300, H: 200, short: 100 });
+    return r.log.slice(1);
+  };
+
+  it("is its colour, its gradient from end to end, and white where it has none", () => {
+    expect(filledWith({ kind: "solid", color: "#d8c7a1" })).toEqual([["c0.ctx", "fillStyle", "#d8c7a1"], ["c0.ctx", "fillRect", 0, 0, 300, 200]]);
+    expect(filledWith({ kind: "gradient", color: "#d8c7a1", gradient: { from: "#000000", to: "#ffffff", angle: 0 } })).toEqual([
+      ["c0.ctx", "createLinearGradient", "g0", 150, 200, 150, 0],
+      ["g0", "addColorStop", 0, "rgba(0,0,0,1)"],
+      ["g0", "addColorStop", 1, "rgba(255,255,255,1)"],
+      ["c0.ctx", "fillStyle", "g0"],
+      ["c0.ctx", "fillRect", 0, 0, 300, 200],
+    ]);
+    expect(filledWith(null)).toEqual([["c0.ctx", "fillStyle", "#ffffff"], ["c0.ctx", "fillRect", 0, 0, 300, 200]]);
+  });
+
+  // White would hide a caller that gives it under another name.
+  it("has to be said", () => {
+    expect(() => filledWith(undefined)).toThrow("with its fill");
   });
 });
 

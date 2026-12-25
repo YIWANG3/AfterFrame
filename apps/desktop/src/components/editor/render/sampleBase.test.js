@@ -18,7 +18,7 @@ import { EXIF, MOCKUP_CHOICES, differences, envOf, savedTemplate, stubbedDocumen
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { geometry } from "./frameRender";
 import { withMockupFor } from "./mockupRender";
-import { createSampleBase, drawSampledBoard, marginLightOn, sampledSize } from "./sampleBase";
+import { createSampleBase, drawSampledBoard, marginLightOn, marginLightness, sampledSize } from "./sampleBase";
 import { recorder } from "./testing/recordingContext";
 
 const CANON = EXIF["Canon R5"];
@@ -249,6 +249,16 @@ describe("how light a margin made from the photo is", () => {
     expect(at(-0.05)).toBeCloseTo(1, 9);
     expect(at(0.65)).toBeCloseTo(0.5, 9);
     expect(at(1.35)).toBeCloseTo(0, 9);
+  });
+
+  // A solid or a gradient one is told by the fill alone, none is white; one not given is a caller's slip.
+  it("is told by a fill that is not made of it, and by none, but not by one that is not given", () => {
+    const geom = { top: 0, left: 0, outW: 100, outH: 100, contentW: 100, contentH: 80 };
+    const of = (fill) => marginLightness({ geom, layout: geom, fill, palette: () => null, photoLight: () => 0.5 }, { cx: 50, cy: 90, width: 10, height: 10 });
+    const fromTo = (from, to) => ({ kind: "gradient", color: "#ffffff", gradient: { from, to, angle: 180 } });
+    expect([of({ kind: "solid", color: "#000000" }), of(fromTo("#000000", "#000000")), of(null)]).toEqual([0, 0, expect.closeTo(1, 9)]);
+    expect(of(fromTo("#000000", "#ffffff"))).toBeCloseTo(0.5, 9);
+    expect(() => of(undefined)).toThrow("fill");
   });
 
   it("is of some pixels at least", () => {
@@ -617,12 +627,14 @@ describe("the artboard read before it is asked for", () => {
     expect(s.base.marginLight(RECT, { fill: doc.artboards[0].fill, layout: resolveArtboard(doc, env) })).toBeCloseTo(0.9 * 0.94, 2);
   });
 
-  it("of a background of the photo's colours, reads the photo for them first", async () => {
+  it("of a background of the photo's colours, reads the photo for them first, and is drawn with what was read", async () => {
     const s = store();
     const board = boardOf(framed(template("overlay-exif"), SIZE, { bg: COLORS }));
     expect(board.reads.picture).toBe(true);
     await s.base.readPicture({ board, photoKey: "p1", cut: s.cut });
     expect([s.copied.length, s.changes]).toEqual([2, 2]);
+    // Drawn without them, it would have them read off the photo there, which is on the GPU.
+    expect(gpuReads).toBe(0);
     s.update(board);
     expect(s.base.isBehind()).toBe(false);
   });

@@ -43,7 +43,7 @@ export function framedKeyOf(plan, draftKey, camera) {
   return [
     draftKey,
     inSteps(h, w), inSteps(place.x, w), inSteps(place.y, h), inSteps(place.w, w), inSteps(place.h, h),
-    JSON.stringify([plan.fill.bg || null, imageOf(plan).style || null, camera?.spec || null]),
+    JSON.stringify([plan.fill.fill || null, imageOf(plan).style || null, camera?.spec || null]),
   ].join("|");
 }
 

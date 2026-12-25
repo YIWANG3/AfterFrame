@@ -135,7 +135,7 @@ function lightOfFlat(fill) {
   if (fill?.kind !== "gradient" || !fill.gradient) return backgroundLightness({ color: inWords(fill?.color) });
   const { from, to, stops } = fill.gradient;
   const colors = Array.isArray(stops) && stops.length ? stops.map((stop) => stop?.color) : [from, to];
-  return backgroundLightness({ mode: "gradient", gradient: { stops: colors.map((color) => ({ color: inWords(color) })) } });
+  return backgroundLightness({ kind: "gradient", gradient: { stops: colors.map((color) => ({ color: inWords(color) })) } });
 }
 
 // A document may have anything for a colour (a logo's tint is checked).

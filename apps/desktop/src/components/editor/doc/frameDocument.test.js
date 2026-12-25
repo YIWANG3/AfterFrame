@@ -80,7 +80,7 @@ describe("frameDocument", () => {
     const bar = FRAME_TEMPLATES.find(({ id }) => id === "bar-id");
     const black = frameDocument({ base: recipeBase(s1), template: bar, options: { background: "#000000" }, exif, env, target: EXPORT, sources: sourcesOf(s1) });
     expect(boardOf(black.doc).fill).toEqual({ kind: "solid", color: "#000000" });
-    expect(black.plan.fill.bg).toMatchObject({ mode: "solid", color: "#000000" });
+    expect(black.plan.fill.fill).toMatchObject({ kind: "solid", color: "#000000" });
     // Its text in colours that read on it, as the editor gives them (frameColors).
     const model = black.layout.resolved.frame.find(({ element }) => element === "model");
     const ink = bar.elements.find(({ key }) => key === "model").style?.color ?? "#141414";

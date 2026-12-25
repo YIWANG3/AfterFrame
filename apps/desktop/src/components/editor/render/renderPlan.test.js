@@ -14,7 +14,6 @@ import { rotateArtboard } from "../doc/artboardCommands";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
 import { cameraOf, exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
-import { fillToLegacy } from "../doc/legacy";
 import { withChildren } from "../doc/nodeTree";
 import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
@@ -77,7 +76,7 @@ function todays({ doc, s1 }, transition) {
   return {
     ids: layers.map(({ id }) => id),
     edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop },
-    padActive, bg: fillToLegacy(fill), style: padActive ? style : null, camera: padActive && asset ? mockup : null,
+    padActive, fill, style: padActive ? style : null, camera: padActive && asset ? mockup : null,
     depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1) ? { feather: featherOf(doc) } : null,
     size, place,
   };
@@ -96,7 +95,7 @@ describe("a document's render plan", () => {
         const at = entry.name;
         // What is drawn, in the order it is drawn: the strong invariant of R2's C1.
         expect(drawOrder(plan), at).toEqual(today.ids);
-        expect(plan.fill, at).toEqual({ drawn: today.padActive, bg: today.bg });
+        expect(plan.fill, at).toEqual({ drawn: today.padActive, fill: today.fill });
         expect(image.style, at).toEqual(today.style);
         expect(plan.ops.find(({ op }) => op === "camera")?.spec ?? null, at).toEqual(today.camera);
         expect(image.source.edit, at).toEqual(today.edit);
@@ -386,7 +385,7 @@ describe("a document's render plan", () => {
           const at = `${name} ${target.stage}`;
           const plan = planDocument(entry.doc, layout, { kind: "layer", ...target }, { sources: sourcesOf(entry) });
           expect(plan.ops.map(({ op }) => op), at).toEqual(["image"]);
-          expect(plan.fill, at).toEqual({ drawn: false, bg: null });
+          expect(plan.fill, at).toEqual({ drawn: false, fill: null });
           expect(plan.encode, at).toBeNull();
           expect(drawOrder(plan), at).toEqual([]);
           const image = imageOf(plan);

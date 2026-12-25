@@ -148,14 +148,14 @@ export function angledLinearGradient(ctx, g, W, H, opts) {
   return grad;
 }
 
-// Canvas background (the border area) → a CSS value, for the border controls'
+// An artboard's fill (the border area) → a CSS value, for the border controls'
 // swatch. Solid color or a linear gradient (same angle convention as text
 // gradients: 0deg = up).
-export function bgToCss(bg) {
-  if (bg?.mode === "gradient" && bg.gradient) {
-    return gradientToCss(bg.gradient, { fromDefault: "#ffffff", toDefault: "#000000" });
+export function bgToCss(fill) {
+  if (fill?.kind === "gradient" && fill.gradient) {
+    return gradientToCss(fill.gradient, { fromDefault: "#ffffff", toDefault: "#000000" });
   }
-  return bg?.color || "#ffffff";
+  return fill?.color || "#ffffff";
 }
 
 // ── Overlay / scrim ─────────────────────────────────────────────────────────

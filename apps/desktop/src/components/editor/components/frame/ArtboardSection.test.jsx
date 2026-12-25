@@ -36,6 +36,21 @@ function section(props = {}) {
 const litChips = (chips) => Object.entries(chips).filter(([, props]) => props.on).map(([key]) => key);
 const litCells = (cells) => cells.filter(({ active }) => active).map(({ key }) => key);
 
+// The artboard as it is drawn, but of one made from the photo: its own colour, which is what
+// the picker behind it is of.
+describe("the background's swatch", () => {
+  const swatchOf = (bg) => elementsOf(section({ bg }).host.tree).find((el) => el.props?.title === "text.editColor").props.style.background;
+  const gradient = { from: "#112233", to: "#445566", angle: 90 };
+  it.each([
+    ["none", null, "#ffffff"],
+    ["a colour", { mode: "solid", color: "#123456" }, "#123456"],
+    ["a colour, with the gradient it had before", { mode: "solid", color: "#123456", gradient }, "#123456"],
+    ["a gradient", { mode: "gradient", color: "#123456", gradient }, "linear-gradient(90deg, rgba(17,34,51,1) 0%, rgba(68,85,102,1) 100%)"],
+    ["the photo blurred, with the gradient it had before", { mode: "blur", color: "#123456", gradient }, "#123456"],
+    ["the photo's colours", { mode: "palette" }, "#ffffff"],
+  ])("is of %s", (_name, bg, css) => expect(swatchOf(bg)).toBe(css));
+});
+
 describe("the artboard's ratio", () => {
   it("lights the cell the artboard is, and that cell the other way round with the button pressed", () => {
     const upright = section({ aspect: "4:5", orientation: { cell: "4:5", inverted: false } });

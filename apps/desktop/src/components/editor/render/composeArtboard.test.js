@@ -6,6 +6,7 @@ import {
   averageBlocks, bgBlurPx, clipToPhoto, drawBlurredCover, drawPhotoShadow, paletteFromPixels, paletteGradient,
 } from "./frameBackdrop";
 import { composeArtboard } from "./composeArtboard";
+import { fillOfBg } from "../doc/frameCommands";
 import { mockupHidesPhoto } from "./mockupLayout";
 import { drawMockup } from "./mockupRender";
 import { geometry } from "./frameRender";
@@ -136,7 +137,7 @@ describe("composeArtboard", () => {
         const { ctx } = artboard(r);
         if (now) {
           composeArtboard(ctx, {
-            W: 900, H: 700, contentRect, short: 399, photo: r.photo, bg, photoStyle,
+            W: 900, H: 700, contentRect, short: 399, photo: r.photo, fill: fillOfBg(bg), photoStyle,
             mockup: asset && { asset, spec: mockup, image: camera.image },
           });
         } else {
@@ -157,7 +158,7 @@ describe("composeArtboard", () => {
     const { ctx } = artboard(r);
     composeArtboard(ctx, {
       W: 900, H: 700, contentRect: { x: 0, y: 0, width: 601, height: 399 }, short: 399, photo: r.photo,
-      bg: BACKGROUNDS["the photo's colours"], palette: { top: "#112233", bottom: "#ddaa44" },
+      fill: fillOfBg(BACKGROUNDS["the photo's colours"]), palette: { top: "#112233", bottom: "#ddaa44" },
     });
     expect(r.log.filter(([, method]) => method === "drawImage" || method === "getImageData").map(([on, method]) => [on, method]))
       .toEqual([["c0.ctx", "drawImage"]]); // the photo itself
@@ -175,7 +176,7 @@ describe("composeArtboard", () => {
       const asset = mockup && mockupById(mockup.id);
       const photoRect = { x: 0.4, y: 0.7, width: 601.5, height: 399.25 };
       composeArtboard(ctx, {
-        W: 900, H: 700, contentRect: { x: 61.7, y: 80.25, width: 601, height: 399 }, short: 399, photo: r.photo, photoRect, bg, photoStyle,
+        W: 900, H: 700, contentRect: { x: 61.7, y: 80.25, width: 601, height: 399 }, short: 399, photo: r.photo, photoRect, fill: fillOfBg(bg), photoStyle,
         mockup: asset && { asset, spec: mockup, image: camera.image },
       });
       const ofPhoto = r.log.filter(([, method, source]) => method === "drawImage" && source === "photo");
@@ -193,7 +194,7 @@ describe("composeArtboard", () => {
         const { ctx } = artboard(r);
         if (now) {
           composeArtboard(ctx, {
-            W: 900, H: 700, contentRect, short: 399, photo: r.photo, bg: BACKGROUNDS["a colour"], photoStyle: null,
+            W: 900, H: 700, contentRect, short: 399, photo: r.photo, fill: fillOfBg(BACKGROUNDS["a colour"]), photoStyle: null,
             mockup: { asset, spec: mockup, image: null },
           });
         } else {
@@ -282,7 +283,7 @@ describe("composeArtboard's calls, as they are today", () => {
       const asset = mockup && mockupById(mockup.id);
       composeArtboard(artboard(r).ctx, {
         W: 900, H: 700, contentRect: { x: 61.7, y: 80.25, width: 601, height: 399 }, short: 399, photo: r.photo,
-        bg, photoStyle, mockup: asset && { asset, spec: mockup, image: camera.image }, palette,
+        fill: fillOfBg(bg), photoStyle, mockup: asset && { asset, spec: mockup, image: camera.image }, palette,
       });
       const log = JSON.parse(JSON.stringify(r.inFull()));
       seen[name] = log;
@@ -307,7 +308,7 @@ describe("the inner border", () => {
     const r = record();
     const asset = mockup && mockupById(mockup.id);
     composeArtboard(artboard(r).ctx, {
-      W: 900, H: 700, contentRect: rect, short: 399, photo: r.photo, bg: BACKGROUNDS["a colour"], photoStyle,
+      W: 900, H: 700, contentRect: rect, short: 399, photo: r.photo, fill: fillOfBg(BACKGROUNDS["a colour"]), photoStyle,
       mockup: asset && { asset, spec: mockup, image: camera.image },
     });
     return JSON.parse(JSON.stringify(r.log));

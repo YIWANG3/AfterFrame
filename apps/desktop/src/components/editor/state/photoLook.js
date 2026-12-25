@@ -3,9 +3,8 @@
 // of a background that is made of it. A picture is put in place of another only once all of
 // that is there, so that no frame has the one without the other.
 
-import { lutOf } from "../doc/canvasCommands";
+import { backgroundMode, lutOf } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
-import { fillToLegacy } from "../doc/legacy";
 import { leavesOn } from "../doc/nodeTree";
 import { sourceIdOf } from "../doc/photoSources";
 import { editOf } from "../render/editOf";
@@ -29,7 +28,7 @@ export function lookOf(doc, { picture, pixelPath, wantsColors }) {
     lut: lutOf(adjustments),
     turns: { quarterTurns, flipX, flipY, freeAngle, crop: geometry.crop, overflow: geometry.overflow },
     hasDepth: leavesOn(doc, "photo").some(isBehind),
-    hasColors: wantsColors || fillToLegacy(boardOf(doc).fill)?.mode === "palette",
+    hasColors: wantsColors || backgroundMode(boardOf(doc).fill) === "palette",
   };
 }
 

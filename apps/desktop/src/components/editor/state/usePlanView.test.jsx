@@ -112,7 +112,7 @@ describe("in a frame", () => {
     const key = framedKeyOf(plan, "d", null);
     const moved = { ...plan, ops: plan.ops.map((op) => (op.op === "image" ? { ...op, place: { ...op.place, y: op.place.y + plan.size.h / 50 } } : op)) };
     expect(framedKeyOf(moved, "d", null)).not.toBe(key);
-    expect(framedKeyOf({ ...plan, fill: { ...plan.fill, bg: { color: "#123456" } } }, "d", null)).not.toBe(key);
+    expect(framedKeyOf({ ...plan, fill: { ...plan.fill, fill: { kind: "solid", color: "#123456" } } }, "d", null)).not.toBe(key);
     expect(framedKeyOf(plan, "d", { spec: { id: "a" } })).not.toBe(key);
     // Not its size: a plan at another scale is the same picture.
     const scaled = { ...plan, size: { w: plan.size.w * 3, h: plan.size.h * 3 } };

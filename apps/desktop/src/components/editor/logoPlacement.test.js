@@ -60,7 +60,7 @@ describe("where my logo goes", () => {
   it("reads a background's lightness to choose black or white", () => {
     expect(backgroundLightness({ color: "#ffffff" })).toBeCloseTo(1, 6);
     expect(backgroundLightness({ color: "#0c0c0c" })).toBeLessThan(0.1);
-    expect(backgroundLightness({ mode: "gradient", gradient: { from: "#000000", to: "#ffffff" } })).toBeCloseTo(0.5, 6);
+    expect(backgroundLightness({ kind: "gradient", gradient: { from: "#000000", to: "#ffffff" } })).toBeCloseTo(0.5, 6);
     expect(backgroundLightness(null)).toBeCloseTo(1, 6); // a margin with no colour set is white
   });
 

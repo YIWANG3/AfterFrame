@@ -153,12 +153,12 @@ const plainOf = (key, photo = { width: 1000, height: 600, of: key }) => ({
 // size) unless said. `drawn` false: nothing around the photo (the split tool's stand-in of a
 // photo without a frame).
 const near = (v) => Math.round(v * 1e6) / 1e6;
-function planOf({ rect, contentRect, bg, photoStyle, mockup, drawn = true, w = 2400 }) {
+function planOf({ rect, contentRect, fill, photoStyle, mockup, drawn = true, w = 2400 }) {
   const k = w / rect.width;
   const asset = mockup ? cameras.assets[mockup.id] : null;
   return {
     size: { w, h: near(rect.height * k) },
-    fill: { drawn, bg },
+    fill: { drawn, fill },
     ops: [
       ...(asset ? [{ op: "camera", spec: mockup, asset }] : []),
       {
@@ -176,7 +176,7 @@ let handle;
 let props;
 // The background of the plan at the photo's own size under the lattice's past the caps: the
 // same, marked, so that what is drawn of which is seen.
-const under = (bg) => bg && { ...bg, under: true };
+const under = (fill) => fill && { ...fill, under: true };
 // The props of before the plan (a background, a style, a camera and the draft given
 // one by one), as usePlanView makes them into a view. `lattice`: on the export's lattice
 // (R5's C5b), the plan at the box's width in the screen's px and the box exact
@@ -184,12 +184,12 @@ const under = (bg) => bg && { ...bg, under: true };
 // (C6b-2) with the plan at the photo's own size `under` it, 6000 px across.
 const show = (patch = {}) => {
   props = { ...props, ...patch };
-  const { contentDims, bg, photoStyle, mockup, plain, drawn, paletteRead = true, lattice = false, taller = 0, rect, ...rest } = props;
+  const { contentDims, fill, photoStyle, mockup, plain, drawn, paletteRead = true, lattice = false, taller = 0, rect, ...rest } = props;
   const dpr = window.devicePixelRatio;
   const plan = planOf({ ...props, ...(lattice && { w: Math.round(rect.width * dpr) }) });
   if (lattice) plan.size.h += taller;
   const box = lattice ? stageBoxOf(rect, plan, dpr, { on: true }) : rect;
-  const view = framedViewOf(plan, { draft: plain, contentDims, underPlan: box?.windowed ? planOf({ ...props, bg: under(bg), w: 6000 }) : null });
+  const view = framedViewOf(plan, { draft: plain, contentDims, underPlan: box?.windowed ? planOf({ ...props, fill: under(fill), w: 6000 }) : null });
   const palette = { key: `palette:${plain.key}:${paletteRead}`, ready: paletteRead, get: paletteRead ? plain.palette : () => null };
   const artboard = <PlanCanvas ref={handle} mode="artboard" view={view} palette={palette} rect={box} {...rest} />;
   return act(async () => root.render(strict ? <StrictMode>{artboard}</StrictMode> : artboard));
@@ -212,7 +212,7 @@ beforeEach(() => {
   Object.assign(cameras, { assets: { a: { id: "a", ...shape }, b: { id: "b", ...shape } }, loaded: {}, waiting: {} });
   container = stubDocument();
   root = createRoot(container);
-  props = { ...view(), contentDims: { width: 2000, height: 1200 }, bg: { color: "#fff" }, photoStyle: null, mockup: null, plain: plainOf("photo") };
+  props = { ...view(), contentDims: { width: 2000, height: 1200 }, fill: { kind: "solid", color: "#fff" }, photoStyle: null, mockup: null, plain: plainOf("photo") };
   depthDraws.length = 0;
 });
 afterEach(async () => {
@@ -228,15 +228,15 @@ describe("what is drawn", () => {
     expect(composed).toHaveLength(1);
     expect(last()).toEqual({
       W: 1200, H: 1000, contentRect: { x: 100, y: 100, width: 1000, height: 600 }, short: 600,
-      photo: expect.objectContaining({ of: "photo" }), bg: { color: "#fff" }, photoStyle, mockup: null, palette: undefined,
+      photo: expect.objectContaining({ of: "photo" }), fill: { kind: "solid", color: "#fff" }, photoStyle, mockup: null, palette: undefined,
     });
     expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
   });
 
   it("asks for the photo's colours only for a background made of them", async () => {
-    for (const bg of [{ color: "#000" }, { mode: "gradient" }, { mode: "blur" }]) await show({ bg });
+    for (const fill of [{ kind: "solid", color: "#000" }, { kind: "gradient" }, { kind: "derived", mode: "blur" }]) await show({ fill });
     expect(paletteAsked).toBe(0);
-    await show({ bg: { mode: "palette" } });
+    await show({ fill: { kind: "derived", mode: "palette" } });
     expect(last().palette).toBe(PALETTE);
     expect(paletteAsked).toBe(1);
   });
@@ -244,9 +244,9 @@ describe("what is drawn", () => {
   // They are read in a worker (usePlainLayer): what is drawn changes in one step, once they
   // are there, and the page does not say there is a palette background before.
   it("waits for the photo's colours, keeping what it drew, and draws them once they are read", async () => {
-    await show({ bg: { color: "#000" } });
+    await show({ fill: { kind: "solid", color: "#000" } });
     expect(composed).toHaveLength(1);
-    await show({ bg: { mode: "palette" }, paletteRead: false });
+    await show({ fill: { kind: "derived", mode: "palette" }, paletteRead: false });
     expect(composed).toHaveLength(1);
     expect(paletteAsked).toBe(0);
     expect(canvas.attributes).not.toHaveProperty("data-frame-background");
@@ -259,12 +259,12 @@ describe("what is drawn", () => {
   });
 
   it("says on the page what it shows", async () => {
-    await show({ bg: null });
+    await show({ fill: null });
     expect(canvas.attributes).toMatchObject({ "data-frame-background": "solid" });
     expect(canvas.attributes).not.toHaveProperty("data-frame-mockup");
     expect(canvas.attributes).not.toHaveProperty("data-mockup-ready");
     expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
-    await show({ bg: { mode: "blur" }, mockup: { id: "a" }, plain: { ...plainOf("photo"), tier: "roi" } });
+    await show({ fill: { kind: "derived", mode: "blur" }, mockup: { id: "a" }, plain: { ...plainOf("photo"), tier: "roi" } });
     expect(canvas.attributes).toMatchObject({ "data-frame-background": "blur", "data-frame-mockup": "a", "data-mockup-ready": "false" });
   });
 
@@ -277,7 +277,7 @@ describe("what is drawn", () => {
   });
 
   it("as the stage's picture of the photo says so, and which tier it is drawn from, and tells of each draw", async () => {
-    await show({ bg: null });
+    await show({ fill: null });
     expect(canvas.attributes).not.toHaveProperty("data-plan-canvas");
     expect(canvas.attributes).not.toHaveProperty("data-plan-tier");
     const draws = [];
@@ -295,7 +295,7 @@ describe("what is drawn", () => {
   it("puts the photo where the plan rounds it to, not where the layout has it on screen", async () => {
     const plan = planOf({ ...props });
     const rounded = { ...plan, ops: plan.ops.map((op) => (op.op === "image" ? { ...op, place: { ...op.place, y: op.place.y + 44, h: op.place.h - 30 } } : op)) };
-    const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
+    const { contentDims: _dims, fill: _fill, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
     await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(rounded, { draft: plain })} {...rest} />));
     const { place } = rounded.ops.find(({ op }) => op === "image");
     const k = 1200 / rounded.size.w;
@@ -308,8 +308,8 @@ describe("what is drawn", () => {
   // R4's 丙 18: a framed plan that threw with none before it to keep is the whole photo's
   // (usePlanView), nothing around it: the photo is drawn where the layout has it.
   it("draws the photo where the layout has it on a plan of the photo alone", async () => {
-    const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
-    const alone = planOf({ rect: props.contentRect, contentRect: props.contentRect, drawn: false, bg: null });
+    const { contentDims: _dims, fill: _fill, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
+    const alone = planOf({ rect: props.contentRect, contentRect: props.contentRect, drawn: false, fill: null });
     await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(alone, { draft: plain, alone: true })} stage {...rest} />));
     expect(composed).toHaveLength(1);
     // A canvas of the photo alone, where the layout has the photo on screen.
@@ -334,7 +334,7 @@ describe("when it is drawn again", () => {
 
   it("at once with the photo, the background, the photo's style, the camera or the layout, once each", async () => {
     const changes = [
-      { plain: plainOf("graded") }, { bg: { color: "#eee" } }, { photoStyle: { radius: 5 } }, { mockup: { id: "a" } },
+      { plain: plainOf("graded") }, { fill: { kind: "solid", color: "#eee" } }, { photoStyle: { radius: 5 } }, { mockup: { id: "a" } },
       { mockup: { id: "a", fit: "fill" } }, { contentRect: { ...view().contentRect, y: 80 } },
     ];
     for (const [k, patch] of changes.entries()) {
@@ -347,7 +347,7 @@ describe("when it is drawn again", () => {
   });
 
   it("not by a render that changes nothing, nor by a pan, which moves it", async () => {
-    await show({ bg: { ...props.bg }, plain: { ...props.plain } });
+    await show({ fill: { ...props.fill }, plain: { ...props.plain } });
     await show(view(1, -340.5, 77.25));
     await wait(1000);
     expect(composed).toHaveLength(1);
@@ -593,7 +593,7 @@ describe("past its caps, on the stage", () => {
     await show(view(4, -500, -300));
     await wait(150);
     const [atFirst, under] = [composedOn(win()).length, composedOn(underlay()).length];
-    await show({ bg: { color: "#eee" } });
+    await show({ fill: { kind: "solid", color: "#eee" } });
     expect(composedOn(win())).toHaveLength(atFirst + 1);
     expect(composedOn(underlay())).toHaveLength(under + 1);
     // 200 px of the screen: within the 256 about it.
@@ -621,16 +621,16 @@ describe("past its caps, on the stage", () => {
     await show({ ...view(4, -500, -300), lattice: true, settled: true });
     // At its own px within the caps: 6000 × 5000 at 0.68.
     expect(composedOn(underlay())).toEqual([["compose", 1200, 1000], ["compose", 4096, 3413]]);
-    expect(composed.at(-2)).toMatchObject({ W: 4096, H: 3413, bg: under({ color: "#fff" }) });
+    expect(composed.at(-2)).toMatchObject({ W: 4096, H: 3413, fill: under({ kind: "solid", color: "#fff" }) });
     expect(composedOn(win())).toEqual([["compose", 4800, 4000]]);
-    expect(last()).toMatchObject({ W: 4800, H: 4000, bg: { color: "#fff" } });
+    expect(last()).toMatchObject({ W: 4800, H: 4000, fill: { kind: "solid", color: "#fff" } });
     expect(handle.current.drawn()).toMatchObject({ settled: true, width: 4096, window: { settled: true } });
     // A zoom's settle: the lattice at 5280, the canvas under it as it was.
     await show({ ...view(4.4, -550, -330), settled: true });
     await wait(1000);
     expect(composedOn(underlay())).toHaveLength(2);
     expect(composedOn(win())).toEqual([["compose", 4800, 4000], ["compose", 5280, 4400]]);
-    expect(last()).toMatchObject({ W: 5280, H: 4400, bg: { color: "#fff" } });
+    expect(last()).toMatchObject({ W: 5280, H: 4400, fill: { kind: "solid", color: "#fff" } });
     // The lattice a px higher, as from one width to the next: 3414 of the box's px at the
     // caps, the canvas under it still the plan at the photo's own size's 3413.
     await show({ taller: 1 });
@@ -639,10 +639,10 @@ describe("past its caps, on the stage", () => {
     expect(composedOn(underlay())).toHaveLength(2);
     expect([underlay().width, underlay().height]).toEqual([4096, 3413]);
     // For what it shows, both.
-    await show({ bg: { color: "#eee" } });
+    await show({ fill: { kind: "solid", color: "#eee" } });
     expect(composedOn(underlay())).toHaveLength(3);
     expect(composedOn(win())).toHaveLength(4);
-    expect(composed.slice(-2).map(({ bg }) => bg)).toEqual([under({ color: "#eee" }), { color: "#eee" }]);
+    expect(composed.slice(-2).map(({ fill }) => fill)).toEqual([under({ kind: "solid", color: "#eee" }), { kind: "solid", color: "#eee" }]);
   });
 
   it("on the lattice, is drawn where it would be no denser than the canvas under it", async () => {

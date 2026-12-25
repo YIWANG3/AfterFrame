@@ -490,9 +490,9 @@ describe.each([
   ["a logo of the camera's", () => hook.placeCameraLogo(), ["#141414", "#ffffff"]],
   ["text", () => hook.addFrameText({ text: "f/8" }), ["#1a1a1a", "#f4f4f4"]],
 ])("%s", (what, place, [dark, light]) => {
-  const on = async (bg, seen, pad) => {
+  const on = async (color, seen, pad, bg = null) => {
     grey = seen;
-    await open({ pad, bg: { color: bg } });
+    await open({ pad, bg: { color, ...bg } });
     cameraLogo();
     const placing = place();
     await flush();
@@ -506,6 +506,10 @@ describe.each([
   });
   it("is light in a black bar under a light photo", async () => {
     expect(await on("#000000", 235, PAD)).toEqual({ color: light, waited: 0, cuts: 0 });
+  });
+  it("is light in a bar of a dark gradient, whatever its colour was before", async () => {
+    const bg = { mode: "gradient", gradient: { from: "#000000", to: "#333333", angle: 180 } };
+    expect(await on("#ffffff", 235, PAD, bg)).toEqual({ color: light, waited: 0, cuts: 0 });
   });
   it("is light on a dark photo without margins", async () => {
     expect(await on("#ffffff", 20, NO_MARGINS)).toEqual({ color: light, waited: what === "text" ? 0 : 1, cuts: 1 });

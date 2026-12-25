@@ -11,7 +11,6 @@ import { affine, d4Dims, d4Invert, makeFrames, rasterize, sharpLattice } from ".
 import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
-import { fillToLegacy } from "../doc/legacy";
 import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
 import { groupsAround, shownLeaves } from "../doc/nodeTree";
 import { canvasActive, canvasMockupAsset } from "../imageMath";
@@ -321,8 +320,8 @@ function boardNodesOf(doc, photo, layout) {
  *     thumbnailDepth); without it, what is behind the subject on a thumbnail is in front
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
- *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
- *     ratio or a camera: canvasActive), and the background as composeArtboard takes it
+ *   fill { drawn, fill }: whether the background and the photo's style are drawn (margins, a
+ *     ratio or a camera: canvasActive), and the background, the artboard's own (null: none)
  *   ops: the camera { op: "camera", spec, asset } where one is drawn, then the
  *     artboard's children in their order: the photo { op: "image", … } (imagePlan below),
  *     first where the document is sound (driver-order), and what is on the artboard
@@ -393,7 +392,7 @@ export function planDocument(doc, layout, target, env = {}) {
   return {
     target,
     size: lattice?.size ?? null,
-    fill: { drawn, bg: fillToLegacy(board.fill) },
+    fill: { drawn, fill: board.fill ?? null },
     ops: [...(asset ? [{ op: "camera", spec: canvas.mockup, asset }] : []), ...order.map((item) => (item === PHOTO ? image : item))],
     encode: view ? null : thumbnail ? { format: "jpeg", quality: 82 } : { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? DEFAULT_QUALITY },
     layout,
@@ -476,7 +475,7 @@ function layerPlan(doc, layout, target, env) {
   return {
     target,
     size,
-    fill: { drawn: false, bg: null },
+    fill: { drawn: false, fill: null },
     ops: [image],
     encode: null,
     layout,

@@ -50,7 +50,7 @@ function planOf({ rect, contentRect }) {
   const near = (v) => Math.round(v * 1e3) / 1e3;
   return {
     size: { w: 2400, h: near(rect.height * k) },
-    fill: { drawn: true, bg: { color: "#fff" } },
+    fill: { drawn: true, fill: { kind: "solid", color: "#fff" } },
     ops: [{ op: "image", style: null, place: { x: near((contentRect.x - rect.x) * k), y: near((contentRect.y - rect.y) * k), w: near(contentRect.width * k), h: near(contentRect.height * k) } }],
   };
 }

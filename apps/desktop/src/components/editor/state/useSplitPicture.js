@@ -33,9 +33,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { docEquals } from "../../../../shared/editDocument.mjs";
-import { lutOf } from "../doc/canvasCommands";
+import { backgroundMode, lutOf } from "../doc/canvasCommands";
 import { patchBoard, photoOf } from "../doc/commands";
-import { fillToLegacy } from "../doc/legacy";
 import { sliceInputsOf } from "../doc/slices";
 import { loadMockupImage } from "../mockups";
 import { blockToS1 } from "../render/blockDecode";
@@ -225,7 +224,7 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
   const lutKey = lutNow && lutNow.strength > 0 && grader
     ? `${lutNow.id}:${lutVersion?.(lutNow.id) ?? "?"}@${lutNow.strength}`
     : null;
-  const usesPalette = !!bare && fillToLegacy(bare.artboards[0]?.fill)?.mode === "palette";
+  const usesPalette = !!bare && backgroundMode(bare.artboards[0]?.fill) === "palette";
   const shownPalette = usesPalette && !lutKey ? palette : null;
   const key = useMemo(
     () => (bare && layout && long ? { bare, layout, long, preview, source, depth, grader, pictures, palette: shownPalette, lutKey } : null),

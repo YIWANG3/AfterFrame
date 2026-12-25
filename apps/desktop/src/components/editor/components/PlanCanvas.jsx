@@ -18,6 +18,7 @@
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { backgroundMode } from "../doc/canvasCommands";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
@@ -112,7 +113,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   const { plan, draft, camera } = view;
   const asset = camera?.asset ?? null;
   const image = useMockupImage(asset?.id);
-  const usesPalette = !!palette && plan?.fill.bg?.mode === "palette";
+  const usesPalette = !!palette && backgroundMode(plan?.fill.fill) === "palette";
   const waitsForPalette = usesPalette && !palette.ready;
 
   const dpr = useDevicePixelRatio();
@@ -355,7 +356,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     <>
       <canvas
         ref={canvasRef}
-        data-frame-background={fill && !waitsForPalette ? fill.bg?.mode || "solid" : undefined}
+        data-frame-background={fill && !waitsForPalette ? backgroundMode(fill.fill) || "solid" : undefined}
         data-frame-mockup={fill && asset ? camera.spec.id : undefined}
         data-mockup-ready={fill && asset ? String(!!image) : undefined}
         data-plan-canvas={stage ? "true" : undefined}

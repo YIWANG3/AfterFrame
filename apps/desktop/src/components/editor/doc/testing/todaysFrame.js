@@ -7,6 +7,7 @@ import {
 } from "../../frameUserTemplates";
 import { resolveCanvasPad } from "../../imageMath";
 import { layerSize, scaledSizes, sizeFieldsOf } from "../../layerSizeFields";
+import { fillOfBg } from "../frameCommands";
 import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
@@ -311,7 +312,7 @@ export async function todaysFrameColors(layers, canvas, { view, layoutPlain, pal
     content ??= layoutPlain(view, null, 0);
     return photoLightness(content, geom, spot);
   };
-  const marginLight = (spot) => marginLightness({ geom, layout, bg: canvas?.bg, palette, photoLight }, spot);
+  const marginLight = (spot) => marginLightness({ geom, layout, fill: fillOfBg(canvas?.bg), palette, photoLight }, spot);
   const lightBehind = (layer) => {
     const box = layerBoxes([layer], geom, measure)[0];
     if (!box) return null;

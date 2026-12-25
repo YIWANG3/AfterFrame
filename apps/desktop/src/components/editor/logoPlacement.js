@@ -173,20 +173,21 @@ export function plainSampleRect(plain, geom, spot) {
   return { x, y, width, height };
 }
 
-/** A canvas background's lightness, 0 (black) to 1 (white): a gradient's is
- *  the mean of its ends. */
-export function backgroundLightness(bg) {
+/** An artboard's background's lightness, 0 (black) to 1 (white), of its fill: a
+ *  gradient's is the mean of its ends. { color } alone is a colour's. */
+export function backgroundLightness(fill) {
   const lightness = (hex) => {
     const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
     if (!m) return 1;
     const n = parseInt(m[1], 16);
     return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
   };
-  if (bg?.mode === "gradient" && bg.gradient) {
-    const stops = bg.gradient.stops?.length ? bg.gradient.stops.map((s) => s.color) : [bg.gradient.from, bg.gradient.to];
+  if (fill?.kind === "gradient" && fill.gradient) {
+    const { stops: given, from, to } = fill.gradient;
+    const stops = given?.length ? given.map((s) => s.color) : [from, to];
     return stops.reduce((sum, color) => sum + lightness(color), 0) / stops.length;
   }
-  return lightness(bg?.color || "#ffffff");
+  return lightness(fill?.color || "#ffffff");
 }
 
 // Light and dark ends far enough apart to read (lightness 0..1).
