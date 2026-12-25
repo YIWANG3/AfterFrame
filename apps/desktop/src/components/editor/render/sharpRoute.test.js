@@ -9,7 +9,7 @@ import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { boardOf, photoOf } from "../doc/commands";
 import { cameraOf } from "../doc/layout";
-import { lutToLegacy } from "../doc/legacy";
+import { lutOf } from "../doc/canvasCommands";
 import { photoDoc } from "../doc/photoDoc";
 import { createTransition } from "../doc/transition";
 import { canvasActive, getNormalizedCrop } from "../imageMath";
@@ -53,7 +53,7 @@ describe("the main process's save of a plan", () => {
       const layout = transition.layoutOf(entry.doc);
       const { geometry, adjustments } = photoOf(entry.doc);
       const { size: { pad, aspect } } = boardOf(entry.doc);
-      const lut = lutToLegacy(adjustments);
+      const lut = lutOf(adjustments);
       // No layer, but for what the user moved wholly off the artboard, which is not drawn
       // (R2's C6, question 8; a template's element is the template's, wherever it is), no
       // margins, ratio or camera, and no LUT (the corpus grades every one).

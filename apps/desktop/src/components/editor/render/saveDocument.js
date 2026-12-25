@@ -14,9 +14,9 @@
 import api from "../../../api";
 import { testHooks } from "../../../testHooks";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
+import { lutOf } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
 import { isNativeScale } from "../doc/layout";
-import { lutToLegacy } from "../doc/legacy";
 import { isOnOriginal } from "../doc/photoSources";
 import { loadMockupImage } from "../mockups";
 import { isNotWritable } from "../notWritable";
@@ -195,7 +195,7 @@ export async function saveDocument(doc, env, target) {
   const encode = { format: target.format ?? exportFormatForTarget(slices ? slices.savePaths[0] : savePath), quality: target.quality ?? plan.encode.quality };
   const metadataPath = target.metadataPath ?? pixelPath;
   const originPath = target.originPath ?? pixelPath;
-  const lut = lutToLegacy(image.adjust);
+  const lut = lutOf(image.adjust);
   const grade = lut ? grader(lut) : null;
   // Drawn without it, the file would not be the edit, and nothing would say so.
   if (lut?.strength > 0 && !grade) throw new Error("This edit has a LUT, and there is nothing to grade it with");
