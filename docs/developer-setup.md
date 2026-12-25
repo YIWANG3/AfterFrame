@@ -116,12 +116,16 @@ and exits as the specs did. What they left, with the whole output, is in
   another request, minutes long, it waits up to 5 minutes first. It doesn't
   turn to GitHub's Macs, which often have no room.
 - **Where it runs, Windows:** on the PC when idle, at GitHub when not.
-- `--on ours` waits for our machine however long it takes and never runs here;
-  `--on github` goes there. On ours, the specs that skip themselves under CI
-  (`17-watched-dirs`, `23-map` and others) run.
+- **One rule for every run:** leave the choice to the command, also when it
+  ends up here. `--on ours` (waits for our machine however long it takes, never
+  runs here) and `--on github` are for reproducing what fails on that machine
+  only.
+- On our machines, the specs that skip themselves under CI (`17-watched-dirs`,
+  `23-map` and others) run.
 - **The desktop is never shared:** GitHub gives each of our machines one job at
   a time, a pull request's suite included. These short runs don't count as
-  busy when a suite looks for a machine: it waits behind them.
+  busy when a suite looks for a machine: it waits behind them. Runs that end up
+  on this Mac take turns too, whichever checkout they come from.
 
 On a computer one works at, set `AFTERFRAME_E2E_REMOTE_FIRST=1` for the agents
 there, in `~/.claude/settings.json`:
