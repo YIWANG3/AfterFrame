@@ -166,12 +166,13 @@ check)` runs `check` in CI's 1024×684 window and puts the window back after
 it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
 on the page and `clear`, the part of the viewport right of the panel; point
 at the photo through it rather than at fixed offsets from the viewport.
-A selection made through the editor's test API (`selectLayers`) comes from
-outside any event, so React draws it a task later and a key pressed at once
-can get there first (the dev build showed it in `150`). Wait for the row to
-show it (`aria-selected="true"`) before pressing a key. `tabindex="0"` is no
-sign on its own: with nothing selected the first row, the artboard, already
-has it.
+A selection made through the editor's test API (`selectLayers`) is drawn by the
+time the call returns, as after a click, so a key can be pressed right after
+it. What the other calls change comes from outside any event: React draws it a
+task later, and a key pressed at once can get there first. `waitForRender`
+before one that goes by it. To wait for a row to be selected, look for
+`aria-selected="true"`: `tabindex="0"` is no sign on its own, as with nothing
+selected the first row, the artboard, already has it.
 
 The app's and the editor's test back door, `window.__afterframeTest`, is there
 only for the launchers of the tests. `launchApp` (`e2e/helpers/app.js`, which

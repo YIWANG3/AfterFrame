@@ -8,6 +8,7 @@
 // every call, never captured: re-installing them on every state change (the
 // first shape) left gaps a polling spec could land in.
 
+import { flushSync } from "react-dom";
 import api from "../../api";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
@@ -1003,8 +1004,11 @@ export function createEditorTestApi(latest, hooks) {
     deleteLayer: (h, id) => h.deleteLayer(id),
     // In the v1 array (the order the layers were listed in of old).
     moveLayer: (h, id, dir) => h.moveLayer(id, dir),
-    // Any of the rows of the layers panel (getLayerTree's ids).
-    selectLayers: (h, ids) => h.selectLayers(ids),
+    // Any of the rows of the layers panel (getLayerTree's ids). Rendered by the time it
+    // returns, as after a click: the keys and the pointer go by the selection last rendered,
+    // and React leaves one made outside its events to a task of its own, which input that
+    // comes meanwhile is handled ahead of (225-groups-recipe on CI, 2026-12-24).
+    selectLayers: (h, ids) => flushSync(() => h.selectLayers(ids)),
     // The layers panel's commands (doc/layerCommands.js), each a step, none where nothing
     // changes. `fields`: { visible, locked, name }, each left as it is where undefined; the
     // photo and the artboard are neither hidden nor locked.
