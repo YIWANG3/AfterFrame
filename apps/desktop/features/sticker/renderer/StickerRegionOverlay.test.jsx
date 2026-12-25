@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { getBasePlacement, getNormalizedCrop } from "../../../src/components/editor/imageMath";
 import { panCrop, straighten } from "../../../src/components/editor/state/cropGestures";
-import { BASE_STATE } from "../../../src/components/editor/doc/testing/v1Edit";
 import { baseViewFor, placeEdit, screenViewFor, viewKind, zoomFor } from "../../../src/components/editor/state/editorView";
 import { DIM, dragQuad, overlayLayout, photoQuad, selectionFromDrag, stageMatrix } from "./selection";
 import StickerRegionOverlay from "./StickerRegionOverlay";
@@ -80,7 +79,7 @@ describe("what is over the photo", () => {
           const placement = getBasePlacement(viewport, turned);
           const start = { crop: { cx: 0.5, cy: 0.5, w: 0.25, h: 0.2 }, zoom: 1.4, angle: 0 };
           const { crop, zoom } = panCrop(straighten(start, freeAngle, turned), 37, -21, turned, placement);
-          const state = { ...BASE_STATE, quarterTurns, freeAngle, crop };
+          const state = { quarterTurns, freeAngle, crop };
           const normalizedCrop = getNormalizedCrop(state);
           const kind = viewKind("sticker");
           const base = baseViewFor(kind, placeEdit(state, zoomFor(kind, zoom), turned, placement).outputView);

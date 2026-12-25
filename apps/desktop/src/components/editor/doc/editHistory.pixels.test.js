@@ -3,6 +3,7 @@
 // what it makes, whatever was waiting to become a step before it (docs/edit-document.md, 3.2).
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
+import { setLut } from "./canvasCommands";
 import { setNodeFields } from "./commands";
 import { anchoredAt, attachInMiddle, attachNode, newPicture, newText, placeNew, placedAt } from "./newNodes";
 import { placeIn } from "./nodeTree";
@@ -77,7 +78,7 @@ describe("made while something waits to become a step", () => {
   const LUT = { id: "k", name: "K", strength: 0.4 };
   const WAITS = {
     "a run of a field's": () => h.commandCoalesced("t:opacity", (doc) => setNodeFields(doc, "t", { opacity: 40 })),
-    "LUTs that are browsed": () => h.browse({ ...h.state, lut: LUT }),
+    "LUTs that are browsed": () => h.browse((doc, { head }) => setLut(doc, LUT, head)),
   };
   const cutOut = (id) => (doc) => attachNode(doc, anchoredAt(newPicture(picture("data:cut")(blobs), { scale: 0.3 }, { id }), { u: 0.4, v: 0.6 }));
   const logo = (id) => (doc) => {

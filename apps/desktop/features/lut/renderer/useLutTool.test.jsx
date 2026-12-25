@@ -7,12 +7,13 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lutOf } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
+import { newText } from "../../../src/components/editor/doc/newNodes";
+import { put } from "../../../src/components/editor/doc/testing/edit";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
-import { BASE_STATE } from "../../../src/components/editor/doc/testing/v1Edit";
 import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
 import { useEditorView } from "../../../src/components/editor/state/useEditorView";
-import { createDefaultLayer } from "../../../src/components/editor/textState";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -1292,13 +1293,15 @@ describe("the LUT in the editor's history", () => {
   };
   const openPhoto = (path) => act(async () => {
     editor.end();
-    editor.seed(BASE_STATE, { s1: opened, source: { assetId: 1, path } });
+    editor.seed({ s1: opened, source: { assetId: 1, path } });
   });
   const run = (fn) => act(async () => fn());
   const wait = (ms) => act(async () => vi.advanceTimersByTime(ms));
   const press = (...ids) => run(() => ids.forEach((id) => tool.browseTo(entry(id), "pack")));
   const at = () => [editor.historyIndexRef.current, editor.historyRef.current.length];
-  const on = () => editor.editorState.lut?.id ?? null;
+  const photo = () => photoOf(editor.editRef.current.doc);
+  const lut = () => lutOf(photo().adjustments);
+  const on = () => lut()?.id ?? null;
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -1307,7 +1310,7 @@ describe("the LUT in the editor's history", () => {
     given = {};
     await showEditor();
     await openPhoto("/a.jpg");
-    await run(() => editor.commitLayers(() => [{ ...createDefaultLayer({ text: TEXT }), id: "t" }]));
+    await run(() => put(editor, [{ ...newText({ text: TEXT }, { id: "t" }), anchor: { u: 0.5, v: 0.5 } }]));
   });
   afterEach(() => vi.useRealTimers());
 
@@ -1320,17 +1323,18 @@ describe("the LUT in the editor's history", () => {
     await wait(1);
     expect([on(), ...at(), ...library.used]).toEqual(["c", 2, 3, "c"]);
     await run(() => editor.undo());
-    expect([on(), editor.layers.length]).toEqual([null, 1]);
+    expect([on(), photo().children.length]).toEqual([null, 1]);
   });
 
   const faded = (doc) => setNodeFields(doc, "t", { opacity: 0.5 });
+  const isFaded = () => photo().children[0].opacity === 0.5;
   it.each([
-    ["a command", () => editor.command(faded), () => editor.layers[0].opacity === 0.5],
-    ["a commit", () => editor.commitLayers((layers) => layers.map((l) => ({ ...l, opacity: 0.5 }))), () => editor.layers[0].opacity === 0.5],
-    ["a crop", () => editor.record({ ...editor.editorStateRef.current, quarterTurns: 1 }), () => editor.editorState.quarterTurns === 1],
+    ["a command", () => editor.command(faded), isFaded],
+    ["a commit", () => editor.record(faded), isFaded],
+    ["a crop", () => editor.recordGeometry({ ...photo().geometry, orient: { q: 1, flop: false } }), () => photo().geometry.orient.q === 1],
     ["a gesture", () => {
       for (const opacity of [0.9, 0.5]) editor.applyDoc((doc) => setNodeFields(doc, "t", { opacity }));
-    }, () => editor.layers[0].opacity === 0.5, () => editor.commitCurrent()],
+    }, isFaded, () => editor.commitCurrent()],
   ])("%s before that is a step after the LUT's own, and an undo takes back that one alone", async (_what, edit, isDone, release = () => {}) => {
     await press("a", "b");
     await wait(300);
@@ -1342,7 +1346,7 @@ describe("the LUT in the editor's history", () => {
     await run(() => editor.undo());
     expect([on(), isDone()]).toEqual(["b", false]);
     await run(() => editor.undo());
-    expect([on(), editor.layers.length]).toEqual([null, 1]);
+    expect([on(), photo().children.length]).toEqual([null, 1]);
   });
 
   it("an undo before that takes the LUT back and nothing before it, and it is no recent one", async () => {
@@ -1350,7 +1354,7 @@ describe("the LUT in the editor's history", () => {
     await wait(300);
     await run(() => editor.undo());
     await wait(REST);
-    expect([on(), editor.layers.length, ...at()]).toEqual([null, 1, 1, 3]);
+    expect([on(), photo().children.length, ...at()]).toEqual([null, 1, 1, 3]);
     expect(library.used).toEqual([]);
     await run(() => editor.redo());
     expect(on()).toBe("b");
@@ -1369,7 +1373,7 @@ describe("the LUT in the editor's history", () => {
     await press("a");
     await run(() => {
       editor.end();
-      editor.seed(BASE_STATE, { s1: opened, source: { assetId: 2, path: "/b.jpg" } });
+      editor.seed({ s1: opened, source: { assetId: 2, path: "/b.jpg" } });
       given = { ...given, opening: "2" };
       root.render(<Editor {...given} />);
     });
@@ -1436,7 +1440,7 @@ describe("the LUT in the editor's history", () => {
   });
 
   it("the strength dragged is one step after it, of the LUT the arrows were on", async () => {
-    const strength = () => editor.editorState.lut.strength;
+    const strength = () => lut().strength;
     await press("a");
     for (const value of [0.8, 0.6]) await run(() => tool.setStrength(value));
     expect(library.used).toEqual(["a"]);

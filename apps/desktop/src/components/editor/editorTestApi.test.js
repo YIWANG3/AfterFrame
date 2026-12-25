@@ -7,16 +7,21 @@ import { createGroup, deepFreeze, validateDoc } from "../../../shared/editDocume
 import { testHooks } from "../../testHooks";
 import { createTestHooks } from "../../testing/createTestHooks";
 import { testHooksInPlace } from "../../testing/testHooksInPlace";
-import { affine, geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../shared/editGeometry.mjs";
+import { setBackground, setLut, setMargins } from "./doc/canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
-import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
-import { EXIF, envOf, savedTemplate } from "./doc/testing/todaysFrame";
-import { BASE_STATE } from "./doc/testing/v1Edit";
+import { deleteNodes } from "./doc/layerCommands";
+import { anchorFrames, attachedAt, newPicture, newText, turnedWidth } from "./doc/newNodes";
+import { scaledNodeSizes } from "./doc/nodeSizes";
 import { gathered } from "./doc/nodeTree";
+import { UPRIGHT } from "./doc/photoDoc";
+import { UNKNOWN_CAMERA } from "./doc/testing/boardEdit";
+import { put, withGeometry } from "./doc/testing/edit";
+import { EXIF, envOf, savedTemplate } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, createEditorTestApi, framedLike, nodesOf } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds, layersInset } from "./imageMath";
@@ -26,8 +31,7 @@ import { drawLayersOnCanvas } from "./render/drawLayers";
 import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
 import { recorder } from "./render/testing/recordingContext";
-import { editOf, screenCrop } from "./state/cropGestures";
-import { createDefaultLayer } from "./textState";
+import { screenCrop } from "./state/cropGestures";
 
 // The methods over a bag of handles, or over what `latest` gives of it now.
 const buildEditorTestApi = (bag, latest = () => bag, hooks = createTestHooks()) => createEditorTestApi(latest, hooks);
@@ -69,6 +73,22 @@ const CROP = { x: 0.25, y: 0.5, width: 0.5, height: 0.25 };
 const frames = (geometry = {}) => makeFrames(geometryFromLegacy({ normalizedCrop: CROP, ...geometry }), { s1: { w: 4000, h: 2000 } });
 const BOX = { x: 800, y: 900, w: 2400, h: 700 };
 const ref = (current = null) => ({ current });
+
+// The history of a photo nothing is done to, and the crop tool's zoom as it is by then.
+function opening(s1, options) {
+  let view = { zoom: 1 };
+  const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, options);
+  edits.seed({ s1, source: { assetId: 7, path: "/a.jpg" } });
+  return { edits, viewNow: () => view };
+}
+// The crop, the angle and the turns of a document, as the crop tools have them.
+const cropStateOf = (doc) => {
+  const { geometry } = photoOf(doc);
+  return { ...legacyFromGeometry(geometry), crop: geometry.crop };
+};
+const text = (id, look) => newText({ text: id, ...look }, { id });
+// One of the user's under the photo, in the margin of a template's bar.
+const inTheBar = (id, { x = 0.5, ...look } = {}) => ({ ...text(id, { fontSize: 20, ...look }), at: [x, 0.95] });
 
 // The stage's picture of the photo (PlanCanvas) without a frame: what is drawn on it, the
 // sharp raster in its box of the photo by default, or the whole preview.
@@ -197,37 +217,33 @@ describe("sampleDisplayPixel", () => {
 
 describe("the crop", () => {
   const SIZE = { width: 1440, height: 860 };
-  const STATE = { ...BASE_STATE, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const CROPPED = { angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
   const cropped = () => {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
-    edits.record(STATE);
+    const { edits } = opening({ w: 6000, h: 4000 });
+    edits.record(withGeometry(CROPPED));
     return edits;
   };
   const opened = (patch = {}, edits = cropped()) => {
     const handles = {
       lutTool: {}, stickerTool: {}, editBegun: true,
-      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } }, displayLayers: [], selectedIds: [],
-      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(BASE_STATE),
+      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return cropStateOf(edits.live.doc); } }, displayLayers: [], selectedIds: [],
+      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref({}),
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
     };
     handles.setCropView = (next) => { handles.cropViewRef.current = next; };
     return buildEditorTestApi(handles, () => handles);
   };
-  const on = (state, zoom, preview) => screenCrop(editOf(state, { zoom }), preview, getBasePlacement(SIZE, preview));
+  const on = ({ crop, angle }, zoom, preview) => screenCrop({ crop, angle, zoom }, preview, getBasePlacement(SIZE, preview));
 
   it("is of the state as it is now, not of the one last rendered", () => {
     const edits = cropped();
     const api = opened({}, edits);
-    const { freeAngle, ...px } = on(STATE, 1, { width: 2200, height: 1467 });
+    const { freeAngle, ...px } = on(CROPPED, 1, { width: 2200, height: 1467 });
     expect(px.cropRect).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
-    expect(api.getState()).toMatchObject({ ...px, photo: { geometry: { angle: freeAngle, crop: STATE.crop } } });
-    const turned = { ...STATE, quarterTurns: 3, freeAngle: 0 };
-    edits.apply(turned);
+    expect(api.getState()).toMatchObject({ ...px, photo: { geometry: { angle: freeAngle, crop: CROPPED.crop } } });
+    const turned = { ...CROPPED, orient: { q: 3, flop: false }, angle: 0 };
+    edits.apply(withGeometry(turned));
     api.setView({ zoom: 2.5 });
     const now = api.getState();
     const { freeAngle: angle, ...turnedPx } = on(turned, 2.5, { width: 1467, height: 2200 });
@@ -259,7 +275,7 @@ describe("the crop", () => {
 
   it("is nowhere before the photo is opened and the stage measured", () => {
     for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
-      expect(opened(patch).getState()).toMatchObject({ cropRect: null, imageZoom: 1, photo: { geometry: { crop: STATE.crop } } });
+      expect(opened(patch).getState()).toMatchObject({ cropRect: null, imageZoom: 1, photo: { geometry: { crop: CROPPED.crop } } });
     }
   });
 
@@ -324,17 +340,17 @@ describe("the right card opened by a key", () => {
     vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
     const shown = { panel: "crop", childElementCount: 1 };
     vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${shown.panel}"]` ? shown : null) });
-    const edit = openBoard();
+    const { live: { doc } } = opening({ w: 6000, h: 4000 }).edits;
     const calls = [];
     const handles = {
       lutTool: {}, stickerTool: {}, panel: "crop", editBegun,
-      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      editorStateRef: ref(cropStateOf(doc)), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
       displayLayers: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
-      editRef: ref({ doc: edit.doc }),
+      editRef: ref({ doc }),
     };
     const show = () => {
       const { mode, page } = handles.card;
-      const ofSelection = handles.selectedIds.has(photoOf(edit.doc).id) ? "image" : "artboard";
+      const ofSelection = handles.selectedIds.has(photoOf(doc).id) ? "image" : "artboard";
       handles.panel = mode !== "properties" ? mode : page ?? ofSelection;
       const parts = page || mode === "split" ? 2 : 1;
       if (!shows) return;
@@ -361,7 +377,7 @@ describe("the right card opened by a key", () => {
       handles.selectedIds = new Set(ids);
       show();
     };
-    return { api: buildEditorTestApi(handles, () => handles), handles, calls, photoId: photoOf(edit.doc).id };
+    return { api: buildEditorTestApi(handles, () => handles), handles, calls, photoId: photoOf(doc).id };
   }
 
   it("goes the way the user's own buttons go, and is there once its panel is on the page", async () => {
@@ -455,19 +471,16 @@ describe("the right card opened by a key", () => {
 describe("the edit", () => {
   const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const FULL = { width: 6048, height: 4024 };
+  const S1 = { w: FULL.width, h: FULL.height };
   const PREVIEW = { width: 2200, height: 1464 };
-  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const TURNED = { orient: { q: 1, flop: false }, angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
   // The editor on a photo, with its handles on the edit.
   function opened(patch = {}) {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits, viewNow } = opening(S1);
     const api = buildEditorTestApi({
       lutTool: {}, stickerTool: {},
-      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } },
-      cropViewRef: { get current() { return view; } }, getDocumentProblems: () => edits.problems,
+      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return cropStateOf(edits.live.doc); } },
+      cropViewRef: { get current() { return viewNow(); } }, getDocumentProblems: () => edits.problems,
       sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
       card: { mode: "properties", page: null }, selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
     });
@@ -475,13 +488,9 @@ describe("the edit", () => {
   }
 
   it("has the layers panel's rows as they are now, every template's instance open, a copy of them", () => {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits } = opening(S1, { env: () => FRAME_ENV });
     edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
-    edits.commitLayers([...edits.layers, createDefaultLayer({ id: "a", text: "a" })]);
+    put(edits, [{ ...text("a"), anchor: { u: 0.5, v: 0.5 } }]);
     const api = buildEditorTestApi({
       lutTool: {}, stickerTool: {}, t: (key) => `<${key}>`,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
@@ -496,11 +505,7 @@ describe("the edit", () => {
   });
 
   it("is laid out as the layout has it: the artboard, its margins and bands, the photo, and every node's bounds", () => {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits } = opening(S1, { env: () => FRAME_ENV });
     edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
     const layoutRef = { get current() { return edits.layoutOf(edits.live.doc); } };
     const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, layoutRef });
@@ -518,8 +523,8 @@ describe("the edit", () => {
 
   it("is the document as it is now, a copy of it", () => {
     const { edits, api } = opened();
-    edits.record(STATE);
-    edits.commitLayers([createDefaultLayer({ id: "a", text: "a" })]);
+    edits.record(withGeometry(TURNED));
+    put(edits, [{ ...text("a"), anchor: { u: 0.5, v: 0.5 } }]);
     const now = structuredClone(edits.live.doc);
     const doc = api.getDocument();
     expect(doc).toEqual(now);
@@ -533,7 +538,7 @@ describe("the edit", () => {
   it("has what is wrong with its steps, a copy of it", () => {
     const { edits, api } = opened();
     expect(api.getDocumentProblems()).toEqual([]);
-    edits.record({ ...BASE_STATE, freeAngle: 7 }); // the whole box, past the photo
+    edits.record(withGeometry({ angle: 7 })); // the whole box, past the photo
     const problems = api.getDocumentProblems();
     expect(problems).toEqual([{ code: "crop-fits", path: expect.any(String) }]);
     problems.length = 0;
@@ -542,7 +547,7 @@ describe("the edit", () => {
 
   it("is looked at as the view says, which is of the moment", () => {
     const { edits, api } = opened();
-    edits.apply(STATE, { zoom: 1.5 });
+    edits.apply(withGeometry(TURNED), { zoom: 1.5 });
     expect(api.getView()).toEqual({
       mode: "properties", page: null, selection: ["a"], viewport: { w: 1440, h: 860 },
       cropView: { zoom: 1.5, center: { x: 0.4, y: 0.55 } }, artboardView: { scale: 2, x: 3, y: 4 },
@@ -551,9 +556,9 @@ describe("the edit", () => {
 
   it("has its spaces in the px of the preview and of the full picture", () => {
     const { edits, api } = opened();
-    edits.apply(STATE);
+    edits.apply(withGeometry(TURNED));
     const normalizedCrop = { x: 0.4 - 0.15, y: 0.55 - 0.25, width: 0.3, height: 0.5 };
-    const of = (s1) => makeFrames(geometryFromLegacy({ ...STATE, normalizedCrop }), { s1 });
+    const of = (s1) => makeFrames(geometryFromLegacy({ quarterTurns: 1, freeAngle: 3, normalizedCrop }), { s1 });
     for (const [rendition, { width, height }] of [["preview", PREVIEW], ["full", FULL]]) {
       const there = api.getFrames(rendition);
       expect(there.s1).toEqual({ w: width, h: height });
@@ -566,15 +571,11 @@ describe("the edit", () => {
 
   // The edit of the latest render is the history's once it has rendered: here at once.
   function loading() {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits, viewNow } = opening(S1);
     const bag = {
       lutTool: {}, stickerTool: {}, command: (make) => edits.command(make),
       editRef: { get current() { return edits.live; } }, get edit() { return edits.live; },
-      cropViewRef: { get current() { return view; } }, get cropView() { return view; },
+      cropViewRef: { get current() { return viewNow(); } }, get cropView() { return viewNow(); },
     };
     return { edits, api: buildEditorTestApi(bag, () => bag) };
   }
@@ -604,14 +605,11 @@ describe("the edit", () => {
 
 describe("a template laid out on a document of the photo", () => {
   const CANON = { make: "Canon", camera_model: "Canon EOS R5" };
-  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 }, lut: { id: "lut", strength: 0.5 } };
   function live() {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(STATE);
-    edits.commitLayers([createDefaultLayer({ id: "a", text: "mine" })]);
+    const { edits } = opening({ w: 6000, h: 4000 });
+    edits.record(withGeometry({ orient: { q: 1, flop: false }, angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } }));
+    edits.record((doc, { head }) => setLut(doc, { id: "lut", strength: 0.5 }, head));
+    put(edits, [{ ...text("a", { text: "mine" }), anchor: { u: 0.5, v: 0.5 } }]);
     return edits.live.doc;
   }
   const template = (id) => componentFromBuiltin(FRAME_TEMPLATES.find((tpl) => tpl.id === id));
@@ -709,69 +707,76 @@ describe("a template laid out on a document of the photo", () => {
 });
 
 describe("what the specs read of the layers", () => {
-  // The editor of this edit (doc/testing/boardEdit.js), as getState reads it.
-  const opened = (edit) => buildEditorTestApi({
+  // A photo in a template, with these of the user's in its margin.
+  function framed(own = [], exif = EXIF["Canon R5"]) {
+    const { edits } = opening({ w: 6000, h: 4000 }, { env: () => ({ ...envOf(exif), version: 1 }) });
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif });
+    put(edits, own);
+    return edits;
+  }
+  // The editor of this edit, as getState reads it.
+  const opened = (edits) => buildEditorTestApi({
     lutTool: {}, stickerTool: {},
-    editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+    editorStateRef: { get current() { return cropStateOf(edits.live.doc); } }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
     displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
-    editRef: { get current() { return { doc: edit.doc }; } }, layoutRef: { get current() { return edit.board.layoutOf(edit.doc); } },
+    editRef: { get current() { return { doc: edits.live.doc }; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
   });
 
   it("are what is on the artboard, element by element and then the user's own, where each is on it", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
-    edit.run((doc) => setHidden(doc, "lens", true));
-    const api = opened(edit);
+    const edits = framed([inTheBar("mine")]);
+    edits.command((doc) => setHidden(doc, "lens", true));
+    const api = opened(edits);
     const { artboardLayers, attachedLayers } = api.getState();
     expect(artboardLayers.map(({ id, kind, element }) => [id, kind, element])).toEqual([
       ["frame/model", "element", "model"], ["frame/logo", "element", "logo"], ["mine", "own", null],
     ]);
-    const { size, photo } = edit.board.layoutOf(edit.doc);
+    const { size, photo } = edits.layoutOf(edits.live.doc);
     const under = (photo.box.y + photo.box.h) / size.h; // the photo's bottom
     for (const { box } of artboardLayers) {
       expect([box.x > 0, box.y > under, box.x + box.w < 1, box.y + box.h < 1]).toEqual([true, true, true, true]);
     }
     expect(attachedLayers).toEqual([]);
-    edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
+    put(edits, [{ ...text("on it"), anchor: { u: 0.5, v: 0.5 } }]);
     expect(api.getState().attachedLayers).toEqual(["on it"]);
     // In a group, it is what is in it.
-    edit.attach(createDefaultLayer({ id: "over it", text: "over it", x: 0.5, y: 0.5 }));
-    edit.run((doc) => gathered(doc, ["over it"], createGroup({ id: "g" })));
+    put(edits, [{ ...text("over it"), anchor: { u: 0.5, v: 0.5 } }]);
+    edits.command((doc) => gathered(doc, ["over it"], createGroup({ id: "g" })));
     expect(api.getState().attachedLayers).toEqual(["on it", "over it"]);
   });
 
   it("are not a logo the camera has none of", () => {
-    const edit = openBoard({ exif: UNKNOWN_CAMERA }).template(componentFromBuiltin({ id: "bar-id" }));
-    expect(artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
+    const edits = framed([], UNKNOWN_CAMERA);
+    expect(artboardLayersOf(edits.live.doc, edits.layoutOf(edits.live.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
   });
 
   // As the layers panel lists them: the elements of a template that is hidden too.
   it("are all there is on it, each saying whether it is drawn: what is not has no box", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
-    const said = (doc) => artboardLayersOf(doc, edit.board.layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
+    const { live: { doc: framedDoc }, layoutOf } = framed([inTheBar("mine")]);
+    const said = (doc) => artboardLayersOf(doc, layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
     const ids = ["frame/model", "frame/lens", "frame/logo", "mine"];
-    const all = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
-    expect(said(edit.doc)).toEqual(ids.map((id) => [id, true, "box"]));
+    const all = artboardLayersOf(framedDoc, layoutOf(framedDoc));
+    expect(said(framedDoc)).toEqual(ids.map((id) => [id, true, "box"]));
     const cases = [
-      [patchOverride(edit.doc, "lens", { visible: false }), ["frame/lens"]],
-      [setNodeFields(edit.doc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
-      [setNodeFields(edit.doc, "mine", { visible: false }), ["mine"]],
-      [patchOverride(edit.doc, "lens", { locked: true }), []],
+      [patchOverride(framedDoc, "lens", { visible: false }), ["frame/lens"]],
+      [setNodeFields(framedDoc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
+      [setNodeFields(framedDoc, "mine", { visible: false }), ["mine"]],
+      [patchOverride(framedDoc, "lens", { locked: true }), []],
     ];
     for (const [doc, hidden] of cases) {
       expect(said(doc)).toEqual(ids.map((id) => (hidden.includes(id) ? [id, false, null] : [id, true, "box"])));
       // What is drawn is where it was.
-      const shown = artboardLayersOf(doc, edit.board.layoutOf(doc)).filter((layer) => layer.shown);
+      const shown = artboardLayersOf(doc, layoutOf(doc)).filter((layer) => layer.shown);
       expect(shown).toEqual(all.filter(({ id }) => !hidden.includes(id)));
     }
     // A deleted element is none of them.
-    expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
+    expect(said(setHidden(framedDoc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
   });
 
   it("are in a group too, each with the group it is in, and not drawn where that is hidden", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText(), ownText({ id: "other", x: 0.2 }));
-    const flat = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
+    const { live, layoutOf } = framed([inTheBar("mine"), inTheBar("other", { x: 0.2 })]);
+    const flat = artboardLayersOf(live.doc, layoutOf(live.doc));
     expect(flat.map(({ parent }) => parent)).toEqual([null, null, null, null, null]);
-    const doc = gathered(gathered(edit.doc, ["mine"], createGroup({ id: "g" })), ["g", "other"], createGroup({ id: "h" }));
+    const doc = gathered(gathered(live.doc, ["mine"], createGroup({ id: "g" })), ["g", "other"], createGroup({ id: "h" }));
     const of = (at) => artboardLayersOf(at, resolveArtboard(at, { ...envOf(EXIF["Canon R5"]), version: 1 }));
     expect(of(doc)).toEqual(flat.map((layer) => ({ ...layer, parent: { mine: "g", other: "h" }[layer.id] ?? null })));
     expect(of(setNodeFields(doc, "h", { visible: false })).map(({ id, shown, box }) => [id, shown, !!box]).slice(-2)).toEqual([["mine", false, false], ["other", false, false]]);
@@ -800,17 +805,13 @@ describe("the nodes, as the specs read and write them", () => {
   // The editor on a photo, in a template or not; `render` is React's, without which what was
   // rendered stays as it was.
   function opened({ template = null, component = template && componentFromBuiltin({ id: template }), exif = EXIF["Canon R5"] } = {}) {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ({ ...envOf(exif), version: 1 }) });
-    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits } = opening({ w: 6000, h: 4000 }, { env: () => ({ ...envOf(exif), version: 1 }) });
     if (component) edits.applyTemplate(component, { exif });
     const handles = {
       lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, blobs: edits.blobs, edit: edits.live,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
       historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
-      editorStateRef: { get current() { return edits.state; } }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      editorStateRef: { get current() { return cropStateOf(edits.live.doc); } }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
       displayLayers: [], selectedIds: [],
     };
     const api = buildEditorTestApi(handles, () => handles);
@@ -981,9 +982,10 @@ describe("the nodes, as the specs read and write them", () => {
 describe("the nodes of the document", () => {
   const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const grouped = () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
-    for (const [id, x] of [["a", 0.2], ["b", 0.8]]) edit.attach(createDefaultLayer({ id, text: id, x, y: 0.5 }));
-    const onPhoto = gathered(edit.doc, ["a", "b"], createGroup({ id: "g", opacity: 40, locked: true }));
+    const { edits } = opening({ w: 6000, h: 4000 }, { env: () => env });
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    put(edits, [inTheBar("mine"), ...[["a", 0.2], ["b", 0.8]].map(([id, u]) => ({ ...text(id), anchor: { u, v: 0.5 } }))]);
+    const onPhoto = gathered(edits.live.doc, ["a", "b"], createGroup({ id: "g", opacity: 40, locked: true }));
     return deepFreeze(gathered(onPhoto, ["mine"], createGroup({ id: "h", visible: false })));
   };
 
@@ -1012,11 +1014,11 @@ describe("the nodes of the document", () => {
   });
 
   it("are read of the edit as it is now, with nothing laid out but the photo too", () => {
-    const edit = openBoard();
+    const { edits } = opening({ w: 6000, h: 4000 });
     const { measure } = envOf({});
-    const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, editRef: { get current() { return { doc: edit.doc }; } }, layoutEnv: { env: null, measure, pictureSize: () => null } });
+    const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, editRef: { get current() { return edits.live; } }, layoutEnv: { env: null, measure, pictureSize: () => null } });
     expect(api.getNodes().map(({ id }) => id)).toEqual(["artboard", "photo"]);
-    edit.attach(createDefaultLayer({ id: "a", text: "wide", x: 0.5, y: 0.5 }));
+    put(edits, [{ ...text("a", { text: "wide" }), anchor: { u: 0.5, v: 0.5 } }]);
     const [, , { quad }] = api.getNodes();
     expect(affine.bbox(quad).w).toBeGreaterThan(0.01);
   });
@@ -1123,7 +1125,7 @@ describe("the stage's picture of the photo", () => {
 
   it("getState's planTier is the tier the stage shows", () => {
     const state = (patch) => buildEditorTestApi({
-      lutTool: {}, stickerTool: {}, editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }),
+      lutTool: {}, stickerTool: {}, editorStateRef: ref({ crop: UPRIGHT.crop, freeAngle: 0 }), cropViewRef: ref({ zoom: 1 }),
       baseSnapshotRef: ref(), displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
       viewportSize: { width: 0, height: 0 }, ...patch,
     }).getState().planTier;
@@ -1139,7 +1141,7 @@ describe("the stage's picture of the photo", () => {
     const S1 = { w: 1200, h: 800 };
     const PREVIEW = { width: 600, height: 400 };
     const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-    const TURNED = { ...BASE_STATE, quarterTurns: 1, freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.4 } };
+    const TURNED = { orient: { q: 1, flop: false }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.4 } };
     let rec;
     beforeEach(() => {
       rec = recorder();
@@ -1151,25 +1153,34 @@ describe("the stage's picture of the photo", () => {
       });
     });
 
-    // The editor on a 1200 × 800 photo with `state`, the preview half as large, in a frame
-    // where `template` is one, with `layers` on the photo; `patch` over the handles.
-    function stage({ state = TURNED, template = null, layers = null, patch = {} } = {}) {
-      let view = { zoom: 1 };
-      const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
-      edits.setPhoto({ s1: S1, source: { assetId: 7, path: "/a.jpg" } });
-      edits.setBaseline(BASE_STATE);
-      edits.record(state);
+    // Of nodes with { x, y }, a point of the photo as it is turned, and sizes against its width
+    // so, those that are there on this photo.
+    const attachedTo = ({ doc }, layers) => {
+      const frames = anchorFrames(photoOf(doc).geometry, S1);
+      return layers.map(({ x, y, ...node }) => attachedAt({ ...node, ...scaledNodeSizes(node, turnedWidth(frames)) }, { x, y }, frames));
+    };
+    // The editor on a 1200 × 800 photo with `geometry`, the preview half as large, in a frame
+    // where `template` is one, or after this `edit` of the artboard, with `layers` on the photo
+    // (attachedTo) and nothing else of either side; `patch` over the handles.
+    function stage({ geometry = TURNED, template = null, edit = null, layers = null, patch = {} } = {}) {
+      const { edits, viewNow } = opening(S1, { env: () => FRAME_ENV });
+      edits.record(withGeometry(geometry));
+      if (edit) edits.record(edit);
       if (template) edits.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
-      if (layers) edits.commitLayers(layers);
-      const turned = state.quarterTurns % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
+      if (layers) {
+        const elements = edits.layoutOf(edits.live.doc).resolved.frame ?? [];
+        edits.command((doc) => deleteNodes(doc, elements.map(({ id }) => id)));
+        put(edits, attachedTo(edits.live, layers));
+      }
+      const turned = geometry.orient.q % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
       const handles = {
         lutTool: { shown: false, strength: 1 }, stickerTool: {},
         edit: edits.live, editRef: { get current() { return edits.live; } },
         layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
-        cropView: view, cropViewRef: { get current() { return view; } },
+        cropView: viewNow(), cropViewRef: { get current() { return viewNow(); } },
         sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: rec.picture("source", PREVIEW.width, PREVIEW.height),
         transformedPreview: rec.picture("preview", turned.w, turned.h), normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 },
-        editorState: edits.state, docFramed: !!template,
+        docFramed: !!template,
         // The stage's draft: of the preview, and of the sharp raster where one is asked for.
         stageDraft: { tier: "preview", at: (tier) => (tier === "roi" ? null : rec.picture("plain", 300, 240)) },
         palette: { ready: true, get: () => null }, contentDims: { width: 300, height: 240 },
@@ -1203,7 +1214,7 @@ describe("the stage's picture of the photo", () => {
       expect(drawn()).toEqual([["source", 0, 0, PREVIEW.width, PREVIEW.height]]);
       // Where the plan puts the crop's corners: the corners of the picture, to the half
       // pixel its whole pixels round it by.
-      const frames = makeFrames(geometryFromLegacy(TURNED), { s1: S1 });
+      const frames = makeFrames({ ...UPRIGHT, ...TURNED }, { s1: S1 });
       const corners = affine.quad(affine.mul(imageOf(plan).source.matrix, frames.M("S3", "S1")), { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h });
       [[0, 0], [got.width, got.height]].forEach(([x, y], i) => {
         expect(Math.abs(corners[2 * i][0] - x)).toBeLessThan(0.5);
@@ -1239,7 +1250,7 @@ describe("the stage's picture of the photo", () => {
     });
 
     it("raw is the preview's own pixels of what the crop keeps, unscaled and unsmoothed", async () => {
-      const { api } = stage({ state: { ...TURNED, freeAngle: 0 } });
+      const { api } = stage({ geometry: { ...TURNED, angle: 0 } });
       const got = await api.renderPreviewAt(null, { tier: "preview", raw: true });
       // 0.25, 0.3, 0.5, 0.4 of the turned preview, 400 × 600.
       expect([got.width, got.height]).toEqual([200, 240]);
@@ -1301,8 +1312,8 @@ describe("the stage's picture of the photo", () => {
     const WORDY = new Set(["fillText", "font"]);
     const texts = () => rec.log.filter(([, method]) => WORDY.has(method)).map(([, ...call]) => call);
     const WORDS = [
-      createDefaultLayer({ id: "near", text: "Near", x: 0.3, y: 0.4, fontSize: 90 }),
-      createDefaultLayer({ id: "far", text: "Far away", x: 0.6, y: 0.7, fontSize: 60, align: "left" }),
+      { ...text("near", { text: "Near", fontSize: 90 }), x: 0.3, y: 0.4 },
+      { ...text("far", { text: "Far away", fontSize: 60, align: "left" }), x: 0.6, y: 0.7 },
     ];
     // Each canvas's words and fonts in `log`, but `but`'s, the canvas named as any: a
     // picture of a layer's.
@@ -1428,7 +1439,7 @@ describe("the stage's picture of the photo", () => {
     // size), not the plan at the scale's: that one sizes them for a target round(310.4) px
     // wide, 310.4 / 310 apart (184 #3 on CI's Windows).
     it("with `at`, draws the photo and the layers where the stage has the output, a part of a px and all", async () => {
-      const { api, doc, layout } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      const { api, doc, layout } = stage({ geometry: { ...TURNED, angle: 0 }, layers: WORDS });
       const at = { x: 0.52, y: 0.45, width: 310.4, height: 248.3 };
       const plan = viewOf(doc, layout, 1);
       rec.log.length = 0;
@@ -1454,7 +1465,7 @@ describe("the stage's picture of the photo", () => {
     });
 
     it("has no layers in the preview's own pixels", async () => {
-      const { api } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      const { api } = stage({ geometry: { ...TURNED, angle: 0 }, layers: WORDS });
       await expect(api.renderPreviewAt(null, { tier: "preview", raw: true, layers: true })).rejects.toThrow(/without the layers/);
     });
 
@@ -1465,7 +1476,7 @@ describe("the stage's picture of the photo", () => {
     // corner, then drawn onto the target at that corner; one in front straight onto it.
     it("draws a layer behind the subject on a canvas its size and takes away what the depth hides, as paintLayers", async () => {
       const field = { canvas: rec.document.createElement("canvas"), fw: 8, fh: 6 };
-      const behind = createDefaultLayer({ id: "behind", text: "Behind", x: 0.4, y: 0.5, fontSize: 90, zPosition: 0.5 });
+      const behind = { ...text("behind", { text: "Behind", fontSize: 90 }), x: 0.4, y: 0.5, occlusion: 0.5 };
       const { api, doc, layout } = stage({ template: "bar-id", layers: [WORDS[0], behind], patch: { depthField: field } });
       const plan = viewOf(doc, layout, 1);
       const depth = imageOf(plan).masks?.depth;
@@ -1508,7 +1519,7 @@ describe("the stage's picture of the photo", () => {
         decode = async () => {};
       });
       const stickers = new Map();
-      const sticker = { id: "s", type: "sticker", stickerPath: "data:image/png;base64,AAAA", naturalWidth: 40, naturalHeight: 20, scale: 0.3, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1 };
+      const sticker = { ...newPicture({ name: "s", natural: { w: 40, h: 20 } }, { scale: 0.3 }, { id: "s" }), src: "data:image/png;base64,AAAA", x: 0.5, y: 0.5 };
       const { api } = stage({ layers: [sticker], patch: { stickerImageCache: stickers } });
       const drawsBefore = rec.log.filter(([, method]) => method === "drawImage").length;
       await api.renderPreviewAt(0.5, { layers: true });
@@ -1528,7 +1539,7 @@ describe("the stage's picture of the photo", () => {
       const palette = { ready: false, get() { return this.ready ? colors : null; } };
       const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
       const { api } = stage({
-        state: { ...TURNED, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 0 } } },
+        edit: (doc, { head }) => setBackground(setMargins(doc, pad, head), { kind: "derived", from: "photo", mode: "palette", angle: 0 }, head),
         patch: { docFramed: true, palette },
       });
       setTimeout(() => { palette.ready = true; }, 30);
