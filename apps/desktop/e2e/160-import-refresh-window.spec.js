@@ -42,6 +42,18 @@ const scroller = () => w().locator("[data-testid='gallery-scroll']");
 const cardOf = (assetId) => w().locator(`[data-gallery-item='true'][data-asset-id='${assetId}']`);
 const running = () => w().evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running));
 const after = (command, from) => answered.filter((entry) => entry.command === command && entry.at > from);
+// Until the window is done with the import begun at `from`, a place in
+// `answered`. An import's status says it ended before the window knows: its
+// job poll, every 1.2 s, has to notice, asks for that import by its id
+// (get-job), and refreshes the grid a last time, which can be every row whole.
+// What the next test asks the grid waits behind that, 4 s on a GitHub Mac.
+// Only a full refresh asks for catalog-roots, after its grid read, and the
+// sidecar answers in turn.
+const windowDone = (from) => expect.poll(() => {
+  const commands = answered.slice(from).map((entry) => entry.command);
+  const noticed = commands.indexOf("get-job");
+  return noticed >= 0 && commands.includes("catalog-roots", noticed);
+}, { message: "the window done with the import", timeout: 20_000, intervals: [100] }).toBe(true);
 
 // The card nearest the top of the grid's viewport.
 const topCardInView = () => scroller().evaluate((el) => {
@@ -140,6 +152,7 @@ test.afterAll(async () => {
 test("a grid scrolled far down follows an import with whole rows only around the cards on screen", async () => {
   test.setTimeout(180_000);
   await recordGridReads();
+  const began = answered.length;
   await importThroughToolbar(ctx.app, w(), [shoot]);
   await expect.poll(running, { timeout: 15_000, intervals: [100] }).toBe(true);
 
@@ -231,6 +244,7 @@ test("a grid scrolled far down follows an import with whole rows only around the
     const shown = new Set(await pathsNearTop(8_000));
     return files.filter((file) => !shown.has(file)).map((file) => path.basename(file));
   }, { timeout: 20_000, intervals: [1_000] }).toEqual([]);
+  await windowDone(began);
 });
 
 test("after zooming back to cards, live refresh keeps the full order and requests only a window", async () => {
@@ -267,6 +281,7 @@ test("after zooming back to cards, live refresh keeps the full order and request
   const extra = path.join(root, "More");
   fs.mkdirSync(extra);
   for (let i = 0; i < 5; i++) await writeUniqueJpeg(path.join(extra, "Extra_" + i + ".jpg"));
+  const began = answered.length;
   await importThroughToolbar(ctx.app, w(), [extra]);
   await expect.poll(running, { timeout: 15_000 }).toBe(true);
   await expect.poll(count, { timeout: 30_000 }).toBeGreaterThan(before);
@@ -280,6 +295,7 @@ test("after zooming back to cards, live refresh keeps the full order and request
   }
   await expect(scroller()).toHaveAttribute("data-primary", last);
   await expect.poll(running, { timeout: 45_000 }).toBe(false);
+  await windowDone(began);
   await expect.poll(count).toBe(before + 5);
   await expect(scroller()).toHaveAttribute("data-primary", last);
   await expect(cardOf(last)).toBeInViewport();
