@@ -26,6 +26,7 @@ class FakeNode {
     Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {} });
     this.namespaceURI = "http://www.w3.org/1999/xhtml";
   }
+  getBoundingClientRect() { return { left: 0, top: 0 }; }
 }
 const inert = Object.fromEntries(
   ["addEventListener", "removeEventListener", "appendChild", "insertBefore", "removeChild", "setAttribute", "removeAttribute"].map((name) => [name, () => {}]),

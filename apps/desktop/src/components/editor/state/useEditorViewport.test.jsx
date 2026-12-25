@@ -15,10 +15,11 @@ const PREVIEW = { width: 2200, height: 1467 };
 const STATE = { ...BASE_STATE, crop: { cx: 0.4, cy: 0.5, w: 0.3, h: 0.6 } };
 const PAD = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
 
-let root, result, measure;
+let root, result, measure, corner;
 beforeEach(() => {
+  corner = { left: 0, top: 0 };
   const on = { addEventListener: () => {}, removeEventListener: () => {}, appendChild: () => {}, removeChild: () => {}, insertBefore: () => {} };
-  const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {} };
+  const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {}, getBoundingClientRect: () => corner };
   const document = { ...on, nodeType: 9, createElement: () => ({ ...node, ownerDocument: document, setAttribute: () => {} }) };
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
@@ -65,6 +66,17 @@ it("is at the crop tool's zoom in the tools that show the whole photo, and at 1 
   const { outputView } = result;
   show({ kind: "artboard", cropZoom: 7 });
   expect(result.outputView).toBe(outputView);
+});
+
+it("has where the stage's corner is on the page, the same one until it moves", () => {
+  show();
+  corner = { left: 0.5, top: 56 };
+  measure(SIZE);
+  const { viewportCorner } = result;
+  expect(viewportCorner).toEqual({ left: 0.5, top: 56 });
+  corner = { ...corner };
+  measure({ width: 1000, height: 600 });
+  expect(result.viewportCorner).toBe(viewportCorner);
 });
 
 it("another window moves it on the stage, and none of the crop", () => {
