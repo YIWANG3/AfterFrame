@@ -8,7 +8,9 @@ import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { deleteNodes, setShown } from "../doc/layerCommands";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { createEditorTestApi } from "../editorTestApi";
 import { createDefaultLayer } from "../textState";
+import { createTestHooks } from "../../../testing/createTestHooks";
 import { BASE_STATE } from "./editorStateModel";
 import { keepable, kept, useLayerSelection } from "./useLayerSelection";
 
@@ -101,6 +103,17 @@ describe("useLayerSelection", () => {
     h.removeFrame();
     show(edit(h));
     expect(selected()).toEqual(["photo"]);
+  });
+
+  it("is rendered by the time the test api's selectLayers returns, as after a click: a key pressed next goes by it", () => {
+    mount(edit(opened()));
+    const { selectLayers } = createEditorTestApi(() => selection, createTestHooks());
+    let rendered;
+    act(() => {
+      selectLayers(["a", "own"]);
+      rendered = selected(); // before act renders what is left to a task
+    });
+    expect(rendered).toEqual(["a", "own"]);
   });
 
   it("lets go of nothing while the document is not laid out", () => {
