@@ -19,11 +19,12 @@ import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { saveRecipe } from "../../../agent/editRecipe";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
 import { cameraOf } from "../doc/layout";
-import { createTransition } from "../doc/transition";
+import { drawnPath } from "../doc/pictures";
+import { seenLeaves } from "../doc/seenNodes";
 import { canvasMockupAsset } from "../imageMath";
-import { isStickerLayer, isTextLayer } from "../layerStack";
 import { FONT_OPTIONS, applyTextCase } from "../textState";
 import { depthPlacement } from "./depthProjection";
 import { layerDrawer } from "./drawLayers";
@@ -65,7 +66,9 @@ const PHOTO = "/photos/photo.jpg";
 // The size of the photo's depth field.
 const FIELD = { fw: 48, fh: 32 };
 
-const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+const layoutsOf = (entry) => createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+// What the picture of a node of an entry is drawn of: a path or a data: URL.
+const srcOf = (node, { blobs }) => node.src || drawnPath(node, blobs);
 
 // A LUT's grade: a copy of the cut, as gradeCanvas makes one.
 const grade = (lut) => lut && (async (canvas) => {
@@ -87,16 +90,17 @@ function depthFieldOn(r) {
  *  layout, its depth and its LUT. Written over the photo, it is read from the copy that was
  *  made of the photo first (useHeldOriginal). */
 const documentSave = (entry) => (r) => {
-  const transition = transitionOf(entry);
+  const layouts = layoutsOf(entry);
   const picture = r.picture("photo", entry.s1.w, entry.s1.h);
   if (entry.source === "downsampled") picture.downsampled = true;
-  const stickers = new Map(transition.layers(entry.doc).filter(isStickerLayer)
-    .map(({ stickerPath, naturalWidth, naturalHeight }) => [stickerPath, r.picture(stickerPath, naturalWidth, naturalHeight)]));
+  const layout = layouts.layoutOf(entry.doc);
+  const stickers = new Map(seenLeaves(entry.doc, layout).filter(({ type }) => type === "image")
+    .map((node) => [srcOf(node, entry), r.picture(srcOf(node, entry), node.natural.w, node.natural.h)]));
   const { sid } = photoOf(entry.doc).source;
   const { overwrite } = entry;
   if (entry.canvasArea) hooks().setCanvasAreaLimit(entry.canvasArea);
   return saveDocument(entry.doc, {
-    layout: transition.layoutOf(entry.doc),
+    layout,
     sources: { [sid]: { picture, pixelPath: overwrite ? "/held/1/photo.jpg" : PHOTO, version: overwrite ? null : "as loaded" } },
     depth: { [sid]: entry.depth ? depthFieldOn(r) : null },
     blobs: entry.blobs,
@@ -144,12 +148,12 @@ function encodedSize({ log }) {
 }
 
 /**
- * What a save of these layers must have drawn, whichever way it is made: the photo, the
+ * What a save of these nodes must have drawn, whichever way it is made: the photo, the
  * camera, every sticker and logo, every line of text. A save that draws none of it, or
  * fails, is none to keep the calls of. And it says of itself what it did: the way it went
  * and the size of the file.
  */
-function expectDrawn(run, { name, layers, hasCamera = false, throws = null }) {
+function expectDrawn(run, { name, nodes, hasCamera = false, throws = null }) {
   if (throws) {
     expect(run.error, name).toMatch(throws);
     return;
@@ -159,7 +163,7 @@ function expectDrawn(run, { name, layers, hasCamera = false, throws = null }) {
   expect(run.saved.route, name).toBe(route);
   const { width, height } = run.saved;
   expect({ width, height }, name).toEqual(encodedSize(run));
-  const [words, pictures] = [layers.filter(isTextLayer), layers.filter(isStickerLayer)];
+  const [words, pictures] = ["text", "image"].map((kind) => nodes.filter(({ type }) => type === kind));
   if (route !== "canvas") {
     expect(["sharp", "original"], name).toContain(route);
     expect([...words, ...pictures], name).toEqual([]);
@@ -167,21 +171,22 @@ function expectDrawn(run, { name, layers, hasCamera = false, throws = null }) {
   }
   // A logo with no path is a picture of the layout's own, which the recorder has no name for.
   const drawn = callsOf(run.log, "drawImage").map(([, , picture]) => (picture.startsWith("{") ? "a logo" : picture)).filter((picture) => !isCanvas(picture));
-  const wanted = ["photo", ...(hasCamera ? ["camera"] : []), ...pictures.map(({ stickerPath }) => stickerPath ?? "a logo")];
+  const wanted = ["photo", ...(hasCamera ? ["camera"] : []), ...pictures.map(({ src }) => src ?? "a logo")];
   expect([...new Set(drawn)].sort(), name).toEqual([...new Set(wanted)].sort());
   const lines = words.flatMap(({ text, textCase }) => (applyTextCase(text, textCase) || " ").split("\n").filter(Boolean));
   expect(callsOf(run.log, "fillText").length, name).toBe(lines.length);
 }
 
-/** What a corpus entry's save has to draw: the layers the panels have of it, but for what the
- *  user moved wholly off the artboard, and its camera where its picture is there. */
+/** What a corpus entry's save has to draw: what is seen of it, but for what the user moved
+ *  wholly off the artboard, and its camera where its picture is there. */
 function toDraw(entry) {
-  const transition = transitionOf(entry);
-  const away = transition.offBoardOf(entry.doc);
-  const mockup = cameraOf(transition.layoutOf(entry.doc));
+  const layouts = layoutsOf(entry);
+  const away = layouts.offBoardOf(entry.doc);
+  const layout = layouts.layoutOf(entry.doc);
+  const mockup = cameraOf(layout);
   return {
     name: entry.name,
-    layers: transition.layers(entry.doc).filter(({ id }) => !away.includes(id)),
+    nodes: seenLeaves(entry.doc, layout).filter(({ id }) => !away.includes(id)).map((node) => (node.type === "image" ? { ...node, src: srcOf(node, entry) } : node)),
     hasCamera: !!canvasMockupAsset({ mockup }) && entry.camera === "loaded",
     throws: entry.throws,
   };
@@ -233,7 +238,7 @@ describe("a save's calls, over the corpus", () => {
       const run = await recorded({ name, source: "file" }, agentSave({ s1, recipe }));
       expectDrawn(run, {
         name,
-        layers: (recipe.layers ?? []).map(({ type, text, path }) => ({ type, text, stickerPath: path })),
+        nodes: (recipe.layers ?? []).map(({ type = "text", text, path }) => ({ type: type === "sticker" ? "image" : type, text, src: path })),
         // A document has no word for half a quarter turn.
         throws: name === "agent/half-turn" ? /^quarter_turns must be a whole number/ : null,
       });
@@ -289,7 +294,7 @@ describe("a save's calls, over the corpus", () => {
     for (const entry of GROUPS["layers/depth"]()) {
       const { log } = await recorded(entry, documentSave(entry));
       const { sid } = photoOf(entry.doc).source;
-      const image = imageOf(planDocument(entry.doc, transitionOf(entry).layoutOf(entry.doc), { kind: "export" }, { sources: { [sid]: entry.s1 } }));
+      const image = imageOf(planDocument(entry.doc, layoutsOf(entry).layoutOf(entry.doc), { kind: "export" }, { sources: { [sid]: entry.s1 } }));
       const masks = log.filter(([, key], i) => key === "setTransform" && isMasking(log, i));
       if (!image.masks?.depth) {
         expect(masks, entry.name).toEqual([]);

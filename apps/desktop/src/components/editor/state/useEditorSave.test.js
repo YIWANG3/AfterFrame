@@ -14,17 +14,17 @@ vi.mock("../../confirm", () => ({ confirm }));
 
 import { effectHost } from "../../../testing/effectHost";
 import { timesReplaced } from "../../../utils/replacedFiles";
-import { boardOf, patchBoard, photoOf } from "../doc/commands";
-import { createEditHistory } from "../doc/editHistory";
+import { boardOf, patchBoard, photoOf, setNodeFields } from "../doc/commands";
 import { PHOTO_ID } from "../../../../shared/editRecipe.mjs";
 import { flattenedPart } from "../doc/flattened";
+import { deleteNodes } from "../doc/layerCommands";
+import { newText } from "../doc/newNodes";
 import { sourceIdOf } from "../doc/photoSources";
 import { initialSlices } from "../doc/slices";
+import { margins, opened, put } from "../doc/testing/edit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
 import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
-import { createDefaultLayer } from "../textState";
 import { outputOf } from "./savedOutput";
 import { useEditorSave } from "./useEditorSave";
 import { OPENING_TOASTS } from "../openRecipe";
@@ -1213,16 +1213,15 @@ describe("Save as New Version", () => {
   const GOES_ON = () => `overlay.savedNotUsed a${files}_version.jpg`;
   const stored = { assetId: "new", recipe: { stored: true } };
   const AT = "2026-12-23T09:00:00.000Z";
+  // A text in the middle of the photo.
+  const words = (id, more) => newText({ text: "Hi", anchor: { u: 0.5, v: 0.5 }, ...more }, { id });
   let history;
   let pictures;
   beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
   afterAll(() => vi.unstubAllGlobals());
   beforeEach(() => {
-    history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} }, { env: () => envOf(EXIF["Canon R5"]) });
-    history.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: "a", path: photo.image_path }, slices: initialSlices(null) });
-    history.setBaseline(BASE_STATE);
-    history.record(BASE_STATE);
-    history.commitLayers([createDefaultLayer({ id: "t1", text: "Hi" })]);
+    history = opened({ env: envOf(EXIF["Canon R5"]), source: { assetId: "a", path: photo.image_path }, slices: initialSlices(null) });
+    put(history, [words("t1")]);
     pictures = {
       contextOf: history.contextOf,
       // usePhotoSources's, as far as a save goes by it.
@@ -1280,7 +1279,7 @@ describe("Save as New Version", () => {
     it("by the next name no file has, as it was written", async () => {
       const host = open();
       await host.result.handleNewVersion();
-      history.commitLayers([createDefaultLayer({ id: "t2", text: "Hi" })]);
+      put(history, [words("t2")]);
       saveDocument.mockResolvedValueOnce({ ...stored, path: "/photos/another took that.jpg" });
       await host.result.handleNewVersion();
       expect(names()).toEqual([NEW(), `/photos/a${files}_version 2.jpg`]);
@@ -1309,7 +1308,8 @@ describe("Save as New Version", () => {
 
   it("is of the edit as it is once what it is drawn with has come", async () => {
     const settle = async () => {
-      history.commitLayers([createDefaultLayer({ id: "t2", text: "Later" })]);
+      history.command((doc) => deleteNodes(doc, ["t1"]));
+      put(history, [words("t2", { text: "Later" })]);
       return true;
     };
     await open({ settle }).result.handleNewVersion();
@@ -1326,18 +1326,19 @@ describe("Save as New Version", () => {
   it("leaves the edit where it is once what is on the photo is another, and says so", async () => {
     let steps;
     meanwhile(() => {
-      history.commitLayers([createDefaultLayer({ id: "t1", text: "Bye" })]);
+      history.command((doc) => setNodeFields(doc, "t1", { text: "Bye" }));
       ({ steps } = history);
     });
     await open().result.handleNewVersion();
-    expect([onIt(), history.layers[0].text, Object.keys(history.live.doc.sources)]).toEqual(["s1", "Bye", ["s1"]]);
+    expect([onIt(), photoOf(history.live.doc).children[0].text, Object.keys(history.live.doc.sources)]).toEqual(["s1", "Bye", ["s1"]]);
     expect(history.steps).toBe(steps); // nothing to undo either
     expect(onSaveComplete.mock.calls).toEqual([[NEW(), { title: GOES_ON() }]]);
   });
 
   it("leaves on the photo what reaches past it, onto the margins", async () => {
-    history.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
-    history.commitLayers([createDefaultLayer({ id: "in", text: "Hi" }), createDefaultLayer({ id: "over", text: "Hi", y: 1 })]);
+    margins(history, { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 });
+    history.command((doc) => deleteNodes(doc, ["t1"]));
+    put(history, [words("in"), words("over", { anchor: { u: 0.5, v: 1 } })]);
     await open().result.handleNewVersion();
     expect([idsOf(saveDocument.mock.calls[0][0]), idsOf(history.live.doc), onIt()]).toEqual([["in"], ["over"], "s2"]);
   });
@@ -1377,9 +1378,9 @@ describe("Save as New Version", () => {
   });
 
   it("writes nothing where there is nothing to save, or a file would be too small", async () => {
-    history.commitLayers([]);
+    history.command((doc) => deleteNodes(doc, ["t1"]));
     await open().result.handleNewVersion();
-    history.commitLayers([createDefaultLayer({ id: "t1", text: "Hi" })]);
+    put(history, [words("t1")]);
     saveDocument.mockRejectedValueOnce(new Error("newVersion.tooLarge"));
     await open().result.handleNewVersion();
     saveDocument.mockRejectedValueOnce(new LayerTooLarge({ width: 20000, height: 20000 }));

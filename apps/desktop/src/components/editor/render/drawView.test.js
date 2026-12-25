@@ -3,8 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { affine, d4Matrix } from "../../../../shared/editGeometry.mjs";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
-import { createTransition } from "../doc/transition";
 import { composeArtboard } from "./composeArtboard";
 import { drawFramed, drawPhotoBacking, paintPhoto } from "./drawView";
 import { imageOf, planDocument } from "./renderPlan";
@@ -23,7 +23,7 @@ const named = (name) => entries.find((entry) => entry.name === name);
 
 function viewOf(name, scale = 1) {
   const entry = named(name);
-  const layout = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
+  const layout = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
   return planDocument(entry.doc, layout, { kind: "view", scale }, { sources: { [photoOf(entry.doc).source.sid]: entry.s1 } });
 }
 

@@ -404,6 +404,29 @@ describe("the geometry of another edit", () => {
     expect(changedKeys(boardOf(edited), boardOf(reset))).toEqual(["children"]);
     expect(setCrop(reset, geometryIn(blank))).toBe(reset);
   });
+
+  it("is, of a photo nothing is done to, all of it, and in no ratio", () => {
+    expect(geometryIn(blank)).toMatchObject({ orient: { q: 0, flop: false }, angle: 0, crop: boxOf(0.5, 0.5, 1, 1), aspect: "free", customAspect: null });
+  });
+
+  it("is a change by any one of its slots", () => {
+    for (const slot of ["orient", "angle", "crop", "aspect", "customAspect"]) {
+      const edited = setGeometry(EVERYTHING, { ...geometryIn(blank), [slot]: GEOMETRY[slot] });
+      const reset = setCrop(edited, geometryIn(blank));
+      expect(reset, slot).not.toBe(edited);
+      expect(geometryIn(reset), slot).toEqual(UPRIGHT);
+      expect(changedKeys(photoOf(edited), photoOf(reset)), slot).toEqual(["geometry"]);
+      expect(changedKeys(boardOf(edited), boardOf(reset)), slot).toEqual(["children"]);
+    }
+  });
+
+  // A RAW's other rendition can be of another shape: what the photo was opened with is its crop
+  // carried over then, and no longer all of the picture.
+  it("is of the crop it was opened with, not of a whole one", () => {
+    const carried = cropped(boxOf(0.5, 0.5, 1, 0.96));
+    expect(geometryIn(setCrop(setGeometry(EVERYTHING, GEOMETRY), carried)).crop).toEqual(carried.crop);
+    expect(setCrop(blank, carried)).not.toBe(blank);
+  });
 });
 
 describe("the very same photo and artboard", () => {

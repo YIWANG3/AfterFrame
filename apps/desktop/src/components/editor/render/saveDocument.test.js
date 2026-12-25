@@ -3,7 +3,7 @@
 // by one.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { recorder } from "./testing/recordingContext";
@@ -24,20 +24,20 @@ vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 const { saveDocument } = await import("./saveDocument");
 const { LayerTooLarge } = await import("./layerCut");
 const { testHooksInPlace } = await import("../../../testing/testHooksInPlace");
+const { createBoardLayout } = await import("../doc/boardLayout");
 const { photoOf } = await import("../doc/commands");
-const { createTransition } = await import("../doc/transition");
 const { OverwriteRefused } = await import("../overwriteRefused");
 const { layerDrawer } = await import("./drawLayers");
 const { corpusEnv, geometryGroups, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
-const { createEditHistory } = await import("../doc/editHistory");
 const { resolveArtboard } = await import("../doc/layout");
 const { setExportScale } = await import("../doc/artboardCommands");
 const { photoDoc } = await import("../doc/photoDoc");
+const { newPicture, newText } = await import("../doc/newNodes");
 const { takeSource } = await import("../doc/photoSources");
 const { EXIF, envOf: frameEnvOf } = await import("../doc/testing/todaysFrame");
 const { turnEdit } = await import("../state/cropGestures");
-const { BASE_STATE } = await import("../doc/testing/v1Edit");
-const { createDefaultLayer, createStickerLayer } = await import("../textState");
+const { having, opened, put } = await import("../doc/testing/edit");
+const { createStickerLayer } = await import("../textState");
 const { resolveSlices, setSliceCount, sliceWindows } = await import("../doc/slices");
 const { setShown } = await import("../doc/layerCommands");
 const { boxToPx } = await import("../../../../shared/editGeometry.mjs");
@@ -66,10 +66,10 @@ afterEach(() => {
 
 /** What the editor gives saveDocument for a corpus entry, and its photo. */
 function envOf(entry, { picture = r.picture("photo", entry.s1.w, entry.s1.h), version = "as loaded", ...more } = {}) {
-  const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+  const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
   const { sid } = photoOf(entry.doc).source;
   return {
-    layout: transition.layoutOf(entry.doc),
+    layout: layouts.layoutOf(entry.doc),
     sources: { [sid]: { picture, pixelPath: "/photos/photo.jpg", version } },
     blobs: entry.blobs,
     pictures: layerDrawer(new Map()),
@@ -268,7 +268,7 @@ describe("a document with more on it than the photo", () => {
 
   it("longer than a canvas's edge is saved as long as one draws", async () => {
     const s1 = { w: 70_000, h: 1000 };
-    const { doc, layout } = edited(s1, { layers: [createDefaultLayer({ text: "far", x: 0.5, y: 0.5 })] });
+    const { doc, layout } = edited(s1, { nodes: [words("far")] });
     const { sid } = photoOf(doc).source;
     const sources = { [sid]: { picture: r.picture("photo", s1.w, s1.h), pixelPath: "/photos/photo.jpg", version: "as loaded" } };
     const saved = await saveDocument(doc, { layout, sources, pictures: layerDrawer(new Map()) }, AS);
@@ -420,7 +420,7 @@ describe("a document saved at a size in px", () => {
     const s1 = { w: 3000, h: 2000 };
     const picture = Object.assign(r.picture("photo", 2200, 1467), { downsampled: true });
     const at = (scale) => {
-      const { doc, layout } = edited(s1, { layers: [createDefaultLayer({ id: "t", text: "t" })], scale });
+      const { doc, layout } = edited(s1, { nodes: [words("t")], scale });
       const sources = { [photoOf(doc).source.sid]: { picture, pixelPath: "/photos/photo.jpg", version: "as loaded" } };
       return saveDocument(doc, { layout, sources, pictures: layerDrawer(new Map()), grade: () => null }, AS);
     };
@@ -546,19 +546,19 @@ describe("the catalog's record of the file", () => {
 // ── The editor's edits, drawn ────────────────────────────────────────────────
 
 // A photo's edit as the editor makes it (doc/editHistory.js): its document and the layout
-// the preview has of it. `state` as editorStateModel has it, `layers` v1.
-function edited(s1, { state = {}, layers = [], feather = null, scale = null } = {}) {
-  const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} });
-  history.setPhoto({ s1, source: null });
-  history.record({ ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } });
-  if (layers.length) history.commitLayers(layers);
+// the preview has of it. `parts` as having takes them, `nodes` as put does (doc/testing/edit.js).
+function edited(s1, { parts = {}, nodes = [], feather = null, scale = null } = {}) {
+  const history = opened({ s1, source: null, env: null });
+  if (nodes.length) put(history, nodes); // which takes no crop past the photo, as some of `parts` are
+  history.record(having(parts));
   if (feather != null) history.setFeather(feather);
   if (scale) history.command((doc) => setExportScale(doc, scale));
   return { doc: history.live.doc, layout: history.layoutOf(history.live.doc) };
 }
-// The state's crop of a crop by its corner (imageMath.getNormalizedCrop), of all of the
-// photo for none.
-const cropOf = (crop) => (crop ? { cx: crop.x + crop.width / 2, cy: crop.y + crop.height / 2, w: crop.width, h: crop.height } : BASE_STATE.crop);
+// What is put on a photo that is not turned, in its middle.
+const words = (id, more) => newText({ text: id, anchor: { u: 0.5, v: 0.5 }, ...more }, { id });
+const NO_MARGINS = { top: 0, right: 0, bottom: 0, left: 0 };
+const WHITE = { kind: "solid", color: "#ffffff" };
 
 // The whole save, on canvases with real pixels: where a red layer over
 // everything shows on a blue photo, the red is the mask.
@@ -598,17 +598,16 @@ describe("a layer behind part of the photo", () => {
   });
 
   const WHOLE = { x: 0, y: 0, width: 1, height: 1 };
-  const sticker = (more) => createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }, { x: 0.5, y: 0.5, ...more });
-  const BEHIND = { ...sticker({ zPosition: 0.5 }), id: "behind" };
+  const picture = (id, more) => newPicture({ src: "/s.png", natural: { w: 9, h: 6 } }, { anchor: { u: 0.5, v: 0.5 }, ...more }, { id });
+  const BEHIND = picture("behind", { occlusion: 0.5 });
   const save = ({
     quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null, pad = null, lut = null,
-    layers = [BEHIND], depth = field(), pictures = { drawLayersToCtx: paint }, layout: laidOut = (layout) => layout, target = {},
+    nodes = [BEHIND], depth = field(), pictures = { drawLayersToCtx: paint }, layout: laidOut = (layout) => layout, target = {},
   } = {}) => {
-    const state = {
-      quarterTurns, flipX, flipY, freeAngle, crop: cropOf(normalizedCrop), lut,
-      canvas: { pad: pad ?? BASE_STATE.canvas.pad, bg: { mode: "solid", color: "#ffffff" } },
+    const parts = {
+      geometry: geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), lut, pad: pad ?? NO_MARGINS, fill: WHITE,
     };
-    const { doc, layout } = edited({ w: S1.width, h: S1.height }, { state, layers, feather: 0.5 });
+    const { doc, layout } = edited({ w: S1.width, h: S1.height }, { parts, nodes, feather: 0.5 });
     const { sid } = photoOf(doc).source;
     return saveDocument(doc, {
       layout: laidOut(layout),
@@ -715,11 +714,10 @@ describe("a layer behind part of the photo", () => {
   });
 
   it("takes one canvas of the output's size, and gives it back", async () => {
-    const text = (more) => createDefaultLayer({ text: "t", x: 0.5, y: 0.5, ...more });
-    await save({ layers: [text({ id: "a" }), text({ id: "b", zPosition: 1 }), text({ id: "c", zPosition: null })] });
+    await save({ nodes: [words("a"), words("b", { occlusion: 1 }), words("c", { occlusion: null })] });
     expect(canvases.length).toBe(1); // the photo's cut: nothing here goes behind anything
     canvases.length = 0;
-    await save({ layers: [text({ id: "a" }), text({ id: "b", zPosition: 0.5 }), text({ id: "c", zPosition: 0.5 }), text({ id: "d", zPosition: 0.2 })] });
+    await save({ nodes: [words("a"), words("b", { occlusion: 0.5 }), words("c", { occlusion: 0.5 }), words("d", { occlusion: 0.2 })] });
     // And one a layer that does, an occlusion a position.
     expect(canvases.length).toBe(1 + 3 + 2);
     expect(canvases.filter((canvas) => canvas.width === S1.width)).toEqual([]);
@@ -742,7 +740,7 @@ describe("a layer behind part of the photo", () => {
   it("is drawn once the pictures of what is drawn are there", async () => {
     let there;
     const loadLayerPictures = vi.fn(() => new Promise((resolve) => { there = resolve; }));
-    const saving = save({ layers: [{ ...sticker(), id: "s" }], pictures: { drawLayersToCtx: paint, loadLayerPictures } });
+    const saving = save({ nodes: [picture("s")], pictures: { drawLayersToCtx: paint, loadLayerPictures } });
     await new Promise((resolve) => { setTimeout(resolve); });
     expect(loadLayerPictures.mock.calls.map(([layers]) => layers.map(({ id }) => id))).toEqual([["s"]]);
     expect(canvases).toEqual([]);
@@ -757,7 +755,7 @@ describe("a layer behind part of the photo", () => {
   // 16:9 canvas of a 15519 × 8736 crop by 5.8 px. So the file has them.
   it("has the margins of the layout it is given, in the content's short edges", async () => {
     const pad = { top: 0.25, right: 0.1, bottom: 0.5, left: 0.4 };
-    await save({ layers: [], depth: null, pad: { top: 0.1, right: 0, bottom: 0, left: 0 }, layout: (layout) => ({ ...layout, pad }) });
+    await save({ nodes: [], depth: null, pad: { top: 0.1, right: 0, bottom: 0, left: 0 }, layout: (layout) => ({ ...layout, pad }) });
     // The photo's short edge is 60 px.
     expect([file.width, file.height]).toEqual([90 + 0.5 * 60, 60 + 0.75 * 60]);
     // The photo begins 24 px in and 15 down.
@@ -824,10 +822,8 @@ describe("a photo drawn into its place in one go", () => {
 
   // The file, and the largest canvas the save made.
   async function save({ quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, lut = null }, limit = null) {
-    const state = {
-      quarterTurns, flipX, flipY, freeAngle, crop: cropOf(CROP), lut, canvas: { pad: PAD, bg: { mode: "solid", color: "#ffffff" } },
-    };
-    const { doc, layout } = edited(S1, { state });
+    const parts = { geometry: geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop: CROP }), lut, pad: PAD, fill: WHITE };
+    const { doc, layout } = edited(S1, { parts });
     const { sid } = photoOf(doc).source;
     largest = 0;
     file = null;
@@ -929,18 +925,14 @@ describe("layers on a photo that is turned", () => {
     ["whole", { cx: 0.5, cy: 0.5, w: 1, h: 1 }, 0, null],
     ["cropped, with margins", { cx: 0.35, cy: 0.5, w: 0.5, h: 0.6 }, 0, { pad: { top: 0.1, right: 0.05, bottom: 0.3, left: 0.125 } }],
     ["straightened", { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 }, 12, null],
-  ].flatMap(([name, crop, freeAngle, canvas]) => ["R", "LV", "RHR", "HVRL"].map((keys) => [name, keys, { crop, freeAngle, canvas }]));
+  ].flatMap(([name, crop, angle, margins]) => ["R", "LV", "RHR", "HVRL"].map((keys) => [name, keys, { crop, angle, margins }]));
 
-  it.each(cases)("%s, by %s: are on the same of it, upright and as large", async (_name, keys, { crop, freeAngle, canvas }) => {
-    const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} });
-    history.setPhoto({ s1: S1, source: null });
-    history.record({ ...BASE_STATE, crop, freeAngle, canvas: { ...BASE_STATE.canvas, ...canvas } });
-    const { P, s2, s3, crop: box } = makeFrames(photoOf(history.live.doc).geometry, { s1: S1 });
-    const [x, y] = P("S1n", "S3")([MARK.u, MARK.v]);
-    const at = { x: (x - s3.w / 2 + box.cx) / s2.w, y: (y - s3.h / 2 + box.cy) / s2.h, rotation: 20 };
-    history.commitLayers([
-      createDefaultLayer({ text: "A", fontSize: 80, ...at }),
-      createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }, { scale: 0.2, ...at }),
+  it.each(cases)("%s, by %s: are on the same of it, upright and as large", async (_name, keys, { crop, angle, margins }) => {
+    const history = opened({ s1: S1, source: null, env: null });
+    history.record(having({ geometry: { crop, angle }, ...margins }));
+    put(history, [
+      words("A", { fontSize: 80, anchor: MARK, rotation: 20 }),
+      newPicture({ src: "/s.png", natural: { w: 9, h: 6 } }, { scale: 0.2, anchor: MARK, rotation: 20 }, { id: "s" }),
     ]);
     const before = await save(history);
     for (const key of keys) {
@@ -952,7 +944,7 @@ describe("layers on a photo that is turned", () => {
     expect([before.length, after.length]).toEqual([2, 2]);
     after.forEach((layer, i) => {
       // Straightened, the cut is off by its rounding, turned or not.
-      expect(layer.off).toBeLessThan(freeAngle ? 0.5 : 0.01);
+      expect(layer.off).toBeLessThan(angle ? 0.5 : 0.01);
       expect(layer.rotation).toBe(20);
       expect(layer.size).toBeCloseTo(before[i].size, 9);
     });
@@ -1130,7 +1122,7 @@ describe("the artboard's slices", () => {
   // D5 on a canvas: a layout with the photo's pixels, at a long edge of 2048.
   it("on a canvas are of the photo's own size whatever size the artboard is exported at", async () => {
     const s1 = { w: 3000, h: 2000 };
-    const made = edited(s1, { layers: [createDefaultLayer({ id: "t", text: "t" })], scale: { mode: "long-edge", px: 2048 } });
+    const made = edited(s1, { nodes: [words("t")], scale: { mode: "long-edge", px: 2048 } });
     const doc = setSliceCount(made.doc, 2, made.layout);
     const sources = { [photoOf(doc).source.sid]: { picture: r.picture("photo", s1.w, s1.h), pixelPath: "/photos/photo.jpg", version: "as loaded" } };
     const env = { layout: made.layout, sources, pictures: layerDrawer(new Map()), grade: () => null };

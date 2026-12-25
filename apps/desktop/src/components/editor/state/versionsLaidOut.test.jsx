@@ -22,7 +22,6 @@ vi.mock("../textState", async (original) => ({ ...(await original()), measureTex
 
 const { patchPhoto } = await import("../doc/commands");
 const { componentFromBuiltin } = await import("../doc/components");
-const { BASE_STATE } = await import("../doc/testing/v1Edit");
 const { useEditDocument } = await import("./useEditDocument");
 const { useLayerSelection } = await import("./useLayerSelection");
 const { useLayoutEnv } = await import("./useLayoutEnv");
@@ -46,7 +45,7 @@ function Host({ sids, sizes }) {
   const size = sid === "s1" ? ORIGINAL : REPAINT;
   const env = useLayoutEnv({
     open: true, item, itemKey: "a", active: true, doc, sourceImage: { naturalWidth: size.w, naturalHeight: size.h },
-    sids, sizes, plain, whenGraded, envRef, layoutOf: edits.edit.transition.layoutOf,
+    sids, sizes, plain, whenGraded, envRef, layoutOf: edits.layoutOf,
   });
   const selection = useLayerSelection({ doc, layout: edits.layout });
   hooks = { edits, env, selection };
@@ -73,7 +72,7 @@ afterEach(async () => {
 it("another version of the photo is laid out from the first with the photo's own EXIF, and a selected line of its frame stays selected", async () => {
   const known = { sids: ["s1", "s2"], sizes: { s1: ORIGINAL, s2: REPAINT } };
   await show({ sids: ["s1"], sizes: { s1: ORIGINAL } });
-  await act(async () => hooks.edits.seed(BASE_STATE, { s1: ORIGINAL, source: { assetId: 1, path: "/a.jpg" } }));
+  await act(async () => hooks.edits.seed({ s1: ORIGINAL, source: { assetId: 1, path: "/a.jpg" } }));
   await act(async () => { hooks.edits.applyTemplate(componentFromBuiltin({ id: "overlay-exif" }), { exif: EXIF["Canon R5"] }); });
   await act(async () => hooks.selection.selectLayers(["frame/exif"]));
   const { words } = seen.at(-1);

@@ -8,12 +8,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { resolveArtboard } from "../doc/layout";
 import { setSliceCount, setSliceRegion } from "../doc/slices";
 import { framed } from "../doc/testing/boardEdit";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
+import { ENV, S1, having, opened as openedPhoto } from "../doc/testing/edit";
+import { EXIF } from "../doc/testing/todaysFrame";
 import { photoOf } from "../doc/commands";
 import { blockToS1 } from "../render/blockDecode";
 import { drawOrder, imageOf, planDocument } from "../render/renderPlan";
@@ -28,22 +27,20 @@ vi.mock("../render/canvasLimit", async (original) => {
   return { ...real, takeCanvasLimit: (...args) => { taken.count += 1; return real.takeCanvasLimit(...args); } };
 });
 
-const S1 = { w: 6000, h: 4000 };
 const PREVIEW = { width: 2200, height: 1467 };
 const SOURCE = { width: 6000, height: 4000 };
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const layoutOf = (doc) => resolveArtboard(doc, ENV);
 const longOf = ({ size }) => Math.max(size.w, size.h);
 
 let h;
-function opened(state = BASE_STATE) {
-  h = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} }, { env: () => ENV });
-  h.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" }, slices: null });
-  h.setBaseline(BASE_STATE);
-  h.record(state);
+// The document of a photo with `parts` of it and of the artboard, as having takes them.
+function opened(parts = {}) {
+  h = openedPhoto({ slices: null });
+  h.record(having(parts));
   return h.live.doc;
 }
-const CROPPED = { ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.3 } };
+const croppedTo = (w, h) => ({ geometry: { crop: { cx: 0.5, cy: 0.5, w, h } } });
+const CROPPED = croppedTo(0.3, 0.3);
 
 describe("what it is drawn from", () => {
   it("is the preview, for a photo not cropped however large it is drawn", () => {
@@ -125,11 +122,9 @@ describe("what it is drawn from", () => {
     const PLACED = 1.01;
     const s1 = { w: 2400, h: 1600 };
     const crop = { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 };
-    const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} }, { env: () => ENV });
-    history.setPhoto({ s1, source: { assetId: 1, path: "/a.jpg" }, slices: null });
-    history.setBaseline(BASE_STATE);
+    const history = openedPhoto({ s1, slices: null });
     const pad = { top: 0.12, right: 0.12, bottom: 0.12, left: 0.12 };
-    history.record({ ...BASE_STATE, crop, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "solid", color: "#000000" } } });
+    history.record(having({ geometry: { crop }, pad, fill: { kind: "solid", color: "#000000" } }));
     const doc = history.live.doc;
     const layout = layoutOf(doc);
     const { sid } = photoOf(doc).source;
@@ -228,6 +223,7 @@ describe("when it is drawn", () => {
   // The save's step, as the LUT tool's grader gives it: a canvas of its own, as large.
   const stepOf = () => vi.fn(async (canvas) => canvasOf(canvas.width, canvas.height, { gradedOf: canvas }));
   const UNDER_A_LUT = { lut: { id: "a", name: "A", strength: 0.5 } };
+  const PALETTE = { kind: "derived", mode: "palette", angle: 120 };
 
   beforeEach(() => {
     const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {} };
@@ -280,7 +276,7 @@ describe("when it is drawn", () => {
     h.applyDoc((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 0.5 }));
     await show(live());
     expect(draws).toHaveLength(1);
-    h.record({ ...BASE_STATE, lut: { id: "a", name: "A", strength: 0.5 } });
+    h.record(having(UNDER_A_LUT));
     await show(live());
     expect([draws.length, hook.generation]).toEqual([2, 2]);
     h.undo();
@@ -306,7 +302,7 @@ describe("when it is drawn", () => {
     props.env = { ...props.env, release: (canvas) => { released.push(canvas); shownThen.push(hook.canvas); } };
     await show();
     const first = hook.canvas;
-    h.record({ ...BASE_STATE, lut: { id: "a", name: "A", strength: 0.5 } });
+    h.record(having(UNDER_A_LUT));
     await show(live());
     expect(hook.canvas).not.toBe(first);
     expect(released).toEqual([first]);
@@ -354,7 +350,7 @@ describe("when it is drawn", () => {
     await show();
     const wait = held();
     props.env = { ...props.env, prepare: () => wait.promise };
-    h.record({ ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.9 } });
+    h.record(having(croppedTo(0.6, 0.9)));
     await show(live());
     expect([hook.canvas, hook.status]).toEqual([null, "drawing"]);
     await act(async () => wait.resolve({}));
@@ -375,7 +371,7 @@ describe("when it is drawn", () => {
   // nothing is drawn, rather than the background in no colours; then with them.
   it("on a palette background, waits for its colours, then is drawn with them", async () => {
     const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
-    h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 120 } } });
+    h.record(having({ pad, fill: PALETTE }));
     const colors = { top: "#102030", bottom: "#405060" };
     props.env = { ...props.env, palette: { key: "p|reading", ready: false, get: () => null } };
     await show(live());
@@ -391,7 +387,7 @@ describe("when it is drawn", () => {
   // window view's, of the photo graded before it is cut, is neither waited for nor given.
   it("under a LUT, on a palette background, is drawn with none given: of the graded cut's own", async () => {
     const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
-    h.record({ ...BASE_STATE, ...UNDER_A_LUT, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 120 } } });
+    h.record(having({ ...UNDER_A_LUT, pad, fill: PALETTE }));
     props.env = { ...props.env, grade: () => stepOf(), palette: { key: "p|reading", ready: false, get: () => null } };
     await show(live());
     expect(draws).toHaveLength(1);
@@ -413,7 +409,7 @@ describe("when it is drawn", () => {
     let version = 10;
     const lutVersion = vi.fn(() => version);
     props.env = { ...props.env, grade, lutVersion };
-    h.record({ ...BASE_STATE, ...UNDER_A_LUT });
+    h.record(having(UNDER_A_LUT));
     await show(live());
     expect(grade).toHaveBeenCalledWith(expect.objectContaining({ id: "a", strength: 0.5 }));
     expect(lutVersion).toHaveBeenCalledWith("a");
@@ -436,7 +432,7 @@ describe("when it is drawn", () => {
     version = 12;
     await withEnv({ lutVersion: vi.fn(() => version) });
     expect([draws.length, cuts.length, hook.generation]).toEqual([3, 2, 3]);
-    h.record({ ...BASE_STATE, lut: { id: "a", name: "A", strength: 0.8 } });
+    h.record(having({ lut: { id: "a", name: "A", strength: 0.8 } }));
     await show(live());
     expect(cuts).toHaveLength(3);
     expect(grade).toHaveBeenLastCalledWith(expect.objectContaining({ strength: 0.8 }));
@@ -444,7 +440,7 @@ describe("when it is drawn", () => {
 
   // Where there is no step to grade with (no LUT tool) it is as the save is without one.
   it("under a LUT with no step to grade it by, is drawn of the preview as it is", async () => {
-    h.record({ ...BASE_STATE, ...UNDER_A_LUT });
+    h.record(having(UNDER_A_LUT));
     await show(live());
     expect(cuts).toHaveLength(0);
     expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: null });
@@ -454,7 +450,7 @@ describe("when it is drawn", () => {
   it("under a LUT, says it failed where the cut could not be graded", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     props.env = { ...props.env, grade: () => async () => { throw new Error("no"); } };
-    h.record({ ...BASE_STATE, ...UNDER_A_LUT });
+    h.record(having(UNDER_A_LUT));
     await show(live());
     expect([draws.length, hook.status, hook.canvas]).toEqual([0, "failed", null]);
     warn.mockRestore();
@@ -472,7 +468,7 @@ describe("when it is drawn", () => {
 
   describe("a tight crop: the sharp picture (R4's C5)", () => {
     const tight = (more = {}) => {
-      h.record({ ...CROPPED, ...more });
+      h.record(having({ ...CROPPED, ...more }));
       return live();
     };
     // What the window's raster is, as useRoiRaster keeps it: around the crop's 1800 × 1200 of
@@ -646,7 +642,7 @@ describe("when it is drawn", () => {
       props.env = { ...props.env, grade: () => step, decodeBlock };
       await show(tight(UNDER_A_LUT));
       expect(hook).toMatchObject({ status: "ready", from: "block" });
-      const nudged = { ...UNDER_A_LUT, crop: { ...CROPPED.crop, cx: 0.5005 } };
+      const nudged = { ...UNDER_A_LUT, geometry: { crop: { ...CROPPED.geometry.crop, cx: 0.5005 } } };
       const blockOf = (doc) => {
         const image = imageOf(stagePlanOf(doc, h.layoutOf(doc), { long: 1800, preview: PREVIEW, source, pictureSize: null }).plan);
         return splitBlockOf(source, makeFrames(image.geometry, { s1: image.s1 }), PREVIEW, 1).key;
@@ -716,7 +712,7 @@ describe("when it is drawn", () => {
     });
 
     it("plans the block as dense as the stage, no denser than the photo", () => {
-      h.record(CROPPED);
+      h.record(having(CROPPED));
       const { plan, scale } = stagePlanOf(h.live.doc, h.layoutOf(h.live.doc), { long: 900, preview: PREVIEW, source });
       const image = imageOf(plan);
       const frames = makeFrames(image.geometry, { s1: image.s1 });

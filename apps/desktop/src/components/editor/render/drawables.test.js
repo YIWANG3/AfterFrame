@@ -9,12 +9,13 @@ import { describe, expect, it } from "vitest";
 import { constrainCrop, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { createBlobStore } from "../doc/blobStore";
+import { createBoardLayout } from "../doc/boardLayout";
 import { isOffBoard } from "../doc/boardLayers";
-import { boardOf, patchBoard, photoOf, setGeometry } from "../doc/commands";
-import { BASE_STATE, docFromLegacy } from "../doc/testing/v1Edit";
+import { boardOf, patchBoard, photoOf } from "../doc/commands";
+import { anchoredAt, newText } from "../doc/newNodes";
+import { photoDoc } from "../doc/photoDoc";
 import { createTransition } from "../doc/transition";
 import { scaledSizes } from "../layerSizeFields";
-import { createDefaultLayer } from "../textState";
 import { drawablesOf, projectPlaced } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
 import { crowded, inGroups } from "./testing/groupedDocs";
@@ -23,7 +24,8 @@ import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
 const GROUPS = corpusGroups();
 
-const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+const inputsOf = ({ s1, blobs, exif }) => ({ s1, blobs, env: () => corpusEnv(exif) });
+const layoutOf = (doc, entry) => createBoardLayout(inputsOf(entry)).layoutOf(doc);
 
 /** saveImage.js's mapLayer, on the output the plan has: a photo pixel (X, Y) of the turned
  *  photo lands at the photo's box plus its distance from the cut's corner, and sizes go by
@@ -49,7 +51,8 @@ function mapLayerOf(plan) {
 }
 
 function drawnBoth(entry) {
-  const transition = transitionOf(entry);
+  // The layers are read with the layout of their own.
+  const transition = createTransition(inputsOf(entry));
   const layout = transition.layoutOf(entry.doc);
   const sources = { [photoOf(entry.doc).source.sid]: { ...entry.s1, downsampled: false } };
   const plan = planDocument(entry.doc, layout, { kind: "export" }, { sources });
@@ -107,17 +110,17 @@ describe("what the plan draws over the photo", () => {
   // would keep it off the whole pixels (layerRaster.finishLayer), a little soft.
   it("is not turned by the last digits of a straightened photo's own turn", () => {
     const s1 = { w: 4000, h: 3000 };
-    const layers = [createDefaultLayer({ id: "t", text: "t", x: 0.45, y: 0.4, fontSize: 90 })];
+    const children = [anchoredAt(newText({ text: "t", fontSize: 90 }, { id: "t" }), { u: 0.45, v: 0.4 })];
     const turned = [];
     for (let tenth = -150; tenth <= 150; tenth += 7) {
       const blobs = createBlobStore();
       const geometry = constrainCrop(geometryFromLegacy({ freeAngle: tenth / 10, normalizedCrop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 } }), s1);
-      const doc = setGeometry(docFromLegacy({ editorState: BASE_STATE, layers }, { s1, blobs, env: corpusEnv() }), geometry);
-      const transition = createTransition({ s1, blobs, env: () => corpusEnv() });
-      const layout = transition.layoutOf(doc);
+      const doc = photoDoc({ s1, photo: { geometry, children } });
+      const layouts = createBoardLayout({ s1, blobs, env: () => corpusEnv() });
+      const layout = layouts.layoutOf(doc);
       const board = boardOf(doc);
       const small = patchBoard(doc, { export: { ...board.export, scale: { mode: "long-edge", px: 903 } } });
-      const plan = planDocument(small, transition.layoutOf(small), { kind: "export" }, { sources: { [photoOf(small).source.sid]: s1 } });
+      const plan = planDocument(small, layouts.layoutOf(small), { kind: "export" }, { sources: { [photoOf(small).source.sid]: s1 } });
       expect(Math.max(plan.size.w, plan.size.h)).toBe(903);
       for (const { layer } of drawablesOf(plan, { layout, blobs })) if (layer.rotation !== 0) turned.push([tenth / 10, layer.rotation]);
     }
@@ -132,7 +135,7 @@ describe("what the plan draws over the photo", () => {
   it("has the groups each thing is in as the plan has them, and no such key where it is in none", () => {
     const entry = Object.values(GROUPS).flatMap((make) => make()).find(({ name }) => name === "layers/margin-text");
     const drawn = (doc) => drawablesOf(
-      planDocument(doc, transitionOf(entry).layoutOf(doc), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: entry.s1 } }), { blobs: entry.blobs },
+      planDocument(doc, layoutOf(doc, entry), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: entry.s1 } }), { blobs: entry.blobs },
     );
     const plain = drawn(crowded(entry.doc));
     expect(plain.flatMap((item) => Object.keys(item))).toEqual(plain.flatMap(() => ["id", "layer"]));

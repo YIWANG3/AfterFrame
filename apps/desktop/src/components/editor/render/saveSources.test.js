@@ -5,17 +5,15 @@
 // version's own pixels, are the same.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { TURN_CCW, legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
 import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { patchPhoto, photoOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { flattenedPart, onFlattened } from "../doc/flattened";
+import { newPicture } from "../doc/newNodes";
 import { ORIGINAL, sourceIdOf, switchSource, takeSource } from "../doc/photoSources";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
-import { createStickerLayer } from "../textState";
+import { atPlace, having, opened, put } from "../doc/testing/edit";
 import { saveDocument } from "./saveDocument";
 
 let file = null;
@@ -32,7 +30,6 @@ beforeAll(() => vi.stubGlobal("document", { createElement: () => new SoftCanvas(
 afterAll(() => vi.unstubAllGlobals());
 
 const S1 = { w: 120, h: 80 };
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const PAD = { top: 0.1, right: 0.05, bottom: 0.3, left: 0.15 };
 
 // A ramp each way: a pixel moved, mirrored or turned shows. Its blue says which picture it is.
@@ -57,7 +54,7 @@ const pictures = {
     }
   },
 };
-const box = (id, x, y) => createStickerLayer({ stickerPath: `/${id}.png`, naturalWidth: 9, naturalHeight: 9 }, { id, x, y, scale: 0.1 });
+const box = (id, x, y) => ({ node: newPicture({ src: `/${id}.png`, natural: { w: 9, h: 9 } }, { scale: 0.1 }, { id }), place: { x, y } });
 
 // The LUT, the colours turned over.
 const grade = (given) => given && (async (canvas) => {
@@ -66,13 +63,13 @@ const grade = (given) => given && (async (canvas) => {
   return out;
 });
 
-function opened({ geometry = {}, state = {}, layers = [], template = null }) {
-  const h = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} }, { env: () => ENV });
-  h.setPhoto({ s1: S1, source: { assetId: 1, path: "/photos/photo.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record({ ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } });
-  h.command((doc) => patchPhoto(doc, { geometry: { ...photoOf(doc).geometry, ...geometryFromLegacy({ ...BASE_STATE, ...geometry }) } }));
-  if (layers.length) h.commitLayers(layers);
+// A photo with `parts` of it and of the artboard as having takes them, and `layers`, each a box
+// at its place of the photo as it is turned.
+function edited({ geometry = {}, parts = {}, layers = [], template = null }) {
+  const h = opened({ s1: S1, source: { assetId: 1, path: "/photos/photo.jpg" } });
+  h.record(having(parts));
+  h.command((doc) => patchPhoto(doc, { geometry: { ...photoOf(doc).geometry, ...geometry } }));
+  if (layers.length) put(h, layers.map(({ node, place }) => atPlace(h, node, place)));
   if (template) h.applyTemplate(componentFromBuiltin({ id: template }));
   return h;
 }
@@ -107,6 +104,8 @@ const LAYERS = [box("a", 0.3, 0.4), box("b", 0.35, 0.45)];
 const OVER = [...LAYERS, box("over", 0.7, 0.98), box("top", 0.72, 0.93)];
 const CROP = { crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.6 } };
 const LUT = { lut: { id: "L", name: "Look", strength: 1 } };
+// Mirrored, then turned clockwise.
+const TURNED = { orient: { q: 1, flop: true } };
 
 // ── A repaint ────────────────────────────────────────────────────────────────
 
@@ -123,12 +122,9 @@ describe("a photo with a repaint, saved", () => {
 
   // The file, whose photo is at `box` of it, against `size`'s ramps: how many px were looked at.
   function check(h, size, blue) {
-    const { geometry } = photoOf(h.live.doc);
-    const { quarterTurns, flipX, flipY, freeAngle } = h.state;
     const { photo: { box }, size: board } = h.layoutOf(h.live.doc);
     const k = file.width / board.w;
-    const { cx, cy, w, h: high } = geometry.crop;
-    const shown = { s1: size, quarterTurns, flipX, flipY, freeAngle, normalizedCrop: { x: cx - w / 2, y: cy - high / 2, width: w, height: high } };
+    const shown = { s1: size, ...legacyFromGeometry(photoOf(h.live.doc).geometry) };
     let seen = 0;
     for (let y = Math.ceil(box.y * k) + 1; y < (box.y + box.h) * k - 1; y += 1) {
       for (let x = Math.ceil(box.x * k) + 1; x < (box.x + box.w) * k - 1; x += 1) {
@@ -146,10 +142,10 @@ describe("a photo with a repaint, saved", () => {
   it.each([
     ["whole", {}, {}],
     ["cut", { crop: { cx: 0.45, cy: 0.55, w: 0.5, h: 0.6 } }, {}],
-    ["turned and mirrored, in margins", { quarterTurns: 1, flipX: true, crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.5 } }, { canvas: { pad: PAD } }],
-    ["straightened", { freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, {}],
-  ])("is of the pixels of the picture in use, at its own size, there and back: %s", async (_, geometry, state) => {
-    const h = opened({ geometry, state });
+    ["turned and mirrored, in margins", { ...TURNED, crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.5 } }, { pad: PAD }],
+    ["straightened", { angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, {}],
+  ])("is of the pixels of the picture in use, at its own size, there and back: %s", async (_, geometry, parts) => {
+    const h = edited({ geometry, parts });
     await save(h);
     const size = [file.width, file.height];
     expect(check(h, S1, 60)).toBeGreaterThan(1000);
@@ -173,13 +169,13 @@ describe("the edit after a new version of its photo, saved", () => {
     ["layers on it alone", { layers: LAYERS }, []],
     ["layers that hang over its edge, with nothing around it", { layers: OVER }, []],
     ["cut", { geometry: CROP, layers: LAYERS }, []],
-    ["turned, mirrored and graded", { geometry: { ...CROP, quarterTurns: 1, flipX: true }, state: LUT, layers: LAYERS }, []],
-    ["straightened", { geometry: { ...CROP, freeAngle: 9 }, layers: LAYERS }, []],
-    ["in margins", { geometry: CROP, state: { ...LUT, canvas: { pad: PAD } }, layers: LAYERS }, []],
-    ["in margins, with layers that reach onto them", { geometry: CROP, state: { ...LUT, canvas: { pad: PAD } }, layers: OVER }, ["over", "top"]],
-    ["in a template's margins", { geometry: { quarterTurns: 3 }, layers: OVER, template: "bar-id" }, ["over", "top"]],
+    ["turned, mirrored and graded", { geometry: { ...CROP, ...TURNED }, parts: LUT, layers: LAYERS }, []],
+    ["straightened", { geometry: { ...CROP, angle: 9 }, layers: LAYERS }, []],
+    ["in margins", { geometry: CROP, parts: { ...LUT, pad: PAD }, layers: LAYERS }, []],
+    ["in margins, with layers that reach onto them", { geometry: CROP, parts: { ...LUT, pad: PAD }, layers: OVER }, ["over", "top"]],
+    ["in a template's margins", { geometry: { orient: TURN_CCW }, layers: OVER, template: "bar-id" }, ["over", "top"]],
   ])("is the file there was: %s", async (_, edit, live) => {
-    const h = opened(edit);
+    const h = edited(edit);
     const { before, version, after, part } = await flattened(h);
     expect(part.live).toEqual(live);
     // Not one level: the version's pixels are the file's own, each on its own place.
@@ -191,7 +187,7 @@ describe("the edit after a new version of its photo, saved", () => {
   });
 
   it("has what stayed over what went in, as it was, and the version has not", async () => {
-    const h = opened({ state: { canvas: { pad: PAD } }, layers: OVER });
+    const h = edited({ parts: { pad: PAD }, layers: OVER });
     const { version, after } = await flattened(h);
     const has = (canvas, [r, g, b]) => canvas.pixels.some((_, i) => i % 4 === 0 && canvas.pixels[i] === r && canvas.pixels[i + 1] === g && canvas.pixels[i + 2] === b);
     const [red, yellow] = [[255, 0, 0], [255, 255, 0]];
@@ -199,10 +195,10 @@ describe("the edit after a new version of its photo, saved", () => {
   });
 
   it("is the original as it is where that is gone back to, the frame around it", async () => {
-    const h = opened({ geometry: CROP, state: { ...LUT, canvas: { pad: PAD } }, layers: LAYERS });
+    const h = edited({ geometry: CROP, parts: { ...LUT, pad: PAD }, layers: LAYERS });
     await flattened(h);
     h.changeSource((doc) => switchSource(doc, ORIGINAL));
-    const plain = opened({ state: { canvas: { pad: PAD } } });
+    const plain = edited({ parts: { pad: PAD } });
     expect(apart(await saved(h, h.live.doc, photo()), await saved(plain, plain.live.doc, photo()), 0)).toBe(0);
   });
 });

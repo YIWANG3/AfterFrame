@@ -5,16 +5,13 @@ import { act, StrictMode, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { deleteNodes, setShown } from "../doc/layerCommands";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
+import { newText } from "../doc/newNodes";
+import { boardPoint, opened as openedPhoto, put } from "../doc/testing/edit";
+import { EXIF } from "../doc/testing/todaysFrame";
 import { createEditorTestApi } from "../editorTestApi";
-import { createDefaultLayer } from "../textState";
 import { createTestHooks } from "../../../testing/createTestHooks";
 import { keepable, kept, useLayerSelection } from "./useLayerSelection";
-
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 
 // Just enough of a document for a component that draws nothing.
 function stubDocument() {
@@ -26,16 +23,14 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
+const onPhoto = (id) => newText({ text: id, anchor: { u: 0.5, v: 0.5 } }, { id });
+
 // A photo in bar-id with `a` on it and `own` on the artboard: a history, as the editor has one.
 function opened() {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const h = openedPhoto();
   h.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
-  h.commitLayers([...h.layers, createDefaultLayer({ id: "a", text: "a", x: 0.5, y: 0.5 })]);
-  h.commitLayers([...h.layers, createDefaultLayer({ id: "own", text: "own", x: 0.5, y: 1.05 })], { onBoard: ["own"] });
+  put(h, [onPhoto("a")]);
+  put(h, [newText({ text: "own", at: boardPoint(h, { x: 0.5, y: 1.05 }) }, { id: "own" })]);
   return h;
 }
 
@@ -69,9 +64,9 @@ describe("useLayerSelection", () => {
   it("keeps what was made and selected right after a change, before anything else of that is done", () => {
     const h = opened();
     mount(edit(h));
-    h.commitLayers([...h.layers, createDefaultLayer({ id: "b", text: "b" })]);
+    put(h, [onPhoto("b")]);
     const changed = edit(h);
-    h.commitLayers([...h.layers, createDefaultLayer({ id: "c", text: "c" })]);
+    put(h, [onPhoto("c")]);
     const madeNext = edit(h);
     drawn = (setEdit) => {
       drawn = null;

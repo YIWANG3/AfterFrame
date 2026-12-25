@@ -20,24 +20,25 @@ const encoded = vi.hoisted(() => ({ as: null }));
 vi.mock("./encodeCanvas", () => ({ encodeCanvas: async (canvas) => encoded.as?.(canvas) ?? "bytes" }));
 
 const { saveDocument } = await import("./saveDocument");
+const { createBoardLayout } = await import("../doc/boardLayout");
 const { boardOf, photoOf, setBoardChildren, setGeometry, setNodeFields } = await import("../doc/commands");
 const { gathered, withChildren } = await import("../doc/nodeTree");
-const { createTransition } = await import("../doc/transition");
+const { drawnPath } = await import("../doc/pictures");
+const { seenLeaves } = await import("../doc/seenNodes");
 const { layerDrawer } = await import("./drawLayers");
 const { fontHasGlyph } = await import("./frameGlyphs");
-const { isStickerLayer } = await import("../textState");
 const { crowded, inGroups } = await import("./testing/groupedDocs");
 const { corpusEnv, corpusGroups, layerGroups, marginGroups } = await import("./testing/saveCorpus");
 
 const FIELD = { fw: 48, fh: 32 };
 const AS = { savePath: "/out/saved.png" };
 
-const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+const layoutsOf = (entry) => createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
 
 function envOf(entry, doc, { picture, pictures, depth = null }) {
   const { sid } = photoOf(doc).source;
   return {
-    layout: transitionOf(entry).layoutOf(doc), blobs: entry.blobs, pictures, depth: { [sid]: depth },
+    layout: layoutsOf(entry).layoutOf(doc), blobs: entry.blobs, pictures, depth: { [sid]: depth },
     sources: { [sid]: { picture, pixelPath: "/photos/photo.jpg", version: "as loaded" } },
     mockupImage: async () => null,
     grade: (lut) => lut && (async (canvas) => canvas),
@@ -62,8 +63,10 @@ async function callsOf(entry, doc, { drawLayersToCtx } = {}) {
     depth = { canvas, ...FIELD };
   }
   const picture = r.picture("photo", entry.s1.w, entry.s1.h);
-  const stickers = transitionOf(entry).layers(crowded(entry.doc)).filter(isStickerLayer);
-  const drawer = layerDrawer(new Map(stickers.map(({ stickerPath, naturalWidth, naturalHeight }) => [stickerPath, r.picture(stickerPath, naturalWidth, naturalHeight)])));
+  const all = crowded(entry.doc);
+  const stickers = seenLeaves(all, layoutsOf(entry).layoutOf(all)).filter(({ type }) => type === "image")
+    .map((node) => [node.src || drawnPath(node, entry.blobs), node.natural]);
+  const drawer = layerDrawer(new Map(stickers.map(([src, { w, h }]) => [src, r.picture(src, w, h)])));
   const pictures = drawLayersToCtx ? { ...drawer, drawLayersToCtx: drawLayersToCtx(drawer) } : drawer;
   try {
     const saved = await saveDocument(doc, envOf(entry, doc, { picture, pictures, depth }), AS);

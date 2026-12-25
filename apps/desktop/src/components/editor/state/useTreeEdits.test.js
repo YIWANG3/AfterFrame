@@ -7,13 +7,14 @@ import { hookHost } from "../../../testing/hookHost";
 import { logoImage, logoNeed } from "../doc/bindings";
 import { boardOf, photoOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { frameOf } from "../doc/frameCommands";
+import { deleteNodes } from "../doc/layerCommands";
+import { newPicture, newText } from "../doc/newNodes";
 import { childrenOf, placeIn } from "../doc/nodeTree";
+import { logoPicture } from "../doc/pictures";
+import { opened, put } from "../doc/testing/edit";
 import { FULL, S1 } from "../doc/testing/groupedEdit";
 import { EXIF, measure, stubbedDocument } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
-import { createDefaultLayer, createStickerLayer } from "../textState";
 import { useTreeEdits } from "./useTreeEdits";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -22,25 +23,22 @@ afterAll(() => vi.unstubAllGlobals());
 
 // What there is while the photo is alone on the artboard: no EXIF and no logo.
 const BARE = Object.freeze({ measure, version: "page-0" });
-const text = (id, more) => createDefaultLayer({ id, text: id, fontSize: 40, ...more });
+const MIDDLE = { u: 0.5, v: 0.5 };
+const text = (id, more) => newText({ text: id, fontSize: 40, anchor: MIDDLE, ...more }, { id });
 // The logo of the camera the photo is from, attached as the logo menu does.
 const WORDMARK = { variant: "wordmark", kind: null, strict: false, color: "#141414", scope: "brand" };
 const { src, naturalWidth, naturalHeight } = logoImage(logoNeed(WORDMARK, FULL, "s1"), FULL);
-const cameraLogo = createStickerLayer(
-  { stickerPath: src, naturalWidth, naturalHeight, sourceLabel: "Canon" }, { id: "cam", scale: 0.2, logoRef: WORDMARK },
+const cameraLogo = newPicture(
+  { ...logoPicture(WORDMARK), src, natural: { w: naturalWidth, h: naturalHeight }, name: "Canon" }, { scale: 0.2, anchor: MIDDLE }, { id: "cam" },
 );
 
-// A photo with `layers` on it, as the editor has one. What is asked of the editor is in
+// A photo with `nodes` on it, as the editor has one. What is asked of the editor is in
 // `asked`: a command that waits is run by arrive(), which has everything.
-function edits(layers, { template = null, detachAll = () => null } = {}) {
-  let view = { zoom: 1 };
+function edits(nodes, { template = null, detachAll = () => null } = {}) {
   let env = FULL;
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
-  h.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const h = opened({ s1: S1, env: () => env });
   if (template) h.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
-  h.commitLayers([...h.layers, ...layers]);
+  put(h, nodes);
   const asked = { selected: [], waiting: [], noted: [] };
   const note = h.crossings.note;
   const api = hookHost(useTreeEdits, {
@@ -118,7 +116,7 @@ describe("a group", () => {
 
 describe("onto the photo and off it", () => {
   it("is one step each, told of as a command's, and what is selected stays", () => {
-    const { h, api, asked, sideOf } = edits([text("a", { zPosition: 0.4 })]);
+    const { h, api, asked, sideOf } = edits([text("a", { occlusion: 0.4 })]);
     const at = h.index;
     expect(api.detach(["a"])).toBe(true);
     expect([h.index, sideOf("a"), h.crossings.depthOf("a"), h.crossings.wasDragged("a")]).toEqual([at + 1, "board", 0.4, false]);
@@ -156,7 +154,7 @@ describe("onto the photo and off it", () => {
     expect(api.detach(["cam", "photo"])).toBe(false);
     expect(asked.waiting).toEqual([]);
     expect(api.detach(["cam"])).toBe(true);
-    h.commitLayers([text("a")]);
+    h.command((now) => deleteNodes(now, ["cam"]));
     const at = h.index;
     arrive();
     expect([h.index, asked.noted]).toEqual([at, []]);

@@ -4,16 +4,20 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup } from "../../../../shared/editDocument.mjs";
-import { featherOf, photoOf, setNodeFields } from "../doc/commands";
+import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
 import { frameOf } from "../doc/frameCommands";
+import { anchoredAt, attachNode, newPicture, newText, newWash } from "../doc/newNodes";
+import { deleteNodes } from "../doc/layerCommands";
 import { gathered } from "../doc/nodeTree";
-import { BASE_STATE } from "../doc/testing/v1Edit";
+import { UPRIGHT } from "../doc/photoDoc";
+import { atPlace, drag, having, put } from "../doc/testing/edit";
 import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
 import { useEditDocument } from "../state/useEditDocument";
 import { useEditorView } from "../state/useEditorView";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK } from "../textState";
 import { layerDrawer } from "./drawLayers";
 import { savedEdit, savedGroups } from "./saveArgs";
 import { corpusEnv } from "./testing/saveCorpus";
@@ -69,24 +73,25 @@ const FIELD = { fw: 4, fh: 4 };
 const PICTURE = { width: 6048, height: 4024 };
 const LUT = { id: "L", name: "Look", strength: 0.5 };
 const EDIT = {
-  ...BASE_STATE,
-  quarterTurns: 1, flipX: true, freeAngle: 7, crop: { cx: 0.4, cy: 0.55, w: 0.5, h: 0.4 },
-  canvas: {
-    pad: { top: 0.1, right: 0, bottom: 0.2, left: 0 },
-    bg: { mode: "blur", blur: 40 },
-    scrim: { position: "bottom", opacity: 0.5 },
-    aspect: "4:5",
-    photo: { radius: 12, shadow: 30 },
-    mockup: { id: "sony-a7-iv", fit: "contain", rotation: 0, reflection: false, exposure: 0, radius: 0 },
-  },
+  geometry: { orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.4, cy: 0.55, w: 0.5, h: 0.4 } },
+  pad: { top: 0.1, right: 0, bottom: 0.2, left: 0 },
+  fill: { kind: "derived", mode: "blur", blur: 40 },
+  aspect: "4:5",
+  style: { radius: 12, shadow: 30 },
   lut: LUT,
 };
 const CAMERA = componentFromBuiltin({ id: "camera-screen-plain" });
-const LAYERS = [
-  { ...createDefaultLayer({ text: "t", x: 0.3, y: 0.4 }), id: "t" },
-  { ...createStickerLayer({ stickerPath: "data:s", naturalWidth: 9, naturalHeight: 6 }, { x: 0.5, y: 0.5, scale: 0.1 }), id: "s" },
-  { ...createOverlayLayer({ mode: "solid", color: "#000000" }), id: "o" },
-];
+const MOCKUP = { id: "sony-a7-iv", fit: "contain", rotation: 0, reflection: false, exposure: 0, radius: 0 };
+// The artboard as a photo is opened with it.
+const NO_MARGINS = { top: 0, right: 0, bottom: 0, left: 0 };
+const BARE = { pad: NO_MARGINS, aspect: null, fill: null, style: null };
+// Where they are, as fractions of the photo as it is turned.
+const PLACES = { t: { x: 0.3, y: 0.4 }, s: { x: 0.5, y: 0.5 } };
+const TEXT = newText({ text: "t" }, { id: "t" });
+const STICKER = newPicture({ src: "data:s", natural: { w: 9, h: 6 } }, { scale: 0.1 }, { id: "s" });
+const WASH = newWash({ mode: "solid", color: "#000000" }, { id: "o" });
+const add = (...nodes) => put(editor, nodes.map((node) => (PLACES[node.id] ? atPlace(editor, node, PLACES[node.id]) : node)));
+const remove = (...ids) => editor.command((doc) => deleteNodes(doc, ids));
 
 let root, editor, stickerImageCache, grader;
 beforeEach(() => {
@@ -96,7 +101,7 @@ beforeEach(() => {
   act(() => root.render(<Host />));
   act(() => {
     editor.end();
-    editor.seed(BASE_STATE, { s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
+    editor.seed({ s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
   });
 });
 afterEach(() => {
@@ -106,15 +111,14 @@ afterEach(() => {
 
 // Finding F21: a save took what had been rendered.
 describe("a save asked for in the tick of an edit", () => {
-  // The camera is the template's, put on by its commands: the state's says nothing of it.
-  // An old frame's scrim is that template's element, drawn as a layer (legacy.js).
+  // The camera is the template's, put on by its commands.
   function editAndAsk(alsoAsk = () => {}) {
     let asked;
     act(() => {
       editor.applyTemplate(CAMERA);
-      editor.setMockup(EDIT.canvas.mockup);
-      editor.record(EDIT);
-      editor.commitLayers(() => LAYERS);
+      editor.setMockup(MOCKUP);
+      editor.record(having(EDIT));
+      add(TEXT, STICKER, WASH);
       editor.setDepthFeather(0.2);
       asked = { save: editor.buildSave(), edit: editor.savedEditNow() };
       alsoAsk();
@@ -148,17 +152,26 @@ describe("a save asked for in the tick of an edit", () => {
     expect(rest).toEqual({
       depthField: FIELD, depthFeather: 0.2,
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
-      canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg,
-      canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
+      canvasPad: EDIT.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: { mode: "blur", blur: 40 },
+      canvasAspect: "4:5", canvasPhoto: EDIT.style, canvasMockup: frameOf(editor.edit.doc).params.mockup,
       lut: LUT, lutRevision: "v2", groups: [], offBoard: [], // nothing of the user's is wholly off the artboard
       exportScale: null, // the photo's own size
     });
-    expect(rest.canvasMockup).toMatchObject(EDIT.canvas.mockup);
+    expect(rest.canvasMockup).toMatchObject(MOCKUP);
     // The margins the preview is laid out with: the user's, out from the camera's body and
     // widened to the ratio.
-    for (const edge of ["top", "right", "bottom", "left"]) expect(rest.layoutPad[edge]).toBeGreaterThan(EDIT.canvas.pad[edge]);
+    for (const edge of ["top", "right", "bottom", "left"]) expect(rest.layoutPad[edge]).toBeGreaterThan(EDIT.pad[edge]);
     for (const [side, value] of Object.entries({ x: 0.15, y: 0.35, width: 0.5, height: 0.4 })) expect(normalizedCrop[side]).toBeCloseTo(value, 12);
-    expect(layers).toEqual(LAYERS.map((layer) => expect.objectContaining(layer)));
+    // On a turned photo their places and sizes are worked out on the way to it and back.
+    const about = (numbers) => Object.fromEntries(Object.entries(numbers).map(([key, value]) => [key, expect.closeTo(value, 12)]));
+    expect(layers).toEqual([
+      { ...TEXT_LOOK, id: "t", type: "text", text: "t", zPosition: 1, ...about({ ...PLACES.t, fontSize: TEXT_LOOK.fontSize }) },
+      {
+        ...PICTURE_LOOK, id: "s", type: "sticker", stickerPath: "data:s", sourceLabel: null, naturalWidth: 9, naturalHeight: 6, zPosition: 1,
+        ...about({ ...PLACES.s, scale: 0.1 }),
+      },
+      { ...WASH_LOOK, id: "o", type: "overlay", sourceLabel: "Overlay", mode: "solid", color: "#000000" },
+    ].map((layer) => expect.objectContaining(layer)));
     expect(layers.map(isLayerRenderable)).toEqual([true, true, true]);
     expect(isLayerRenderable({ type: "image" })).toBe(false);
     // The photo, its depth, the pictures and the LUT's grade the file is drawn with.
@@ -173,7 +186,7 @@ describe("a save asked for in the tick of an edit", () => {
   it("is with how its layers are grouped by now", () => {
     let edit;
     act(() => {
-      editor.commitLayers(() => LAYERS);
+      add(TEXT, STICKER, WASH);
       editor.command((doc) => gathered(doc, ["t", "s"], createGroup({ id: "g", opacity: 50 })));
       expect(editor.shown.groups).toEqual([]);
       edit = editor.savedEditNow();
@@ -192,8 +205,8 @@ describe("a save asked for in the tick of an edit", () => {
     const { save, edit: { layers, normalizedCrop, canvasPad, lut, ...rest } } = editAndAsk();
     const before = structuredClone({ layers, normalizedCrop, canvasPad, lut, doc: save.doc });
     act(() => {
-      editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 1 } });
-      editor.commitLayers(() => []);
+      editor.record(having({ ...BARE, geometry: UPRIGHT, lut: { ...LUT, strength: 1 } }));
+      remove("t", "s", "o");
       editor.undo();
       editor.end();
     });
@@ -206,7 +219,7 @@ describe("a save asked for in the tick of an edit", () => {
   it("of a hidden camera is the artboard without it, as the preview has it", () => {
     act(() => {
       editor.applyTemplate(CAMERA);
-      editor.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
+      editor.record(having({ ...BARE, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } }));
     });
     const shown = editor.savedEditNow();
     act(() => editor.command((doc) => setNodeFields(doc, "frame", { visible: false })));
@@ -235,7 +248,7 @@ describe("a save asked for in the tick of an edit", () => {
 describe("what goes into the file", () => {
   it("is nothing but the photo, unedited", () => {
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
-    act(() => editor.commitLayers(() => LAYERS));
+    act(() => add(TEXT, STICKER, WASH));
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
   });
 
@@ -243,16 +256,15 @@ describe("what goes into the file", () => {
   // still the photo's (e2e 141), and none of it is in the file: Overwrite has nothing of it
   // to write, as the save draws nothing of it (renderPlan, the same ids).
   it("is nothing of a text on the photo dragged wholly off the artboard", () => {
-    const [words] = LAYERS;
-    act(() => editor.commitLayers(() => [words]));
-    act(() => editor.commitLayers((layers) => layers.map((layer) => ({ ...layer, x: 1.9 }))));
+    act(() => add(TEXT));
+    act(() => drag(editor, ["t"], { dx: 1.6, dy: 0 }));
     const { doc } = editor.editRef.current;
-    expect(photoOf(doc).children.map(({ id }) => id)).toEqual([words.id]);
-    expect(editor.shown.offBoard).toEqual([words.id]);
+    expect(photoOf(doc).children.map(({ id, anchor }) => [id, anchor.u])).toEqual([["t", expect.closeTo(1.9, 12)]]);
+    expect(editor.shown.offBoard).toEqual(["t"]);
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(true);
     expect(sameOutput(outputOf(editor.savedEditNow()), UNEDITED)).toBe(true);
     // Back on it, a little: in the file.
-    act(() => editor.commitLayers((layers) => layers.map((layer) => ({ ...layer, x: 0.98 }))));
+    act(() => drag(editor, ["t"], { dx: 0.98 - 1.9, dy: 0 }));
     expect(editor.shown.offBoard).toEqual([]);
     expect(sameOutput(outputOf(editor.shown), UNEDITED)).toBe(false);
   });
@@ -269,13 +281,12 @@ describe("what goes into the file", () => {
       act(() => root.render(<Host />));
       act(() => {
         editor.end();
-        editor.seed(BASE_STATE, { s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
+        editor.seed({ s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" } });
       });
-      const words = { ...createDefaultLayer({ text: "WORDS ACROSS THE EDGE", x: 1.04, y: 0.5 }), id: "w" };
-      act(() => editor.commitLayers(() => [words]));
+      act(() => put(editor, [newText({ text: "WORDS ACROSS THE EDGE", anchor: { u: 1.04, v: 0.5 } }, { id: "w" })]));
       expect(editor.shown.offBoard).toEqual([]);
       expect(editor.savedEditNow().offBoard).toEqual([]);
-      act(() => editor.commitLayers((layers) => layers.map((layer) => ({ ...layer, x: 1.9 }))));
+      act(() => drag(editor, ["w"], { dx: 1.9 - 1.04, dy: 0 }));
       expect(editor.shown.offBoard).toEqual(["w"]);
       expect(editor.savedEditNow().offBoard).toEqual(["w"]);
     } finally {
@@ -285,32 +296,34 @@ describe("what goes into the file", () => {
 
   // What Overwrite, by what goes into the file, and the header's mark, by the edit, say of
   // a photo nothing was written of yet.
-  const turned = (...turns) => () => turns.forEach((turn) => editor.record({ ...BASE_STATE, ...turn }));
-  const canvasWith = (patch) => () => editor.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...patch } });
-  // The split tool's (useSplitTool): the slices are the document's, of none of the state.
+  const turned = (...turns) => () => turns.forEach((turn) => editor.record(having({ geometry: { orient: d4FromLegacy(turn) } })));
+  const canvasWith = (parts) => () => editor.record(having(parts));
+  // The split tool's (useSplitTool): the slices.
   const sliced = (make) => () => editor.command((doc) => make(doc, editor.layoutRef.current));
-  const BEHIND = [{ ...LAYERS[0], zPosition: 0.5 }];
+  const BEHIND = { ...TEXT, occlusion: 0.5 };
   const both = [
-    ["a text", () => editor.commitLayers(() => [LAYERS[0]])],
-    ["a sticker", () => editor.commitLayers(() => [LAYERS[1]])],
-    ["a wash", () => editor.commitLayers(() => [LAYERS[2]])],
-    ["a layer that is being dragged in", () => editor.applyLayers(() => [LAYERS[0]])],
+    ["a text", () => add(TEXT)],
+    ["a sticker", () => add(STICKER)],
+    ["a wash", () => add(WASH)],
+    ["a layer that is being dragged in", () => editor.applyDoc((doc) => attachNode(doc, anchoredAt(TEXT, { u: 0.3, v: 0.4 })))],
     ["the softness of a layer behind the subject", () => {
-      editor.commitLayers(() => BEHIND);
+      add(BEHIND);
       editor.setDepthFeather(0.3);
     }],
     ["a margin", canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })],
     ["the canvas's ratio", canvasWith({ aspect: "4:5" })],
     // Without the template's margins and background: the camera alone.
     ["a camera around it", () => {
-      const stateNow = () => editor.editRef.current.transition.state(editor.editRef.current.doc);
       editor.applyTemplate(CAMERA);
-      editor.record({ ...stateNow(), canvas: BASE_STATE.canvas });
-      expect(stateNow().canvas).toEqual({ ...BASE_STATE.canvas, mockup: expect.objectContaining({ layout: "screen" }) });
+      editor.record(having(BARE));
+      const { doc } = editor.editRef.current;
+      const { size: { pad, aspect }, fill } = boardOf(doc);
+      expect({ pad, aspect, fill, style: photoOf(doc).style }).toEqual(BARE);
+      expect(frameOf(doc).params.mockup).toMatchObject({ layout: "screen" });
     }],
-    ["a LUT", () => editor.record({ ...BASE_STATE, lut: LUT })],
-    ["a crop", () => editor.record({ ...BASE_STATE, crop: EDIT.crop })],
-    ["an angle", () => editor.record({ ...BASE_STATE, freeAngle: 7, crop: EDIT.crop })],
+    ["a LUT", () => editor.record(having({ lut: LUT }))],
+    ["a crop", () => editor.record(having({ geometry: { crop: EDIT.geometry.crop } }))],
+    ["an angle", () => editor.record(having({ geometry: { angle: 7, crop: EDIT.geometry.crop } }))],
     ["a quarter turn", turned({ quarterTurns: 1 })],
     ["a half turn", turned({ quarterTurns: 2 })],
     ["a mirror", turned({ flipX: true })],
@@ -318,17 +331,17 @@ describe("what goes into the file", () => {
   const neither = [
     ["nothing", () => {}],
     ["a layer put in and taken out", () => {
-      editor.commitLayers(() => BEHIND);
-      editor.commitLayers(() => []);
+      add(BEHIND);
+      remove("t");
     }],
     ["a layer behind the subject and a softness, there and back", () => {
-      editor.commitLayers(() => BEHIND);
+      add(BEHIND);
       editor.setDepthFeather(0.3);
-      editor.commitLayers(() => []);
+      remove("t");
       editor.setDepthFeather(DEFAULT_FEATHER);
     }],
     ["a layer undone", () => {
-      editor.commitLayers(() => BEHIND);
+      add(BEHIND);
       editor.undo();
     }],
     ["four quarter turns", turned({ quarterTurns: 1 }, { quarterTurns: 2 }, { quarterTurns: 3 }, { quarterTurns: 0 })],
@@ -338,14 +351,14 @@ describe("what goes into the file", () => {
   const markOnly = [
     ["the softness, with nothing behind the subject", () => editor.setDepthFeather(0.3)],
     ["the softness that the layer behind the subject leaves, deleted", () => {
-      editor.commitLayers(() => BEHIND);
+      add(BEHIND);
       editor.setDepthFeather(0.3);
-      editor.commitLayers(() => []);
+      remove("t");
     }],
-    ["the crop's ratio, with the crop it was", () => editor.record({ ...BASE_STATE, aspectKey: "1:1" })],
-    ["a LUT of no strength", () => editor.record({ ...BASE_STATE, lut: { ...LUT, strength: 0 } })],
-    ["a background without a margin", canvasWith({ bg: { mode: "solid", color: "#ffffff" } })],
-    ["the photo's corners without a margin", canvasWith({ photo: { radius: 12, shadow: 0 } })],
+    ["the crop's ratio, with the crop it was", () => editor.record(having({ geometry: { aspect: "1:1" } }))],
+    ["a LUT of no strength", () => editor.record(having({ lut: { ...LUT, strength: 0 } }))],
+    ["a background without a margin", canvasWith({ fill: { kind: "solid", color: "#ffffff" } })],
+    ["the photo's corners without a margin", canvasWith({ style: { radius: 12, shadow: 0 } })],
     ["the split tool's panels", sliced((doc, layout) => setSliceCount(doc, 2, layout))],
     ["the split tool's region", sliced((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ];

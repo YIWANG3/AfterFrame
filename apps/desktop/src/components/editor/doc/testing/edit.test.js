@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { FLIP_X } from "../../../../../shared/editGeometry.mjs";
+import { lutOf } from "../canvasCommands";
 import { boardOf, photoOf } from "../commands";
 import { componentFromBuiltin } from "../components";
 import { blankDoc } from "../photoDoc";
 import { initialSlices } from "../slices";
-import { S1, adding, carryOver, copiedOf, geometry, margins, movedTo, numbersOf, onOutput, onTurned, opened, put, settingsOf, withGeometry } from "./edit";
+import { S1, adding, atPlace, boardPoint, carryOver, copiedOf, drag, geometry, grab, having, margins, movedTo, numbersOf, onOutput, onTurned, opened, put, settingsOf, withGeometry } from "./edit";
 
 const words = (id, more) => ({ id, type: "text", text: id, fontFamily: "Inter", fontSize: 90, ...more });
 const onPhoto = (id, more) => words(id, { anchor: { u: 0.5, v: 0.5 }, ...more });
@@ -104,13 +106,88 @@ describe("an edit for a test", () => {
     }
   });
 
+  it("has what is dragged as far, and on the other side where that takes it: a step", () => {
+    const h = opened();
+    margins(h, { bottom: 0.5 });
+    put(h, [onPhoto("a"), onPhoto("b")]);
+    isOneStep(h, () => drag(h, ["a", "b"], { dx: 0.1, dy: 0 }));
+    expect(photoOf(h.live.doc).children.map(({ anchor }) => anchor)).toEqual([1, 2].map(() => ({ u: expect.closeTo(0.6, 12), v: 0.5 })));
+    isOneStep(h, () => drag(h, ["a"], { dx: 0, dy: 0.5 }));
+    expect([idsOf(photoOf(h.live.doc).children), idsOf(boardOf(h.live.doc).children)]).toEqual([["b"], ["photo", "a"]]);
+    expect(h.crossings.wasDragged("a")).toBe(true);
+  });
+
+  it("has what is held moved by all of the way so far, live, and by a button onto the photo only what was dragged off it", () => {
+    const h = opened();
+    margins(h, { bottom: 0.5 });
+    put(h, [onPhoto("a"), onBoard("mine")]);
+    const { steps: { length }, live: { doc } } = h;
+    const moveBy = grab(h, ["a"]);
+    for (const dy of [0.1, 0.5]) moveBy({ dx: 0, dy });
+    expect([h.steps.length, idsOf(boardOf(h.live.doc).children)]).toEqual([length, ["photo", "a", "mine"]]);
+    moveBy({ dx: 0, dy: 0 });
+    expect(h.live.doc).toEqual(doc);
+    drag(h, ["a"], { dx: 0, dy: 0.5 });
+    for (const id of ["a", "mine"]) drag(h, [id], { dx: 0, dy: -0.5 }, { judges: "panel" });
+    expect([idsOf(photoOf(h.live.doc).children), idsOf(boardOf(h.live.doc).children)]).toEqual([["a"], ["photo", "mine"]]);
+  });
+
+  it("has these of the photo and of the artboard, the rest as it was, once a command of them is run", () => {
+    const h = opened();
+    const { doc: before } = h.live;
+    const lut = { id: "L", name: "Look", strength: 0.5 };
+    isOneStep(h, () => h.record(having({ geometry: { orient: FLIP_X, angle: 5 }, lut })));
+    const { geometry: was } = photoOf(before);
+    expect(photoOf(h.live.doc).geometry).toEqual({ ...was, orient: FLIP_X, angle: 5 });
+    expect(lutOf(photoOf(h.live.doc).adjustments)).toEqual(lut);
+    expect(boardOf(h.live.doc).size).toBe(boardOf(before).size);
+    const [pad, style, fill] = [{ top: 0.1, right: 0, bottom: 0.2, left: 0 }, { radius: 12, shadow: 0 }, { kind: "solid", color: "#123456" }];
+    isOneStep(h, () => h.record(having({ pad, aspect: "4:5", style, fill })));
+    expect(boardOf(h.live.doc)).toMatchObject({ size: { pad, aspect: "4:5" }, fill });
+    expect(photoOf(h.live.doc)).toMatchObject({ style, geometry: { orient: FLIP_X, angle: 5 } });
+    // What it is taken back to is the step's own: no step.
+    const [{ length }, head] = [h.steps, h.live.doc];
+    h.apply(having({ lut: null, pad: { ...pad, top: 0.3 } }));
+    expect(h.live.doc).not.toEqual(head);
+    h.record(having({ lut, pad }));
+    expect([h.steps.length, boardOf(h.live.doc).size, photoOf(h.live.doc).adjustments]).toEqual([length, boardOf(head).size, photoOf(head).adjustments]);
+    expect(boardOf(h.live.doc).size).toBe(boardOf(head).size);
+    expect(() => having({ padding: pad })(head)).toThrow(TypeError);
+  });
+
+  it("has what is at a place of the photo as it is turned, as large as it is of its width there", () => {
+    const h = opened();
+    expect(atPlace(h, onPhoto("a", { scale: 0.2 }), { x: 0.3, y: 0.4 })).toEqual(onPhoto("a", { scale: 0.2, anchor: { u: 0.3, v: 0.4 } }));
+    geometry(h, { orient: { q: 1, flop: false } });
+    const turned = atPlace(h, onPhoto("a", { scale: 0.3 }), { x: 0.3, y: 0.4 });
+    // A quarter turn clockwise: its top is what was the photo's left edge.
+    expect(turned.anchor).toEqual({ u: expect.closeTo(0.4, 12), v: expect.closeTo(0.7, 12) });
+    expect([turned.fontSize, turned.scale]).toEqual([90 / 1.5, expect.closeTo(0.3 / 1.5, 12)]);
+  });
+
+  it("has a place of the photo on the artboard, past its edges too, cropped and turned", () => {
+    const h = opened();
+    expect(boardPoint(h, { x: 0.25, y: 0.5 })).toEqual([0.25, 0.5]);
+    margins(h, { bottom: 0.5 });
+    expect(boardPoint(h, { x: 0.5, y: 1.25 })).toEqual([0.5, expect.closeTo(1.25 / 1.5, 12)]);
+    // Half of it, from a quarter on, on its side: 2000 px wide and 6000 high of 4000 × 6000.
+    geometry(h, { orient: { q: 1, flop: false }, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 1 } });
+    margins(h, { bottom: 0, left: 1 });
+    expect(boardPoint(h, { x: 0.25, y: 0 })).toEqual([0.5, 0]);
+    expect(boardPoint(h, { x: 0, y: 1 })).toEqual([0.25, 1]);
+    put(h, [onBoard("there", { at: boardPoint(h, { x: 0.125, y: 0.5 }) })]);
+    const [x, y] = h.layoutOf(h.live.doc).boxes.there.quad.reduce(([a, b], [c, d]) => [a + c / 4, b + d / 4], [0, 0]);
+    expect([x, y]).toEqual([expect.closeTo(0.75, 9), expect.closeTo(1.5, 9)]);
+  });
+
   it("may be useEditDocument's, whose document is in a ref", () => {
     const h = opened();
-    const { command, contextOf, recordGeometry } = h;
-    const hook = { command, contextOf, recordGeometry, editRef: { get current() { return h.live; } } };
+    const { command, contextOf, recordGeometry, applyDoc, commitCurrent, crossings } = h;
+    const hook = { command, contextOf, recordGeometry, applyDoc, commitCurrent, crossings, editRef: { get current() { return h.live; } } };
     isOneStep(h, () => put(hook, [onPhoto("a")]));
     isOneStep(h, () => geometry(hook, { angle: 5 }));
     isOneStep(h, () => margins(hook, { top: 0.1 }));
+    isOneStep(h, () => drag(hook, ["a"], { dx: 0.1, dy: 0 }));
     expect(() => put(hook, [onPhoto("a")])).toThrow(/is there already/);
   });
 });

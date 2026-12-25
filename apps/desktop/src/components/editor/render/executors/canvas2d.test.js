@@ -5,12 +5,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../../shared/editGeometry.mjs";
 import { SoftCanvas } from "../../../../testing/softCanvas";
+import { createBoardLayout } from "../../doc/boardLayout";
 import { boardOf, patchBoard, patchFeather, photoOf } from "../../doc/commands";
 import { resolveArtboard } from "../../doc/layout";
 import { openBoard, ownText } from "../../doc/testing/boardEdit";
 import { EXIF, envOf } from "../../doc/testing/todaysFrame";
 import { thumbnailBase, thumbnailDepth } from "../../doc/thumbnailDoc";
-import { createTransition } from "../../doc/transition";
 import { layerDrawer } from "../drawLayers";
 import { pickPicture } from "../pickPicture";
 import { previewContent } from "../renderContent";
@@ -30,9 +30,10 @@ afterEach(() => vi.unstubAllGlobals());
 // A text on the photo in a margin.
 const entry = Object.values(layerGroups()).flatMap((make) => make()).find(({ name }) => name === "layers/margin-text");
 
+const layoutOf = (doc, of) => createBoardLayout({ s1: of.s1, blobs: of.blobs, env: () => corpusEnv(of.exif) }).layoutOf(doc);
+
 async function drawn(target, { inMemory } = {}) {
-  const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
-  const plan = planDocument(entry.doc, transition.layoutOf(entry.doc), target, { sources: { [photoOf(entry.doc).source.sid]: entry.s1 } });
+  const plan = planDocument(entry.doc, layoutOf(entry.doc, entry), target, { sources: { [photoOf(entry.doc).source.sid]: entry.s1 } });
   const picture = r.picture("photo", entry.s1.w, entry.s1.h);
   await run(plan, { picture, pictures: layerDrawer(new Map()), mockupImage: async () => null, blobs: entry.blobs, inMemory }, { kind: "raster" });
   // A canvas's context is the one it is first asked for: [canvas, its options].
@@ -59,7 +60,6 @@ describe("a plan drawn in memory", () => {
 
 const ALL = Object.values(corpusGroups()).flatMap((make) => make());
 const byName = (name) => ALL.find((each) => each.name === name);
-const layoutOf = (doc, of) => createTransition({ s1: of.s1, blobs: of.blobs, env: () => corpusEnv(of.exif) }).layoutOf(doc);
 const planOf = (of, target, sources = { [photoOf(of.doc).source.sid]: of.s1 }) => planDocument(of.doc, layoutOf(of.doc, of), target, { sources });
 // The same with margins: drawn in a frame.
 const framedOf = (of) => ({ ...of, doc: patchBoard(of.doc, { size: { ...boardOf(of.doc).size, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } }) });

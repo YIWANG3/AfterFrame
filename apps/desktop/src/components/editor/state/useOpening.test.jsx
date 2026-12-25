@@ -4,8 +4,10 @@
 import { act, StrictMode, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDefaultLayer } from "../textState";
-import { BASE_STATE } from "../doc/testing/v1Edit";
+import { photoOf } from "../doc/commands";
+import { newText } from "../doc/newNodes";
+import { UPRIGHT } from "../doc/photoDoc";
+import { geometry, put } from "../doc/testing/edit";
 import { useCarriedCrop } from "./useCarriedCrop";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
@@ -15,7 +17,7 @@ const RAW = { asset_id: "raw", asset_type: "raw", image_path: "/raws/a.dng" };
 const JPG = { asset_id: "jpg", asset_type: "image", image_path: "/photos/b.jpg" };
 const THUMB = { path: "/previews/a.webp", width: 512, height: 341 };
 const HD = { path: "/previews-hd/a.jpg", width: 2200, height: 1467 };
-const SQUARE = { ...BASE_STATE, aspectKey: "1:1", crop: { cx: 0.4, cy: 0.5, w: 341 / 512, h: 1 } };
+const SQUARE = { aspect: "1:1", crop: { cx: 0.4, cy: 0.5, w: 341 / 512, h: 1 } };
 
 describe("openingOf", () => {
   it("is by the photo opened, by its file where it is in no library", () => {
@@ -64,7 +66,8 @@ function stubDocument() {
 let root, editor, begins;
 function Editor({ output, source = output, sourcePath, picture }) {
   const edits = useEditDocument(useEditorView());
-  const { editRef, apply, mapHistory, baseSnapshotRef, end, seed, setPhoto } = edits;
+  const { editRef, historyRef, apply, mapHistory, end, seed, setPhoto } = edits;
+  const isOpen = () => historyRef.current.length > 0; // its first step is the photo as it was opened
   const carried = useCarriedCrop({ previewSource: picture, editRef, apply, mapHistory });
   const begun = useOpening({
     open: !!output, opening: openingOf({ output, source }), sourcePath,
@@ -79,12 +82,12 @@ function Editor({ output, source = output, sourcePath, picture }) {
     source: { assetId: source.asset_id, path: filesOf({ output, source, sourcePath, copyPath: null }).originPath },
   });
   useEffect(() => {
-    if (!begun || !picture || baseSnapshotRef.current) return;
-    seed(BASE_STATE, { ...photo(), slices: null });
+    if (!begun || !picture || isOpen()) return;
+    seed({ ...photo(), slices: null });
     carried.begin(picture);
   }, [begun, picture]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    if (baseSnapshotRef.current && picture) setPhoto(photo());
+    if (isOpen() && picture) setPhoto(photo());
   }, [picture]); // eslint-disable-line react-hooks/exhaustive-deps
   editor = { ...edits, begun };
   return null;
@@ -104,10 +107,11 @@ describe.each([["", false], [" in StrictMode", true]])("an opening%s", (_, stric
   };
   // A crop, then a text on it: two steps after the first.
   const cropAndText = () => {
-    act(() => editor.record(SQUARE));
-    act(() => editor.commitLayers((layers) => [...layers, createDefaultLayer({ id: "t", text: "kept", x: 0.4, y: 0.5 })]));
+    act(() => geometry(editor, SQUARE));
+    act(() => put(editor, [newText({ text: "kept", anchor: { u: 0.4, v: 0.5 } }, { id: "t" })]));
   };
-  const texts = () => editor.layers.map(({ text }) => text);
+  const texts = () => photoOf(editor.edit.doc).children.map(({ text }) => text);
+  const geometryNow = () => photoOf(editor.edit.doc).geometry;
   const steps = () => [editor.historyIndex, editor.history.length];
 
   beforeEach(() => {
@@ -139,12 +143,12 @@ describe.each([["", false], [" in StrictMode", true]])("an opening%s", (_, stric
     if (waits) show({ sourcePath: null, picture: null });
     shown(HD, { output: { ...RAW, preview_hd_path: HD.path } });
     expect([editor.begun, begins, steps()]).toEqual([true, 1, [1, 3]]);
-    expect(editor.editorState).toMatchObject({ aspectKey: "1:1", crop: SQUARE.crop });
+    expect(geometryNow()).toMatchObject(SQUARE);
     act(() => editor.redo());
     expect(texts()).toEqual(["kept"]);
     act(() => editor.undo());
     act(() => editor.undo());
-    expect([steps(), editor.editorState.crop, editor.edited]).toEqual([[0, 3], BASE_STATE.crop, false]);
+    expect([steps(), geometryNow().crop, editor.edited]).toEqual([[0, 3], UPRIGHT.crop, false]);
     expect(editor.edit.doc.sources.s1).toMatchObject({ assetId: "raw", path: RAW.image_path, s1Aspect: HD.width / HD.height });
   });
 
@@ -165,7 +169,7 @@ describe.each([["", false], [" in StrictMode", true]])("an opening%s", (_, stric
     show({ output: JPG, sourcePath: JPG.image_path });
     show({ picture: { ...HD, path: JPG.image_path } });
     expect([editor.begun, texts(), steps(), begins]).toEqual([true, [], [0, 1], 2]);
-    expect(editor.editorState).toMatchObject({ aspectKey: BASE_STATE.aspectKey, crop: BASE_STATE.crop });
+    expect(geometryNow()).toMatchObject({ aspect: UPRIGHT.aspect, crop: UPRIGHT.crop });
   });
 
   it("is another for each output of one original, whose picture is there already", () => {

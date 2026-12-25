@@ -10,7 +10,7 @@ import { SoftCanvas } from "../../../testing/softCanvas";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { depthMatrixForOutput } from "./testing/depthMatrixForOutput";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
-import { createTransition } from "../doc/transition";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
 import { imageOf, planDocument } from "./renderPlan";
 
@@ -441,11 +441,11 @@ describe("the depth's place in a file against the photo's, over the corpus", () 
     for (const make of Object.values({ ...corpusGroups(), ...marginGroups() })) {
       for (const entry of make()) {
         if (entry.throws) continue;
-        const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+        const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
         const photo = photoOf(entry.doc);
         const doc = entry.depth ? entry.doc : withLayerBehind(entry.doc);
         const sources = { [photo.source.sid]: { ...entry.s1, downsampled: entry.source === "downsampled" } };
-        const image = imageOf(planDocument(doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources }));
+        const image = imageOf(planDocument(doc, layouts.layoutOf(entry.doc), { kind: "export" }, { sources }));
         if (!image?.source.matrix || !image.place) continue;
         const depth = image.masks.depth.matrix;
         const { x, y, w, h } = image.place;

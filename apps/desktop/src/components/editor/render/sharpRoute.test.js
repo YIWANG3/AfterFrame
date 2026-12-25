@@ -7,11 +7,12 @@ import { describe, expect, it } from "vitest";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames, sharpLattice } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
+import { createBoardLayout } from "../doc/boardLayout";
 import { boardOf, photoOf } from "../doc/commands";
 import { cameraOf } from "../doc/layout";
 import { lutOf } from "../doc/canvasCommands";
 import { photoDoc } from "../doc/photoDoc";
-import { createTransition } from "../doc/transition";
+import { seenLeaves } from "../doc/seenNodes";
 import { canvasActive, getNormalizedCrop } from "../imageMath";
 import { imageOf, planDocument } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
@@ -23,9 +24,9 @@ const ENTRIES = () => (entries ??= Object.values(corpusGroups()).flatMap((make) 
 const named = (name) => ENTRIES().find((entry) => entry.name === name);
 
 function planOf(entry, doc = entry.doc, picture = entry.s1) {
-  const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
-  const plan = planDocument(doc, transition.layoutOf(doc), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: picture } });
-  return { plan, transition };
+  const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+  const plan = planDocument(doc, layouts.layoutOf(doc), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: picture } });
+  return { plan, layouts };
 }
 // What the main process cuts of a file the photo's size (saveFile.js, latticeOfFile).
 const fileLattice = ({ quarterTurns, freeAngle, flipX, flipY, crop }, s1) => {
@@ -49,15 +50,15 @@ describe("the main process's save of a plan", () => {
   it("is of every document that is the photo turned and cut and no more, with its geometry and quality, and the file's whole pixels", () => {
     let saved = 0;
     for (const entry of ENTRIES()) {
-      const { plan, transition } = planOf(entry);
-      const layout = transition.layoutOf(entry.doc);
+      const { plan, layouts } = planOf(entry);
+      const layout = layouts.layoutOf(entry.doc);
       const { geometry, adjustments } = photoOf(entry.doc);
       const { size: { pad, aspect } } = boardOf(entry.doc);
       const lut = lutOf(adjustments);
       // No layer, but for what the user moved wholly off the artboard, which is not drawn
       // (R2's C6, question 8; a template's element is the template's, wherever it is), no
       // margins, ratio or camera, and no LUT (the corpus grades every one).
-      const drawn = transition.layers(entry.doc).filter(({ id }) => id.startsWith(`${FRAME_ID}/`) || !isOffBoard(layout, id));
+      const drawn = seenLeaves(entry.doc, layout).filter(({ id }) => id.startsWith(`${FRAME_ID}/`) || !isOffBoard(layout, id));
       const today = drawn.length === 0 && !canvasActive({ pad, aspect, mockup: cameraOf(layout) }) && !lut;
       const args = sharpArgsOf(plan, { api: API, pixelPath: "/photos/photo.jpg", grade: lut && (() => {}) });
       const { quarterTurns, freeAngle, flipX, flipY, overflow } = legacyFromGeometry(geometry);
@@ -130,8 +131,7 @@ describe("the main process's save of a plan", () => {
   // R2's question 8: nothing of it is in the file.
   it("is where all that is drawn over the photo is wholly off the artboard", () => {
     const entry = named("layers/off-board-bare");
-    const { transition } = planOf(entry);
-    expect(transition.layers(entry.doc)).toHaveLength(1);
+    expect(seenLeaves(entry.doc, planOf(entry).layouts.layoutOf(entry.doc))).toHaveLength(1);
     expect(argsOf(entry)).toMatchObject({ transform: { crop: expect.any(Object) }, quality: 92 });
   });
 
@@ -139,10 +139,11 @@ describe("the main process's save of a plan", () => {
   // margin (e2e 141), as the layout's measure places it.
   it("is where all that is on the photo is attached to it and wholly off the artboard", () => {
     const entry = named("layers/off-board-attached");
-    const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+    const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
     const sources = { [photoOf(entry.doc).source.sid]: entry.s1 };
-    const planWith = (more) => planDocument(entry.doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources, ...more });
-    expect(transition.layers(entry.doc)).toHaveLength(1);
+    const layout = layouts.layoutOf(entry.doc);
+    const planWith = (more) => planDocument(entry.doc, layout, { kind: "export" }, { sources, ...more });
+    expect(seenLeaves(entry.doc, layout)).toHaveLength(1);
     expect(sharpArgsOf(planWith({ measure: corpusEnv(entry.exif).measure }), { api: API, pixelPath: "/photos/photo.jpg" })).toMatchObject({ transform: { crop: expect.any(Object) }, quality: 92 });
     expect(sharpArgsOf(planWith({}), { api: API, pixelPath: "/photos/photo.jpg" })).toBeNull();
   });

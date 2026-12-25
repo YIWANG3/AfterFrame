@@ -4,13 +4,14 @@
 
 import { affine, geometryFromLegacy, legacyFromGeometry } from "../../../../../shared/editGeometry.mjs";
 import { carriedNodes, carryCrop } from "../../state/cropGestures";
-import { setCrop } from "../canvasCommands";
+import { setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "../canvasCommands";
 import { shapeChange } from "../carriedCrop";
 import { boardOf, isTaken, patchBoard, photoOf, setNodeFields } from "../commands";
 import { createEditHistory } from "../editHistory";
-import { anchorFrames, attachedAt, placeOfAnchor, turnedWidth } from "../newNodes";
+import { anchorFrames, attachedAt, contentPoint, newText, placeOfAnchor, turnedWidth } from "../newNodes";
 import { scaledNodeSizes } from "../nodeSizes";
 import { leavesOn, placeIn } from "../nodeTree";
+import { asOne, startGesture, transformed } from "../transformNodes";
 import { putNodes } from "./givenNodes";
 import { EXIF, envOf } from "./todaysFrame";
 
@@ -32,8 +33,7 @@ export function opened({ s1 = S1, env = ENV, view = viewOf({ zoom: 1 }), ...phot
   const h = createEditHistory(view, { env: typeof env === "function" ? env : () => env });
   const { zoom } = view.get();
   h.seed({ s1, source: { assetId: 1, path: "/a.jpg" }, ...photo });
-  // The view is the test's: a photo that is opened is seen whole.
-  view.set({ zoom });
+  view.set({ zoom }); // a photo is opened at 1: a view that is given stays where it is
   return h;
 }
 
@@ -80,6 +80,41 @@ export function margins(h, pad) {
     return patchBoard(doc, { size: { ...size, pad: { ...size.pad, ...pad } } });
   });
 }
+
+/**
+ * Takes hold of these as a drag does (state/useLayerGestures.js). Returns what moves them, live:
+ * by { dx, dy } in fractions of the artboard, all of the way since this. What it takes wholly off
+ * the photo into a margin, or wholly onto the photo, is of the other side then.
+ * @param {object} options  judges: which of that, as transformed takes it. "panel", as a button
+ *   that aligns: onto the photo only what was dragged off it
+ */
+export function grab(h, ids, { judges = "drag" } = {}) {
+  const gesture = startGesture(docOf(h), ids, h.contextOf(docOf(h)));
+  return (by) => h.applyDoc((doc) => {
+    const next = transformed(doc, gesture, asOne(gesture, by), { judges });
+    h.crossings.note(doc, next, { dragged: true });
+    return next;
+  });
+}
+
+/** Such a move and its release: a step. */
+export function drag(h, ids, by, options) {
+  grab(h, ids, options)(by);
+  h.commitCurrent();
+}
+
+const SETS = {
+  geometry: (doc, patch, head) => setCrop(doc, { ...photoOf(doc).geometry, ...patch }, { head }),
+  pad: setMargins, aspect: setRatio, fill: setFill, style: setPhotoStyle, lut: setLut,
+};
+
+/** A command that gives the photo and the artboard these and leaves the rest as it is, each as
+ *  its own tool's does (canvasCommands.js), for what takes one: record, apply, browse.
+ *  @param {object} parts  any of `geometry` (of it, what is to be otherwise), `lut`, `style`,
+ *    `pad` (all four margins), `aspect`, `fill` */
+export const having = (parts) => (doc, { head = null } = {}) => (
+  Object.entries(parts).reduce((out, [name, value]) => SETS[name](out, value, head), doc)
+);
 
 // ── What is attached to the photo, on the photo as it is turned ──────────────
 // A node has a point of the photo as its file has it. The user sees it on the photo turned, and
@@ -167,4 +202,24 @@ export function carryOver(h, from, to, { isFirst = true } = {}) {
   const live = mapGeometry(photoOf(docOf(h)).geometry);
   h.mapHistory({ mapGeometry, mapNode: carriedNodes(was, is, isFirst), by: shapeChange(was, is, isFirst) ?? [1, 1] });
   h.apply((doc, { head }) => setCrop(doc, live, { head, carried: true }), { stash: false, carried: true });
+}
+
+// ── Places over the photo ────────────────────────────────────────────────────
+// Places below are { x, y } in fractions of the photo as it is turned by then, whatever the
+// crop (W, newNodes.js).
+
+/** A node for put, attached to the photo at such a place, its sizes of the turned photo's width. */
+export function atPlace(h, node, place) {
+  const { frames } = h.contextOf(docOf(h));
+  const { anchor } = attachedAt(newText({}, { id: node.id }), place, frames);
+  const t = turnedWidth(frames);
+  return { ...node, ...(t === 1 ? null : scaledNodeSizes(node, t)), anchor };
+}
+
+/** Where on the artboard such a place is, which may be past the photo's edges: put's `at`. */
+export function boardPoint(h, place) {
+  const { frames, layout: { size, photo: { box } } } = h.contextOf(docOf(h));
+  const R = Math.min(frames.s3.w, frames.s3.h);
+  const [x, y] = contentPoint(place, frames);
+  return [(box.x + x / R) / size.w, (box.y + y / R) / size.h];
 }
