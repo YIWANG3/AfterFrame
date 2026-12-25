@@ -53,7 +53,7 @@ const steps = async () => {
   const { historyIndex, historyLength } = await backdoor("getState");
   return { historyIndex, historyLength };
 };
-const wordsOf = async () => (await backdoor("getState")).layers.find(({ id }) => id === "words")?.text;
+const wordsOf = async () => (await backdoor("getState")).leaves.find(({ id }) => id === "words")?.text;
 const press = (key) => ctx.window.keyboard.press(key);
 const type = (s) => ctx.window.keyboard.type(s);
 const UNDO = "ControlOrMeta+z";
@@ -198,7 +198,7 @@ const canvasWords = () => ctx.window.evaluate(() => {
   const api = window.__afterframeTest;
   const lc = typeof api.getLayerCanvas === "function" ? api.getLayerCanvas() : null;
   if (!lc) return null;
-  return lc.drafts?.words ?? api.getState().layers.find(({ id }) => id === "words")?.text ?? "(no text)";
+  return lc.drafts?.words ?? api.getState().leaves.find(({ id }) => id === "words")?.text ?? "(no text)";
 });
 
 // What a press left: the box's words, the box open with the focus in it, the edit's steps as

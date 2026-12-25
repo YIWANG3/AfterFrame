@@ -81,7 +81,7 @@ async function withTemplate(template, color) {
 // The artboard on `color`, one of the panel's.
 async function onBackground(color) {
   await select(null);
-  if ((await rendered()).canvasBg?.color === color) return state();
+  if ((await rendered()).board.fill?.color === color) return state();
   return step(() => cardPanel("artboard").locator(`[data-frame-canvas] [data-bg-color="${color}"]`).click());
 }
 
@@ -203,7 +203,7 @@ test("Detach Frame from the row's menu: one step, the margin's in a group called
 test("what was detached says the data of the photo it is on: pasted onto another camera's, that camera's name", async () => {
   await withTemplate("bar-id", "#ffffff");
   await step(detachFromMenu);
-  const words = (s) => s.layers.filter(({ type }) => type === "text").map(({ text }) => text);
+  const words = (s) => s.leaves.filter(({ type }) => type === "text").map(({ text }) => text);
   expect(words(await rendered())).toContain("Canon EOS R6 Mark II");
   await press("ControlOrMeta+c");
   await open(PORTRAIT);
@@ -259,7 +259,7 @@ test("one element detached before and the whole after it: each once, and the pic
   const all = [...idsIn(board), ...board.children.flatMap((node) => (node.children ? idsIn(node) : []))];
   expect(all.filter((id) => id.startsWith("detached-model"))).toEqual(["detached-model"]);
   expect(new Set(all).size).toBe(all.length);
-  expect((await rendered()).layers.filter(({ text }) => text === "Canon EOS R6 Mark II")).toHaveLength(1);
+  expect((await rendered()).leaves.filter(({ text }) => text === "Canon EOS R6 Mark II")).toHaveLength(1);
   await expectSame(looked);
 });
 

@@ -119,7 +119,7 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   expect(aspectOf(canon)).toBeGreaterThan(3); // the wordmark
   const rightEdge = canon.x + canon.scale / 2;
   // Frame text names the camera as the app does: Canon's R6m2 is the R6 Mark II.
-  expect((await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  expect((await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
 
   await expect(camera()).toHaveAttribute("data-camera-logo", "canon");
   await expect(brandRow().locator("[data-place-camera-logo] [data-logo-shape]")).toBeVisible(); // the built-in mark
@@ -205,7 +205,7 @@ test("models named the same are one camera: they share a model logo, and frame t
   await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("Twin");
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(4, 0); // the R6m2's
   await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", wide.id);
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Twin");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Twin");
   // Default on one takes it off both.
   await modelRow().locator('[data-change-camera-logo="model"]').click();
   await choose(camera(), null);
@@ -221,7 +221,7 @@ test("a drone's two cameras, one to the name table: frame text names the drone, 
   const lens = await importLogo({ filePath: svgFile("Air.svg", 'viewBox="0 0 200 100"><rect width="90" height="100" fill="#fff"/><rect x="110" width="90" height="100" fill="#fff"/>'), kind: "camera", brand: "dji" });
   await openArtboardOn(AIR_WIDE, "bar-id");
   await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("DJI Air 3S");
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("DJI Air 3S");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("DJI Air 3S");
   await modelRow().locator('[data-set-camera-logo="model"]').click();
   await choose(camera(), lens.id);
   await expect.poll(async () => aspectOf(await cameraLogoLayer())).toBeCloseTo(2, 0);
@@ -240,7 +240,7 @@ test("a drone's two cameras, one to the name table: frame text names the drone, 
 
 test("a camera with no built-in logo is given one of its own; Canon's are not offered", async () => {
   await openArtboardOn(UNKNOWN, "bar-id");
-  await expect.poll(async () => (await editorState()).layers.length).toBeGreaterThan(0);
+  await expect.poll(async () => (await editorState()).leaves.length).toBeGreaterThan(0);
   expect(await cameraLogoLayer()).toBeNull();
   await expect(brandRow().locator('[data-change-camera-logo="brand"]')).toContainText("Acme Optics"); // its make, as written
   await brandRow().locator('[data-set-camera-logo="brand"]').click();
@@ -443,8 +443,8 @@ test("a brand with four marks: every one gets a cell, wrapping; previews show tw
 test("a camera named with an α keeps to the frame font: its own a, not an α from another face", async () => {
   await window.evaluate((key) => window.mediaWorkspace.setCameraName(key, "α7C II"), R6_KEY);
   await openArtboardOn(CANON, "bar-id");
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("a7C II");
-  expect((await editorState()).layers.some((l) => String(l.text || "").includes("α"))).toBe(false);
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("a7C II");
+  expect((await editorState()).leaves.some((l) => String(l.text || "").includes("α"))).toBe(false);
   await closeEditor(window);
   await window.evaluate((key) => window.mediaWorkspace.setCameraName(key, null), R6_KEY);
 });

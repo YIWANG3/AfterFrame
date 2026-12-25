@@ -623,7 +623,7 @@ test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; w
   await step(() => press("ControlOrMeta+Shift+KeyH"));
   expect((await nodeNow(text)).visible).toBe(true);
   await expect(wrapperOf(text)).toHaveCount(1);
-  expect((await rendered()).layers.find(({ id }) => id === text).text).toBe("Hidden words");
+  expect((await rendered()).leaves.find(({ id }) => id === text).text).toBe("Hidden words");
   await expect(content()).toHaveCount(1);
 
   // A template's element: hidden by its instance's say, its row dimmed, not drawn.
@@ -1044,7 +1044,7 @@ test("Delete, and Delete in a row's menu, take away a text, a sticker, an elemen
   expect((await rendered()).historyIndex).toBe(before.historyIndex + 1);
   await step(() => press("ControlOrMeta+z"), -1);
   const back = await rendered();
-  expect(back.layers.filter(({ presetId }) => presetId).map(({ presetId }) => presetId)[0]).toBe("bar-id");
+  expect(back.leaves.filter(({ template }) => template).map(({ template }) => template)[0]).toBe("bar-id");
 
   // In Crop Delete deletes too; in Split it does not.
   await step(() => call("setTestLayers", [square("cropped", "red")]));
@@ -1118,7 +1118,7 @@ test("copied and pasted by kind; a copy goes where what it is a copy of was, wha
   }
   expect((await rendered()).attachedLayers).toEqual([]);
   ({ s, id } = await pasteOf());
-  expect(s.layers.find((l) => l.id === id)).toMatchObject({ type: "sticker", stickerPathKind: "data" });
+  expect(s.leaves.find((l) => l.id === id)).toMatchObject({ type: "image", picture: "data" });
   const file = await save();
   expect(colourOf(file.at(0.32, 0.32)), "the copy's picture").toBe("red");
 });
@@ -1287,7 +1287,7 @@ test("in CI's window the panel is beside the stage: the angle ruler, Space and a
     const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
     expect(zero.x).toBeGreaterThan(card.x + card.width + 80);
     await step(() => drag(zero, { x: zero.x + 80, y: zero.y }));
-    expect((await rendered()).freeAngle).toBeCloseTo(12, 0);
+    expect((await rendered()).photo.geometry.angle).toBeCloseTo(12, 0);
 
     // Space and a drag from the stage's left edge moves the view, and nothing of the edit.
     await openTool(window(), "inspect");
@@ -1381,7 +1381,7 @@ test("collapsed and opened again, the stage is as wide again and nothing of the 
   await expect(openButton()).toBeVisible();
   const closed = await rendered();
   expect(closed.stageBounds.width).toBeCloseTo(wide - 356, 3);
-  expect([closed.crop, closed.historyIndex, closed.aspectKey]).toEqual([before.crop, before.historyIndex, before.aspectKey]);
+  expect([closed.photo.geometry.crop, closed.historyIndex, closed.photo.geometry.aspect]).toEqual([before.photo.geometry.crop, before.historyIndex, before.photo.geometry.aspect]);
   await expect(edited).toHaveCount(1);
   expect(await remembered()).toBe('"collapsed"');
 
@@ -1389,7 +1389,7 @@ test("collapsed and opened again, the stage is as wide again and nothing of the 
   await expect.poll(async () => (await state()).layersPanel).toEqual({ open: true, shown: true });
   const opened = await rendered();
   expect(closed.stageBounds.width - opened.stageBounds.width).toBeCloseTo(264, 3);
-  expect([opened.crop, opened.historyIndex]).toEqual([before.crop, before.historyIndex]);
+  expect([opened.photo.geometry.crop, opened.historyIndex]).toEqual([before.photo.geometry.crop, before.historyIndex]);
   await expect(edited).toHaveCount(1);
   expect(await remembered()).toBe('"open"');
 

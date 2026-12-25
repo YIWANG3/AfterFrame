@@ -15,16 +15,16 @@ let ctx;
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const layerById = async (id) => (await state()).layers.find((l) => l.id === id);
 const addLayer = async (text) => {
-  const before = (await state()).layers.length;
+  const before = (await state()).leaves.length;
   const added = await ctx.window.evaluate((t) => window.__afterframeTest.addTextLayer(t), text);
-  await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(before + 1);
   return added.id;
 };
 const wrapper = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`);
 // Every test starts from "one text layer, selected": a failed test restarts
 // the worker with a fresh app, so nothing may rely on an earlier test's layer.
 async function ensureLayer(text = "Alpha") {
-  const existing = (await state()).layers.find((l) => l.type === "text");
+  const existing = (await state()).leaves.find((l) => l.type === "text");
   const id = existing ? existing.id : await addLayer(text);
   await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), id);
   await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
@@ -187,7 +187,7 @@ test("words typed in one text are kept, a step of their own, as another is doubl
   const { window } = ctx;
   const rendered = () => window.evaluate(() => window.__afterframeTest.waitForRender());
   const editor = (id) => wrapper(id).locator("[contenteditable]");
-  const said = async () => { await rendered(); const { layers } = await state(); return layers.map(({ text }) => text); };
+  const said = async () => { await rendered(); const { leaves: layers } = await state(); return layers.map(({ text }) => text); };
   // All of its words are selected as it is double-clicked: what is typed takes their place.
   const typeIn = async (id) => {
     await rendered();
@@ -260,13 +260,13 @@ test("a text's rows in the layers panel select, reorder by drag and delete", asy
     }
     await dst.dispatchEvent("drop", { dataTransfer: dt, clientX: dstBox.x + 30, clientY: dstBox.y + dstBox.height - 3 });
     await src.dispatchEvent("dragend", { dataTransfer: dt });
-    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([second, first]);
+    await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([second, first]);
 
     // Its row clicked, and Delete: a row has no delete button of its own.
     await panelRow(second).click();
     await expect.poll(async () => (await state()).selectedIds).toEqual([second]);
     await ctx.window.keyboard.press("Delete");
-    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([first]);
+    await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([first]);
   });
 });
 
@@ -293,7 +293,7 @@ test("shift-click builds a multi-selection and the align bar centres it", async 
     return Math.abs(xs[0] - xs[1]);
   }).toBeLessThan(0.001);
   await ctx.window.evaluate((id) => window.__afterframeTest.deleteLayer(id), second);
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
 });
 
 test("the font dropdown filters and applies with Enter", async () => {
@@ -402,7 +402,7 @@ async function cropWithMargins(width, margin) {
     return Math.abs(s.cropRectRendered.width / s.imageRect.width - width);
   }, { timeout: 5_000 }).toBeLessThan(0.01);
   await ctx.window.evaluate((m) => window.__afterframeTest.setPad({ top: m, right: m, bottom: m, left: m }), margin);
-  await expect.poll(async () => (await state()).canvasPad?.left).toBe(margin);
+  await expect.poll(async () => (await state()).board.size.pad.left).toBe(margin);
   await openTool(ctx.window, "inspect");
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 }

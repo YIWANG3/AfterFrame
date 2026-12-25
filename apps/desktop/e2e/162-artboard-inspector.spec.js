@@ -831,7 +831,7 @@ test("several layers have one opacity between them: Mixed where it differs, one 
   const range = () => window().getByTestId("selection-opacity");
   const opacityOf = async (...ids) => {
     const s = await rendered();
-    return ids.map((id) => s.layers.find((layer) => layer.id === id).opacity);
+    return ids.map((id) => s.leaves.find((layer) => layer.id === id).opacity);
   };
   await call("selectLayers", ["a", "b", "frame/model"]);
   await expect(field()).toHaveValue("");
@@ -1023,7 +1023,7 @@ test("a size or words typed for one text are that one's when another, or the pho
   await step(() => window().keyboard.press("ArrowRight"));
   expect(await at()).toBeGreaterThan(from);
   await step(() => window().keyboard.press("Backspace"));
-  expect((await state()).layers.map(({ id, text }) => [id, text])).toEqual([["a", "alpha"]]);
+  expect((await state()).leaves.map(({ id, text }) => [id, text])).toEqual([["a", "alpha"]]);
 
   // A row the keys went through gives them up as a field does.
   await undo();

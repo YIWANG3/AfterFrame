@@ -67,7 +67,7 @@ test.beforeAll(async () => {
   await waitForEditor(ctx.window, { preview: true });
   await openTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
-  await expect.poll(async () => (await state()).aspectKey).toBe("free");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("free");
 });
 
 test.afterEach(() => expectSoundDocument(ctx.window));
@@ -101,7 +101,7 @@ test("an edge handle changes one dimension only while the aspect is free", async
 
 test("a fixed aspect keeps the ratio through a corner drag", async () => {
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-  await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("1:1");
   const before = await geometry();
   expect(Math.abs(before.r.width - before.r.height)).toBeLessThan(2);
   const from = before.handle("nw");
@@ -125,7 +125,7 @@ test("the wheel zooms the view, box and photo together about the crop centre: th
   expect(after.r.width / before.r.width).toBeCloseTo(factor, 2);
   expect(after.r.height / before.r.height).toBeCloseTo(factor, 2);
   expect(Math.abs((after.r.x + after.r.width / 2) - (before.r.x + before.r.width / 2))).toBeLessThan(1);
-  expect(after.s.crop).toEqual(before.s.crop);
+  expect(after.s.photo.geometry.crop).toEqual(before.s.photo.geometry.crop);
   // A pan of the photo is a step 160 ms after the wheel's last event.
   await ctx.window.waitForTimeout(300);
   expect(await history()).toEqual([before.s.historyIndex, before.s.historyLength]);
@@ -157,28 +157,28 @@ test("the angle ruler straightens by drag and double-click resets to 0°", async
   const box = await ruler.boundingBox();
   const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const before = await state();
-  expect(before.freeAngle).toBe(0);
+  expect(before.photo.geometry.angle).toBe(0);
   // 600 px track over ±45° → 6.67 px per degree; +50 px ≈ +7.5°.
   await drag(centre, { x: centre.x + 50, y: centre.y });
   const turned = await state();
-  expect(turned.freeAngle).toBeGreaterThan(6.5);
-  expect(turned.freeAngle).toBeLessThan(8.5);
+  expect(turned.photo.geometry.angle).toBeGreaterThan(6.5);
+  expect(turned.photo.geometry.angle).toBeLessThan(8.5);
   expect(turned.historyLength).toBe(before.historyLength + 1);
 
   await ctx.window.mouse.dblclick(centre.x, centre.y);
-  await expect.poll(async () => (await state()).freeAngle, { timeout: 5_000 }).toBe(0);
+  await expect.poll(async () => (await state()).photo.geometry.angle, { timeout: 5_000 }).toBe(0);
   expect((await state()).historyLength).toBe(before.historyLength + 2);
 
   // Undo walks the same timeline back to the straightened state.
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).freeAngle, { timeout: 5_000 }).toBeCloseTo(turned.freeAngle, 1);
+  await expect.poll(async () => (await state()).photo.geometry.angle, { timeout: 5_000 }).toBeCloseTo(turned.photo.geometry.angle, 1);
 });
 
 test("the export honours a mouse-made crop", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-crop-mouse-"));
   try {
     await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-    await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+    await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("1:1");
     // getState().cropRect is the state ref, updated synchronously by the
     // aspect commit; the save path reads the latest RENDER's crop. On the CI
     // VM the render lagged and the export used the previous test's crop
@@ -246,7 +246,7 @@ test("a zoom slider drag out and back to its end records nothing and keeps the r
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   // As in the test below: turned already when the spec runs in order.
-  if (Math.abs((await state()).freeAngle) <= 1) await drag(zero, { x: zero.x + 50, y: zero.y });
+  if (Math.abs((await state()).photo.geometry.angle) <= 1) await drag(zero, { x: zero.x + 50, y: zero.y });
   await slider.evaluate((el) => el.blur());
   const box = await slider.boundingBox();
   const y = box.y + box.height / 2;
@@ -255,9 +255,9 @@ test("a zoom slider drag out and back to its end records nothing and keeps the r
   const smallest = await state();
   // A step to redo.
   await ctx.window.getByRole("button", { name: "Flip H" }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(!smallest.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(!smallest.photo.geometry.orient.flop);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).flipX).toBe(smallest.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(smallest.photo.geometry.orient.flop);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   const before = await state();
   expect(before.historyIndex).toBe(before.historyLength - 2);
@@ -270,12 +270,12 @@ test("a zoom slider drag out and back to its end records nothing and keeps the r
   await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(before.imageZoom, 6);
   await ctx.window.mouse.up();
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
-  expect((await state()).crop).toEqual(before.crop);
+  expect((await state()).photo.geometry.crop).toEqual(before.photo.geometry.crop);
   expect(await history()).toEqual([before.historyIndex, before.historyLength]);
   await ctx.window.evaluate(() => window.__afterframeTest.redo());
-  await expect.poll(async () => (await state()).flipX).toBe(!before.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(!before.photo.geometry.orient.flop);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).flipX).toBe(before.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(before.photo.geometry.orient.flop);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 });
 
@@ -291,8 +291,8 @@ test("a key released on the focused zoom slider keeps the redo steps, in a small
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   // Turned by the angle ruler test when the spec runs in order. Run on its
   // own (a retry starts the editor afresh) it turns the photo itself.
-  if (Math.abs((await state()).freeAngle) <= 1) await drag(zero, { x: zero.x + 50, y: zero.y });
-  expect(Math.abs((await state()).freeAngle)).toBeGreaterThan(1);
+  if (Math.abs((await state()).photo.geometry.angle) <= 1) await drag(zero, { x: zero.x + 50, y: zero.y });
+  expect(Math.abs((await state()).photo.geometry.angle)).toBeGreaterThan(1);
   // A slider that already has the focus, from the keyboard (an earlier test),
   // keeps it through a drag; focusAfterDrag wants one the drag focused.
   await slider.evaluate((el) => el.blur());
@@ -334,7 +334,7 @@ test("a key released on the focused zoom slider keeps the redo steps, in a small
     expect(await history()).toEqual([before.historyIndex, before.historyLength]);
     await ctx.window.evaluate(() => window.__afterframeTest.redo());
     await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(zoomed.imageZoom, 3);
-    expect((await state()).crop).toEqual(zoomed.crop);
+    expect((await state()).photo.geometry.crop).toEqual(zoomed.photo.geometry.crop);
   } finally {
     await ctx.app.evaluate(({ BrowserWindow }, was) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -349,7 +349,7 @@ test("a key released on the focused zoom slider keeps the redo steps, in a small
   await ctx.window.mouse.move(zero.x, zero.y);
   await ctx.window.mouse.down();
   await ctx.window.mouse.move(zero.x + 100, zero.y, { steps: 6 });
-  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(13);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeGreaterThan(13);
   const held = await state();
   expect([held.historyIndex, held.historyLength]).toEqual([before.historyIndex + 1, before.historyLength]);
   await slider.focus();
@@ -359,7 +359,7 @@ test("a key released on the focused zoom slider keeps the redo steps, in a small
   await ctx.window.mouse.up();
   await expect.poll(history).toEqual([before.historyIndex + 2, before.historyLength + 1]);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).freeAngle).toBe(zoomed.freeAngle);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBe(zoomed.photo.geometry.angle);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 });
 
@@ -370,7 +370,7 @@ test("Undo in the middle of a zoom slider drag undoes the drag, not the step bef
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
   const before = await state();
   await ctx.window.getByRole("button", { name: "Flip H" }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(!before.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(!before.photo.geometry.orient.flop);
   const flipped = await state();
   expect(flipped.historyIndex).toBe(before.historyIndex + 1);
 
@@ -388,7 +388,7 @@ test("Undo in the middle of a zoom slider drag undoes the drag, not the step bef
 
   await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(flipped.imageZoom, 3);
   const undone = await state();
-  expect(undone.flipX).toBe(flipped.flipX);
+  expect(undone.photo.geometry.orient.flop).toBe(flipped.photo.geometry.orient.flop);
   expect(undone.historyIndex).toBe(flipped.historyIndex);
   await ctx.window.evaluate(() => window.__afterframeTest.redo());
   await expect.poll(awayFromFlipped).toBeGreaterThan(3);
@@ -401,9 +401,9 @@ test("Redo in the middle of a zoom slider drag keeps the drag", async () => {
   const slider = ctx.window.getByRole("slider", { name: /image scale/i });
   const before = await state();
   await ctx.window.getByRole("button", { name: "Flip H" }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(!before.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(!before.photo.geometry.orient.flop);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).flipX).toBe(before.flipX);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(before.photo.geometry.orient.flop);
   const waiting = await state();
   expect(waiting.historyLength).toBe(waiting.historyIndex + 2); // the flip, to redo
 
@@ -421,7 +421,7 @@ test("Redo in the middle of a zoom slider drag keeps the drag", async () => {
 
   const after = await state();
   expect(after.imageZoom).toBeCloseTo(dragged.imageZoom, 3);
-  expect(after.flipX).toBe(before.flipX);
+  expect(after.photo.geometry.orient.flop).toBe(before.photo.geometry.orient.flop);
   expect(after.historyIndex).toBe(waiting.historyIndex + 1);
   expect(after.historyLength).toBe(after.historyIndex + 1);
 });
@@ -459,7 +459,7 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await ctx.window.keyboard.press("ArrowRight");
   await expect.poll(history).toEqual([g.s.historyIndex + 1, g.s.historyIndex + 2]);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).crop).toEqual(wheeled.crop);
+  await expect.poll(async () => (await state()).photo.geometry.crop).toEqual(wheeled.photo.geometry.crop);
   expect((await state()).imageZoom).toBe(wheeled.imageZoom);
 
   // A square, which has room to pan in.
@@ -467,14 +467,14 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   const square = await state();
   await ctx.window.mouse.wheel(60, 0);
-  await expect.poll(async () => (await state()).crop.cx).toBeGreaterThan(square.crop.cx + 0.01);
+  await expect.poll(async () => (await state()).photo.geometry.crop.cx).toBeGreaterThan(square.photo.geometry.crop.cx + 0.01);
   const panned = await state();
   await ctx.window.keyboard.press("ArrowRight");
   // Two steps, the wheel's and the key's. With the wheel left pending, the
   // key's release recorded both as one and the timer found nothing left.
   await expect.poll(async () => (await state()).historyIndex).toBe(square.historyIndex + 2);
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
-  await expect.poll(async () => (await state()).crop).toEqual(panned.crop);
+  await expect.poll(async () => (await state()).photo.geometry.crop).toEqual(panned.photo.geometry.crop);
 });
 
 // The wheel's zoom is the view's alone, however far in and whatever the angle, and a pan
@@ -484,11 +484,11 @@ test("zoomed in as far as it goes, the wheel and a pan leave a straightened crop
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   await drag(zero, { x: zero.x + 50, y: zero.y });
-  await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(6.5);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeGreaterThan(6.5);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   const before = await state();
   // How far outside the photo the turned box reaches, in the photo's widths.
-  const outside = ({ crop, freeAngle, imageRect }) => {
+  const outside = ({ photo: { geometry: { crop, angle: freeAngle } }, imageRect }) => {
     const ratio = imageRect.height / imageRect.width;
     const [w, h] = [crop.w, crop.h * ratio];
     const rad = (Math.abs(freeAngle) * Math.PI) / 180;
@@ -509,13 +509,13 @@ test("zoomed in as far as it goes, the wheel and a pan leave a straightened crop
   await ctx.window.waitForTimeout(300);
   const zoomed = await state();
   expect(zoomed.imageZoom).toBeCloseTo(20, 6);
-  expect(zoomed.crop).toEqual(before.crop);
+  expect(zoomed.photo.geometry.crop).toEqual(before.photo.geometry.crop);
   expect(await history()).toEqual([before.historyIndex, before.historyLength]);
 
   for (const by of [-300, 600]) {
-    const { crop } = await state();
+    const { photo: { geometry: { crop } } } = await state();
     await drag(middle, { x: middle.x + by, y: middle.y + by / 2 });
-    await expect.poll(async () => (await state()).crop.cx).not.toBe(crop.cx);
+    await expect.poll(async () => (await state()).photo.geometry.crop.cx).not.toBe(crop.cx);
     expect(outside(await state()), `panned by ${by}`).toBeLessThan(1e-6);
   }
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
@@ -594,7 +594,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   // would be narrower than a crop can be (48 px).
   await ctx.window.evaluate(() => window.__afterframeTest.setLayersPanel(false));
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
-  await expect.poll(async () => (await state()).aspectKey).toBe("free");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("free");
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 
   // Full height × 1:5, by the right handle: the box's edge goes where the
@@ -621,7 +621,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   await drag(zero, { x: zero.x + ruler.width / 2 + 10, y: zero.y });
-  await expect.poll(async () => (await state()).freeAngle).toBe(45);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBe(45);
   const zoom = ctx.window.getByRole("slider", { name: /image scale/i });
   await zoom.scrollIntoViewIfNeeded(); // as above, in a low window
   const slider = await zoom.boundingBox();
@@ -633,7 +633,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
   }).toBeGreaterThan(1.1);
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 
-  const { cropRectRendered: crop, imageRect, freeAngle } = await state();
+  const { cropRectRendered: crop, imageRect, photo: { geometry: { angle: freeAngle } } } = await state();
   const scale = W / imageRect.width; // photo pixels per screen pixel
   const size = { width: crop.width * scale, height: crop.height * scale };
   expect(size.height).toBeGreaterThan(H * 1.1);
@@ -699,7 +699,7 @@ test("a straightened photo keeps the whole of a narrow crop when saved", async (
     fillMode: "solid", fillColor: "#303030", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
     opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: 0.5, y: 0.5,
   }]));
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const canvasFile = path.join(narrowDir, "canvas.jpg");
   await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), canvasFile);
   await expect.poll(() => fs.existsSync(canvasFile), { timeout: 20_000 }).toBe(true);

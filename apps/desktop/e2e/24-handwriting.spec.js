@@ -14,7 +14,7 @@ const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
-const layerCount = (window) => window.evaluate(() => window.__afterframeTest.getLayerCount());
+const layerCount = (window) => window.evaluate(() => window.__afterframeTest.getState().leaves.length);
 const undo = (window) => window.evaluate(() => window.__afterframeTest.undo());
 const rendered = (window) => window.evaluate(() => window.__afterframeTest.waitForRender());
 
@@ -28,14 +28,14 @@ async function openHandwriting(window) {
 // Through the modal, as a sticker of its own. A generation is read once and kept, so a
 // test that holds the reading needs a text no other test has. Returns the layer's id.
 async function addHandwriting(window, text) {
-  const before = (await state(window)).layers.map((l) => l.id);
+  const before = (await state(window)).leaves.map((l) => l.id);
   await openHandwriting(window);
   await window.getByTestId("handwriting-text-input").fill(text);
   await window.getByTestId("handwriting-generate").click();
   await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
   await window.getByTestId("handwriting-add").click();
   await expect.poll(() => layerCount(window)).toBe(before.length + 1);
-  const { layers } = await state(window);
+  const { leaves: layers } = await state(window);
   const { id } = layers.find((l) => !before.includes(l.id));
   await expect.poll(async () => (await state(window)).selectedIds).toEqual([id]);
   return id;
@@ -292,7 +292,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     // Selected and deleted by its key.
     await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), sticker);
     await window.keyboard.press("Delete");
-    const ids = async () => (await state(window)).layers.map((l) => l.id);
+    const ids = async () => (await state(window)).leaves.map((l) => l.id);
     await expect.poll(ids).not.toContain(sticker);
 
     await releaseGenerations(window);
@@ -311,13 +311,13 @@ test.describe("AI handwriting sticker (mock provider)", () => {
 
   test("with a margin below the photo it lands in the middle of the photo, as a new text does", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
-    await expect.poll(async () => (await state(window)).canvasPad?.bottom).toBe(0.3);
+    await expect.poll(async () => (await state(window)).board.size.pad.bottom).toBe(0.3);
     const sticker = await addHandwriting(window, "星垂平野");
     const before = await layerCount(window);
     await insertText(window);
     await expect.poll(() => layerCount(window)).toBe(before + 1);
     await rendered(window);
-    const { layers, displayLayers } = await state(window);
+    const { leaves: layers, displayLayers } = await state(window);
     const { id: text } = layers.at(-1);
     const shown = (id) => displayLayers.find((l) => l.id === id);
     // The photo is the upper 1 / 1.3 of the output: its short edge is its height.
@@ -335,7 +335,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     const id = await addHandwriting(window, "永");
     await sizeField(window).fill("8");
     await expect.poll(async () => (await state(window)).layers.find((l) => l.id === id).scale).toBeCloseTo(0.08, 9);
-    const { naturalWidth, naturalHeight } = (await state(window)).layers.find((l) => l.id === id);
+    const { natural: { w: naturalWidth, h: naturalHeight } } = (await state(window)).leaves.find((l) => l.id === id);
     expect(naturalWidth / naturalHeight, "one character's ink").toBeLessThan(1.5);
     const onPhoto = await sizesOf(window, id);
     expect(onPhoto.field).toBe(8);

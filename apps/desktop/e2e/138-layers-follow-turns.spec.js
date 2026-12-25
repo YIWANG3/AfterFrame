@@ -473,7 +473,7 @@ test("they follow a straightening, and a pan of the crop at an angle", async () 
 
   await pickTool(window, "crop");
   const straightened = await straighten(-8);
-  expect(straightened.freeAngle).toBeCloseTo(-8, 0);
+  expect(straightened.photo.geometry.angle).toBeCloseTo(-8, 0);
   await showLayers();
   await check("straightened", was);
 
@@ -484,7 +484,7 @@ test("they follow a straightening, and a pan of the crop at an angle", async () 
   const middle = { x: at.x + placement.centerX, y: at.y + placement.centerY };
   const panned = await step(() => drag(middle, { x: middle.x - 45 * px, y: middle.y - 15 * px }));
   expect(distance(
-    [panned.crop.cx * W, panned.crop.cy * H], [straightened.crop.cx * W, straightened.crop.cy * H],
+    [panned.photo.geometry.crop.cx * W, panned.photo.geometry.crop.cy * H], [straightened.photo.geometry.crop.cx * W, straightened.photo.geometry.crop.cy * H],
   )).toBeGreaterThan(25);
   await showLayers();
   await check("panned", was);
@@ -494,17 +494,17 @@ test("they follow a mirror and a turn of a straightened photo, which keep the an
   await put(sticker(), text());
   const was = await check("before");
   await pickTool(window, "crop");
-  const { freeAngle } = await straighten(-8);
+  const { photo: { geometry: { angle: freeAngle } } } = await straighten(-8);
   await showLayers();
   await check("straightened", was);
 
   await pickTool(window, "crop");
-  expect((await press("Flip H")).freeAngle).toBe(-freeAngle);
+  expect((await press("Flip H")).photo.geometry.angle).toBe(-freeAngle);
   await showLayers();
   await check("straightened, mirrored", was);
 
   await pickTool(window, "crop");
-  expect((await press("90° R")).freeAngle).toBe(-freeAngle);
+  expect((await press("90° R")).photo.geometry.angle).toBe(-freeAngle);
   await showLayers();
   await check("straightened, mirrored, turned", was);
 });
@@ -519,14 +519,14 @@ test("a crop is kept by turns and mirrors, one step each, and undo and redo go t
   const was = await check("cropped");
 
   await pickTool(window, "crop");
-  const steps = [{ name: "cropped", layers: cropped.layers, crop: cropped.crop }];
+  const steps = [{ name: "cropped", layers: cropped.layers, crop: cropped.photo.geometry.crop }];
   let expected = box(cropped);
   for (const name of ["90° R", "Flip H", "90° L", "Flip V"]) {
     const s = await press(name);
     expect(s.historyLength, name).toBe(cropped.historyLength + steps.length);
     expected = mapped(expected, SEEN[name]);
     expectBox(box(s), expected, name);
-    steps.push({ name, layers: s.layers, crop: s.crop });
+    steps.push({ name, layers: s.layers, crop: s.photo.geometry.crop });
     if (steps.length > 2) continue;
     await showLayers();
     await check(name, was);
@@ -535,19 +535,19 @@ test("a crop is kept by turns and mirrors, one step each, and undo and redo go t
   await showLayers();
   await check("all four", was);
 
-  const is = (s, { name, layers, crop }, how) => expect({ layers: s.layers, crop: s.crop }, `${how} to ${name}`).toEqual({ layers, crop });
+  const is = (s, { name, layers, crop }, how) => expect({ layers: s.layers, crop: s.photo.geometry.crop }, `${how} to ${name}`).toEqual({ layers, crop });
   for (const to of steps.slice(0, -1).reverse()) is(await undo(), to, "undone");
   for (const to of steps.slice(1)) is(await redo(), to, "redone");
 });
 
 // ── In a frame ───────────────────────────────────────────────────────────────
 
-const frameLayers = (s) => s.layers.filter((layer) => layer.fromPreset);
+const frameLayers = (s) => s.leaves.filter((layer) => layer.kind !== "attached");
 
 async function frameIt() {
   await pickTool(window, "artboard");
   const s = await step(() => hook("applyFramePreset", "bar-id"));
-  expect(s.canvasPad.bottom).toBeGreaterThan(0.05);
+  expect(s.board.size.pad.bottom).toBeGreaterThan(0.05);
   expect(frameLayers(s).length).toBeGreaterThan(0);
   return showLayers();
 }
@@ -620,13 +620,13 @@ test("in a frame a turn and a mirror keep the crop and the angle, and what is on
     return board.children.find(({ id }) => id === board.driver).children;
   };
   const on = await onPhoto();
-  for (const [name, angle] of [["90° L", straightened.freeAngle], ["Flip H", -straightened.freeAngle]]) {
+  for (const [name, angle] of [["90° L", straightened.photo.geometry.angle], ["Flip H", -straightened.photo.geometry.angle]]) {
     const s = await press(name);
-    expect(s.freeAngle, name).toBe(angle);
+    expect(s.photo.geometry.angle, name).toBe(angle);
     expectBox(box(s), mapped(box(straightened), SEEN[name]), name);
     expect(await onPhoto(), name).toEqual(on);
     const back = await undo();
-    expect([back.freeAngle, back.crop], name).toEqual([straightened.freeAngle, straightened.crop]);
+    expect([back.photo.geometry.angle, back.photo.geometry.crop], name).toEqual([straightened.photo.geometry.angle, straightened.photo.geometry.crop]);
   }
 });
 
@@ -682,7 +682,7 @@ for (const [name, edit] of [
     }
 
     await redoKey();
-    await expect.poll(async () => (await state()).layers.length).toBe(3);
+    await expect.poll(async () => (await state()).leaves.length).toBe(3);
   });
 }
 
@@ -701,7 +701,7 @@ test("the crop panel's Reset takes them back along with the photo, in one step",
   const before = await step(() => hook("setAspect", "4:5"));
 
   const reset = await press("Reset");
-  const opened = ({ quarterTurns, flipX, freeAngle, aspectKey, crop }) => ({ quarterTurns, flipX, freeAngle, aspectKey, crop });
+  const opened = ({ photo: { geometry: { orient: { q: quarterTurns, flop: flipX }, angle: freeAngle, aspect: aspectKey, crop } } }) => ({ quarterTurns, flipX, freeAngle, aspectKey, crop });
   expect(opened(reset)).toEqual({
     quarterTurns: 0, flipX: false, freeAngle: 0, aspectKey: "free", crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 },
   });
@@ -732,7 +732,7 @@ async function undoAndRedo(shows) {
     expect(await remembered()).toBeNull();
   }
 }
-const turnsNow = async () => (await state()).quarterTurns;
+const turnsNow = async () => (await state()).photo.geometry.orient.q;
 
 test("an undo of a turn is another size of a text on the panel, and no look to remember", async () => {
   await put(text());
@@ -774,21 +774,21 @@ test("nor is an undo of a straightening of a turned photo", async () => {
   await put(text({ turned: true, fontSize: 25 }));
   await pickTool(window, "crop");
   const straightened = await straighten(5);
-  expect(straightened.crop).toEqual(cropped.crop); // there is room for it in the photo
+  expect(straightened.photo.geometry.crop).toEqual(cropped.photo.geometry.crop); // there is room for it in the photo
   await pickTool(window, "inspect");
   await select(TEXT);
   await drawn();
-  const angleNow = async () => (await state()).freeAngle;
-  await undoAndRedo({ undone: { when: angleNow, is: 0 }, redone: { when: angleNow, is: straightened.freeAngle } });
+  const angleNow = async () => (await state()).photo.geometry.angle;
+  await undoAndRedo({ undone: { when: angleNow, is: 0 }, redone: { when: angleNow, is: straightened.photo.geometry.angle } });
   expect((await state()).layers[0].fontSize).toBe(25);
 });
 
 // ── Copy and paste ───────────────────────────────────────────────────────────
 
 async function paste() {
-  const { layers } = await rendered();
+  const { leaves: layers } = await rendered();
   await window.keyboard.press("ControlOrMeta+v");
-  await expect.poll(async () => (await state()).layers.length).toBe(layers.length + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(layers.length + 1);
   return drawn();
 }
 

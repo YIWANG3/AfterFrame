@@ -150,18 +150,18 @@ async function overwrite() {
 
 // By the modal's own provider for tests, which writes the words on this computer.
 async function addHandwriting(words) {
-  const before = (await rendered()).layers.length;
+  const before = (await rendered()).leaves.length;
   await insert(ctx.window, "sticker");
   await ctx.window.getByTestId("sticker-handwriting").click();
   await ctx.window.getByTestId("handwriting-text-input").fill(words);
   await ctx.window.getByTestId("handwriting-generate").click();
   await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
   await ctx.window.getByTestId("handwriting-add").click();
-  await expect.poll(async () => (await rendered()).layers.length).toBe(before + 1);
+  await expect.poll(async () => (await rendered()).leaves.length).toBe(before + 1);
 }
 
 const bytesOf = (name) => fs.readFileSync(inDir(name));
-const textsOf = ({ layers }) => layers.map(({ text }) => text);
+const textsOf = ({ leaves: layers }) => layers.map(({ text }) => text);
 const says = (words) => expect(toastWith(words)).toHaveCount(1);
 const saysNothing = () => expect(ctx.window.getByTestId("toast-card")).toHaveCount(0);
 // Greyed for good, whatever is edited, and why.
@@ -183,10 +183,10 @@ async function saveEditOf(photo, name, edit) {
   return rowOf(inDir(name));
 }
 async function turnRight() {
-  const { quarterTurns } = await rendered();
+  const { photo: { geometry: { orient: { q: quarterTurns } } } } = await rendered();
   await openTool(ctx.window, "crop");
   await ctx.window.getByRole("button", { name: "90° R" }).click();
-  await expect.poll(async () => (await rendered()).quarterTurns).toBe((quarterTurns + 1) % 4);
+  await expect.poll(async () => (await rendered()).photo.geometry.orient.q).toBe((quarterTurns + 1) % 4);
 }
 const TEXT = (text) => ({ geometry: CUT, layers: [{ type: "text", text, x: 0.5, y: 0.5 }] });
 
@@ -327,7 +327,7 @@ test("a saved file is opened with its edit on its original, and written over as 
   await addHandwriting("ink");
   await openTool(ctx.window, "artboard");
   await call("applyFramePreset", "bar-id");
-  await expect.poll(async () => (await rendered()).canvasPad?.bottom ?? 0).toBeGreaterThan(0);
+  await expect.poll(async () => (await rendered()).board.size.pad.bottom ?? 0).toBeGreaterThan(0);
   const was = await call("getDocument");
   await saveAs("pier-post.jpg");
   await closeEditor(ctx.window);
@@ -348,8 +348,8 @@ test("a saved file is opened with its edit on its original, and written over as 
 
   // A text added is another than the one there.
   await call("addTextLayer", "second");
-  expect((await rendered()).layers.map(({ text }) => text)).toEqual(expect.arrayContaining(["first", "second"]));
-  expect(new Set((await rendered()).layers.map(({ id }) => id)).size).toBe((await rendered()).layers.length);
+  expect((await rendered()).leaves.map(({ text }) => text)).toEqual(expect.arrayContaining(["first", "second"]));
+  expect(new Set((await rendered()).leaves.map(({ id }) => id)).size).toBe((await rendered()).leaves.length);
   await call("undo");
   await expect(overwriteButton()).toBeDisabled();
 
@@ -435,7 +435,7 @@ test("the original written over since: the file opens as it is, and from it only
   await expect(toast).toContainText("The original has another shape. The crop was reset.");
   const now = await rendered();
   expect(textsOf(now)).toEqual(["before"]);
-  expect(now.crop).toMatchObject({ w: 1, h: 1 });
+  expect(now.photo.geometry.crop).toMatchObject({ w: 1, h: 1 });
   await expectNoOverwrite("The picture this edit is on changed since. Use Save As.");
   await saveAs("cliff-new.jpg");
   expect(await sharp(inDir("cliff-new.jpg")).metadata()).toMatchObject({ width: HEIGHT, height: WIDTH });
@@ -528,7 +528,7 @@ test("the author's name in its frame, changed in the profile since, is something
   test.setTimeout(120_000);
   const setAuthor = (author) => ctx.window.evaluate((name) => window.mediaWorkspace.saveWatermarkProfile({ author: name }), author);
   const nameIn = async () => {
-    const { artboardLayers, layers } = await rendered();
+    const { artboardLayers, leaves: layers } = await rendered();
     return layers.find(({ id }) => id === artboardLayers.find(({ kind }) => kind === "own")?.id)?.text;
   };
   await setAuthor("Ada Lovelace");
@@ -616,7 +616,7 @@ test("an edit opened after another, or over it, shows nothing of that one's", as
       void t.openEditor(row, { from: "original" });
       for (const start = Date.now(); Date.now() - start < 15_000;) {
         await new Promise((resolve) => { setTimeout(resolve); });
-        if (!t.getState?.()?.layers.some((layer) => layer.text === first)) continue;
+        if (!t.getState?.()?.leaves.some((layer) => layer.text === first)) continue;
         looks.push(look());
         if (t.getLayerCanvas()?.settled) break;
       }
@@ -716,13 +716,13 @@ test("what is typed in one version of a photo does not go on in another opened o
   const id = await assetOf(inDir("quay.jpg"));
   const [first, second] = [(await agentVersion(id, "first")).path, (await agentVersion(id, "second")).path];
   await show(first, ["first"]);
-  const { layers: [{ id: layer }] } = await rendered();
+  const { leaves: [{ id: layer }] } = await rendered();
   const typing = ctx.window.locator("[data-text-editor]");
   await ctx.window.locator(`[data-editor-layer-wrapper="${layer}"] > div`).first().dblclick();
   await expect(typing).toBeFocused();
   await ctx.window.keyboard.type("typed");
   await show(second, ["second"]);
-  expect((await rendered()).layers.map((shown) => shown.id)).toEqual([layer]); // of the same id
+  expect((await rendered()).leaves.map((shown) => shown.id)).toEqual([layer]); // of the same id
   await expect(typing).toHaveCount(0);
   await ctx.window.keyboard.type("12");
   expect(textsOf(await rendered())).toEqual(["second"]);
@@ -861,7 +861,7 @@ async function putHalfWay() {
     id: "behind", type: "sticker", stickerPath: await sticker("#ff0000"), naturalWidth: 64, naturalHeight: 64,
     scale: 0.6, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
   }]);
-  expect((await rendered()).layers).toHaveLength(1);
+  expect((await rendered()).leaves).toHaveLength(1);
 }
 
 test("what was saved with the depth cleared is in front of the photo when it is opened again", async () => {

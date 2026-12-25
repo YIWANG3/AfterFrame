@@ -42,7 +42,7 @@ async function straighten(angle) {
   photo.geometry = { ...photo.geometry, angle, crop: CROP };
   board.export = { ...board.export, scale: { mode: "long-edge", px: LONG_EDGE } };
   await call("loadDocument", doc);
-  expect((await call("getState")).freeAngle).toBe(angle);
+  expect((await call("getState")).photo.geometry.angle).toBe(angle);
 }
 
 async function saved(name, x) {

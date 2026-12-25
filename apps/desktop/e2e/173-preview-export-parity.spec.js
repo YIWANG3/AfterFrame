@@ -24,6 +24,7 @@ const {
   writeBlocks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw, gridDiff, laplacianRms, discShift, over, meanDiff,
   EDGE_BAND,
 } = require("./helpers/parity");
+const { mockupOf } = require("./helpers/document");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
 const HEIC_SIZE = { width: 800, height: 533 }; // as 159-save-document has it
@@ -188,7 +189,7 @@ async function marginsOf(mode) {
   await openTool(ctx.window, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
-  await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+  await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
   if (mode === "solid") await ctx.window.locator('[data-bg-color="#000000"]').click();
   else await ctx.window.locator(`[data-bg-mode="${mode}"]`).click();
   await expect.poll(async () => (await state()).canvasBg?.mode ?? "solid").toBe(mode);
@@ -686,8 +687,8 @@ function inkHeight(raw, band, paper) {
 // On the export's lattice (R5's C5b) the artboard is drawn where stageRect has it, W × H.
 async function stageShot() {
   const s = await state();
-  const pad = s.canvasPad || {};
-  const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
+  const pad = s.board.size.pad;
+  const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.board.size.aspect || mockupOf(s));
   const lattice = framed && s.stageLattice?.exact ? s.stageLattice : null;
   const rect = lattice ? s.stageRect : framed ? s.outputRect : s.outputContentRect;
   const view = ctx.window.locator("[data-editor-viewport]");
@@ -1005,7 +1006,7 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
     await backdoor("setPad", { top: pad, right: pad, bottom: pad, left: pad });
     if (aspect) {
       await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: aspect, exact: true }).click();
-      await expect.poll(async () => (await state()).canvasAspect).toBe(aspect);
+      await expect.poll(async () => (await state()).board.size.aspect).toBe(aspect);
     }
     await ctx.window.locator('[data-bg-color="#000000"]').click();
     await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
@@ -1140,7 +1141,7 @@ test("14: in a frame, the stage is the file at its width", async () => {
     const input = ctx.window.getByTestId(`frame-photo-${name}`);
     await input.fill(String(value));
     await input.dispatchEvent("pointerup");
-    await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
+    await expect.poll(async () => (await state()).photo.style?.[name]).toBe(value);
   }
   await openTool(ctx.window, "artboard");
   await against("margins, the photo's corners rounded, a shadow");

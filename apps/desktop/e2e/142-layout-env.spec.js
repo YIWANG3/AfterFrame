@@ -17,6 +17,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool, pickTool } = require("./helpers/app");
+const { mockupOf } = require("./helpers/document");
 
 const W = 1800;
 const H = 1200;
@@ -257,7 +258,7 @@ async function expectLaidOutAsToday(id, name = id) {
   const s = await rendered();
   const today = {
     layers: await call("getFrameLayers", { ink: true }),
-    canvas: { pad: s.canvasPad, bg: s.canvasBg, aspect: s.canvasAspect, photo: s.canvasPhoto, mockup: s.canvasMockup },
+    canvas: { pad: s.board.size.pad, bg: s.canvasBg, aspect: s.board.size.aspect, photo: s.photo.style, mockup: mockupOf(s) },
   };
   expect(today.layers.every((layer) => layer.presetId === id), "today's frame is of the template").toBe(true);
   // Without the camera's EXIF there would be nothing to compare but the canvas.

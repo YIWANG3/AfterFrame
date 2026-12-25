@@ -179,7 +179,7 @@ test.describe("Seamless split", () => {
       const s = await state();
       expect([s.historyIndex, s.historyLength]).toEqual([1, 3]);
       await window.evaluate(() => window.__afterframeTest.redo());
-      await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+      await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("1:1");
     });
 
     // It zoomed Crop, which is not on screen, and moved the crop under the
@@ -191,7 +191,7 @@ test.describe("Seamless split", () => {
       await regionMade();
       await window.evaluate(() => window.__afterframeTest.waitForRender());
       const seen = async () => {
-        const { crop, imageZoom, historyIndex, historyLength } = await state();
+        const { photo: { geometry: { crop } }, imageZoom, historyIndex, historyLength } = await state();
         return { crop, imageZoom, historyIndex, historyLength, rect: (await splitState(window)).rect };
       };
       const before = await seen();
@@ -327,7 +327,7 @@ test.describe("Seamless split", () => {
     expect(panels()).toEqual([]);
 
     await window.evaluate(() => window.__afterframeTest.addTextLayer("In the panels"));
-    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
     await expect(window.getByTestId("split-export")).toBeEnabled();
     // Off the checkbox, which keeps Enter to itself as any field does.
     await pickTool(window, "split");
@@ -348,7 +348,7 @@ test.describe("Seamless split", () => {
     expect(white, "the text's pixels").toBeGreaterThan(1000);
 
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(0);
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(0);
     await window.getByTestId("split-subfolder").check();
   });
 
@@ -402,19 +402,19 @@ test.describe("Seamless split", () => {
     };
     await pickTool(window, "crop");
     await window.getByRole("button", { name: "90° R", exact: true }).click();
-    await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+    await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
     await window.getByRole("button", { name: "Flip H", exact: true }).click();
-    await expect.poll(async () => (await state()).flipX).toBe(true);
+    await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
     // The ruler: 600 px over ±45°, so +47 px is 7°.
     const ruler = await window.getByTestId("angle-ruler").boundingBox();
     const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
     await drag(zero, { x: zero.x + 47, y: zero.y });
-    await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(7, 0);
-    const { crop } = await state();
+    await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(7, 0);
+    const { photo: { geometry: { crop } } } = await state();
     const corner = await window.locator('[data-crop-handle="se"]').boundingBox();
     const at = { x: corner.x + corner.width / 2, y: corner.y + corner.height / 2 };
     await drag(at, { x: at.x - 60, y: at.y - 30 });
-    await expect.poll(async () => (await state()).crop.w).toBeLessThan(crop.w - 0.02);
+    await expect.poll(async () => (await state()).photo.geometry.crop.w).toBeLessThan(crop.w - 0.02);
     await window.evaluate(() => window.__afterframeTest.waitForRender());
 
     await pickTool(window, "split");
@@ -471,7 +471,7 @@ test.describe("Seamless split", () => {
       fillMode: "solid", fillColor: "#ff00ff", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
       opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: s.rect.x + s.rect.width * 0.75, y: 0.5,
     });
-    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
     await window.evaluate(() => window.__afterframeTest.waitForRender());
     const heicOut = path.join(tmp, "IMG_4021_split");
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", heicOut);

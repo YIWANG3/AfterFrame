@@ -338,7 +338,7 @@ test("of a straightened crop, the panels are the middle of the artboard Save As 
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   await drag(zero, { x: zero.x + 80, y: zero.y });
-  await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(12, 0);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(12, 0);
   await clickDone();
   const saved = path.join(tmp, "straight.jpg");
   await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), saved);

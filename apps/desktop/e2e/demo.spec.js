@@ -86,7 +86,7 @@ test.describe("Demo (slow walkthrough)", () => {
     await window.waitForTimeout(BEAT);
     await window.keyboard.type("DEMO RUN", { delay: 80 });
     await window.keyboard.press("Escape");
-    const { layers } = await window.evaluate(() => window.__afterframeTest.getState());
+    const { leaves: layers } = await window.evaluate(() => window.__afterframeTest.getState());
     expect(layers.map(({ text }) => text)).toEqual(["DEMO RUN"]);
     await window.waitForTimeout(BEAT * 2);
   });

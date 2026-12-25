@@ -121,17 +121,17 @@ for (const [shape, { width, height }] of Object.entries(PLAIN)) {
     // There before the template, whose wash has to come under it all the same.
     const mine = boxOn({ width });
     await hook("setTestLayers", [mine]);
-    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([mine.id]);
+    await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([mine.id]);
     await hook("applyFramePreset", "overlay-exif");
-    await expect.poll(async () => (await state()).layers.map((l) => l.presetKey ?? l.id).sort()).toEqual([mine.id, "scrim"]);
+    await expect.poll(async () => (await state()).leaves.map((l) => l.element ?? l.id).sort()).toEqual([mine.id, "scrim"]);
     await expect.poll(async () => (await state()).panel).toBe("artboard");
 
     // The template would take margins of before away. It makes the background black, on
     // which a wash in the margins would not be seen.
     await hook("setPad", MARGINS);
-    await expect.poll(async () => (await state()).canvasPad).toMatchObject(MARGINS);
+    await expect.poll(async () => (await state()).board.size.pad).toMatchObject(MARGINS);
     await window.locator('[data-bg-color="#ffffff"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.color).toBe("#ffffff");
+    await expect.poll(async () => (await state()).board.fill?.color).toBe("#ffffff");
 
     const saved = await save(`wash-${shape}`);
     const short = Math.min(width, height);
@@ -244,7 +244,7 @@ for (const [template, { layers, texts }] of Object.entries(TEMPLATES)) {
       await openEditorOn(window, photos[`camera-${shape}`], "artboard");
       await hook("applyFramePreset", template);
       await expect.poll(async () => (
-        (await state()).layers.filter((l) => l.fromPreset).map((l) => l.presetKey).sort()
+        (await state()).leaves.filter((l) => l.kind !== "attached").map((l) => l.element).sort()
       ), { timeout: 15_000 }).toEqual(layers);
 
       const saved = await save(`${template}-${shape}`);

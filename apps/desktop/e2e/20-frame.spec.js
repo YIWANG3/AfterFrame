@@ -55,7 +55,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     // bar-id: bottom-only margin, white background.
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeGreaterThan(0.05);
 
     const outPath = path.join(tmp, "framed.jpg");

@@ -21,7 +21,7 @@ const rendered = async () => {
   return call("getState");
 };
 const steps = ({ historyIndex, historyLength }) => [historyIndex, historyLength];
-const texts = ({ layers }) => layers.map(({ text }) => text);
+const texts = ({ leaves: layers }) => layers.map(({ text }) => text);
 const picture = async () => (await call("getLutState")).sourcePath;
 // The size the header gives, whole or of the square cut out of it: the picture's once it
 // is decoded, of the RAW's own size with its HD preview.
@@ -60,7 +60,7 @@ test("the edit of a RAW stays when its HD preview comes late", async () => {
   await expect(fullSize()).toHaveCount(0);
 
   await call("setAspect", "1:1");
-  await expect.poll(async () => (await rendered()).aspectKey).toBe("1:1");
+  await expect.poll(async () => (await rendered()).photo.geometry.aspect).toBe("1:1");
   await call("addTextLayer", "kept");
   await expect.poll(async () => texts(await rendered())).toEqual(["kept"]);
   const edit = await rendered();
@@ -82,9 +82,9 @@ test("the edit of a RAW stays when its HD preview comes late", async () => {
 
   const kept = await rendered();
   expect(steps(kept)).toEqual(steps(edit));
-  expect(kept.aspectKey).toBe("1:1");
+  expect(kept.photo.geometry.aspect).toBe("1:1");
   expect(texts(kept)).toEqual(["kept"]);
-  expect(kept.crop.w * WIDTH).toBeCloseTo(kept.crop.h * HEIGHT, 0);
+  expect(kept.photo.geometry.crop.w * WIDTH).toBeCloseTo(kept.photo.geometry.crop.h * HEIGHT, 0);
   expect(Object.values((await call("getDocument")).sources)).toMatchObject([
     { assetId: before.asset_id, path: before.image_path, s1Aspect: expect.closeTo(WIDTH / HEIGHT, 2) },
   ]);

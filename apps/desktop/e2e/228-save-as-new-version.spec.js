@@ -43,7 +43,7 @@ const cameraOf = (file) => {
 // What the photo is drawn from, where the edit is in its history, and the words on it.
 async function editNow() {
   await call("waitForRender");
-  const { historyIndex, historyLength, attachedLayers, layers } = await call("getState");
+  const { historyIndex, historyLength, attachedLayers, leaves: layers } = await call("getState");
   const texts = layers.filter(({ id }) => attachedLayers.includes(id)).map(({ text }) => text);
   return { sid: photoNode(await call("getDocument")).source.sid, at: [historyIndex, historyLength], texts };
 }
@@ -321,7 +321,7 @@ test("what is done to the frame while the file is written stays, and a photo tha
   expect(await editNow()).toEqual({ sid: "s2", at: [index + 1, index + 2], texts: [] });
   const on = await call("getDocument");
   expect([on.artboards[0].fill, photoNode(on).style]).toEqual([fill, style]);
-  expect((await call("getState")).canvasPad).toMatchObject({ ...wide, bottom: 0.3 });
+  expect((await call("getState")).board.size.pad).toMatchObject({ ...wide, bottom: 0.3 });
   await expect(toastWith("mole_version.jpg")).toHaveCount(1);
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s1", at: [index, index + 2], texts: ["kept"] });
@@ -676,5 +676,5 @@ test("a picture put in use while a subject is found in the other, or cut out of 
   await expect(detect).toBeVisible();
   await ctx.window.evaluate(() => window.__cutOut);
   expect(await editNow()).toEqual({ sid: "s1", at: [at[0] - 1, at[1]], texts: [] });
-  expect((await call("getState")).layers).toEqual([]);
+  expect((await call("getState")).leaves).toEqual([]);
 });

@@ -202,7 +202,7 @@ test("a caret typed or arrowed past the view's edge, zoomed in, scrolls nothing:
   await expect(window.locator("[contenteditable]")).toHaveCount(0);
   await window.evaluate(() => window.__afterframeTest.waitForRender());
   await expectInPlace("after the edit");
-  const layer = (await window.evaluate(() => window.__afterframeTest.getState())).layers.find((l) => l.id === id);
+  const layer = (await window.evaluate(() => window.__afterframeTest.getState())).leaves.find((l) => l.id === id);
   expect(layer.text.startsWith("Past the edge and on\nx")).toBe(true);
   await expectSoundDocument(window);
 });

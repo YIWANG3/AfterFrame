@@ -112,7 +112,7 @@ const steps = async () => {
   const { historyIndex, historyLength } = await state();
   return { historyIndex, historyLength };
 };
-const wordsOf = async () => (await state()).layers.find(({ id }) => id === "words").text;
+const wordsOf = async () => (await state()).leaves.find(({ id }) => id === "words").text;
 
 // The jobs registering a photo starts (its colours, its look-alikes) over, and the window done
 // with them: nothing taken out of the page for QUIET_MS. The window's poll of the jobs (every
@@ -1055,7 +1055,7 @@ test("11: a text ending in a line break: its box as tall as the canvas's block, 
   await doneWith("t");
   await backdoor("selectLayers", []);
   await ctx.window.mouse.move(2, 2);
-  expect((await state()).layers.find(({ id }) => id === "t").text).toBe("Hello\n");
+  expect((await state()).leaves.find(({ id }) => id === "t").text).toBe("Hello\n");
   await against("an Enter typed at its end, done");
 });
 

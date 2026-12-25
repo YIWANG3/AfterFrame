@@ -172,17 +172,17 @@ async function dragCorner(dx = -90, dy = -45) {
 async function turnMirrorStraightenCrop() {
   await openTool(ctx.window, "crop");
   await button("90° R").click();
-  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
   await button("Flip H").click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   // The ruler: 600 px over ±45°, so +47 px is 7°.
   const zero = middleOf(await ctx.window.getByTestId("angle-ruler").boundingBox());
   await drag(zero, { x: zero.x + 47, y: zero.y });
-  await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(7, 0);
-  const { crop } = await state();
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(7, 0);
+  const { photo: { geometry: { crop } } } = await state();
   const corner = middleOf(await ctx.window.locator('[data-crop-handle="se"]').boundingBox());
   await drag(corner, { x: corner.x - 60, y: corner.y - 30 });
-  await expect.poll(async () => (await state()).crop.w).toBeLessThan(crop.w - 0.02);
+  await expect.poll(async () => (await state()).photo.geometry.crop.w).toBeLessThan(crop.w - 0.02);
   await backdoor("waitForRender");
 }
 
@@ -229,7 +229,7 @@ const text = (id, rest) => ({
 async function addLayers(...layers) {
   const { layers: there } = await state();
   await backdoor("setTestLayers", [...there, ...layers]);
-  await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
+  await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
 // The template's instance on the artboard (the templates load with its panel), laid
@@ -540,7 +540,7 @@ test("a dragged region stays through 0.27% of the artboard's shape, is the defau
 
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(index);
-  expect((await state()).canvasPad.right).toBeCloseTo(0.008, 6);
+  expect((await state()).board.size.pad.right).toBeCloseTo(0.008, 6);
   expect(await slicesOf()).toEqual(dragged);
   expect((await split()).auto).toBe(false);
 });
@@ -622,7 +622,7 @@ test("a photo not decoded whole: the main process cuts it at its own size, turne
   await openEditorOn(ctx.window, photos.tall);
   await openTool(ctx.window, "crop");
   await button("90° R").click();
-  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
   const s = await split();
@@ -785,7 +785,7 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     const { generation } = (await split()).picture;
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(start + 1);
-    expect((await state()).layers.map(({ id }) => id)).toEqual(["green"]);
+    expect((await state()).leaves.map(({ id }) => id)).toEqual(["green"]);
     expect((await state()).panel).toBe("split");
     await pictureDrawn(generation);
     expect(await onPicture(RED)).toBe(0);
@@ -796,9 +796,9 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     await rowOf("green").click();
     await expect.poll(selected).toEqual(["green"]);
     await ctx.window.keyboard.press("ControlOrMeta+v");
-    await expect.poll(async () => (await state()).layers.length).toBe(2);
+    await expect.poll(async () => (await state()).leaves.length).toBe(2);
     await ctx.window.keyboard.press("Delete");
-    await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["green"]);
+    await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual(["green"]);
     expect((await state()).historyIndex).toBe(start + 3);
 
     // The text being typed is a step of its own as Split opens (丙 21), the one ⌘Z takes back.
@@ -816,10 +816,10 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
       return at;
     });
     expect(opened).toBe(index + 1);
-    expect((await state()).layers[0].text).toBe("II");
+    expect((await state()).leaves[0].text).toBe("II");
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(index);
-    expect((await state()).layers[0].text).toBe("I");
+    expect((await state()).leaves[0].text).toBe("I");
     expect((await state()).panel).toBe("split");
   });
 });

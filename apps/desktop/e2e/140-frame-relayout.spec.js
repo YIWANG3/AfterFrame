@@ -25,6 +25,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, lacks, insert, pickTool } = require("./helpers/app");
+const { mockupOf } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -427,7 +428,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   await window().keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
   const onRed = await rendered();
-  expect(onRed.canvasBg?.color).toBe(RED);
+  expect(onRed.board.fill?.color).toBe(RED);
   expect(layerOf(onRed, "frame/model").fillColor, "red on red").toBe(RED);
   expect(await inkOf(ownText), "the user's text on red").toBeGreaterThan(0.7);
   await call("undo");
@@ -465,7 +466,7 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
     await step(() => call("setAspect", "4:5"));
     await straighten(40);
   });
-  const angle = level.freeAngle;
+  const angle = level.photo.geometry.angle;
   expect(angle).toBeGreaterThan(2);
   expect(ratioOf(level)).toBeCloseTo(4 / 5, 2);
   await expectKept("4:5, straightened");
@@ -473,13 +474,13 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
 
   // Turned: the crop goes with the photo, the angle stays.
   const turned = await cropped(() => press("90° R"));
-  expect([turned.quarterTurns, turned.freeAngle]).toEqual([1, angle]);
+  expect([turned.photo.geometry.orient.q, turned.photo.geometry.angle]).toEqual([1, angle]);
   expect(ratioOf(turned)).toBeCloseTo(5 / 4, 2);
   await expectKept("turned");
   await mark();
 
   const mirrored = await cropped(() => press("Flip H"));
-  expect([mirrored.flipX, mirrored.freeAngle]).toEqual([true, -angle]);
+  expect([mirrored.photo.geometry.orient.flop, mirrored.photo.geometry.angle]).toEqual([true, -angle]);
   expect(ratioOf(mirrored)).toBeCloseTo(5 / 4, 2);
   await expectKept("mirrored");
   await mark();
@@ -515,15 +516,15 @@ test("a crop, a turn, a mirror, a ratio, the margins and another camera lay the 
   const onCamera = await step(() => call("applyFramePreset", "camera-screen"));
   expect([frameIn(onCamera).overrides, frameIn(onCamera).hidden]).toEqual([{}, []]);
   expect(ownIn(onCamera)).toEqual(kept.own);
-  await expect.poll(async () => (await state()).canvasMockup?.id ?? null).not.toBeNull();
+  await expect.poll(async () => mockupOf(await state())?.id ?? null).not.toBeNull();
   await mark();
   await writeInPanel("frame/model", "Mine", { stepped: true });
   const changed = await documentNow();
   expect(frameIn(changed).overrides).toEqual({ model: expect.objectContaining({ text: "Mine" }) });
-  const other = (await state()).canvasMockup.id === "canon-eos-r1" ? "sony-a7-iv" : "canon-eos-r1";
+  const other = mockupOf(await state()).id === "canon-eos-r1" ? "sony-a7-iv" : "canon-eos-r1";
   await toArtboard();
   const anotherCamera = await step(() => window().locator("[data-frame-mockup-camera]").selectOption(other));
-  expect((await state()).canvasMockup.id).toBe(other);
+  expect(mockupOf(await state()).id).toBe(other);
   expect(frameIn(anotherCamera).overrides).toEqual(frameIn(changed).overrides);
   expect(ownIn(anotherCamera)).toEqual(kept.own);
   expectInTheMargins(await rendered(), "another camera", { offPhoto: (kind) => kind === "element" });
@@ -701,7 +702,7 @@ test("a template's text over the photo goes by where it is laid out: in a white 
   await dismissToasts();
 
   await window().locator('[data-bg-color="#ffffff"]').click();
-  await expect.poll(async () => (await state()).canvasBg?.color).toBe("#ffffff");
+  await expect.poll(async () => (await state()).board.fill?.color).toBe("#ffffff");
   await expect.poll(async () => {
     await call("waitForRender");
     return inkOf("frame/exif");
@@ -783,7 +784,7 @@ test.describe("a save right after an edit", () => {
     // 0.6 of it, in any window.
     const box = await handle.locator("..").boundingBox();
     await step(() => drag(from, { x: from.x, y: box.y + box.height * 0.8 }));
-    const { crop } = await state();
+    const { photo: { geometry: { crop } } } = await state();
     expect(crop.cy + crop.h / 2).toBeGreaterThan(0.55);
     expect(crop.cy + crop.h / 2).toBeLessThan(0.64);
     await window().getByTestId("crop-done").click();
@@ -928,7 +929,7 @@ test.describe("a save and a camera logo on its way", () => {
       expect((await cameraLogo())?.aspect).toBeCloseTo(1, 1);
       await expect(overwriteButton()).toBeDisabled();
       // A margin is.
-      pad = (await state()).canvasPad;
+      pad = (await state()).board.size.pad;
       await call("setPad", { bottom: pad.bottom * 0.8 });
       await expect(overwriteButton()).toBeEnabled();
       const pressed = Date.now();
@@ -944,7 +945,7 @@ test.describe("a save and a camera logo on its way", () => {
     // It comes after all, and is drawn.
     await expect.poll(async () => (await cameraLogo())?.aspect ?? 0, { timeout: 20_000 }).toBeCloseTo(4, 0);
     await call("undo"); // the margin: the round logo is where it was written, for what follows
-    await expect.poll(async () => (await state()).canvasPad).toEqual(pad);
+    await expect.poll(async () => (await state()).board.size.pad).toEqual(pad);
     // The wide one drawn, the round one written: something new to overwrite with.
     await expect(overwriteButton()).toBeEnabled();
     await dismissToasts();

@@ -584,7 +584,7 @@ test("a text of the camera's name pasted from another camera's photo says the sa
   await open("artboard", photos.sony);
   await step(() => window().locator('[data-editor-panel="artboard"] [data-token="camera_model"]').click());
   const [copied] = (await state()).selectedIds;
-  const says = async (id) => (await rendered()).layers.find((layer) => layer.id === id).text;
+  const says = async (id) => (await rendered()).leaves.find((layer) => layer.id === id).text;
   const sony = await says(copied);
   await press("ControlOrMeta+c");
   await open("artboard", photos.canon);
@@ -739,7 +739,7 @@ test("saved as a template with a group on the artboard and put on again it looks
 
   await open();
   await step(() => window().locator(`[data-frame-template="${whole.id}"] > button`).first().click());
-  await expect.poll(async () => (await rendered()).layers.filter(({ text: words }) => ["one", "two", "third"].includes(words)).length).toBe(3);
+  await expect.poll(async () => (await rendered()).leaves.filter(({ text: words }) => ["one", "two", "third"].includes(words)).length).toBe(3);
   await expectSame(looked, "put on again");
 });
 

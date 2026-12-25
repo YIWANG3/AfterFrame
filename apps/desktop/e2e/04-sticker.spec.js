@@ -267,7 +267,7 @@ async function straighten(by) {
   const ruler = await ctx.window.getByTestId("angle-ruler").boundingBox();
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   await drag(zero, { x: zero.x + by, y: zero.y });
-  await expect.poll(async () => Math.abs((await state()).freeAngle - by * 0.15)).toBeLessThan(0.5);
+  await expect.poll(async () => Math.abs((await state()).photo.geometry.angle - by * 0.15)).toBeLessThan(0.5);
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
   return rendered();
 }
@@ -498,7 +498,7 @@ test.describe("Cut Out Subject: what the detection is given", () => {
     await press("Flip H");
     await straighten(80);
     const s = await pickTool(ctx.window, "cutout");
-    expect(s.freeAngle).toBeCloseTo(12, 0);
+    expect(s.photo.geometry.angle).toBeCloseTo(12, 0);
     // What straightening leaves of it is a crop.
     await expectNoSelection(CROPPED);
 
@@ -542,7 +542,7 @@ test.describe("Cut Out Subject: what the detection is given", () => {
     const held = await selection();
     const { outputRect, outputContentRect: content } = await rendered();
     const pivot = { x: content.x + content.width / 2, y: content.y + content.height / 2 };
-    const turn = (s.freeAngle * Math.PI) / 180;
+    const turn = (s.photo.geometry.angle * Math.PI) / 180;
     const [dx, dy] = [outputRect.x - pivot.x, outputRect.y - pivot.y];
     const corner = { x: pivot.x + dx * Math.cos(turn) - dy * Math.sin(turn), y: pivot.y + dx * Math.sin(turn) + dy * Math.cos(turn) };
     await ctx.window.mouse.click(at.x + corner.x - 30, at.y + corner.y + 20);
@@ -654,14 +654,14 @@ test.describe("Cut Out Subject: what the detection is given", () => {
     };
     await pickTool(ctx.window, "crop");
     await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-    await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+    await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("1:1");
     await rendered();
     await pickTool(ctx.window, "cutout");
     await stays("another crop");
 
     const middle = await middleOfStage();
     // The wheel is of the view alone: not of the crop, Crop's zoom or the history.
-    const edit = ({ crop, imageZoom, historyLength }) => ({ crop, imageZoom, historyLength });
+    const edit = ({ photo: { geometry: { crop } }, imageZoom, historyLength }) => ({ crop, imageZoom, historyLength });
     const before = edit(await state());
     for (const [by, label] of [[120, "a wheel out"], [120, "another"], [-120, "a wheel in"]]) {
       const { width } = (await state()).outputRect;

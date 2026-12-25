@@ -280,7 +280,7 @@ test("a camera's logo on the photo is, where an agent draws the recipe on a phot
     const doc = await savedWith(name, [], async () => {
       await page().locator('[data-editor-panel="artboard"] [data-place-camera-logo]').first().click();
       await expect.poll(async () => (await rendered()).layers.filter(({ logoRef }) => logoRef)).toHaveLength(1);
-      if (side === "photo") await call("attachLayers", (await rendered()).layers.map(({ id }) => id));
+      if (side === "photo") await call("attachLayers", (await rendered()).leaves.map(({ id }) => id));
     });
     const [node] = side === "photo" ? nodeIn(doc, "photo").children : doc.artboards[0].children.slice(1);
     expect(node.source.kind).toBe("brand-logo");

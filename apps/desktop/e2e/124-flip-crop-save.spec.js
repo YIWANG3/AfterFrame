@@ -58,10 +58,10 @@ test("a mirrored photo cropped to its left half saves that half", async () => {
   await waitForEditor(ctx.window, { preview: true });
   await openTool(ctx.window, "crop");
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("free"));
-  await expect.poll(async () => (await state()).aspectKey).toBe("free");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("free");
 
   await ctx.window.getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
 
   // The crop box starts as the whole photo and stays centred, the photo glued
   // to its left edge. Its right edge goes where the pointer is, wherever on the

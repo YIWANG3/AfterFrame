@@ -123,7 +123,7 @@ test("the tools tour's title behind the subject: the photo where the subject is,
   await page.evaluate(() => window.postMessage("afterframe-demo:takeover", "*"));
   await expect(page.locator(".af-demo-caption")).toHaveCSS("opacity", "0");
 
-  const id = await page.evaluate(() => window.__afterframeTest.getState().layers.find((layer) => layer.type === "text" && /pacific/i.test(layer.text))?.id);
+  const id = await page.evaluate(() => window.__afterframeTest.getState().leaves.find((layer) => layer.type === "text" && /pacific/i.test(layer.text))?.id);
   expect(id, "the tour's title").toBeTruthy();
   expect(await settledNode(page, id), "drawn behind the subject").toMatchObject({ drawn: true, occluded: true });
   // Where the tour leaves it, over the rock's top. (The fake depth there: the sky 0, the

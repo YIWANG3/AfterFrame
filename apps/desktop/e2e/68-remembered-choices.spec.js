@@ -28,9 +28,9 @@ async function closeEditor() {
 
 // Adds a text layer with the insert bar's Text and returns it as stored.
 async function addTextWithButton() {
-  const before = (await editorState()).layers.length;
+  const before = (await editorState()).leaves.length;
   await insertText(ctx.window);
-  await expect.poll(async () => (await editorState()).layers.length).toBe(before + 1);
+  await expect.poll(async () => (await editorState()).leaves.length).toBe(before + 1);
   return (await editorState()).layers.at(-1);
 }
 
@@ -88,7 +88,7 @@ test("the next text starts with the look of the last one styled", async () => {
   await search.fill("Space Mono");
   await search.press("ArrowDown");
   await search.press("Enter");
-  await expect.poll(async () => (await editorState()).layers.find((l) => l.id === first.id).fontFamily).toBe("Space Mono");
+  await expect.poll(async () => (await editorState()).leaves.find((l) => l.id === first.id).fontFamily).toBe("Space Mono");
 
   const second = await addTextWithButton();
   expect(second.text).toBe("Text");
@@ -133,7 +133,7 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   await expect.poll(shownSize).toBeCloseTo(130, 0);
   await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(async () => Math.round((await shownSize()) / 10)).toBe(26);
-  expect((await editorState()).layers).toHaveLength(1);
+  expect((await editorState()).leaves).toHaveLength(1);
   expect((await editorState()).layers[0].fontSize).toBe(text.fontSize);
   await closeEditor();
 

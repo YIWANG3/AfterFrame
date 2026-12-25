@@ -439,7 +439,7 @@ for (const framed of [false, true]) {
     if (framed) {
       await open(photos.large, "artboard");
       await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
-      await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
+      await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(FRAMED_PAD);
       await openTool(ctx.window, "inspect");
     } else {
       await open(photos.large);
@@ -559,7 +559,7 @@ for (const how of ["attached to the photo", "on the artboard"]) {
     const onBoard = how === "on the artboard";
     if (onBoard) {
       await backdoor("setPad", { top: 0.04, right: 0.04, bottom: 0.04, left: 0.04 });
-      await expect.poll(async () => (await state()).canvasPad?.right).toBe(0.04);
+      await expect.poll(async () => (await state()).board.size.pad.right).toBe(0.04);
     }
     await putLayers([text("away", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, ...(onBoard ? { fromPreset: true } : null) })]);
     expect((await state()).artboardLayers.some(({ id }) => id === "away"), "on the artboard").toBe(onBoard);
@@ -691,15 +691,15 @@ test("5: a hidden layer has no pixels on the stage", async () => {
 
 // Through the modal, as a sticker of its own (24-handwriting's addHandwriting).
 async function addHandwriting(words) {
-  const before = (await state()).layers.map(({ id }) => id);
+  const before = (await state()).leaves.map(({ id }) => id);
   await insert(ctx.window, "sticker");
   await ctx.window.getByTestId("sticker-handwriting").click();
   await ctx.window.getByTestId("handwriting-text-input").fill(words);
   await ctx.window.getByTestId("handwriting-generate").click();
   await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
   await ctx.window.getByTestId("handwriting-add").click();
-  await expect.poll(async () => (await state()).layers.length).toBe(before.length + 1);
-  return (await state()).layers.find(({ id }) => !before.includes(id)).id;
+  await expect.poll(async () => (await state()).leaves.length).toBe(before.length + 1);
+  return (await state()).leaves.find(({ id }) => !before.includes(id)).id;
 }
 
 // Its hit box is the box round its ink, as the picture it is drawn from is its ink (R4:
@@ -715,9 +715,9 @@ test("6: a handwriting on the artboard is hit where its ink is", async () => {
   test.setTimeout(90_000);
   await open(photos.paper, "artboard");
   await backdoor("setPad", { bottom: 0.3 });
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.3);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.3);
   await ctx.window.locator('[data-bg-color="#000000"]').click();
-  await expect.poll(async () => (await state()).canvasBg?.color ?? null).toBe("#000000");
+  await expect.poll(async () => (await state()).board.fill?.color ?? null).toBe("#000000");
   await openTool(ctx.window, "inspect");
   const id = await addHandwriting("墨迹的框");
   await backdoor("waitForRender");
@@ -1033,7 +1033,7 @@ test("9: a text dragged into a margin: at every frame drawn once, where its hit 
   test.setTimeout(90_000);
   await open(photos.paper, "artboard");
   await backdoor("setPad", { bottom: 0.5 });
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.5);
   await openTool(ctx.window, "inspect");
   await putLayers([text("words", { text: "Margin", fontSize: 90, fillColor: MAGENTA, x: 0.5, y: 0.85 })]);
   expect((await state()).attachedLayers).toEqual(["words"]);
@@ -1205,7 +1205,7 @@ test("11: a text whose font comes late is drawn again when it comes; a font menu
   test.setTimeout(90_000);
   await open(photos.paper, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.05);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.05);
   await openTool(ctx.window, "inspect");
   expect(await ctx.window.evaluate(() => document.fonts.check('100 90px "Inter"')), "the face not loaded yet").toBe(false);
   const before = (await layerCanvas())?.rasters ?? 0;
@@ -1982,7 +1982,7 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
     }, { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
     await openTool(ctx.window, "inspect");
-    framed = (await state()).layers.filter((l) => l.fromPreset);
+    framed = (await state()).leaves.filter((l) => l.kind !== "attached");
   };
   await opened();
   await stageSettled();
@@ -2507,7 +2507,7 @@ test("13e: at the fit past the caps a panel's slider moved does not draw the win
     // A click on a background (a step made at once) and its undo: each draws the window at once,
     // two frames after, well inside STILL_MS.
     await openTool(ctx.window, "artboard");
-    const bg = (await state()).canvasBg?.color === "#000000" ? "#ffffff" : "#000000";
+    const bg = (await state()).board.fill?.color === "#000000" ? "#ffffff" : "#000000";
     const atOnce = (how) => ctx.window.evaluate(async ({ how: what, bg: color }) => {
       if (what === "click") document.querySelector(`[data-bg-color="${color}"]`).click();
       else window.__afterframeTest.undo();
@@ -2900,7 +2900,7 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   await open(photos.tiny, "artboard");
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
-  await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+  await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
   await ctx.window.locator('[data-bg-color="#000000"]').click();
   await openTool(ctx.window, "inspect");
   await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
@@ -3056,7 +3056,7 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
   }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
   await openTool(ctx.window, "inspect");
-  const framed = (await state()).layers.filter((l) => l.fromPreset);
+  const framed = (await state()).leaves.filter((l) => l.kind !== "attached");
   await putLayers([
     ...framed,
     {
@@ -3262,7 +3262,7 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     await registerPhoto(ctx.window, big);
     await open(big, "artboard");
     await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
-    await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
+    await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(FRAMED_PAD);
     await openTool(ctx.window, "inspect");
     await stageSettled();
     const at = await middleOfStage();

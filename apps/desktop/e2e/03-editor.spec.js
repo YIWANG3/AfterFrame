@@ -65,7 +65,7 @@ test.describe("Editor functional", () => {
 
     await insert(window, "shape");
     await expect(window.locator('[data-editor-panel="layer"] [data-editor-section="Overlay fill"]')).toBeVisible();
-    expect(await window.evaluate(() => window.__afterframeTest.getState().layers.map((layer) => layer.type))).toEqual(["text", "overlay"]);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().leaves.map((layer) => layer.type))).toEqual(["text", "shape"]);
   });
 
   test("no panel has an Apply: Crop has Done, which goes to the panel of what is selected", async () => {

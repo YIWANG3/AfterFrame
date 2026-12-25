@@ -22,8 +22,22 @@ function nodeIn(doc, id) {
   return within([boardIn(doc)]);
 }
 
+/** What is drawn of this id, as getState's `leaves` have it; undefined for what is not drawn. */
+const leafOf = (state, id) => state.leaves.find((leaf) => leaf.id === id);
+
 /** Whether a leaf of getState is on the artboard, or a template's: not attached to the photo. */
 const ofFrame = (leaf) => leaf.kind !== "attached";
+
+/** Whether a leaf is the logo of the photo's camera; or one of the user's own. */
+const isCameraLogo = ({ source }) => source?.kind === "brand-logo";
+const isPersonalLogo = ({ source }) => source?.kind === "personal-logo";
+
+/** A leaf as the document says it, without its `box`: that is where the layout puts it, which
+ *  goes by the photo, the margins and what else is in the template too. */
+const unplaced = ({ box: _box, ...leaf }) => leaf;
+
+/** The camera the photo is shown in, and how; null without one, and while the frame is hidden. */
+const mockupOf = ({ frame }) => (frame?.visible ? frame.params.mockup ?? null : null);
 
 /** Where the middle of what this id names is, { x, y } in fractions of the photo as the crop has
  *  it, past 0 and 1 in its margins, to half a px of the stage, whose photo is drawn on whole
@@ -36,6 +50,14 @@ function onPhoto(state, id) {
     x: (output.x + at.x * output.width - photo.x) / photo.width,
     y: (output.y + at.y * output.height - photo.y) / photo.height,
   };
+}
+
+/** onPhoto's other way: `at` of a node on the artboard whose middle is to be there, at [u, v] in
+ *  fractions of the photo as the crop has it, past 0 and 1 in its margins. Exact: as it is laid
+ *  out, not as the stage draws it. */
+async function atPhoto(window, u, v) {
+  const { size, photo } = await window.evaluate(() => window.__afterframeTest.getLayout());
+  return [(photo.x + u * photo.w) / size.w, (photo.y + v * photo.h) / size.h];
 }
 
 // ── Writing ──────────────────────────────────────────────────────────────────
@@ -77,6 +99,6 @@ const selectLayers = (window, ids) => rendered(window, "selectLayers", ids);
 const addTextLayer = (window, text) => rendered(window, "addTextLayer", text);
 
 module.exports = {
-  boardIn, photoIn, nodeIn, ofFrame, onPhoto,
+  boardIn, photoIn, nodeIn, leafOf, ofFrame, isCameraLogo, isPersonalLogo, unplaced, mockupOf, onPhoto, atPhoto,
   layOut, putLayers, command, clearLayers, selectLayers, addTextLayer,
 };

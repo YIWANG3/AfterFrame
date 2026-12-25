@@ -192,8 +192,8 @@ async function place(how = () => placeButton().click()) {
   await how();
   await expect.poll(async () => (await state()).historyIndex, { timeout: 30_000 }).toBe(before.historyIndex + 1);
   const after = await rendered();
-  expect(after.layers).toHaveLength(before.layers.length + 1);
-  const layer = after.layers.at(-1);
+  expect(after.leaves).toHaveLength(before.leaves.length + 1);
+  const layer = after.leaves.at(-1);
   expect(after.attachedLayers.at(-1)).toBe(layer.id);
   return layer;
 }
@@ -430,18 +430,18 @@ test("a subject on the photo is over itself, and over the text that was there: o
   const placed = await pictures();
   await expectOverItself({ photo, over, placed });
   await press("ControlOrMeta+z");
-  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over"]);
+  await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual(["over"]);
   expectSame(await pictures(), over, "undone");
   await press("ControlOrMeta+Shift+z");
-  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over", layer.id]);
+  await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual(["over", layer.id]);
   expectSame(await pictures(), placed, "redone");
   // Taken away, and that undone: its pixels are kept for it.
   await call("selectLayers", [layer.id]);
   expect((await rendered()).selectedIds).toEqual([layer.id]); // the keys go by what is on screen
   await press("Backspace");
-  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over"]);
+  await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual(["over"]);
   await press("ControlOrMeta+z");
-  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["over", layer.id]);
+  await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual(["over", layer.id]);
   expectSame(await pictures(), placed, "taken away and back");
   await hide(layer.id);
   expectSame(await pictures(), over, "hidden");
@@ -521,7 +521,7 @@ test("on a photo longer than the picture that is looked at it is as sharp as the
   const { layer, lookedAt, ...seen } = await placedOverText();
   expect(lookedAt.width).toBe(4096);
   // In the photo's own pixels: the subject is 671 of them wide, 529 in what was looked at.
-  expect(layer.naturalWidth).toBeGreaterThan(660);
+  expect(layer.natural.w).toBeGreaterThan(660);
   await expectOverItself(seen, { resampled: true });
 });
 
@@ -620,7 +620,7 @@ test("one still being cut out when the photo is turned is not put on it, whether
     }, [turned, onScreen]);
     await placeButton().click();
     await page().evaluate(() => window.__handedOn);
-    expect(await rendered()).toMatchObject({ historyIndex: historyIndex + 1, layers: [], page: "cutout" });
+    expect(await rendered()).toMatchObject({ historyIndex: historyIndex + 1, leaves: [], page: "cutout" });
     expect(await childrenOf()).toEqual([]);
     await expect(foundNow()).toHaveCount(0);
     await press("ControlOrMeta+z");
@@ -674,7 +674,7 @@ test("each of several has a name of its own for the library until one is given, 
   await expect(page().getByTestId("toast-card").filter({ hasText: "Sticker saved" })).toBeVisible({ timeout: 15_000 });
   expect(await library()).toMatchObject([{ name: "Mine", instanceIndex: 1 }]);
   await expect.poll(scratchFolders).toEqual([]);
-  expect((await state()).layers).toHaveLength(1);
+  expect((await state()).leaves).toHaveLength(1);
 });
 
 // The one that says that what this spec answers with is what the tool does. What it finds is

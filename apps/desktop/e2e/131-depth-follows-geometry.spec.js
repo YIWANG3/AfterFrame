@@ -17,6 +17,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
+const { mockupOf } = require("./helpers/document");
 
 const W = 1600, H = 1000;
 const FIELD = 64;
@@ -101,8 +102,8 @@ async function fresh({ depth = field, layers = [sticker()] } = {}) {
 // ── What has to show where ───────────────────────────────────────────────────
 
 const isFramed = (s) => {
-  const pad = s.canvasPad || {};
-  return !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
+  const pad = s.board.size.pad;
+  return !!(pad.top || pad.right || pad.bottom || pad.left || s.board.size.aspect || mockupOf(s));
 };
 
 // The crop, as fractions of the turned photo.
@@ -115,15 +116,15 @@ function cropOf({ cropRectRendered: c, imageRect: r }) {
 // quarter turns, clockwise; then the flips, along the photo's own axes.
 function onPhoto(cx, cy, s) {
   const crop = cropOf(s);
-  const turns = ((s.quarterTurns % 4) + 4) % 4;
+  const turns = ((s.photo.geometry.orient.q % 4) + 4) % 4;
   const [w, h] = turns % 2 ? [H, W] : [W, H];
-  const back = (-s.freeAngle * Math.PI) / 180;
+  const back = (-s.photo.geometry.angle * Math.PI) / 180;
   const dx = (cx - 0.5) * crop.width * w;
   const dy = (cy - 0.5) * crop.height * h;
   let u = (crop.x + crop.width / 2) * w + dx * Math.cos(back) - dy * Math.sin(back) - w / 2;
   let v = (crop.y + crop.height / 2) * h + dx * Math.sin(back) + dy * Math.cos(back) - h / 2;
   for (let i = 0; i < turns; i++) [u, v] = [v, -u];
-  if (s.flipX) u = -u;
+  if (s.photo.geometry.orient.flop) u = -u;
   if (s.flipY) v = -v;
   return [u / W + 0.5, v / H + 0.5];
 }
@@ -237,25 +238,25 @@ async function press(name, changed) {
   await expect.poll(async () => changed(before, await state())).toBe(true);
 }
 const turn = async (times = 1) => {
-  for (let i = 0; i < times; i++) await press(/90° R/, (a, b) => b.quarterTurns === (a.quarterTurns + 1) % 4);
+  for (let i = 0; i < times; i++) await press(/90° R/, (a, b) => b.photo.geometry.orient.q === (a.photo.geometry.orient.q + 1) % 4);
 };
-const flipH = () => press(/Flip H/, (a, b) => b.flipX !== a.flipX);
+const flipH = () => press(/Flip H/, (a, b) => b.photo.geometry.orient.flop !== a.photo.geometry.orient.flop);
 // An orientation is a mirror left to right and turns: every mirror is one, or undoes it.
-const flipV = () => press(/Flip V/, (a, b) => b.flipX !== a.flipX);
+const flipV = () => press(/Flip V/, (a, b) => b.photo.geometry.orient.flop !== a.photo.geometry.orient.flop);
 
 async function straighten(degrees) {
   const box = await window.getByTestId("angle-ruler").boundingBox();
   await window.mouse.move(box.x + box.width / 2 + degrees * PX_PER_DEGREE, box.y + box.height / 2);
   await window.mouse.down();
   await window.mouse.up();
-  await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(degrees, 0);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(degrees, 0);
 }
 
 // The crop's right edge, dragged in. It stays in the middle of the stage, so it
 // gets narrower by twice as much.
 async function cropToLeft(share) {
   await hook("setAspect", "free");
-  await expect.poll(async () => (await state()).aspectKey).toBe("free");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("free");
   const stage = await window.locator("[data-editor-viewport='true']").boundingBox();
   const full = (await state()).cropRectRendered;
   const y = stage.y + full.y + full.height / 2;
@@ -381,27 +382,27 @@ test("a crop, and a crop of a turned and straightened photo", async () => {
 const FRAMES = [
   ["margins", async () => {
     await hook("setPad", { top: 0.1, right: 0.05, bottom: 0.35, left: 0.2 });
-    await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.35);
+    await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.35);
   }],
   ["bar-id", async () => {
     await openTool(window, "artboard");
     await hook("applyFramePreset", "bar-id");
-    await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.1);
+    await expect.poll(async () => (await state()).board.size.pad.bottom).toBeGreaterThan(0.1);
   }],
   ["a square canvas", async () => {
     await openTool(window, "artboard");
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
   }],
   ["a camera's screen", async () => {
     await openTool(window, "artboard");
     await hook("applyFramePreset", "camera-screen-plain");
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("screen");
   }],
   ["a camera above the photo", async () => {
     await openTool(window, "artboard");
     await hook("applyFramePreset", "camera-screen-stack-plain");
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
   }],
 ];
 for (const [name, frame] of FRAMES) {
@@ -445,7 +446,7 @@ test("the frame's own text is never hidden", async () => {
     .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
   await openEditorOn(window, row, "artboard");
   await hook("applyFramePreset", "bar-id");
-  await expect.poll(async () => (await state()).layers.some((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")).toBe(true);
+  await expect.poll(async () => (await state()).leaves.some((l) => l.kind !== "attached" && l.text === "Canon EOS R6 Mark II")).toBe(true);
   await inCrop(() => turn(1));
   const without = await save("bar-id without depth");
   await hook("loadTestDepth", field);
@@ -457,7 +458,7 @@ test("the frame's own text is never hidden", async () => {
   await fresh({ layers: [] });
   await inCrop(() => turn(1));
   await hook("setPad", { top: 0, right: 0, bottom: 0.35, left: 0 });
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.35);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.35);
   const base = await hook("addTextLayer", "Bar");
   // In the middle of the bottom margin: the photo is H wide and W high now.
   const bar = {
@@ -478,10 +479,10 @@ test("undo and redo take the mask along", async () => {
   await inCrop(() => turn(1));
   const { mask: turned } = await check("turned");
   await hook("undo");
-  await expect.poll(async () => (await state()).quarterTurns).toBe(0);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(0);
   await check("undone");
   await hook("redo");
-  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
   const { mask: again } = await check("redone");
   expect(again.data.equals(turned.data)).toBe(true);
 });
@@ -575,7 +576,7 @@ test.describe("with the depth section (macOS)", () => {
       if (turns) await inCrop(() => turn(turns));
       await drawn();
       const s = await state();
-      expect(s.quarterTurns).toBe(turns);
+      expect(s.photo.geometry.orient.q).toBe(turns);
       const mask = await maskOf();
       for (let i = 1; i < 40; i++) {
         for (const across of [0.2, 0.8]) {
@@ -622,9 +623,9 @@ test.describe("with the depth section (macOS)", () => {
     await hook("openTool", "artboard");
     await hook("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
     await window.locator('[data-bg-color="#ffffff"]').click();
-    await expect.poll(async () => (await state()).canvasBg).toMatchObject({ mode: "solid", color: "#ffffff" });
+    await expect.poll(async () => (await state()).board.fill).toMatchObject({ kind: "solid", color: "#ffffff" });
     await toDepth();
     await window.getByText(/Show depth map/i).click();
     await expect(window.locator("[data-depth-map]")).toBeVisible();

@@ -13,6 +13,7 @@ const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, pickTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
+const { mockupOf } = require("./helpers/document");
 
 const SRC_W = 1600, SRC_H = 1000;
 const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
@@ -105,7 +106,7 @@ test.describe("Camera mockup frame", () => {
     await expect(window.locator('[data-frame-template="camera-screen"] img')).toBeVisible({ timeout: 15_000 });
     await window.locator('[data-frame-template="camera-screen"] button').first().click();
     // No camera in the photo's EXIF: the generic landscape one.
-    await expect.poll(async () => (await state()).canvasMockup).toEqual({
+    await expect.poll(async () => mockupOf(await state())).toEqual({
       id: "hasselblad-907x", fit: "fill", rotation: "auto", layout: "screen", reflection: false, exposure: 0, radius: 0,
     });
     // No camera in the photo's EXIF: the panel says so.
@@ -142,18 +143,18 @@ test.describe("Camera mockup frame", () => {
   test("another camera, held upright, with a reflection", async () => {
     await clearToasts();
     await window.locator("[data-frame-mockup-camera]").selectOption("sony-a7-iv");
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("sony-a7-iv");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("sony-a7-iv");
     await expect(mockupCanvas("sony-a7-iv")).toBeVisible();
     const level = (await state()).outputRect;
     expect(level.width).toBeGreaterThan(level.height);
 
     await window.locator("[data-frame-mockup-controls] button", { hasText: "Upright" }).click();
-    await expect.poll(async () => (await state()).canvasMockup?.rotation).toBe(-90);
+    await expect.poll(async () => mockupOf(await state())?.rotation).toBe(-90);
     const upright = (await state()).outputRect;
     expect(upright.height).toBeGreaterThan(upright.width);
 
     await window.locator("[data-frame-mockup-reflection] [role=switch]").click();
-    await expect.poll(async () => (await state()).canvasMockup?.reflection).toBe(true);
+    await expect.poll(async () => mockupOf(await state())?.reflection).toBe(true);
     await window.screenshot({ path: path.join(SHOTS, "upright-reflection.png") });
   });
 
@@ -171,14 +172,14 @@ test.describe("Camera mockup frame", () => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     });
-    await expect.poll(async () => (await state()).canvasMockup?.exposure).toBe(60);
+    await expect.poll(async () => mockupOf(await state())?.exposure).toBe(60);
     const after = await state();
     // Nothing moves: the same canvas, the same layers.
     expect(after.outputRect).toEqual(before.outputRect);
-    expect(after.layers.map((l) => l.id)).toEqual(before.layers.map((l) => l.id));
+    expect(after.leaves.map((l) => l.id)).toEqual(before.leaves.map((l) => l.id));
     expect(await mean(await saveTo("exposure-60.jpg"))).toBeGreaterThan(plain + 2);
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state()).canvasMockup?.exposure).toBe(0);
+    await expect.poll(async () => mockupOf(await state())?.exposure).toBe(0);
   });
 
   test("the display's corners round the photo on it, in one undo step, moving nothing", async () => {
@@ -189,16 +190,16 @@ test.describe("Camera mockup frame", () => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     });
-    await expect.poll(async () => (await state()).canvasMockup?.radius).toBe(60);
+    await expect.poll(async () => mockupOf(await state())?.radius).toBe(60);
     expect((await state()).outputRect).toEqual(before.outputRect);
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state()).canvasMockup?.radius).toBe(0);
+    await expect.poll(async () => mockupOf(await state())?.radius).toBe(0);
   });
 
   test("a canvas ratio widens the margins around the camera", async () => {
     await clearToasts();
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "3:4" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("3:4");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("3:4");
     const out = await saveTo("ratio.jpg");
     const { info } = await readPixels(out);
     expect(info.width / info.height).toBeCloseTo(3 / 4, 2);
@@ -209,7 +210,7 @@ test.describe("Camera mockup frame", () => {
   test("the stack puts the camera above the photo, the photo on its display too", async () => {
     await clearToasts();
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-stack"));
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
     // The photo is drawn as usual, with its corner and shadow sliders.
     await expect(window.locator("[data-frame-photo]")).toBeVisible();
@@ -229,27 +230,27 @@ test.describe("Camera mockup frame", () => {
 
   test("the templates without text: the camera alone, even margins", async () => {
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-plain"));
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("screen");
     let s = await state();
-    expect(s.layers.filter((l) => l.fromPreset)).toEqual([]);
-    expect(s.canvasPad.top).toBeCloseTo(s.canvasPad.bottom);
-    expect(s.canvasPad.left).toBeCloseTo(s.canvasPad.bottom);
+    expect(s.leaves.filter((l) => l.kind !== "attached")).toEqual([]);
+    expect(s.board.size.pad.top).toBeCloseTo(s.board.size.pad.bottom);
+    expect(s.board.size.pad.left).toBeCloseTo(s.board.size.pad.bottom);
     // The photo's own shape (an earlier test set 3:4, which a template keeps).
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "Photo" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe(null);
+    await expect.poll(async () => (await state()).board.size.aspect).toBe(null);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-stack-plain"));
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
     // No border: the photo meets the canvas's sides and bottom, square-cornered.
     const meets = (a, b) => Math.abs(a - b) < 0.5;
     s = await viewWhere((o, c) => meets(c.x, o.x) && meets(c.x + c.width, o.x + o.width)
       && meets(c.y + c.height, o.y + o.height));
-    expect(s.layers.filter((l) => l.fromPreset)).toEqual([]);
-    expect(s.canvasPhoto).toBe(null);
+    expect(s.leaves.filter((l) => l.kind !== "attached")).toEqual([]);
+    expect(s.photo.style).toBe(null);
   });
 
   test("another template takes the camera away", async () => {
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-    await expect.poll(async () => (await state()).canvasMockup).toBe(null);
+    await expect.poll(async () => mockupOf(await state())).toBe(null);
     await expect(window.locator("[data-frame-mockup]")).toHaveCount(0);
     await expect(window.locator("[data-frame-mockup-controls]")).toHaveCount(0);
   });
@@ -260,10 +261,10 @@ test.describe("Camera mockup frame", () => {
     await waitForEditor(window, { preview: true });
     await openTool(window, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("leica-m11-p");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("leica-m11-p");
     await expect(mockupCanvas("leica-m11-p")).toBeVisible();
     const s = await state();
-    expect(s.canvasMockup.rotation).toBe("auto");
+    expect(mockupOf(s).rotation).toBe("auto");
     expect(s.outputRect.height).toBeGreaterThan(s.outputRect.width);
     await expect(window.locator("[data-frame-mockup-controls] button", { hasText: "Upright" })).toHaveAttribute("aria-pressed", "true");
     await window.screenshot({ path: path.join(SHOTS, "portrait.png") });
@@ -275,7 +276,7 @@ test.describe("Camera mockup frame", () => {
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
     await openEditorOn(window, row, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r6-ii");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     const s = await state();
     const sig = s.layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
@@ -290,13 +291,13 @@ test.describe("Camera mockup frame", () => {
 
     // A camera chosen by hand lays the frame out again around it.
     await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r1");
     const after = (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
     expect(after.y).not.toBeCloseTo(sig.y, 3);
     // Another maker's camera: the signature leaves the device's name out.
     await window.locator("[data-frame-mockup-camera]").selectOption("fujifilm-x100vi");
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("fujifilm-x100vi");
-    const texts = (await state()).layers.filter((l) => l.fromPreset).map((l) => l.text);
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("fujifilm-x100vi");
+    const texts = (await state()).leaves.filter((l) => l.kind !== "attached").map((l) => l.text);
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.some((t) => /Canon/.test(t))).toBe(false);
   });
@@ -329,10 +330,10 @@ test.describe("Camera mockup frame", () => {
       }
     };
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r6-ii");
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     await expectClear("its own camera");
-    const { canvasPad: uncropped } = await state();
+    const { board: { size: { pad: uncropped } } } = await state();
 
     await pickTool(window, "crop");
     await window.evaluate(() => window.__afterframeTest.setAspect("free"));
@@ -351,7 +352,7 @@ test.describe("Camera mockup frame", () => {
     await window.mouse.up();
     // About 3:1, as far as a pointer on the handle goes.
     await expect.poll(async () => {
-      const { crop } = await state();
+      const { photo: { geometry: { crop } } } = await state();
       return Math.abs(Math.log((crop.w * 2400) / (crop.h * 1600) / 3));
     }).toBeLessThan(0.12);
     await window.getByTestId("crop-done").click();
@@ -360,10 +361,10 @@ test.describe("Camera mockup frame", () => {
     await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
     await expectClear("cropped to 3:1");
     // Its short side is what the camera goes by, as before the crop: the margins in R too.
-    expect((await state()).canvasPad).toEqual(uncropped);
+    expect((await state()).board.size.pad).toEqual(uncropped);
 
     await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r1");
     await expect(mockupCanvas("canon-eos-r1")).toBeVisible();
     await expectClear("another camera");
   });
@@ -377,28 +378,28 @@ test.describe("Camera mockup frame", () => {
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II
     await openEditorOn(window, row, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
-    const model = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")?.fillColor;
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r6-ii");
+    const model = async () => (await state()).leaves.find((l) => l.kind !== "attached" && l.text === "Canon EOS R6 Mark II")?.fillColor;
     await expect.poll(model).toBe("#1a1a1a");
 
     await window.locator('[data-bg-color="#000000"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.color).toBe("#000000");
+    await expect.poll(async () => (await state()).board.fill?.color).toBe("#000000");
     await expect.poll(model).toBe("#f4f4f4");
 
     await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
-    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");
+    await expect.poll(async () => mockupOf(await state())?.id).toBe("canon-eos-r1");
     await expect.poll(model).toBe("#f4f4f4");
     await window.screenshot({ path: path.join(SHOTS, "black-other-camera.png") });
 
     await window.locator("[data-frame-mockup-controls]").getByRole("button", { name: "Upright" }).click();
-    await expect.poll(async () => (await state()).canvasMockup?.rotation).toBe(-90);
+    await expect.poll(async () => mockupOf(await state())?.rotation).toBe(-90);
     await expect.poll(model).toBe("#f4f4f4");
 
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
     await expect.poll(model).toBe("#f4f4f4");
     // The background stays the user's black throughout.
-    expect((await state()).canvasBg?.color).toBe("#000000");
+    expect((await state()).board.fill?.color).toBe("#000000");
 
     // The same for a template without a camera.
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
@@ -406,15 +407,15 @@ test.describe("Camera mockup frame", () => {
     await window.locator('[data-bg-color="#000000"]').click();
     await expect.poll(model).toBe("#f4f4f4");
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
     await expect.poll(model).toBe("#f4f4f4");
   });
   // Still on the Canon photo: its EXIF gives the template text.
   test("a ratio laid over a template keeps its text on the canvas", async () => {
     await clearToasts();
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-story"));
-    await expect.poll(async () => (await state()).canvasAspect).toBe("9:16");
-    const presetIds = async () => (await state()).layers.filter((l) => l.fromPreset).map((l) => l.id);
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("9:16");
+    const presetIds = async () => (await state()).leaves.filter((l) => l.kind !== "attached").map((l) => l.id);
     const placesOf = async () => {
       const ids = new Set(await presetIds());
       return (await state()).displayLayers.filter((d) => ids.has(d.id)).map((d) => `${d.id} ${d.x} ${d.y}`).join();
@@ -423,7 +424,7 @@ test.describe("Camera mockup frame", () => {
     expect(before.length).toBeGreaterThan(0);
     const placedBefore = await placesOf();
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
     // Laid out again on the square canvas, the same elements of the template: every
     // one of them on it.
     await expect.poll(placesOf).not.toBe(placedBefore);
@@ -453,10 +454,10 @@ test.describe("Camera mockup frame", () => {
     await openEditorOn(window, detail, "artboard");
     await expect.poll(async () => {
       await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-      return (await state()).canvasMockup?.id;
+      return mockupOf(await state())?.id;
     }, { timeout: 30_000 }).toBe("leica-m11-p");
     await expect(window.locator("[data-frame-mockup-missing]")).toHaveText("No camera picture for iPhone XS Max");
-    expect((await state()).layers.some((l) => /iPhone/.test(l.text || ""))).toBe(false);
+    expect((await state()).leaves.some((l) => /iPhone/.test(l.text || ""))).toBe(false);
   });
 
   // The first GR (2013) has PENTAX in its Make, the company's name then: it is
@@ -474,9 +475,9 @@ test.describe("Camera mockup frame", () => {
     await openEditorOn(window, detail, "artboard");
     await expect.poll(async () => {
       await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-      return (await state()).canvasMockup?.id;
+      return mockupOf(await state())?.id;
     }, { timeout: 30_000 }).toMatch(/^ricoh-gr-/);
-    const texts = (await state()).layers.filter((l) => l.fromPreset).map((l) => l.text || "");
+    const texts = (await state()).leaves.filter((l) => l.kind !== "attached").map((l) => l.text || "");
     expect(texts.some((t) => /\bGR\b/.test(t))).toBe(true);
     await window.screenshot({ path: path.join(SHOTS, "ricoh-gr.png") });
   });
@@ -493,7 +494,7 @@ test.describe("Camera mockup frame", () => {
     await waitForEditor(window, { preview: true });
     await openTool(window, "artboard");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen-stack"));
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
     // In the photo's panel, and out of it: selected, the photo has an outline on the stage.
     const slide = async (name, value) => {
@@ -502,7 +503,7 @@ test.describe("Camera mockup frame", () => {
       const input = window.getByTestId(`frame-photo-${name}`);
       await input.fill(String(value));
       await input.dispatchEvent("pointerup");
-      await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
+      await expect.poll(async () => (await state()).photo.style?.[name]).toBe(value);
       await openTool(window, "artboard");
     };
     // Both pictures of the composition, the photo's rectangle in each and its

@@ -136,7 +136,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   await took(() => call("setAspect", "1:1"));
   await took(() => pan(-60, 0));
   const { geometry } = photoIn(await took(straighten));
-  const { crop, freeAngle } = await state();
+  const { photo: { geometry: { crop, angle: freeAngle } } } = await state();
   expect(geometry).toMatchObject({ angle: freeAngle, crop, aspect: "1:1" });
   expect(geometry.angle).toBeCloseTo(12, 0);
   expect((geometry.crop.w * W) / (geometry.crop.h * H)).toBeCloseTo(1, 2);
@@ -164,8 +164,8 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   // template's elements, after what is on the photo.
   await pickTool(ctx.window, "artboard");
   const framed = await took(() => call("applyFramePreset", "bar-id"));
-  const { layers, canvasPad } = await state();
-  const ofFrame = layers.filter((layer) => layer.fromPreset).map((layer) => layer.id);
+  const { leaves: layers, board: { size: { pad: canvasPad } } } = await state();
+  const ofFrame = layers.filter((layer) => layer.kind !== "attached").map((layer) => layer.id);
   expect(ofFrame.length).toBeGreaterThan(0);
   expect(framed.artboards[0].size.pad).toEqual(canvasPad);
   expect(canvasPad.bottom).toBeGreaterThan(0.05);

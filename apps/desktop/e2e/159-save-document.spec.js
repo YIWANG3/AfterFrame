@@ -205,7 +205,7 @@ async function open(file, key) {
 async function openCamera(key) {
   await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera), key);
 }
-const showsTheCamera = async () => (await state()).layers.some((l) => l.presetKey === "logo" || /Canon/.test(l.text ?? ""));
+const showsTheCamera = async () => (await state()).leaves.some((l) => l.element === "logo" || /Canon/.test(l.text ?? ""));
 
 async function close() {
   await expectSoundDocument(ctx.window);
@@ -245,7 +245,7 @@ const columnsWhere = (raw, check) => Array.from({ length: raw.width }, (_, x) =>
 async function addLayers(...layers) {
   const { layers: there } = await state();
   await backdoor("setTestLayers", [...there, ...layers]);
-  await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
+  await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
 // The template's instance is on the artboard (the templates load with the artboard's panel).
@@ -455,7 +455,7 @@ test("a stacked mockup's artboard row says the file's size; straightened under c
   const box = { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 };
   expect(insideTurned(box, 7, { w: 3000, h: 4500 })).toBe(true);
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, angle: 7, crop: box }; });
-  expect((await state()).freeAngle).toBe(7);
+  expect((await state()).photo.geometry.angle).toBe(7);
   const raw = await readRaw(await saveTo("stack-plain-straight.png"));
   await expectLabelOf(raw);
   const { width, height } = raw;
@@ -640,7 +640,7 @@ test("a text dragged wholly off the artboard is in no file: the photo alone, sav
   await expect(editorButton("Overwrite")).toBeEnabled();
 
   const screen = await onScreen();
-  expect(Object.values((await state()).canvasPad ?? {}).every((side) => !side), "no margin").toBe(true);
+  expect(Object.values((await state()).board.size.pad).every((side) => !side), "no margin").toBe(true);
   // Straight right, its left edge well past the artboard's right, clear of where the canvas
   // snaps.
   const { width } = await drawnBox("away");
@@ -733,7 +733,7 @@ test("a photo longer than a canvas draws: drawn smaller, and turned and cut to f
   // turned whole that it does not. Turned clockwise, its left end is at the top: the file is
   // the photo from 0.45 to 0.55 of its length, downwards.
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, orient: { q: 1, flop: false }, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.1 } }; });
-  expect((await state()).quarterTurns).toBe(1);
+  expect((await state()).photo.geometry.orient.q).toBe(1);
   const turned = await saveTo("long-turned.png");
   expect(savedByTheMainProcess(turned)).toBe(false);
   const raw = await readRaw(turned);
@@ -846,7 +846,7 @@ test("a recipe cropped out past the photo is kept by an edit in the editor, show
   expect(mean, "the stage against edit_asset's file, in levels").toBeLessThan(1);
 
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1", exact: true }).click();
-  await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+  await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
   await expectSoundDocument(ctx.window);
   expect((await photoOf()).geometry).toEqual(geometry);
   await backdoor("waitForRender");
@@ -917,10 +917,10 @@ test("edit_asset past what a canvas draws says it saved smaller, and at what siz
 async function pickBackground(background) {
   if (background === "blur") {
     await ctx.window.locator('[data-bg-mode="blur"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
   } else {
     await ctx.window.locator(`[data-bg-color="${background}"]`).click();
-    await expect.poll(async () => (await state()).canvasBg).toMatchObject({ mode: "solid", color: background });
+    await expect.poll(async () => (await state()).board.fill).toMatchObject({ kind: "solid", color: background });
   }
 }
 

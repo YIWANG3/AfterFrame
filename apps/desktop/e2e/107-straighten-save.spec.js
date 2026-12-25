@@ -96,7 +96,7 @@ async function straighten(angle, crop) {
   const photo = doc.artboards[0].children.find(({ id }) => id === "photo");
   photo.geometry = { ...photo.geometry, angle, crop };
   await backdoor("loadDocument", doc);
-  expect((await state()).freeAngle).toBe(angle);
+  expect((await state()).photo.geometry.angle).toBe(angle);
 }
 
 test.beforeAll(async () => {
@@ -132,7 +132,7 @@ test.afterEach(async () => {
 // The edit as it is, saved by both paths and held one to the other.
 async function bothPaths(name) {
   await backdoor("setTestLayers", []);
-  await expect.poll(async () => (await state()).layers.length).toBe(0);
+  await expect.poll(async () => (await state()).leaves.length).toBe(0);
   const nativeFile = path.join(tmp, `${name}-native.png`);
   await saveTo(nativeFile);
   await expect.poll(() => mainLog.includes(`→ ${nativeFile}`), { timeout: 5_000 }).toBe(true);
@@ -140,7 +140,7 @@ async function bothPaths(name) {
 
   // An invisible layer sends the next save down the canvas path.
   await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const canvasFile = path.join(tmp, `${name}-canvas.png`);
   await saveTo(canvasFile);
   expect(mainLog.includes(`→ ${canvasFile}`)).toBe(false);
@@ -173,7 +173,7 @@ test("a photo straightened with the ruler saves the same pixels on the native an
   await ctx.window.mouse.down();
   await ctx.window.mouse.move(centre.x + 40, centre.y, { steps: 10 });
   await ctx.window.mouse.up();
-  await expect.poll(async () => (await state()).freeAngle, { timeout: 5_000 }).toBeGreaterThan(4);
+  await expect.poll(async () => (await state()).photo.geometry.angle, { timeout: 5_000 }).toBeGreaterThan(4);
   await bothPaths("ruler");
 });
 
@@ -224,7 +224,7 @@ test("a straightened photo keeps its EXIF and its XMP on both paths", async () =
   await saveTo(native);
   await expect.poll(() => mainLog.includes(`→ ${native}`), { timeout: 5_000 }).toBe(true);
   await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const canvas = ["jpg", "png", "webp"].map((format) => path.join(tmp, `shot-canvas.${format}`));
   for (const file of canvas) {
     await saveTo(file);

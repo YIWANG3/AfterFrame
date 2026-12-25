@@ -61,7 +61,7 @@ test("a text layer is in the panels downloaded", async ({ page }) => {
     fillMode: "solid", fillColor: "#ff00ff", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
     opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: 0.5, y: 0.5,
   }]));
-  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
   await pickTool(page, "split");
   await expect(page.getByTestId("split-count")).toHaveText("2");
   await expect(page.getByTestId("split-panel-size")).toHaveText("1200 × 1600");

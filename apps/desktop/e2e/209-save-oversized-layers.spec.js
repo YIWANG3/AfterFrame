@@ -138,7 +138,7 @@ async function dismissToasts() {
 // The one layer there is.
 async function put(layer) {
   await backdoor("setTestLayers", [layer]);
-  await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual([layer.id]);
+  await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual([layer.id]);
   await expect(ctx.window.locator(`[data-editor-layer-wrapper="${layer.id}"]`)).toBeAttached();
   await backdoor("waitForRender");
 }

@@ -125,7 +125,7 @@ async function open() {
 // A margin below the photo half as tall as the photo (pad is in its short edge).
 async function withMargin() {
   await step(() => call("setPad", { bottom: 0.5 }));
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.5);
   return onScreen();
 }
 
@@ -302,7 +302,7 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   await expectBelowPhoto("words", screen, "dropped");
   expect(s.attachedLayers).toEqual(["sticker"]);
   expect(isOwnOnBoard(s, "words")).toBe(true);
-  expect(s.layers.map(({ id }) => id), "in front of what is on the photo").toEqual(["sticker", "words"]);
+  expect(s.leaves.map(({ id }) => id), "in front of what is on the photo").toEqual(["sticker", "words"]);
   const doc = await documentNow();
   expect(attachedIn(doc, "words")).toBeNull();
   expect(ownIn(doc, "words")).toMatchObject({ type: "text", text: "Margin" });
@@ -349,7 +349,7 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
   await step(() => dragTo("words", bottomMargin(screen)));
   expect(isOwnOnBoard(await rendered(), "words")).toBe(true);
   await step(() => call("setPad", { bottom: 0 }));
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0);
   s = await step(async () => dragTo("words", photoMiddle(await onScreen())));
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
@@ -364,7 +364,7 @@ test("a text over a template's line is under it while it is the photo's, and ove
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
-  const index = (s, id) => s.layers.findIndex((layer) => layer.id === id);
+  const index = (s, id) => s.leaves.findIndex((layer) => layer.id === id);
   const screen = await onScreen();
   const { board } = screen;
   const model = (await rendered()).artboardLayers.find(({ element }) => element === "model").box;
@@ -419,7 +419,7 @@ test("where a template has no margins nothing goes off the photo", async () => {
   await step(() => call("applyFramePreset", "overlay-exif"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
   const s0 = await rendered();
-  expect(Object.values(s0.canvasPad ?? {}).every((value) => value === 0), JSON.stringify(s0.canvasPad)).toBe(true);
+  expect(Object.values(s0.board.size.pad).every((value) => value === 0), JSON.stringify(s0.board.size.pad)).toBe(true);
   const screen = await onScreen();
   expect(Math.abs(screen.board.h - screen.photo.h), "no margin drawn").toBeLessThan(1);
 
@@ -586,7 +586,7 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   const copied = await rendered();
   await window().keyboard.press("ControlOrMeta+c");
   await window().keyboard.press("ControlOrMeta+v");
-  await expect.poll(async () => (await state()).layers.length).toBe(copied.layers.length + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(copied.leaves.length + 1);
   await expect.poll(async () => (await state()).selectedIds).not.toEqual([picked]);
   const [copy] = (await rendered()).selectedIds;
   expect(isOwnOnBoard(await rendered(), copy)).toBe(true);
@@ -606,7 +606,7 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   const lined = await rendered();
   await window().keyboard.press("ControlOrMeta+c");
   await window().keyboard.press("ControlOrMeta+v");
-  await expect.poll(async () => (await state()).layers.length).toBe(lined.layers.length + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(lined.leaves.length + 1);
   await expect.poll(async () => (await state()).selectedIds).not.toEqual(["frame/model"]);
   const [line] = (await rendered()).selectedIds;
   expect(isOwnOnBoard(await rendered(), line)).toBe(true);
