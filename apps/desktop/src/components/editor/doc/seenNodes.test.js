@@ -1,22 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { LAYER_SIZE_FIELDS, createGroup, deepFreeze } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
+import { drawnNodes, planDocument } from "../render/renderPlan";
 import { corpusEnv, corpusGroups } from "../render/testing/saveCorpus";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { layOutColoured } from "./boardLayout";
+import { isLayer, isOffBoard } from "./boardLayers";
+import { createBoardLayout, layOutColoured } from "./boardLayout";
 import { placedCentre } from "./boxes";
-import { patchBoard, photoOf, reorderChildren, setNodeFields } from "./commands";
+import { boardOf, patchBoard, photoOf, reorderChildren, setNodeFields } from "./commands";
 import { frameOf, patchOverride, setHidden } from "./frameCommands";
 import { setShown } from "./layerCommands";
 import { resolveArtboard } from "./layout";
 import { sizeWays } from "./nodeSizes";
-import { gathered } from "./nodeTree";
-import { logoRefOfPicture, pictureToLegacy } from "./pictures";
+import { gathered, shownLeaves } from "./nodeTree";
+import { drawnPath, logoRefOfPicture } from "./pictures";
 import { layoutShowing, partOnBoard, saidOf, seenLeaves, seenNode, seenOf, shownNode } from "./seenNodes";
 import { EXIF, envOf } from "./testing/todaysFrame";
 import { UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText } from "./testing/boardEdit";
 import { crowded, inGroups } from "../render/testing/groupedDocs";
-import { createTransition } from "./transition";
 
 const bound = (more) => createDefaultLayer({ id: "on", text: "old words", x: 0.4, y: 0.4, tokenSource: { content: "{camera_model}" }, ...more });
 const wash = () => createOverlayLayer({ id: "wash", mode: "solid", color: "#003300", opacity: 40, coverage: 1 });
@@ -183,39 +184,47 @@ describe("a node as it is seen", () => {
 
 // ── All that is drawn ────────────────────────────────────────────────────────
 
-const OLD_TYPE = { text: "text", image: "sticker", shape: "overlay" };
-
-// What a layer of the old reader and a node say alike: which it is, its words, its colours,
-// its logo and the picture it is drawn of.
-const ofLayer = ({ id, type, text, fillColor, shadowColor, logoRef, stickerPath, naturalWidth, naturalHeight, color, gradient }) => ({
-  id, type, text, fillColor, shadowColor, logoRef, stickerPath, color, gradient,
-  ...(type === "sticker" ? { natural: { w: naturalWidth, h: naturalHeight } } : null),
-});
-const ofNode = (blobs) => (node) => ({
-  id: node.id, type: OLD_TYPE[node.type], text: node.text, fillColor: node.fillColor, shadowColor: node.shadowColor, color: node.color, gradient: node.gradient,
-  ...(node.type === "image" ? {
-    logoRef: logoRefOfPicture(node) ?? undefined, stickerPath: node.src ?? pictureToLegacy(node, blobs).stickerPath, natural: node.natural,
-  } : null),
+// What of a node there is to see: which it is, its words, its colours, its logo and the picture
+// it is drawn of.
+const looksOf = (node, blobs) => ({
+  id: node.id, type: node.type, text: node.text, fillColor: node.fillColor, shadowColor: node.shadowColor, color: node.color, gradient: node.gradient,
+  ...(node.type === "image" ? { logoRef: logoRefOfPicture(node), picture: node.src ?? drawnPath(node, blobs), natural: node.natural } : null),
 });
 
-function heldToTheOldReader({ doc, s1, exif, blobs }) {
-  const transition = createTransition({ s1, blobs, env: () => corpusEnv(exif) });
-  const seen = seenLeaves(doc, transition.layoutOf(doc));
-  expect(seen.map(ofNode(blobs))).toEqual(transition.layers(doc).map(ofLayer));
+// Held to the plan of the saved file, which reads the document by itself: what it draws, in that
+// order, each with what the layout has of it (its words, the camera's logo, the app's colours).
+// What the user moved wholly off the artboard is in no file, and there to be seen all the same.
+// (Of what is on the photo that is told by a text's width: given no measure of one, the plan
+// leaves none out.)
+function heldToTheSave({ doc, s1, exif, blobs }) {
+  const env = corpusEnv(exif);
+  const layout = createBoardLayout({ s1, blobs, env: () => env }).layoutOf(doc);
+  const plan = planDocument(doc, layout, { kind: "export", native: true }, {
+    sources: { [photoOf(doc).source.sid]: { ...s1, downsampled: false } }, blobs, pictureSize: env.pictureSize,
+  });
+  const looksLaidOut = ({ id, node }) => {
+    const [text, logo] = [layout.texts[id], layout.logos[id]];
+    return looksOf({ ...node, ...(text === undefined ? null : { text }), ...(logo ? { src: logo.src, natural: logo.natural } : null), ...layout.colors?.[id] }, blobs);
+  };
+  const seen = seenLeaves(doc, layout);
+  const isOff = (node) => !node.element && isLayer(node) && isOffBoard(layout, node.id);
+  const [off, inFile] = [true, false].map((are) => seen.filter((node) => isOff(node) === are).map((node) => looksOf(node, blobs)));
+  expect(inFile).toEqual(drawnNodes(plan).map(looksLaidOut));
+  expect(off).toEqual(shownLeaves(boardOf(doc).children).filter(isOff).map((node) => looksLaidOut({ id: node.id, node })));
   return seen.length;
 }
 
 describe("what is drawn of a document", () => {
   const groups = corpusGroups();
   it.each(Object.keys(groups))("is what the tools' layers are of, in their order: %s", (name) => {
-    for (const entry of groups[name]()) heldToTheOldReader(entry);
+    for (const entry of groups[name]()) heldToTheSave(entry);
   });
 
   it("is that of what is in groups, on both sides", () => {
     for (const entry of groups["layers/frame"]()) {
       const doc = crowded(entry.doc);
-      const drawn = heldToTheOldReader({ ...entry, doc });
-      expect(heldToTheOldReader({ ...entry, doc: inGroups(doc) })).toBe(drawn);
+      const drawn = heldToTheSave({ ...entry, doc });
+      expect(heldToTheSave({ ...entry, doc: inGroups(doc) })).toBe(drawn);
     }
   });
 

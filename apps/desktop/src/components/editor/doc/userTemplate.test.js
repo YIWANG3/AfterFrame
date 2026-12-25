@@ -10,7 +10,7 @@ import { withColors } from "./frameColors";
 import { addPlaced, applyTemplate, fillOfBg, placedOf, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { gathered } from "./nodeTree";
-import { photoDoc } from "./photoDoc";
+import { blankDoc, photoDoc } from "./photoDoc";
 import {
   LIBRARY, EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
 } from "./testing/todaysFrame";
@@ -234,8 +234,7 @@ const PHOTOS = [["3:2", { w: 6000, h: 4000 }, CANON], ["2:3", { w: 4000, h: 6000
 // its document, and its layout with the colours the app gives, as the editor has them.
 function onGround(component, { s1, exif, bg, light, change = (doc) => doc }) {
   const env = envOf(exif, { sampleBase: () => light, marginLight: () => light });
-  const blank = docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1, blobs, env });
-  const doc = change(patchBoard(applyTemplate(blank, component, { exif }), { fill: fillOfBg(bg) }));
+  const doc = change(patchBoard(applyTemplate(blankDoc({ s1 }), component, { exif }), { fill: fillOfBg(bg) }));
   return { doc, layout: withColors(doc, resolveArtboard(doc, env), env) };
 }
 

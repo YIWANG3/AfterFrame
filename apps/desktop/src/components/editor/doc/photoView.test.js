@@ -10,9 +10,9 @@ import { imageOf, planDocument } from "../render/renderPlan";
 import { recorder } from "../render/testing/recordingContext";
 import { corpusEnv, corpusGroups } from "../render/testing/saveCorpus";
 import { boardOf, patchPhoto, photoOf } from "./commands";
+import { createBoardLayout } from "./boardLayout";
 import { photoDoc } from "./photoDoc";
 import { photoViewOf } from "./photoView";
-import { createTransition } from "./transition";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -80,8 +80,8 @@ describe("photoViewOf", () => {
   it("is a document the save's plan draws: its export is the photo turned, at its own pixels", () => {
     const entry = named("layers/lut-margins");
     const { doc, layout } = photoViewOf(entry.doc);
-    const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
-    expect(transition.layoutOf(entry.doc).size).not.toEqual(layout.size);
+    const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+    expect(layouts.layoutOf(entry.doc).size).not.toEqual(layout.size);
     const sid = photoOf(doc).source.sid;
     const plan = planDocument(doc, layout, { kind: "export" }, { sources: { [sid]: entry.s1 } });
     expect(plan.fill.drawn).toBe(false);

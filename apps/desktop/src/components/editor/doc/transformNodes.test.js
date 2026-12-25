@@ -5,19 +5,20 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { patchLayers } from "../layerEdits";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { createDefaultLayer, createStickerLayer } from "../textState";
 import { addAttached, boardOf, patchBoard, photoOf, removeNode, setBoardChildren, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
-import { createEditHistory } from "./editHistory";
 import { addPlaced, applyTemplate, frameOf, patchOverride, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { attachedFromLegacy, placedAt } from "./legacyLayers";
+import { attachedAt, newText, newWash, placedAt } from "./newNodes";
 import { childrenOf, gathered, placeIn } from "./nodeTree";
 import { takeSource } from "./photoSources";
 import { shownBasisOf } from "./shownBasis";
 import { convertNode, placeOnBoard, putConverted } from "./sides";
+import { opened as openedPhoto } from "./testing/edit";
+import { pictured } from "./testing/givenNodes";
+import { pictureOf } from "./testing/overPhoto";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE } from "./testing/v1Edit";
 import { asOne, perLeaf, startGesture, transformed } from "./transformNodes";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -31,14 +32,7 @@ const BARE = { measure, version: "page-0" };
 
 // ── Two edits of one photo, the same in all but how a gesture is written ─────
 
-function opened(env = FULL) {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
-  h.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
-  return h;
-}
+const opened = (env = FULL) => openedPhoto({ s1: S1, env });
 
 const basisOf = (h) => shownBasisOf({ geometry: photoOf(h.live.doc).geometry, s1: S1, layout: h.layoutOf(h.live.doc) });
 const shownOf = (h) => new Map(basisOf(h).toDisplay(h.layers).map((layer) => [layer.id, layer]));
@@ -232,14 +226,15 @@ describe("a gesture of layers that are in no group", () => {
 // ── What no layer is ─────────────────────────────────────────────────────────
 
 const MARGINS = { top: 0.2, right: 0.2, bottom: 0.4, left: 0.2 };
-const text = (id, more) => createDefaultLayer({ id, text: id, fontSize: 40, ...more });
-const sticker = (id, more) => createStickerLayer({ stickerPath: `data:${id}`, naturalWidth: 900, naturalHeight: 300, sourceLabel: id }, { id, scale: 0.1, ...more });
-const cameraLogo = (id, natural, more) => createStickerLayer(
-  { stickerPath: "data:canon", naturalWidth: natural.w, naturalHeight: natural.h, sourceLabel: "Canon" }, { id, scale: 0.1, logoRef: { ...WORDMARK, color: "#141414" }, ...more },
+const text = (id, more) => newText({ text: id, fontSize: 40, ...more }, { id });
+const sticker = (id, more) => pictureOf({ src: `data:${id}`, natural: { w: 900, h: 300 }, name: id }, { scale: 0.1, ...more }, { id });
+const cameraLogo = (id, natural, more) => pictureOf(
+  { src: "data:canon", natural, name: "Canon", logo: { ...WORDMARK, color: "#141414" } }, { scale: 0.1, ...more }, { id },
 );
 
 // A photo with margins and these on it and beside it, each with its middle at a fraction of
-// the photo (and how far behind the subject) or of the artboard, and `groups`, id → what is in it, the innermost first.
+// the photo (and how far behind the subject), its sizes of the photo's width, or of the artboard,
+// its sizes in R, and `groups`, id → what is in it, the innermost first.
 function made({ photo = [], board = [], groups = {}, template = null, geometry = null, env = FULL } = {}) {
   const h = opened(env);
   h.command((doc) => {
@@ -247,11 +242,15 @@ function made({ photo = [], board = [], groups = {}, template = null, geometry =
     if (geometry) out = setGeometry(out, geometryFromLegacy(geometry));
     const { size } = resolveArtboard(out, env);
     const frames = makeFrames(photoOf(out).geometry, { s1: S1 });
-    for (const [layer, x, y, z = null] of photo) {
-      out = addAttached(out, { layerId: photoOf(out).id, node: attachedFromLegacy({ ...layer, x, y }, frames, { blobs: h.blobs }) });
-      if (z !== null) out = setOcclusion(out, layer.id, z);
+    for (const [thing, x, y, z = null] of photo) {
+      const attached = thing.type === "shape" ? thing : attachedAt(pictured(thing, h.blobs), { x, y }, frames);
+      out = addAttached(out, { layerId: photoOf(out).id, node: attached });
+      if (z !== null) out = setOcclusion(out, thing.id, z);
     }
-    for (const [layer, x, y, more] of board) out = addPlaced(out, { ...placedAt(layer, { x: x * size.w, y: y * size.h }, size, { measure, blobs: h.blobs }), ...more });
+    for (const [thing, x, y, more] of board) {
+      const placed = placedAt(pictured(thing, h.blobs), { x: x * size.w, y: y * size.h }, size, { width: thing.scale, measure });
+      out = addPlaced(out, { ...placed, ...more });
+    }
     for (const [id, ids] of Object.entries(groups)) out = gathered(out, ids, createGroup({ id }));
     return out;
   });
@@ -260,6 +259,7 @@ function made({ photo = [], board = [], groups = {}, template = null, geometry =
 }
 
 const node = (h, id) => placeIn(h.live.doc, id).node;
+const nodeIn = (doc, id) => placeIn(doc, id).node;
 const sideOf = (h, id) => placeIn(h.live.doc, id).side;
 const idsIn = (h, parentId) => childrenOf(h.live.doc, parentId).map(({ id }) => id);
 const photoId = (h) => photoOf(h.live.doc).id;
@@ -290,7 +290,7 @@ const TO_MARGIN = { dx: 0, dy: 0.5 };
 describe("what a gesture is of", () => {
   const h = () => made({
     template: "bar-full",
-    photo: [[createOverlayLayer({ id: "wash" }), 0.5, 0.5], [text("on"), 0.5, 0.5], [text("bound", { tokenSource: { content: "{camera_model}" } }), 0.5, 0.3]],
+    photo: [[newWash({}, { id: "wash" }), 0.5, 0.5], [text("on"), 0.5, 0.5], [text("bound", { bind: { content: "{camera_model}" } }), 0.5, 0.3]],
     board: [[text("own"), 0.5, 0.4], [sticker("cat"), 0.2, 0.4], [cameraLogo("cam", { w: 480, h: 400 }), 0.8, 0.4], [text("b1"), 0.3, 0.5], [text("b2"), 0.4, 0.5]],
     groups: { inner: ["b1"], outer: ["inner", "b2"] },
   });
@@ -341,7 +341,7 @@ describe("a group", () => {
 
   it("goes onto the photo whole, once all that is seen of it is on it, over what is there", () => {
     // c, which is hidden, is then still beside the photo.
-    const h = made({ board: board.map(([layer, x, y]) => [layer, layer.id === "c" ? 0.98 : x, y]), photo, groups: { g: ["a", "b", "c"] } });
+    const h = made({ board: board.map(([thing, x, y]) => [thing, thing.id === "c" ? 0.98 : x, y]), photo, groups: { g: ["a", "b", "c"] } });
     h.command((doc) => setNodeFields(doc, "c", { visible: false }));
     const before = ["a", "b"].map((id) => middle(h, id));
     const drag = gesture(h, ["g"]);
@@ -375,7 +375,7 @@ describe("a group", () => {
   });
 
   it("stays where a thing in it does not go across, and a part of it stays in it", () => {
-    const h = made({ photo: [...photo, [text("bound", { tokenSource: { content: "{camera_model}" } }), 0.5, 0.45]], groups: { g: ["p", "bound"], k: ["q", "r"] } });
+    const h = made({ photo: [...photo, [text("bound", { bind: { content: "{camera_model}" } }), 0.5, 0.45]], groups: { g: ["p", "bound"], k: ["q", "r"] } });
     atOnce(h, ["g"], TO_MARGIN);
     expect([sideOf(h, "g"), sideOf(h, "p")]).toEqual(["photo", "photo"]);
     atOnce(h, ["q"], TO_MARGIN);
@@ -639,13 +639,26 @@ describe("what is done to something in the middle of a drag", () => {
   });
 
   it("is a command that has put on the other side what a drag cannot: it is left where it is", () => {
-    const h = made({ photo: [[text("bound", { tokenSource: { content: "{camera_model}" } }), 0.5, 0.5]] });
+    const h = made({ photo: [[text("bound", { bind: { content: "{camera_model}" } }), 0.5, 0.5]] });
     const drag = gesture(h, ["bound"]);
     drag({ dx: 0.1, dy: 0 });
     h.applyDoc((doc) => putConverted(removeNode(doc, "bound"), convertNode(node(h, "bound"), "board", h.contextOf(doc)).node, placeOnBoard(doc)));
     const { doc } = h.live;
     drag({ dx: 0.2, dy: 0 });
     expect(h.live.doc).toBe(doc);
+  });
+
+  it("words of a binding that are stored otherwise are not written by a move", () => {
+    const h = made({ board: [[text("mine", { text: "x", bind: { content: "{camera_model}" } }), 0.5, 0.9]] });
+    const { text: words, bind } = node(h, "mine");
+    const before = middle(h, "mine");
+    expect(h.layoutOf(h.live.doc).texts.mine).toBe("Canon EOS R5");
+    atOnce(h, ["mine"], { dx: -0.3, dy: 0 });
+    h.commitCurrent();
+    expect([words, node(h, "mine").text]).toEqual(["x", "x"]);
+    expect(node(h, "mine").bind).toBe(bind);
+    // And it is where it was put, by the words it is seen in.
+    expect(middle(h, "mine")).toEqual(moved(before, { dx: -0.3 }));
   });
 
   it("does not take a colour the app gives for one the user picked", () => {
@@ -688,6 +701,43 @@ describe("what is done to something in the middle of a drag", () => {
   });
 });
 
+// The app's colours are of what is behind a thing: on its way it is seen in others.
+describe("a colour the layout gives", () => {
+  const DARK = { kind: "solid", color: "#101010" };
+  const PHONE = { ...envOf(EXIF.iPhone), version: 1 }; // whose logo is black, and white on a dark ground
+  const own = {
+    "a text": [text("one", { fillColor: "#1a1a1a" }), 0.5, 0.95, { autoColor: true }],
+    "a camera's logo": [cameraLogo("one", { w: 324, h: 400 }), 0.5, 0.93], // the shape the phone's has
+  };
+
+  it.each(Object.entries(own))("makes no step of a drag that comes back with the colour it had on its way: %s", (_what, thing) => {
+    const h = made({ board: [thing], env: PHONE });
+    h.command((doc) => patchBoard(doc, { fill: DARK }));
+    const colorsNow = () => h.layoutOf(h.live.doc).colors.one;
+    const [{ index }, colors, was] = [h, colorsNow(), node(h, "one")];
+    expect(colors).toBeTruthy();
+    const drag = gesture(h, ["one"], "panel");
+    drag({ dx: -0.1, dy: -0.5 });
+    expect(colorsNow()).not.toEqual(colors);
+    drag({ dx: 0, dy: 0 });
+    expect(colorsNow()).toEqual(colors);
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expect(node(h, "one")).toEqual(was);
+  });
+
+  it.each(Object.entries(own))("is not in the way of one that comes back along one axis, whose pin there is the head's: %s", (_what, thing) => {
+    const h = made({ board: [thing], env: PHONE });
+    h.command((doc) => patchBoard(doc, { fill: DARK }));
+    const { place } = node(h, "one");
+    const drag = gesture(h, ["one"], "panel");
+    drag({ dx: -0.1, dy: -0.5 });
+    drag({ dx: -0.1, dy: 0 });
+    expect(node(h, "one").place.v).toEqual(place.v);
+    expect(node(h, "one").place.h).not.toEqual(place.h);
+  });
+});
+
 describe("a way there and back that is off in its last digit", () => {
   it("is none: what is pinned to the artboard's middle stays so", () => {
     const h = made({ board: [[text("own"), 0.4, 0.4]] });
@@ -697,6 +747,41 @@ describe("a way there and back that is off in its last digit", () => {
     expect(way).not.toBe(0);
     atOnce(h, ["own"], { dx: way, dy: -way });
     expect(h.live.doc).toBe(doc);
+  });
+});
+
+describe("on a photo that is cut otherwise than the step has it", () => {
+  const board = [[text("own"), 0.5, 0.95]];
+  const photo = [[text("t", { rotation: 12 }), 0.4, 0.3], [sticker("cat", { rotation: 20 }), 0.7, 0.6]];
+  const ON = { quarterTurns: 1, freeAngle: 7, flipX: true, normalizedCrop: { x: 0.2, y: 0.25, width: 0.5, height: 0.5 } };
+  const cut = (h, geometry) => h.applyDoc((doc) => setGeometry(doc, geometry));
+
+  it.each(["t", "cat"])("one moved and moved back is as the step has it, once the photo is so again: %s", (id) => {
+    const h = made({ photo, board });
+    const { doc } = h.live;
+    const { index } = h;
+    cut(h, geometryFromLegacy(ON));
+    const drag = gesture(h, [id], "panel");
+    drag({ dx: 0.05, dy: -0.04 });
+    expect(node(h, id).anchor).not.toEqual(nodeIn(doc, id).anchor);
+    drag({ dx: 0, dy: 0 });
+    expect(node(h, id)).toEqual(nodeIn(doc, id));
+    cut(h, photoOf(doc).geometry);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+  });
+
+  it("one that was moved meanwhile stays where it was moved to, once the photo is as it was", () => {
+    const h = made({ photo, board });
+    const { doc } = h.live;
+    cut(h, geometryFromLegacy(ON));
+    atOnce(h, ["t"], { dx: 0.05, dy: -0.04 }, "panel");
+    const away = node(h, "t");
+    expect(away.anchor).not.toEqual(nodeIn(doc, "t").anchor);
+    cut(h, photoOf(doc).geometry);
+    expect(node(h, "t")).toBe(away);
+    expect(node(h, "cat")).toBe(nodeIn(doc, "cat"));
   });
 });
 

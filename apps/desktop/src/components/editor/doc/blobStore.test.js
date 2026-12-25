@@ -1,25 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_GEOMETRY, createImageLayer, createInstance, createTextLayer, deepFreeze, docEquals, findNode } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
-import { BASE_STATE } from "./testing/v1Edit";
-import { createStickerLayer } from "../textState";
 import { blobKeysOf, createBlobStore, holdBlobs } from "./blobStore";
 import { addAttached, boardOf, photoOf, removeNode, setNodeFields } from "./commands";
-import { createEditHistory } from "./editHistory";
-import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { attachedAt, newPicture } from "./newNodes";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { drawnPath, inkFields, logoPicture, pictureRef } from "./pictures";
+import { opened } from "./testing/edit";
 
 const S1 = { w: 6000, h: 4000 };
 const FRAMES = makeFrames(DEFAULT_GEOMETRY, { s1: S1 });
 const PLACE = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.1 }, of: "parent" };
 const pixels = (what) => `data:image/png;base64,${what}`;
 
-const sticker = (id, stickerPath, patch) => ({ ...createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: id }, { x: 0.5, y: 0.5, scale: 0.1, ...patch }), id });
-const handwriting = (id, stickerPath) => sticker(id, stickerPath, {
+// A picture by what it is drawn of, `path`, and what that is of; and its node, which puts it in
+// the store.
+const NATURAL = { w: 9, h: 6 };
+const sticker = (id, path) => ({ id, path, pictureIn: (blobs) => ({ source: pictureRef(path, blobs), natural: NATURAL }) });
+const logo = (id, path, ref) => ({ id, path, pictureIn: (blobs) => ({ ...logoPicture(ref), pixels: pictureRef(path, blobs), natural: NATURAL }) });
+const handwriting = (id, path) => ({ id, path, pictureIn: (blobs) => inkFields({
+  dataUrl: path, natural: NATURAL,
   handwriting: { rawPath: "/raw.png", text: "东京", prompt: "", styleId: "brush", refImagePath: null, provider: "gemini", model: "m", fill: { mode: "solid", color: "#ffffff", opacity: 80 } },
-});
-const nodeOf = (layer, blobs) => attachedFromLegacy(layer, FRAMES, { blobs });
-const layerOf = (node, blobs) => legacyFromAttached(node, FRAMES, { blobs });
+}, blobs) });
+const nodeOf = ({ id, pictureIn }, blobs) => attachedAt(newPicture({ ...pictureIn(blobs), name: id }, { scale: 0.1 }, { id }), { x: 0.5, y: 0.5 }, FRAMES);
 
 describe("a blob store", () => {
   it("has one key for the same pixels, and gives them back", () => {
@@ -75,10 +78,10 @@ describe("a blob store", () => {
     const blobs = createBlobStore();
     const layers = [
       sticker("cut out", pixels("cat")), handwriting("written", pixels("inked")),
-      sticker("logo", pixels("leica"), { logoRef: { variant: "symbol", kind: null, strict: false, color: "#f4f4f4" } }),
-      sticker("mine", pixels("mine"), { logoRef: { source: "personal", id: "logo-1", color: null } }),
+      logo("logo", pixels("leica"), { variant: "symbol", kind: null, strict: false, color: "#f4f4f4" }),
+      logo("mine", pixels("mine"), { source: "personal", id: "logo-1", color: null }),
     ];
-    for (const layer of layers) expect(layerOf(nodeOf(layer, blobs), blobs).stickerPath).toBe(layer.stickerPath);
+    for (const layer of layers) expect(drawnPath(nodeOf(layer, blobs), blobs)).toBe(layer.path);
     expect(blobs.size()).toBe(4);
     layers.forEach((layer) => nodeOf(layer, blobs));
     expect(blobs.size()).toBe(4);
@@ -92,7 +95,7 @@ describe("blobKeysOf", () => {
     const nodes = [
       nodeOf(sticker("cut out", pixels("cat")), blobs),
       nodeOf(handwriting("written", pixels("inked")), blobs), // its source is a file
-      nodeOf(sticker("logo", pixels("leica"), { logoRef: { variant: "symbol", kind: null, strict: false, color: null } }), blobs),
+      nodeOf(logo("logo", pixels("leica"), { variant: "symbol", kind: null, strict: false, color: null }), blobs),
       nodeOf(sticker("a file", "/cat.png"), blobs),
       nodeOf(sticker("in the library", `/stickers/${"0".repeat(40)}.png`), blobs),
       createImageLayer({ id: "saved", source: { kind: "asset", sha1: key("in a file") }, anchor: { u: 0, v: 0 } }),
@@ -108,7 +111,7 @@ describe("blobKeysOf", () => {
   });
 
   it("finds none in a layer, which has its pixels in it", () => {
-    expect(blobKeysOf([sticker("logo", pixels("leica"))])).toEqual(new Set());
+    expect(blobKeysOf([{ type: "sticker", id: "logo", stickerPath: pixels("leica"), naturalWidth: 9, naturalHeight: 6 }])).toEqual(new Set());
   });
 
   it("finds those of an artboard: on the photo, beside it, and in what was changed of a template", () => {
@@ -166,7 +169,7 @@ describe("pruning by reachability", () => {
         prune();
       },
       dropOldest() { at.entries = at.entries.slice(1); prune(); },
-      pathsOf: (doc) => photoOf(doc).children.map((node) => layerOf(node, blobs).stickerPath),
+      pathsOf: (doc) => photoOf(doc).children.map((node) => drawnPath(node, blobs)),
     };
   }
 
@@ -243,10 +246,7 @@ describe("pruning by reachability", () => {
 
   // What the tools write has no node there yet, so it is put into the edit by hand.
   it("is the editor's history's, of the whole artboard", () => {
-    let view = { zoom: 1 };
-    const h = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    h.setPhoto({ s1: S1 });
-    h.setBaseline(BASE_STATE);
+    const h = opened();
     const logoIs = (color) => {
       const board = boardOf(h.live.doc);
       const logo = createImageLayer({ id: "logo", source: { kind: "personal-logo", key: "me" }, pixels: { kind: "blob", sha1: h.blobs.put(pixels(color)) }, height: 0.1, place: PLACE });

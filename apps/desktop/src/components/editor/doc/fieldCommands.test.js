@@ -5,15 +5,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { PRESETS, createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { boardOf, patchBoard, photoOf, setNodeFields } from "./commands";
+import { boardOf, patchBoard, photoOf, setNodeFields, setOcclusion } from "./commands";
 import { setFields, setLook, setWords } from "./fieldCommands";
 import { applyTemplate, frameOf, patchOverride, placedOf, setHidden, setMockup } from "./frameCommands";
+import { deleteNodes } from "./layerCommands";
 import { resolveArtboard } from "./layout";
 import { gathered, placeIn } from "./nodeTree";
-import { logoPicture } from "./pictures";
+import { inkFields, logoPicture } from "./pictures";
 import { near } from "./same";
 import { shownNode } from "./seenNodes";
-import { CANON, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
+import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, stubbedDocument } from "./testing/todaysFrame";
 import { asOne, startGesture, transformed } from "./transformNodes";
 
@@ -294,6 +295,18 @@ describe("a field of a template's element", () => {
     expect(overrides(edit)[typed.slice(6)]).toEqual({ text: "Mine" });
   });
 
+  it("bound to something else are that, and typed over again they are the user's", () => {
+    const edit = openBoard().template(userTemplate());
+    const { id } = edit.texts.find(({ tokenSource }) => tokenSource?.content === MODEL.content);
+    put(edit, id, { text: "RF50mm F1.2 L USM", bind: { content: "{lens_model}", from: "driver", resolved: "RF50mm F1.2 L USM" } }).commit();
+    expect(shown(edit, id)).toMatchObject({ text: "RF50mm F1.2 L USM", bind: { content: "{lens_model}" } });
+    edit.surroundings({ exif: { s1: EXIF["Sony α7C II"] } });
+    expect(shown(edit, id).text).toBe("FE 35mm F1.8");
+    type(edit, id, "Mine").commit();
+    expect(shown(edit, id).text).toBe("Mine");
+    expect(shown(edit, id).bind ?? null).toBe(null);
+  });
+
   it("which logo it is, is the user's, and which colour that has", () => {
     const color = { color: "#cc0011" };
     expect(ofBar("logo", { tint: color })).toMatchObject({ source: { kind: "brand-logo" }, tint: color });
@@ -553,6 +566,16 @@ describe("a field of what the user put on the artboard", () => {
       expect(nodeOf(edit, "hw").height).toBeCloseTo((0.08 * w) / 3, 12);
       expectAt(pointOf(edit, "hw"), middle);
     }
+  });
+
+  it("a handwriting that is drawn anew is not the one it was", () => {
+    const edit = framed("bar-full").add(ownSticker());
+    const inked = (dataUrl) => inkFields({ dataUrl, natural: { w: 900, h: 300 }, handwriting: { rawPath: "/raw.png", text: "東", fill: FILL } }, edit.blobs);
+    for (const dataUrl of ["data:ink", "data:ink2"]) {
+      put(edit, "cat", inked(dataUrl)).commit();
+      expect(edit.blobs.get(nodeOf(edit, "cat").pixels.sha1)).toBe(dataUrl);
+    }
+    expect(edit.steps).toBe(5);
   });
 
   it("another picture is all of that one", () => {
@@ -945,6 +968,90 @@ describe("changed and changed back", () => {
     const edit = framed("bar-full").add(ownText({ textCase: null }));
     const { doc } = edit;
     expect(valueEquals(put(edit, "mine", { textCase: undefined }).doc, doc)).toBe(true);
+  });
+});
+
+// ── Of what is in a group ────────────────────────────────────────────────────
+
+describe("a field of what is in a group", () => {
+  // On the photo `a`, `g` with `b` and in `h` in it `c`, and `d`; on the artboard a camera, `e`,
+  // `k` with `f`, and `i`. `g` and `k` say more of themselves than a group that was just made.
+  const LEAVES = ["a", "b", "c", "d", "e", "f", "i"];
+  const GROUPS = [[["c"], { id: "h" }], [["b", "h"], { id: "g", name: "Sky", opacity: 40 }], [["f"], { id: "k", opacity: 50, locked: true }]];
+  const TREES = [["a", ["g", ["b", ["h", ["c"]]]], "d"], ["frame", "e", ["k", ["f"]], "i"]];
+  const flat = () => framed("camera-screen").attach(text({ id: "a" })).attach(sticker({ id: "b" })).attach(text({ id: "c" })).run((doc) => setOcclusion(doc, "c", 0.4)).attach(text({ id: "d" }))
+    .add(ownText({ id: "e" }), ownText({ id: "f" }), ownText({ id: "i" }));
+  const grouped = (edit = flat()) => edit.run((doc) => GROUPS.reduce((out, [ids, group]) => gathered(out, ids, createGroup(group)), doc));
+  const treeOf = (nodes) => nodes.map(({ id, type: kind, children }) => (kind === "group" ? [id, treeOf(children)] : id));
+  const treesOf = ({ doc }) => [photoOf(doc).children, boardOf(doc).children.filter(({ id }) => id !== photoOf(doc).id)].map(treeOf);
+  const groupIn = (edit, id) => ({ ...nodeOf(edit, id), children: null });
+
+  it("is written where it is, with what else is there left alone", () => {
+    for (const id of ["b", "c", "f"]) {
+      const edit = flat();
+      put(edit, id, { rotation: 30, opacity: 7 }).commit();
+      const loose = nodeOf(edit, id);
+      grouped(edit.undo());
+      expect(treesOf(edit)).toEqual(TREES);
+      const { head } = edit;
+      const was = Object.fromEntries([...LEAVES, "g", "h", "k"].map((one) => [one, placeIn(head, one).node]));
+      put(edit, id, { rotation: 30, opacity: 7 });
+      expect(treesOf(edit)).toEqual(TREES);
+      // What it is out of the group, the same write makes it.
+      expect(nodeOf(edit, id)).toEqual(loose);
+      expect(loose).toMatchObject({ rotation: 30, opacity: 7 });
+      for (const other of LEAVES.filter((one) => one !== id)) expect(nodeOf(edit, other), other).toBe(was[other]);
+      for (const group of ["g", "h", "k"]) expect(groupIn(edit, group)).toEqual({ ...was[group], children: null });
+    }
+  });
+
+  it("is the head's own again, there and back", () => {
+    for (const id of ["b", "c", "f"]) {
+      const edit = grouped();
+      const { steps, doc: head } = edit;
+      const { rotation, opacity } = nodeOf(edit, id);
+      put(edit, id, { rotation: 5, opacity: 1 });
+      expect(nodeOf(edit, id)).not.toBe(placeIn(head, id).node);
+      put(edit, id, { rotation, opacity });
+      expect(nodeOf(edit, id)).toBe(placeIn(head, id).node);
+      expect(docEquals(edit.doc, head)).toBe(true);
+      expect(edit.commit().steps).toBe(steps);
+    }
+  });
+});
+
+// ── Beside a logo this photo's camera has none of ────────────────────────────
+
+describe("a camera's logo of one's own on a camera that has none", () => {
+  const without = (...own) => framed("text-margin", { env: { logoImage: () => CANON } }).add(...own).surroundings({ exif: { s1: UNKNOWN_CAMERA } });
+  const orderOf = (edit) => placedOf(edit.doc).map(({ id }) => id);
+
+  it("is not there, and is left in the document by what the tools write without it", () => {
+    const edit = without(ownLogo(), ownText());
+    const node = nodeOf(edit, "cam");
+    expect(shown(edit, "cam")).toBe(null);
+    type(edit, "mine", "Other").commit();
+    expect(orderOf(edit)).toEqual(["cam", "mine"]);
+    expect(nodeOf(edit, "cam")).toBe(node);
+    edit.surroundings({ exif: { s1: EXIF["Canon R5"] } });
+    expect(shown(edit, "cam")).toMatchObject({ src: CANON.src });
+  });
+
+  it("what a tool has of it from before is nothing", () => {
+    const edit = without(ownText({ id: "a" }), ownLogo(), ownText({ id: "b" }));
+    const { doc } = edit;
+    for (const fields of [{ opacity: 3 }, { rotation: 20 }, { height: 0.2 }]) {
+      expect(put(edit, "cam", fields).doc).toBe(doc);
+      expect(look(edit, "cam", fields).doc).toBe(doc);
+    }
+  });
+
+  it("stays above what is left of those it was above", () => {
+    const edit = without(ownText({ id: "a" }), ownText({ id: "b" }), ownLogo(), ownText({ id: "c" }));
+    const node = nodeOf(edit, "cam");
+    edit.run((doc) => deleteNodes(doc, ["b"]));
+    expect(orderOf(edit)).toEqual(["a", "cam", "c"]);
+    expect(nodeOf(edit, "cam")).toBe(node);
   });
 });
 

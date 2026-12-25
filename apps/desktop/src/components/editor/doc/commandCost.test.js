@@ -5,15 +5,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { lutOf, setBackground, setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "./canvasCommands";
 import { boardOf, patchFeather, photoOf, setNodeFields, setOcclusion } from "./commands";
 import { componentFromUserTemplate } from "./components";
-import { createEditHistory } from "./editHistory";
 import { frameOf, placedOf } from "./frameCommands";
+import { newText, newWash } from "./newNodes";
 import { seenLeaves } from "./seenNodes";
 import { resolveSlices, setSliceCount, setSliceRegion } from "./slices";
-import { EXIF, envOf, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
+import { opened, put } from "./testing/edit";
+import { onBoard, onPhoto, pictureOf } from "./testing/overPhoto";
+import { savedTemplate, stubbedDocument } from "./testing/todaysFrame";
 import { startGesture, transformed } from "./transformNodes";
 
 const { calls, counted } = vi.hoisted(() => {
@@ -36,14 +37,13 @@ vi.mock("../../../../shared/editDocument.mjs", counted("docEquals", "validateDoc
 
 const times = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 const pixels = (what) => `data:image/png;base64,${what}`;
+// Each new, and where it goes over the photo; a wash is all over it.
 const FORTY = [
-  ...times(25, (i) => createDefaultLayer({ id: `t${i}`, text: `t${i}`, x: 0.2, y: 0.1 + i / 40, glow: true })),
-  ...times(10, (i) => createStickerLayer(
-    { stickerPath: i < 5 ? pixels(i) : `/l/${i}.png`, naturalWidth: 900, naturalHeight: 600, sourceLabel: "c" }, { id: `s${i}`, x: 0.3, y: 0.4, scale: 0.2 },
-  )),
-  ...times(5, (i) => createOverlayLayer({ id: `o${i}`, sourceLabel: "w", edge: "left", coverage: 0.4 })),
+  ...times(25, (i) => [newText({ text: `t${i}`, glow: true }, { id: `t${i}` }), { x: 0.2, y: 0.1 + i / 40 }]),
+  ...times(10, (i) => [pictureOf({ src: i < 5 ? pixels(i) : `/l/${i}.png`, natural: { w: 900, h: 600 }, name: "c" }, { scale: 0.2 }, { id: `s${i}` }), { x: 0.3, y: 0.4 }]),
+  ...times(5, (i) => [newWash({ edge: "left", coverage: 0.4 }, { id: `o${i}`, name: "w" })]),
 ];
-const OWN = times(30, (i) => createDefaultLayer({ id: `own${i}`, text: `own ${i}`, x: 0.2 + i / 60, y: 1.1 }));
+const OWN = times(30, (i) => [newText({ text: `own ${i}` }, { id: `own${i}` }), { x: 0.2 + i / 60, y: 1.1 }]);
 
 // A template of ten elements: the user's of eight, two of them twice.
 function templateOfTen() {
@@ -53,13 +53,10 @@ function templateOfTen() {
 
 let h;
 function create({ framed }) {
-  let view = { zoom: 1 };
-  const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
-  h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => env });
-  h.seed({ s1: { w: 6048, h: 4024 }, source: { assetId: 1, path: "/a.jpg" }, slices: null });
+  h = opened({ s1: { w: 6048, h: 4024 }, slices: null });
   h.record((doc, { head }) => setCrop(doc, { ...photoOf(doc).geometry, angle: 5, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } }, { head }));
   if (framed) h.applyTemplate(componentFromUserTemplate(templateOfTen()));
-  h.commitLayers([...h.layers, ...FORTY, ...(framed ? OWN : [])], { onBoard: OWN.map(({ id }) => id) });
+  put(h, [...FORTY.map(([node, at]) => (at ? onPhoto(h, node, at) : node)), ...(framed ? OWN.map(([node, at]) => onBoard(h, node, at)) : [])]);
   h.command((doc) => setSliceCount(doc, 3, h.layoutOf(doc)));
   read();
 }
@@ -95,7 +92,7 @@ const dragOf = (ids, i = 1) => (doc) => {
   const gesture = startGesture(doc, ids, h.contextOf(doc));
   return transformed(doc, gesture, Object.fromEntries(ids.map((id) => [id, { dx: i / 100, dy: 0 }])), { judges: "drag" });
 };
-const idsOf = (layers) => layers.map(({ id }) => id);
+const idsOf = (things) => things.map(([{ id }]) => id);
 
 // [what, the move, how often it lays out with a frame, and without]. `isEqual` is asked with
 // docEquals of what is on its way, once a move, and is said apart.

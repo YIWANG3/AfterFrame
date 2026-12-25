@@ -6,7 +6,6 @@ import { boardOf, isTaken, patchBoard, photoOf } from "../commands";
 import { createEditHistory } from "../editHistory";
 import { putNodes } from "./givenNodes";
 import { EXIF, envOf } from "./todaysFrame";
-import { BASE_STATE } from "./v1Edit";
 
 export const S1 = Object.freeze({ w: 6000, h: 4000 });
 /** What it is laid out with: a camera there is a logo of, and the tests' own measure of a text. */
@@ -24,9 +23,10 @@ const docOf = (h) => (h.live ?? h.editRef.current).doc;
  */
 export function opened({ s1 = S1, env = ENV, view = viewOf({ zoom: 1 }), ...photo } = {}) {
   const h = createEditHistory(view, { env: typeof env === "function" ? env : () => env });
-  h.setPhoto({ s1, source: { assetId: 1, path: "/a.jpg" }, ...photo });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const { zoom } = view.get();
+  h.seed({ s1, source: { assetId: 1, path: "/a.jpg" }, ...photo });
+  // The view is the test's: a photo that is opened is seen whole.
+  view.set({ zoom });
   return h;
 }
 

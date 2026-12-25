@@ -15,7 +15,7 @@ import { nodeSize, pinsAt } from "../boxes";
 import { DEPTH_MASK_ID, addAttached, featherOf, patchFeather, photoOf, putBack, removeNode } from "../commands";
 import { addPlaced } from "../frameCommands";
 import { childrenOf, placeIn, withChildren, withoutEmptyGroups } from "../nodeTree";
-import { pictureFromLegacy } from "../pictures";
+import { pictureRef } from "../pictures";
 import { seenLeaves } from "../seenNodes";
 import { aspectOf } from "../sides";
 
@@ -54,11 +54,12 @@ function sideOf(node) {
   return side;
 }
 
-// `src` is what it is made of, or beside a `source` (a logo's, handwriting's) what is drawn.
-function pictured({ src, ...node }, blobs) {
+/** A node with its picture in it, for its `src`: that is what it is made of, or beside a
+ *  `source` (a logo's, handwriting's) what is drawn. */
+export function pictured({ src, ...node }, blobs) {
   if (src === undefined) return node;
-  const { source } = pictureFromLegacy({ stickerPath: src }, blobs);
-  return node.source ? { ...node, pixels: source } : { ...node, source };
+  const drawn = pictureRef(src, blobs);
+  return node.source ? { ...node, pixels: drawn } : { ...node, source: drawn };
 }
 
 function deep({ occlusion, ...node }) {

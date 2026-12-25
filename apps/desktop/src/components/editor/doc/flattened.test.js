@@ -5,25 +5,27 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, makeFrames, mirrorGeometry } from "../../../../shared/editGeometry.mjs";
 import { checkStoredDoc, storedDoc } from "../../../../shared/editRecipe.mjs";
 import { drawablesOf } from "../render/drawables";
 import { imageOf, planDocument } from "../render/renderPlan";
 import { corpusEnv, corpusGroups, marginGroups } from "../render/testing/saveCorpus";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { boardOf, patchBoard, patchFeather, patchPhoto, photoOf, setOcclusion } from "./commands";
+import { followTurn } from "./artboardCommands";
+import { createBoardLayout } from "./boardLayout";
+import { lutOf, setLut } from "./canvasCommands";
+import { boardOf, patchBoard, patchFeather, patchPhoto, photoOf, setGeometry, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
-import { createEditHistory } from "./editHistory";
 import { flattenedPart, onFlattened, whyNoVersion } from "./flattened";
-import { frameOf } from "./frameCommands";
+import { frameOf, withCameraPad } from "./frameCommands";
 import { setShown } from "./layerCommands";
-import { attachedFromLegacy } from "./legacyLayers";
+import { attachedAt, newText, newWash } from "./newNodes";
 import { gathered, leavesOf, withChildren } from "./nodeTree";
 import { ORIGINAL, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "./photoSources";
+import { seenLeaves } from "./seenNodes";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
+import { opened as openedPhoto, put } from "./testing/edit";
+import { onPhoto, overPhoto, pictureOf } from "./testing/overPhoto";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE, adjustmentsFromLegacy } from "./testing/v1Edit";
-import { createTransition } from "./transition";
 
 beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
 afterAll(() => vi.unstubAllGlobals());
@@ -50,31 +52,36 @@ const placesOf = (plan, blobs) => new Map(drawablesOf(plan, { blobs }).map(({ id
 
 // The edit as it is, or with a crop, a LUT and three layers on the photo besides: a wash and
 // words that are within it, and words that hang over its right edge.
+const LUT = { id: "lut-1", name: "Film", strength: 0.8 };
 const CROP = { orient: { q: 1, flop: false }, angle: 6, crop: { cx: 0.5, cy: 0.45, w: 0.55, h: 0.6 } };
-function dressed(entry, transition) {
-  const doc = transition.writeGeometry(entry.doc, { ...photoOf(entry.doc).geometry, aspect: "free", customAspect: null, ...CROP });
+function dressed(entry, followed) {
+  const doc = followed(entry.doc, (from) => setGeometry(from, { ...photoOf(from).geometry, aspect: "free", customAspect: null, ...CROP }));
   const frames = makeFrames(photoOf(doc).geometry, { s1: entry.s1 });
   const own = [
-    createOverlayLayer({ id: "own-wash", opacity: 40 }), createDefaultLayer({ id: "own-in", text: "In", x: 0.45, y: 0.4, fontSize: 40 }),
-    createDefaultLayer({ id: "own-over", text: "Over the edge", x: 0.76, y: 0.5, fontSize: 40 }),
-  ].map((layer) => attachedFromLegacy(layer, frames));
-  return patchPhoto(withChildren(doc, photoOf(doc).id, [...photoOf(doc).children, ...own]), {
-    adjustments: adjustmentsFromLegacy({ id: "lut-1", name: "Film", strength: 0.8 }),
-  });
+    newWash({ opacity: 40 }, { id: "own-wash" }), attachedAt(newText({ text: "In", fontSize: 40 }, { id: "own-in" }), { x: 0.45, y: 0.4 }, frames),
+    attachedAt(newText({ text: "Over the edge", fontSize: 40 }, { id: "own-over" }), { x: 0.76, y: 0.5 }, frames),
+  ];
+  return setLut(withChildren(doc, photoOf(doc).id, [...photoOf(doc).children, ...own]), LUT);
 }
 
 function flattenedEntry(entry, dress) {
   const { blobs, s1, exif } = entry;
   const env = exifOfBoth(corpusEnv(exif));
-  const at = (shape) => createTransition({ s1: shape, blobs, env: () => env });
+  const at = (shape) => createBoardLayout({ s1: shape, blobs, env: () => env });
   const before = at(s1);
-  const doc = deepFreeze(dress(entry, before));
+  // What the history has follow the photo's shape (editHistory.follow): a camera's margins, and
+  // the photo's own ratio turned.
+  const followed = (from, make) => {
+    const out = withCameraPad(make(from), from, { exif: env.exif[sourceIdOf(from)] });
+    return out === from ? out : followTurn(out, [null, from], before.layoutOf);
+  };
+  const doc = deepFreeze(dress(entry, followed));
   const part = flattenedPart(doc, before.contextOf);
   if (!part) return null;
   const whole = planned(doc, before.layoutOf(doc), s1, { blobs, env });
   const file = planned(part.doc, part.layout, s1, { blobs, env });
   const s2 = file.size;
-  const next = before.writeSource(doc, (from) => onFlattened(from, { sid: "s2", source: { ...FILE, s1Aspect: s2.w / s2.h }, at: AT, ...part }, before.contextOf), doc);
+  const next = followed(doc, (from) => onFlattened(from, { sid: "s2", source: { ...FILE, s1Aspect: s2.w / s2.h }, at: AT, ...part }, before.contextOf));
   return { doc, part, blobs, whole, file, next, after: planned(next, at({ w: s2.w / s2.h, h: 1 }).layoutOf(next), s2, { blobs, env }) };
 }
 
@@ -133,17 +140,26 @@ describe.each([
 const S1 = { w: 6000, h: 4000 };
 const ENV = exifOfBoth({ ...envOf(EXIF["Canon R5"]), version: 1 });
 const PAD = { top: 0.1, right: 0.1, bottom: 0.3, left: 0.1 };
-const LUT = { id: "lut-1", name: "Film", strength: 0.8 };
-const text = (id, more) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5, fontSize: 40, ...more });
+// A thing and where it goes, over the photo.
+const placed = (node, { x = 0.5, y = 0.5, depth } = {}) => ({ node, at: { x, y }, depth });
+const text = (id, { x, y, depth, ...more } = {}) => placed(newText({ text: id, fontSize: 40, ...more }, { id }), { x, y, depth });
+const wash = (more) => ({ node: newWash({ ...more }, { id: "wash" }) });
 
-function opened({ state, layers = [], slices = null } = {}) {
-  const h = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} }, { env: () => ENV });
-  h.setPhoto({ s1: S1, source: { assetId: 1, path: "/photos/photo.jpg" }, slices: initialSlices(slices) });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
-  if (state) h.record({ ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } });
-  if (layers.length) h.commitLayers(layers);
+/** A photo that is `cut` so (a turn, a mirror, an angle, a crop), graded and in margins, with
+ *  these on it: { node, at, depth }. */
+function opened({ cut = null, lut = null, pad = null, style = null, things = [], slices = null } = {}) {
+  const h = openedPhoto({ s1: S1, env: ENV, source: { assetId: 1, path: "/photos/photo.jpg" }, slices: initialSlices(slices) });
+  h.record((doc) => {
+    const shaped = cut ? setGeometry(doc, geometryFromLegacy(cut)) : doc;
+    const board = pad ? patchBoard(shaped, { size: { ...boardOf(shaped).size, pad } }) : shaped;
+    return setLut(style ? patchPhoto(board, { style }) : board, lut);
+  });
+  if (things.length) attachAll(h, things);
   return h;
+}
+// A wash has no place on the photo, and none is given it.
+function attachAll(h, things) {
+  put(h, things.map(({ node, at, depth }) => (at ? onPhoto(h, node, at, depth) : node)));
 }
 const partOf = (h, doc = h.live.doc) => flattenedPart(doc, h.contextOf);
 // The file is there, `w` × `h` px, and the photo is drawn from it.
@@ -157,71 +173,75 @@ const inFile = (part) => idsOf(photoOf(part.doc).children);
 describe("what a new version is made of", () => {
   it("is nothing where the photo is as its file is and nothing shown is on it, whatever the frame", () => {
     expect(partOf(opened())).toBe(null);
-    const framed = opened({ state: { canvas: { pad: PAD } } });
+    const framed = opened({ pad: PAD });
     framed.applyTemplate(componentFromBuiltin({ id: "bar-id" }));
     expect(partOf(framed)).toBe(null);
-    expect(partOf(opened({ state: { lut: { ...LUT, strength: 0 } } }))).toBe(null);
-    const hidden = opened({ layers: [text("a")] });
+    expect(partOf(opened({ lut: { ...LUT, strength: 0 } }))).toBe(null);
+    const hidden = opened({ things: [text("a")] });
     hidden.command((doc) => setShown(doc, ["a"], false));
     expect(partOf(hidden)).toBe(null);
     // All there is on it reaches past it, and would stay.
-    expect(partOf(opened({ state: { canvas: { pad: PAD } }, layers: [text("a", { y: 1 })] }))).toBe(null);
+    expect(partOf(opened({ pad: PAD, things: [text("a", { y: 1 })] }))).toBe(null);
   });
 
   // What greys the button, which nothing is laid out for: what it lets through is told by the press.
   it("is known to be nothing without laying it out, but where all of it reaches past the photo", () => {
     const why = (edit, picture = {}) => whyNoVersion(opened(edit).live.doc, picture);
     expect(why()).toBe("nothing");
-    expect(why({ state: { canvas: { pad: PAD } } })).toBe("nothing");
-    expect(why({ state: { quarterTurns: 1 } })).toBe(null);
-    expect(why({ layers: [text("a", { y: 1 })], state: { canvas: { pad: PAD } } })).toBe(null);
+    expect(why({ pad: PAD })).toBe("nothing");
+    expect(why({ cut: { quarterTurns: 1 } })).toBe(null);
+    expect(why({ things: [text("a", { y: 1 })], pad: PAD })).toBe(null);
   });
 
   it("is not made of a photo too large to be drawn whole, but where it is only turned and cut, which is done to its file", () => {
     const why = (edit) => whyNoVersion(opened(edit).live.doc, { downsampled: true });
     const cut = { quarterTurns: 1, crop: { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 } };
-    expect([why({ state: { lut: LUT } }), why({ layers: [text("a")] }), why({ state: { ...cut, lut: LUT } })]).toEqual(["tooLarge", "tooLarge", "tooLarge"]);
-    expect([why({ state: cut }), why()]).toEqual([null, "nothing"]);
+    expect([why({ lut: LUT }), why({ things: [text("a")] }), why({ cut, lut: LUT })]).toEqual(["tooLarge", "tooLarge", "tooLarge"]);
+    expect([why({ cut }), why()]).toEqual([null, "nothing"]);
   });
 
   it.each([
-    ["a crop", { crop: { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 } }], ["an angle", { freeAngle: 3 }], ["a turn", { quarterTurns: 1 }],
-    ["a mirror", { flipX: true }], ["a LUT", { lut: LUT }],
-  ])("is something with %s alone", (_, state) => {
-    expect(partOf(opened({ state })).live).toEqual([]);
+    ["a crop", { cut: { crop: { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 } } }], ["an angle", { cut: { freeAngle: 3 } }], ["a turn", { cut: { quarterTurns: 1 } }],
+    ["a mirror", { cut: { flipX: true } }], ["a LUT", { lut: LUT }],
+  ])("is something with %s alone", (_, edit) => {
+    expect(partOf(opened(edit)).live).toEqual([]);
   });
 
   it("is all that is on the photo where there is nothing around it, what hangs over its edge too", () => {
-    const part = partOf(opened({ layers: [text("a"), text("over", { y: 1 }), text("b")] }));
+    const part = partOf(opened({ things: [text("a"), text("over", { y: 1 }), text("b")] }));
     expect([inFile(part), part.live]).toEqual([["a", "over", "b"], []]);
   });
 
   it("with margins is not what reaches onto them, nor what is over that: each stays as it was", () => {
-    const h = opened({ state: { canvas: { pad: PAD } }, layers: [text("a"), text("over", { y: 1 }), text("b")] });
+    const h = opened({ pad: PAD, things: [text("a"), text("over", { y: 1 }), text("b")] });
     const part = partOf(h);
     expect([inFile(part), part.live]).toEqual([["a"], ["over", "b"]]);
-    const before = h.layers.filter(({ id }) => part.live.includes(id));
+    const seen = () => {
+      const ctx = h.contextOf(h.live.doc);
+      return seenLeaves(h.live.doc, ctx.layout).map((node) => overPhoto(node, ctx));
+    };
+    const before = seen().filter(({ id }) => part.live.includes(id));
     flatten(h);
-    expect(h.layers.map(({ id }) => id)).toEqual(["over", "b"]);
-    h.layers.forEach((layer, i) => {
-      for (const field of ["x", "y", "fontSize", "rotation"]) expect(layer[field], field).toBeCloseTo(before[i][field] ?? 0, 9);
+    expect(idsOf(seen())).toEqual(["over", "b"]);
+    seen().forEach((node, i) => {
+      for (const field of ["x", "y", "fontSize", "rotation"]) expect(node[field], field).toBeCloseTo(before[i][field] ?? 0, 9);
     });
   });
 
   it("has a wash, which ends where the photo does", () => {
-    const part = partOf(opened({ state: { canvas: { pad: PAD } }, layers: [createOverlayLayer({ id: "wash" }), text("over", { y: 1 })] }));
+    const part = partOf(opened({ pad: PAD, things: [wash(), text("over", { y: 1 })] }));
     expect([inFile(part), part.live]).toEqual([["wash"], ["over"]]);
   });
 
   it("goes by the words that are shown, of a text bound to the photo's data", () => {
     const at = { x: 0.95, text: "·" };
-    const live = (more) => partOf(opened({ state: { lut: LUT, canvas: { pad: PAD } }, layers: [text("a", { ...at, ...more })] })).live;
-    expect([live({}), live({ tokenSource: { content: "{camera_model}" } })]).toEqual([[], ["a"]]);
+    const live = (more) => partOf(opened({ lut: LUT, pad: PAD, things: [text("a", { ...at, ...more })] })).live;
+    expect([live({}), live({ bind: { content: "{camera_model}" } })]).toEqual([[], ["a"]]);
   });
 
   it("does not have what is drawn past the edge by its stroke, its background, its outline or its shadow alone", () => {
     const NEAR = { y: 0.05 }; // 0.05 of 4000 px: 200 px off the edge, its own half 63 px of that
-    const past = (more) => partOf(opened({ state: { lut: LUT, canvas: { pad: PAD } }, layers: [text("a", { ...NEAR, ...more })] })).live;
+    const past = (more) => partOf(opened({ lut: LUT, pad: PAD, things: [text("a", { ...NEAR, ...more })] })).live;
     expect(past({})).toEqual([]);
     expect(past({ strokeEnabled: true, strokeWidth: 10 })).toEqual([]);
     expect(past({ strokeEnabled: true, strokeWidth: 60 })).toEqual(["a"]);
@@ -231,10 +251,8 @@ describe("what a new version is made of", () => {
     // A background's corner, turned, is further out than its side.
     expect(past({ y: 0.056, text: "O", bgMode: "solid", bgPadTop: 100, bgPadLeft: 100 })).toEqual([]);
     expect(past({ y: 0.056, text: "O", bgMode: "solid", bgPadTop: 100, bgPadLeft: 100, rotation: 45 })).toEqual(["a"]);
-    const sticker = (outlineWidth) => createStickerLayer(
-      { stickerPath: "/s.png", naturalWidth: 100, naturalHeight: 100 }, { id: "a", x: 0.5, y: 0.1, scale: 0.1, outlineWidth },
-    );
-    const outlined = (width) => partOf(opened({ state: { lut: LUT, canvas: { pad: PAD } }, layers: [sticker(width)] })).live;
+    const sticker = (outlineWidth) => placed(pictureOf({ src: "/s.png", natural: { w: 100, h: 100 } }, { scale: 0.1, outlineWidth }, { id: "a" }), { y: 0.1 });
+    const outlined = (width) => partOf(opened({ lut: LUT, pad: PAD, things: [sticker(width)] })).live;
     expect([outlined(5), outlined(40)]).toEqual([[], ["a"]]);
   });
 
@@ -243,13 +261,13 @@ describe("what a new version is made of", () => {
   // side: one taken for the other, or rounded there, is further off than the half that is told
   // apart here.
   const HALF = 96; // of a sticker a tenth of the photo wide, and as high
-  const square = (more) => createStickerLayer({ stickerPath: "/s.png", naturalWidth: 100, naturalHeight: 100 }, { id: "a", x: 0.5, scale: 0.1, ...more });
+  const square = (more) => placed(pictureOf({ src: "/s.png", natural: { w: 100, h: 100 } }, { scale: 0.1, ...more }, { id: "a" }));
   const line = (more) => text("a", { text: "O", lineHeight: 1, ...more }); // 40 high
   describe.each([["upright", 0], ["turned a quarter", 1]])("of a photo %s", (_, quarterTurns) => {
     const aspect = quarterTurns ? S1.h / S1.w : S1.w / S1.h;
-    const stays = (layer) => partOf(opened({ state: { quarterTurns, lut: LUT, canvas: { pad: PAD } }, layers: [layer] })).live.length > 0;
+    const stays = (thing) => partOf(opened({ cut: { quarterTurns }, lut: LUT, pad: PAD, things: [thing] })).live.length > 0;
     // With its middle so far under the photo's top edge.
-    const staysAt = (from, layer) => stays({ ...layer, y: (from * aspect) / 1920 });
+    const staysAt = (from, thing) => stays({ ...thing, at: { ...thing.at, y: (from * aspect) / 1920 } });
 
     it.each([
       ["a sticker", HALF, square()],
@@ -262,18 +280,18 @@ describe("what a new version is made of", () => {
       ["a text by its soft shadow, whose blur is half as wide", 20 + 41, line({ shadow: true, shadowY: 0, shadowBlur: 20 })],
       ["a text by its glow", 20 + 69, line({ glow: true, glowBlur: 12 })],
       ["a text by its background", 20 + 60, line({ bgMode: "solid", bgPadTop: 150 })],
-    ])("%s", (_name, reach, layer) => {
-      expect([staysAt(reach + 0.5, layer), staysAt(reach - 0.5, layer)]).toEqual([false, true]);
+    ])("%s", (_name, reach, thing) => {
+      expect([staysAt(reach + 0.5, thing), staysAt(reach - 0.5, thing)]).toEqual([false, true]);
     });
 
     it("a wash never, wherever it paints", () => {
-      expect(stays(createOverlayLayer({ id: "wash" }))).toBe(false);
-      expect(stays(createOverlayLayer({ id: "wash", edge: "top", coverage: 0.3 }))).toBe(false);
+      expect(stays(wash())).toBe(false);
+      expect(stays(wash({ edge: "top", coverage: 0.3 }))).toBe(false);
     });
   });
 
   it("takes a group whole, or leaves it whole", () => {
-    const h = opened({ state: { canvas: { pad: PAD } }, layers: [text("a"), text("b"), text("c"), text("over", { y: 1 })] });
+    const h = opened({ pad: PAD, things: [text("a"), text("b"), text("c"), text("over", { y: 1 })] });
     h.command((doc) => gathered(gathered(doc, ["a", "b"], createGroup({ id: "in" })), ["c", "over"], createGroup({ id: "out" })));
     const group = photoOf(h.live.doc).children[0];
     const part = partOf(h);
@@ -284,7 +302,7 @@ describe("what a new version is made of", () => {
 
   // The file's own recipe has it, as does an undo.
   it("has what is hidden as hidden, wherever it is, and the edit after has it no more", () => {
-    const h = opened({ state: { canvas: { pad: PAD } }, layers: [text("a"), text("off", { y: 1 }), text("over", { y: 1 }), text("top")] });
+    const h = opened({ pad: PAD, things: [text("a"), text("off", { y: 1 }), text("over", { y: 1 }), text("top")] });
     h.command((doc) => setShown(doc, ["off", "top"], false));
     const part = partOf(h);
     expect(photoOf(part.doc).children.map(({ id, visible }) => [id, visible])).toEqual([["a", true], ["off", false], ["top", false]]);
@@ -293,13 +311,13 @@ describe("what a new version is made of", () => {
   });
 
   it("around a camera is what is on its screen", () => {
-    const h = opened({ layers: [text("a"), text("over", { y: 1 })] });
+    const h = opened({ things: [text("a"), text("over", { y: 1 })] });
     h.applyTemplate(componentFromBuiltin({ id: "camera-screen" }));
     expect(partOf(h).live).toEqual(["over"]);
   });
 
   it("has the depth where something of it is behind the subject, and leaves it where something that stays is", () => {
-    const h = opened({ state: { canvas: { pad: PAD } }, layers: [text("a"), text("over", { y: 1 })] });
+    const h = opened({ pad: PAD, things: [text("a"), text("over", { y: 1 })] });
     const masks = (doc) => photoOf(doc).masks.map(({ id }) => id);
     h.command((doc) => setOcclusion(doc, "a", 0.4));
     expect(masks(partOf(h).doc)).toEqual(["depth"]);
@@ -312,13 +330,13 @@ describe("what a new version is made of", () => {
     flatten(h);
     expect(masks(h.live.doc)).toEqual([]);
     // Hidden, it is behind it still, for when it is shown again.
-    const off = opened({ layers: [text("a", { zPosition: 0.4 }), text("b")] });
+    const off = opened({ things: [text("a", { depth: 0.4 }), text("b")] });
     off.command((doc) => setShown(doc, ["a"], false));
     expect(masks(partOf(off).doc)).toEqual(["depth"]);
   });
 
   it("is an edit of the photo that a recipe can have: its pictures so far, and not the frame's corners", () => {
-    const h = opened({ state: { crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 }, canvas: { pad: PAD, photo: { radius: 30, shadow: 20 } } } });
+    const h = opened({ cut: { crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } }, pad: PAD, style: { radius: 30, shadow: 20 } });
     h.changeSource((doc) => takeSource(doc, { sid: h.newSid(), source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: 1.5 }, via: "repaint", at: AT }));
     const { doc } = partOf(h);
     expect([photoOf(doc).style, idsOf(boardOf(doc).children)]).toEqual([null, [photoOf(doc).id]]);
@@ -331,7 +349,7 @@ describe("what a new version is made of", () => {
 
 describe("the edit that goes on over a new version", () => {
   const framed = () => {
-    const h = opened({ state: { crop: { cx: 0.4, cy: 0.5, w: 0.6, h: 0.5 }, lut: LUT }, layers: [text("a")] });
+    const h = opened({ cut: { crop: { cx: 0.4, cy: 0.5, w: 0.6, h: 0.5 } }, lut: LUT, things: [text("a")] });
     h.applyTemplate(componentFromBuiltin({ id: "bar-id" }));
     return h;
   };
@@ -341,8 +359,8 @@ describe("the edit that goes on over a new version", () => {
     const [before, { index }] = [h.live, h];
     const sid = flatten(h, { w: 3600, h: 2000 });
     const { doc } = h.live;
-    expect([h.index, sourceIdOf(doc), photoOf(doc).children, h.state.lut]).toEqual([index + 1, sid, [], null]);
-    expect(h.state).toMatchObject({ aspectKey: "free", crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 }, quarterTurns: 0, freeAngle: 0 });
+    expect([h.index, sourceIdOf(doc), photoOf(doc).children, lutOf(photoOf(doc).adjustments)]).toEqual([index + 1, sid, [], null]);
+    expect(photoOf(doc).geometry).toMatchObject({ aspect: "free", crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 }, orient: { q: 0 }, angle: 0 });
     expect(sourceRowsOf(doc)).toMatchObject([{ sid: ORIGINAL }, { sid, via: "flatten", number: 1, inUse: true, ...FILE }]);
     expect(photoOf(doc).source).not.toBe(photoOf(doc).sourceVersions[0].source);
     expect(h.problems).toEqual([]);
@@ -377,8 +395,8 @@ describe("the edit that goes on over a new version", () => {
 
   it("is not on it, and no step, where the photo or what is on it is another by then", () => {
     const changes = [
-      (h) => h.commitLayers([...h.layers, text("b")]), (h) => h.command((doc) => setShown(doc, ["a"], false)),
-      (h) => h.record({ ...h.state, lut: { ...LUT, strength: 0.5 } }), (h) => h.record({ ...h.state, flipX: true }),
+      (h) => attachAll(h, [text("b")]), (h) => h.command((doc) => setShown(doc, ["a"], false)),
+      (h) => h.record((doc, { head }) => setLut(doc, { ...LUT, strength: 0.5 }, head)), (h) => h.recordGeometry(mirrorGeometry(photoOf(h.live.doc).geometry, "h")),
       (h) => h.changeSource((doc) => takeSource(doc, { sid: h.newSid(), source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: 1.5 }, via: "repaint", at: AT })),
     ];
     for (const change of changes) {
@@ -394,10 +412,10 @@ describe("the edit that goes on over a new version", () => {
 
   // The file ends where the photo does, and has none of what hangs over that.
   it("is not on it where there is room by then for what the file cut off, and is where there is no more", () => {
-    const layers = [text("a"), text("over", { y: 1 })];
-    expect(goesOn(opened({ layers }), margins(PAD))).toBe(false);
-    expect(goesOn(opened({ layers: [text("a")] }), margins(PAD))).toBe(true);
-    const h = opened({ layers, state: { canvas: { pad: PAD } } });
+    const things = [text("a"), text("over", { y: 1 })];
+    expect(goesOn(opened({ things }), margins(PAD))).toBe(false);
+    expect(goesOn(opened({ things: [text("a")] }), margins(PAD))).toBe(true);
+    const h = opened({ things, pad: PAD });
     expect(goesOn(h, margins(null))).toBe(true);
     expect(idsOf(photoOf(h.live.doc).children)).toEqual(["over"]);
   });
@@ -406,7 +424,8 @@ describe("the edit that goes on over a new version", () => {
     const h = framed();
     flatten(h, { w: 3600, h: 2000 });
     h.changeSource((doc) => switchSource(doc, ORIGINAL));
-    expect([photoOf(h.live.doc).children, h.state.lut, h.state.crop]).toEqual([[], null, { cx: 0.5, cy: 0.5, w: 1, h: 1 }]);
+    const photo = photoOf(h.live.doc);
+    expect([photo.children, lutOf(photo.adjustments), photo.geometry.crop]).toEqual([[], null, { cx: 0.5, cy: 0.5, w: 1, h: 1 }]);
     expect(frameOf(h.live.doc)).not.toBe(null);
   });
 
@@ -414,7 +433,7 @@ describe("the edit that goes on over a new version", () => {
     const h = framed();
     flatten(h, { w: 3600, h: 2000 });
     expect(partOf(h)).toBe(null); // the photo is as its file is
-    h.commitLayers([...h.layers, text("b")]);
+    attachAll(h, [text("b")]);
     const part = partOf(h);
     expect([inFile(part), sourceIdOf(part.doc)]).toEqual([["b"], "s2"]);
     expect(flatten(h, { w: 3600, h: 2000 }, part)).toBe("s3");
@@ -425,7 +444,7 @@ describe("the edit that goes on over a new version", () => {
   it("has as many slices as it had, by a number only where it could have come to another", () => {
     const count = (h) => resolveSlices(h.live.doc, h.layoutOf(h.live.doc)).count;
     const slicesOf = (h) => boardOf(h.live.doc).slices;
-    const pano = (width) => opened({ state: { crop: { cx: 0.5, cy: 0.5, w: 1, h: (S1.w / S1.h) / width } }, slices: { aspectKey: "3:4" } });
+    const pano = (width) => opened({ cut: { crop: { cx: 0.5, cy: 0.5, w: 1, h: (S1.w / S1.h) / width } }, slices: { aspectKey: "3:4" } });
     for (const [width, kept] of [[2.99, 4], [3, 4], [2.98, null], [3.3, null], [3.7, null]]) {
       const h = pano(width);
       const was = count(h);

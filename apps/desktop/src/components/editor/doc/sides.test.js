@@ -4,20 +4,24 @@ import { affine, geometryFromLegacy } from "../../../../shared/editGeometry.mjs"
 import { checkStoredDoc, storedDoc } from "../../../../shared/editRecipe.mjs";
 import { drawablesOf } from "../render/drawables";
 import { planDocument } from "../render/renderPlan";
-import { createDefaultLayer, createStickerLayer } from "../textState";
 import { logoImage, logoNeed } from "./bindings";
-import { layOutColoured } from "./boardLayout";
+import { createBoardLayout, layOutColoured } from "./boardLayout";
 import { boxAbout } from "./boxes";
+import { copyOf, pasted } from "./clipboard";
 import { addAttached, boardOf, patchBoard, photoOf, removeNode, setBoardChildren, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { createCrossings } from "./crossings";
+import { setLook } from "./fieldCommands";
 import { addPlaced, applyTemplate } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { placedAt } from "./legacyLayers";
-import { childrenOf, gathered, placeIn, withoutEmptyGroups } from "./nodeTree";
+import { attachedAt, newText, placedAt } from "./newNodes";
+import { childrenOf, gathered, placeIn, withChildren, withoutEmptyGroups } from "./nodeTree";
+import { seenLeaves } from "./seenNodes";
 import { canConvert, convertNode, firstRefusal, placeOnBoard, placeOnPhoto, putConverted, waitsForEnv } from "./sides";
 import { CANON, builtin, openBoard } from "./testing/boardEdit";
+import { pictured } from "./testing/givenNodes";
+import { pictureOf } from "./testing/overPhoto";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
-import { createTransition } from "./transition";
+import { startGesture, transformed } from "./transformNodes";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -32,36 +36,45 @@ const MARGINS = { top: 0.2, right: 0.2, bottom: 0.4, left: 0.2 };
 const WORDMARK = { variant: "wordmark", kind: null, strict: false, color: "#141414", scope: "brand" };
 
 function contextOf(doc, blobs, { env = FULL, crossings = createCrossings() } = {}) {
-  return { ...createTransition({ s1: S1, blobs, env: () => env }).contextOf(doc), env, crossings };
+  const layouts = createBoardLayout({ s1: S1, blobs, env: () => env });
+  return { ...layouts.contextOf(doc), layoutOf: layouts.layoutOf, env, crossings };
 }
 
-// A photo with margins, in a template or not, and `nodes(at)` on the artboard, `at(layer, x, y)`
-// one with its middle at a fraction of it.
+// A photo with margins, in a template or not, and `nodes(at)` on the artboard, `at(node, x, y)`
+// a new one with its middle at a fraction of it, its sizes and a picture's `scale` in R.
 function opened({ template = null, fill = null, geometry = null, nodes = () => [], exif = R5 } = {}) {
   const { doc: bare, blobs } = openBoard({ s1: S1, exif });
   let doc = template ? applyTemplate(bare, builtin(template), { exif }) : patchBoard(bare, { size: { ...boardOf(bare).size, pad: MARGINS } });
   if (fill) doc = patchBoard(doc, { fill });
   if (geometry) doc = setGeometry(doc, geometryFromLegacy(geometry));
   const { size } = resolveArtboard(doc, FULL);
-  const at = (layer, x, y) => placedAt(layer, { x: size.w * x, y: size.h * y }, size, { measure, blobs });
+  const at = (node, x, y) => placedAt(pictured(node, blobs), { x: size.w * x, y: size.h * y }, size, { width: node.scale, measure });
   for (const node of nodes(at)) doc = addPlaced(doc, node);
   expect(validateDoc(doc)).toEqual([]);
   return { doc: deepFreeze(doc), blobs, at };
 }
 
-const text = (id, more) => createDefaultLayer({ id, text: id, fontSize: 40, ...more });
-const cat = (more) => createStickerLayer({ stickerPath: "data:cat", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Cat" }, { id: "cat", scale: 0.2, ...more });
-const mine = (more) => createStickerLayer({ stickerPath: "data:mine", naturalWidth: 300, naturalHeight: 100, sourceLabel: "Me" }, { id: "me", scale: 0.2, logoRef: { source: "personal", id: "k1", color: "#ff0000" }, ...more });
-const camera = ({ src, naturalWidth, naturalHeight } = CANON, more) => createStickerLayer(
-  { stickerPath: src, naturalWidth, naturalHeight, sourceLabel: "Canon" }, { id: "cam", scale: 0.2, logoRef: WORDMARK, ...more },
+// The same on the photo's `doc`, over what is on it, each with its middle there: { x, y },
+// fractions of the photo, which is whole and as it was taken.
+const attached = (doc, blobs, ...things) => things.reduce((out, [node, at]) => (
+  addAttached(out, { layerId: "photo", node: attachedAt(pictured(node, blobs), at, contextOf(doc, blobs).frames) })
+), doc);
+
+const text = (id, more) => newText({ text: id, fontSize: 40, ...more }, { id });
+const cat = ({ id = "cat", ...more } = {}) => pictureOf({ src: "data:cat", natural: { w: 900, h: 300 }, name: "Cat" }, { scale: 0.2, ...more }, { id });
+const mine = ({ id = "me", ...more } = {}) => pictureOf(
+  { src: "data:mine", natural: { w: 300, h: 100 }, name: "Me", logo: { source: "personal", id: "k1", color: "#ff0000" } }, { scale: 0.2, ...more }, { id },
+);
+const camera = ({ src, naturalWidth, naturalHeight } = CANON, { id = "cam", logo = WORDMARK, ...more } = {}) => pictureOf(
+  { src, natural: { w: naturalWidth, h: naturalHeight }, name: "Canon", logo }, { scale: 0.2, ...more }, { id },
 );
 
 // One of each that goes: a text, words of the EXIF, a sticker, a logo of the user's and the
 // camera's. On the photo's middle, and in the margin under it.
 const EACH = (at) => [0.4, 0.93].flatMap((y, i) => [
   { ...at(text(`plain${i}`, { fillColor: "#202020", shadow: true, strokeWidth: 3, tracking: 0.1 }), 0.3, y), autoColor: true },
-  at(text(`model${i}`, { tokenSource: { content: "{camera_model}" }, textCase: "upper", strokeWidth: 2 }), 0.4, y),
-  { ...at(text(`shot${i}`, { tokenSource: { exif: { fields: ["focal", "iso"], separator: " · " } }, rotation: 12, fontSize: 30 }), 0.5, y), autoColor: true },
+  at(text(`model${i}`, { bind: { content: "{camera_model}" }, textCase: "upper", strokeWidth: 2 }), 0.4, y),
+  { ...at(text(`shot${i}`, { bind: { exif: { fields: ["focal", "iso"], separator: " · " } }, rotation: 12, fontSize: 30 }), 0.5, y), autoColor: true },
   at(cat({ id: `cat${i}`, rotation: -20, shadowX: 4, shadowBlur: 9 }), 0.6, y),
   at(mine({ id: `me${i}` }), 0.7, y),
   at(camera(CANON, { id: `cam${i}`, rotation: 5, opacity: 60 }), 0.8, y),
@@ -85,15 +98,21 @@ function across(doc, id, side, ctx, to = null) {
   return sound(putConverted(without, node, to ?? (side === "photo" ? placeOnPhoto : placeOnBoard)(without), depths), ctx.env);
 }
 
-// It can be saved to be edited again, and a tool that writes the layers it read changes nothing.
+// It can be saved to be edited again, and a tool that writes what it read changes nothing: all that
+// a panel shows of each, a drag of all of them that goes nowhere, and what is there put there.
 function kept(doc, blobs) {
   const file = { kind: "asset", sha1: "c".repeat(40), ext: "png" };
   // The photo's own file, and which logo is the camera's, stay as they are.
   const keep = (ref) => ({ blob: file, "personal-logo": { ...ref, asset: file } })[ref.kind];
   const source = { assetId: "a", path: "/a.jpg", rendition: "original", fingerprint: null, orientation: 1 };
   expect(checkStoredDoc(storedDoc(doc, { sources: { s1: source }, keep }))).toBe(null);
-  const t = createTransition({ s1: S1, blobs, env: () => FULL });
-  expect(t.writeLayers(doc, t.layers(doc).map((layer) => ({ ...layer })))).toBe(doc);
+  const ctx = contextOf(doc, blobs);
+  const ids = idsOf(seenLeaves(doc, ctx.layout));
+  expect(ids.length).toBeGreaterThan(0);
+  for (const id of ids) expect(setLook(doc, id, (shown) => ({ ...shown }), { ctx }), id).toBe(doc);
+  const nowhere = Object.fromEntries(ids.map((id) => [id, { dx: 0, dy: 0 }]));
+  expect(transformed(doc, startGesture(doc, ids, ctx), nowhere, { judges: "drag" })).toBe(doc);
+  for (const { id } of [photoOf(doc), boardOf(doc)]) expect(withChildren(doc, id, [...childrenOf(doc, id)])).toBe(doc);
 }
 
 // How each is drawn in the file, by its id.
@@ -174,7 +193,7 @@ describe("on the photo", () => {
   });
 
   it("says the words it said, and is bound to the photo as before", () => {
-    const { doc, blobs } = opened({ nodes: (at) => [at(text("t", { text: "NIKON Z 9", tokenSource: { content: "{camera_model}" } }), 0.4, 0.4)] });
+    const { doc, blobs } = opened({ nodes: (at) => [at(text("t", { text: "NIKON Z 9", bind: { content: "{camera_model}" } }), 0.4, 0.4)] });
     const out = across(doc, "t", "photo", contextOf(doc, blobs));
     expect(nodeOf(out, "t")).toMatchObject({ text: "Canon EOS R5", bind: { content: "{camera_model}", from: "driver", resolved: "Canon EOS R5" } });
   });
@@ -243,11 +262,10 @@ describe("a camera's logo off the photo", () => {
   it.each(Object.entries(EXIF))("is the artboard's own where it is this camera's, else the picture it was: %s", (_name, exif) => {
     const env = { ...envOf(exif), version: 1 };
     const { doc: bare, blobs } = opened({ exif });
-    const t = createTransition({ s1: S1, blobs, env: () => env });
     const own = logoImage(logoNeed(WORDMARK, env, "s1"), env);
     for (const [picture, isOwn] of [[own, true], [CANON, false]]) {
       if (!picture) continue;
-      const doc = deepFreeze(t.writeLayers(bare, [...t.layers(bare), camera(picture, { x: 0.3, y: 0.4, rotation: 13, opacity: 60 })]));
+      const doc = deepFreeze(attached(bare, blobs, [camera(picture, { rotation: 13, opacity: 60 }), { x: 0.3, y: 0.4 }]));
       const out = across(doc, "cam", "board", contextOf(doc, blobs, { env }));
       const node = nodeOf(out, "cam");
       expect(node.source.kind).toBe(isOwn ? "brand-logo" : "blob");
@@ -261,27 +279,26 @@ describe("a camera's logo off the photo", () => {
   it("keeps the colour it has, and so do a copy of it and it on the photo again", () => {
     const env = { ...envOf(EXIF.iPhone), version: 1 };
     const { doc: bare, blobs } = opened({ exif: EXIF.iPhone, fill: { kind: "solid", color: "#ffffff" } });
-    const t = createTransition({ s1: S1, blobs, env: () => env });
     const ref = { ...WORDMARK, color: "#ffffff" };
     const own = logoImage(logoNeed(ref, env, "s1"), env);
-    const placed = (y) => deepFreeze(t.writeLayers(bare, [camera(own, { x: 0.3, y, logoRef: ref })]));
+    const at = (y) => deepFreeze(attached(bare, blobs, [camera(own, { logo: ref }), { x: 0.3, y }]));
     for (const y of [0.98, 1.02, 1.1]) {
-      const doc = placed(y);
+      const doc = at(y);
       const out = across(doc, "cam", "board", contextOf(doc, blobs, { env }));
       expect(nodeOf(out, "cam")).toMatchObject({ source: { kind: "brand-logo" }, tint: { color: "#ffffff" }, autoColor: false });
       const back = across(out, "cam", "photo", contextOf(out, blobs, { env }));
       expect(nodeOf(back, "cam")).not.toHaveProperty("autoColor");
-      const [before, ...after] = [doc, out, back].map((at) => drawn(at, blobs, env).get("cam"));
+      const [before, ...after] = [doc, out, back].map((one) => drawn(one, blobs, env).get("cam"));
       for (const layer of after) expect(differences(layer, before)).toEqual([]);
-      for (const at of [out, back]) kept(at, blobs);
+      for (const one of [out, back]) kept(one, blobs);
 
-      const [layer] = t.layers(out);
-      expect(layer).not.toHaveProperty("autoColor");
-      const pasted = t.writeLayers(out, [layer, { ...layer, id: "copy" }], null, { onBoard: ["copy"] });
-      expect([validateDoc(pasted), drawn(pasted, blobs, env).get("copy").stickerPath]).toEqual([[], own.src]);
+      const ctx = contextOf(out, blobs, { env });
+      const copied = pasted(out, copyOf(out, ["cam"], ctx), { ctx, idOf: () => "copy", groupIdOf: () => "g" }).doc;
+      expect(placeIn(copied, "copy").side).toBe("board");
+      expect([validateDoc(copied), drawn(copied, blobs, env).get("copy").stickerPath]).toEqual([[], own.src]);
     }
     // Put on the artboard by the user, it goes by what is behind it, as ever.
-    const { doc } = opened({ exif: EXIF.iPhone, fill: { kind: "solid", color: "#ffffff" }, nodes: (at) => [at(camera(own, { logoRef: ref }), 0.5, 0.95)] });
+    const { doc } = opened({ exif: EXIF.iPhone, fill: { kind: "solid", color: "#ffffff" }, nodes: (put) => [put(camera(own, { logo: ref }), 0.5, 0.95)] });
     expect(contextOf(doc, blobs, { env }).layout.colors.cam.tint).toEqual({ color: "#141414" });
   });
 
@@ -291,8 +308,7 @@ describe("a camera's logo off the photo", () => {
   const attachedOn = (exif, picture, more) => {
     const env = { ...envOf(exif), version: 1 };
     const { doc: bare, blobs } = opened({ exif });
-    const doc = createTransition({ s1: S1, blobs, env: () => env }).writeLayers(bare, [camera(picture, { x: 0.3, y: 0.4, ...more })]);
-    return { env, blobs, doc: deepFreeze(doc) };
+    return { env, blobs, doc: deepFreeze(attached(bare, blobs, [camera(picture, more), { x: 0.3, y: 0.4 }])) };
   };
   const markOf = (exif, ref) => logoImage(logoNeed(ref, envOf(exif), "s1"), envOf(exif));
 
@@ -300,7 +316,7 @@ describe("a camera's logo off the photo", () => {
     const [leica, xiaomi] = [LEICA, XIAOMI].map((exif) => markOf(exif, SYMBOL));
     expect([leica.naturalWidth, leica.naturalHeight]).toEqual([xiaomi.naturalWidth, xiaomi.naturalHeight]);
     for (const [picture, kind] of [[xiaomi, "brand-logo"], [leica, "blob"]]) {
-      const { doc, env, blobs } = attachedOn(XIAOMI, picture, { logoRef: SYMBOL });
+      const { doc, env, blobs } = attachedOn(XIAOMI, picture, { logo: SYMBOL });
       const out = across(doc, "cam", "board", contextOf(doc, blobs, { env }));
       expect(nodeOf(out, "cam").source.kind).toBe(kind);
       expect(drawn(out, blobs, env).get("cam").stickerPath).toBe(picture.src);
@@ -313,7 +329,7 @@ describe("a camera's logo off the photo", () => {
     for (const [exif, ref, kind] of [[EXIF["Sony α7C II"], SYMBOL, "brand-logo"], [XIAOMI, SYMBOL, "blob"]]) {
       const { src, naturalWidth, naturalHeight } = markOf(exif, ref);
       const smaller = { src: `${src},smaller`, naturalWidth: Math.round(naturalWidth * 0.8), naturalHeight: Math.round(naturalHeight * 0.8) };
-      const { doc, env, blobs } = attachedOn(exif, smaller, { logoRef: ref });
+      const { doc, env, blobs } = attachedOn(exif, smaller, { logo: ref });
       expect(nodeOf(across(doc, "cam", "board", contextOf(doc, blobs, { env })), "cam").source.kind).toBe(kind);
     }
   });
@@ -322,7 +338,7 @@ describe("a camera's logo off the photo", () => {
   it("of an edit opened again, is it where no other brand has one of its shape", () => {
     const asset = { kind: "asset", sha1: "d".repeat(40), ext: "png", path: "/edit-assets/dd/d.png" };
     for (const [exif, ref, kind] of [[R5, WORDMARK, "brand-logo"], [EXIF["Sony α7C II"], WORDMARK, "brand-logo"], [XIAOMI, SYMBOL, "asset"]]) {
-      const { doc, env, blobs } = attachedOn(exif, markOf(exif, ref), { logoRef: ref });
+      const { doc, env, blobs } = attachedOn(exif, markOf(exif, ref), { logo: ref });
       const again = sound(setNodeFields(doc, "cam", { pixels: asset }));
       expect(nodeOf(across(again, "cam", "board", contextOf(again, blobs, { env })), "cam").source.kind).toBe(kind);
     }
@@ -367,8 +383,7 @@ describe("a group", () => {
 describe("while nothing is laid out but the photo", () => {
   it("a text off the photo is pinned by its width", () => {
     const { doc: bare, blobs } = opened();
-    const t = createTransition({ s1: S1, blobs, env: () => BARE });
-    const doc = deepFreeze(t.writeLayers(bare, [text("a line of words", { id: "t", x: 0.25, y: 0.4 })]));
+    const doc = deepFreeze(attached(bare, blobs, [text("t", { text: "a line of words" }), { x: 0.25, y: 0.4 }]));
     const ctx = contextOf(doc, blobs, { env: BARE });
     const before = affine.bbox(resolveArtboard(doc, BARE).boxes.t.quad);
     const out = across(doc, "t", "board", ctx);
@@ -379,10 +394,10 @@ describe("while nothing is laid out but the photo", () => {
   });
 
   it("words pasted from another photo's edit are, attached, those they were seen as", () => {
-    const { doc, blobs } = opened({ nodes: (at) => [at(text("t", { text: "NIKON Z 9", tokenSource: { content: "{camera_model}" } }), 0.4, 0.4)] });
+    const { doc, blobs } = opened({ nodes: (at) => [at(text("t", { text: "NIKON Z 9", bind: { content: "{camera_model}" } }), 0.4, 0.4)] });
     const out = across(doc, "t", "photo", contextOf(doc, blobs));
     for (const env of [FULL, BARE]) {
-      expect(createTransition({ s1: S1, blobs, env: () => env }).layers(out).map((layer) => layer.text)).toEqual(["Canon EOS R5"]);
+      expect(seenLeaves(out, contextOf(out, blobs, { env }).layout).map((node) => node.text)).toEqual(["Canon EOS R5"]);
     }
   });
 
@@ -403,12 +418,13 @@ describe("while nothing is laid out but the photo", () => {
   it("a picture waits until its size is known, and is as large as it was", () => {
     const { doc: bare, blobs } = opened();
     const ink = { rawPath: "/ink.png", text: "hello" };
-    const layers = [
-      cat({ id: "star", stickerPath: "/star.png", naturalWidth: 100, naturalHeight: 100, x: 0.4, y: 0.4 }),
-      createStickerLayer({ stickerPath: "data:ink", naturalWidth: 100, naturalHeight: 100 }, { id: "ink", scale: 0.2, x: 0.6, y: 0.4, handwriting: ink }),
-      { ...mine(), x: 0.5, y: 0.5 },
-    ];
-    const doc = deepFreeze(createTransition({ s1: S1, blobs, env: () => BARE }).writeLayers(bare, layers));
+    const natural = { w: 100, h: 100 };
+    const doc = deepFreeze(attached(
+      bare, blobs,
+      [pictureOf({ src: "/star.png", natural }, { scale: 0.2 }, { id: "star" }), { x: 0.4, y: 0.4 }],
+      [pictureOf({ src: "data:ink", natural, handwriting: ink }, { scale: 0.2 }, { id: "ink" }), { x: 0.6, y: 0.4 }],
+      [mine(), { x: 0.5, y: 0.5 }],
+    ));
     const alone = contextOf(doc, blobs, { env: BARE });
     const known = { ...FULL, pictureSize: ({ path }) => (path === "/star.png" ? { w: 300, h: 600 } : null) };
     expect(["star", "ink", "me"].map((id) => waitsForEnv(doc, [id], alone))).toEqual([true, false, false]);
@@ -432,31 +448,41 @@ describe("where it goes", () => {
     expect(idsOf(childrenOf(across(one, "a", "photo", contextOf(one, blobs)), "photo"))).toEqual(["b", "a"]);
   });
 
-  // `H` is hidden. Those under a template's instance, and those over it.
+  // `H` is hidden. Those under a template's instance, and those over it; and all of them once
+  // `M`, one or two off the photo, are there.
   it.each([
-    ["nothing", null, [], []], ["two", null, [], ["A", "B"]], ["a template", "bar-full", [], []], ["one over it", "bar-full", [], ["A"]],
-    ["one under it, one over", "bar-full", ["A"], ["B"]], ["two under it", "bar-full", ["A", "B"], []],
-    ["a hidden one under it", "bar-full", ["H"], ["B"]], ["a hidden one and one under it", "bar-full", ["H", "A"], ["B"]],
-    ["one and a hidden one under it", "bar-full", ["A", "H"], ["B"]], ["a hidden one and one", null, [], ["H", "A"]],
-    ["a hidden one alone", null, [], ["H"]], ["a hidden one over it", "bar-full", [], ["H"]], ["a hidden one and one over it", "bar-full", [], ["H", "A"]],
-  ])("on the artboard, where a drag puts what it takes off the photo: %s", (_name, template, under, over) => {
+    ["nothing", null, [], [], "photo M"],
+    ["two", null, [], ["A", "B"], "photo M A B"],
+    ["a template", "bar-full", [], [], "photo frame M"],
+    ["one over it", "bar-full", [], ["A"], "photo frame M A"],
+    ["one under it, one over", "bar-full", ["A"], ["B"], "photo M A frame B"],
+    ["two under it", "bar-full", ["A", "B"], [], "photo M A B frame"],
+    ["a hidden one under it", "bar-full", ["H"], ["B"], "photo H frame M B"],
+    ["a hidden one and one under it", "bar-full", ["H", "A"], ["B"], "photo H M A frame B"],
+    ["one and a hidden one under it", "bar-full", ["A", "H"], ["B"], "photo M A H frame B"],
+    ["a hidden one and one", null, [], ["H", "A"], "photo H M A"],
+    ["a hidden one alone", null, [], ["H"], "photo H M"],
+    ["a hidden one over it", "bar-full", [], ["H"], "photo frame H M"],
+    ["a hidden one and one over it", "bar-full", [], ["H", "A"], "photo frame H M A"],
+  ])("on the artboard, where a drag puts what it takes off the photo: %s", (_name, template, under, over, order) => {
     const { doc: bare, blobs, at } = opened({ template });
     const put = (id) => ({ ...at(text(id, { fontSize: 12 }), 0.5, 0.97), visible: id !== "H" });
     const [photo, ...rest] = boardOf(bare).children;
-    const t = createTransition({ s1: S1, blobs, env: () => FULL });
     const base = setBoardChildren(bare, [photo, ...under.map(put), ...rest, ...over.map(put)]);
-    const doc = deepFreeze(t.writeLayers(base, [...t.layers(base), text("M1", { fontSize: 12, x: 0.5, y: 0.3 }), text("M2", { fontSize: 12, x: 0.5, y: 0.4 })]));
+    const from = { M1: 0.3, M2: 0.4 }; // down the photo, and dragged to 1.045 of it
+    const doc = deepFreeze(attached(base, blobs, ...Object.entries(from).map(([id, y]) => [text(id, { fontSize: 12 }), { x: 0.5, y }])));
     for (const moved of [["M1"], ["M1", "M2"]]) {
-      const drag = createTransition({ s1: S1, blobs, env: () => FULL });
-      const dragged = drag.writeLayers(doc, drag.layers(doc).map((layer) => (moved.includes(layer.id) ? { ...layer, y: 1.045 } : layer)), doc);
       const ctx = contextOf(doc, blobs);
+      const { size, photo: { box } } = ctx.layout;
+      const moves = Object.fromEntries(moved.map((id) => [id, { dx: 0, dy: ((1.045 - from[id]) * box.h) / size.h }]));
+      const dragged = transformed(doc, startGesture(doc, moved, ctx), moves, { judges: "drag" });
       const made = moved.map((id) => convertNode(nodeOf(doc, id), "board", ctx).node);
       const without = moved.reduce(removeNode, doc);
       // All of them out, then one over the other.
       const first = placeOnBoard(without);
       const out = made.reduce((now, node, i) => putConverted(now, node, i ? { ...first, above: made[i - 1].id } : first), without);
       expect(idsOf(boardOf(sound(out)).children)).toEqual(idsOf(boardOf(dragged).children));
-      expect(moved.every((id) => idsOf(boardOf(dragged).children).includes(id))).toBe(true);
+      expect(idsOf(boardOf(dragged).children)).toEqual(order.split(" ").flatMap((id) => (id === "M" ? moved : [id])));
     }
   });
 

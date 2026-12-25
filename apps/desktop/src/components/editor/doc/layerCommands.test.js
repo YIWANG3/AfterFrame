@@ -1,33 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, createShapeLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
-import { createDefaultLayer, createStickerLayer } from "../textState";
 import { addAttached, boardOf, featherOf, patchFeather, photoOf, setNodeFields } from "./commands";
+import { copyOf, pasted } from "./clipboard";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
-import { createEditHistory } from "./editHistory";
+import { setWords } from "./fieldCommands";
 import { frameOf, placedOf, removeFrame, setHidden } from "./frameCommands";
 import {
   canRename, deleteNodes, deletesOf, hidesOf, kindOf, locksOf, moveSiblings, orderSiblings, renameNode, setLocked, setOpacity, setShown, stepSiblings,
   toggleLocked, toggleShown,
 } from "./layerCommands";
+import { anchoredAt, attachNode, newText, placeNew, placedAt } from "./newNodes";
 import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
-import { EXIF, envOf, savedTemplate } from "./testing/todaysFrame";
-import { BASE_STATE } from "./testing/v1Edit";
+import { seenLeaves } from "./seenNodes";
+import { opened as openedPhoto } from "./testing/edit";
+import { attach, pictureOf, place } from "./testing/overPhoto";
+import { EXIF, measure, savedTemplate } from "./testing/todaysFrame";
+import { startGesture, transformed } from "./transformNodes";
 
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-const text = (id, more) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5, fontSize: 40, ...more });
-const sticker = (id) => createStickerLayer({ stickerPath: `data:image/png;base64,${id}`, naturalWidth: 900, naturalHeight: 300, sourceLabel: "c" }, { id, x: 0.3, y: 0.4, scale: 0.1 });
+// A thing and where it goes, over the photo.
+const text = (id, { x = 0.5, y = 0.5, depth } = {}) => ({ node: newText({ text: id, fontSize: 40 }, { id }), at: { x, y }, depth });
+const sticker = (id) => ({ node: pictureOf({ src: `data:image/png;base64,${id}`, natural: { w: 900, h: 300 }, name: "c" }, { scale: 0.1 }, { id }), at: { x: 0.3, y: 0.4 } });
 
 // A photo in bar-full (frame/model, frame/lens, frame/logo, frame/exif), with `a` behind
 // the subject, `s` and `b` attached to it, and `own` and `mine` the user's on the artboard.
 function opened({ template = "bar-full", component = template && componentFromBuiltin({ id: template }) } = {}) {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const h = openedPhoto();
   if (component) h.applyTemplate(component, { exif: EXIF["Canon R5"] });
-  h.commitLayers([...h.layers, text("a", { zPosition: 0.4 }), sticker("s"), text("b")]);
-  h.commitLayers([...h.layers, text("own", { y: 1.08 }), text("mine", { x: 0.3, y: 1.08 })], { onBoard: ["own", "mine"] });
+  attach(h, text("a", { depth: 0.4 }), sticker("s"), text("b"));
+  place(h, text("own", { y: 1.08 }), text("mine", { x: 0.3, y: 1.08 }));
   return h;
 }
 const docOf = (options) => deepFreeze(opened(options).live.doc);
@@ -512,18 +512,76 @@ describe("deleteNodes", () => {
     expect([attachedIds(out), idsOf(placedOf(out))]).toEqual([["a", "b"], ["mine"]]);
   });
 
-  // The Delete of today's tools: a write of the layers without them.
+  // `s`, hidden, is over `a` and under `b`.
+  it("what is hidden stays as it is, above what it was above, whatever is written of the others", () => {
+    const h = openedPhoto();
+    attach(h, text("a"), sticker("s"), text("b"));
+    h.command((doc) => setShown(doc, ["s"], false));
+    const { doc } = h.live;
+    const options = { ctx: h.contextOf(doc), head: doc };
+    const dragged = (move) => transformed(doc, startGesture(doc, ["a"], options.ctx), { a: move }, { judges: "drag" });
+    const cases = [
+      [setWords(doc, "a", "A", options), ["a", "s", "b"]],
+      [dragged({ dx: 0.1, dy: -0.4 }), ["a", "s", "b"]],
+      [moveSiblings(doc, ["b"], { parentId: "photo", above: null }), ["b", "a", "s"]],
+      [deleteNodes(doc, ["b"]), ["a", "s"]],
+      [deleteNodes(doc, ["a"]), ["s", "b"]],
+      [deleteNodes(doc, ["a", "b"]), ["s"]],
+      [pasted(doc, copyOf(doc, ["b"], options.ctx), { ...options, idOf: () => "pasted", groupIdOf: () => "g" }).doc, ["a", "s", "b", "pasted"]],
+      [attachNode(doc, anchoredAt(newText({ text: "new" }, { id: "new" }), { u: 0.5, v: 0.5 })), ["a", "s", "b", "new"]],
+    ];
+    for (const [out, order] of cases) {
+      expect(out).not.toBe(doc);
+      sound(out);
+      expect(nodeIn(out, "s")).toBe(nodeIn(doc, "s"));
+      expect(attachedIds(out)).toEqual(order);
+    }
+  });
+
+  // `own`, hidden, is over the template and under `mine`.
+  it("what is hidden on the artboard stays as it is too", () => {
+    const doc = deepFreeze(setShown(docOf(), ["own"], false));
+    const placed = newText({ text: "new" }, { id: "new" });
+    const cases = [
+      [orderSiblings(doc, "artboard", ["mine", "own", "frame"]), ["photo", "mine", "own", "frame"]],
+      [deleteNodes(doc, ["mine"]), ["photo", "frame", "own"]],
+      [placeNew(doc, placedAt(placed, { x: 0.5, y: 0.5 }, { w: 1.5, h: 1 }, { measure })), ["photo", "frame", "own", "mine", "new"]],
+    ];
+    for (const [out, order] of cases) {
+      sound(out);
+      expect(nodeIn(out, "own")).toBe(nodeIn(doc, "own"));
+      expect(boardIds(out)).toEqual(order);
+    }
+  });
+
+  it("what is hidden behind the subject keeps the depth mask, whatever is written of the others", () => {
+    const h = openedPhoto();
+    attach(h, text("a", { depth: 0.4 }), text("b"));
+    h.command((doc) => setShown(doc, ["a"], false));
+    const { doc } = h.live;
+    const out = setWords(doc, "b", "B", { ctx: h.contextOf(doc), head: doc });
+    expect(photoOf(out).masks).toBe(photoOf(doc).masks);
+    expect(photoOf(out).masks).toHaveLength(1);
+  });
+
+  // Theirs leaves what they had not chosen: the user's own without these, the template with these
+  // of its elements hidden, and no depth mask once `a`, which it is of, is gone.
   it("of what today's tools can choose, is the document their Delete makes", () => {
-    const h = opened();
-    const doc = h.live.doc;
+    const { doc } = opened().live;
     const ids = ["a", "s", "own", "frame/model", "frame/logo"];
+    const without = (chosen) => {
+      const left = (nodes) => nodes.filter(({ id }) => !chosen.includes(id));
+      const hidden = ["model", "logo"].filter((element) => chosen.includes(`frame/${element}`));
+      const children = left(boardOf(doc).children).map((node) => {
+        if (node.type === "instance") return { ...node, hidden };
+        return node === photoOf(doc) ? { ...node, children: left(node.children), masks: chosen.includes("a") ? [] : node.masks } : node;
+      });
+      return { ...doc, artboards: [{ ...boardOf(doc), children }] };
+    };
+    expect(photoOf(doc).masks).toHaveLength(1);
     for (let mask = 1; mask < 2 ** ids.length; mask += 1) {
       const chosen = ids.filter((_, i) => mask & (2 ** i));
-      h.commitLayers(h.layers.filter(({ id }) => !chosen.includes(id)));
-      const out = deleteNodes(doc, chosen);
-      expect(docEquals(out, h.live.doc), chosen.join()).toBe(true);
-      h.undo();
-      expect(h.live.doc).toBe(doc);
+      expect(docEquals(deleteNodes(doc, chosen), without(chosen)), chosen.join()).toBe(true);
     }
   });
 });
@@ -539,23 +597,34 @@ describe("a command that changes nothing", () => {
   });
 });
 
-// A tool writes the layers it read (layerEdits); what was hidden or deleted since is not
-// for that write to change (transition.writeLayers, boardTransition.write).
+// A tool writes of what it read: a drag of where a thing was as it began. What was hidden or
+// deleted since is not for that write to change.
 describe("a template hidden after a tool read the layers", () => {
   it("is not changed by the write of what it read: an element deleted since stays deleted", () => {
     const h = opened();
-    const read = h.layers;
-    expect(idsOf(read)).toContain("frame/model");
+    const shownIds = () => idsOf(seenLeaves(h.live.doc, h.layoutOf(h.live.doc)));
+    expect(shownIds()).toContain("frame/model");
+    const gesture = startGesture(h.live.doc, ["frame/model"], h.contextOf(h.live.doc));
     h.command((doc) => deleteNodes(doc, ["frame/model"]));
     h.command((doc) => setShown(doc, ["frame"], false));
     const frame = frameOf(h.live.doc);
-    const moved = read.map((layer) => (layer.id === "frame/lens" ? { ...layer, x: layer.x + 0.05 } : layer));
-    for (const given of [read, moved]) {
-      h.commitLayers(given);
+    for (const dx of [0, 0.05]) {
+      h.command((doc) => transformed(doc, gesture, { "frame/model": { dx, dy: 0 } }, { judges: "drag" }));
       expect(frameOf(h.live.doc)).toBe(frame);
     }
     expect(frameOf(h.live.doc).hidden).toEqual(["model"]);
     h.command((doc) => setShown(doc, ["frame"], true));
-    expect(idsOf(h.layers)).not.toContain("frame/model");
+    expect(shownIds()).not.toContain("frame/model");
+  });
+
+  // Today's tools left what was hidden since they read it alone. A gesture that goes on does not:
+  // it moves the thing where it is, unseen (transformNodes.js, as in the stage since groups).
+  it.fails.each([["an element of it", "frame/lens", ["frame"]], ["the user's own, itself hidden", "own", ["own"]]])("nor is %s, by a drag that goes on", (_what, id, hide) => {
+    const h = opened();
+    const gesture = startGesture(h.live.doc, [id], h.contextOf(h.live.doc));
+    h.command((doc) => setShown(doc, hide, false));
+    const { doc } = h.live;
+    h.command((now) => transformed(now, gesture, { [id]: { dx: 0.05, dy: 0 } }, { judges: "drag" }));
+    expect(h.live.doc).toBe(doc);
   });
 });

@@ -16,9 +16,8 @@ import { withColors } from "./frameColors";
 import { applyTemplate, frameOf } from "./frameCommands";
 import { frameDocument } from "./frameDocument";
 import { resolveArtboard } from "./layout";
-import { photoDoc } from "./photoDoc";
+import { blankDoc, photoDoc } from "./photoDoc";
 import { EXIF, envOf, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
-import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -33,7 +32,7 @@ const sourcesOf = (s1) => ({ s1: { w: s1.w, h: s1.h, downsampled: false } });
 // apply_frame's base: the photo, as an empty recipe of edit_asset's makes it.
 const recipeBase = (s1) => docFromAgentRecipe({}, { s1, source: SOURCE, blobs: createBlobStore() });
 // The editor's, of a photo it has just opened.
-const editorBase = (s1) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { normalizedCrop: null, s1, source: SOURCE, blobs: createBlobStore(), env });
+const editorBase = (s1) => blankDoc({ s1, source: SOURCE });
 
 // The editor's: the template put on (applyFramePreset), laid out with its colours
 // (layOutColoured), planned as the save plans it.

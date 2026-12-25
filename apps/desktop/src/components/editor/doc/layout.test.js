@@ -13,13 +13,13 @@ import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
 import { boundSidOf, cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
-import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { sampledBoard } from "./sampledBoard";
 import {
   EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
   swapLogo, todaysBuiltin, todaysUser, withLogoShadow, withMockup,
 } from "./testing/todaysFrame";
+import { overPhoto } from "./testing/overPhoto";
 import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -46,7 +46,8 @@ function framed({ s1, geometry: geom, component, canvas, instance = {}, photo = 
   });
 }
 
-// A resolved node the same way; one that is on the photo as the layer it would be.
+// A resolved node the same way, in the fields a frame's layer has; one that is on the photo by
+// where it is over that, as such a layer is.
 function nodeInR(node, { layout, frames, view }) {
   if (node.type === "shape") {
     const { type: _t, shape, id: _id, name: _name, visible, locked, blend, rotation, element, ...wash } = node;
@@ -55,21 +56,17 @@ function nodeInR(node, { layout, frames, view }) {
     });
     return { type: "overlay", element, ...wash };
   }
-  if (node.anchor) {
-    const { src: stickerPath, element: presetKey, ...layer } = legacyFromAttached(node, frames);
-    return inR({ ...layer, presetKey, ...(stickerPath ? { stickerPath } : null) }, { view, pad: layout.pad });
-  }
-  const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
   const {
-    type, id: _id, element, place: _place, name, visible: _v, locked: _l, blend: _b, bind, autoColor: _auto,
+    type, id: _id, element, place: _place, name, visible: _v, locked: _l, blend: _b, bind, autoColor: _auto, anchor, occlusion: _z, depth: _d, scale,
     source, tint, natural, src, height, sourceVersions: _sv, geometry: _g, fit: _f, process: _p, adjustments: _a, masks: _m, style: _s, children: _c, ...style
-  } = node;
+  } = node.anchor ? overPhoto(node, { frames }) : node;
   const { from: _from, resolved: _resolved, ...tokenSource } = bind ?? {};
-  if (type === "text") return { ...style, type, element, x, y, ...(bind ? { tokenSource } : null) };
-  return {
-    ...style, type: "sticker", element, x, y, name, width: (height * natural.w) / natural.h,
-    stickerPath: src, naturalWidth: natural.w, naturalHeight: natural.h, logoRef: { ...source.logoRef, color: tint?.color ?? null },
+  const said = type === "text" ? { ...style, type, ...(bind ? { tokenSource } : null) } : {
+    ...style, type: "sticker", stickerPath: src, naturalWidth: natural.w, naturalHeight: natural.h, logoRef: { ...source.logoRef, color: tint?.color ?? null },
   };
+  if (anchor) return inR({ ...said, scale, presetKey: element, sourceLabel: name ?? undefined }, { view, pad: layout.pad });
+  const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
+  return { ...said, element, x, y, ...(type === "image" ? { name, width: (height * natural.w) / natural.h } : null) };
 }
 
 // Both ways of framing one photo, and every difference between them.

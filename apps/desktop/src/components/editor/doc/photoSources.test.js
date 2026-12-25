@@ -5,27 +5,31 @@ import { describe, expect, it } from "vitest";
 import { createGroup, deepFreeze, docEquals, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { settle } from "../state/cropGestures";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { createBlobStore } from "./blobStore";
 import { photoOf, setGeometry } from "./commands";
-import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
+import { attachedAt, newPicture, newText, newWash } from "./newNodes";
 import { gathered } from "./nodeTree";
+import { UPRIGHT, photoDoc } from "./photoDoc";
 import {
   ORIGINAL, addSource, carriedOver, isOnOriginal, onNextRendition, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource,
 } from "./photoSources";
 
 const PHOTO = 3 / 2;
-const LAYERS = [
-  createDefaultLayer({ id: "t", text: "t", x: 0.2, y: 0.4, fontSize: 97, glow: true }),
-  createOverlayLayer({ id: "o", sourceLabel: "w", edge: "left", coverage: 0.4 }),
-  createStickerLayer({ stickerPath: "/l/cat.png", naturalWidth: 900, naturalHeight: 600, sourceLabel: "cat" }, { id: "s", x: 0.7, y: 0.2, scale: 0.2 }),
+// What is on it: a text, a wash and a picture.
+const attachedTo = (frames) => [
+  attachedAt(newText({ text: "t", fontSize: 97, glow: true }, { id: "t" }), { x: 0.2, y: 0.4 }, frames),
+  newWash({ edge: "left", coverage: 0.4 }, { id: "o", name: "w" }),
+  attachedAt(
+    newPicture({ source: { kind: "file", path: "/l/cat.png" }, natural: { w: 900, h: 600 }, name: "cat" }, { scale: 0.2 }, { id: "s" }),
+    { x: 0.7, y: 0.2 }, frames,
+  ),
 ];
 const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
 
 // A photo of this shape, with something on it, and this of its geometry.
 function docOf(patch = null, aspect = PHOTO) {
-  const photo = { s1: { w: aspect * 4000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } };
-  const doc = docFromLegacy({ editorState: BASE_STATE, layers: LAYERS }, { ...photo, blobs: createBlobStore(), env: { measure: () => 0 } });
+  const s1 = { w: aspect * 4000, h: 4000 };
+  const children = attachedTo(makeFrames(UPRIGHT, { s1 }));
+  const doc = photoDoc({ s1, source: { assetId: 1, path: "/a.jpg" }, photo: { geometry: UPRIGHT, children } });
   return deepFreeze(patch ? setGeometry(doc, { ...photoOf(doc).geometry, ...patch }) : doc);
 }
 const picture = (sid, s1Aspect, more) => ({ sid, source: { assetId: 7, path: `/${sid}.png`, s1Aspect }, via: "repaint", at: "2026-12-23T09:00:00.000Z", job: null, ...more });

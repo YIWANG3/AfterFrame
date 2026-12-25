@@ -4,9 +4,9 @@ import { makeFrames, mirrorGeometry, turnGeometry } from "../../../../shared/edi
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
 import { templateLayoutUnit } from "../render/frameRender";
+import { backgroundMode } from "./canvasCommands";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { componentId } from "./components";
-import { canvasToLegacy } from "./legacy";
 import { planDocument } from "../render/renderPlan";
 import { withColors } from "./frameColors";
 import {
@@ -1015,8 +1015,11 @@ describe("what is the user's own on the artboard", () => {
 });
 
 describe("photoBgPatch", () => {
-  // The canvas as the artboard's panel has it (transition.js's state).
-  const canvasOf = (doc) => canvasToLegacy(boardOf(doc), photoOf(doc), { mockup: null, scrim: null });
+  // The canvas as the artboard's panel has it.
+  const canvasOf = (doc) => {
+    const { size: { pad, aspect }, fill } = boardOf(doc);
+    return { pad, aspect, bg: fill && { mode: backgroundMode(fill), color: fill.color }, photo: photoOf(doc).style };
+  };
   const BLUR = { mode: "blur", blur: 50 };
   const PALETTE = { mode: "palette" };
   const WHITE = { mode: "solid", color: "#ffffff" };

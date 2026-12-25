@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { validateDoc } from "../../../../shared/editDocument.mjs";
+import { createImageLayer, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { normalizeScrim } from "../render/canvasHelpers";
-import { createDefaultLayer, createStickerLayer } from "../textState";
 import { docFromAgentRecipe, recipeLayers } from "./agentRecipe";
 import { resolveArtboard } from "./layout";
-import { legacyFromDoc } from "./legacy";
-import { legacyFromAttached } from "./legacyLayers";
+import { newPicture, newText } from "./newNodes";
+import { seenLeaves } from "./seenNodes";
+import { overPhoto } from "./testing/overPhoto";
 
 const S1 = { w: 6000, h: 4000 };
 const STICKER = { width: 900, height: 600 };
@@ -27,14 +27,16 @@ const LAYERS = [
   { type: "sticker", path: "/stickers/cat.png", x: 0.8, y: 0.2, scale: 0.15, rotation: -8, opacity: 0.8 },
   { type: "sticker", path: "/stickers/dog.png" },
 ];
-// What each of them is as a layer of the editor's, written out: what the save before the
-// document drew of it (R2's C7 made the agent's handler save one). What a recipe leaves out
-// is the middle of the photo, 0.06 of its width for a text and 0.4 for a sticker, whole.
-const textLayer = (fields) => createDefaultLayer({ x: 0.5, y: 0.5, fontSize: 0.06 * 1920, align: "center", rotation: 0, opacity: 100, ...fields });
-const stickerLayer = (stickerPath, fields) => createStickerLayer(
-  { stickerPath, naturalWidth: 900, naturalHeight: 600 },
-  { x: 0.5, y: 0.5, scale: 0.4, rotation: 0, opacity: 100, ...fields },
+// What each of them is, written out, and where over the photo (testing/overPhoto.js): what the
+// save before the document drew of it (R2's C7 made the agent's handler save one). What a recipe
+// leaves out is the middle of the photo, 0.06 of its width for a text and 0.4 for a sticker, whole.
+const textLayer = ({ x = 0.5, y = 0.5, ...fields }) => (
+  { ...createTextLayer(newText({ fontSize: 0.06 * 1920, align: "center", rotation: 0, opacity: 100, ...fields }, { id: null })), x, y, depth: 1 }
 );
+const stickerLayer = (path, { x = 0.5, y = 0.5, ...fields } = {}) => ({
+  ...createImageLayer(newPicture({ source: { kind: "file", path }, natural: { w: 900, h: 600 } }, { scale: 0.4, rotation: 0, opacity: 100, ...fields }, { id: null }), { attached: true }),
+  x, y, depth: 1,
+});
 const LAYERS_DRAWN = [
   textLayer({ text: "AfterFrame 测试", x: 0.4, y: 0.3, fontSize: 96, fillColor: "#222222", fontFamily: "Caveat", bold: true, fontWeight: 700, italic: false, rotation: 12, opacity: 50, align: "left" }),
   textLayer({ text: "bare" }),
@@ -56,16 +58,17 @@ const LAYERS_DRAWN = [
 const MARGINS = { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 };
 const CROP = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
 
-// A layer but for its id, a counter where one is made on its own.
-const comparable = ({ id: _id, ...layer }) => layer;
+// One but for what it is called, and what says where it is on the side it is on: that is x, y,
+// its depth and its scale here.
+const comparable = ({ id: _id, anchor: _anchor, occlusion: _depth, place: _place, height: _height, children: _none, ...node }) => node;
 
 describe("the edit_asset shorthand as a document", () => {
   it("without margins, every layer is on the photo, and the layers are today's to the last bit", () => {
     const doc = docOf({ layers: LAYERS });
     sound(doc);
     expect(around(doc)).toEqual([]);
-    const { layers } = legacyFromDoc(doc, { s1: S1 });
-    expect(layers.map(comparable)).toEqual(LAYERS_DRAWN.map(comparable));
+    const frames = makeFrames(photo(doc).geometry, { s1: S1 });
+    expect(photo(doc).children.map((node) => comparable(overPhoto(node, { frames })))).toEqual(LAYERS_DRAWN.map(comparable));
     expect(photo(doc).children.map((node) => node.id)).toEqual(LAYERS.map((_, i) => `layer-${i}`));
   });
 
@@ -88,7 +91,7 @@ describe("the edit_asset shorthand as a document", () => {
       const frames = makeFrames(photo(doc).geometry, { s1: S1 });
       expect(photo(doc).children.length + around(doc).length, at).toBe(LAYERS.length);
       for (const node of photo(doc).children) {
-        const back = comparable(legacyFromAttached(node, frames));
+        const back = comparable(overPhoto(node, { frames }));
         const layer = comparable(LAYERS_DRAWN[Number(node.id.split("-")[1])]);
         for (const [key, value] of Object.entries(layer)) {
           if (typeof value === "number") expect(Math.abs(back[key] - value), `${key} ${at}`).toBeLessThan(1e-9);
@@ -165,10 +168,12 @@ describe("the edit_asset shorthand as a document", () => {
         const at = JSON.stringify({ geometry, pad });
         const payload = { geometry, canvas: { pad }, layers: [...LAYERS, ...around] };
         const doc = docOf(payload);
-        const { layers } = legacyFromDoc(doc, { s1: S1, layout: resolveArtboard(doc, { measure, pictureSize: () => ({ w: 900, h: 600 }) }) });
+        const layout = resolveArtboard(doc, { measure, pictureSize: () => ({ w: 900, h: 600 }) });
+        const frames = makeFrames(photo(doc).geometry, { s1: S1 });
+        const layers = seenLeaves(doc, layout).map((node) => overPhoto(node, { frames, layout }));
         expect(layers, at).toHaveLength(built.length);
         for (const layer of layers) {
-          const { fromPreset: _ofTheArtboard, ...back } = comparable(layer);
+          const back = comparable(layer);
           const today = comparable(built[Number(layer.id.split("-")[1])]);
           expect(Object.keys(back).sort(), at).toEqual(Object.keys(today).sort());
           for (const [key, value] of Object.entries(today)) {

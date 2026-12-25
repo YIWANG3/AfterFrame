@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { deepFreeze, findNode } from "../../../../shared/editDocument.mjs";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { setLut } from "../doc/canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { patchOverride, setHidden } from "../doc/frameCommands";
 import { moveSiblings, renameNode, setLocked, setShown } from "../doc/layerCommands";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../doc/testing/v1Edit";
+import { newText, newWash } from "../doc/newNodes";
+import { opened as openedPhoto, put } from "../doc/testing/edit";
+import { attach, pictureOf, place } from "../doc/testing/overPhoto";
+import { EXIF } from "../doc/testing/todaysFrame";
 import en from "../../../i18n/locales/en/editor.json";
 import zh from "../../../i18n/locales/zh-CN/editor.json";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -15,24 +16,17 @@ import { mockupById } from "../mockups";
 import { templateName } from "./layerLabels";
 import { dropOf, layerTreeOf, lockedIds, selectableIds, zoneOf } from "./layerTree";
 
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-const text = (id, more) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5, fontSize: 40, ...more });
-const sticker = (id, label = null) => createStickerLayer(
-  { stickerPath: `data:image/png;base64,${id}`, naturalWidth: 900, naturalHeight: 300, sourceLabel: label },
-  { id, x: 0.3, y: 0.4, scale: 0.1 },
-);
+// A thing and where it goes, over the photo.
+const text = (id, { x = 0.5, y = 0.5, depth, ...more } = {}) => ({ node: newText({ text: id, fontSize: 40, ...more }, { id }), at: { x, y }, depth });
+const sticker = (id, name = null) => ({ node: pictureOf({ src: `data:image/png;base64,${id}`, natural: { w: 900, h: 300 }, name }, { scale: 0.1 }, { id }), at: { x: 0.3, y: 0.4 } });
 
 // A photo in `template`, with `a` behind the subject and `s`, `b` attached to it, and
 // `own`, `mine` the user's on the artboard: a history, as the editor has one.
 function opened({ template = "bar-full" } = {}) {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const h = openedPhoto();
   if (template) h.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
-  h.commitLayers([...h.layers, text("a", { zPosition: 0.4 }), sticker("s", "cat"), text("b", { text: "two\nlines" })]);
-  h.commitLayers([...h.layers, text("own", { y: 1.08 }), text("mine", { x: 0.3, y: 1.08 })], { onBoard: ["own", "mine"] });
+  attach(h, text("a", { depth: 0.4 }), sticker("s", "cat"), text("b", { text: "two\nlines" }));
+  place(h, text("own", { y: 1.08 }), text("mine", { x: 0.3, y: 1.08 }));
   return h;
 }
 // The document of a history and its layout, with `change` made of it.
@@ -135,7 +129,7 @@ describe("layerTreeOf", () => {
   // not by those it last stored.
   it("calls a text bound to the photo's data by the words it is laid out with", () => {
     const h = opened({ template: null });
-    h.commitLayers([...h.layers, text("bound", { text: "Leica Q3", tokenSource: { content: "{camera_model}" } })]);
+    attach(h, text("bound", { text: "Leica Q3", bind: { content: "{camera_model}" } }));
     const [doc, layout] = laidOut(h);
     expect(photoOf(doc).children.find(({ id }) => id === "bound")).toMatchObject({ text: "Leica Q3", bind: expect.anything() });
     expect(layout.texts.bound).toBe("Canon EOS R5");
@@ -209,14 +203,14 @@ describe("layerTreeOf", () => {
     expect(rowOf(rows, "b").marks.z).toBe(null);
     expect(rowOf(layerTreeOf(doc, layout, { depth: false }), "photo").marks.depth).toBe(false);
 
-    h.record({ ...h.state, lut: { id: "warm", name: "Warm", strength: 0.8 } });
+    h.record((doc, { head }) => setLut(doc, { id: "warm", name: "Warm", strength: 0.8 }, head));
     const [graded, gradedLayout] = laidOut(h);
     expect(rowOf(layerTreeOf(graded, gradedLayout), "photo").marks.lut).toBe(true);
   });
 
   it("says what each row shows by its icon: the photo, a text, a picture, a wash, the frame and its words and logos", () => {
     const h = opened();
-    h.commitLayers([...h.layers, createOverlayLayer({ id: "wash" })]);
+    put(h, [newWash({}, { id: "wash" })]);
     const rows = layerTreeOf(...laidOut(h), { expanded: new Set(["frame"]) });
     expect(["artboard", "mine", "frame", "photo", "wash", "b", "s", "a"].map((id) => rowOf(rows, id).icon))
       .toEqual(["artboard", "text", "frame", "photo", "overlay", "text", "image", "text"]);
