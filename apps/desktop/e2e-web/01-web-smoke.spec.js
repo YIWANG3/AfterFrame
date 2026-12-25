@@ -84,7 +84,9 @@ test("imports via drag-drop and reads EXIF into the Inspector", async ({ page })
 });
 
 test("the Inspector checks AI gear against EXIF but keeps a camera in the picture", async ({ page }) => {
+  let requests = 0;
   await page.route("https://annotation.invalid/v1/chat/completions", (route) => {
+    requests++;
     const content = JSON.stringify({ caption: "Evening", tags: { gear: ["sonyalpha", "A7R4", "EOS 6D"], subject: ["Nikon Z8"] } });
     return route.fulfill({ json: { choices: [{ message: { content } }] } });
   });
@@ -99,10 +101,16 @@ test("the Inspector checks AI gear against EXIF but keeps a camera in the pictur
   await card(page, "IMG_0695-Enhanced-NR-3").click();
   await expect(page.getByText("Canon EOS 6D")).toBeVisible();
   await page.getByRole("button", { name: "Annotate with AI", exact: true }).first().click();
+  // Nothing is sent before the user has seen who gets the preview.
+  const consent = page.getByTestId("annotation-consent");
+  await expect(consent).toContainText("annotation.invalid");
+  expect(requests).toBe(0);
+  await consent.getByRole("button", { name: "Send 1 preview" }).click();
   const tags = page.getByTestId("inspector-tags");
   await expect(tags.locator("[data-tag-group='subject'] [data-tag='Nikon Z8']")).toBeVisible();
   await expect(tags.locator("[data-tag-group='gear'] [data-tag='EOS 6D']")).toBeVisible();
   await expect(tags).toHaveAttribute("data-count", "2");
+  expect(requests).toBe(1);
 });
 
 test("search combines EXIF and filename, keeps phrases together and recovers from no matches", async ({ page }) => {
