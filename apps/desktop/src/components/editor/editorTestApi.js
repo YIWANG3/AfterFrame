@@ -533,7 +533,7 @@ const isData = (path) => path.startsWith("data:");
  *   picture: "data" or "path", what kind of picture it is drawn of; null for none
  *   box: where it is, { x, y, w, h } in fractions of the artboard, of its box as it is turned
  * A data: URL is megabytes, and none of it is here.
- * @param {object} ctx  boardTransition.contextOf's
+ * @param {object} ctx  doc/boardLayout.js contextOf's
  */
 export function drawnLeavesOf(doc, ctx) {
   const { layout, blobs } = ctx;

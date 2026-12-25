@@ -6,6 +6,7 @@ import { drawablesOf } from "../render/drawables";
 import { planDocument } from "../render/renderPlan";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { logoImage, logoNeed } from "./bindings";
+import { layOutColoured } from "./boardLayout";
 import { boxAbout } from "./boxes";
 import { addAttached, boardOf, patchBoard, photoOf, removeNode, setBoardChildren, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { createCrossings } from "./crossings";
@@ -16,7 +17,7 @@ import { childrenOf, gathered, placeIn, withoutEmptyGroups } from "./nodeTree";
 import { canConvert, convertNode, firstRefusal, placeOnBoard, placeOnPhoto, putConverted, waitsForEnv } from "./sides";
 import { CANON, builtin, openBoard } from "./testing/boardEdit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
-import { createTransition, layOutColoured } from "./transition";
+import { createTransition } from "./transition";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());

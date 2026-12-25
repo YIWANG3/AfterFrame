@@ -16,8 +16,8 @@ import {
 import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_FREE_ANGLE, symmetricResize } from "../cropMath";
 import { scaledCrop, scaledOnPhoto, shapeChange } from "../doc/carriedCrop";
+import { sameCrop } from "../doc/same";
 import { getBasePlacement, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
-import { cropEquals } from "./editorStateModel";
 
 // What a gesture starts from, of the editor's state and the crop tool's view.
 export const editOf = ({ crop, freeAngle }, { zoom }) => ({ crop, zoom, angle: freeAngle });
@@ -107,7 +107,7 @@ function land(start, px, preview, from = start) {
   const crop = {};
   for (const key of Object.keys(to)) crop[key] = snapped(snapped(to[key], from.crop[key]), start.crop[key]);
   const zoom = [start, from].find((edit) => near(held.imageZoom / edit.zoom, 1))?.zoom ?? held.imageZoom;
-  const same = cropEquals(crop, start.crop);
+  const same = sameCrop(crop, start.crop);
   return same && zoom === start.zoom ? start : { ...start, crop: same ? start.crop : crop, zoom };
 }
 

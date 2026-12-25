@@ -7,9 +7,9 @@
 // (doc/frameColors.js): the history's (transition.layoutOf), or a whole one.
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
+import { withLaidOutWords } from "./bindings";
 import { isLayer } from "./boardLayers";
 import { componentOf, frameOf } from "./frameCommands";
-import { withLaidOutWords } from "./legacyLayers";
 import { placeIn, shownLeaves } from "./nodeTree";
 
 // What the layout has of a node on the artboard.

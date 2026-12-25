@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTextLayer } from "../../../../shared/editDocument.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
+import { layOutColoured } from "./boardLayout";
 import { addAttached, boardOf, patchBoard, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { applyTemplate, detachElement, detachFrame, detachedIn, frameOf, patchOverride, setHidden, setOverride } from "./frameCommands";
 import { resolveArtboard } from "./layout";
@@ -8,7 +9,6 @@ import { childrenOf } from "./nodeTree";
 import { openBoard, userTemplate } from "./testing/boardEdit";
 import { FULL, boardTree, differences, drawn, nodeOf, opened, photoTree, sound, text } from "./testing/groupedEdit";
 import { EXIF, SHAPES, envOf, s1Of, stubbedDocument } from "./testing/todaysFrame";
-import { layOutColoured } from "./transition";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());

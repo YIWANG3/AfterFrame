@@ -17,17 +17,17 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent } from "../frameUserTemplates";
 import { layerSize } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
+import { withLaidOutWords } from "./bindings";
 import { apart, quadOfBox, within } from "./boardLayers";
-import { near } from "./boardTransition";
 import { boxAbout, nodeSize, pinsAt, placedCentre } from "./boxes";
 import { removeNode, setNodeFields } from "./commands";
 import { componentOf, frameOf, patchOverride } from "./frameCommands";
 import { resolveInstance } from "./layout";
-import { withLaidOutWords } from "./legacyLayers";
 import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
 import { sourceIdOf } from "./photoSources";
 import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { near, whole } from "./same";
 import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 
 const isGroup = ({ type }) => type === "group";
@@ -167,13 +167,6 @@ const isStill = (move, size) => !isGrown(move) && !isTurned(move) && alongOf(mov
 // of that to stay.
 const says = (move, ...keys) => keys.some((key) => move[key] !== undefined);
 
-// A size or an angle that is a whole number but for its last digits is that number: it was
-// asked for as one, and came as so many times what it was.
-function whole(value) {
-  const nearest = Math.round(value);
-  return Math.abs(value - nearest) <= 1e-9 * Math.max(1, Math.abs(value)) ? nearest + 0 : value;
-}
-
 // ── What it makes of a leaf ──────────────────────────────────────────────────
 
 // Below, `own` has the fields as they were, which they are again where the move is none: the
@@ -181,9 +174,9 @@ function whole(value) {
 
 const angleAfter = (node, own, move) => (isTurned(move) ? whole((node.rotation ?? 0) + move.turn) : own.rotation);
 
-// The sizes that go with it: a text's own, and with `effects` its outline, shadow and glow. (A
-// picture's own is another field on each side.)
-function sizesAfter(node, own, { k = 1, effects = false }) {
+/** The sizes that go with it: a text's own, and with `effects` its outline, shadow and glow.
+ *  (A picture's own is another field on each side.) */
+export function sizesAfter(node, own, { k = 1, effects = false }) {
   const fields = effects ? LAYER_SIZE_FIELDS[node.type] : node.type === "text" ? ["fontSize"] : [];
   return Object.fromEntries(fields.map((field) => [field, k === 1 ? own[field] : whole(layerSize(node, field) * k)]));
 }
@@ -229,11 +222,11 @@ function placedAfter(node, own, { center, size }, move, { layout, measure, blobs
   return { ...fields, place: Object.keys(pins).length ? { ...own.place, ...pins, of: "parent" } : own.place };
 }
 
-// The pins that change. Along an axis it was moved along, a thing is pinned to what it is
-// nearest to there now. What was only made bigger, or turned, stays about its middle and keeps
-// the edge it is pinned to, at another distance; pinned to the artboard's middle, or by a
-// template to its band's, it is as far from that as it was.
-function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved, isResized }) {
+/** The pins that change. Along an axis it was moved along, a thing is pinned to what it is
+ *  nearest to there now. What was only made bigger, or turned, stays about its middle and keeps
+ *  the edge it is pinned to, at another distance; pinned to the artboard's middle, or by a
+ *  template to its band's, it is as far from that as it was. */
+export function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved, isResized }) {
   const made = pinsAt({ x, y }, { w, h }, rotation, { x: 0, y: 0, ...artboard });
   const { ew, eh } = extent(w, h, rotation);
   const kept = {
@@ -248,8 +241,9 @@ function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved, isRes
   return pins;
 }
 
-// The pin to the same edge, which is now this far from the artboard's start or its end.
-function samePin(pin, fromStart, fromEnd) {
+/** The pin to the same edge, which is now this far from the artboard's start or its end; null
+ *  where there is none to keep, or it is of the middle. */
+export function samePin(pin, fromStart, fromEnd) {
   if (!pin || pin.edge === "center") return null;
   return { ...pin, d: pin.edge === "left" || pin.edge === "top" ? fromStart : fromEnd };
 }

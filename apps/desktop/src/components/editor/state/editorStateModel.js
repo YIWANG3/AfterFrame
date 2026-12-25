@@ -3,6 +3,7 @@
 // edit is looked at is useEditorView's. Kept as a plain, cloneable
 // object with value-equality helpers. Extracted from EditorOverlay (Phase 1b).
 
+import { sameCrop, sameGradient, sameLut } from "../doc/same";
 import { aspectWords } from "../imageMath";
 import { clonePhotoStyle, photoStyleEquals } from "../photoStyle";
 
@@ -37,42 +38,15 @@ export const BASE_STATE = {
   lut: null,
 };
 
-export function lutEquals(a, b) {
-  if (!a || !b) return (a ?? null) === (b ?? null);
-  return a.id === b.id && a.strength === b.strength;
-}
-
-// To the bit: a gesture that changes nothing gives back the crop it had
-// (cropGestures.js).
-export function cropEquals(a, b) {
-  return a.cx === b.cx && a.cy === b.cy && a.w === b.w && a.h === b.h;
-}
-
 export function padEquals(a, b) {
   if (!a || !b) return a === b;
   return a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left;
 }
 
-// Field-wise (no JSON.stringify: stateEquals runs in per-frame drag paths).
-function stopsEqual(a, b) {
-  if (!a || !b) return (a ?? null) === (b ?? null);
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i].pos !== b[i].pos || a[i].color !== b[i].color || a[i].opacity !== b[i].opacity) return false;
-  }
-  return true;
-}
-
-function gradientEquals(a, b) {
-  if (!a || !b) return a === b;
-  return a.from === b.from && a.to === b.to && a.fromOpacity === b.fromOpacity &&
-    a.toOpacity === b.toOpacity && a.angle === b.angle && stopsEqual(a.stops ?? null, b.stops ?? null);
-}
-
 export function bgEquals(a, b) {
   if (!a || !b) return (a ?? null) === (b ?? null);
   return a.mode === b.mode && a.color === b.color && a.blur === b.blur && a.angle === b.angle &&
-    gradientEquals(a.gradient ?? null, b.gradient ?? null);
+    sameGradient(a.gradient, b.gradient);
 }
 
 // canvas.scrim is a LEGACY slot: since overlay layers landed, frame presets
@@ -84,7 +58,7 @@ function scrimEquals(a, b) {
   return a.mode === b.mode && a.color === b.color && a.opacity === b.opacity &&
     a.edge === b.edge && a.coverage === b.coverage &&
     a.height === b.height && a.from === b.from && a.to === b.to &&
-    gradientEquals(a.gradient ?? null, b.gradient ?? null);
+    sameGradient(a.gradient, b.gradient);
 }
 
 function mockupEquals(a, b) {
@@ -138,9 +112,9 @@ export function stateEquals(a, b) {
     a.quarterTurns === b.quarterTurns &&
     a.flipX === b.flipX &&
     a.flipY === b.flipY &&
-    cropEquals(a.crop, b.crop) &&
+    sameCrop(a.crop, b.crop) &&
     canvasEquals(a.canvas, b.canvas) &&
-    lutEquals(a.lut, b.lut)
+    sameLut(a.lut, b.lut)
   );
 }
 

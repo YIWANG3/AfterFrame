@@ -7,8 +7,9 @@ import { marginLightOn } from "../render/sampleBase";
 import { logoImage, logoNeed } from "./bindings";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { keepColors, withColors } from "./frameColors";
+import { fillOfBg } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { fillFromLegacy, legacyFromDoc } from "./legacy";
+import { legacyFromDoc } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import {
   EXIF, SHAPES, changeLayers, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysFrameColors,
@@ -56,7 +57,7 @@ function framed(tpl, { s1 = s1Of([3, 2]), canvas, instance = {}, children = [], 
     s1,
     photo: {},
     artboard: {
-      fill: fillFromLegacy(canvas.bg),
+      fill: fillOfBg(canvas.bg),
       children: [createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, params: canvas.mockup ? { mockup: canvas.mockup } : {}, ...instance }), ...children],
     },
     size: { pad: canvas.pad, aspect: canvas.aspect ?? null, target: canvas.mockup ? "frame" : PHOTO_ID },

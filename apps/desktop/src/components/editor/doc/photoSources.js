@@ -10,9 +10,9 @@ import { cropFits, d4Dims, d4SwapsAxes } from "../../../../shared/editGeometry.m
 import { sourceIdOf, versionsOf } from "../../../../shared/editRecipe.mjs";
 import { PREVIEW_MAX_EDGE } from "../render/canvasHelpers";
 import { settle } from "../state/cropGestures";
-import { cropEquals } from "../state/editorStateModel";
 import { scaledCrop, scaledOnPhoto, shapeChange } from "./carriedCrop";
 import { mapAttached, patchPhoto, photoOf } from "./commands";
+import { sameCrop } from "./same";
 import { isWholeCrop } from "./slices";
 
 /** The photo itself, as its file is or as the app renders it. */
@@ -203,7 +203,7 @@ export function carriedOver(doc, sid, entry = sourceEntry(doc, sid)) {
   // The very object it was made as, or it is, where that is read on the picture as this one is.
   const same = [from, geometry].find((one) => {
     const known = madeAs(one, entry);
-    return cropEquals(one.crop, held.crop) && isSame(known.at, at) && isSame(known.on, is);
+    return sameCrop(one.crop, held.crop) && isSame(known.at, at) && isSame(known.on, is);
   });
   if (!same) carriedFrom.set(held, { from, at, on: is });
   return {

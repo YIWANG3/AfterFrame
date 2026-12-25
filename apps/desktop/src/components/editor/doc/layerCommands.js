@@ -4,9 +4,9 @@
 // ("frame/model"). As in commands.js a command never writes in the document it is given, and
 // one that changes nothing returns it. An id that names nothing, or nothing any more, is none.
 
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { boardOf, featherOf, patchFeather, removeNode, reorderChildren, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, frameOf, patchOverride, removeFrame, setHidden } from "./frameCommands";
-import { FRAME_ID } from "./legacy";
 import { atLeastOne, childrenOf, placeIn, topmost, withoutEmptyGroups } from "./nodeTree";
 import { elementKeys } from "./resolveInstance";
 

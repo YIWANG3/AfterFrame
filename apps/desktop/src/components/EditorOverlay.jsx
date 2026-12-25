@@ -1,6 +1,7 @@
 import api from "../api";
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FRAME_ID } from "../../shared/editRecipe.mjs";
 import { fileName } from "../utils/format";
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
@@ -35,7 +36,6 @@ import {
   deletable, deleteNodes, kindOf, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
-import { FRAME_ID } from "./editor/doc/legacy";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";

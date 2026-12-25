@@ -72,7 +72,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       const isGroup = node.type === "group";
       const open = isGroup && expanded.has(node.id);
       // A text bound to the photo's data by the words it is laid out with, which the stage,
-      // the tools and the file have (boardTransition.js layoutOf, review N43).
+      // the tools and the file have (boardLayout.js layoutOf, review N43).
       const text = layout?.texts?.[node.id] ?? node.text;
       row({
         ...own(node, parentId, level), label: nodeLabel(node, t, text), auto: nodeLabel(unnamed(node), t, text), lockedBy, draggable: true,

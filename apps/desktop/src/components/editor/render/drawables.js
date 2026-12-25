@@ -11,7 +11,8 @@
 // (doc/shownBasis.js, R4); R5 draws them from the plan, and maps a node the same way.
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { legacyFromAttached, legacyFromNode, withLaidOutWords } from "../doc/legacyLayers";
+import { withLaidOutWords } from "../doc/bindings";
+import { legacyFromAttached, legacyFromNode } from "../doc/legacyLayers";
 import { scaledNodeSizes } from "../doc/nodeSizes";
 import { projectAttached } from "../doc/projectLayers";
 import { scaledSizes } from "../layerSizeFields";

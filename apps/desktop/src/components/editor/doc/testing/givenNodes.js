@@ -10,11 +10,10 @@
 // v1 layers, a size of the other side, a layer as getState reads one.
 
 import { createImageLayer, createShapeLayer, createTextLayer, isSoundId, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
+import { FRAME_ID } from "../../../../../shared/editRecipe.mjs";
 import { nodeSize, pinsAt } from "../boxes";
-import { addAttached, featherOf, patchFeather, photoOf, putBack, removeNode } from "../commands";
+import { DEPTH_MASK_ID, addAttached, featherOf, patchFeather, photoOf, putBack, removeNode } from "../commands";
 import { addPlaced } from "../frameCommands";
-import { FRAME_ID } from "../legacy";
-import { DEPTH_MASK_ID } from "../legacyLayers";
 import { childrenOf, placeIn, withChildren, withoutEmptyGroups } from "../nodeTree";
 import { pictureFromLegacy } from "../pictures";
 import { seenLeaves } from "../seenNodes";
@@ -109,7 +108,7 @@ function ordered(doc, parentId, ids, before) {
  * others with `add`, and in the group it is in; on the other side it is taken from there. What
  * is hidden, and a template's elements, stay as they are, and nothing takes their ids.
  * @param {object[]} nodes
- * @param {object} ctx  boardTransition.contextOf's: `doc` laid out, and the ways to measure
+ * @param {object} ctx  boardLayout.js contextOf's: `doc` laid out, and the ways to measure
  *   add: what else is there stays, under what is new
  */
 export function putNodes(doc, nodes, { add = false, ...ctx }) {

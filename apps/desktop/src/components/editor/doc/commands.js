@@ -6,8 +6,6 @@
 // RangeError.
 
 import { DEFAULT_FEATHER, findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
-import { depthMaskFromLegacy } from "./legacy";
-import { DEPTH_MASK_ID } from "./legacyLayers";
 import { leavesOn } from "./nodeTree";
 
 export const boardOf = (doc) => doc.artboards[0];
@@ -142,6 +140,14 @@ export function mapAttached(doc, map, like = null) {
 
 // ── The depth mask ───────────────────────────────────────────────────────────
 
+/** The photo's one depth mask, by which something is behind its subject. */
+export const DEPTH_MASK_ID = "depth";
+
+/** That mask. `model`: { key, name } of what found the depth, where that is known. */
+export const depthMask = ({ feather = null, model = null } = {}) => ({
+  id: DEPTH_MASK_ID, kind: "depth", v: 1, feather: feather ?? DEFAULT_FEATHER, model,
+});
+
 const depthMaskOf = (doc) => photoOf(doc).masks.find(({ id }) => id === DEPTH_MASK_ID);
 
 /** How softly what is behind the subject goes behind it: the depth mask's say. */
@@ -158,7 +164,7 @@ export function patchFeather(doc, feather) {
   if (feather === DEFAULT_FEATHER && !hasLayerBehind(doc)) {
     return mask ? patchPhoto(doc, { masks: masks.filter((item) => item !== mask) }) : doc;
   }
-  if (!mask) return patchPhoto(doc, { masks: [...masks, depthMaskFromLegacy({ feather })] });
+  if (!mask) return patchPhoto(doc, { masks: [...masks, depthMask({ feather })] });
   if (mask.feather === feather) return doc;
   return patchPhoto(doc, { masks: masks.map((item) => (item === mask ? { ...mask, feather } : item)) });
 }

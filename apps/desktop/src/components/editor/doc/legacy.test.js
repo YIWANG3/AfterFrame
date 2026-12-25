@@ -6,10 +6,10 @@ import { tokenSourceOf } from "../frameUserTemplates";
 import { formatExif, resolveTokens } from "../render/frameRender";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { layOutColoured } from "./boardLayout";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { layOutColoured } from "./transition";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());

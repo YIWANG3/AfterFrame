@@ -8,15 +8,15 @@
 
 import { docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { dropEditedSources } from "../frameUserTemplates";
-import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
 import { createCrossings } from "./crossings";
 import { regrouped, treesOf } from "./copiedTrees";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
-import { docFromLegacy } from "./legacy";
 import { leafIdsOf, leavesOf, leavesOn } from "./nodeTree";
 import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, sourceEntry, sourceIdOf } from "./photoSources";
+import { blankDoc } from "./photoDoc";
+import { sameCrop } from "./same";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
 import { createTransition } from "./transition";
 
@@ -42,7 +42,7 @@ const NO_ENV = Object.freeze({ measure: () => 0, version: 0 });
 export function sameView(a, b) {
   const [from, to] = [photoOf(a).geometry, photoOf(b).geometry];
   return from === to
-    || (from.angle === to.angle && from.orient.q === to.orient.q && from.orient.flop === to.orient.flop && cropEquals(from.crop, to.crop));
+    || (from.angle === to.angle && from.orient.q === to.orient.q && from.orient.flop === to.orient.flop && sameCrop(from.crop, to.crop));
 }
 
 const sameGeometry = (a, b) => valueEquals(photoOf(a).geometry, photoOf(b).geometry);
@@ -85,12 +85,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // is nothing of it.
   const { fromPhoto, clear: clearCrossings, ...crossings } = createCrossings();
 
-  const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, env: env() });
-
   function begin(photo) {
     ofPhoto = createTransition({ s1: photo.s1, blobs, env, fromPhoto });
     aspect = photo === NO_PHOTO ? null : photo.s1.w / photo.s1.h;
-    blank = blankOf(photo);
+    blank = blankDoc(photo);
   }
 
   // That of a document, by the picture its photo is drawn from. One of the photo's very own
@@ -367,7 +365,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      * itself, not a picture made of it, though that is what is seen: every document keeps
      * those it has, and one that is drawn from one stays as it is. Nothing at all where it is
      * the one there is.
-     * @param {object} photo  s1 and source, as in docFromLegacy; and `slices` (doc/slices.js
+     * @param {object} photo  s1 and source, as in blankDoc; and `slices` (doc/slices.js
      *   initialSlices) where the photo is opened: what it is opened with, and the edit
      *   before its first step, have those. Another rendition has none to give, and the
      *   slices there are stay: of another shape, a dragged region as it reads on it
@@ -382,14 +380,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       // What the layers read as depends on its shape.
       const reshaped = photo.s1.w / photo.s1.h !== aspect;
       if (reshaped) begin(given);
-      const { sources, ...opened } = blankOf(given);
+      const { sources, ...opened } = blankDoc(given);
       if (!opening && !reshaped && valueEquals(sources[ORIGINAL], was)) return;
       if (!opening && reshaped) {
         const made = new Set(documents().flatMap(({ sources: { [ORIGINAL]: _own, ...others } }) => Object.values(others)));
         for (const entry of made) onNextRendition(entry, { from: was, to: sources[ORIGINAL], by });
       }
       // Those that shared a table of their pictures go on sharing one: what is laid out is
-      // known by it (boardTransition.js).
+      // known by it (boardLayout.js).
       const tables = new Map();
       const withPhoto = (table) => {
         if (Object.keys(table).length === 1) return sources;
@@ -543,7 +541,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       stashView();
       setLive(make(live.doc));
     },
-    /** Where everything on a document's artboard is (boardTransition.layoutOf). */
+    /** Where everything on a document's artboard is (boardLayout.js layoutOf). */
     layoutOf,
     /** What of it is wholly off the artboard (boardLayers.offBoardIds). */
     offBoardOf: (doc) => transitionOf(doc).offBoardOf(doc),

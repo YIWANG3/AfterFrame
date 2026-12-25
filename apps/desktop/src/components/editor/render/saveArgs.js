@@ -3,9 +3,9 @@
 // rendered can be a step behind the edit, and while a save waits (for a font, a
 // picture, a copy of the photo) the edit goes on.
 
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { boardOf } from "../doc/commands";
-import { FRAME_ID } from "../doc/legacy";
 import { cameraOf } from "../doc/layout";
 import { shownLeaves } from "../doc/nodeTree";
 import { getNormalizedCrop } from "../imageMath";

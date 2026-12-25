@@ -169,114 +169,6 @@ describe("read", () => {
   });
 });
 
-describe("layoutOf", () => {
-  it("is without what is attached to the photo", () => {
-    const edit = framed("bar-full").attach(onPhoto());
-    expect(Object.keys(edit.board.layoutOf(edit.doc).boxes)).toContain("frame/model");
-    expect(Object.keys(edit.board.layoutOf(edit.doc).boxes)).not.toContain("t");
-  });
-
-  it.each([
-    ["the margins", (edit) => edit.margins({ bottom: 0.3 }), 1],
-    ["the ratio", (edit) => edit.run((doc) => patchBoard(doc, { size: { ...boardOf(doc).size, aspect: "4:5" } })), 1],
-    ["the background", (edit) => edit.fill({ kind: "solid", color: "#123456" }), 1],
-    ["the photo's style", (edit) => edit.run((doc) => patchPhoto(doc, { style: { radius: 0.1, shadow: 0 } })), 1],
-    ["the export", (edit) => edit.run((doc) => patchBoard(doc, { export: { ...boardOf(doc).export, long: 1234 } })), 1],
-    ["an element", (edit) => edit.change("frame/model", { fillColor: "#ff0000" }), 1],
-    ["one's own", (edit) => edit.change("mine", { fillColor: "#ff0000" }), 1],
-    ["another template", (edit) => edit.template(builtin("bar-id")), 1],
-    ["a turn", (edit) => edit.geometry(turnGeometry(geometryOf(edit), 1)), 1],
-    ["what is not in the document", (edit) => edit.surroundings({ profile: { author: "B" } }), 1],
-    ["what is attached to the photo", (edit) => edit.attach(onPhoto()), 0],
-    ["the LUT", (edit) => edit.run((doc) => patchPhoto(doc, { adjustments: [{ id: "lut", kind: "lut", v: 1, params: { id: "k", name: "K", strength: 1 } }] })), 0],
-    ["an undo", (edit) => edit.undo(), 0],
-  ])("%s: how often it is all laid out for", (_what, make, times) => {
-    const edit = framed("bar-full").add(ownText()).add(ownSticker());
-    void edit.layers;
-    const before = edit.layouts;
-    make(edit);
-    void edit.layers;
-    void edit.layers;
-    expect(edit.layouts - before).toBe(times);
-  });
-
-  const GESTURES = [
-    ["dragged", ({ x, y }) => ({ x: x + 0.01, y: y + 0.005 })],
-    ["set wider", ({ tracking }) => ({ tracking: (tracking ?? 0) + 0.01 })],
-  ];
-  describe.each(GESTURES)("%s, on every move", (_gesture, patch) => {
-    it.each([
-      ["one of one's own", ["o1"]],
-      ["several of one's own", ["o1", "o2", "o3", "o4", "o5"]],
-      ["an element", ["frame/model"]],
-      ["several elements and several of one's own", ["frame/model", "frame/lens", "o1", "o2", "o3"]],
-    ])("%s, it is laid out once", (_what, ids) => {
-      const edit = framed("bar-full");
-      for (let i = 0; i < 6; i += 1) edit.add(ownText({ id: `o${i}`, x: 0.1 + i * 0.12 }));
-      const move = () => edit.write(edit.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, ...patch(layer) } : layer)));
-      move();
-      void edit.layers;
-      const before = edit.layouts;
-      for (let i = 0; i < 4; i += 1) {
-        move();
-        void edit.layers;
-      }
-      expect(edit.layouts - before).toBe(4);
-    });
-  });
-
-  it("is laid out once a move where the camera is turned and not yet a step", () => {
-    const edit = framed("camera-screen");
-    for (let i = 0; i < 3; i += 1) edit.add(ownText({ id: `o${i}`, x: 0.2 + i * 0.3, y: 1.05 }));
-    edit.set(setMockup(edit.doc, { rotation: 90 }, { exif: EXIF["Canon R5"] }));
-    const ids = ["frame/model", "o0", "o1"];
-    const move = () => edit.write(edit.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer)));
-    move();
-    void edit.layers;
-    const before = edit.layouts;
-    for (let i = 0; i < 4; i += 1) {
-      move();
-      void edit.layers;
-    }
-    expect(edit.layouts - before).toBe(4);
-  });
-
-  // Where the head's would be seen is asked of the head's own group, not of a new one each time.
-  it("is laid out once a move of what is in a group", () => {
-    const edit = framed("bar-full").add(ownText({ id: "a", x: 0.2 }), ownText({ id: "b", x: 0.8 }));
-    edit.run((doc) => gathered(gathered(doc, ["b"], createGroup({ id: "h" })), ["a", "h"], createGroup({ id: "g", opacity: 50 })));
-    const move = () => edit.write(edit.layers.map((layer) => (layer.id === "b" ? { ...layer, x: layer.x + 0.01 } : layer)));
-    move();
-    void edit.layers;
-    const before = edit.layouts;
-    for (let i = 0; i < 4; i += 1) {
-      move();
-      void edit.layers;
-    }
-    expect(edit.layouts - before).toBe(4);
-  });
-
-  it("is kept for a few documents that go back and forth", () => {
-    const edit = framed("bar-full");
-    const docs = [0.2, 0.3, 0.4].map((bottom) => edit.margins({ bottom }).doc);
-    docs.forEach(edit.board.read);
-    const before = edit.layouts;
-    for (let i = 0; i < 5; i += 1) docs.forEach((doc) => edit.board.read({ ...doc }));
-    expect(edit.layouts).toBe(before);
-  });
-
-  it("is the newest again when its document is read again, so what a command makes of it next is not laid out anew", () => {
-    const edit = framed("bar-full");
-    const { doc } = edit;
-    edit.board.read(doc);
-    for (let i = 1; i <= 8; i += 1) edit.board.read(edit.margins({ bottom: 0.1 + i * 0.01 }).doc);
-    edit.board.read(doc);
-    const before = edit.layouts;
-    edit.board.read({ ...doc });
-    expect(edit.layouts).toBe(before);
-  });
-});
-
 // ── Whose a layer is ─────────────────────────────────────────────────────────
 
 describe("owns", () => {
@@ -484,6 +376,65 @@ describe("write", () => {
   it("takes no wash that is new", () => {
     const edit = framed("bar-full");
     expect(() => edit.add(createOverlayLayer({ id: "w" }))).toThrow(RangeError);
+  });
+});
+
+// How often the artboard is laid out on the way of a gesture (boardLayout.js).
+describe("a write, on every move", () => {
+  const GESTURES = [
+    ["dragged", ({ x, y }) => ({ x: x + 0.01, y: y + 0.005 })],
+    ["set wider", ({ tracking }) => ({ tracking: (tracking ?? 0) + 0.01 })],
+  ];
+  describe.each(GESTURES)("%s, on every move", (_gesture, patch) => {
+    it.each([
+      ["one of one's own", ["o1"]],
+      ["several of one's own", ["o1", "o2", "o3", "o4", "o5"]],
+      ["an element", ["frame/model"]],
+      ["several elements and several of one's own", ["frame/model", "frame/lens", "o1", "o2", "o3"]],
+    ])("%s, it is laid out once", (_what, ids) => {
+      const edit = framed("bar-full");
+      for (let i = 0; i < 6; i += 1) edit.add(ownText({ id: `o${i}`, x: 0.1 + i * 0.12 }));
+      const move = () => edit.write(edit.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, ...patch(layer) } : layer)));
+      move();
+      void edit.layers;
+      const before = edit.layouts;
+      for (let i = 0; i < 4; i += 1) {
+        move();
+        void edit.layers;
+      }
+      expect(edit.layouts - before).toBe(4);
+    });
+  });
+
+  it("is laid out once a move where the camera is turned and not yet a step", () => {
+    const edit = framed("camera-screen");
+    for (let i = 0; i < 3; i += 1) edit.add(ownText({ id: `o${i}`, x: 0.2 + i * 0.3, y: 1.05 }));
+    edit.set(setMockup(edit.doc, { rotation: 90 }, { exif: EXIF["Canon R5"] }));
+    const ids = ["frame/model", "o0", "o1"];
+    const move = () => edit.write(edit.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + 0.01 } : layer)));
+    move();
+    void edit.layers;
+    const before = edit.layouts;
+    for (let i = 0; i < 4; i += 1) {
+      move();
+      void edit.layers;
+    }
+    expect(edit.layouts - before).toBe(4);
+  });
+
+  // Where the head's would be seen is asked of the head's own group, not of a new one each time.
+  it("is laid out once a move of what is in a group", () => {
+    const edit = framed("bar-full").add(ownText({ id: "a", x: 0.2 }), ownText({ id: "b", x: 0.8 }));
+    edit.run((doc) => gathered(gathered(doc, ["b"], createGroup({ id: "h" })), ["a", "h"], createGroup({ id: "g", opacity: 50 })));
+    const move = () => edit.write(edit.layers.map((layer) => (layer.id === "b" ? { ...layer, x: layer.x + 0.01 } : layer)));
+    move();
+    void edit.layers;
+    const before = edit.layouts;
+    for (let i = 0; i < 4; i += 1) {
+      move();
+      void edit.layers;
+    }
+    expect(edit.layouts - before).toBe(4);
   });
 });
 

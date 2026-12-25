@@ -8,9 +8,9 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { addAttached, patchBoard, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { withColors } from "./frameColors";
-import { addPlaced, applyTemplate, placedOf, setHidden } from "./frameCommands";
+import { addPlaced, applyTemplate, fillOfBg, placedOf, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { docFromLegacy, fillFromLegacy } from "./legacy";
+import { docFromLegacy } from "./legacy";
 import { gathered } from "./nodeTree";
 import { photoDoc } from "./photoDoc";
 import {
@@ -236,7 +236,7 @@ const PHOTOS = [["3:2", { w: 6000, h: 4000 }, CANON], ["2:3", { w: 4000, h: 6000
 function onGround(component, { s1, exif, bg, light, change = (doc) => doc }) {
   const env = envOf(exif, { sampleBase: () => light, marginLight: () => light });
   const blank = docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1, blobs, env });
-  const doc = change(patchBoard(applyTemplate(blank, component, { exif }), { fill: fillFromLegacy(bg) }));
+  const doc = change(patchBoard(applyTemplate(blank, component, { exif }), { fill: fillOfBg(bg) }));
   return { doc, layout: withColors(doc, resolveArtboard(doc, env), env) };
 }
 

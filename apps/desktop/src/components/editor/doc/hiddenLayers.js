@@ -7,11 +7,11 @@
 // hidden one, to the last digit: the depth mask, the template's override, the head's own
 // numbers again.
 
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { patchLayers } from "../layerEdits";
 import { setNodeFields } from "./commands";
 import { frameOf, patchOverride } from "./frameCommands";
 import { kindOf } from "./layerCommands";
-import { FRAME_ID } from "./legacy";
 import { placeIn } from "./nodeTree";
 
 const ELEMENT = `${FRAME_ID}/`;

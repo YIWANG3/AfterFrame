@@ -6,9 +6,9 @@
 // No React: the parts it is made of are layoutEnv.js, sampleBase.js and frameResources.js.
 
 import { naturalSize } from "../doc/bindings";
-import { withColors } from "../doc/frameColors";
+import { layOutColoured } from "../doc/boardLayout";
 import { createFrameResources } from "../doc/frameResources";
-import { needsResources, resolveArtboard } from "../doc/layout";
+import { needsResources } from "../doc/layout";
 import { sampledBoard } from "../doc/sampledBoard";
 import { fontLoaded } from "../fontFaces";
 import { labelledExif } from "../render/brandLogos";
@@ -23,8 +23,6 @@ import { cameraLabel } from "./useFrameResources";
 
 /** How long settle waits, as a save of the editor's does (useLayoutEnv). */
 export const SETTLE_LIMIT_MS = 10_000;
-
-const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc, env), env);
 
 /**
  * The parts of a layout's env (layoutEnv.envWith), all but `measure` and `version`, for

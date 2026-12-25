@@ -6,13 +6,14 @@ import { deepFreeze, validateDoc } from "../../../../../shared/editDocument.mjs"
 import { drawablesOf } from "../../render/drawables";
 import { planDocument } from "../../render/renderPlan";
 import { createDefaultLayer, createStickerLayer } from "../../textState";
+import { layOutColoured } from "../boardLayout";
 import { boardOf, patchBoard, photoOf } from "../commands";
 import { createCrossings } from "../crossings";
 import { addPlaced, applyTemplate } from "../frameCommands";
 import { resolveArtboard } from "../layout";
 import { placedAt } from "../legacyLayers";
 import { childrenOf, placeIn } from "../nodeTree";
-import { createTransition, layOutColoured } from "../transition";
+import { createTransition } from "../transition";
 import { CANON, builtin, openBoard } from "./boardEdit";
 import { EXIF, envOf, measure } from "./todaysFrame";
 

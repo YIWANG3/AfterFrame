@@ -213,7 +213,7 @@ describe("what is made to every step", () => {
   });
 
   it("of a photo of another shape, reads the layers there are, and none of the steps'", () => {
-    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({ docFromLegacy: 2, canvas: 1, lut: 1, read: 45 });
+    expect(costOf(() => h.setPhoto({ s1: { w: 1620, h: 1078 } }))).toEqual({ canvas: 1, lut: 1, read: 45 });
   });
 
   it("of a rendition of another shape, makes each layer another once, whatever steps it is in", () => {
@@ -226,12 +226,12 @@ describe("what is made to every step", () => {
       h.apply(carry(h.state));
       h.setPhoto({ s1: { w: 6048, h: 3403 } });
     });
-    expect(cost).toEqual({ docFromLegacy: 2, canvas: 1, lut: 1, read: 45, keys: 1 + 12 });
+    expect(cost).toEqual({ canvas: 1, lut: 1, read: 45, keys: 1 + 12 });
     expect(attached().size).toBe(45 + 10);
   });
 
   it("of one of the same shape, is nothing", () => {
-    expect(costOf(() => h.setPhoto({ s1: { w: 3024, h: 2012 } }))).toEqual({ docFromLegacy: 1 });
+    expect(costOf(() => h.setPhoto({ s1: { w: 3024, h: 2012 } }))).toEqual({});
   });
 });
 

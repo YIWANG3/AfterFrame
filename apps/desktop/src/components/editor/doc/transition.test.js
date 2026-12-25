@@ -4,6 +4,7 @@ import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { createBlobStore } from "./blobStore";
+import { layOutColoured } from "./boardLayout";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, removeNode, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
@@ -12,7 +13,7 @@ import { PHOTO_ID } from "./photoDoc";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createBoardLayers } from "./boardTransition";
 import { resolveArtboard } from "./layout";
-import { createTransition, layOutColoured } from "./transition";
+import { createTransition } from "./transition";
 import { drawablesOf } from "../render/drawables";
 import { planDocument } from "../render/renderPlan";
 
@@ -193,7 +194,7 @@ describe("reading", () => {
     expect(T.layers(dragged)[0].tokenSource).toEqual({ content: "{camera_model}" });
   });
 
-  // R5's C4b (audit R5H-15): one cache of a bound text's words, boardTransition's. The words
+  // R5's C4b (audit R5H-15): one cache of a bound text's words, boardLayout.js's. The words
   // are one object for the same words, whatever else is laid out anew, the layout's texts
   // have them, and transition.js reads them there; a photo with none bound lays nothing out.
   it("keeps a bound text's words one object for the same words, whatever else is laid out anew", () => {

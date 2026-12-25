@@ -1574,7 +1574,7 @@ describe("a document that is sound", () => {
 });
 
 // R5's C4b (audit R5D-14): one rule for the source a bound text reads, the layout's and the
-// attached texts' (boardTransition.attachedWordsOf).
+// attached texts' (boardLayout.js attachedWordsOf).
 describe("boundSidOf", () => {
   it("is the driver's for none or \"driver\", the image's of its id, and none without sids", () => {
     const sids = { photo: "s1", other: "s2" };

@@ -13,10 +13,9 @@ import { affine, d4Invert, d4MapNorm } from "../../../../shared/editGeometry.mjs
 import { scaledSizes } from "../layerSizeFields";
 import { isOverlayLayer, isStickerLayer } from "../layerStack";
 import { nodeSize, pinsAt } from "./boxes";
+import { DEPTH_MASK_ID } from "./commands";
 import { pictureShapeOf } from "./layout";
 import { pictureFromLegacy, pictureToLegacy } from "./pictures";
-
-export const DEPTH_MASK_ID = "depth";
 
 // ── Position and size ────────────────────────────────────────────────────────
 
@@ -181,15 +180,6 @@ function layerFields({ type, name, visible: _visible, locked: _locked, blend: _b
   if (!bind) return layer;
   const { from: _from, resolved: _resolved, ...tokenSource } = bind;
   return { ...layer, tokenSource };
-}
-
-/** A text attached to the photo and bound to its data, with the words `texts` (a layout's,
- *  boardTransition.js layoutOf) has for it: those it is laid out with, which the tools, the
- *  stage and the file read alike, not those it last stored (review N43). Any other node as
- *  it is. */
-export function withLaidOutWords(node, texts) {
-  const text = node.type === "text" && node.bind ? texts?.[node.id] : undefined;
-  return text === undefined || text === node.text ? node : { ...node, text };
 }
 
 /** The v1 layer a node attached to the photo stands for. */

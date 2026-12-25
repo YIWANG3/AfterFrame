@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createGroup, deepFreeze } from "../../../../shared/editDocument.mjs";
 import { corpusEnv, corpusGroups } from "../render/testing/saveCorpus";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { layOutColoured } from "./boardLayout";
 import { patchBoard, photoOf, setNodeFields } from "./commands";
 import { frameOf, patchOverride, setHidden } from "./frameCommands";
 import { setShown } from "./layerCommands";
@@ -11,7 +12,7 @@ import { seenLeaves, seenNode, seenOf } from "./seenNodes";
 import { EXIF, envOf } from "./testing/todaysFrame";
 import { UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText } from "./testing/boardEdit";
 import { crowded, inGroups } from "../render/testing/groupedDocs";
-import { createTransition, layOutColoured } from "./transition";
+import { createTransition } from "./transition";
 
 const bound = (more) => createDefaultLayer({ id: "on", text: "old words", x: 0.4, y: 0.4, tokenSource: { content: "{camera_model}" }, ...more });
 const wash = () => createOverlayLayer({ id: "wash", mode: "solid", color: "#003300", opacity: 40, coverage: 1 });

@@ -7,6 +7,7 @@ import {
   BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, isSoundId, valueEquals, walkNodes,
 } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID, PHOTO_ID } from "../../../../shared/editRecipe.mjs";
 import { hasPad } from "../imageMath";
 import { englishLabels, isLogo, nodeLabel } from "../layers/layerLabels";
 import { resolveMockupSpec } from "../mockups";
@@ -17,7 +18,6 @@ import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeN
 import { componentId, templateOfComponent } from "./components";
 import { keepColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
-import { FRAME_ID, fillFromLegacy } from "./legacy";
 import { leavesOn, placeIn, topmost, withChildren } from "./nodeTree";
 import { sourceEntry } from "./photoSources";
 import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
@@ -111,13 +111,23 @@ export function ownCanvas(doc) {
   };
 }
 
+/** The background as a template and the artboard's panel have one, `mode` for what it is, in
+ *  a document. What a kind does not use stays on it: going back to a gradient finds the one
+ *  the user had (ArtboardSection). { color } alone is a solid colour. */
+export function fillOfBg(bg) {
+  if (!bg) return null;
+  const { mode, ...rest } = bg;
+  if (mode === "palette" || mode === "blur") return { ...rest, kind: "derived", from: PHOTO_ID, mode };
+  return { ...rest, kind: mode === "gradient" ? "gradient" : "solid" };
+}
+
 // A colour without a mode is a solid one, and none is white. One with a mode is kept
 // whole: the artboard's panel keeps a gradient and a blur in a solid one, for when it is
 // switched back. A copy, so the template's own stays as it is.
 function fillOfTemplate(bg) {
-  if (!bg?.mode) return fillFromLegacy({ color: bg?.color || "#ffffff" });
+  if (!bg?.mode) return fillOfBg({ color: bg?.color || "#ffffff" });
   const own = JSON.parse(JSON.stringify(bg));
-  return fillFromLegacy(own.mode === "solid" ? { ...own, color: own.color || "#ffffff" } : own);
+  return fillOfBg(own.mode === "solid" ? { ...own, color: own.color || "#ffffff" } : own);
 }
 
 /**

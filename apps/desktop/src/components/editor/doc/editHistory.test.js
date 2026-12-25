@@ -11,6 +11,7 @@ import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { rotateArtboard, setExportScale } from "./artboardCommands";
+import { layOutColoured } from "./boardLayout";
 import { boardOf, featherOf, patchPhoto, photoOf, removeNode, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { componentOf, detachElement, frameOf, patchOverride, placedOf, restoreAll, restoreElement, setOverride, unitOf } from "./frameCommands";
@@ -20,7 +21,7 @@ import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
 import { convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 import { gathered } from "./nodeTree";
-import { createTransition, layOutColoured } from "./transition";
+import { createTransition } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 const S1 = { w: 6048, h: 4024 };

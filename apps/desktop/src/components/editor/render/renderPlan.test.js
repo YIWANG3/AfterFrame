@@ -170,7 +170,7 @@ describe("a document's render plan", () => {
     // The same text on the artboard is drawn.
     expect(drawOrder(planOf(named("layers/margin-text")))).toHaveLength(2);
     // What is attached to the photo is the photo's wherever it is, also wholly past the
-    // artboard's edge (e2e 141): the layout has no box of it (boardTransition.layoutOf), so
+    // artboard's edge (e2e 141): the layout has no box of it (boardLayout.js layoutOf), so
     // where the photo puts it says, by its words' width (the layout's measure). Without one
     // it is drawn, out of sight.
     const plain = named("layers/text-plain");

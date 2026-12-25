@@ -3,12 +3,11 @@
 // it, as large as it is on the photo. What tells one set of thumbnails from another is in
 // the document but for the template on it (thumbnailKey).
 
-import { affine, geometryFromLegacy, makeFrames, stableHash } from "../../../../shared/editGeometry.mjs";
+import { affine, makeFrames, stableHash } from "../../../../shared/editGeometry.mjs";
 import { boardOf, mapAttached, photoOf } from "./commands";
 import { frameOf, ownCanvas } from "./frameCommands";
 import { scaledNodeSizes } from "./nodeSizes";
-
-const UPRIGHT = geometryFromLegacy({});
+import { UPRIGHT } from "./photoDoc";
 
 /**
  * The document of `doc` drawn on `small`, the photo as it is seen (cropped, turned,

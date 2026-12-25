@@ -16,9 +16,9 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../.
 import { createBlobStore } from "../../doc/blobStore";
 import { boardOf, patchBoard, patchPhoto, photoOf, setGeometry, setNodeFields } from "../../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../../doc/components";
-import { applyTemplate, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
+import { applyTemplate, fillOfBg, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
 import { setShown } from "../../doc/layerCommands";
-import { adjustmentsFromLegacy, docFromLegacy, fillFromLegacy } from "../../doc/legacy";
+import { adjustmentsFromLegacy, docFromLegacy } from "../../doc/legacy";
 import { createTransition } from "../../doc/transition";
 import { EXIF, envOf, savedTemplate } from "../../doc/testing/todaysFrame";
 
@@ -464,7 +464,7 @@ export function marginGroups() {
   const onCamera = (s1, bg, photo, camera, state = {}) => {
     const made = framed(fromLegacy({ s1, state }), componentFromBuiltin({ id: "camera-screen-plain" }));
     let doc = setMockup(made.doc, camera, { exif: CAMERA_EXIF });
-    doc = patchPhoto(patchBoard(doc, { fill: fillFromLegacy(bg ?? { mode: "solid", color: "#ffffff" }) }), { style: photo });
+    doc = patchPhoto(patchBoard(doc, { fill: fillOfBg(bg ?? { mode: "solid", color: "#ffffff" }) }), { style: photo });
     return { ...made, doc };
   };
   const groups = {};

@@ -7,11 +7,13 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent } from "../frameUserTemplates";
 import { layerSize, scaledSizes } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
+import { withLaidOutWords } from "./bindings";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
-import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode, withLaidOutWords } from "./legacyLayers";
+import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode } from "./legacyLayers";
 import { pictureShapeOf } from "./layout";
 import { leavesOn, shownLeaves } from "./nodeTree";
 import { logoPicture, pictureFromLegacy } from "./pictures";
+import { samePin } from "./transformNodes";
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
@@ -55,7 +57,7 @@ export function isOffBoard(layout, id) {
 /** Is nothing of a v1 text or sticker attached to the photo on the artboard? Where the photo
  *  puts it (quadOfLayer), by its words as they are shown and as they are typed, a sticker
  *  by the shape it is drawn in: the history lays the artboard out without what is attached
- *  (boardTransition.layoutOf), so it has no box there to go by (isOffBoard). A wash covers
+ *  (boardLayout.js layoutOf), so it has no box there to go by (isOffBoard). A wash covers
  *  the photo. */
 export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize, blobs }) {
   if (!layout?.photo || typeof measure !== "function" || (layer.type !== "text" && layer.type !== "sticker")) return false;
@@ -269,10 +271,4 @@ function changedPlace(before, changed, now, ctx) {
   };
   const axes = ["h", "v"].filter((axis) => pins[axis]);
   return axes.length ? { ...Object.fromEntries(axes.map((axis) => [axis, pins[axis]])), of: "parent" } : null;
-}
-
-// The pin to the same edge, which is now this far from the artboard's start or its end.
-function samePin(pin, fromStart, fromEnd) {
-  if (pin.edge === "center") return null;
-  return { ...pin, d: pin.edge === "left" || pin.edge === "top" ? fromStart : fromEnd };
 }

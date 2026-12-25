@@ -13,24 +13,24 @@
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { aspectWords } from "../imageMath";
 import { scaledSizes } from "../layerSizeFields";
 import { photoStyleEquals } from "../photoStyle";
-import { bgEquals, cloneState, cropEquals, lutEquals, padEquals } from "../state/editorStateModel";
+import { bgEquals, cloneState, padEquals } from "../state/editorStateModel";
 import { followTurn } from "./artboardCommands";
-import { attachedWordsOf, createBoardLayers, near } from "./boardTransition";
+import { withLaidOutWords } from "./bindings";
+import { attachedWordsOf, layOutColoured } from "./boardLayout";
+import { createBoardLayers } from "./boardTransition";
 import {
   addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, putBack, removeNode, reorderChildren,
   sameItems, setGeometry, setNodeFields,
 } from "./commands";
-import { withColors } from "./frameColors";
-import { frameOf, withCameraPad } from "./frameCommands";
-import { resolveArtboard } from "./layout";
-import {
-  FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, withOwnIds,
-} from "./legacy";
-import { attachedFromLegacy, legacyFromAttached, withLaidOutWords } from "./legacyLayers";
+import { fillOfBg, frameOf, withCameraPad } from "./frameCommands";
+import { adjustmentsFromLegacy, canvasToLegacy, lutToLegacy, withOwnIds } from "./legacy";
+import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
 import { idsOn, leavesOn, placeIn, shownLeaves, withChildren, withoutEmptyGroups } from "./nodeTree";
+import { near, sameCrop, sameLut } from "./same";
 import { basisKeyOf, storedFramesOf } from "./shownBasis";
 
 const NONE = {};
@@ -68,9 +68,6 @@ function settled(read, given) {
   return out;
 }
 
-/** What is on the artboard laid out, with the colours the app gives it. */
-export const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc, env), env);
-
 // ── The parts of a document the state is read from ───────────────────────────
 
 // The camera is the template's, which only its commands change (frameCommands.js); an
@@ -93,13 +90,13 @@ const SAME = {
   size: (a, b) => padEquals(a.canvas.pad, b.canvas.pad) && aspectWords(a.canvas.aspect) === aspectWords(b.canvas.aspect),
   fill: (a, b) => bgEquals(a.canvas.bg, b.canvas.bg),
   style: (a, b) => photoStyleEquals(a.canvas.photo, b.canvas.photo),
-  adjustments: (a, b) => lutEquals(a.lut, b.lut),
+  adjustments: (a, b) => sameLut(a.lut, b.lut),
 };
 
 // And what it is for a state that says something else.
 const MADE = {
   size: ({ canvas: { pad, aspect } }, { size }) => ({ ...size, pad, aspect }),
-  fill: ({ canvas }) => fillFromLegacy(canvas.bg),
+  fill: ({ canvas }) => fillOfBg(canvas.bg),
   style: ({ canvas }) => canvas.photo,
   adjustments: ({ lut }) => adjustmentsFromLegacy(lut),
 };
@@ -197,7 +194,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   }
 
   // The words the texts attached to the photo and bound to its data are laid out with,
-  // where it has any: of the layout that has them (boardTransition.js attachedWords). The
+  // where it has any: of the layout that has them (boardLayout.js attachedWords). The
   // same object for the same words, whatever else is laid out anew.
   const textsOf = (doc) => board.attachedWords(doc);
 
@@ -267,9 +264,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const { geometry } = photoOf(doc);
     const own = head && photoOf(head).geometry;
     const read = geometryFromLegacy(given);
-    const mayLeave = (known) => !!known?.overflow && known.angle === read.angle && cropEquals(known.crop, read.crop);
+    const mayLeave = (known) => !!known?.overflow && known.angle === read.angle && sameCrop(known.crop, read.crop);
     const overflow = carried ? geometry.overflow : [geometry, own, from && photoOf(from).geometry].some(mayLeave);
-    const made = { ...read, overflow, ...(cropEquals(read.crop, geometry.crop) ? { crop: geometry.crop } : null) };
+    const made = { ...read, overflow, ...(sameCrop(read.crop, geometry.crop) ? { crop: geometry.crop } : null) };
     return own && valueEquals(own, made) ? own : made;
   }
 
@@ -432,7 +429,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, writeSource, layoutOf: board.layoutOf, offBoardOf: board.offBoardOf,
     placedLayer: board.placedLayer,
     /** What a document is laid out as, and what where something is on it is told by
-     *  (boardTransition.contextOf): { frames, layout, measure, blobs, pictureSize }. */
+     *  (boardLayout.js contextOf): { frames, layout, measure, blobs, pictureSize }. */
     contextOf: board.contextOf,
     /** The photo's pixels the layers are read with: what the editor shows them on too
      *  (shownBasis.js). */

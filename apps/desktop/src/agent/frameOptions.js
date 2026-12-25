@@ -6,8 +6,8 @@
 // them on it: the layout's (doc/frameColors.js).
 
 import { boardOf, patchBoard, patchPhoto, photoOf } from "../components/editor/doc/commands";
-import { componentOf, frameOf, photoBgPatch, setMockup } from "../components/editor/doc/frameCommands";
-import { canvasToLegacy, fillFromLegacy } from "../components/editor/doc/legacy";
+import { componentOf, fillOfBg, frameOf, photoBgPatch, setMockup } from "../components/editor/doc/frameCommands";
+import { canvasToLegacy } from "../components/editor/doc/legacy";
 import { CANVAS_ASPECTS, aspectRatioOf } from "../components/editor/imageMath";
 import { MOCKUPS, mockupById } from "../components/editor/mockups";
 import { DEFAULT_BG_BLUR } from "../components/editor/render/frameBackdrop";
@@ -46,7 +46,7 @@ const canvasOf = (doc) => canvasToLegacy(boardOf(doc), photoOf(doc), { mockup: n
 function withCanvas(doc, { bg, pad, aspect, photo }) {
   const { size } = boardOf(doc);
   let next = doc;
-  if (bg !== undefined) next = patchBoard(next, { fill: fillFromLegacy(bg) });
+  if (bg !== undefined) next = patchBoard(next, { fill: fillOfBg(bg) });
   if (pad !== undefined || aspect !== undefined) {
     next = patchBoard(next, { size: { ...size, ...(pad !== undefined ? { pad } : null), ...(aspect !== undefined ? { aspect } : null) } });
   }

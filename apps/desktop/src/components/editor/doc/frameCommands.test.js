@@ -10,7 +10,7 @@ import { canvasToLegacy } from "./legacy";
 import { planDocument } from "../render/renderPlan";
 import { withColors } from "./frameColors";
 import {
-  addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, frameOf, hasCameraLogo, patchOverride, photoBgPatch,
+  addPlaced, applyTemplate, componentOf, deletedElementsOf, detachableOf, detachElement, fillOfBg, frameOf, hasCameraLogo, patchOverride, photoBgPatch,
   placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, restoreFields, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { resolveArtboard } from "./layout";
@@ -210,6 +210,20 @@ describe("applyTemplate", () => {
     const doc = deepFreeze(make(bare()));
     sound(doc);
     expect(() => applyTemplate(doc, builtin("bar-full"), CANON)).toThrow(RangeError);
+  });
+});
+
+// As text: a recipe is, and the same background has to make the same one.
+describe("fillOfBg", () => {
+  it.each([
+    ["none", null, "null"],
+    ["a colour alone", { color: "#ffffff" }, '{"color":"#ffffff","kind":"solid"}'],
+    ["a colour that keeps a gradient", { mode: "solid", gradient: { from: "#000000" }, color: "#ffffff" }, '{"gradient":{"from":"#000000"},"color":"#ffffff","kind":"solid"}'],
+    ["a gradient", { mode: "gradient", gradient: { from: "#000000" } }, '{"gradient":{"from":"#000000"},"kind":"gradient"}'],
+    ["the photo's colours", { mode: "palette", color: "#ffffff" }, '{"color":"#ffffff","kind":"derived","from":"photo","mode":"palette"}'],
+    ["the photo, soft", { mode: "blur", blur: 40 }, '{"blur":40,"kind":"derived","from":"photo","mode":"blur"}'],
+  ])("%s", (_what, bg, fill) => {
+    expect(JSON.stringify(fillOfBg(bg))).toBe(fill);
   });
 });
 

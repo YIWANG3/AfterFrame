@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { boardOf, photoOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { componentOf, frameOf } from "../doc/frameCommands";
-import { FRAME_ID } from "../doc/legacy";
 import { elementKeys } from "../doc/resolveInstance";
 import { openBoard, ownText } from "../doc/testing/boardEdit";
 import { createDefaultLayer } from "../textState";

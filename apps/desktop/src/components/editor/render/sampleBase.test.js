@@ -9,8 +9,8 @@ vi.mock("./inMemoryCopy", () => ({ inMemoryCopy: (canvas) => worker.copy(canvas)
 
 import { createImageLayer, createInstance, createTextLayer } from "../../../../shared/editDocument.mjs";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "../doc/components";
+import { fillOfBg } from "../doc/frameCommands";
 import { resolveArtboard } from "../doc/layout";
-import { fillFromLegacy } from "../doc/legacy";
 import { PHOTO_ID, photoDoc } from "../doc/photoDoc";
 import { sampledBoard } from "../doc/sampledBoard";
 import { drawFrameBase, onPhotoPixels } from "../doc/testing/frozenFrameRender";
@@ -43,7 +43,7 @@ function framed(tpl, { width, height }, { bg = tpl.canvas.bg, aspect, pad, insta
     s1: { w: width, h: height },
     photo: { style: canvas.photo ?? null, ...photo },
     artboard: {
-      fill: fillFromLegacy(bg ?? { color: "#ffffff" }),
+      fill: fillOfBg(bg ?? { color: "#ffffff" }),
       children: [createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, params: mockup ? { mockup } : {}, ...instance }), ...children],
     },
     size: { pad: pad ?? canvas.pad, aspect: aspect ?? canvas.aspect ?? null, target: mockup ? "frame" : PHOTO_ID },

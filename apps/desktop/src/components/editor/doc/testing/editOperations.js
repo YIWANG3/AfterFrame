@@ -12,6 +12,7 @@ import { BASE_STATE, cloneState, withGeometryOf } from "../../state/editorStateM
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";
+import { layOutColoured } from "../boardLayout";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
 import { boardOf, featherOf, isTaken, patchBoard, patchFeather, photoOf, removeNode, setOcclusion } from "../commands";
 import { shapeChange } from "../carriedCrop";
@@ -27,7 +28,7 @@ import { ORIGINAL, isOnOriginal, sourceEntry, sourceIdOf, sourceRowsOf, switchSo
 import { elementKeys } from "../resolveInstance";
 import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
-import { createTransition, layOutColoured } from "../transition";
+import { createTransition } from "../transition";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
 
 // What the artboard is laid out with, which changes while there is an edit: a font, a logo or

@@ -11,23 +11,22 @@
 import { DEFAULT_FEATHER, createInstance, createShapeLayer, isSoundId } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
-import { canvasActive, hasPad } from "../imageMath";
+import { aspectWords, canvasActive, hasPad } from "../imageMath";
 import { isOverlayLayer } from "../layerStack";
 import { normalizeScrim } from "../render/canvasHelpers";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { isLayer, layersOnBoard } from "./boardLayers";
+import { backgroundMode, lutOf } from "./canvasCommands";
+import { DEPTH_MASK_ID, depthMask } from "./commands";
 import { componentId } from "./components";
+import { fillOfBg } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { changesOfFrame, componentOfFrame } from "./legacyFrame";
-import {
-  DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy,
-} from "./legacyLayers";
+import { attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 import { fadedBy, groupsAround, shownLeaves } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { isWholeCrop } from "./slices";
 
-/** A template's instance on the artboard. */
-export { FRAME_ID };
 const LUT_ID = "lut";
 const SCRIM_ID = "scrim";
 
@@ -68,7 +67,7 @@ export function docFromLegacy({ editorState, layers, depth = null }, { normalize
       children: attached,
     },
     size: { pad: state.canvas.pad, aspect: state.canvas.aspect, ...size },
-    artboard: { fill: fillFromLegacy(state.canvas.bg), slices: options.slices ?? null, ...artboard },
+    artboard: { fill: fillOfBg(state.canvas.bg), slices: options.slices ?? null, ...artboard },
     components,
   });
   return docOf(finalParts(layers || [], { ...options, canvas: state.canvas, frames: makeFrames(geometry, { s1 }), docOf }));
@@ -94,7 +93,7 @@ function finalParts(layers, { canvas, frames, docOf, blobs, env, layoutShort = I
   const { measure } = env;
   const { own, ...changes } = component
     ? changesOfFrame(named, component, {
-      instance: FRAME_ID, layoutWith, designFill: fillFromLegacy(component.def.canvas?.bg), frames, slack: Math.max(1e-4, 2 / layoutShort), measure,
+      instance: FRAME_ID, layoutWith, designFill: fillOfBg(component.def.canvas?.bg), frames, slack: Math.max(1e-4, 2 / layoutShort), measure,
     })
     : { own: new Set() };
   const instance = instanceWith(changes);
@@ -139,7 +138,7 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
   const photo = board.children.find((node) => node.id === board.driver);
   const frames = makeFrames(photo.geometry, { s1 });
   const { normalizedCrop, ...turns } = legacyFromGeometry(photo.geometry);
-  const depthMask = photo.masks.find((mask) => mask.id === DEPTH_MASK_ID);
+  const depth = photo.masks.find((mask) => mask.id === DEPTH_MASK_ID);
   const { layers, mockup, scrim } = layersOfArtboard(doc, photo, frames, layout, blobs);
   return {
     state: {
@@ -150,7 +149,7 @@ export function legacyFromDoc(doc, { s1, blobs, layout = null }) {
     },
     normalizedCrop: isWholeCrop(photo.geometry.crop) ? null : normalizedCrop,
     layers,
-    depth: { feather: depthMask ? depthMask.feather : DEFAULT_FEATHER },
+    depth: { feather: depth ? depth.feather : DEFAULT_FEATHER },
   };
 }
 
@@ -213,12 +212,8 @@ export function adjustmentsFromLegacy(lut) {
   return [{ id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash, input: "display" } }];
 }
 
-export function lutToLegacy(adjustments) {
-  const found = adjustments.find((item) => item.kind === "lut" && item.enabled && item.lut);
-  if (!found) return null;
-  const { id, name, hash } = found.lut;
-  return { id, name, strength: found.strength, ...(hash ? { hash } : null) };
-}
+/** And back. */
+export const lutToLegacy = (adjustments) => lutOf(adjustments);
 
 // `mockup` is the template's, and `scrim` today's old one, which a document has as a
 // wash (null).
@@ -227,36 +222,21 @@ export function canvasToLegacy({ size: { pad, aspect }, fill }, { style }, { moc
     pad: { ...pad },
     bg: fillToLegacy(fill),
     scrim,
-    aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect,
+    aspect: aspectWords(aspect),
     photo: style,
     mockup,
   };
 }
 
-export function depthMaskFromLegacy(depth) {
-  return {
-    id: DEPTH_MASK_ID,
-    kind: "depth",
-    v: 1,
-    feather: depth?.feather ?? DEFAULT_FEATHER,
-    model: depth?.modelKey ? { key: depth.modelKey, name: depth.modelName ?? null } : null,
-  };
-}
+const depthMaskFromLegacy = (depth) => depthMask({
+  feather: depth?.feather,
+  model: depth?.modelKey ? { key: depth.modelKey, name: depth.modelName ?? null } : null,
+});
 
-// The background. What a kind does not use stays on it: going back to a gradient
-// finds the one the user had (ArtboardSection). { color } alone is the solid
-// colour a template gave; it comes back written out.
-export function fillFromLegacy(bg) {
-  if (!bg) return null;
-  const { mode, ...rest } = bg;
-  if (mode === "palette" || mode === "blur") return { ...rest, kind: "derived", from: PHOTO_ID, mode };
-  return { ...rest, kind: mode === "gradient" ? "gradient" : "solid" };
-}
-
-/** And back. */
+/** The background, as frameCommands.fillOfBg has it, and back. */
 export function fillToLegacy(fill) {
   if (!fill) return null;
-  const { kind, from: _from, mode, ...rest } = fill;
-  return { ...rest, mode: kind === "derived" ? mode : kind };
+  const { kind: _kind, from: _from, mode: _mode, ...rest } = fill;
+  return { ...rest, mode: backgroundMode(fill) };
 }
 
