@@ -1,0 +1,95 @@
+name: E2E on request
+
+# Some of the Electron specs, on another machine than the one being worked on:
+# every spec opens the app's window and takes the focus. `npm run e2e:remote`
+# in apps/desktop starts this, waits for it and prints what the specs said
+# (scripts/e2e-remote.mjs). The whole suite is quality.yml's, on a pull request.
+#
+# A job here is in the same line as quality.yml's for the Mac mini and the
+# Windows PC, so two runs never share a desktop, and route-e2e.mjs counts it
+# when it looks for an idle machine.
+#
+# Only someone who can write to the repository can start it. The code it runs
+# is the caller's, so it gets no more than read access.
+run-name: E2E on request ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: The request's name, which the script finds this run by
+        required: true
+        type: string
+      sha:
+        description: The commit to test
+        required: true
+        type: string
+      runner:
+        required: true
+        type: choice
+        options: [afterframe-mini, macos-15, afterframe-windows, windows-latest]
+      args:
+        description: Playwright's arguments, as a JSON array
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      # Keep LF line endings. As variables, not `git config --global`: that
+      # would stay behind on the PC, where people work too.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      # The PC is a development machine too: specs run by hand over SSH go
+      # through this scheduled task (docs/developer-setup.md).
+      - name: Wait for specs run by hand on the PC
+        if: runner.environment == 'self-hosted' && runner.os == 'Windows'
+        run: |
+          for ($i = 0; (Get-ScheduledTask 'AfterFrame specs' -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) {
+            if ($i -eq 0) { 'Someone is running specs on the desktop.' }
+            if ($i -ge 180) { throw 'They still are after 15 minutes.' }
+            Start-Sleep 5
+          }
+          exit 0
+      # Without docs/assets, the site's pictures: most of the checkout, and no
+      # spec or build reads them.
+      - name: Check out the commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          sparse-checkout: |
+            /*
+            !/docs/assets/
+          sparse-checkout-cone-mode: false
+      - name: Prepare the machine
+        uses: ./.github/actions/e2e-setup
+      # As in quality.yml: a cursor left inside the windows moves things there.
+      - name: Park the cursor
+        if: runner.os == 'macOS'
+        run: osascript -l JavaScript .github/scripts/park-cursor.js
+      - name: Run the specs
+        env:
+          E2E_ARGS: ${{ inputs.args }}
+          # Both as in quality.yml.
+          AFTERFRAME_E2E_LAYERS_PANEL: ${{ runner.os == 'macOS' && 'open' || '' }}
+          AFTERFRAME_E2E_DPR: ${{ inputs.runner == 'afterframe-windows' && '1' || '' }}
+        run: node apps/desktop/scripts/e2e-remote.mjs --on-this-runner
+      # Also when they pass: some specs leave pictures to look at.
+      - name: Upload what the specs left
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-on-request
+          path: apps/desktop/e2e/.artifacts/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 3

@@ -17,6 +17,20 @@ const path = require("node:path");
 const { defineConfig } = require("@playwright/test");
 const { otherShards } = require("./scripts/lib/e2e-shards.cjs");
 
+// On a computer someone is working at, the specs run on another one: each opens
+// the app's window and takes the focus. Its owner sets this for the agents
+// there (docs/developer-setup.md, "E2E on another machine"); nothing in the
+// repository does.
+if (process.env.AFTERFRAME_E2E_REMOTE_ONLY === "1" && process.env.AFTERFRAME_E2E_HERE !== "1" && !process.argv.includes("--list")) {
+  throw new Error(
+    "E2E doesn't run on this computer: its windows would interrupt the person using it.\n" +
+    "Run the specs on another machine, from apps/desktop:\n\n" +
+    "  npm run e2e:remote -- <spec>            a Mac\n" +
+    "  npm run e2e:remote -- windows <spec>    Windows\n\n" +
+    "Only when the user asks for a run here: AFTERFRAME_E2E_HERE=1.",
+  );
+}
+
 const testDir = path.join(__dirname, "e2e");
 const excluded = ["**/.artifacts/**", ...otherShards(testDir, process.env.AFTERFRAME_E2E_SHARD)];
 

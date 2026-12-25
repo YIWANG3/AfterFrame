@@ -86,7 +86,48 @@ and no job on it within 24 hours, the suite goes to GitHub. Run one with
 The PC is a development machine too, and its runner works in the signed-in
 desktop. A spec run by hand while CI is on it shares the screen, the focus
 and port 42100 with it. Stop the task "AfterFrame CI runner" first, or unset
-the variable, and start it again afterwards.
+the variable, and start it again afterwards. Or run the spec with
+`npm run e2e:remote -- windows`, below, which takes its turn.
+
+#### E2E on another machine
+
+Every spec opens the app's window and takes the focus, which stops whoever is
+working at the computer. From `apps/desktop`:
+
+```bash
+npm run e2e:remote -- 227-cutout 173-preview    # on a Mac
+npm run e2e:remote -- windows 14-video          # on Windows
+npm run e2e:remote -- both 76-file -g "Trash"   # on each, side by side
+```
+
+It takes `git` and `gh`, signed in with write access to the repository; no SSH
+to the machines. It pushes the checkout to `refs/e2e/<id>`, starts
+`.github/workflows/e2e-on-request.yml`, prints the failures and the summary,
+and exits as the specs did. What they left, with the whole output, is in
+`e2e/.artifacts/remote/<id>/` for three days.
+
+- **What is sent:** the commits, and the uncommitted changes to files git
+  tracks. It lists the untracked files under `apps/` and `services/` that it
+  leaves out. The repository is public, so anyone can read what is sent.
+  The ref is deleted when the run ends; the commit still opens at its address.
+- **Where it runs:** on the Mac mini, after whatever it is running (a whole
+  suite takes about 25 minutes), and at GitHub only when the mini is offline:
+  GitHub's Macs often have no room. On Windows, on the PC when idle and at
+  GitHub when not. `--on ours` and `--on github` choose. On ours, the specs
+  that skip themselves under CI (`17-watched-dirs`, `23-map` and others) run.
+- **The desktop is never shared:** GitHub gives each of our machines one job at
+  a time, a pull request's suite included. These short runs don't count as
+  busy when a suite looks for a machine: it waits behind them.
+
+On a computer one works at, set `AFTERFRAME_E2E_REMOTE_ONLY=1` for the agents
+there, in `~/.claude/settings.json`:
+
+```json
+{ "env": { "AFTERFRAME_E2E_REMOTE_ONLY": "1" } }
+```
+
+Playwright then refuses to start, and names the command above.
+`AFTERFRAME_E2E_HERE=1` lets one run through.
 
 To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
 for that command. The prefix picks the timing estimates. Playwright still

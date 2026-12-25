@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { OUTPUT_STARTS, POOLS, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput } from "./e2e-remote.mjs";
+
+test("the arguments: a Mac unless told otherwise, and specs by any path", () => {
+  assert.deepEqual(parseArguments(["227-cutout"]), { systems: ["mac"], on: "any", args: ["227-cutout"] });
+  assert.deepEqual(parseArguments(["windows", "14-video", "--on", "ours", "-g", "a clip"]), { systems: ["windows"], on: "ours", args: ["14-video", "-g", "a clip"] });
+  assert.deepEqual(parseArguments(["both", "apps/desktop/e2e/76-file-lifecycle.spec.js", "e2e/14-video.spec.js:20"]).args, ["76-file-lifecycle.spec.js", "14-video.spec.js:20"]);
+  assert.throws(() => parseArguments(["mac"]), /Name the specs/);
+  assert.throws(() => parseArguments(["-g", "a title"]), /Name the specs/);
+  assert.throws(() => parseArguments(["14-video", "--on", "studio"]), /--on takes/);
+});
+
+test("the machine: ours, waited for on the Mac; Windows goes to GitHub when the PC is busy", () => {
+  const pick = (system, state) => chooseMachine(POOLS[system], { on: "any", online: true, busy: false, ...state }).runner;
+  assert.equal(pick("mac"), "afterframe-mini");
+  assert.equal(pick("mac", { busy: true }), "afterframe-mini");
+  assert.equal(pick("mac", { online: false }), "macos-15");
+  assert.equal(pick("mac", { on: "github" }), "macos-15");
+  assert.equal(pick("windows"), "afterframe-windows");
+  assert.equal(pick("windows", { busy: true }), "windows-latest");
+  assert.equal(pick("windows", { busy: true, on: "ours" }), "afterframe-windows");
+  assert.throws(() => pick("mac", { on: "ours", online: false }), /offline/);
+});
+
+test("a request's name tells how old it is", () => {
+  const now = Date.parse("2026-12-25T00:00:00Z");
+  const id = requestId(now);
+  assert.equal(isStale(id, now + 2 * 86_400_000), false);
+  assert.equal(isStale(id, now + 4 * 86_400_000), true);
+  assert.equal(isStale(`${id}-mac`, now + 4 * 86_400_000), true, "a result folder's name");
+  assert.equal(isStale("something-else", now), false);
+});
+
+test("the snapshot has the uncommitted changes, and moves neither the branch nor the index", () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "e2e-snapshot-"));
+  try {
+    const git = (args, env = {}) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: folder, encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git(["init", "--quiet"]);
+    mkdirSync(path.join(folder, "apps"));
+    writeFileSync(path.join(folder, "apps", "kept.js"), "1\n");
+    git(["add", "."]);
+    git(["commit", "--quiet", "-m", "first"]);
+    const head = git(["rev-parse", "HEAD"]);
+    assert.deepEqual(snapshot(git), { sha: head, uncommitted: false, untracked: [] });
+
+    writeFileSync(path.join(folder, "apps", "kept.js"), "2\n");
+    writeFileSync(path.join(folder, "apps", "added.js"), "3\n");
+    git(["add", "apps/added.js"]);
+    writeFileSync(path.join(folder, "apps", "private.txt"), "4\n");
+    const before = git(["status", "--porcelain"]);
+    const { sha, uncommitted, untracked } = snapshot(git);
+    assert.equal(uncommitted, true);
+    assert.deepEqual(untracked, ["apps/private.txt"]);
+    assert.equal(git(["show", `${sha}:apps/kept.js`]), "2");
+    assert.equal(git(["show", `${sha}:apps/added.js`]), "3");
+    assert.throws(() => git(["show", `${sha}:apps/private.txt`]));
+    assert.equal(git(["rev-parse", `${sha}^`]), head);
+    assert.equal(git(["rev-parse", "HEAD"]), head);
+    assert.equal(git(["status", "--porcelain"]), before);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the specs' output is read out of the job's log", () => {
+  const at = "2026-12-25T01:02:03.1234567Z ";
+  const log = [
+    "\uFEFF" + at + "##[group]Run node apps/desktop/scripts/e2e-remote.mjs --on-this-runner",
+    at + "##[endgroup]",
+    at + OUTPUT_STARTS,
+    at + "Running 2 tests using 1 worker",
+    at + "  ✓  1 [electron] › e2e/14-video.spec.js:20:1 › plays (2.1s)",
+    at + "  ok 2 [electron] > e2e\\14-video.spec.js:30:1 > stops (2.1s)",
+    at + "  x  3 [electron] > e2e\\14-video.spec.js:40:1 > seeks (2.1s)",
+    at + "  1 failed",
+    at + "##[error]Process completed with exit code 1.",
+    at + "Post job cleanup.",
+  ].join("\r\n");
+  const output = specsOutput(log);
+  assert.match(output, /^Running 2 tests/);
+  assert.match(output, /1 failed$/);
+  assert.equal(digest(output), "Running 2 tests using 1 worker\n  x  3 [electron] > e2e\\14-video.spec.js:40:1 > seeks (2.1s)\n  1 failed");
+  assert.equal(digest("a\nb\nc", 2), "… 1 lines before these\nb\nc");
+  assert.equal(specsOutput(at + "npm error"), null);
+});

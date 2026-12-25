@@ -1,0 +1,109 @@
+// What scripts/e2e-remote.mjs decides and reads, without the calls to git and
+// GitHub around it.
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { MAC, WINDOWS } from "../../../../.github/scripts/route-e2e.mjs";
+
+export const POOLS = { mac: MAC, windows: WINDOWS };
+
+// The line the specs' output starts after, in the job's log.
+export const OUTPUT_STARTS = "===== the specs' output =====";
+
+export const USAGE = `Runs Electron specs on another machine and prints what they said.
+
+  npm run e2e:remote -- [mac|windows|both] [--on ours|github] <spec> [playwright arguments]
+
+  npm run e2e:remote -- 227-cutout 173-preview     on a Mac
+  npm run e2e:remote -- windows 14-video           on Windows
+  npm run e2e:remote -- both 76-file -g "Trash"    on each
+
+It sends this checkout as it is: its commits and the changes to files git
+tracks. The Mac mini runs them, after what it is at (a whole suite takes 25
+minutes); on Windows the PC when idle, GitHub's machine when not. --on github
+and --on ours choose. The whole suite is what a pull request runs.`;
+
+export function parseArguments(argv) {
+  const rest = [...argv];
+  let systems = ["mac"];
+  if (rest[0] === "both") systems = ["mac", "windows"];
+  else if (POOLS[rest[0]]) systems = [rest[0]];
+  if (rest[0] === "both" || POOLS[rest[0]]) rest.shift();
+  let on = "any";
+  const at = rest.indexOf("--on");
+  if (at >= 0) {
+    on = rest[at + 1];
+    if (on !== "ours" && on !== "github") throw new Error("--on takes ours or github");
+    rest.splice(at, 2);
+  }
+  // A path as one completes it on this machine is a pattern that matches
+  // nothing on the other system: "e2e/14-video.spec.js", with Windows's "\".
+  const args = rest.map((arg) => arg.replace(/^(?:\.\/)?(?:apps\/desktop\/)?e2e\/(?=\d)/, ""));
+  if (!args.some((arg) => /^\d/.test(arg))) throw new Error("Name the specs to run, by number or file name");
+  return { systems, on, args };
+}
+
+// online / busy: of our machine of this system. A busy mini is waited for:
+// of 67 Mac jobs sent to GitHub, 28 never got a machine and a tenth of the
+// others waited over 28 minutes (2026-12-22 to 24). It has Windows machines
+// enough.
+export function chooseMachine(pool, { on, online, busy }) {
+  const ours = { ours: true, runner: pool.label, name: pool.oursLong, args: pool.args.split(" ") };
+  const github = { ours: false, runner: pool.hostedLabel, name: pool.hosted, args: ["--retries=1"] };
+  if (on === "github") return github;
+  if (!online) {
+    if (on === "ours") throw new Error(`${pool.oursLong} is offline`);
+    return { ...github, why: `${pool.oursLong} is offline` };
+  }
+  if (!busy) return ours;
+  if (on === "ours" || pool.hostedLimit !== Infinity) return { ...ours, why: "busy, so this waits for its turn" };
+  return { ...github, why: `${pool.oursLong} is busy` };
+}
+
+// A request's name starts with when it was made, so what an interrupted one
+// left can be told by its name.
+export function requestId(now = Date.now()) {
+  return `${now.toString(36)}-${Math.random().toString(36).slice(2, 6).padEnd(4, "0")}`;
+}
+
+export function isStale(id, now = Date.now()) {
+  const made = /^[a-z0-9]{8}-[a-z0-9]{4}(?:-mac|-windows)?$/.test(id) ? parseInt(id.slice(0, 8), 36) : NaN;
+  return now - made > 3 * 24 * 60 * 60 * 1000;
+}
+
+// The checkout as it is, as a commit: HEAD, or a commit on top of it with the
+// changes to tracked files and what was added to the index. Made with a copy
+// of the index, so neither the branch nor what is staged moves. Files git
+// doesn't track are left out and listed: the repository is public.
+export function snapshot(git) {
+  const untracked = git(["ls-files", "--others", "--exclude-standard", "--full-name", "--", ":/apps", ":/services"]).split("\n").filter(Boolean);
+  const head = git(["rev-parse", "HEAD"]);
+  const folder = mkdtempSync(path.join(tmpdir(), "e2e-remote-"));
+  try {
+    const env = { GIT_INDEX_FILE: path.join(folder, "index") };
+    copyFileSync(git(["rev-parse", "--path-format=absolute", "--git-path", "index"]), env.GIT_INDEX_FILE);
+    git(["add", "--update", ":/"], env);
+    const tree = git(["write-tree"], env);
+    if (tree === git(["rev-parse", "HEAD^{tree}"])) return { sha: head, uncommitted: false, untracked };
+    return { sha: git(["commit-tree", tree, "-p", head, "-m", "E2E on request: uncommitted changes"]), uncommitted: true, untracked };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// The specs' part of a job's log, without GitHub's time before each line.
+export function specsOutput(log) {
+  const lines = log.replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ""));
+  const start = lines.lastIndexOf(OUTPUT_STARTS);
+  if (start < 0) return null;
+  const end = lines.findIndex((line, i) => i > start && /^##\[(?:group|error)\]/.test(line));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
+}
+
+// What to print of it: all but the passing tests' own lines, and the end when
+// that is still long.
+export function digest(output, limit = 200) {
+  const lines = output.split("\n").filter((line) => !/^\s*(?:✓|ok)\s+\d+ \[/.test(line));
+  if (lines.length <= limit) return lines.join("\n").trim();
+  return [`… ${lines.length - limit} lines before these`, ...lines.slice(-limit)].join("\n");
+}
