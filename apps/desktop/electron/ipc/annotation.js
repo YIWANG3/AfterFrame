@@ -23,6 +23,7 @@ function register({
   updateCatalogSettings,
   readAppSettings,
   updateAppSettings,
+  appSettingsWritten,
   tokens: {
     encryptProviderConfig, decryptToken, getStoredProviderConfigWithMigration,
     providerCredentials, setStoredProviderConfig, deleteStoredProviderConfig,
@@ -108,7 +109,9 @@ function register({
   }
 
   // ── Settings (annotation-specific subtree under aiAnnotation) ────────────
+  // Settings can be opened again while its last change is still being written.
   ipcMain.handle("workspace:get-annotation-settings", async () => {
+    await appSettingsWritten();
     const settings = readAppSettings();
     return settings?.aiAnnotation ?? {};
   });
