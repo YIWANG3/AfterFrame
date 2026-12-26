@@ -66,4 +66,11 @@ test("a schema-5 catalog opens, migrates to the current schema and keeps its ass
   const tables = query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");
   expect(tables).toContain("image_lookup_registry");
   expect(tables).not.toContain("export_lookup_registry");
+
+  // The copy made before the upgrade, whole and under its own name: the way
+  // back to the version the catalog came from.
+  const copy = path.join(ctx.catalogDir, "catalog.sqlite3.schema5.bak");
+  expect(sqlite(copy, "SELECT schema_version FROM catalog_info")).toBe("5");
+  expect(sqlite(copy, "PRAGMA integrity_check")).toBe("ok");
+  expect(fs.existsSync(`${copy}.partial`)).toBe(false);
 });

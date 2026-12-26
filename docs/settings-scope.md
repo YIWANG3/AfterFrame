@@ -181,7 +181,7 @@ restores its approval unless it was revoked or replaced.
 The import remembers the approval in effect when it was requested. Only
 photos and videos inserted by that import qualify, including those already
 added when an import is stopped. Switching the setting off prevents future
-jobs. Stop a running job in Activity. Already sent previews cannot be recalled.
+jobs. Stop a running job in Background Activity. Already sent previews cannot be recalled.
 
 ## Follow-up decisions
 

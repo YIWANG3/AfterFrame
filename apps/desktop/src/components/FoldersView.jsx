@@ -85,7 +85,7 @@ export default function FoldersView({
   onRenameFolder,
   // (ids) → asks, deletes, and resolves true when they are gone (App.jsx deleteFolders).
   onDeleteFolders,
-  onAnnotateFolder,
+  onAnnotateFolders,
   // (collectionId, "copy" | "move"): its photos' files to a folder on disk
   // (hooks/useCollectionTransfer.js). Absent where there is no file system.
   onTransferFolder,
@@ -188,10 +188,6 @@ export default function FoldersView({
     if (await onDeleteFolders?.(ids)) clearSelection();
   }
 
-  function annotateFolders(ids) {
-    for (const id of ids) onAnnotateFolder?.(id);
-  }
-
   // In the page's order, so they keep it in their new place. Only the topmost
   // of them move (folderTree.js topmostIds); the hook toasts a failure.
   async function moveFolders(ids, parentId) {
@@ -233,7 +229,7 @@ export default function FoldersView({
         { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "copy") },
         { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "move") },
       ] : []),
-      ...(canAnnotate ? [{ key: "annotate", icon: Sparkles, label: single ? t("folders.annotateFolder") : t("folders.annotateHint"), onClick: () => annotateFolders(targets) }] : []),
+      ...(canAnnotate ? [{ key: "annotate", icon: Sparkles, label: single ? t("folders.annotateFolder") : t("folders.annotateHint"), onClick: () => onAnnotateFolders?.(targets) }] : []),
       { key: "delete", icon: Trash2, label: single ? t("folders.delete") : t("folders.deleteConfirmActionMany", { count: targets.length }), danger: true, onClick: () => void deleteFolders(targets) },
     ];
   };
@@ -647,7 +643,7 @@ export default function FoldersView({
           onClear={clearSelection}
         >
           {canAnnotate && (
-            <Button variant="secondary" size="sm" title={t("folders.annotateHint")} onClick={() => annotateFolders(selected)}>
+            <Button variant="secondary" size="sm" title={t("folders.annotateHint")} onClick={() => onAnnotateFolders?.(selected)}>
               <Sparkles className="mr-1.5 h-3 w-3" />{t("folders.annotate")}
             </Button>
           )}

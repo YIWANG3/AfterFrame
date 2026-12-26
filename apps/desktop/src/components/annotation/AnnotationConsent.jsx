@@ -134,7 +134,7 @@ export default function AnnotationConsent({ request, suspended, onClose, onConne
                     <p>{sample.tags.join(" · ")}</p>
                   </div>}
                   <p className="break-words font-medium text-text">{t("consent.recipient", { name: review.recipient, count: review.count })}</p>
-                  <p>{t("consent." + (single ? "single" : payload.scope))} {t(payload.onlyMissing ? "consent.missing" : "consent.replace")}</p>
+                  <p>{t("consent." + (single ? "single" : Array.isArray(payload.collectionId) ? "collections" : payload.scope))} {t(payload.onlyMissing ? "consent.missing" : "consent.replace")}</p>
                   <p>{t(api.capabilities.web ? "consent.webPrivacy" : "consent.privacy")}</p>
                   <p>{t(provider.type === "chatgpt" ? "consent.plan" : "consent.fees")} {t("consent.once")}</p>
                 </>

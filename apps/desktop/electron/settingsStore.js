@@ -68,6 +68,13 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
     return run;
   }
 
+  // Resolves once the updates queued so far have been written (or have
+  // failed, which is logged and never rejects here). readAppSettings() reads
+  // the file as it is: a caller that must see a change just made waits first.
+  function appSettingsWritten() {
+    return appWriteQueue;
+  }
+
   function catalogSettingsPath(catalogPath) {
     return catalogPath ? path.join(path.resolve(catalogPath), "settings.json") : null;
   }
@@ -103,6 +110,7 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
   return {
     readAppSettings,
     updateAppSettings,
+    appSettingsWritten,
     readCatalogSettings,
     updateCatalogSettings,
   };

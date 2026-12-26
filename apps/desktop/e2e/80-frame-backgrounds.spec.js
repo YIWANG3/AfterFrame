@@ -860,6 +860,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     const [before, blurred] = [await steps(), await state()];
     await bgSwatch().click();
     await expect(bgPicker()).toBeVisible();
+    await expect(window.getByTestId("color-picker-opacity-slider")).toHaveCount(0); // a colour is opaque
 
     const seen = await dragOver(square(), [[0.2, 0.8], [0.4, 0.6], [0.7, 0.3], [0.9, 0.05], [1.2, -0.2]]);
     expect(new Set(seen).size, "each move shows").toBe(5);

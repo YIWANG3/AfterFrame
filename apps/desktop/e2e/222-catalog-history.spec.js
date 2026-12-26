@@ -3,8 +3,37 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { DatabaseSync } = require("node:sqlite");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
+
+// File > Open Catalog…, the native picker answering with `picked`.
+async function openFromMenu(app, picked) {
+  await app.evaluate(({ dialog, Menu }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    const menu = Menu.getApplicationMenu().items.find((i) => i.label === "File");
+    menu.submenu.items.find((i) => i.label === "Open Catalog…").click();
+  }, picked);
+}
+
+// The seeded library at `target` as a write that was cut off leaves it on a
+// network volume, where SQLite has no WAL: half in the file, and the journal
+// that undoes it beside it.
+function interruptedLibrary(target) {
+  const whole = `${target}-whole`;
+  fs.cpSync(path.join(__dirname, "fixtures", "test-catalog.afcatalog"), whole, { recursive: true });
+  const db = new DatabaseSync(path.join(whole, "catalog.sqlite3"));
+  try {
+    db.exec(`PRAGMA journal_mode=DELETE; PRAGMA cache_size=1; BEGIN; CREATE TABLE half_written(data BLOB);
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) INSERT INTO half_written SELECT zeroblob(4000) FROM n`);
+    fs.cpSync(whole, target, { recursive: true });
+  } finally { db.close(); }
+  const left = path.join(target, "catalog.sqlite3");
+  const reader = new DatabaseSync(left, { readOnly: true });
+  try { expect(() => reader.prepare("SELECT * FROM catalog_info"), "only a connection that writes can undo it").toThrow("readonly"); } finally { reader.close(); }
+  return left;
+}
 
 test("search, pin, relocate and forget catalogs without changing their files", async ({}, testInfo) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-history-"));
@@ -70,5 +99,59 @@ test("restore a settings-only catalog and reject a missing ordinary folder witho
     expect(result.map((entry) => entry.path)).toEqual([last]);
     expect(result[0].opened).toBeGreaterThan(0);
     expect(fs.existsSync(unrelated + ".afcatalog")).toBe(false);
+  } finally { await closeApp(app, root); }
+});
+
+test("a library whose last write was interrupted on a network volume opens, at launch and from the menu", async () => {
+  test.slow();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-journal-"));
+  const [last, other] = ["Trip.afcatalog", "Archive.afcatalog"].map((name) => path.join(root, name));
+  const databases = [interruptedLibrary(last), interruptedLibrary(other)];
+  fs.mkdirSync(path.join(root, "afterframe"));
+  fs.writeFileSync(path.join(root, "afterframe/settings.json"), JSON.stringify({ lastCatalogPath: last }));
+  const { app, window } = await launchApp({ testName: "journal", withCatalog: false, reuseUserDataDir: root });
+  try {
+    await expect(window.getByText("Trip.afcatalog", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
+    await openFromMenu(app, other);
+    await expect(window.getByText("Archive.afcatalog", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
+    for (const db of databases) {
+      expect(sqlite(db, "SELECT count(*) FROM sqlite_master WHERE name = 'half_written'"), "the cut-off write is undone").toBe("0");
+      expect(fs.existsSync(`${db}-journal`)).toBe(false);
+    }
+  } finally { await closeApp(app, root); }
+});
+
+test("a folder that is no catalog is refused in words, and the open catalog stays", async () => {
+  test.slow();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-refused-"));
+  const photos = path.join(root, "Photos");
+  fs.mkdirSync(photos);
+  let { app, window } = await launchApp({ testName: "refused", reuseUserDataDir: root });
+  try {
+    await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
+    await openFromMenu(app, photos);
+    await expect(window.getByTestId("toast-card")).toContainText("Couldn’t open the catalog. Check the folder and try again.");
+    await expect(window.getByText("test-catalog.afcatalog", { exact: true })).toBeVisible();
+    await expect(galleryCards(window)).toHaveCount(14);
+    await closeApp(app);
+
+    // The welcome page's button, in Chinese. The settings file is what tells
+    // this profile from a new one, which would start in setup.
+    fs.mkdirSync(path.join(root, "afterframe"), { recursive: true });
+    fs.writeFileSync(path.join(root, "afterframe/settings.json"), JSON.stringify({ locale: "zh-CN" }));
+    ({ app, window } = await launchApp({ testName: "refused-welcome", noCatalog: true, reuseUserDataDir: root }));
+    await app.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, photos);
+    await window.getByRole("button", { name: "打开已有…", exact: true }).click();
+    const toast = window.getByTestId("toast-card");
+    await expect(toast).toContainText("无法打开图库，请检查文件夹后重试。");
+    await toast.getByRole("button").click();
+    // Setup says it in place, and only there.
+    await window.getByRole("button", { name: "首次设置", exact: true }).click();
+    await window.getByRole("button", { name: "打开已有…", exact: true }).click();
+    await expect(window.getByRole("alert")).toHaveText("无法打开图库，请检查文件夹后重试。");
+    await expect(toast).toHaveCount(0);
+    expect(fs.existsSync(`${photos}.afcatalog`)).toBe(false);
   } finally { await closeApp(app, root); }
 });

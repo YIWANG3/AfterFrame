@@ -233,6 +233,9 @@ class NestedCollectionTests(unittest.TestCase):
         self.assertEqual(count_assets_for_annotation(c, collection_id=self.trips, include_descendants=True), 4)
         annotate = list_assets_for_annotation(c, collection_id=self.japan, include_descendants=True)
         self.assertEqual(sorted(row["asset_id"] for row in annotate), ["image_a", "image_b", "image_c"])
+        # Several at once: a photo of both, or of one inside the other, comes once.
+        several = list_assets_for_annotation(c, collection_id=[self.japan, self.trips, self.other], include_descendants=True)
+        self.assertEqual(sorted(row["asset_id"] for row in several), ["image_a", "image_b", "image_c", "image_d", "image_e"])
 
     def test_the_in_collection_facet_can_take_the_subtree(self):
         rules = normalize_rules({"filters": {"in_collection": self.trips, "in_collection_descendants": True}})

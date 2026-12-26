@@ -51,6 +51,24 @@ test("a legacy provider works before the first edit and after a preferences-only
   assert.equal(await service.hasProvider(), true);
 });
 
+// Settings can be closed and opened again while its last change is being written.
+test("reading the settings waits for the saves already queued, and a failed one doesn't fail it", async (t) => {
+  const { invoke, file } = await fixture(t);
+  const saves = [invoke("save-annotation-settings", { maxWorkers: 5 }), invoke("save-annotation-settings", { maxTags: 9 })];
+  const read = await invoke("get-annotation-settings");
+  assert.deepEqual([read.maxWorkers, read.maxTags], [5, 9]);
+  await Promise.all(saves);
+
+  const rename = fs.promises.rename;
+  t.mock.method(fs.promises, "rename", async (from, to) => {
+    if (to === file) throw new Error("Simulated disk failure");
+    return rename(from, to);
+  });
+  const failed = assert.rejects(invoke("save-annotation-settings", { maxWorkers: 2 }), /disk failure/);
+  assert.equal((await invoke("get-annotation-settings")).maxWorkers, 5);
+  await failed;
+});
+
 test("a manual batch needs the reviewed library, selection and resolved recipient before starting", async (t) => {
   let busy = true;
   const created = [];

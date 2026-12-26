@@ -20,7 +20,7 @@ const HOST_KEYS = [
   // Environment
   "platform", "isPackaged", "rootDir", "resourcesPath", "nativeBin", "sidecarSrc", "getUserDataPath", "t",
   // Settings files (./settingsStore.js)
-  "getAppSettingsPath", "readAppSettings", "updateAppSettings", "readCatalogSettings", "updateCatalogSettings",
+  "getAppSettingsPath", "readAppSettings", "updateAppSettings", "appSettingsWritten", "readCatalogSettings", "updateCatalogSettings",
   // The open catalog (./catalog.js) and the sidecar: verb layer, detached jobs, root registration
   "catalog", "commands", "launchSidecarJob", "registerRoots",
   // Background tasks (./tasks.js), credentials (./tokens.js), media:// and the range server (./media),

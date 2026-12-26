@@ -118,8 +118,9 @@ function annotationJob({
   pushIf(argv, "--base-url", baseUrl);
   if (reannotate === true) argv.push("--reannotate");
   if (Array.isArray(assetIds) && assetIds.length) argv.push("--asset-ids", assetIds.map(String).join(","));
-  pushIf(argv, "--collection-id", collectionId);
-  if (collectionId && includeDescendants) argv.push("--include-descendants");
+  const collections = [].concat(collectionId || []);
+  for (const id of collections) argv.push("--collection-id", String(id));
+  if (collections.length && includeDescendants) argv.push("--include-descendants");
   for (const importJobId of Array.isArray(importJobIds) ? importJobIds.filter(Boolean) : []) {
     argv.push("--import-job-id", String(importJobId));
   }
