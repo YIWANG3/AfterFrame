@@ -76,6 +76,17 @@ function notifySettingsChanged(settings) {
   window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }));
 }
 
+// Apply bridge replies in the order of the user's changes. One failed
+// request must not prevent the next one from running. The queue outlives the
+// panel: closing Settings leaves the changes not sent yet in it, and a panel
+// opened meanwhile reads after them.
+let requests = Promise.resolve();
+function enqueue(operation) {
+  const result = requests.then(operation);
+  requests = result.catch(() => {});
+  return result;
+}
+
 export default function AnnotationSettings({ catalogPath, initialConnection, onReturn }) {
   const { t } = useTranslation("settings");
   const [settings, setSettings] = useState(null);
@@ -91,12 +102,11 @@ export default function AnnotationSettings({ catalogPath, initialConnection, onR
   const [writeError, setWriteError] = useState(null);
   const saved = useRef(null);
   const pending = useRef(new Set());
-  const writes = useRef(Promise.resolve());
 
   useEffect(() => {
     if (loadFailed) return;
     let cancelled = false;
-    void api.getAnnotationSettings().then((stored) => {
+    void enqueue(() => api.getAnnotationSettings()).then((stored) => {
       if (cancelled) return;
       saved.current = annotationSettings(stored);
       setSettings(saved.current);
@@ -110,19 +120,11 @@ export default function AnnotationSettings({ catalogPath, initialConnection, onR
     setSettings(Object.assign({}, saved.current, ...pending.current));
   }
 
-  // Apply bridge replies in the order of the user's changes. One failed
-  // request must not prevent the next one from running.
-  function write(operation) {
-    const result = writes.current.then(operation);
-    writes.current = result.catch(() => {});
-    return result;
-  }
-
   async function persist(patch) {
     pending.current.add(patch);
     showPending();
     try {
-      saved.current = annotationSettings(await write(() => api.saveAnnotationSettings(patch)));
+      saved.current = annotationSettings(await enqueue(() => api.saveAnnotationSettings(patch)));
       setWriteError(null);
       notifySettingsChanged(saved.current);
     } catch {
@@ -152,7 +154,7 @@ export default function AnnotationSettings({ catalogPath, initialConnection, onR
     setEditing(null);
   }
   async function commitProvider(change) {
-    const next = await write(() => api.updateAnnotationProvider(change));
+    const next = await enqueue(() => api.updateAnnotationProvider(change));
     if (!Array.isArray(next?.providers)) throw new Error("Annotation provider was not saved.");
     saved.current = next;
     showPending();
