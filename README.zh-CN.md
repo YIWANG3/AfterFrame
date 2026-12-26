@@ -140,7 +140,7 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 
 - **AI 手写字（BYOK）**：生成任何字体都给不了的手写书法标题。内置 17 个风格预设（毛笔、钢笔签名、粉笔、马克笔、英文手写等，每个预设自带一张自产参考图），也可上传任意手写样例作为风格参考。完整 prompt 可见可改，长句按标点自动换行；结果在本地抠成透明贴纸，随时换纯色/渐变填充，无需重新生成。支持 Gemini、GPT Image、Seedream（火山方舟）、即梦
 
-![AI 手写字（英文界面）](docs/assets/en/editor-handwriting.webp)
+![AI 手写字](docs/assets/cn/editor-handwriting.webp)
 
 ![四张使用 AI 手写字完成的夜景摄影作品（AfterFrame 制作）](docs/assets/editor-handwriting-gallery.jpg)
 
@@ -150,7 +150,7 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 
 - **深度感知文字**：本地 CoreML 深度推理（Depth Anything V2），让文字像 iPhone 锁屏壁纸一样落在主体后面。支持选择自定义模型，偏好设置自动持久化
 
-![深度感知文字（英文界面）](docs/assets/en/editor-text-depth.webp)
+![深度感知文字](docs/assets/cn/editor-text-depth.webp)
 
 - **贴纸**：一键从任意照片中抠出主体（macOS 14+ 使用 VisionKit），存入按 catalog 隔离的贴纸库，可选描边与阴影；再把贴纸作为图层放到其他照片上，也可以直接放回这张照片、正好盖在主体上，让文字到主体后面；深度、不透明度、旋转、描边（含透明度）、阴影、外发光控件与文字图层共用一套
 
@@ -160,9 +160,9 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 
 - **相框**：由 EXIF 驱动的品牌相机水印相框，在编辑器的画板面板里选，也可以点插入栏的「边框」。提供 20+ 预设（底栏、双 logo、竖排侧边条），也可把自己的边框存为模板；以哈苏、索尼、佳能、尼康、徕卡、富士、松下 Lumix、理光、宾得、适马、奥林巴斯 / OM System、飞思、大疆、Insta360、GoPro、苹果、小米、OPPO、vivo、一加、华为、荣耀等的真实品牌 logo 与配色渲染，另有一套简洁通用版。可导入自己的 logo（签名、工作室标志），也可给某个相机品牌或单个机型换上自己的 logo；机型代码显示为产品名（大疆 FC9184 显示为 DJI Air 3S），任何相机都能改名。自适应明暗对比、logo 颜色选择（原色 / 黑 / 白 / 灰 / 金）、文字与留白缩放，并可按原图分辨率导出。底色可以取自照片（照片自己的颜色，或者照片虚化），画布可以定比例（1:1、4:5、3:4、9:16），照片可以加圆角和阴影。**机模**把照片放进 75 款相机之一的屏幕里，默认按 EXIF 用拍这张照片的相机。**边框跟着照片重排**：裁剪、转向、镜像、改留白、换比例或换相机之后，边框按模板重新排，改过的字、拖过的 logo 和自己加的内容都留着。照片上的文字整个拖进留白，就成了边框的一部分
 
-![相框 · 哈苏字标（英文界面）](docs/assets/en/frame-hasselblad-louvre.webp)
+![相框 · 哈苏字标](docs/assets/cn/frame-hasselblad.webp)
 
-![相框 · 佳能底栏（英文界面）](docs/assets/en/frame-canon.webp)
+![相框 · 佳能底栏](docs/assets/cn/frame-canon.webp)
 
 ### 视频
 - 视频与照片一同索引：导入时探测时长、分辨率与编码，并自动生成封面帧
