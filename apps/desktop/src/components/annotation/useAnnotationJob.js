@@ -8,8 +8,10 @@ export default function useAnnotationJob(catalogPath) {
 
   const annotate = useCallback((assetIds, opts = {}) => {
     const ids = Array.isArray(assetIds) ? [...new Set(assetIds.filter(Boolean))] : [];
-    const scope = opts.scope || (opts.collectionId ? "collection" : "selection");
-    if (!catalogPath || (scope === "selection" && !ids.length) || (scope === "collection" && !opts.collectionId)) return;
+    // One request for all of them: a second would replace the first.
+    const collections = [...new Set([].concat(opts.collectionId || []))];
+    const scope = opts.scope || (collections.length ? "collection" : "selection");
+    if (!catalogPath || (scope === "selection" && !ids.length) || (scope === "collection" && !collections.length)) return;
     setRequest({
       catalogPath,
       single: opts.single,
@@ -17,7 +19,7 @@ export default function useAnnotationJob(catalogPath) {
         scope,
         onlyMissing: opts.onlyMissing !== false,
         assetIds: scope === "selection" ? ids : null,
-        collectionId: opts.collectionId || null,
+        collectionId: collections.length > 1 ? collections : collections[0] || null,
         includeDescendants: scope === "collection" && opts.includeDescendants !== false,
       },
     });

@@ -231,8 +231,8 @@ function register({
   // ── Batch annotation job ──────────────────────────────────────────────────
   // scope: "all" | "selection" | "collection"
   //   selection → opts.assetIds (multi-select)
-  //   collection → opts.collectionId (folder); opts.includeDescendants takes
-  //                the folders under it too
+  //   collection → opts.collectionId (a folder, or a list of them);
+  //                opts.includeDescendants takes the folders under it too
   // onlyMissing (default true) skips already-annotated assets; pass false to
   // re-annotate. Reads provider + annotation options from saved settings.
   // Shared by the IPC handler below and the MCP annotate_assets tool.

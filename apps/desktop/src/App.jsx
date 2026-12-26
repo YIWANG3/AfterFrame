@@ -2221,7 +2221,7 @@ export default function App() {
               onRenameFolder={workspace.renameCollection}
               onDeleteFolders={deleteFolders}
               onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
-              onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
+              onAnnotateFolders={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
               onTransferFolder={transferCollection}
               onExportPickList={exportCollectionList}
               onExportTree={onExportTree}

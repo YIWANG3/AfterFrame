@@ -40,6 +40,7 @@
     "single": "Just this photo.",
     "selection": "Only the selected items.",
     "collection": "This collection and its subcollections.",
+    "collections": "The selected collections and their subcollections.",
     "all": "This entire library.",
     "missing": "Already annotated items are skipped.",
     "replace": "Previous AI results will be replaced. Your own descriptions and tags stay.",

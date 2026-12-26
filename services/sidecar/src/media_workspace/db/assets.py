@@ -646,7 +646,7 @@ def list_assets_for_annotation(
     asset_type: str | None = "image",
     only_missing: bool = True,
     asset_ids: list[str] | None = None,
-    collection_id: str | None = None,
+    collection_id: str | list[str] | None = None,
     limit: int | None = None,
     include_descendants: bool = False,
     import_job_ids: list[str] | None = None,
@@ -656,8 +656,9 @@ def list_assets_for_annotation(
     - only_missing=True restricts to assets that have NO annotation row yet
       (the default for "annotate all" / "annotate un-annotated").
     - asset_ids scopes to an explicit selection (multi-select right-click).
-    - collection_id scopes to a folder/collection; include_descendants takes
-      the folders under it too.
+    - collection_id scopes to a folder/collection, or to several (a photo in
+      two of them comes once); include_descendants takes the folders under
+      them too.
     - import_job_ids scopes to the photos those imports added (annotating
       on import: import_followups.import_scope).
     Returns rows with asset_id, canonical_path, extension, and ready preview
@@ -672,7 +673,9 @@ def list_assets_for_annotation(
     params: list[object] = []
 
     if collection_id:
-        members_sql, members_params = members_subquery(scope_collection_ids(connection, collection_id, include_descendants))
+        roots = [collection_id] if isinstance(collection_id, str) else collection_id
+        scope = dict.fromkeys(found for root in roots for found in scope_collection_ids(connection, root, include_descendants))
+        members_sql, members_params = members_subquery(list(scope))
         where.append(members_sql)
         params.extend(members_params)
     # "image" (the default) means what the gallery shows as photos: images,
@@ -732,7 +735,7 @@ def count_assets_for_annotation(
     asset_type: str | None = "image",
     only_missing: bool = True,
     asset_ids: list[str] | None = None,
-    collection_id: str | None = None,
+    collection_id: str | list[str] | None = None,
     include_descendants: bool = False,
     import_job_ids: list[str] | None = None,
 ) -> int:

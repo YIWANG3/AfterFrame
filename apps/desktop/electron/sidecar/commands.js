@@ -788,6 +788,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
 
     // How many assets a batch annotation would touch, before starting it.
+    // collectionId: one collection, or a list of them.
     // importJobIds: the photos those imports added (annotating on import).
     annotationCount({ onlyMissing = true, assetIds, collectionId, includeDescendants, importJobIds, review } = {}) {
       const argv = ["annotation-count"];
@@ -795,8 +796,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       if (onlyMissing === false) argv.push("--reannotate");
       const ids = Array.isArray(assetIds) ? assetIds.filter(Boolean) : [];
       if (ids.length) argv.push("--asset-ids", ids.join(","));
-      if (collectionId) argv.push("--collection-id", String(collectionId));
-      if (collectionId && includeDescendants) argv.push("--include-descendants");
+      const collections = [].concat(collectionId || []);
+      for (const id of collections) argv.push("--collection-id", String(id));
+      if (collections.length && includeDescendants) argv.push("--include-descendants");
       for (const jobId of Array.isArray(importJobIds) ? importJobIds.filter(Boolean) : []) argv.push("--import-job-id", String(jobId));
       return callJson(argv).then((res) => res || { count: 0 });
     },
