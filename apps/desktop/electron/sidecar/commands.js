@@ -11,6 +11,11 @@ const { checkRecipe } = require("../../shared/editRecipe.mjs");
 // Also enforced by _cmd_check_sources in the sidecar.
 const CHECK_SOURCES_MAX = 500;
 
+// The whole database is copied before a schema upgrade: minutes for a large
+// catalog on a slow or network drive. Within a lane's 30 s each try would be
+// stopped and begin again, and such a catalog would never open.
+const UPGRADE_TIMEOUT_MS = 10 * 60_000;
+
 // Keep each --search=value in one argument. A fragment such as -NR-3
 // would otherwise be read as another option by argparse.
 // argv for the view a facet query is counted inside; shared by facet-values
@@ -419,9 +424,11 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
 
     // Startup migrations for catalogs written by older builds. Both are
-    // idempotent; callers treat failure as best-effort.
+    // idempotent; callers treat failure as best-effort. The first is the first
+    // command a catalog gets when it is opened, so a catalog from an older
+    // version is copied and upgraded while it runs (db/core.py).
     splitSharedAssets() {
-      return callJson(["split-shared-assets"]);
+      return callJson(["split-shared-assets"], UPGRADE_TIMEOUT_MS);
     },
 
     repairResourceSets() {

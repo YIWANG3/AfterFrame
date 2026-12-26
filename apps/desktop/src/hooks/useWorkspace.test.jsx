@@ -3,7 +3,7 @@
 // sheet, which needs every photo at once and asks for no further pages.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import api from "../api";
 import useWorkspace from "./useWorkspace";
 
@@ -20,6 +20,7 @@ vi.mock("../api", () => {
       getActiveJobs: async () => [], getImportStatus: async (jobId) => ({ jobId, status: "succeeded" }),
       getVerifyStatus: async () => ({ status: "succeeded" }),
       getPreviewSettings: nothing, onCatalogChanged: none, onMenuAction: none,
+      pickCatalog: nothing, switchCatalog: async () => ({ importJobId: null }),
       getSummary: nothing, browseImages: nothing, locateImageAsset: async () => ({ index: 399 }),
     },
   };
@@ -29,8 +30,9 @@ let root;
 let workspace;
 let library; // how many photos the catalog holds
 const reads = [];
+const pushToast = vi.fn();
 function Host({ dense = false }) {
-  workspace = useWorkspace({ dense, pushToast: vi.fn() });
+  workspace = useWorkspace({ dense, pushToast });
   return null;
 }
 const show = (props) => act(async () => root.render(<Host {...props} />));
@@ -64,6 +66,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   library = 400;
   reads.length = 0;
+  pushToast.mockClear();
   vi.spyOn(api, "getSummary").mockImplementation(async () => ({ browse_assets: library }));
   vi.spyOn(api, "browseImages").mockImplementation(async ({ offset = 0, limit, ids }) => {
     reads.push({ offset, limit, ids });
@@ -205,4 +208,45 @@ it("leaves the photo the user picked while an agent's photo was on its way, in t
   await answer.release();
   expect(cards()).toBe(400);
   expect(workspace.selectedAssetId).toBe("photo-380");
+});
+
+// File > Open Catalog… and the welcome page's button.
+describe("opening a catalog the user picks", () => {
+  const open = (picked) => {
+    vi.spyOn(api, "pickCatalog").mockResolvedValueOnce(picked);
+    return act(async () => { await workspace.openCatalog(); await vi.advanceTimersByTimeAsync(0); });
+  };
+
+  it("does nothing when the picker is cancelled", async () => {
+    const switched = vi.spyOn(api, "switchCatalog");
+    await open(null);
+    expect(switched).not.toHaveBeenCalled();
+    expect(pushToast).not.toHaveBeenCalled();
+    expect(cards()).toBe(180);
+  });
+
+  it("says when it is refused, and keeps the photos of the open one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(api, "switchCatalog").mockRejectedValueOnce(new Error("Catalog unavailable"));
+    await open("/Photos");
+    expect(pushToast.mock.calls).toEqual([[expect.objectContaining({ title: "setup.catalogFailed", tone: "error" })]]);
+    expect(cards()).toBe(180);
+  });
+
+  it("says nothing of one that another is opened over: main gives up its answers", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let giveUp;
+    vi.spyOn(api, "getInfo").mockImplementationOnce(() => new Promise((_answer, reject) => { giveUp = reject; }));
+    vi.spyOn(api, "pickCatalog").mockResolvedValueOnce("/a.afcatalog");
+    let first;
+    await act(async () => { first = workspace.openCatalog(); await vi.advanceTimersByTimeAsync(0); });
+    vi.spyOn(api, "switchCatalog").mockImplementationOnce(async () => {
+      giveUp(new Error("Error invoking remote method 'workspace:info': Error: catalog switched or reset while command was in flight: summary"));
+      await first;
+      return { importJobId: null };
+    });
+    await open("/b.afcatalog");
+    expect(pushToast).not.toHaveBeenCalled();
+    expect(cards()).toBe(180);
+  });
 });

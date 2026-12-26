@@ -87,10 +87,12 @@ def _upsert_asset_row(
 
     A re-import refreshes the file's stats and metadata and marks it present
     again. `app_rating` is the file's own stars (embedded, or its XMP
-    sidecar's; videos carry none): a first import starts from them, and a
-    re-import follows them only while the app's rating still is what the
-    file said last time (metadata_json.rating). A rating the user set or
-    cleared in the app differs from that, so it stays."""
+    sidecar's; videos carry none): a first import starts from them. A
+    re-import follows them only while nobody gave the photo a rating
+    (rating_origin is NULL: neither the user, 'user', nor a linked catalog,
+    its source id) and the app's rating still is what the file said last
+    time (metadata_json.rating). One the user set or cleared in the app
+    stays, also where it is the same as the file's."""
     connection.execute(
         """
         INSERT INTO assets (
