@@ -283,9 +283,13 @@ test.describe("Escape with a slider held", () => {
     },
     "the camera's exposure": {
       testId: "frame-mockup-exposure",
+      // The templates above the camera take the photo's shape as their pictures come, which
+      // moves the sliders below them: held only after that, or the press is beside it.
       open: async () => {
+        const made = await call("getFrameThumbsMade");
         await call("selectLayers", ["frame"]);
         await openTool(ctx.window, "inspect");
+        await expect.poll(() => call("getFrameThumbsMade"), { message: "the templates' pictures", timeout: 30_000 }).toBeGreaterThan(made);
       },
       value: async () => mockupOf(await state()).exposure,
     },
