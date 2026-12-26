@@ -325,6 +325,12 @@ row (`getAssetDetail`), as 140, 159 and 164 do. To compare saved files, use
 `inkApart` is how far apart two pictures are where either has ink: 184 reads
 the stage's words against the file's with it.
 
+A spec that composes as an input method does (CDP's `Input.imeSetComposition`)
+does it through `withIme` in `e2e/helpers/ime.js`: where another window takes
+the system's focus meanwhile, the system ends the composition, and that part of
+the test runs again from putting the text in, three times at the most. What
+goes wrong with the focus kept fails at once.
+
 The editor's save is held by a unit test, not only by e2e:
 `src/components/editor/render/saveDocument.calls.test.js` saves a fixed corpus
 of edits (`render/testing/saveCorpus.js`, 410 with the margins' and the
