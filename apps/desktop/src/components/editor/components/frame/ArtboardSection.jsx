@@ -196,6 +196,8 @@ export default function ArtboardSection({
               presets={COLOR_SWATCHES}
               availableModes={["solid", "gradient"]}
               mode={photoBg ? "solid" : bgMode}
+              // A colour is the whole artboard's, opaque; the stops of a gradient have theirs.
+              showOpacity={!photoBg && bgMode === "gradient"}
               // From the photo-colour background, "gradient" starts as an
               // editable copy of it, as it is now.
               onModeChange={(m) => {

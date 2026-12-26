@@ -24,7 +24,9 @@ const cutout = vi.hoisted(() => ({ cutoutPixels: null }));
 vi.mock("./cutoutLayer", () => ({ cutoutPixels: (...args) => cutout.cutoutPixels(...args) }));
 const baking = vi.hoisted(() => ({ bakeOutline: null }));
 vi.mock("./bakeOutline", async (original) => ({ ...(await original()), bakeOutline: (...args) => baking.bakeOutline(...args) }));
-vi.mock("../../../src/components/collage/ColorPickerPopover", () => ({ default: () => null }));
+// What the outline's colour picker was last given.
+const picker = vi.hoisted(() => ({ props: null }));
+vi.mock("../../../src/components/collage/ColorPickerPopover", () => ({ default: (props) => { picker.props = props; return null; } }));
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [fallback, () => {}] }));
 
 // Just enough of a document for react-dom to build the panel in, and to read it
@@ -512,6 +514,13 @@ it("says of a picture that is gone that it could not be read", async () => {
 // What will be saved, with the outline as thick against the picture as it will be in the
 // file (bakeOutline): no filter of its own.
 describe("the outline's preview", () => {
+  it("is of a colour whose picker has no opacity to change: the outline is opaque", async () => {
+    await show();
+    await detect();
+    await act(async () => propsOf(all(container).find((node) => node.attributes.title === "pickColor")).onClick());
+    expect(picker.props).toMatchObject({ color: "#ffffff", showOpacity: false });
+  });
+
   it("is a canvas", async () => {
     await show();
     await detect();

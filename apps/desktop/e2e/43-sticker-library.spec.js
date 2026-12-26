@@ -61,6 +61,11 @@ test("Save sticker writes the PNG, its thumbnail and the manifest; the insert ba
   const outline = ctx.window.locator('input[type="range"]').first().locator('xpath=following::input[@type="number"][1]');
   await outline.fill("12");
   await outline.press("Enter");
+  await ctx.window.getByTitle("Pick custom color", { exact: true }).click();
+  await expect(ctx.window.getByTestId("color-picker-popover")).toBeVisible();
+  await expect(ctx.window.getByTestId("color-picker-opacity-slider")).toHaveCount(0); // the outline is opaque
+  await ctx.window.keyboard.press("Escape");
+  await expect(ctx.window.getByTestId("color-picker-popover")).toHaveCount(0);
   await ctx.window.getByPlaceholder("Sticker name").fill("Red disc");
   await ctx.window.getByRole("button", { name: "Save sticker", exact: true }).click();
   await expect(ctx.window.getByText("Sticker saved")).toBeVisible({ timeout: 30_000 });
