@@ -10,6 +10,7 @@
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool } = require("./helpers/app");
 const { leafOf, putLayers, unplaced } = require("./helpers/document");
+const { withIme } = require("./helpers/ime");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
@@ -196,35 +197,32 @@ test("words typed in one text are kept, a step of their own, as another is doubl
     await expect(editor(id)).toBeFocused();
   };
   const steps = async () => (await state()).historyIndex;
-  await setLayers([textLayer("one", { x: 0.3 }), textLayer("two", { x: 0.7 })]);
-  const at = await steps();
+  await withIme(ctx, async (ime) => {
+    await setLayers([textLayer("one", { x: 0.3 }), textLayer("two", { x: 0.7 })]);
+    const at = await steps();
 
-  await typeIn("one");
-  await window.keyboard.type("Typed");
-  await typeIn("two");
-  await expect(window.locator("[contenteditable]")).toHaveCount(1);
-  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
-  // Escape leaves the second one's words, and has nothing of the first's to take back.
-  await window.keyboard.type("Not this");
-  await window.keyboard.press("Escape");
-  await expect(window.locator("[contenteditable]")).toHaveCount(0);
-  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+    await typeIn("one");
+    await window.keyboard.type("Typed");
+    await typeIn("two");
+    await expect(window.locator("[contenteditable]")).toHaveCount(1);
+    expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+    // Escape leaves the second one's words, and has nothing of the first's to take back.
+    await window.keyboard.type("Not this");
+    await window.keyboard.press("Escape");
+    await expect(window.locator("[contenteditable]")).toHaveCount(0);
+    expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
 
-  await typeIn("one");
-  const cdp = await window.context().newCDPSession(window);
-  try {
-    await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
-  } finally {
-    await cdp.detach();
-  }
-  await expect(editor("one")).toHaveText("nihao");
-  const from = await pageCentre("two");
-  await drag(from, { x: from.x - 40, y: from.y + 50 });
-  expect([await said(), await steps()]).toEqual([["nihao", "two"], at + 3]);
-  expect((await pageCentre("two")).y).toBeGreaterThan(from.y + 40);
-  await window.keyboard.press("ControlOrMeta+z");
-  await window.keyboard.press("ControlOrMeta+z");
-  expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+    await typeIn("one");
+    await ime.compose("nihao");
+    await expect(editor("one")).toHaveText("nihao");
+    const from = await pageCentre("two");
+    await drag(from, { x: from.x - 40, y: from.y + 50 });
+    expect([await said(), await steps()]).toEqual([["nihao", "two"], at + 3]);
+    expect((await pageCentre("two")).y).toBeGreaterThan(from.y + 40);
+    await window.keyboard.press("ControlOrMeta+z");
+    await window.keyboard.press("ControlOrMeta+z");
+    expect([await said(), await steps()]).toEqual([["Typed", "two"], at + 1]);
+  });
 
   // All of them taken out, as by a click beside it; the keys are the one's clicked from then on.
   await typeIn("one");
