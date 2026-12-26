@@ -405,6 +405,8 @@ function OutlineColorRow({ color, onChange }) {
           onClose={() => setOpen(false)}
           anchorEl={swatchRef.current}
           presets={OUTLINE_PRESETS}
+          // The outline is baked opaque (bakeOutline.js).
+          showOpacity={false}
         />
       )}
     </div>

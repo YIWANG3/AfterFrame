@@ -1678,7 +1678,7 @@ def run_annotation_job(
     asset_type: str | None = "image",
     only_missing: bool = True,
     asset_ids: list[str] | None = None,
-    collection_id: str | None = None,
+    collection_id: str | list[str] | None = None,
     include_descendants: bool = False,
     import_job_ids: list[str] | None = None,
     languages: list[str] | None = None,

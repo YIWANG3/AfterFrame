@@ -23,6 +23,8 @@ test("opens with the settings shortcut on the General tab; AI Annotation is a cl
   await expect(ctx.window.getByText("Auto-annotation providers")).toBeVisible({ timeout: 5_000 });
   await ctx.window.getByRole("button", { name: "Add new provider" }).click();
   await expect(ctx.window.getByText("New Provider", { exact: true })).toBeVisible();
+  // What goes to the service, where the photo was taken included.
+  await expect(ctx.window.getByText(/Where your images go — when you annotate, .* GPS coordinates when available\./)).toBeVisible();
   await ctx.window.getByRole("button", { name: "Cancel" }).click();
 });
 

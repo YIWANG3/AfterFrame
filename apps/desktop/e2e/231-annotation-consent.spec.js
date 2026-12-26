@@ -5,7 +5,7 @@ const http = require("node:http");
 const path = require("node:path");
 const fs = require("node:fs");
 const { sqlite } = require("./helpers/sqlite");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool, galleryCards } = require("./helpers/app");
 
 test("connect from a photo, cancel, try one of two, and approve the remaining photo separately", async () => {
   const requests = [];
@@ -153,5 +153,52 @@ test("an invalid service can be changed, and opening a different library drops t
     expect((await w.evaluate(() => window.mediaWorkspace.getAnnotationJobStatus())).jobId).toBeNull();
   } finally {
     await closeApp(app, userDataDir);
+  }
+});
+
+// Each collection was a request of its own, and a new one takes the place of the last: only
+// the photos of the one clicked last were ever asked about.
+test("several collections annotated at once are one request, for the photos of all of them", async () => {
+  const sent = [];
+  const server = http.createServer((req, res) => {
+    req.resume().on("end", () => {
+      sent.push(req.url);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ caption: "Test photo", tags: ["garden"] }) } }] }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { app, window: w, mcpPort, userDataDir } = await launchApp({ testName: "annotation-collections" });
+  try {
+    await w.evaluate((baseUrl) => window.mediaWorkspace.saveAnnotationSettings({
+      activeProviderId: "Studio", providers: [{ id: "Studio", name: "Studio", type: "openai_compatible", baseUrl, model: "fixture" }],
+    }), "http://127.0.0.1:" + server.address().port + "/v1");
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    const { assets } = await callTool(mcpPort, "search_assets", { limit: 3 });
+    // The second photo is in both collections, and goes once.
+    for (const [name, from, to] of [["Tokyo", 0, 2], ["Kyoto", 1, 3]]) {
+      const made = await callTool(mcpPort, "manage_collections", { action: "create", name });
+      await callTool(mcpPort, "manage_collections", {
+        action: "add_items", collection_id: made.collection_id, asset_ids: assets.slice(from, to).map((asset) => asset.asset_id),
+      });
+    }
+    await w.getByTestId("sidebar-more-collections").click();
+    await w.getByTestId("sidebar-manage-folders").click();
+    const cards = w.getByTestId("folders-grid").locator("[data-folder-id]");
+    await expect(cards).toHaveCount(2, { timeout: 20_000 });
+    await cards.first().click();
+    await cards.nth(1).click({ modifiers: ["ControlOrMeta"] });
+    await w.getByRole("button", { name: "Annotate", exact: true }).click();
+    const dialog = w.getByTestId("annotation-consent");
+    await expect(dialog).toContainText("Send previews of 3 items");
+    await expect(dialog).toContainText("The selected collections and their subcollections.");
+    expect(sent).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Send 3 items" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(async () => (await w.evaluate(() => window.mediaWorkspace.getAnnotationJobStatus())).status, { timeout: 30_000 }).toBe("succeeded");
+    expect(sent).toHaveLength(3);
+  } finally {
+    await closeApp(app, userDataDir);
+    server.close();
   }
 });

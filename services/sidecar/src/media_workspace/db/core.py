@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import glob
 import json
+import os
 import re
 import sqlite3
 import zlib
+from contextlib import closing, suppress
 from hashlib import sha1
 from pathlib import Path
 
@@ -155,6 +157,14 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
     fine an hour ago. The copy is the way back. One per old version, never
     overwritten, the two most recent kept (_prune_schema_backups); in-memory
     and brand-new catalogs have nothing to keep.
+
+    It is written under another name and renamed once it is complete. A copy
+    stopped half way (a full disk, the app quit, the process killed) was taken
+    for the whole one by the next command, which then upgraded. Without a
+    complete copy this raises and nothing is upgraded.
+
+    The caller holds the catalog's write lock: one process at a time copies
+    and upgrades, so what is under the other name is always a stopped try's.
     """
     row = connection.execute("PRAGMA database_list").fetchone()
     db_file = row[2] if row is not None else ""
@@ -170,13 +180,26 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
     target = source.with_name(f"{source.name}.schema{int(version[0])}.bak")
     if target.exists():
         return target
-    # The backup API copies a consistent snapshot, WAL included; a file copy would not.
-    destination = sqlite3.connect(target)
+    partial = target.with_name(f"{target.name}.partial")
+    _remove_database(partial)
     try:
-        connection.backup(destination)
+        # The backup API copies a consistent snapshot, WAL included; a file copy
+        # would not. It can't copy from a connection that holds the write lock,
+        # so a second one reads. Both are closed before the rename: Windows
+        # does not rename a file that is open.
+        with closing(sqlite3.connect(source, timeout=5.0)) as reader, closing(sqlite3.connect(partial)) as destination:
+            reader.backup(destination)
+        os.replace(partial, target)
     finally:
-        destination.close()
+        _remove_database(partial)
     return target
+
+
+def _remove_database(path: Path) -> None:
+    """Delete a database file and what SQLite left beside it, where it can."""
+    for suffix in ("-journal", "-wal", "-shm", ""):
+        with suppress(OSError):
+            path.with_name(f"{path.name}{suffix}").unlink(missing_ok=True)
 
 
 # Schema backups kept beside a catalog: the two most recent. The newest is the
@@ -221,9 +244,9 @@ def init_db(connection: sqlite3.Connection) -> None:
         _prune_schema_backups(connection)
         return
 
-    _backup_before_migration(connection)
     connection.execute("BEGIN IMMEDIATE")
     try:
+        _backup_before_migration(connection)
         tables = {
             row["name"]
             for row in connection.execute(

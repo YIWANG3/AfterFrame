@@ -23,6 +23,7 @@ function register({
   updateCatalogSettings,
   readAppSettings,
   updateAppSettings,
+  appSettingsWritten,
   tokens: {
     encryptProviderConfig, decryptToken, getStoredProviderConfigWithMigration,
     providerCredentials, setStoredProviderConfig, deleteStoredProviderConfig,
@@ -108,7 +109,9 @@ function register({
   }
 
   // ── Settings (annotation-specific subtree under aiAnnotation) ────────────
+  // Settings can be opened again while its last change is still being written.
   ipcMain.handle("workspace:get-annotation-settings", async () => {
+    await appSettingsWritten();
     const settings = readAppSettings();
     return settings?.aiAnnotation ?? {};
   });
@@ -231,8 +234,8 @@ function register({
   // ── Batch annotation job ──────────────────────────────────────────────────
   // scope: "all" | "selection" | "collection"
   //   selection → opts.assetIds (multi-select)
-  //   collection → opts.collectionId (folder); opts.includeDescendants takes
-  //                the folders under it too
+  //   collection → opts.collectionId (a folder, or a list of them);
+  //                opts.includeDescendants takes the folders under it too
   // onlyMissing (default true) skips already-annotated assets; pass false to
   // re-annotate. Reads provider + annotation options from saved settings.
   // Shared by the IPC handler below and the MCP annotate_assets tool.

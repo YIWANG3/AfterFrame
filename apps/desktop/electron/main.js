@@ -146,6 +146,7 @@ function getAppSettingsPath() {
 const settingsStore = createSettingsStore({ getAppSettingsPath });
 const readAppSettings = () => settingsStore.readAppSettings();
 const updateAppSettings = (mutateFn) => settingsStore.updateAppSettings(mutateFn);
+const appSettingsWritten = () => settingsStore.appSettingsWritten();
 
 // The one mutable "which catalog is open" value, plus the path rules around
 // it — see ./catalog.js. Read it through catalog.path() / catalog.state();
@@ -400,7 +401,7 @@ const host = createHost({
   app, ipcMain, dialog, shell, BrowserWindow, nativeImage, clipboard, sharedTexture, sharp,
   platform: process.platform, isPackaged, rootDir, resourcesPath: process.resourcesPath, nativeBin, sidecarSrc,
   getUserDataPath: () => app.getPath("userData"), t,
-  getAppSettingsPath, readAppSettings, updateAppSettings, readCatalogSettings, updateCatalogSettings,
+  getAppSettingsPath, readAppSettings, updateAppSettings, appSettingsWritten, readCatalogSettings, updateCatalogSettings,
   catalog, commands: sidecarCommands, launchSidecarJob, registerRoots,
   tasks, tokens, media, mediaHttp, transcodeToJpeg,
   getMainWindow, appShell, locale, agentBridge,

@@ -2,6 +2,7 @@
 // menu rebuild: an unmounted share can block for minutes.
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { catalogDialogOptions } = require("./catalogDialog");
 
 function entries(settings, catalog) {
@@ -53,12 +54,43 @@ async function checkExisting(target, hadDb) {
     // An unrelated SQLite database renamed catalog.sqlite3 must not be
     // initialized as an AfterFrame catalog by the sidecar.
     const { DatabaseSync } = require("node:sqlite");
-    const db = new DatabaseSync(database, { readOnly: true });
+    let db;
     try {
+      db = new DatabaseSync(database, { readOnly: true });
       db.exec("PRAGMA trusted_schema=OFF");
       return !!db.prepare("SELECT schema_version FROM catalog_info WHERE catalog_id=1").get();
-    } finally { db.close(); }
+    } catch (error) {
+      return !isNoCatalog(error) && !isUnrelated(DatabaseSync, database);
+    } finally { db?.close(); }
   } catch { return false; }
+}
+
+// Whether SQLite is sure: 26, not a database; 1, one without the catalog's
+// record (no such table, no such column). Whatever else it answers says
+// nothing about what the file is: locked, or not readable without writing. On
+// a network volume SQLite keeps a rollback journal, and what an interrupted
+// write left of it can only be undone by a connection that writes (776, for
+// good, to one that reads). The sidecar's is such a connection, so it decides.
+const isNoCatalog = (error) => error?.errcode === 26 || error?.errcode === 1;
+
+// Tables every catalog has had since the first. More than one: in a file cut
+// off in the middle of a write any one of them can be missing.
+const CATALOG_TABLES = new Set(["catalog_info", "catalog_roots", "assets"]);
+
+// Whether a file SQLite wouldn't read is another program's database. The
+// sidecar would undo its journal, switch it to WAL and put a catalog's folders
+// beside it, so it is read here as it lies on the disk, without its journal or
+// its locks, and nothing is written. Only tables that are none of a catalog's
+// say so; none at all, or an error here too, says nothing.
+function isUnrelated(DatabaseSync, database) {
+  const url = pathToFileURL(database);
+  url.search = "immutable=1";
+  let db;
+  try {
+    db = new DatabaseSync(url, { readOnly: true });
+    const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name);
+    return names.length > 0 && !names.some((name) => CATALOG_TABLES.has(name));
+  } catch { return false; } finally { db?.close(); }
 }
 
 function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShell, dialogs, t }, accept, switchTo) {

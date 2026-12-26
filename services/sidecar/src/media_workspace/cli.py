@@ -795,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     # --reannotate to overwrite existing annotations.
     run_annotation_job_parser.add_argument("--reannotate", action="store_true")
     run_annotation_job_parser.add_argument("--asset-ids", help="Comma-separated asset_ids to scope the batch (multi-select).")
-    run_annotation_job_parser.add_argument("--collection-id", help="Scope the batch to a collection/folder.")
+    run_annotation_job_parser.add_argument("--collection-id", action="append", help="Scope the batch to a collection/folder (repeatable).")
     run_annotation_job_parser.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
     run_annotation_job_parser.add_argument("--import-job-id", dest="import_job_ids", action="append",
                                            help="Scope the batch to the photos this import added (repeatable)")
@@ -814,7 +814,7 @@ def build_parser() -> argparse.ArgumentParser:
     annotation_count_p.add_argument("--reannotate", action="store_true")
     annotation_count_p.add_argument("--asset-ids")
     annotation_count_p.add_argument("--review", action="store_true")
-    annotation_count_p.add_argument("--collection-id")
+    annotation_count_p.add_argument("--collection-id", action="append")
     annotation_count_p.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
     annotation_count_p.add_argument("--import-job-id", dest="import_job_ids", action="append")
 
