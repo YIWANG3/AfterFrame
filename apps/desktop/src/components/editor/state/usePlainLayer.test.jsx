@@ -337,6 +337,34 @@ describe("the colours of pictures that come and go", () => {
     expect(plain.palette.get()).toEqual(prepared);
   });
 
+  // A save asks for those of the edit it saves, which the stage may not have yet.
+  it("are handed out by what they are of, as the stage has them, and none that were not read", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one, { strength: 0.6 });
+    const turned = turnedOf(one);
+    const asked = copies.asked;
+    expect(plain.colorsOf(turned, CROPPED, 0.6)).toEqual(plain.palette.get());
+    expect(plain.colorsOf({ ...turned, grade: null }, CROPPED, 0)).toEqual({ top: expect.stringMatching(/^#/), bottom: expect.stringMatching(/^#/) });
+    for (const [pictures, geometry, grade] of [
+      [two, CROPPED, turned.grade],
+      [one, cut(0.3), turned.grade],
+      [one, { ...CROPPED, angle: 2 }, turned.grade],
+      [one, CROPPED, { ...turned.grade, id: "another" }],
+      [one, CROPPED, { ...turned.grade, revision: "2" }],
+    ]) expect(plain.colorsOf({ ...turnedOf(pictures), grade }, geometry, 0.6)).toBe(null);
+    expect(copies.asked).toBe(asked);
+    await show({ strength: 0 });
+    expect(plain.colorsOf({ ...turned, grade: null }, CROPPED, 0)).toEqual(plain.palette.get());
+    // Not while they are read, nor where they can't be.
+    let go;
+    copies.hold = new Promise((resolve) => { go = resolve; });
+    copies.fails = true;
+    await first(two);
+    expect(plain.colorsOf(turnedOf(two), CROPPED, 1)).toBe(null);
+    await act(async () => go());
+    expect(plain.colorsOf(turnedOf(two), CROPPED, 1)).toBe(null);
+  });
+
   it("are ready the moment they are prepared, asked in the render of before", async () => {
     const [one, two] = three();
     await first(one);

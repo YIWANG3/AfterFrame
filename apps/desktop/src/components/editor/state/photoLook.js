@@ -1,7 +1,8 @@
 // What the photo is seen with besides its picture, all of it made for one picture: the LUT's
 // grade of it, how near each part of it is, for what goes behind the subject, and the colours
 // of a background that is made of it. A picture is put in place of another only once all of
-// that is there, so that no frame has the one without the other.
+// that is there, so that no frame has the one without the other. And the colours a file of it
+// is saved in, which are the stage's.
 
 import { backgroundMode, lutOf } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
@@ -54,4 +55,16 @@ export async function prepareLook(look, tools) {
   ]);
   // The colours are of the graded one.
   if (hasColors) await tools.plain.prepare(turnedLook(look, tools), geometry);
+}
+
+/** The colours the stage has a background of the photo's colours in, for a file of this look:
+ *  { top, bottom }. Null where nothing is made of them, and where they are not all read yet, of
+ *  its picture, its turn and cut and its LUT: a file's are then worked out from the photo
+ *  (canvas2d's paint). */
+export function colorsOfLook(look, tools) {
+  const { lut, geometry, hasColors } = look;
+  if (!hasColors) return null;
+  const { grade, ...turned } = turnedLook(look, tools);
+  if (!(lut?.strength > 0)) return tools.plain.colorsOf({ ...turned, grade: null }, geometry, 0);
+  return grade && tools.plain.colorsOf({ ...turned, grade }, geometry, lut.strength);
 }

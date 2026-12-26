@@ -98,6 +98,12 @@ function leftOut(pictures) {
  *   grade: ({ id, name, strength }) => the LUT's step, or null for one of no strength
  *     (useLutTool's grader): an edit with a LUT is not saved without its step. Its `hash()`,
  *     where it has one: prepareRecipe's lutHash
+ *   palette: the colours the stage has a palette background in, { top, bottom }, for the
+ *     file to have the same: two hues of about the same strength are told apart by one level
+ *     of a pixel, and the stage's picture of the photo is not the file's. Null where they are
+ *     not read or there is no stage (a batch, an agent's): sampled from the photo drawn. The
+ *     slices of a graded photo are sampled too, as the split tool's stage is of the photo it
+ *     cuts and grades itself (useSplitPicture)
  *   mockupImage: (id) => Promise of a camera's picture; api: the bridge (src/api)
  *   capabilities: this build's flags, by default the bridge's
  *   measure: a text's width, as the layout's env has it: what is attached to the photo
@@ -145,7 +151,7 @@ function leftOut(pictures) {
  */
 export async function saveDocument(doc, env, target) {
   const {
-    layout, sources = {}, depth = {}, blobs = null, pictures, grade: grader = () => null,
+    layout, sources = {}, depth = {}, blobs = null, pictures, grade: grader = () => null, palette = null,
     mockupImage = loadMockupImage, api: bridge = api, capabilities: declared = bridge.capabilities ?? null, measure = null,
     pictureSize,
   } = env;
@@ -227,10 +233,11 @@ export async function saveDocument(doc, env, target) {
     // Out of the library meanwhile, it has none, and the library no word of why.
     return { ...saved, recipe: (stored && saved.catalog.edit_recipe) || { stored: false, reason } };
   };
+  const res = { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit };
   if (slices) {
     return await saveSlices({
       doc, layout, slices, output, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace,
-      bridge, capabilities, res: { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit },
+      bridge, capabilities, res: { ...res, view: { palette: grade ? null : palette } },
     });
   }
 
@@ -281,7 +288,7 @@ export async function saveDocument(doc, env, target) {
   // What fails on the way fails the save: there is no other way to draw it. The main
   // process writes the file, and encodes a WebP itself (encodeOutput).
   const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
-  const { bytes } = await executor.run(drawn, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit }, sink);
+  const { bytes } = await executor.run(drawn, { ...res, view: { palette } }, sink);
   // A smaller picture of the photo than its file is planned at its own pixels:
   // at the photo's own size the file is smaller than the photo, at a size in px it is not.
   const smaller = drawn !== plan || (picture.downsampled && isNativeScale(plan.exportScale)) ? { w: drawn.size.w, h: drawn.size.h } : null;
