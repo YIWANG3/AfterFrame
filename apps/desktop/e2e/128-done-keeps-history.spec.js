@@ -1914,16 +1914,32 @@ test.describe("the LUT's page", () => {
     expect(s.outputRect.height).toBeGreaterThan(s.outputContentRect.height + 20);
     await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(1);
     const photoY = s.outputContentRect.height / s.outputRect.height;
-    // The white of the words, the only white on the photo: where they cover it whole, as the
-    // rim of a letter has some of the photo in it.
-    const words = async () => find(await captureComposed(ctx.app, ctx.window), ([r, g, b]) => Math.min(r, g, b) >= 253, { y1: photoY * 0.95, n: 640 }).count;
+    // How white the photo is, place by place (the least of r, g and b). The words are the only
+    // white on it.
+    const whiteness = async () => {
+      // Drawn at the size it is shown at: stretched to it for a moment as the page opens.
+      await expect.poll(() => ctx.window.evaluate(() => {
+        const { getLayerCanvas, getPlanCanvas } = window.__afterframeTest;
+        return !!getLayerCanvas()?.settled && getPlanCanvas().settled;
+      }), { timeout: 10_000 }).toBe(true);
+      await twoFrames();
+      const at = await captureComposed(ctx.app, ctx.window);
+      return Array.from({ length: 640 * 640 }, (_, i) => Math.min(...at((i % 640 + 0.5) / 640, ((Math.floor(i / 640) + 0.5) / 640) * photoY * 0.95)));
+    };
     await shows(0.2, photoY * 0.2, GREY, "the photo");
     await shows(0.5, (1 + photoY) / 2, 255, "the margin");
-    const white = await words();
-    expect(white).toBeGreaterThan(100);
+    const plain = await whiteness();
+    expect(plain.filter((v) => v === 255).length, "the words").toBeGreaterThan(100);
     await gradeHalf();
     await shows(0.2, photoY * 0.2, GREY / 2, "the graded photo");
-    expect(Math.abs(await words() - white), "the words, not graded").toBeLessThan(0.1 * white);
+    // The words white where they were, and nowhere else: what is 255 with one photo under them
+    // is so with the other. Not how many places are nearly white: a letter's rim has some of
+    // the photo in it, which is darker now. 254, as a place that is 255 over GREY is covered
+    // .996 at the least, which over half of GREY is 254.2. That is the least read in windows from
+    // 480 to 684 high at a density of 1, and from 480 to 890 at 2; the other way it is 255.
+    const graded = await whiteness();
+    const off = (one, other) => one.filter((v, i) => v === 255 && other[i] < 254).length;
+    expect({ gone: off(plain, graded), come: off(graded, plain) }, "the words, not graded").toEqual({ gone: 0, come: 0 });
     await ctx.window.getByTestId("lut-strength").fill("50");
     await ctx.window.getByTestId("lut-strength").dispatchEvent("pointerup"); // let go of: a step
     await shows(0.2, photoY * 0.2, GREY * 0.75, "the photo at half strength");
