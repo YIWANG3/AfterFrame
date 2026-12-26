@@ -10,6 +10,7 @@
 // its own (an undo), and for a cut that goes on changing (the crop's box or the ruler
 // dragged) once it has been still a moment. Until they are read there are none, never those
 // of another picture: one that is about to be shown can have them read before (`prepare`).
+// A save has the file made in them too (`colorsOf`), where they were read.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { releaseCanvasImage } from "../render/canvasHelpers";
@@ -78,6 +79,9 @@ function samplesOf({ base, s1, grade = null }, geometry) {
  *     of the photo it is of, and the turned copy under the LUT, useLutTool's gradeOf():
  *     { canvas, id, revision }, null without one. Never rejects
  *   isReady(turned, geometry): whether there is nothing of them left to read
+ *   colorsOf(turned, geometry, strength): the colours of that picture by that geometry, at
+ *     that strength of its LUT, which are `palette`'s where it is the one shown; null where
+ *     they were not read, or could not be. Nothing is read for it
  */
 export function usePlainLayer({
   open, pictures, geometry, strength = 1, gradedRevision = null, gradeCurrent = true, paletteWanted = false,
@@ -180,5 +184,10 @@ export function usePlainLayer({
     if (missing.length) await read(missing, { s1: turned.s1, geometry: of });
   }, [samples, read]);
 
-  return { key, ready: !!picture && !!s1 && gradeCurrent, draw, palette, prepare, isReady };
+  const colorsOf = useCallback((turned, of, at) => {
+    const [base, graded = null] = samplesOf(turned, of).map(samples.get);
+    return base && (graded || !turned.grade) ? paletteOfSamples(base, graded, at) : null;
+  }, [samples]);
+
+  return { key, ready: !!picture && !!s1 && gradeCurrent, draw, palette, prepare, isReady, colorsOf };
 }

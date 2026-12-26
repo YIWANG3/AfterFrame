@@ -20,9 +20,9 @@
 // it, and the cut drawn of them (its `rect`). What is cut and graded is kept by what it is
 // of (a view store, per photo): the picture, the edit and the cut, the LUT, its strength
 // and its file's version (lutVersion). A background of the photo's colours is then of the
-// graded cut (composeArtboard samples it), as the file's is, not of the window view's
-// palette. Not the LUT tool's grade of the preview, which is of the whole photo before the
-// cut.
+// graded cut (composeArtboard samples it), as the panels' is; without a LUT both are of the
+// window view's palette (saveDocument). Not the LUT tool's grade of the preview, which is
+// of the whole photo before the cut.
 //
 // Drawn again for another document but for the slices (an undo too), another layout,
 // depth field, LUT, version of its file or picture, and another size of box (after a pause);
