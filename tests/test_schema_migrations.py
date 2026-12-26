@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from media_workspace.db import SCHEMA_VERSION, init_db
+from media_workspace.db import SCHEMA_VERSION, init_db, raw_pairs
 from media_workspace.db.migrations import MIGRATIONS, MIN_SUPPORTED_SCHEMA_VERSION, SchemaMigrationError
 from media_workspace.discover import set_reverse_geocoder_for_tests
 
@@ -250,6 +250,78 @@ class CountryCityMigrationTest(unittest.TestCase):
             [f"catalog.sqlite3.schema{v}.bak" for v in (5, 6, 7, 8)],
         )
 
+    def _files(self) -> list[str]:
+        return sorted(p.name for p in self.path.parent.iterdir() if ".bak" in p.name)
+
+    def _photos_in_the_backup(self) -> int:
+        backup = sqlite3.connect(self.path.with_name("catalog.sqlite3.schema8.bak"))
+        self.addCleanup(backup.close)
+        self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(backup.execute("SELECT schema_version FROM catalog_info").fetchone()[0], 8)
+        return backup.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+
+    def test_a_copy_that_did_not_finish_stops_the_upgrade_and_is_not_kept(self) -> None:
+        # It was written under the backup's own name: the next command took
+        # what there was of it for the whole catalog, and upgraded.
+        connection = create_v8_catalog(self.path)
+        self.addCleanup(connection.close)
+        connect = sqlite3.connect
+
+        def full_disk(path, **options) -> sqlite3.Connection:
+            opened = connect(path, **options)
+            if ".bak" in Path(path).name:
+                opened.execute("PRAGMA max_page_count = 3")
+            return opened
+
+        with patch("media_workspace.db.core.sqlite3.connect", side_effect=full_disk):
+            for _command in range(2):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "full"):
+                    init_db(connection)
+        self.assertEqual(connection.execute("SELECT schema_version FROM catalog_info").fetchone()[0], 8)
+        self.assertEqual(self._files(), [])
+
+        init_db(connection)  # room again
+
+        self.assertEqual(connection.execute("SELECT schema_version FROM catalog_info").fetchone()[0], SCHEMA_VERSION)
+        self.assertEqual(self._files(), ["catalog.sqlite3.schema8.bak"])
+        self.assertEqual(self._photos_in_the_backup(), 4)
+
+    def test_what_a_killed_copy_left_is_cleared_and_copied_again(self) -> None:
+        connection = create_v8_catalog(self.path)
+        self.addCleanup(connection.close)
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            self.path.with_name(f"catalog.sqlite3.schema8.bak.partial{suffix}").write_bytes(b"half a catalog")
+
+        init_db(connection)
+
+        self.assertEqual(self._files(), ["catalog.sqlite3.schema8.bak"])
+        self.assertEqual(self._photos_in_the_backup(), 4)
+
+    def test_one_process_at_a_time_copies_and_upgrades(self) -> None:
+        # Two at once would write one file, and either put the other's half in place.
+        connection = create_v8_catalog(self.path)
+        self.addCleanup(connection.close)
+        connect = sqlite3.connect
+        others = []
+
+        def another_process_too(path, **options) -> sqlite3.Connection:
+            if Path(path).name.endswith(".partial"):
+                other = connect(self.path, timeout=0)
+                self.addCleanup(other.close)
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    init_db(other)
+                others.append(other)
+            return connect(path, **options)
+
+        with patch("media_workspace.db.core.sqlite3.connect", side_effect=another_process_too):
+            init_db(connection)
+
+        self.assertEqual(len(others), 1)
+        others[0].row_factory = sqlite3.Row
+        init_db(others[0])  # its next command finds the work done
+        self.assertEqual(self._files(), ["catalog.sqlite3.schema8.bak"])
+        self.assertEqual(self._photos_in_the_backup(), 4)
+
     def test_a_new_catalog_is_not_backed_up(self) -> None:
         connection = sqlite3.connect(self.path)
         self.addCleanup(connection.close)
@@ -378,6 +450,112 @@ class VersionedUpgradeTest(unittest.TestCase):
         self.assertEqual(connection.execute("SELECT face_id, subject FROM asset_faces").fetchall()[0][:], ("face_1", "person"))
         self.assertEqual(connection.execute("SELECT name, subject FROM person_groups").fetchall()[0][:], ("Ann", "person"))
         self.assertEqual(connection.execute("SELECT COUNT(*) FROM person_group_faces").fetchone()[0], 1)
+
+
+class RawPairRatingsMigrationTest(unittest.TestCase):
+    """Schema 17 says whose each rating is. Pairing had copied one half's stars
+    to the other, whose own file has none: nobody gave them to it."""
+
+    def setUp(self) -> None:
+        self.connection = sqlite3.connect(":memory:")
+        self.addCleanup(self.connection.close)
+        self.connection.row_factory = sqlite3.Row
+        init_db(self.connection)
+
+    def _asset(self, asset_id: str, asset_type: str, file_rating: int | None, rating: int | None, flag: int | None) -> None:
+        self.connection.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
+            "fingerprint, file_size, modified_time, metadata_json, app_rating, app_flag) "
+            "VALUES (?, ?, ?, 's', 's', 's', '.x', 'f', 1, 'm', ?, ?, ?)",
+            (asset_id, asset_type, f"/p/{asset_id}", json.dumps({"rating": file_rating}), rating, flag),
+        )
+
+    def _pair(self, name: str, jpg: tuple[int | None, int | None], raw: tuple[int | None, int | None],
+              state: str = "paired", flag: int | None = None) -> None:
+        """Each half: (its file's rating, the app's)."""
+        self._asset(f"{name}.jpg", "image", *jpg, flag)
+        self._asset(f"{name}.raw", "raw", *raw, flag)
+        self.connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, ?)",
+                                (f"{name}.jpg", f"{name}.raw", state))
+
+    def _upgrade(self, mode: str) -> dict[str, tuple[str | None, str | None]]:
+        self.connection.execute("INSERT INTO app_settings (setting_key, value_json) VALUES ('raw_pairs', ?)",
+                                (json.dumps({"mode": mode}),))
+        self.connection.execute("ALTER TABLE assets DROP COLUMN rating_origin")
+        self.connection.execute("ALTER TABLE assets DROP COLUMN flag_origin")
+        self.connection.execute("UPDATE catalog_info SET schema_version = 16")
+        self.connection.execute("PRAGMA user_version = 0")
+        self.connection.commit()
+        init_db(self.connection)
+        rows = self.connection.execute("SELECT asset_id, rating_origin FROM assets").fetchall()
+        origins = {row["asset_id"]: row["rating_origin"] for row in rows}
+        return {name[:-4]: (origins[name], origins[f"{name[:-4]}.raw"]) for name in origins if name.endswith(".jpg")}
+
+    def test_stars_a_pair_has_from_its_jpg_are_nobodys(self) -> None:
+        self._pair("copied", jpg=(4, 4), raw=(None, 4))
+        self._pair("copied over the raw's", jpg=(4, 4), raw=(2, 4))
+        self._pair("no stars, as a camera writes it", jpg=(0, 0), raw=(None, 0))
+        self._pair("the jpg re-rated since", jpg=(5, 5), raw=(None, 4))
+        self._pair("rated here", jpg=(4, 2), raw=(None, 2))
+        self._pair("cleared here", jpg=(4, 0), raw=(None, 0))
+        self._pair("the raw's stars cleared here", jpg=(0, 0), raw=(3, 0))
+        self._pair("split", jpg=(4, 4), raw=(None, 4), state="split")
+        self.assertEqual(self._upgrade("merge"), {
+            "copied": (None, None),
+            "copied over the raw's": (None, None),
+            "no stars, as a camera writes it": (None, None),
+            "the jpg re-rated since": (None, None),
+            "rated here": ("user", "user"),
+            "cleared here": ("user", "user"),
+            "the raw's stars cleared here": (None, "user"),
+            "split": (None, "user"),
+        })
+
+    def test_stars_a_pair_has_from_its_raw_are_nobodys(self) -> None:
+        # Lightroom writes a DNG's stars into the file, and none into its JPG.
+        self._pair("copied", jpg=(None, 3), raw=(3, 3))
+        self._pair("copied over a camera's 0", jpg=(0, 3), raw=(3, 3))
+        self._pair("no stars, as a camera writes it", jpg=(None, 0), raw=(0, 0))
+        self._pair("the raw re-rated since", jpg=(None, 3), raw=(5, 5))
+        self._pair("rated here as the raw's file is", jpg=(4, 2), raw=(2, 2))
+        self._pair("the jpg's stars cleared here", jpg=(4, 0), raw=(0, 0))
+        self.assertEqual(self._upgrade("merge"), {
+            "copied": (None, None),
+            "copied over a camera's 0": (None, None),
+            "no stars, as a camera writes it": (None, None),
+            "the raw re-rated since": (None, None),
+            "rated here as the raw's file is": ("user", None),
+            "the jpg's stars cleared here": ("user", None),
+        })
+
+    def test_shown_separately_a_half_keeps_the_rating_only_it_has(self) -> None:
+        self._pair("copied", jpg=(4, 4), raw=(None, 4))
+        self._pair("the raw's own", jpg=(4, 4), raw=(None, 2))
+        self._pair("the jpg's own", jpg=(None, 2), raw=(4, 4))
+        self._pair("cleared", jpg=(4, 4), raw=(4, 0))
+        self.assertEqual(self._upgrade("separate"), {
+            "copied": (None, None),
+            "the raw's own": (None, "user"),
+            "the jpg's own": ("user", None),
+            "cleared": (None, "user"),
+        })
+
+    def test_a_flag_is_the_users_on_both_halves(self) -> None:
+        self._pair("picked", jpg=(4, 4), raw=(None, 4), flag=1)
+        self._pair("unflagged", jpg=(4, 4), raw=(None, 4), flag=0)
+        self._upgrade("merge")
+        origins = self.connection.execute("SELECT app_flag, flag_origin FROM assets ORDER BY app_flag").fetchall()
+        self.assertEqual([tuple(row) for row in origins], [(0, "user")] * 2 + [(1, "user")] * 2)
+
+    def test_merging_again_keeps_the_newer_stars_of_the_jpgs_file(self) -> None:
+        self._pair("copied", jpg=(4, 4), raw=(None, 4))
+        self._upgrade("merge")
+        # Lightroom re-rates the JPG, and an import follows its file.
+        self.connection.execute("UPDATE assets SET app_rating = 5, metadata_json = '{\"rating\": 5}' WHERE asset_id = 'copied.jpg'")
+        raw_pairs.set_mode(self.connection, "separate")
+        raw_pairs.set_mode(self.connection, "merge")
+        ratings = self.connection.execute("SELECT app_rating, rating_origin FROM assets").fetchall()
+        self.assertEqual([tuple(row) for row in ratings], [(5, None)] * 2)
 
 
 class CaptureTimeMigrationTest(unittest.TestCase):
@@ -563,6 +741,19 @@ class SchemaMigrationTest(unittest.TestCase):
         self.assertIsNone(connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='migration_probe'"
         ).fetchone())
+
+    def test_a_database_that_is_no_catalog_is_not_made_one(self) -> None:
+        # The app leaves this to the sidecar where it can't read the file
+        # itself (electron/catalogHistory.js, checkExisting).
+        connection = sqlite3.connect(":memory:")
+        self.addCleanup(connection.close)
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE unrelated (id INTEGER)")
+
+        with self.assertRaisesRegex(SchemaMigrationError, "no catalog_info"):
+            init_db(connection)
+
+        self.assertEqual([row[0] for row in connection.execute("SELECT name FROM sqlite_master")], ["unrelated"])
 
     def test_newer_catalog_is_rejected_without_downgrading(self) -> None:
         connection = create_v5_catalog()

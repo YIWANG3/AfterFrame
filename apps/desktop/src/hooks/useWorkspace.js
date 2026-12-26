@@ -1235,6 +1235,22 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (opening === latestOpeningRef.current) setCatalogOpening(opening);
   }
 
+  // File > Open Catalog… and the welcome page's button. A folder that can't be
+  // opened leaves the open catalog as it is; without a word it looked as if
+  // nothing had been picked.
+  async function openCatalog() {
+    try {
+      const selected = await api.pickCatalog();
+      if (selected) await switchCatalog(selected);
+    } catch (error) {
+      console.warn("[catalog] could not open", error);
+      // It did open, and another was opened while its photos were on their way:
+      // main gives up what was asked of it (electron/sidecar/transport.js).
+      if (/catalog switched/.test(error?.message)) return;
+      pushToast?.({ key: "catalog-open", title: t("setup.catalogFailed"), tone: "error", ttl: 8000 });
+    }
+  }
+
   // Initial load, once. The browse effect above does the first browse; this
   // fetches everything else.
   useEffect(() => {
@@ -1261,8 +1277,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         const created = await api.createCatalog();
         if (created) await switchCatalog(created);
       } else if (action === "catalog:open") {
-        const selected = await api.pickCatalog();
-        if (selected) await switchCatalog(selected);
+        await openCatalog();
       } else if (action === "catalog:scratch") {
         await switchCatalog(null);
       } else if (action === "import:pick-export") {
@@ -1440,6 +1455,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     addImagesFromPaths: importPipeline.addImagesFromPaths,
     addSources: importPipeline.addSources,
     switchCatalog,
+    openCatalog,
     runImportPipeline: importPipeline.runImportPipeline,
     runEnrichment: importPipeline.runEnrichment,
     runPreviewGeneration: importPipeline.runPreviewGeneration,

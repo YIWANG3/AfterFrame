@@ -384,8 +384,8 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     });
   }
 
-  async function callSidecarJsonAsync(command) {
-    const payload = await callSidecarAsync(command);
+  async function callSidecarJsonAsync(command, timeoutMs) {
+    const payload = await callSidecarAsync(command, timeoutMs);
     return payload ? JSON.parse(payload) : null;
   }
 

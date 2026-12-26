@@ -548,8 +548,44 @@ def _migrate_to_16(connection: sqlite3.Connection) -> None:
         if _table_exists(connection, table_name):
             ensure_column(connection, table_name, "subject", "TEXT NOT NULL DEFAULT 'person'")
 
+def _disown_copied_pair_ratings(connection: sqlite3.Connection) -> None:
+    """Pairing gives both halves one rating: the JPG's stars, its file's, or
+    the RAW's where the JPG has none. Nobody gave them to the half they were
+    copied to, and as the user's they would win over newer stars of the JPG's
+    file when a pair is merged again (raw_pairs.reconcile), and keep a linked
+    catalog's away from both.
+
+    So where one half's rating is not the user's, neither is the other's when
+    it is the same. Nor is another one while pairs are merged: a rating given
+    then reached both, so this one is what the file said before.
+    Left alone is what pairing can't have copied: no stars where the half's
+    own file has some (somebody cleared them), and on a JPG whose file has
+    some, any others (its own win over the RAW's)."""
+    if not (_table_exists(connection, "raw_pairs") and _table_exists(connection, "app_settings")):
+        return
+    from . import raw_pairs
+
+    connection.execute(
+        """
+        UPDATE assets SET rating_origin = NULL
+        WHERE rating_origin = 'user' AND asset_id IN (
+            SELECT half.asset_id FROM raw_pairs AS pair
+            JOIN assets AS half ON half.asset_id IN (pair.image_asset_id, pair.raw_asset_id)
+            JOIN assets AS other ON other.asset_id IN (pair.image_asset_id, pair.raw_asset_id) AND other.asset_id != half.asset_id
+            WHERE pair.state = 'paired' AND half.rating_origin = 'user' AND other.rating_origin IS NULL
+              AND (? OR half.app_rating IS other.app_rating)
+              AND (COALESCE(json_extract(CASE WHEN json_valid(half.metadata_json) THEN half.metadata_json END, '$.rating'), 0) = 0
+                   OR (half.asset_id = pair.raw_asset_id AND COALESCE(half.app_rating, 0) != 0))
+        )
+        """,
+        (raw_pairs.is_merged(connection),),
+    )
+
+
 def _migrate_to_17(connection: sqlite3.Connection) -> None:
-    """Keep existing local overrides, including explicit clears."""
+    """Keep existing local overrides, including explicit clears.
+
+    A flag is always the user's: no file carries one."""
     if _table_exists(connection, "assets"):
         ensure_column(connection, "assets", "rating_origin", "TEXT")
         ensure_column(connection, "assets", "flag_origin", "TEXT")
@@ -559,6 +595,7 @@ def _migrate_to_17(connection: sqlite3.Connection) -> None:
                 """UPDATE assets SET rating_origin = 'user' WHERE rating_origin IS NULL
                    AND app_rating IS NOT json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json END, '$.rating')"""
             )
+            _disown_copied_pair_ratings(connection)
         if "app_flag" in columns:
             connection.execute("UPDATE assets SET flag_origin = 'user' WHERE flag_origin IS NULL AND app_flag IS NOT NULL")
     if _table_exists(connection, "collection_items"):

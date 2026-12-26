@@ -718,7 +718,8 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
 
       <div className="mt-2">
         <Callout>
-          <strong className="font-semibold text-accent">{t("annotation.calloutTitle")}</strong>{t("annotation.calloutBody", { provider: providerLabel })}
+          <strong className="font-semibold text-accent">{t("annotation.calloutTitle")}</strong>{/* The web version sends no coordinates (api/browser/annotation.js). */}
+          {t("annotation.calloutBody", { provider: providerLabel, context: api.capabilities.web ? "web" : undefined })}
         </Callout>
       </div>
 

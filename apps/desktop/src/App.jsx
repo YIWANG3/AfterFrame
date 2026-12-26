@@ -1004,6 +1004,8 @@ export default function App() {
     const created = await api.createCatalog();
     if (created) await workspace.switchCatalog(created);
   }
+  // For setup, which catches: it says in place that a folder can't be opened.
+  // workspace.openCatalog says it in a toast.
   async function handleOpenCatalog() {
     const selected = await api.pickCatalog();
     if (selected) await workspace.switchCatalog(selected);
@@ -2145,7 +2147,7 @@ export default function App() {
               web={!!api.capabilities.web}
               onSetup={() => setSetupComplete(false)}
               onCreate={handleCreateCatalog}
-              onOpen={handleOpenCatalog}
+              onOpen={workspace.openCatalog}
               onHistory={showCatalogHistory}
               onSample={handleOpenSampleCatalog}
               sampleBusy={sampleBusy}
@@ -2219,7 +2221,7 @@ export default function App() {
               onRenameFolder={workspace.renameCollection}
               onDeleteFolders={deleteFolders}
               onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
-              onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
+              onAnnotateFolders={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
               onTransferFolder={transferCollection}
               onExportPickList={exportCollectionList}
               onExportTree={onExportTree}

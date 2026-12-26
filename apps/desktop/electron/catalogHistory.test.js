@@ -48,7 +48,9 @@ test("reject unrelated SQLite files and remember when an empty catalog gains a d
   try {
     db.exec("CREATE TABLE unrelated(id INTEGER)");
     assert.equal(await checkExisting(target, true), false);
-    db.exec("CREATE TABLE catalog_info(catalog_id INTEGER, schema_version INTEGER); INSERT INTO catalog_info VALUES(1,17)");
+    db.exec("CREATE TABLE catalog_info(catalog_id INTEGER, schema_version INTEGER)");
+    assert.equal(await checkExisting(target, true), false, "no record in it");
+    db.exec("INSERT INTO catalog_info VALUES(1,17)");
     assert.equal(await checkExisting(target, true), true);
   } finally { db.close(); }
   const before = { catalogHistory: [{ path: target, hadDb: false }] };
@@ -65,4 +67,61 @@ test("an empty library stays openable after changing settings, never after losin
   assert.equal(await checkExisting(target, true), false);
   fs.writeFileSync(path.join(target, "derived", "kept.jpg"), "content");
   assert.equal(await checkExisting(target, false), false);
+});
+
+// A database as SQLite keeps it on a network volume, without a WAL, and what a
+// writer killed in the middle of a write leaves of it in `stopped`. The write
+// goes past the page cache, so the file has part of it and the journal what it
+// replaced. `whileWriting` runs with the write still open.
+async function interrupted(target, stopped, schema, whileWriting) {
+  const { DatabaseSync } = require("node:sqlite");
+  for (const folder of [target, stopped]) fs.mkdirSync(folder);
+  const db = new DatabaseSync(path.join(target, "catalog.sqlite3"));
+  try {
+    db.exec(`PRAGMA journal_mode=DELETE; ${schema}; CREATE TABLE written(data BLOB)`);
+    db.exec(`PRAGMA cache_size=1; BEGIN;
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50) INSERT INTO written SELECT zeroblob(4000) FROM n`);
+    for (const name of ["catalog.sqlite3", "catalog.sqlite3-journal"]) fs.copyFileSync(path.join(target, name), path.join(stopped, name));
+    await whileWriting();
+    db.exec("ROLLBACK");
+  } finally { db.close(); }
+  const reader = new DatabaseSync(path.join(stopped, "catalog.sqlite3"), { readOnly: true });
+  try { assert.throws(() => reader.prepare("SELECT * FROM written"), { errcode: 776 }); } finally { reader.close(); }
+}
+
+test("a library is still one after an interrupted write, and while something writes to it", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-history-journal-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const [target, stopped] = ["Trip", "Stopped"].map((name) => path.join(dir, `${name}.afcatalog`));
+  await interrupted(target, stopped, "CREATE TABLE catalog_info(catalog_id INTEGER, schema_version INTEGER); INSERT INTO catalog_info VALUES(1,16)",
+    async () => assert.equal(await checkExisting(target, true), true, "locked by the import that writes"));
+  assert.equal(await checkExisting(stopped, true), true);
+  // As the sidecar's connection, which writes, finds it.
+  const writer = new DatabaseSync(path.join(stopped, "catalog.sqlite3"));
+  try { assert.equal(writer.prepare("SELECT count(*) AS n FROM written").get().n, 0); } finally { writer.close(); }
+});
+
+test("another program's database is refused in the same states, and left as it is", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-history-unrelated-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // A name a URL would take apart: the file is opened by one.
+  const [target, stopped] = ["Recipes", "Stopped 100%41 #1 图库"].map((name) => path.join(dir, `${name}.afcatalog`));
+  const files = () => fs.readdirSync(stopped).map((name) => [name, fs.readFileSync(path.join(stopped, name), "base64")]);
+  await interrupted(target, stopped, "CREATE TABLE recipes(name TEXT)",
+    async () => assert.equal(await checkExisting(target, true), false, "locked by the program that writes"));
+  const before = files();
+  assert.equal(await checkExisting(stopped, true), false);
+  assert.deepEqual(files(), before);
+});
+
+test("what is certainly no library stays refused: no file, or a folder that can't be read", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-history-certain-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, "Trip.afcatalog");
+  fs.mkdirSync(path.join(target, "catalog.sqlite3"), { recursive: true });
+  assert.equal(await checkExisting(target, true), false);
+  if (process.platform === "win32") return; // no mode that hides a folder from its owner
+  fs.chmodSync(target, 0o000);
+  try { assert.equal(await checkExisting(target, true), false); } finally { fs.chmodSync(target, 0o755); }
 });

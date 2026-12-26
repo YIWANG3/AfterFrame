@@ -653,7 +653,8 @@ existing table change.
 Before an upgrade runs, `init_db` copies the database next to itself as
 `<name>.schema<old version>.bak` (once per old version; a new or up-to-date
 catalog is not copied). An upgraded catalog cannot be opened by an older app,
-so that copy is the way back.
+so that copy is the way back. It is written as `<that name>.partial` and renamed
+when it is complete; without a complete copy the upgrade does not run.
 
 Place data (`media_workspace/data/`): `gazetteer.json.gz` (Wikidata, built by
 `research/gazetteer-lab/build_gazetteer.py`) and `countries.json.gz` (Natural

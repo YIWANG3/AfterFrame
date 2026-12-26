@@ -69,6 +69,37 @@ describe("desktop translations", () => {
     }
   });
 
+  // Where a job is looked at, paused or stopped is the panel ActivityCenter opens, by the
+  // title that stands on it.
+  it.each(["en", "zh-CN"])("calls the panel of running jobs by its title (%s)", (lang) => {
+    const of = (file) => Object.fromEntries(pairs.get(`./locales/{language}/${file}.json`)[lang]);
+    const title = of("nav")["activity.title"];
+    for (const [file, keys] of [
+      ["annotation", ["consent.busy", "consent.sampleFailed", "consent.hide"]],
+      ["nav", ["semantic.observing", "semantic.paused", "semantic.background"]],
+      ["settings", ["semantic.running", "annotation.importPolicy.stop", "library.colorsRunning", "people.indexSubtitle"]],
+    ]) {
+      const copy = of(file);
+      for (const key of keys) expect(copy[key], key).toContain(title);
+    }
+  });
+
+  // What a request to an AI service carries (annotation.py, annotate()): said in Settings as
+  // in the dialog that asks. The web version sends no coordinates.
+  it.each([["en", "GPS coordinates"], ["zh-CN", "GPS 坐标"]])("says wherever photos are sent that their coordinates go too (%s)", (lang, coordinates) => {
+    const of = (file) => Object.fromEntries(pairs.get(`./locales/{language}/${file}.json`)[lang]);
+    const [settings, annotation] = [of("settings"), of("annotation")];
+    for (const copy of [settings["annotation.calloutBody"], settings["annotation.importPolicy.privacy"], annotation["consent.privacy"]]) {
+      expect(copy).toContain(coordinates);
+    }
+    for (const copy of [settings["annotation.calloutBody_web"], annotation["consent.webPrivacy"]]) expect(copy).not.toContain(coordinates);
+  });
+
+  // Folders are the ones on disk, which are not annotated as one; collections are.
+  it.each([["en", "folder"], ["zh-CN", "文件夹"]])("doesn't call the collection that is annotated a folder (%s)", (lang, folder) => {
+    expect(Object.fromEntries(pairs.get("./locales/{language}/annotation.json")[lang])["consent.collection"]).not.toContain(folder);
+  });
+
   it("rejects incomplete plural forms and Chinese copy mistakes", () => {
     expect(() => comparableKeys([["files_other"]], "en")).toThrow();
     expect(() => comparableKeys([["files_one"]], "zh-CN")).toThrow();

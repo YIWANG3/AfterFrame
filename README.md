@@ -192,7 +192,7 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 ### AI Auto-Annotation (BYOK)
 Generate a caption, tags, and a location guess for your photos with your own LLM provider (Anthropic, OpenAI, or any OpenAI-compatible endpoint), or with your ChatGPT Plus or Pro plan instead of an API key. As with AI Repaint, requests go directly from your machine to the API.
 
-- Annotate one photo, a multi-selection, a whole folder, or every un-annotated asset — all as tracked background jobs with live progress
+- Annotate one photo, a multi-selection, one or more collections, or every un-annotated asset — all as tracked background jobs with live progress
 - Optional auto-annotate on import, of the photos each import adds
 - Bilingual tags (English / 中文), with configurable tag count and caption length
 - Hand-edit per-photo tags — remove a wrong one or add your own (with the same tag search)

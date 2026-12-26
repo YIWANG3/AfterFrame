@@ -343,6 +343,17 @@ test("a command's time limit counts from when it starts, not from when it was qu
   transport.stopResident();
 });
 
+test("the command that upgrades a catalog is not stopped at its lane's limit", async () => {
+  const { transport, children } = laneHarness({ laneConfig: { interactive: { timeoutMs: 20 } } });
+  const upgrade = createSidecarCommands(transport.callJsonAsync).splitSharedAssets();
+  await tick(60); // copying a large catalog on a slow drive
+  const [child] = children;
+  assert.equal(child.killed, undefined);
+  child.answer(child.requests[0].id, '{"ok":true}');
+  assert.deepEqual(await upgrade, { ok: true });
+  transport.stopResident();
+});
+
 test("a command past its limit restarts its lane's process; the requests behind it carry on there", async () => {
   const { transport, children } = laneHarness();
   const stuck = transport.callAsync(["scan-new-media", "--image-dir", "/Volumes/nas"], 50);

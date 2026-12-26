@@ -134,6 +134,13 @@ describe("the background's colour picker", () => {
     picker().onCommit();
     expect(steps.slice(1)).toEqual([at.fill]);
   });
+
+  it("offers an opacity for a gradient's stops alone: a colour has none to change", () => {
+    const gradient = { from: "#112233", to: "#445566", angle: 90 };
+    const offered = (fill) => picking(fill).picker().showOpacity;
+    expect([null, { kind: "solid", color: "#123456", gradient }, { kind: "derived", from: "photo", mode: "blur", gradient }].map(offered)).toEqual([false, false, false]);
+    expect(offered({ kind: "gradient", gradient })).toBe(true);
+  });
 });
 
 describe("the background's blur", () => {

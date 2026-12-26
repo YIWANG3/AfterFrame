@@ -186,6 +186,8 @@ test("optional values are omitted when empty, kept when set", () => {
     jobId: "j", provider: "openai", model: "m", reannotate: false, assetIds: [], settings: { videoFrameInterval: 0, maxWorkers: 0 },
   });
   assert.deepEqual(annotation, ["run-annotation-job", "--job-id", "j", "--provider", "openai", "--model", "m"]);
+  const collections = jobArgv.annotationJob({ jobId: "j", provider: "openai", model: "m", reannotate: false, collectionId: ["a", "b"], includeDescendants: true });
+  assert.deepEqual(collections.slice(-5), ["--collection-id", "a", "--collection-id", "b", "--include-descendants"]);
 
   const people = jobArgv.peopleIndexJob({ jobId: "j", modelId: "i", modelVersion: "v", modelPath: "/m", manifestHash: "h", assetIds: [1, 2] });
   assert.deepEqual(people.slice(-4), ["--asset-id", "1", "--asset-id", "2"]);
