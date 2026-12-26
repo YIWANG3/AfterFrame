@@ -3,8 +3,8 @@
 // (the test api's renderPreviewAt), against the saved file resized to it with lanczos3,
 // in memory, past the screen and its colour management. The layers, the photo part
 // transparent under a LUT (6), the stage itself (11) and the stage back from another mode
-// or page (12) are read off the stage or a screenshot. The numbers each test measured go into its
-// annotations.
+// or page (12) and a palette background's colours (16) are read off the stage or a screenshot.
+// The numbers each test measured go into its annotations.
 //
 // The photos are made here (helpers/parity.js), of low-frequency patterns only, none in
 // e2e/fixtures but the HEIC, which is copied.
@@ -88,6 +88,22 @@ async function writeGreys(file, { width = 1600, height = 1000, exif = null } = {
   await (exif ? image.withExif(exif) : image).jpeg({ quality: 95 }).toFile(file);
 }
 
+// 16's photo: green above; below it orange and blue side by side, each the other with red and
+// blue swapped, so that a pixel of the one weighs as much as one of the other where the
+// photo's colours are picked. PAIR's cut has a file pixel more of the blue than of the orange.
+// The preview has a pixel for three of them, and its whole ones nearest to the cut begin a
+// file pixel before it: there it is a pixel more of the orange.
+const PAIR = { width: 6600, height: 900, cut: { x: 3001, y: 300, w: 297, h: 300 }, orange: 148 };
+const [GREEN, ORANGE, BLUE] = [[60, 160, 70], [200, 110, 40], [40, 110, 200]];
+async function writePair(file) {
+  const { width, height, cut, orange } = PAIR;
+  const upper = { left: 0, top: 0, input: { create: { width, height: cut.y + cut.h / 2, channels: 3, background: rgbOf(GREEN) } } };
+  const right = cut.x + orange;
+  const lower = { left: right, top: 0, input: { create: { width: width - right, height, channels: 3, background: rgbOf(BLUE) } } };
+  await sharp({ create: { width, height, channels: 3, background: rgbOf(ORANGE) } }).composite([lower, upper]).png().toFile(file);
+}
+const rgbOf = ([r, g, b]) => ({ r, g, b });
+
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-preview-parity-"));
@@ -108,6 +124,7 @@ test.beforeAll(async () => {
     greys: ["greys.jpg", (file) => writeGreys(file)],
     // Larger than the artboard is on screen, which the file of it is saved at (10).
     camera: ["camera.jpg", (file) => writeGreys(file, { width: 2400, height: 1500, exif: CANON })],
+    pair: ["pair.png", writePair],
     // 15's: wider than the framed canvas's caps.
     bigCamera: ["big-camera.jpg", (file) => writeGreys(file, { width: 6000, height: 4000, exif: CANON })],
   };
@@ -217,8 +234,9 @@ async function settled() {
   await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))));
 }
 
-// The LUT on at half strength, on the photo's LUTs page.
-async function halfLut() {
+// The LUT on at a strength (percent), on the photo's LUTs page.
+const halfLut = () => lutAt(50);
+async function lutAt(percent) {
   await openTool(ctx.window, "lut");
   await backdoor("refreshLuts");
   const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap RB']");
@@ -226,8 +244,8 @@ async function halfLut() {
   await cell.click();
   await expect.poll(async () => (await backdoor("getLutState")).lut?.name).toBe("Swap RB");
   await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
-  await ctx.window.getByTestId("lut-strength").fill("50");
-  await expect.poll(async () => (await backdoor("getLutState")).lut?.strength).toBe(0.5);
+  await ctx.window.getByTestId("lut-strength").fill(String(percent));
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.strength).toBe(percent / 100);
   await settled();
 }
 
@@ -1302,3 +1320,101 @@ function rowWorst(a, b) {
   }
   return worst;
 }
+
+// ── 16: a background of the photo's colours ──────────────────────────────────
+
+// The gradient's ends in a picture of the artboard: 1 % in from its top and its bottom, in the
+// middle of the row.
+const endsOf = (at) => [0.01, 0.99].map((fy) => at(0.5, fy).slice(0, 3));
+async function endsInFile(file) {
+  const raw = await readRaw(file);
+  return endsOf((fx, fy) => pixelAt(raw, Math.floor(fx * raw.width), Math.floor(fy * raw.height)));
+}
+// On a canvas of the page.
+const endsOn = (selector) => ctx.window.locator(selector).evaluate((canvas) => {
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  const context = copy.getContext("2d", { willReadFrequently: true });
+  context.drawImage(canvas, 0, 0);
+  return [0.01, 0.99].map((fy) => [...context.getImageData(Math.floor(copy.width / 2), Math.floor(fy * copy.height), 1, 1).data].slice(0, 3));
+});
+const apart = (a, b) => Math.max(...a.flatMap((end, i) => end.map((v, c) => Math.abs(v - b[i][c]))));
+const isOrange = ([r, , b]) => r > b + 60;
+const isBlue = ([r, , b]) => b > r + 60;
+
+// The pair's photo on a background of its colours, cut at `left`.
+const pairDoc = async (left, change = () => {}) => {
+  const doc = await backdoor("getDocument");
+  const [board] = doc.artboards;
+  const { width, height, cut: { y, w, h } } = PAIR;
+  board.children.find(({ id }) => id === "photo").geometry.crop = { cx: (left + w / 2) / width, cy: (y + h / 2) / height, w: w / width, h: h / height };
+  change(board);
+  return doc;
+};
+async function openPair() {
+  await open(photos.pair);
+  await backdoor("loadDocument", await pairDoc(PAIR.cut.x));
+  await marginsOf("palette");
+}
+// The stage's ends, and the file's of a Save As, which are to be the same.
+async function expectSameEnds(name) {
+  const onStage = await endsOn('canvas[data-frame-background="palette"]');
+  const inFile = await endsInFile(await save(name));
+  note(`${name}: the stage's ends, the file's`, { onStage, inFile });
+  expect(apart(onStage, inFile), `${onStage.join(" to ")} on the stage, ${inFile.join(" to ")} in the file`).toBeLessThanOrEqual(3);
+  return onStage;
+}
+
+// The strongest hue of a part of the photo is taken whole, so where two are about as strong a
+// level of a pixel, or a pixel, tells which: the stage took one of them, of the preview, and
+// the file the other, of the photo. A save takes the stage's; the test sees to it that the
+// stage's is the one the photo alone would not give (PAIR).
+test("16: with two of the photo's hues about as strong, the file's background is in the stage's colours", async () => {
+  await openPair();
+  const [, bottom] = await expectSameEnds("two hues");
+  expect(isOrange(bottom), `the stage's bottom: ${bottom}`).toBe(true);
+
+  // Saved in the same breath as another crop, below all blue: in that one's colours, whether or
+  // not the stage has them yet, not in those it had.
+  const file = path.join(tmp, "another-crop.png");
+  await ctx.window.evaluate(async ([doc, to]) => {
+    await window.__afterframeTest.loadDocument(doc);
+    await window.__afterframeTest.saveAs(to);
+  }, [await pairDoc(PAIR.cut.x + 2 * PAIR.cut.w), file]);
+  const [, other] = await endsInFile(file);
+  expect(isBlue(other), `the file's bottom, cut where it is blue: ${other}`).toBe(true);
+  await clearToasts();
+});
+
+test("16b: under a LUT too", async () => {
+  test.skip(lacks("lut"), "the LUTs are macOS-only for now (features/lut/manifest.mjs)");
+  await openPair();
+  await lutAt(90);
+  await openTool(ctx.window, "artboard");
+  await settled();
+  const [, bottom] = await expectSameEnds("two hues under a LUT");
+  expect(isBlue(bottom), `the stage's bottom, its orange with red and blue swapped: ${bottom}`).toBe(true);
+});
+
+test("16c: Split's panels are in the colours of Split's stage", async () => {
+  await openPair();
+  // As wide as three panels or more, which are then as high as the artboard.
+  await backdoor("loadDocument", await pairDoc(PAIR.cut.x, (board) => {
+    board.size = { ...board.size, pad: { top: 0.2, right: 2, bottom: 0.2, left: 2 }, aspect: null };
+  }));
+  await settled();
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await backdoor("getSplitState")).picture?.status, { timeout: 15_000 }).toBe("ready");
+  const { windows, board } = await backdoor("getSplitState");
+  expect(windows[0]).toMatchObject({ top: 0, height: board.h });
+  const onStage = await endsOn("[data-split-picture]");
+  const dir = path.join(tmp, "two-hues-split");
+  fs.mkdirSync(dir);
+  const [first] = await backdoor("exportSplit", dir, false);
+  const inPanel = await endsInFile(first.path);
+  note("two hues in Split: its stage's ends, a panel's", { onStage, inPanel });
+  expect(isOrange(onStage[1]), `the bottom of Split's stage: ${onStage[1]}`).toBe(true);
+  expect(apart(onStage, inPanel), `${onStage.join(" to ")} on Split's stage, ${inPanel.join(" to ")} in a panel`).toBeLessThanOrEqual(3);
+  await clearToasts();
+});

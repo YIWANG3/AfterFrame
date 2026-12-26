@@ -4,7 +4,7 @@ vi.mock("../render/canvasHelpers", async (original) => ({ ...(await original()),
 
 import { setCrop, setLut } from "../doc/canvasCommands";
 import { UPRIGHT, blankDoc } from "../doc/photoDoc";
-import { isLookReady, lookOf, prepareLook } from "./photoLook";
+import { colorsOfLook, isLookReady, lookOf, prepareLook } from "./photoLook";
 import { turnedPreview } from "./photoPictures";
 
 const PICTURE = { path: "/a.png", preview: { width: 30, height: 20 }, size: { w: 3000, h: 2000 }, rendition: { renditionKey: "k", s1: null } };
@@ -37,4 +37,32 @@ it("asks for the colours of the graded picture, of the canvas the stage turns", 
   expect(isLookReady(look, tools)).toBe(false);
   plain.isReady.mockReturnValue(true);
   expect(isLookReady(look, tools)).toBe(true);
+});
+
+it("has a file made in the colours of the look saved: under its LUT, at its strength; none while the LUT's grade is not made", () => {
+  const COLORS = { top: "#112233", bottom: "#445566" };
+  const plain = { colorsOf: vi.fn(() => COLORS) };
+  let isGraded = true;
+  const tools = { lutTool: { gradeOf: (preview, chosen, orient) => (chosen && isGraded ? { id: chosen.id, orient } : null) }, plain };
+  const colorsAt = (strength) => {
+    const saved = setLut(doc, strength === null ? null : { ...lut, strength });
+    return colorsOfLook(lookOf(saved, { picture: PICTURE, pixelPath: "/a.png", wantsColors: true }), tools);
+  };
+  const turned = { base: turnedPreview(PICTURE.preview, TURNED.orient), s1: PICTURE.size };
+  expect(colorsAt(0.7)).toBe(COLORS);
+  expect(plain.colorsOf.mock.calls).toEqual([[{ ...turned, grade: { id: "warm", orient: TURNED.orient } }, TURNED, 0.7]]);
+  isGraded = false;
+  expect(colorsAt(0.7)).toBe(null);
+  expect(plain.colorsOf).toHaveBeenCalledTimes(1);
+  // Without a LUT, or at no strength of it, of the photo as it is.
+  for (const strength of [null, 0]) {
+    expect(colorsAt(strength)).toBe(COLORS);
+    expect(plain.colorsOf).toHaveBeenLastCalledWith({ ...turned, grade: null }, TURNED, 0);
+  }
+  plain.colorsOf.mockReturnValue(null);
+  expect(colorsAt(null)).toBe(null);
+  // Nothing is asked for, nor turned, where nothing is made of them.
+  plain.colorsOf.mockClear();
+  expect(colorsOfLook(lookOf(doc, { picture: PICTURE, pixelPath: "/a.png", wantsColors: false }), tools)).toBe(null);
+  expect(plain.colorsOf).not.toHaveBeenCalled();
 });

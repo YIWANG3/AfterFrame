@@ -28,7 +28,7 @@ const { createBoardLayout } = await import("../doc/boardLayout");
 const { photoOf } = await import("../doc/commands");
 const { OverwriteRefused } = await import("../overwriteRefused");
 const { layerDrawer } = await import("./drawLayers");
-const { corpusEnv, geometryGroups, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
+const { corpusEnv, geometryGroups, layerGroups, marginGroups, sourceGroups } = await import("./testing/saveCorpus");
 const { resolveArtboard } = await import("../doc/layout");
 const { setExportScale } = await import("../doc/artboardCommands");
 const { photoDoc } = await import("../doc/photoDoc");
@@ -983,6 +983,39 @@ describe("a canvas ratio on a big photo", () => {
     const sources = { [sid]: { picture: { width: S1.w, height: S1.h }, pixelPath: "/photos/photo.jpg", version: null } };
     await saveDocument(doc, { layout, sources, pictures: { drawLayersToCtx: () => {} } }, { savePath: "/out/photo_edited.png" });
     expect(written).toEqual([S1.w, S1.h]);
+  });
+});
+
+// ── A background of the photo's colours ──────────────────────────────────────
+
+describe("a background of the photo's colours", () => {
+  const palette = { top: "#112233", bottom: "#ddaa44" };
+  const plain = layerGroups().board().find(({ name }) => name === "layers/margin-palette-bg");
+  const underLut = marginGroups()["margins/more"]().find(({ name }) => name === "margins/crop-lut-scrim");
+  const coloursDrawn = () => r.log.filter(([, method]) => method === "addColorStop").map(([, , , colour]) => colour);
+  const samplesRead = () => r.log.filter(([, method, , , w, h]) => method === "getImageData" && w === 280 && h === 280).length;
+
+  it.each([["without a LUT", plain], ["under one", underLut]])("%s is in the colours given, the stage's, and sampled from the photo where there are none", async (_, entry) => {
+    for (const target of [AS, OVER]) {
+      r.log.length = 0;
+      await saveDocument(entry.doc, envOf(entry, { palette }), target);
+      expect(coloursDrawn().slice(0, 2)).toEqual(["rgba(17,34,51,1)", "rgba(221,170,68,1)"]);
+      expect(samplesRead()).toBe(0);
+    }
+    r.log.length = 0;
+    await saveDocument(entry.doc, envOf(entry, { palette: null }), AS);
+    expect(samplesRead()).toBe(1);
+  });
+
+  // Split's stage samples what it cut and graded, at any LUT, and has the window's colours
+  // without one.
+  it("of slices is in the colours Split's stage has it in: those given without a LUT, sampled under one", async () => {
+    for (const [entry, samples] of [[plain, 0], [underLut, 1]]) {
+      r.log.length = 0;
+      const env = envOf(entry, { palette });
+      await saveDocument(setSliceCount(entry.doc, 2, env.layout), env, { slices: { savePaths: ["/out/1.png", "/out/2.png"] } });
+      expect(samplesRead()).toBe(samples);
+    }
   });
 });
 

@@ -270,7 +270,8 @@ const usable = (picture) => (picture?.content
  *     drawn into its place as an export's is, its LUT in it
  *   strength: the LUT's, 0..1; the plan's LUT's where not given. A layer of the geometry or
  *     before the LUT is not graded, whatever is given
- *   palette: a palette background's colours, given (R4's 丙 9)
+ *   palette: a palette background's colours, given (R4's 丙 9): a view's, and an export's, whose
+ *     stage has them read. Where there are none they are sampled from the photo drawn
  *   camera: the camera's picture, where prepare() did not load it (the stage's own)
  * @returns {{ fallback: boolean }} whether the picture under the one asked for was drawn, or
  *   none
@@ -280,7 +281,7 @@ export function paint(plan, assets, ctx, { layers: withLayers = true, picture = 
   const camera = cameraOf(plan, image);
   let fallback = false;
   if (drawsContent(plan)) {
-    paintContent(plan, assets, ctx, image, camera);
+    paintContent(plan, assets, ctx, image, camera, palette);
   } else {
     const shown = usable(picture) ? picture : usable(picture?.lower) ? picture.lower : null;
     fallback = shown !== picture;
@@ -304,7 +305,7 @@ export function paint(plan, assets, ctx, { layers: withLayers = true, picture = 
 // context still turned as it was cut, where it is the output (run); or, graded or of another
 // size, a copy of it on a canvas as an ungraded one would be, on which the layers come out
 // the same. The cut is let go of where it is not the output.
-function paintContent(plan, assets, ctx, image, camera) {
+function paintContent(plan, assets, ctx, image, camera, palette) {
   const { content, cameraImage, limit } = assets;
   const { size } = plan;
   const { place } = image;
@@ -313,7 +314,7 @@ function paintContent(plan, assets, ctx, image, camera) {
     composeArtboard(ctx, {
       W: size.w, H: size.h, contentRect: { x: place.x, y: place.y, width: place.w, height: place.h }, short: image.short, photo: content,
       fill: plan.fill.fill, photoStyle: image.style,
-      mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null, limit,
+      mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null, palette, limit,
     });
     releaseCanvasImage(content);
   } else if (ctx.canvas === content) {
@@ -415,8 +416,8 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
  * Draws a plan onto a canvas of its own, and hands on what was drawn: prepare(), the canvas
  * (an export's cut itself where it is what is saved: not graded, of the plan's size), paint().
  * @param {object} plan  planDocument's, of a photo whose picture is known
- * @param {object} res  prepare()'s; and `view`: paint()'s options for a view or a layer
- *   alone ({ picture, strength, palette })
+ * @param {object} res  prepare()'s; and `view`: paint()'s options, for a view or a layer
+ *   alone { picture, strength, palette }, for an export { palette }
  * @param {object} sink  { kind: "encoded", format, quality, mainEncodes }: the file's
  *   bytes (encodeOutput), every canvas released; or { kind: "raster" }: the canvas, the
  *   caller's to release

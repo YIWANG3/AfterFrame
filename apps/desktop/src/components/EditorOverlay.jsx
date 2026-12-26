@@ -81,7 +81,7 @@ import { usePhotoPictures, useShownPicture } from "./editor/state/usePhotoPictur
 import { usePhotoSources, sourcePathOf } from "./editor/state/usePhotoSources";
 import { useRepaintResults } from "./editor/state/useRepaintResults";
 import { usePointerHeld } from "./editor/state/usePointerHeld";
-import { lookOf, prepareLook } from "./editor/state/photoLook";
+import { colorsOfLook, lookOf, prepareLook } from "./editor/state/photoLook";
 import { turnedPreview } from "./editor/state/photoPictures";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainLayer } from "./editor/state/usePlainLayer";
@@ -870,9 +870,10 @@ export default function EditorOverlay({
   // The photo as it is seen, cropped, straightened and graded, of the preview (the photo's
   // plain layer): what the photo's row, the layout's samples and the templates' thumbnails
   // are made of. Its colours, for the artboard's swatch of them and a palette background
-  // (on the stage, in Split): of the preview, whatever the sharp raster does (乙 1), so they
-  // do not change when it comes; given to what draws them, not read off the picture drawn
-  // (丙 9). Read while a panel of the frame's is shown, or the background is of them.
+  // (on the stage, in Split, in the file): of the preview, whatever the sharp raster does
+  // (乙 1), so they do not change when it comes; given to what draws them, not read off the
+  // picture drawn (丙 9). Read while a panel of the frame's is shown, or the background is of
+  // them.
   const plain = usePlainLayer({
     open, pictures, geometry: cutGeometry, ...grading,
     paletteWanted: framesShown || backgroundMode(boardOf(edit.doc).fill) === "palette",
@@ -1049,6 +1050,9 @@ export default function EditorOverlay({
         blobs: holdBlobs(blobs, boardOf(doc).children),
         pictures: layerDrawer(stickerImageCache),
         grade: lutTool.grader,
+        // The colours the stage has a background of the photo's colours in: of this edit's cut,
+        // turn and LUT, where they are read by now.
+        palette: held && colorsOfLook(lookFor(doc, held), lookTools),
         measure: layoutMeasureRef.current,
         // A sticker's picture's shape, which the stage draws it in (handwriting by its ink,
         // layout.pictureShapeOf): what is off the artboard by it.
