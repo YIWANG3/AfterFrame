@@ -55,7 +55,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     // bar-id: bottom-only margin, white background.
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeGreaterThan(0.05);
 
     const outPath = path.join(tmp, "framed.jpg");
@@ -87,15 +87,15 @@ test.describe("Frame preset save (unified canvas)", () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
     await openEditorOn(window, row, "artboard");
-    const elements = () => window.evaluate(() => window.__afterframeTest.getState().layers
-      .filter((l) => l.fromPreset).map((l) => [l.type, l.presetId, l.presetKey]));
+    const elements = () => window.evaluate(() => window.__afterframeTest.getState().leaves
+      .filter((l) => l.kind !== "attached").map((l) => [l.type, l.template, l.element]));
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect.poll(elements).toEqual([
-      ["text", "bar-id", "model"], ["text", "bar-id", "lens"], ["sticker", "bar-id", "logo"],
+      ["text", "bar-id", "model"], ["text", "bar-id", "lens"], ["image", "bar-id", "logo"],
     ]);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
     await expect.poll(elements).toEqual([
-      ["overlay", "overlay-exif", "scrim"], ["sticker", "overlay-exif", "logo"], ["text", "overlay-exif", "exif"],
+      ["shape", "overlay-exif", "scrim"], ["image", "overlay-exif", "logo"], ["text", "overlay-exif", "exif"],
     ]);
   });
 
@@ -106,12 +106,12 @@ test.describe("Frame preset save (unified canvas)", () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
     await openEditorOn(window, row, "artboard");
-    const logo = () => window.evaluate(() => window.__afterframeTest.getState().layers.find((l) => l.presetKey === "logo") ?? null);
+    const logo = () => window.evaluate(() => window.__afterframeTest.getState().leaves.find((l) => l.element === "logo") ?? null);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-    await expect.poll(async () => (await logo())?.presetId).toBe("bar-id");
+    await expect.poll(async () => (await logo())?.template).toBe("bar-id");
     expect((await logo()).shadow).toBeFalsy();
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
-    await expect.poll(async () => (await logo())?.presetId).toBe("overlay-exif");
+    await expect.poll(async () => (await logo())?.template).toBe("overlay-exif");
     const onPhoto = await logo();
     expect(onPhoto).toMatchObject({ shadow: true, shadowX: 0, shadowY: 0 });
     expect(onPhoto.shadowBlur).toBeGreaterThan(0);

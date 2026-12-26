@@ -14,9 +14,9 @@
 import api from "../../../api";
 import { testHooks } from "../../../testHooks";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
+import { lutOf } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
 import { isNativeScale } from "../doc/layout";
-import { lutToLegacy } from "../doc/legacy";
 import { isOnOriginal } from "../doc/photoSources";
 import { loadMockupImage } from "../mockups";
 import { isNotWritable } from "../notWritable";
@@ -84,7 +84,7 @@ function leftOut(pictures) {
  * Saves a document.
  * @param {object} doc
  * @param {object} env
- *   layout: doc/layout.js's of it, as the editor lays it out (transition.layoutOf)
+ *   layout: doc/layout.js's of it, as the editor lays it out (editHistory.layoutOf)
  *   sources: { [sid]: { picture, pixelPath, version } } of each photo: the picture it is
  *     drawn from (`downsampled` where the editor has only a smaller one than the file, null
  *     where it is not loaded), the file it is the pixels of, and that file's version
@@ -186,7 +186,7 @@ export async function saveDocument(doc, env, target) {
   // The slices at the photo's own size, whatever the export's (D5).
   const planOf = (shrink) => planDocument(doc, layout, { kind: "export", native: !!slices }, {
     sources: known ? { [sid]: { w: known.width, h: known.height, downsampled: !!picture.downsampled } } : {},
-    shrink, measure, blobs, pictureSize,
+    shrink, measure, pictureSize,
   });
   const plan = planOf(1);
   // Over the photo it is at its own size: one made smaller is a Save As.
@@ -195,7 +195,7 @@ export async function saveDocument(doc, env, target) {
   const encode = { format: target.format ?? exportFormatForTarget(slices ? slices.savePaths[0] : savePath), quality: target.quality ?? plan.encode.quality };
   const metadataPath = target.metadataPath ?? pixelPath;
   const originPath = target.originPath ?? pixelPath;
-  const lut = lutToLegacy(image.adjust);
+  const lut = lutOf(image.adjust);
   const grade = lut ? grader(lut) : null;
   // Drawn without it, the file would not be the edit, and nothing would say so.
   if (lut?.strength > 0 && !grade) throw new Error("This edit has a LUT, and there is nothing to grade it with");

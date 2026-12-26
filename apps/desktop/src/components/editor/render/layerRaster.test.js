@@ -3,13 +3,13 @@ import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer, textFill } from "./layerRaster";
-import { GRADIENT_ANGLE, PRESETS, createDefaultLayer, createOverlayLayer } from "../textState";
+import { GRADIENT_ANGLE, PRESETS } from "../textState";
 import { parseCssColor } from "./canvasHelpers";
+import { drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
-// What drawLayersOnCanvas drew at R5's C1, call by call, for each kind of layer: R5's C2
-// splits it into beginLayer, rasterLayer and finishLayer (layerRaster.js), and the file's
-// drawing calls them in this order, so the calls stay these, to the last one.
+// What drawLayersOnCanvas draws, call by call, for each kind of layer: beginLayer, rasterLayer
+// and finishLayer (layerRaster.js) one after the other, to the last call.
 // R5_RASTER_UPDATE=1 writes them anew.
 const KEPT = new URL("./testing/layerRaster.calls.json", import.meta.url);
 const UPDATE = env.R5_RASTER_UPDATE === "1";
@@ -24,8 +24,8 @@ afterEach(() => vi.unstubAllGlobals());
 // On a target of 1920 × 1080: a layer's sizes are its own.
 const W = 1920;
 const H = 1080;
-const text = (fields) => createDefaultLayer({ id: "t", x: 0.4, y: 0.55, ...fields });
-const sticker = (fields) => ({ id: "s", type: "sticker", stickerPath: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
+const text = (fields) => drawnText({ id: "t", x: 0.4, y: 0.55, ...fields });
+const sticker = (fields) => ({ id: "s", type: "image", src: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
 const glow = { glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 12, glowIntensity: 2 };
 const shadow = { shadow: true, shadowColor: "#000000", shadowOpacity: 60, shadowX: 6, shadowY: 8, shadowBlur: 10 };
 
@@ -51,9 +51,9 @@ const LAYERS = {
     outlineWidth: 12, outlineColor: "#ff8800", outlineOpacity: 50, rotation: -20, opacity: 70, ...glow, ...shadow,
   }),
   "a sticker too large for its glow's canvases (k < 1)": sticker({ scale: 7, ...glow }),
-  "a sticker whose picture has not loaded": sticker({ stickerPath: "/missing.png" }),
-  "a wash": createOverlayLayer({ id: "w" }),
-  "a wash, turned": { ...createOverlayLayer({ id: "w" }), rotation: 12, overlayRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
+  "a sticker whose picture has not loaded": sticker({ src: "/missing.png" }),
+  "a wash": drawnWash({ id: "w" }),
+  "a wash, turned": { ...drawnWash({ id: "w" }), rotation: 12, rect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
 };
 
 // A recorder with the document stubbed, a target of W × H and the stickers' pictures.
@@ -67,7 +67,7 @@ function recording() {
   return { r, ctx: target.getContext("2d"), pictures, from: r.log.length };
 }
 
-describe("drawLayersOnCanvas's calls, as they were at R5's C1", () => {
+describe("drawLayersOnCanvas's calls", () => {
   for (const [name, layer] of Object.entries(LAYERS)) {
     it(name, () => {
       const { r, ctx, pictures, from } = recording();
@@ -175,18 +175,18 @@ const elsewhere = (log) => {
 };
 
 describe("beginLayer, rasterLayer and finishLayer", () => {
-  const drawn = Object.entries(LAYERS).filter(([, layer]) => layer.type !== "overlay");
+  const drawn = Object.entries(LAYERS).filter(([, layer]) => layer.type !== "shape");
 
   for (const [name, layer] of Object.entries(LAYERS)) {
     it(`called one after the other make drawLayersOnCanvas's calls: ${name}`, () => {
       if (UPDATE) return;
       const { r, ctx, pictures, from } = recording();
-      if (layer.type === "overlay") {
+      if (layer.type === "shape") {
         drawWash(ctx, layer, W, H);
-      } else if (layer.type !== "sticker" || pictureOf(layer, pictures)) {
+      } else if (layer.type !== "image" || pictureOf(layer, pictures)) {
         const [px, py] = [layer.x * W, layer.y * H];
         const head = beginLayer(ctx, layer, W, px, py);
-        finishLayer(ctx, rasterLayer(layer, W, { ...head, pictures, press: false }), layer, px, py, { release: true });
+        finishLayer(ctx, rasterLayer(layer, W, { ...head, pictures }), layer, px, py, { release: true });
       }
       expect(JSON.parse(JSON.stringify(r.log.slice(from)))).toEqual(kept[name]);
     });
@@ -198,7 +198,6 @@ describe("beginLayer, rasterLayer and finishLayer", () => {
       const { r, ctx, pictures } = recording();
       const [px, py] = [layer.x * W, layer.y * H];
       const head = beginLayer(ctx, layer, W, px, py);
-      // The stage's: pressed in rasterLayer, and kept.
       const raster = rasterLayer(layer, W, { ...head, pictures });
       if (!raster) {
         expect(pictureOf(layer, pictures)).toBe(null);
@@ -220,6 +219,20 @@ describe("beginLayer, rasterLayer and finishLayer", () => {
       expect(elsewhere(r.log.slice(at))).toEqual([]);
     });
   }
+
+  // As a template's thumbnail is drawn: a canvas on the GPU drawn on it would be read back.
+  it("makes every canvas in memory for a target in memory", () => {
+    for (const [name, layer] of drawn) {
+      const { r, pictures } = recording();
+      const target = document.createElement("canvas");
+      const ctx = target.getContext("2d", { willReadFrequently: true });
+      const from = r.log.length;
+      drawLayersOnCanvas(ctx, W, H, [layer], pictures);
+      const made = new Map();
+      for (const [on, method, , options] of r.log.slice(from)) if (method === "getContext" && !made.has(on)) made.set(on, options);
+      expect([...made.values()].every((options) => options === JSON.stringify({ willReadFrequently: true })), name).toBe(true);
+    }
+  });
 
   it("draws a text's glyphs on offscreens only, never on the target (丙8)", () => {
     if (UPDATE) return;
@@ -283,18 +296,34 @@ describe("a cut, a stand-in's layout and pictureBox (the stage's, R5's C6)", () 
         expect(first).toEqual(["it", "translate", -cut.x, -cut.y]);
         expect(rest).toEqual(drawnOn(whole.log, whole.name).filter(([, method]) => method !== "getContext"));
         expect(rest.some(([, method]) => method === "fillText")).toBe(true);
-        // Never pressed; where it is, and the box of the whole's.
+        // With no shadows; where it is, and the box of the whole's.
         expect(piece.made).toMatchObject({ cut, below: null, pad: 0, k: 1, at: whole.made.at, box: whole.made.box });
       }
     });
   }
 
-  it("draws a cut of a text with a glow and a shadow unpressed, the shadows left for the stage", () => {
+  it("draws a cut of a text with a glow and a shadow unpressed where asked, the shadows left for the stage", () => {
     const layer = text({ text: "Lit", ...glow, ...shadow });
-    const piece = raster(layer, { cut: { x: 0, y: 0, width: 10, height: 10 }, press: true });
+    const piece = raster(layer, { cut: { x: 0, y: 0, width: 10, height: 10 }, press: false });
     expect(piece.made.shadows.length).toBe(3);
     expect(piece.made.below).toBe(null);
     expect(piece.log.some(([, key]) => key === "shadowBlur")).toBe(false);
+  });
+
+  it.each([["a text", text({ text: "Lit", ...glow, ...shadow })], ["a sticker", sticker({ ...glow, ...shadow })]])("presses the shadows of a cut of %s under that part, as a whole picture's, and draws the two where it is", (_, layer) => {
+    const { r, ctx, pictures } = recording();
+    const [px, py] = [layer.x * W, layer.y * H];
+    const cut = { x: 7, y: 3, width: 40, height: 20 };
+    const made = rasterLayer(layer, W, { ...beginLayer(ctx, layer, W, px, py), pictures, cut });
+    const { below, pad, k, picture } = made;
+    expect([picture.width, picture.height, k]).toEqual([cut.width, cut.height, 1]);
+    expect([below.width, below.height]).toEqual([cut.width + 2 * pad, cut.height + 2 * pad]);
+    const from = r.log.length;
+    const corner = finishLayer(ctx, made, layer, px, py, { release: true });
+    const draws = r.log.slice(from).filter(([, method]) => method === "drawImage");
+    const [w, h] = [cut.width + 2 * pad, cut.height + 2 * pad];
+    expect(draws).toEqual([["c0.ctx", "drawImage", r.nameOf(below), 0, 0, w, h, corner.x + cut.x - pad, corner.y + cut.y - pad, w, h]]);
+    expect(below.width).toBe(0);
   });
 
   it("draws a cut of a sticker, its outline and picture moved by the cut on a canvas its size, with no transform", () => {

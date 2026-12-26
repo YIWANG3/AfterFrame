@@ -13,6 +13,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, atCiWindow, closeApp, openEditorOn, openTool, closeEditor, dismissToasts, expectSoundDocument, lacks } = require("./helpers/app");
+const { atPhoto, leafOf } = require("./helpers/document");
 const { captureElement } = require("./helpers/screenshot");
 const { crop, difference, pixelAt, readRaw } = require("./helpers/pixels");
 
@@ -120,19 +121,33 @@ async function open(key = "artboard", file = photos.canon) {
   return rendered();
 }
 
-// A text and a square of one colour of the test's, on the photo unless `fromPreset` puts them
-// on the artboard. `scale` is the square's width in the photo's.
-const text = (id, over = {}) => ({
-  id, type: "text", text: id, fontFamily: "Inter", fontSize: 70, fontWeight: 600, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, bgMode: "none",
-  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
-  shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2, shadowBlur: 8, shadowOpacity: 60, x: 0.5, y: 0.5, ...over,
+// A text and a square of one colour of the test's, their middle at x, y of the photo they are
+// on, or on the artboard `at` that place of it. They are as large on either: a text's sizes are
+// against the photo's width there, and against its shorter side on the artboard. `scale` is the
+// square's width in the photo's.
+const text = (id, { x = 0.5, y = 0.5, at: onBoard, fontSize = 70, ...over } = {}) => {
+  const k = onBoard ? W / H : 1;
+  return {
+    id, type: "text", text: id, fontFamily: "Inter", fontSize: fontSize * k, fontWeight: 600, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+    fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, bgMode: "none",
+    strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
+    shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2 * k, shadowBlur: 8 * k, shadowOpacity: 60,
+    ...(onBoard ? { at: onBoard } : { anchor: { u: x, v: y } }), ...over,
+  };
+};
+const square = (id, colour, { x = 0.5, y = 0.5, at: onBoard, scale = 0.2, ...over } = {}) => ({
+  id, type: "image", src: squares[colour], natural: { w: 64, h: 64 },
+  ...(onBoard ? { at: onBoard, height: (scale * W) / H } : { anchor: { u: x, v: y }, scale }),
+  rotation: 0, opacity: 100, outlineWidth: 0, shadow: false, glow: false, ...over,
 });
-const square = (id, colour, over = {}) => ({
-  id, type: "sticker", stickerPath: squares[colour], naturalWidth: 64, naturalHeight: 64,
-  scale: 0.2, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, shadow: false, glow: false, ...over,
-});
-const put = (...layers) => step(() => call("setTestLayers", layers));
+// These are all there is, but for a template's elements; or these too.
+const put = (...layers) => step(() => call("putLayers", layers));
+const putToo = (...layers) => step(() => call("putLayers", layers, { add: true }));
+// `at` of what has its middle at x, y of the photo, with the margins there are now.
+async function overPhoto(x, y) {
+  await rendered();
+  return atPhoto(window(), x, y);
+}
 
 // These selected, the keys the editor's: no control has them.
 async function select(...ids) {
@@ -304,7 +319,8 @@ test.afterAll(async () => {
 test("⌘G groups two texts where the lower one is, on the artboard and on the photo, in one step; ⇧⌘G has them back, selected", async () => {
   await open();
   await call("setPad", { bottom: 0.3 });
-  await put(...["a", "b", "c"].map((id, i) => text(id, { y: 0.2 + i * 0.2 })), ...["x", "y", "z"].map((id, i) => text(id, { x: 0.2 + i * 0.3, y: 1.15, fromPreset: true })));
+  const under = await Promise.all([0.2, 0.5, 0.8].map((x) => overPhoto(x, 1.15)));
+  await put(...["a", "b", "c"].map((id, i) => text(id, { y: 0.2 + i * 0.2 })), ...["x", "y", "z"].map((id, i) => text(id, { at: under[i] })));
   for (const [parent, [low, mid, high]] of [["artboard", ["x", "y", "z"]], ["photo", ["a", "b", "c"]]]) {
     const before = await nodes();
     const order = await childrenOf(parent);
@@ -380,8 +396,7 @@ test("the row's menu does the same; greyed, it says why; of one on the photo and
   await open();
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
-  const now = (await rendered()).layers;
-  await put(...now, text("a", { x: 0.3, y: 0.3 }), text("b", { x: 0.6, y: 0.5 }), square("mine", "blue", { x: 0.7, y: 0.3, scale: 0.1, fromPreset: true }));
+  await putToo(text("a", { x: 0.3, y: 0.3 }), text("b", { x: 0.6, y: 0.5 }), square("mine", "blue", { at: await overPhoto(0.7, 0.3), scale: 0.1 }));
   // Of the stage before anything on it was selected: the browser can leave a hundredth of a
   // handle's colour in a pixel beside where it was.
   const [before, looked] = [await nodes(), await pictures()];
@@ -447,7 +462,7 @@ test("a group hidden is not on the stage nor in the file; locked, the canvas nei
 test("a row of the artboard's dragged with the mouse onto the photo's is attached where it was, one step, also where nothing is on the photo", async () => {
   await open();
   for (const [id, others] of [["first", []], ["second", [text("on")]]]) {
-    await put(...others, text(id, { x: 0.5, y: 0.8, fromPreset: true }));
+    await put(...others, text(id, { at: [0.5, 0.8] }));
     const [before, looked] = [await nodes(), await pictures()];
     expect(await isOnPhoto(id)).toBe(false);
     await undoable(() => dragRow(id, "photo", 0.5));
@@ -468,7 +483,7 @@ test("a text behind the subject whose row is dragged among the artboard's is the
   const ramp = Buffer.alloc(64 * 64, 0);
   for (let y = 0; y < 64; y++) ramp.fill(255, y * 64 + 32, y * 64 + 64);
   await call("loadTestDepth", `data:image/png;base64,${(await sharp(ramp, { raw: { width: 64, height: 64, channels: 1 } }).png().toBuffer()).toString("base64")}`);
-  await put(square("behind", "red", { x: 0.75, zPosition: 0.5 }), square("mine", "blue", { x: 0.2, scale: 0.1, fromPreset: true }));
+  await put(square("behind", "red", { x: 0.75, occlusion: 0.5 }), square("mine", "blue", { at: [0.2, 0.5], scale: 0.1 }));
   for (const [kind, raw] of Object.entries(await pictures())) expect(near(at(raw, 0.75, 0.5), GREY, 12), `${kind}: hidden`).toBe(true);
   const before = await nodes();
   await undoable(() => dragRow("behind", "mine", 0.1));
@@ -484,7 +499,7 @@ test("a row is dragged into a group and out of it, the last one out takes it awa
   await open();
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
-  await put(...(await rendered()).layers, text("a", { y: 0.2 }), text("b", { y: 0.4 }), text("c", { y: 0.6 }));
+  await putToo(text("a", { y: 0.2 }), text("b", { y: 0.4 }), text("c", { y: 0.6 }));
   const group = await grouped("a", "b");
   const before = await nodes();
   await expand(group);
@@ -522,7 +537,7 @@ test("Attach to Photo and Detach from Photo: a text, one of the camera's data an
       await step(() => call("applyFramePreset", template));
       await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
     }
-    await put(...(await rendered()).layers, text("plain", { x: 0.3, y: 0.3, fromPreset: true }));
+    await putToo(text("plain", { at: await overPhoto(0.3, 0.3) }));
     const added = {};
     for (const [what, button] of [["bound", '[data-token="camera_model"]'], ["logo", "[data-place-camera-logo]"]]) {
       const had = new Set((await nodes()).keys());
@@ -584,7 +599,7 @@ test("a text of the camera's name pasted from another camera's photo says the sa
   await open("artboard", photos.sony);
   await step(() => window().locator('[data-editor-panel="artboard"] [data-token="camera_model"]').click());
   const [copied] = (await state()).selectedIds;
-  const says = async (id) => (await rendered()).layers.find((layer) => layer.id === id).text;
+  const says = async (id) => (await rendered()).leaves.find((layer) => layer.id === id).text;
   const sony = await says(copied);
   await press("ControlOrMeta+c");
   await open("artboard", photos.canon);
@@ -705,7 +720,8 @@ test("saved as a template with a group on the artboard and put on again it looks
     await pictures();
   }
   const { box } = (await rendered()).artboardLayers.find(({ element }) => element === "model");
-  await put(...(await rendered()).layers, ...["one", "two"].map((id, i) => text(id, { fromPreset: true, fontSize: 30, fillColor: "#c03030", x: 0.45 + i * 0.15, y: 1.06 })), text("third", { fromPreset: true, x: 0.5, y: 0.4 }));
+  const inBar = await Promise.all([0.45, 0.6].map((x) => overPhoto(x, 1.06)));
+  await putToo(...["one", "two"].map((id, i) => text(id, { fontSize: 30, fillColor: "#c03030", at: inBar[i] })), text("third", { at: await overPhoto(0.5, 0.4) }));
   expect(box.y, "the bar is under the photo").toBeGreaterThan(0.7);
   const group = await grouped("one", "two");
   await step(async () => {
@@ -739,7 +755,7 @@ test("saved as a template with a group on the artboard and put on again it looks
 
   await open();
   await step(() => window().locator(`[data-frame-template="${whole.id}"] > button`).first().click());
-  await expect.poll(async () => (await rendered()).layers.filter(({ text: words }) => ["one", "two", "third"].includes(words)).length).toBe(3);
+  await expect.poll(async () => (await rendered()).leaves.filter(({ text: words }) => ["one", "two", "third"].includes(words)).length).toBe(3);
   await expectSame(looked, "put on again");
 });
 
@@ -773,7 +789,7 @@ test("a text in a group has its size, colour and words changed as one by itself,
   await click("a", "ControlOrMeta");
   await expect.poll(selected).toEqual(["a"]);
   const section = (name) => window().locator(`[data-editor-section="${name}"]`);
-  const layer = async (id) => (await rendered()).layers.find((one) => one.id === id);
+  const layer = async (id) => leafOf(await rendered(), id);
   const picker = () => window().getByTestId("color-picker-popover");
   const changes = {
     fontSize: [90, async () => {
@@ -929,7 +945,7 @@ test("with no template on, a text dragged into a margin is where it was let go o
 test("in CI's window two are grouped and ungrouped by the keys, a text in them is typed in by double clicks, and a row is dragged onto the photo's", async () => {
   await atCiWindow(ctx, async () => {
     await open();
-    await put(text("a", { y: 0.3 }), text("b", { y: 0.5 }), text("mine", { y: 0.8, fromPreset: true }));
+    await put(text("a", { y: 0.3 }), text("b", { y: 0.5 }), text("mine", { at: [0.5, 0.8] }));
     await select("a", "b");
     const [group] = await undoable(() => press(GROUP));
     expect(await childrenOf(group)).toEqual(["a", "b"]);

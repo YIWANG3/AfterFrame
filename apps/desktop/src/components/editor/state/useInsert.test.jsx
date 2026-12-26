@@ -1,5 +1,6 @@
-// What the insert bar and the stickers page put in, with the right card's own hook: out of
-// Crop first, one layer, selected; the two pages; and what belongs to one opening.
+// What the insert bar and the stickers page put in, with the right card's own hook and the
+// edit's own history: out of Crop first, one layer, selected; the two pages; and what belongs
+// to one opening. Where a layer goes, and how large it is there, is doc/newNodes.test.js's.
 
 import { act, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,8 +10,12 @@ const fonts = vi.hoisted(() => ({ load: null }));
 vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: () => fonts.load(), fontFamilyAvailable: () => true }));
 
 import { useLayer } from "../../../ui/layers";
+import { photoOf, setNodeFields } from "../doc/commands";
+import { drawnPath } from "../doc/pictures";
+import { opened } from "../doc/testing/edit";
+import { stubbedDocument } from "../doc/testing/todaysFrame";
 import { TEXT_STYLE_PREF } from "../text/textStyleMemory";
-import { createDefaultLayer } from "../textState";
+import { PICTURE_LOOK, TEXT_LOOK } from "../textState";
 import { useInsert } from "./useInsert";
 import { useRightCard } from "./useRightCard";
 
@@ -25,12 +30,14 @@ const TEXT = new Button("insert-text");
 const FRAME = new Button("insert-frame");
 const ROW = new Button("sticker-handwriting", true);
 const LEAF = { path: "/stickers/leaf.png", width: 300, height: 200, name: "Leaf" };
-const WRITTEN = { stickerPath: "data:image/png;base64,AA", naturalWidth: 90, naturalHeight: 40, sourceLabel: "hi", handwriting: { rawPath: "/h/raw.png" } };
+const INK = "data:image/png;base64,AA";
+const WRITTEN = { dataUrl: INK, natural: { w: 90, h: 40 }, name: "hi", handwriting: { rawPath: "/h/raw.png" } };
 
 function stubDocument() {
   const on = { addEventListener: () => {}, removeEventListener: () => {} };
   presses = [];
-  const document = { ...on, nodeType: 9, addEventListener: (type, listener) => presses.push([type, listener]) };
+  const { createElement } = stubbedDocument(); // a canvas the layout measures its words on
+  const document = { ...on, nodeType: 9, createElement, addEventListener: (type, listener) => presses.push([type, listener]) };
   vi.stubGlobal("document", document);
   vi.stubGlobal("Element", Button);
   vi.stubGlobal("window", {
@@ -47,7 +54,8 @@ let props;
 let card;
 let insert; // what the hook returned last
 let selectedIds;
-let log; // in order: what was landed, added, asked for, and where the focus was handed
+let h; // the edit's history
+let log; // in order: what was landed, put on the photo, asked for, and where the focus was handed
 let isDragging;
 let idle;
 let prefs;
@@ -64,12 +72,12 @@ function Host({ owner, opensIn, canInsert }) {
     switchRef: { current: { canSwitch: !isDragging, land: () => log.push("landed") } },
   });
   insert = useInsert({
-    owner, card, canInsert, canSwitch: !isDragging, hand, t: (key) => key, setSelectedIds: setIds,
-    addLayer: (layer) => {
-      log.push(layer);
-      setIds(new Set([layer.id]));
+    owner, card, canInsert, canSwitch: !isDragging, hand, t: (key) => key, setSelectedIds: setIds, contextOf: h.contextOf,
+    command: (make) => {
+      const steps = h.index;
+      h.command(make);
+      log.push(...(h.index > steps ? photoOf(h.live.doc).children.slice(-1) : []));
     },
-    addShownLayers: (layers) => log.push(...layers),
     insertImage: async () => { log.push("asked for a picture"); },
   });
   return null;
@@ -88,6 +96,7 @@ beforeEach(() => {
   root = createRoot(stubDocument());
   fonts.load = vi.fn(async () => []);
   props = { owner: "photo 1", opensIn: PROPERTIES, canInsert: true };
+  h = opened();
   log = [];
   isDragging = false;
 });
@@ -97,11 +106,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const MIDDLE = { u: 0.5, v: 0.5 };
 const THINGS = [
-  ["a text", ({ onText }) => onText(TEXT), { type: "text", text: "frame.newText" }],
-  ["a shape", ({ onShape }) => onShape(), { type: "overlay", sourceLabel: "text.overlayLayer" }],
-  ["a sticker", ({ placeSticker }) => placeSticker(LEAF), { type: "sticker", stickerPath: LEAF.path, naturalWidth: 300, naturalHeight: 200, sourceLabel: "Leaf" }],
-  ["handwriting", ({ placeHandwriting }) => placeHandwriting(WRITTEN), { type: "sticker", ...WRITTEN }],
+  ["a text", ({ onText }) => onText(TEXT), { type: "text", text: "frame.newText", anchor: MIDDLE }],
+  ["a shape", ({ onShape }) => onShape(), { type: "shape", shape: "wash", name: "text.overlayLayer" }],
+  ["a sticker", ({ placeSticker }) => placeSticker(LEAF), {
+    ...PICTURE_LOOK, type: "image", source: { kind: "file", path: LEAF.path }, natural: { w: 300, h: 200 }, name: "Leaf", anchor: MIDDLE,
+  }],
+  ["handwriting", ({ placeHandwriting }) => placeHandwriting(WRITTEN), {
+    ...PICTURE_LOOK, type: "image", source: { kind: "file", path: "/h/raw.png" }, natural: { w: 90, h: 40 }, name: "hi", anchor: MIDDLE,
+    generation: { kind: "handwriting", rawPath: "/h/raw.png" },
+  }],
 ];
 describe.each(THINGS)("%s", (_name, put, layer) => {
   it("is one layer, selected, whose panel shows whatever page was open", () => {
@@ -120,6 +135,19 @@ describe.each(THINGS)("%s", (_name, put, layer) => {
     expect([card.mode, [...selectedIds]]).toEqual(["properties", [added()[0].id]]);
   });
 
+  // A step before it, for what the store of pixels is let go of with it (doc/newNodes.js).
+  it("is a step after what waited, and has its picture", () => {
+    show();
+    does(put);
+    const [{ id }] = added();
+    const { index } = h;
+    h.commandCoalesced("opacity", (doc) => setNodeFields(doc, id, { opacity: 40 }));
+    does(put);
+    expect([h.index - index, added()[1].id === id]).toEqual([2, false]);
+    const picture = added()[1];
+    if (picture.type === "image") expect(drawnPath(picture, h.blobs)).toBe(layer.generation ? INK : LEAF.path);
+  });
+
   it("is not put in during a drag on the crop, nor where the edit takes nothing", () => {
     isDragging = true;
     show({ opensIn: CROP });
@@ -131,13 +159,29 @@ describe.each(THINGS)("%s", (_name, put, layer) => {
   });
 });
 
+// Kept as none, not as an empty text or nothing at all: a stored edit says the same of it as ever.
+describe("what a picture does not say of itself", () => {
+  const bare = (more) => ({ path: LEAF.path, width: 300, height: 200, name: null, sourceLabel: null, ...more });
+  it.each([
+    ["a sticker that was named goes by that", ({ placeSticker }) => placeSticker(bare({ name: "Leaf", sourceLabel: "leaf.png" })), { name: "Leaf" }],
+    ["a sticker without a name has its photo's", ({ placeSticker }) => placeSticker(bare({ name: "", sourceLabel: "leaf.png" })), { name: "leaf.png" }],
+    ["a sticker without either has none", ({ placeSticker }) => placeSticker(bare({ name: "", sourceLabel: "" })), { name: null }],
+    ["a sticker whose size is not known is of none", ({ placeSticker }) => placeSticker(bare({ width: null, height: undefined })), { natural: { w: 0, h: 0 }, name: null }],
+    ["handwriting whose words were emptied after it was written has none", ({ placeHandwriting }) => placeHandwriting({ ...WRITTEN, name: "" }), { name: null }],
+  ])("%s", (_name, put, said) => {
+    show();
+    does(put);
+    expect(added()).toEqual([expect.objectContaining(said)]);
+  });
+});
+
 describe("a new text", () => {
   it("has the look last used, and is typed in once it is there", () => {
     prefs.set(`afterframe.pref.${TEXT_STYLE_PREF}`, JSON.stringify({ fontSize: 77, italic: true }));
     show();
     does(({ onText }) => onText(TEXT));
     const [text] = added();
-    expect(text).toMatchObject({ text: "frame.newText", fontSize: 77, italic: true, fontFamily: createDefaultLayer().fontFamily });
+    expect(text).toMatchObject({ text: "frame.newText", fontSize: 77, italic: true, fontFamily: TEXT_LOOK.fontFamily });
     expect(insert.typeIn).toBe(text.id);
     does(({ onTypeInTaken }) => onTypeInTaken());
     expect(insert.typeIn).toBe(null);
@@ -267,7 +311,7 @@ describe("handwriting's dialog", () => {
     document.activeElement = new Button("handwriting-add");
     pressed(pressedBy);
     does(({ placeHandwriting }) => placeHandwriting(WRITTEN));
-    expect(log).toEqual(["landed", expect.objectContaining({ type: "sticker" }), ...handed]);
+    expect(log).toEqual(["landed", expect.objectContaining({ type: "image" }), ...handed]);
   });
 });
 
@@ -301,7 +345,7 @@ describe("the fonts installed", () => {
 
   it("are not listed for the app's own font, for none remembered, nor before the edit has begun", () => {
     show();
-    remember(createDefaultLayer().fontFamily);
+    remember(TEXT_LOOK.fontFamily);
     show({ owner: "photo 2" });
     remember("Papyrus");
     show({ owner: "photo 3", canInsert: false });

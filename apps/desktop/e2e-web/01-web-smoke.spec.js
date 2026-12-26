@@ -222,7 +222,7 @@ test("editor opens, applies a text preset, saves as a browser download", async (
   await expect(photoPanel.locator('[data-editor-section="Scene Depth"]')).toContainText(DESKTOP_ONLY);
   await insertText(page);
   await page.locator('[data-text-preset="Dune"]').click();
-  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getState().layers.map(({ preset }) => preset))).toEqual(["Dune"]);
+  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getState().leaves.map(({ preset }) => preset))).toEqual(["Dune"]);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   expect((await download).suggestedFilename()).toMatch(/IMG_0695.*\.(jpg|jpeg|png)$/i);

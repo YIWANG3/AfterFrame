@@ -20,7 +20,7 @@ describe("where my logo goes", () => {
 
   it("slides left from the bar's right end to the first gap clear of what is there", () => {
     const geom = outputGeometry({ fullW: 3000, fullH: 2000, pad: BAR });
-    const brand = { type: "sticker", x: 2800 / 3000, y: 2120 / 2000, scale: 0.05, naturalWidth: 100, naturalHeight: 100 };
+    const brand = { type: "image", x: 2800 / 3000, y: 2120 / 2000, scale: 0.05, natural: { w: 100, h: 100 } };
     const boxes = layerBoxes([brand], geom, measure);
     const spot = placeLogo({ geom, pad: BAR, aspect: 3, occupied: boxes });
     // Just left of the brand logo (at x 2725..2875), a 60px gap (0.03 × 2000) between.
@@ -60,7 +60,7 @@ describe("where my logo goes", () => {
   it("reads a background's lightness to choose black or white", () => {
     expect(backgroundLightness({ color: "#ffffff" })).toBeCloseTo(1, 6);
     expect(backgroundLightness({ color: "#0c0c0c" })).toBeLessThan(0.1);
-    expect(backgroundLightness({ mode: "gradient", gradient: { from: "#000000", to: "#ffffff" } })).toBeCloseTo(0.5, 6);
+    expect(backgroundLightness({ kind: "gradient", gradient: { from: "#000000", to: "#ffffff" } })).toBeCloseTo(0.5, 6);
     expect(backgroundLightness(null)).toBeCloseTo(1, 6); // a margin with no colour set is white
   });
 

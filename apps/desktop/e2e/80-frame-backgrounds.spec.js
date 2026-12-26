@@ -13,6 +13,7 @@ const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, openTool, atCiWindow } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
+const { mockupOf } = require("./helpers/document");
 
 const SRC_W = 1600, SRC_H = 1000;
 const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
@@ -135,18 +136,18 @@ test.describe("Frame backgrounds made from the photo", () => {
 
   test("photo colours: a margin appears, the top takes the photo's top colour, the bottom its bottom colour", async () => {
     await window.locator('[data-bg-mode="palette"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("palette");
     const s = await state();
     // Picking it with no margin gives the background room, and the photo
     // soft corners and a shadow.
-    expect(s.canvasPad).toEqual({ top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 });
-    expect(s.canvasPhoto).toEqual({ radius: 15, shadow: 45 });
+    expect(s.board.size.pad).toEqual({ top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 });
+    expect(s.photo.style).toEqual({ radius: 15, shadow: 45 });
     await expect(window.locator('canvas[data-frame-background="palette"]')).toBeVisible();
 
     // 9:16 for a story: the margins widen top and bottom.
     const ratio = window.locator("[data-frame-aspect]");
     await ratio.getByRole("button", { name: "9:16" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("9:16");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("9:16");
     await expect(ratio.getByRole("button", { name: "9:16" })).toHaveAttribute("aria-pressed", "true");
     await expect(ratio.getByRole("button", { name: "Photo" })).toHaveAttribute("aria-pressed", "false");
     await window.screenshot({ path: path.join(SHOTS, "palette-9x16.png") });
@@ -169,8 +170,8 @@ test.describe("Frame backgrounds made from the photo", () => {
   test("blur: the margin is the photo itself, blurred, at the photo's own ratio", async () => {
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "Photo" }).click();
     await window.locator('[data-bg-mode="blur"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
-    expect((await state()).canvasAspect).toBeNull();
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
+    expect((await state()).board.size.aspect).toBeNull();
     await expect(window.getByTestId("frame-bg-blur")).toBeVisible();
     await expect(window.locator('canvas[data-frame-background="blur"]')).toBeVisible();
     await window.screenshot({ path: path.join(SHOTS, "blur.png") });
@@ -211,10 +212,10 @@ test.describe("Frame backgrounds made from the photo", () => {
     const radius = window.getByTestId("frame-photo-radius");
     await radius.fill("0");
     await radius.dispatchEvent("pointerup");
-    await expect.poll(async () => (await state()).canvasPhoto?.radius).toBe(0);
+    await expect.poll(async () => (await state()).photo.style?.radius).toBe(0);
     expect((await state()).historyLength).toBe(before + 1);
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state()).canvasPhoto?.radius).toBe(15);
+    await expect.poll(async () => (await state()).photo.style?.radius).toBe(15);
   });
 
   test("a text layer's background gets round corners, in the preview and in the saved file", async () => {
@@ -243,7 +244,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await select();
     const section = window.locator('[data-editor-section="Background"]');
     await section.getByRole("switch").click();
-    await expect.poll(async () => (await state()).layers.find((l) => l.text === "ROUND")?.bgMode).toBe("solid");
+    await expect.poll(async () => (await state()).leaves.find((l) => l.text === "ROUND")?.bgMode).toBe("solid");
     const squared = await stage();
     // The background on the stage: where the stage is other than without it, about the
     // text's hit box; its corners a screen px in.
@@ -265,7 +266,7 @@ test.describe("Frame backgrounds made from the photo", () => {
 
     await select();
     await section.getByTestId("text-bg-radius").fill("100");
-    await expect.poll(async () => (await state()).layers.find((l) => l.text === "ROUND")?.bgRadius).toBe(100);
+    await expect.poll(async () => (await state()).leaves.find((l) => l.text === "ROUND")?.bgRadius).toBe(100);
     // 100 is a pill: its corners are the photo's, the middles of its top and bottom edges
     // still the background's.
     const pill = await stage();
@@ -310,7 +311,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await waitForEditor(window, { preview: true });
     await openTool(window, "artboard");
     await window.locator('[data-bg-mode="palette"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("palette");
 
     const out = await saveTo("flat-palette.jpg");
     const { info, at } = await readPixels(out);
@@ -327,7 +328,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await waitForEditor(window, { preview: true });
     await openTool(window, "artboard");
     await window.locator('[data-bg-mode="palette"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("palette");
     const preview = window.locator('canvas[data-frame-background="palette"]');
     await expect(preview).toBeVisible();
     // The middle of a row, 1% in from the top and from the bottom.
@@ -357,17 +358,17 @@ test.describe("Frame backgrounds made from the photo", () => {
     await waitForEditor(window, { preview: true });
     await openTool(window, "artboard");
     const before = await state();
-    expect(before.canvasAspect ?? null).toBeNull();
-    expect(before.canvasBg?.mode ?? null).toBeNull();
+    expect(before.board.size.aspect ?? null).toBeNull();
+    expect(before.board.fill).toBeNull();
     const ratio = window.locator("[data-frame-aspect]");
     await ratio.getByRole("button", { name: "4:5" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
     await window.locator('[data-bg-mode="blur"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
     const s = await state();
-    expect(s.canvasPad).toEqual({ top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 });
-    expect(s.canvasPhoto).toEqual({ radius: 15, shadow: 45 });
-    expect(s.canvasAspect).toBe("4:5");
+    expect(s.board.size.pad).toEqual({ top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 });
+    expect(s.photo.style).toEqual({ radius: 15, shadow: 45 });
+    expect(s.board.size.aspect).toBe("4:5");
 
     // The same file as picking the blur first: 8% of the short edge either
     // side, the ratio's extra above and below.
@@ -378,7 +379,7 @@ test.describe("Frame backgrounds made from the photo", () => {
   });
 
   // A photo with a camera, in a white bar with dark text on it.
-  const modelText = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
+  const modelText = async () => (await state()).leaves.find((l) => l.kind !== "attached" && l.text === "Canon EOS R6 Mark II");
   const model = async () => (await modelText())?.fillColor;
   async function openInBar() {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
@@ -392,12 +393,12 @@ test.describe("Frame backgrounds made from the photo", () => {
   test("a template's dark text turns light on a blurred photo, in the same undo step", async () => {
     await openInBar();
     await window.locator('[data-bg-mode="blur"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
     await expect.poll(model).toBe("#f4f4f4");
     await window.screenshot({ path: path.join(SHOTS, "bar-on-blur.png") });
 
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state()).canvasBg?.mode ?? null).not.toBe("blur");
+    await expect.poll(async () => (await state()).board.fill?.mode ?? null).not.toBe("blur");
     expect(await model()).toBe("#1a1a1a");
   });
 
@@ -406,7 +407,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     const { id, text } = await modelText();
     const now = async () => {
       await window.evaluate(() => window.__afterframeTest.waitForRender()); // the layers are the rendered ones
-      const { canvasBg, layers, historyIndex } = await state();
+      const { board: { fill: canvasBg }, leaves: layers, historyIndex } = await state();
       const layer = layers.find((l) => l.id === id);
       return { bg: canvasBg.color, text: layer.text, color: layer.fillColor, historyIndex };
     };
@@ -441,17 +442,17 @@ test.describe("Frame backgrounds made from the photo", () => {
     // Their thumbnails render (the blurred photo needs the photo itself).
     await expect(window.locator('[data-frame-template="blur-story"] img')).toBeVisible();
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-story"));
-    await expect.poll(async () => (await state()).canvasAspect).toBe("9:16");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("9:16");
     let s = await state();
-    expect(s.canvasBg).toMatchObject({ mode: "blur", blur: 70 });
-    expect(s.canvasPhoto).toEqual({ radius: 12, shadow: 50 });
-    expect(s.layers.some((l) => l.fromPreset)).toBe(true);
+    expect(s.board.fill).toMatchObject({ mode: "blur", blur: 70 });
+    expect(s.photo.style).toEqual({ radius: 12, shadow: 50 });
+    expect(s.leaves.some((l) => l.kind !== "attached")).toBe(true);
     // One undo takes the whole preset back.
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state()).canvasAspect).toBeNull();
-    expect((await state()).canvasBg?.mode ?? null).not.toBe("blur");
+    await expect.poll(async () => (await state()).board.size.aspect).toBeNull();
+    expect((await state()).board.fill?.mode ?? null).not.toBe("blur");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-story"));
-    await expect.poll(async () => (await state()).canvasAspect).toBe("9:16");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("9:16");
     await window.screenshot({ path: path.join(SHOTS, "preset-blur-story.png") });
     const { info } = await readPixels(await saveTo("blur-story.jpg"));
     expect(info.width / info.height).toBeCloseTo(9 / 16, 2);
@@ -460,22 +461,22 @@ test.describe("Frame backgrounds made from the photo", () => {
     // An info bar says nothing about the ratio or the photo's corners: the
     // story's go with it.
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-    await expect.poll(async () => (await state()).canvasAspect).toBeNull();
+    await expect.poll(async () => (await state()).board.size.aspect).toBeNull();
     s = await state();
-    expect(s.canvasPhoto).toBeNull();
-    expect(s.canvasBg?.mode ?? null).not.toBe("blur");
+    expect(s.photo.style).toBeNull();
+    expect(s.board.fill?.mode ?? null).not.toBe("blur");
 
     // A ratio the user picked stays; the card's own untouched corners go.
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("palette-card"));
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
-    expect((await state()).canvasPhoto).toEqual({ radius: 10, shadow: 35 });
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("palette");
+    expect((await state()).photo.style).toEqual({ radius: 10, shadow: 35 });
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-    await expect.poll(async () => (await state()).canvasBg?.mode ?? null).not.toBe("palette");
+    await expect.poll(async () => (await state()).board.fill?.mode ?? null).not.toBe("palette");
     s = await state();
-    expect(s.canvasAspect).toBe("1:1");
-    expect(s.canvasPhoto).toBeNull();
+    expect(s.board.size.aspect).toBe("1:1");
+    expect(s.photo.style).toBeNull();
   });
 
   // ── The inner border ───────────────────────────────────────────────────────
@@ -562,7 +563,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     const before = await steps();
     for (const side of ["Border on top", "Border on the left", "Border on the right"]) await borderSide(side).click();
     expect(await steps()).toBe(before + 3);
-    expect((await state()).canvasPhoto).toEqual({ innerBorderWidth: 60, innerBorderSides: ["bottom"] });
+    expect((await state()).photo.style).toEqual({ innerBorderWidth: 60, innerBorderSides: ["bottom"] });
     expect(await litSides()).toEqual(["Border at the bottom"]);
     await expect.poll(() => onStage(0.5, -0.015)).toEqual(WHITE);
     expect(await onStage(0.5, 1.015)).toEqual(BLACK);
@@ -626,13 +627,13 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.mouse.up();
     await expect(border()).toHaveValue("0");
     // The style is the one it was, none: the margins alone are the edit.
-    expect([(await state()).canvasPhoto, await steps()]).toEqual([null, before]);
+    expect([(await state()).photo.style, await steps()]).toEqual([null, before]);
 
     await to(0);
     await window.mouse.down();
     for (const t of [0.3, 0.6, 1.1]) await to(t);
     await window.mouse.up();
-    expect([(await state()).canvasPhoto, await steps()]).toEqual([{ innerBorderWidth: 100 }, before + 1]);
+    expect([(await state()).photo.style, await steps()]).toEqual([{ innerBorderWidth: 100 }, before + 1]);
     await backdoor("undo");
     await expect(border()).toHaveValue("0");
     await expect.poll(() => onStage(0.5, -0.02)).toEqual(WHITE);
@@ -645,7 +646,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await slide(border(), 100);
     const swatch = window.getByTitle("Border color", { exact: true });
     const picker = window.getByTestId("color-picker-popover");
-    const colour = async () => (await state()).canvasPhoto?.innerBorderColor ?? null;
+    const colour = async () => (await state()).photo.style?.innerBorderColor ?? null;
     // The swatch as low as the panel scrolls it on a short screen. The colour
     // square fit here on Windows, but the row of presets fell below the window.
     await swatch.evaluate((button) => {
@@ -722,7 +723,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await backdoor("applyFramePreset", "bar-id");
     await toPhoto();
     await expect(border()).toHaveValue("0");
-    expect((await state()).canvasPhoto).toBeNull();
+    expect((await state()).photo.style).toBeNull();
   });
 
   // The document with the photo's style, and what `change` makes of the rest of it.
@@ -776,7 +777,7 @@ test.describe("Frame backgrounds made from the photo", () => {
       board.size = { ...board.size, aspect: null };
       photo.geometry = { ...photo.geometry, orient: { q: 1, flop: false } };
     });
-    expect((await state()).canvasPhoto.innerBorderSides).toEqual(["top", "left"]);
+    expect((await state()).photo.style.innerBorderSides).toEqual(["top", "left"]);
     expect(await comparePlaces("inner-border-turned")).toBe(9); // the top, the left, their corner
 
     await openPlain();
@@ -788,12 +789,12 @@ test.describe("Frame backgrounds made from the photo", () => {
 
     await openPlain();
     await backdoor("applyFramePreset", "camera-screen-stack");
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
     await restyled(LINE);
     expect(await comparePlaces("inner-border-camera")).toBe(18);
     // On the camera's screen the photo has none, and no controls for it.
     await backdoor("applyFramePreset", "camera-screen");
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("screen");
     await toPhoto();
     await expect(window.getByTestId("image-crop")).toBeVisible();
     await expect(border()).toHaveCount(0);
@@ -830,7 +831,7 @@ test.describe("Frame backgrounds made from the photo", () => {
 
   const bgSwatch = () => window.locator("[data-frame-canvas]").getByTitle("Edit color", { exact: true });
   const bgPicker = () => window.getByTestId("color-picker-popover");
-  const bgNow = async () => (await state()).canvasBg;
+  const bgNow = async () => (await state()).board.fill;
   // The mouse pressed on an element and taken through `points`, [x, y] of its box each, the
   // background read at each; it is still down.
   async function dragOver(target, points) {
@@ -862,8 +863,8 @@ test.describe("Frame backgrounds made from the photo", () => {
 
     const seen = await dragOver(square(), [[0.2, 0.8], [0.4, 0.6], [0.7, 0.3], [0.9, 0.05], [1.2, -0.2]]);
     expect(new Set(seen).size, "each move shows").toBe(5);
-    const { mode, color } = await bgNow();
-    expect([mode, color]).toEqual(["solid", "#ff0000"]);
+    const { kind, color } = await bgNow();
+    expect([kind, color]).toEqual(["solid", "#ff0000"]);
     await expect.poll(async () => isNear(await onStage(0.5, -0.06), [255, 0, 0])).toBe(true); // the photo's shadow reaches here
     expect(await steps(), "none of them a step").toBe(before);
     await window.mouse.up();
@@ -888,8 +889,8 @@ test.describe("Frame backgrounds made from the photo", () => {
 
     for (let i = 0; i < 3; i++) await backdoor("undo");
     await expect.poll(async () => (await bgNow())?.mode).toBe("blur");
-    const { canvasBg, canvasPad, canvasPhoto } = await state();
-    expect({ canvasBg, canvasPad, canvasPhoto }).toEqual({ canvasBg: blurred.canvasBg, canvasPad: blurred.canvasPad, canvasPhoto: blurred.canvasPhoto });
+    const { board: { fill: canvasBg, size: { pad: canvasPad } }, photo: { style: canvasPhoto } } = await state();
+    expect({ canvasBg, canvasPad, canvasPhoto }).toEqual({ canvasBg: blurred.board.fill, canvasPad: blurred.board.size.pad, canvasPhoto: blurred.photo.style });
   });
 
   test("a colour still dragged for is a step when the picker is closed, or before an undo", async () => {

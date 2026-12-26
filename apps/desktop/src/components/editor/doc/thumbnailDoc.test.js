@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { photoPoint } from "../../../testing/photoPoint";
+import { setLut } from "./canvasCommands";
 import { boardOf, mapAttached, patchBoard, patchPhoto, photoOf } from "./commands";
 import { builtin, framed, openBoard, ownText } from "./testing/boardEdit";
 import { EXIF, envOf } from "./testing/todaysFrame";
 import { resolveArtboard } from "./layout";
-import { adjustmentsFromLegacy } from "./legacy";
 import { gathered, placeIn } from "./nodeTree";
 import { thumbnailBase, thumbnailDepth, thumbnailKey } from "./thumbnailDoc";
 
@@ -32,7 +32,7 @@ function onPhoto(doc, id) {
 
 describe("a thumbnail's document", () => {
   it("is of the small picture, whole: not cut, turned, straightened or graded again", () => {
-    const { doc } = edited().run((d) => patchPhoto(d, { adjustments: adjustmentsFromLegacy({ id: "lut-1", name: "Film", strength: 0.8 }) }));
+    const { doc } = edited().run((d) => setLut(d, { id: "lut-1", name: "Film", strength: 0.8 }));
     expect(photoOf(doc).adjustments).toHaveLength(1);
     const base = thumbnailBase(doc, SMALL);
     expect(validateDoc(base)).toEqual([]);

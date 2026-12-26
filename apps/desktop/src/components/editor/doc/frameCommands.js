@@ -7,20 +7,18 @@ import {
   BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, isSoundId, valueEquals, walkNodes,
 } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { hasPad } from "../imageMath";
+import { FRAME_ID, PHOTO_ID } from "../../../../shared/editRecipe.mjs";
 import { englishLabels, isLogo, nodeLabel } from "../layers/layerLabels";
 import { resolveMockupSpec } from "../mockups";
-import { bgUsesPhoto } from "../render/frameBackdrop";
 import { templateLayoutUnit } from "../render/frameRender";
 import { pinsAt } from "./boxes";
-import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
+import { addAttached, boardOf, frameOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { keepColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
-import { FRAME_ID, fillFromLegacy } from "./legacy";
 import { leavesOn, placeIn, topmost, withChildren } from "./nodeTree";
 import { sourceEntry } from "./photoSources";
-import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
+import { pictureFromTemplate, pictureRef } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
 const EDGES = ["top", "right", "bottom", "left"];
@@ -28,10 +26,9 @@ const NO_MARGINS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
 // ── What there is of it ──────────────────────────────────────────────────────
 
-/** The instance of the template on the artboard, or null. */
-export const frameOf = (doc) => boardOf(doc).children.find(({ type }) => type === "instance") ?? null;
+export { frameOf };
 
-/** And the document's copy of that template. */
+/** The document's copy of the template on the artboard. */
 export function componentOf(doc, frame = frameOf(doc)) {
   return (frame && doc.components[frame.component]) ?? null;
 }
@@ -41,9 +38,6 @@ const isPlaced = ({ type, place }) => !!place && type !== "instance";
 // What the template's instance and its elements are called ("frame/model"): theirs
 // alone, whether a template is on or not yet.
 const isFramesId = (id) => id === FRAME_ID || id.startsWith(`${FRAME_ID}/`);
-
-/** What the user put on the artboard, in the order it is drawn. */
-export const placedOf = (doc) => boardOf(doc).children.filter(isPlaced);
 
 function frameIn(doc) {
   const frame = frameOf(doc);
@@ -111,13 +105,23 @@ export function ownCanvas(doc) {
   };
 }
 
+/** The background as a template and the artboard's panel have one, `mode` for what it is, in
+ *  a document. What a kind does not use stays on it: going back to a gradient finds the one
+ *  the user had (ArtboardSection). { color } alone is a solid colour. */
+export function fillOfBg(bg) {
+  if (!bg) return null;
+  const { mode, ...rest } = bg;
+  if (mode === "palette" || mode === "blur") return { ...rest, kind: "derived", from: PHOTO_ID, mode };
+  return { ...rest, kind: mode === "gradient" ? "gradient" : "solid" };
+}
+
 // A colour without a mode is a solid one, and none is white. One with a mode is kept
 // whole: the artboard's panel keeps a gradient and a blur in a solid one, for when it is
 // switched back. A copy, so the template's own stays as it is.
 function fillOfTemplate(bg) {
-  if (!bg?.mode) return fillFromLegacy({ color: bg?.color || "#ffffff" });
+  if (!bg?.mode) return fillOfBg({ color: bg?.color || "#ffffff" });
   const own = JSON.parse(JSON.stringify(bg));
-  return fillFromLegacy(own.mode === "solid" ? { ...own, color: own.color || "#ffffff" } : own);
+  return fillOfBg(own.mode === "solid" ? { ...own, color: own.color || "#ffffff" } : own);
 }
 
 /**
@@ -129,7 +133,7 @@ function fillOfTemplate(bg) {
  * @param {object} component  a template, as components.js makes it
  * @param {{ exif }} photo    its EXIF, for the camera the template asks for
  */
-export function applyTemplate(doc, component, { exif } = {}) {
+export function applyTemplate(doc, component, { exif }) {
   const { children, size } = boardOf(doc);
   const photo = photoOf(doc);
   const old = frameOf(doc);
@@ -176,30 +180,6 @@ export function removeFrame(doc, { keepPlaced } = {}) {
   if (frame) next = removeNode(next, frame.id);
   if (!keepPlaced) next = setBoardChildren(next, boardOf(next).children.filter((node) => !isPlaced(node)));
   return unlessSame(withUsedComponents(next), doc);
-}
-
-// ── The background ───────────────────────────────────────────────────────────
-
-const PHOTO_BG_PAD = 0.08;
-const PHOTO_BG_STYLE = Object.freeze({ radius: 15, shadow: 45 });
-
-/**
- * What another background changes of the canvas, as the artboard's panel and apply_frame
- * put it on. A background made from the photo needs room to show: with no margin yet (a
- * template's own counts, a ratio does not: it only widens one axis, and picking it before
- * or after the background ends the same) it gets one, and the photo soft corners and a
- * shadow unless it has a style, so it sits on it. Only when the background before was
- * not made from the photo: going from blur to colours keeps what the user had.
- * @param {object} canvas  { pad, bg, photo }, as canvasToLegacy has them
- * @param {object} bg      the new background, as canvasToLegacy has it
- * @returns {{ bg, pad?, photo? }}
- */
-export function photoBgPatch(canvas, bg) {
-  const patch = { bg };
-  if (!bgUsesPhoto(bg) || bgUsesPhoto(canvas?.bg)) return patch;
-  if (!hasPad(canvas?.pad)) patch.pad = { top: PHOTO_BG_PAD, right: PHOTO_BG_PAD, bottom: PHOTO_BG_PAD, left: PHOTO_BG_PAD };
-  if (!canvas?.photo) patch.photo = { ...PHOTO_BG_STYLE };
-  return patch;
 }
 
 // ── The camera around it ─────────────────────────────────────────────────────
@@ -396,8 +376,7 @@ const RESOLVED_ONLY = ["id", "element", "src"];
 function picturePixels(part, src, blobs) {
   const isDrawnOfThem = part.source?.kind === "personal-logo" || (part.source?.kind === "brand-logo" && !part.place);
   if (!isDrawnOfThem || !src) return null;
-  const saved = { stickerPath: src, logoRef: logoRefOfPicture(part) };
-  return { pixels: (blobs ? pictureFromLegacy(saved, blobs) : pictureFromTemplate(saved)).pixels };
+  return { pixels: blobs ? pictureRef(src, blobs) : pictureFromTemplate({ stickerPath: src }).source };
 }
 
 const MAKE = { text: createTextLayer, image: createImageLayer, shape: createShapeLayer };

@@ -3,9 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 
 import { effectHost } from "../../../testing/effectHost";
-import { createEditHistory } from "../doc/editHistory";
 import { sourceRowsOf, takeSource } from "../doc/photoSources";
-import { BASE_STATE } from "./editorStateModel";
+import { opened } from "../doc/testing/edit";
 import { useRepaintResults } from "./useRepaintResults";
 
 const STAY = {};
@@ -27,10 +26,7 @@ function comes({ path, assetId, at, make }) {
 const photoSources = { take: vi.fn(async (given) => comes(given)), use: vi.fn(async (which) => comes(which) === "taken") };
 
 beforeEach(() => {
-  let zoom = { zoom: 1 };
-  const edits = createEditHistory({ get: () => zoom, set: (next) => { zoom = next; } }, { env: () => null });
-  edits.setPhoto({ s1: { w: 3000, h: 2000 }, source: { assetId: "photo", path: "/photo.jpg" } });
-  edits.record(BASE_STATE, zoom);
+  const edits = opened({ s1: { w: 3000, h: 2000 }, source: { assetId: "photo", path: "/photo.jpg" }, env: null });
   editRef = { current: { doc: edits.live.doc } };
   open = STAY;
   toasts = [];

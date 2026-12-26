@@ -5,35 +5,32 @@ import { describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
 import { hookHost } from "../../../testing/hookHost";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { frameOf } from "../doc/frameCommands";
 import { groupNodes } from "../doc/groupCommands";
 import { setLocked, setOpacity, setShown } from "../doc/layerCommands";
+import { newPicture, newText, newWash } from "../doc/newNodes";
 import { placeIn } from "../doc/nodeTree";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { ENV as CANON, boardPoint, opened, put } from "../doc/testing/edit";
+import { EXIF } from "../doc/testing/todaysFrame";
 import { startGesture } from "../doc/transformNodes";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
 import { boxesOf, opacitiesOf, useSelectionEdits } from "./useSelectionEdits";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-const text = (id, more) => createDefaultLayer({ id, text: id.repeat(3), x: 0.5, y: 0.5, fontSize: 40, ...more });
-const sticker = (id, more) => createStickerLayer(
-  { stickerPath: `data:image/png;base64,${id}`, naturalWidth: 900, naturalHeight: 300, sourceLabel: "c" }, { id, x: 0.5, y: 0.5, scale: 0.1, ...more },
+const ENV = { ...CANON }; // its measure is counted below
+const at = ({ x = 0.5, y = 0.5, ...look } = {}) => ({ anchor: { u: x, v: y }, ...look });
+const text = (id, more) => newText({ text: id.repeat(3), fontSize: 40, ...at(more) }, { id });
+const sticker = (id, more) => newPicture(
+  { src: `data:image/png;base64,${id}`, natural: { w: 900, h: 300 }, name: "c" }, { scale: 0.1, ...at(more) }, { id },
 );
 
-// A photo in a template with `layers`, those named in `onBoard` on the artboard around it, and
-// `change` made of its document.
-function edited(layers, { template = "bar-full", onBoard = [], change = (doc) => doc } = {}) {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+// A photo in a template with `nodes` on it, and `change` made of its document. `ownAt`: how far
+// down the photo a text `own` is, which is on the artboard around it, as large as the others.
+function edited(nodes, { template = "bar-full", ownAt = null, change = (doc) => doc } = {}) {
+  const h = opened({ env: ENV });
   h.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
-  h.commitLayers([...h.layers, ...layers], { onBoard });
+  const own = () => newText({ text: "own".repeat(3), fontSize: 60, at: boardPoint(h, { x: 0.5, y: ownAt }) }, { id: "own" });
+  put(h, ownAt === null ? nodes : [...nodes, own()]);
   h.command((doc) => change(doc, h.contextOf(doc)));
   return h;
 }
@@ -49,7 +46,7 @@ const nodeOf = (h, id) => placeIn(h.live.doc, id).node;
 const grouped = (ids, then = (doc) => doc) => ({ change: (doc, ctx) => then(groupNodes(doc, ids, ctx, { id: "g" })) });
 
 describe("what can be lined up", () => {
-  const h = edited([text("a"), text("b", { x: 0.2 }), { ...createOverlayLayer({ sourceLabel: "w" }), id: "w" }, text("own", { y: 1.1 })], { onBoard: ["own"] });
+  const h = edited([text("a"), text("b", { x: 0.2 }), newWash({}, { id: "w" })], { ownAt: 1.1 });
   // What a button would line up, as many as the panel is told there are.
   const itemsOf = (...ids) => {
     const { align } = several(h, ...ids);
@@ -127,14 +124,14 @@ describe("lining up", () => {
   });
 
   it("takes one off the photo as a drag does: it is the artboard's, and a drag back gives it to the photo", () => {
-    const h = edited([text("a", { x: 0.3 }), text("own", { y: 1.06 })], { onBoard: ["own"] });
+    const h = edited([text("a", { x: 0.3 })], { ownAt: 1.06 });
     const { align } = several(h, "a", "own");
     align.onAlign("bottom");
     expect([placeIn(h.live.doc, "a").side, h.crossings.wasDragged("a")]).toEqual(["board", true]);
   });
 
   it("puts none that is the user's own on the artboard on the photo, though it is all on it then", () => {
-    const h = edited([text("a", { y: 0.3 }), text("own", { y: 1.06 })], { onBoard: ["own"] });
+    const h = edited([text("a", { y: 0.3 })], { ownAt: 1.06 });
     const { align } = several(h, "a", "own");
     align.onAlign("top");
     expect(boxOf(h, "own").y).toBeCloseTo(boxOf(h, "a").y, 9);
@@ -143,7 +140,7 @@ describe("lining up", () => {
 });
 
 describe("the opacity of several", () => {
-  const h = edited([text("a", { opacity: 30 }), text("b", { opacity: 70 }), { ...createOverlayLayer({ sourceLabel: "w" }), id: "w", opacity: 70 }]);
+  const h = edited([text("a", { opacity: 30 }), text("b", { opacity: 70 }), { ...newWash({}, { id: "w" }), opacity: 70 }]);
   const valueOf = (...ids) => several(h, ...ids).opacity?.value;
 
   it("is where two and more have one: null where it differs", () => {

@@ -291,10 +291,9 @@ export default function HandwritingModal({ onAdd, onClose }) {
   function addToCanvas() {
     if (!candidate || !recoloredCanvas) return;
     onAdd({
-      stickerPath: recoloredCanvas.toDataURL("image/png"),
-      naturalWidth: candidate.width,
-      naturalHeight: candidate.height,
-      sourceLabel: text.trim() || promptText.trim().slice(0, 20),
+      dataUrl: recoloredCanvas.toDataURL("image/png"),
+      natural: { w: candidate.width, h: candidate.height },
+      name: text.trim() || promptText.trim().slice(0, 20),
       handwriting: {
         rawPath: candidate.rawPath,
         text: text.trim(),

@@ -50,9 +50,8 @@ import { createGroup, createImageLayer } from "../../../../shared/editDocument.m
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
-import { fillFromLegacy } from "../doc/legacy";
 import { mapAttached, patchFeather } from "../doc/commands";
-import { addPlaced, setMockup } from "../doc/frameCommands";
+import { addPlaced, fillOfBg, setMockup } from "../doc/frameCommands";
 import { gathered } from "../doc/nodeTree";
 import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
@@ -274,7 +273,7 @@ describe("the thumbnails", () => {
 describe("Save as template", () => {
   // bar-id, its white bar made black: its words are drawn light.
   const onBlack = () => {
-    const edit = framed("bar-id").fill(fillFromLegacy({ mode: "solid", color: "#000000" }));
+    const edit = framed("bar-id").fill(fillOfBg({ mode: "solid", color: "#000000" }));
     const env = envOf(EXIF["Canon R5"]);
     return { doc: edit.doc, layout: withColors(edit.doc, resolveArtboard(edit.doc, env), env) };
   };

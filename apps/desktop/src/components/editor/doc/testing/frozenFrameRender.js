@@ -9,6 +9,7 @@
 
 import { drawScrim } from "../../render/canvasHelpers";
 import { FRAME_FONTS } from "../../frameTemplates";
+import { fillOfBg } from "../frameCommands";
 import { brandIdForExif, logoHeightFor, pickVariant } from "../../render/frameLogos";
 import { bgUsesPhoto } from "../../render/frameBackdrop";
 import { composeArtboard } from "../../render/composeArtboard";
@@ -108,7 +109,7 @@ export function drawFrameBase(ctx, template, photo, g) {
   const asset = mockup ? mockupById(mockup.id) : null;
   composeArtboard(ctx, {
     W: g.outW, H: g.outH, contentRect: rect, short, photo,
-    bg: template.canvas?.bg, photoStyle: template.canvas?.photo,
+    fill: fillOfBg(template.canvas?.bg), photoStyle: template.canvas?.photo,
     mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
   });
   // On a camera's "screen" the photo is on its display: no scrim.

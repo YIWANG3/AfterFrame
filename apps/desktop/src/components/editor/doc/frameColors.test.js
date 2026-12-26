@@ -7,9 +7,11 @@ import { marginLightOn } from "../render/sampleBase";
 import { logoImage, logoNeed } from "./bindings";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { keepColors, withColors } from "./frameColors";
+import { fillOfBg } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { fillFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { logoRefOfPicture } from "./pictures";
+import { seenLeaves } from "./seenNodes";
 import {
   EXIF, SHAPES, changeLayers, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysFrameColors,
 } from "./testing/todaysFrame";
@@ -56,7 +58,7 @@ function framed(tpl, { s1 = s1Of([3, 2]), canvas, instance = {}, children = [], 
     s1,
     photo: {},
     artboard: {
-      fill: fillFromLegacy(canvas.bg),
+      fill: fillOfBg(canvas.bg),
       children: [createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, params: canvas.mockup ? { mockup: canvas.mockup } : {}, ...instance }), ...children],
     },
     size: { pad: canvas.pad, aspect: canvas.aspect ?? null, target: canvas.mockup ? "frame" : PHOTO_ID },
@@ -507,18 +509,17 @@ describe("the colours", () => {
 
   it("are the layers' of today's editor, and are saved in a template", () => {
     const { doc, layout, parts, plain } = colored("bar-id", { bg: FLAT.black, children: [own(), ownLogo()] });
-    const s1 = { w: 3000, h: 2000 };
-    const blobs = { get: () => "data:" };
-    const colorOf = ({ fillColor, logoRef }) => fillColor ?? logoRef?.color;
-    const { layers } = legacyFromDoc(doc, { s1, layout, blobs });
-    const shown = Object.fromEntries(layers.map((layer) => [layer.presetKey ?? layer.id, colorOf(layer)]));
+    const nodes = seenLeaves(doc, layout);
+    const inkOf = ({ fillColor, tint }) => fillColor ?? tint?.color;
+    const shown = Object.fromEntries(nodes.map((node) => [node.element ?? node.id, inkOf(node)]));
     expect(shown).toMatchObject({ model: "#f4f4f4", logo: "#ffffff", mine: "#f4f4f4" });
-    expect(layers.find(({ presetKey }) => presetKey === "logo").stickerPath).toBe(parts.logo.src);
-    expect(layers.filter(({ presetKey, logoRef }) => !presetKey && logoRef).map(({ stickerPath }) => stickerPath)).toEqual([layout.colors.logo.src]);
+    expect(nodes.find(({ element }) => element === "logo").src).toBe(parts.logo.src);
+    expect(nodes.filter((node) => !node.element && node.type === "image" && logoRefOfPicture(node)).map(({ src }) => src)).toEqual([layout.colors.logo.src]);
 
     const options = { id: "user:9", name: "x", measure, exif: CANON };
     const saved = userTemplateFromArtboard(doc, layout, options).template;
-    expect(saved.layers.map(colorOf).sort()).toEqual(Object.values(Object.fromEntries(layers.filter(({ type }) => type !== "overlay").map((layer) => [layer.id, colorOf(layer)]))).sort());
+    const savedColorOf = ({ fillColor, logoRef }) => fillColor ?? logoRef?.color;
+    expect(saved.layers.map(savedColorOf).sort()).toEqual(nodes.filter(({ type }) => type !== "shape").map(inkOf).sort());
     expect(JSON.stringify(saved)).not.toContain("#1a1a1a");
     expect(JSON.stringify(userTemplateFromArtboard(doc, plain, options).template)).toContain("#1a1a1a");
     expect(stableHash(doc)).not.toContain("f4f4f4");

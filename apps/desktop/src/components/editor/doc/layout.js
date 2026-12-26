@@ -93,8 +93,7 @@ export function resolveArtboard(doc, env) {
 // ── The artboard ─────────────────────────────────────────────────────────────
 
 function fixed({ size: { aspect } }) {
-  const known = typeof aspect === "string" ? aspectRatioOf(aspect) : aspect?.w / aspect?.h;
-  const ratio = known > 0 ? known : 1;
+  const ratio = aspectRatioOf(aspect) ?? 1;
   return { size: { w: Math.max(1, ratio), h: Math.max(1, 1 / ratio) }, pad: NO_MARGINS, bands: NO_MARGINS, mockups: {}, camera: null, photo: null };
 }
 
@@ -134,8 +133,7 @@ function contentOf(board, context) {
 export const NOMINAL_SHORT_EDGE = 2000;
 
 function resolvePad({ pad, aspect }, content, mockup) {
-  const ratio = aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect;
-  return resolveCanvasPad({ pad, aspect: ratio, mockup }, content.w * NOMINAL_SHORT_EDGE, content.h * NOMINAL_SHORT_EDGE);
+  return resolveCanvasPad({ pad, aspect, mockup }, content.w * NOMINAL_SHORT_EDGE, content.h * NOMINAL_SHORT_EDGE);
 }
 
 // The cameras of the instances that have one: { spec, asset } by instance.
@@ -316,7 +314,7 @@ function layOut(board, layout, context) {
   function attachedBox(node, frames) {
     const shown = projectAttached(node, { frames, toTarget: frames.M("S3", "A"), target: { w: 1, h: 1 } });
     if (node.type !== "shape") return boxAbout(shown, sizeOf(shown), shown.rotation);
-    const { x, y, width: w, height: h } = shown.overlayRect;
+    const { x, y, width: w, height: h } = shown.rect;
     return boxAbout({ x: x + w / 2, y: y + h / 2 }, { w, h }, shown.rotation);
   }
 
@@ -408,13 +406,13 @@ function layOut(board, layout, context) {
 /**
  * The words a text bound to a photo's data is laid out with (`texts`): what the photo's
  * EXIF says, in the text's font, where it is at hand, else the last known. What is
- * attached to the photo is read with these too (boardTransition.js layoutOf, review N43).
+ * attached to the photo is read with these too (boardLayout.js layoutOf, review N43).
  * @param {object} node  a text node with a `bind`
  * @param {string} sid  the photo's it is bound to
  */
 /** The source a bound text's data is read from (`bind.from`: an image's id, or "driver",
  *  the default, for the artboard's driver, `driver`'s id): its sid of `sids`, { [imageId]:
- *  sid }. One rule for the layout's and the attached texts' (boardTransition.js). */
+ *  sid }. One rule for the layout's and the attached texts' (boardLayout.js). */
 export const boundSidOf = (from, driver, sids) => sids?.[(from ?? "driver") === "driver" ? driver : from];
 
 export function boundTextOf(node, sid, env) {

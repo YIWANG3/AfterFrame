@@ -6,8 +6,6 @@
 // RangeError.
 
 import { DEFAULT_FEATHER, findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
-import { depthMaskFromLegacy } from "./legacy";
-import { DEPTH_MASK_ID } from "./legacyLayers";
 import { leavesOn } from "./nodeTree";
 
 export const boardOf = (doc) => doc.artboards[0];
@@ -20,23 +18,14 @@ export function photoOf(doc) {
   return photo;
 }
 
+/** The instance of the template on the artboard, or null. */
+export const frameOf = (doc) => boardOf(doc).children.find(({ type }) => type === "instance") ?? null;
+
 // ── Sharing what stays ───────────────────────────────────────────────────────
 
 /** `before`, where `after` has the same items. */
 export function sameItems(before, after) {
   return before.length === after.length && after.every((item, i) => item === before[i]) ? before : after;
-}
-
-/** The ids of `order`, with each of `again` above what it was above in `before` (or at
- *  the bottom): where a write puts back what it did not read. */
-export function putBack(order, again, before) {
-  let out = order.filter((id) => !again.includes(id));
-  for (const id of again) {
-    const below = before.slice(0, before.indexOf(id)).reverse().find((other) => out.includes(other));
-    const at = out.indexOf(below) + 1;
-    out = [...out.slice(0, at), id, ...out.slice(at)];
-  }
-  return out;
 }
 
 // `object` with the members of `patch`, undefined taking one away.
@@ -142,6 +131,9 @@ export function mapAttached(doc, map, like = null) {
 
 // ── The depth mask ───────────────────────────────────────────────────────────
 
+/** The photo's one depth mask, by which something is behind its subject. */
+export const DEPTH_MASK_ID = "depth";
+
 const depthMaskOf = (doc) => photoOf(doc).masks.find(({ id }) => id === DEPTH_MASK_ID);
 
 /** How softly what is behind the subject goes behind it: the depth mask's say. */
@@ -158,16 +150,15 @@ export function patchFeather(doc, feather) {
   if (feather === DEFAULT_FEATHER && !hasLayerBehind(doc)) {
     return mask ? patchPhoto(doc, { masks: masks.filter((item) => item !== mask) }) : doc;
   }
-  if (!mask) return patchPhoto(doc, { masks: [...masks, depthMaskFromLegacy({ feather })] });
+  if (!mask) return patchPhoto(doc, { masks: [...masks, { id: DEPTH_MASK_ID, kind: "depth", v: 1, feather, model: null }] });
   if (mask.feather === feather) return doc;
   return patchPhoto(doc, { masks: masks.map((item) => (item === mask ? { ...mask, feather } : item)) });
 }
 
 /**
  * How far behind the photo's subject something attached to it is: z in [0, 1), and 1 in
- * front of it (v1's zPosition, legacyLayers.attachedFromLegacy). The depth mask is there
- * while something is behind, as patchFeather has it. A group has no depth: each thing in it
- * has its own.
+ * front of it. The depth mask is there while something is behind, as patchFeather has it. A
+ * group has no depth: each thing in it has its own.
  */
 export function setOcclusion(doc, id, z) {
   const node = leavesOn(doc, "photo").find((leaf) => leaf.id === id);

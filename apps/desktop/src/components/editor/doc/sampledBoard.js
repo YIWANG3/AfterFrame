@@ -2,7 +2,6 @@
 // (render/sampleBase.js): the frame under its text, without the text.
 
 import { BUILTIN_FRAME_FORMAT, walkNodes } from "../../../../shared/editDocument.mjs";
-import { fillToLegacy } from "./legacy";
 import { isOverPhoto } from "./resolveInstance";
 
 /**
@@ -12,7 +11,7 @@ import { isOverPhoto } from "./resolveInstance";
  *   reads: { picture, photo }: is the artboard read (for text over the photo's pixels), and the photo (wherever there is
  *     something on a background made from it)
  *   size, box: the artboard's, and the photo's on it, in R
- *   bg, photoStyle, mockup, washes: what is drawn of it, as composeArtboard and drawScrim take them
+ *   fill, photoStyle, mockup, washes: what is drawn of it, as composeArtboard and drawScrim take them
  */
 export function sampledBoard(doc, layout) {
   const [board] = doc.artboards;
@@ -40,7 +39,7 @@ export function sampledBoard(doc, layout) {
     reads,
     size: layout.size,
     box: layout.photo.box,
-    bg: fillToLegacy(board.fill),
+    fill: board.fill ?? null,
     photoStyle: photo.style,
     mockup: instances.map(({ id }) => layout.mockups[id]?.spec).findLast(Boolean) ?? null,
     washes: instances.flatMap(partsOf).filter(({ type, visible }) => type === "shape" && visible !== false),

@@ -16,6 +16,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
+const { clearLayers, putLayers } = require("./helpers/document");
 
 const W = 1600, H = 1000;
 const FIELD = 64;
@@ -33,8 +34,8 @@ const soft = () => window.getByRole("slider", { name: "Soft", exact: true });
 const reset = () => window.getByRole("button", { name: "Reset", exact: true });
 
 const sticker = () => ({
-  id: LAYER, type: "sticker", stickerPath: red, naturalWidth: 64, naturalHeight: 64,
-  scale: 1.7, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  id: LAYER, type: "image", src: red, natural: { w: 64, h: 64 },
+  scale: 1.7, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
 });
 
 async function rendered() {
@@ -187,13 +188,13 @@ test.describe("the softness", () => {
 
   // Everything on the photo, selected and deleted.
   async function deleteLayers() {
-    await hook("selectLayers", (await rendered()).layers.map(({ id }) => id));
+    await hook("selectLayers", (await rendered()).leaves.map(({ id }) => id));
     await window.keyboard.press("Delete");
   }
 
   // The sticker, and the photo selected again: its panel, the sticker let go of.
   async function putBehind() {
-    await step(() => hook("setTestLayers", [sticker()]));
+    await step(() => putLayers(window, [sticker()]));
     await toDepth();
     await drawn();
   }
@@ -282,7 +283,7 @@ test.describe("the softness", () => {
 
     await putBehind();
     await step(() => dragSoft(20));
-    await step(() => hook("setTestLayers", []));
+    await step(() => clearLayers(window));
     await step(() => dragSoft(30, 8));
     await expect(edited()).toHaveCount(0);
     await expect(overwrite()).toBeDisabled();
@@ -310,7 +311,7 @@ test.describe("the softness", () => {
     await putBehind();
     await step(() => dragSoft(30));
     await expect(overwrite()).toBeEnabled();
-    const { layers } = await step(deleteLayers);
+    const { leaves: layers } = await step(deleteLayers);
     expect(layers).toEqual([]);
     await toDepth();
     await expect(soft()).toHaveValue("30");
@@ -323,7 +324,7 @@ test.describe("the softness", () => {
     expect(await rendered()).toMatchObject({ historyIndex, historyLength });
 
     await hook("undo");
-    expect((await rendered()).layers.map(({ id }) => id)).toEqual([LAYER]);
+    expect((await rendered()).leaves.map(({ id }) => id)).toEqual([LAYER]);
     await toDepth();
     await expect(soft()).toHaveValue("30");
     await expect(overwrite()).toBeEnabled();
@@ -339,7 +340,7 @@ test.describe("the softness", () => {
     await window.locator('[data-editor-section="Scene Depth"]').getByRole("button", { name: "Clear", exact: true }).click();
     await expect(soft()).toHaveCount(0);
     await expect(edited()).toBeVisible();
-    const { layers } = await step(deleteLayers);
+    const { leaves: layers } = await step(deleteLayers);
     expect(layers).toEqual([]);
     await expect(edited()).toBeVisible();
     // It is of nothing in the file.
@@ -348,7 +349,7 @@ test.describe("the softness", () => {
     await hook("undo");
     await expect(edited()).toBeVisible();
     await expect(overwrite()).toBeEnabled();
-    expect((await rendered()).layers.map(({ id }) => id)).toEqual([LAYER]);
+    expect((await rendered()).leaves.map(({ id }) => id)).toEqual([LAYER]);
     // The depth is none of the edit's.
     await hook("loadTestDepth", ramp);
     await toDepth();
@@ -362,9 +363,9 @@ test.describe("the softness", () => {
     await openTool(window, "artboard");
     const framed = await step(() => hook("applyFramePreset", "bar-id"));
     expect(framed.panel).toBe("artboard");
-    expect(framed.canvasPad.bottom).toBeGreaterThan(0.05);
+    expect(framed.board.size.pad.bottom).toBeGreaterThan(0.05);
     const after = await step(() => reset().click());
-    expect([after.layers, after.canvasPad]).toEqual([before.layers, before.canvasPad]);
+    expect([after.leaves, after.board.size.pad]).toEqual([before.leaves, before.board.size.pad]);
     await toDepth();
     await expect(soft()).toHaveValue("30");
     await drawn();
@@ -402,7 +403,7 @@ test.describe("Edited", () => {
     await says(false);
     await hook("redo");
     await says(true);
-    const { layers } = await rendered();
+    const { leaves: layers } = await rendered();
     expect(layers).toHaveLength(1);
     await step(() => hook("deleteLayer", layers[0].id));
     await says(false);
@@ -422,7 +423,7 @@ test.describe("Edited", () => {
       await step(() => window.getByRole("button", { name }).click());
       await says(is);
     }
-    expect(await rendered()).toMatchObject({ historyIndex: 4, historyLength: 5, quarterTurns: 0, flipX: false, flipY: false });
+    expect(await rendered()).toMatchObject({ historyIndex: 4, historyLength: 5, photo: { geometry: { orient: { q: 0, flop: false } } } });
     await hook("undo");
     await says(true);
     await hook("redo");
@@ -445,7 +446,7 @@ test.describe("Edited", () => {
     await expect(window.locator(".editor-header-title")).toContainText("held.dng");
     await expect(edited()).toHaveCount(0);
     // The edit there is, is the photo before's still.
-    expect(await hook("getLayerCount")).toBe(1);
+    expect((await state()).leaves.length).toBe(1);
     expect(await hook("getEditReady")).toBe(false);
   });
 });

@@ -6,13 +6,17 @@
 // 28-mcp-render holds the same of the file's pixels.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createGroup } from "../../shared/editDocument.mjs";
+import { setBoardChildren } from "../components/editor/doc/commands";
+import { needsResources } from "../components/editor/doc/layout";
+import { loadLayerFonts } from "../components/editor/render/drawLayers";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 
 vi.mock("../components/editor/render/encodeCanvas", () => ({
   encodeCanvas: async () => new Uint8Array([1, 2, 3]),
 }));
 
-const { saveRecipe } = await import("./editRecipe");
+const { recipeDocument, saveRecipe } = await import("./editRecipe");
 const { corpusEnv } = await import("../components/editor/render/testing/saveCorpus");
 
 const PHOTO = { w: 1200, h: 800 };
@@ -67,4 +71,62 @@ describe("add_text", () => {
       }
     });
   }
+});
+
+// Before anything is measured or drawn. What a picture or a group has no words of has no font.
+describe("the fonts an edit is saved with", () => {
+  const LAYERS = [
+    { type: "text", text: "on it", font: "Caveat" },
+    { type: "sticker", path: "/cat.png", x: 0.3, y: 1.1, scale: 0.1 },
+    { type: "text", text: "under it", y: 1.1, font: "Inter", bold: true },
+  ];
+  const recipe = { canvas: { pad: { bottom: 0.3 } }, layers: LAYERS };
+  const CAT = { width: 300, height: 100, naturalWidth: 300, naturalHeight: 100 };
+  // The faces asked of the page, each with the words it is for.
+  const page = () => {
+    const r = recorder();
+    const asked = [];
+    vi.stubGlobal("document", { ...r.document, fonts: { load: async (font, words) => { asked.push([/"([^"]+)"/.exec(font)[1], words]); return []; } } });
+    return { r, asked };
+  };
+  const OF_THE_TEXTS = [["Caveat", "on it"], ["Inter", "under it"]];
+
+  it("are its texts', none of a picture's, and here before a text in the margin is measured", async () => {
+    const { r, asked } = page();
+    const picture = r.picture("photo", PHOTO.w, PHOTO.h);
+    const measured = [];
+    const measure = (words, how) => {
+      measured.push([words, asked.length]);
+      return corpusEnv().measure(words, how);
+    };
+    await saveRecipe({ pixelPath: "/photos/a.jpg", savePath: "/out/a.png", assetId: "a", ...recipe }, {
+      picture, loadImage: async (path) => Object.assign(r.picture(path, CAT.width, CAT.height), CAT), measure, api,
+    });
+    expect(asked.slice(0, 2)).toEqual(OF_THE_TEXTS);
+    expect(new Set(asked.map(([family]) => family))).toEqual(new Set(["Caveat", "Inter"]));
+    expect(measured[0]).toEqual(["under it", 2]);
+  });
+
+  it("are those of what is in a group too, once it is opened again", async () => {
+    const env = corpusEnv();
+    const { doc } = recipeDocument(recipe, { s1: PHOTO, measure: env.measure, stickers: new Map([["/cat.png", CAT]]) });
+    const [photo, ...around] = doc.artboards[0].children;
+    expect(around.map(({ type }) => type)).toEqual(["image", "text"]);
+    const grouped = setBoardChildren(doc, [photo, createGroup({ id: "group-1", children: around })]);
+    const { asked } = page();
+    await loadLayerFonts(needsResources(grouped, env).fonts);
+    expect(asked.toSorted()).toEqual(OF_THE_TEXTS);
+  });
+});
+
+describe("recipeDocument", () => {
+  it("is laid out as the editor lays it out: with the colours of what is on the artboard, and nothing of the photo's own", () => {
+    const layers = [{ type: "text", text: "on it" }, { type: "text", text: "under it", y: 1.1 }];
+    const { doc, layout, blobs } = recipeDocument({ canvas: { pad: { bottom: 0.3 } }, layers }, { s1: PHOTO, measure: corpusEnv().measure });
+    expect(layout.size).toEqual({ w: 1.5, h: expect.closeTo(1.3, 12) });
+    expect(Object.keys(layout.boxes)).toEqual(expect.arrayContaining(["layer-1"]));
+    expect(layout.boxes).not.toHaveProperty("layer-0");
+    expect(doc.artboards[0].children[0].children.map(({ id }) => id)).toEqual(["layer-0"]);
+    expect(blobs.size()).toBe(0);
+  });
 });

@@ -57,7 +57,7 @@ test.describe("Canvas margin (pad) save", () => {
     // until the state actually reflects it, so the save doesn't race the update.
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(0.3, 5);
     const padded = path.join(tmp, "pad-bottom.jpg");
     await saveTo(padded);
@@ -89,7 +89,7 @@ test.describe("Canvas margin (pad) save", () => {
     await insert(window, "frame");
     await window.locator('[data-frame-template="bar-id"] button').first().click();
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeGreaterThan(0.05); // bar-id has a bottom margin
     expect(await panelOf(window)).toBe("artboard");
     await window.evaluate(() => window.__afterframeTest.setPad({})); // restore
@@ -98,17 +98,17 @@ test.describe("Canvas margin (pad) save", () => {
 
   test("clearing a frame preset removes the border and keeps ordinary layers", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
-    const beforeCount = await window.evaluate(() => window.__afterframeTest.getLayerCount());
+    const beforeCount = await window.evaluate(() => window.__afterframeTest.getState().leaves.length);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom || 0), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom || 0), { timeout: 5_000 })
       .toBeGreaterThan(0.05);
 
     await window.evaluate(() => window.__afterframeTest.clearFramePreset());
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom || 0), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom || 0), { timeout: 5_000 })
       .toBe(0);
-    expect(await window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(beforeCount);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(beforeCount);
     // The outputRect re-layout after clearing lags a frame on slow machines
     // (CI VMs) — poll until the geometry converges instead of reading once.
     await expect
@@ -122,18 +122,18 @@ test.describe("Canvas margin (pad) save", () => {
   test("adding a bottom border keeps an existing text layer centered on the photo", async () => {
     await window.evaluate(() => window.__afterframeTest.clearFramePreset?.());
     await window.evaluate(() => window.__afterframeTest.setPad({}));
-    const before = await window.evaluate(() => window.__afterframeTest.getState().layers[0]);
-    expect(before.x).toBeCloseTo(0.5, 5);
-    expect(before.y).toBeCloseTo(0.5, 5);
+    const before = await window.evaluate(() => window.__afterframeTest.getState().leaves[0]);
+    expect(before.anchor.u).toBeCloseTo(0.5, 5);
+    expect(before.anchor.v).toBeCloseTo(0.5, 5);
 
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(0.3, 5);
     // STORED coords are full-photo and basis-independent → unchanged by the border.
-    const after = await window.evaluate(() => window.__afterframeTest.getState().layers[0]);
-    expect(after.x).toBeCloseTo(0.5, 5);
-    expect(after.y).toBeCloseTo(0.5, 5);
+    const after = await window.evaluate(() => window.__afterframeTest.getState().leaves[0]);
+    expect(after.anchor.u).toBeCloseTo(0.5, 5);
+    expect(after.anchor.v).toBeCloseTo(0.5, 5);
     // The DERIVED (on-screen) position tracks the photo-content center: the photo
     // occupies the top 1 / 1.3 of the composed output, so display y = 0.5 / 1.3.
     const disp = await window.evaluate(() => window.__afterframeTest.getState().displayLayers[0]);
@@ -147,15 +147,15 @@ test.describe("Canvas margin (pad) save", () => {
   // storage the stored y is invariant, and the derived display y is stable too.
   test("repeated undo/redo of a margin change does not drift the text layer", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
-    const y0 = await window.evaluate(() => window.__afterframeTest.getState().layers[0].y);
+    const y0 = await window.evaluate(() => window.__afterframeTest.getState().leaves[0].anchor.v);
     expect(y0).toBeCloseTo(0.5, 3);
 
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5000 })
       .toBeCloseTo(0.3, 5);
     // Stored y is full-photo → unchanged; display y tracks the content center.
-    expect(await window.evaluate(() => window.__afterframeTest.getState().layers[0].y)).toBeCloseTo(y0, 4);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().leaves[0].anchor.v)).toBeCloseTo(y0, 4);
     const dispY1 = await window.evaluate(() => window.__afterframeTest.getState().displayLayers[0].y);
     expect(dispY1).toBeCloseTo(0.5 / 1.3, 3);
 
@@ -171,14 +171,14 @@ test.describe("Canvas margin (pad) save", () => {
         .toBeCloseTo(dispY1, 4);
     }
     // Stored y never moved through all the cycling.
-    expect(await window.evaluate(() => window.__afterframeTest.getState().layers[0].y)).toBeCloseTo(y0, 4);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().leaves[0].anchor.v)).toBeCloseTo(y0, 4);
     await window.evaluate(() => window.__afterframeTest.setPad({})); // restore
   });
 
   test("wheel zoom still changes the framed text view after adding a border", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(0.3, 5);
     const before = await window.evaluate(() => window.__afterframeTest.getState().outputRect.width);
     const historyBefore = await window.evaluate(() => window.__afterframeTest.getState().historyLength);
@@ -205,7 +205,7 @@ test.describe("Canvas margin (pad) save", () => {
     await window.waitForTimeout(300);
     expect(await window.evaluate(() => window.__afterframeTest.getState().historyLength)).toBe(historyBefore);
     await window.evaluate(() => window.__afterframeTest.undo());
-    expect(await window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom)).toBe(0);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom)).toBe(0);
     // Redone, so that no step is left to redo: the next test counts the steps, and its
     // first edit would drop it.
     await window.evaluate(() => window.__afterframeTest.redo());
@@ -247,7 +247,7 @@ test.describe("Canvas margin (pad) save", () => {
     // Same crop + a bottom margin: output = crop + 0.3 * (crop short edge).
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(0.3, 5);
     const paddedPath = path.join(tmp, "cropped-pad.jpg");
     await saveTo(paddedPath);
@@ -275,7 +275,7 @@ test.describe("Canvas margin (pad) save", () => {
 
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 1 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(1, 5);
 
     const after = await window.evaluate(() => window.__afterframeTest.getState());
@@ -297,7 +297,7 @@ test.describe("Canvas margin (pad) save", () => {
     await openTool(window, "inspect");
     await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.3 }));
     await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom), { timeout: 5_000 })
+      .poll(() => window.evaluate(() => window.__afterframeTest.getState().board.size.pad.bottom), { timeout: 5_000 })
       .toBeCloseTo(0.3, 5);
 
     const beforeDrag = await window.evaluate(() => window.__afterframeTest.getState());

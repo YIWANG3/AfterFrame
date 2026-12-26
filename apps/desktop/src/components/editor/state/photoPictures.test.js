@@ -210,17 +210,18 @@ describe("letting go", () => {
 describe("a preview turned", () => {
   it("is the same canvas for the same turn, for the last two of them", () => {
     const preview = { width: 30, height: 20 };
-    const upright = { quarterTurns: 0, flipX: false, flipY: false };
-    const turned = { ...upright, quarterTurns: 1 };
+    const upright = { q: 0, flop: false };
+    const turned = { q: 1, flop: false };
     const first = turnedPreview(preview, upright);
     expect(first.given).toEqual([preview, 30, 20, 0, false, false]);
     const second = turnedPreview(preview, turned);
     expect(second.given).toEqual([preview, 30, 20, 90, false, false]);
     expect(turnedPreview(preview, upright)).toBe(first);
     expect(turnedPreview(preview, turned)).toBe(second);
-    const third = turnedPreview(preview, { ...upright, flipX: true });
+    const third = turnedPreview(preview, { q: 0, flop: true });
+    expect(third.given).toEqual([preview, 30, 20, 0, true, false]);
     expect(turnedPreview(preview, turned)).toBe(second);
-    expect(turnedPreview(preview, { ...upright, flipX: true })).toBe(third);
+    expect(turnedPreview(preview, { q: 0, flop: true })).toBe(third);
     expect(turnedPreview(preview, upright)).not.toBe(first);
     expect(turnedPreview({ ...preview }, turned)).not.toBe(second);
   });

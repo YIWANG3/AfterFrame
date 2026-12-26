@@ -4,16 +4,18 @@ import {
   affine, geometryFromLegacy, makeFrames, mirrorGeometry, placeAttached, placeDriver, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
 import { resolveCanvasPad } from "../imageMath";
-import { scaledSizes } from "../layerSizeFields";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { attachedAt, newPicture, newText, newWash } from "./newNodes";
+import { scaledNodeSizes } from "./nodeSizes";
 import { projectAttached } from "./projectLayers";
+import { overPhoto } from "./testing/overPhoto";
 
 const S1 = { w: 6000, h: 4000 };
-const TEXT = createDefaultLayer({ text: "TOKYO", x: 0.31, y: 0.62, fontSize: 220, strokeWidth: 2, shadowX: -3, glowBlur: 31, rotation: 12 });
-const STICKER = createStickerLayer({ stickerPath: "/a.png", naturalWidth: 900, naturalHeight: 600 }, { x: 0.7, y: 0.35, scale: 0.18, rotation: -8 });
-const WASH = createOverlayLayer({ edge: "left", coverage: 0.4 });
+// Each as a tool has it: where it is over the photo as it is turned, and how large against that.
+const TEXT = { ...newText({ text: "TOKYO", fontSize: 220, strokeWidth: 2, shadowX: -3, glowBlur: 31, rotation: 12 }, { id: "text" }), x: 0.31, y: 0.62 };
+const STICKER = { ...newPicture({ source: { kind: "file", path: "/a.png" }, natural: { w: 900, h: 600 } }, { scale: 0.18, rotation: -8 }, { id: "sticker" }), x: 0.7, y: 0.35 };
+const WASH = newWash({ edge: "left", coverage: 0.4 }, { id: "wash" });
 const LAYERS = [TEXT, STICKER, WASH];
+const attached = ({ x, y, ...node }, frames) => (node.type === "shape" ? node : attachedAt(node, { x, y }, frames));
 
 const TURNS = [0, 1, 2, 3].flatMap((quarterTurns) => [false, true].flatMap((flipX) => [false, true].map((flipY) => ({ quarterTurns, flipX, flipY }))));
 const ANGLES = [0, 12.5, -30];
@@ -36,8 +38,8 @@ function todaysSave({ fullW, fullH, crop, pad, outScale }) {
     target: { w: compW, h: compH },
     toTarget: affine.mul(affine.translate(contentRect.x, contentRect.y), affine.scale(outScale)),
     mapLayer(layer) {
-      if (layer.type === "overlay") {
-        return { ...layer, overlayRect: { x: contentRect.x / compW, y: contentRect.y / compH, width: contentRect.width / compW, height: contentRect.height / compH } };
+      if (layer.type === "shape") {
+        return { ...layer, rect: { x: contentRect.x / compW, y: contentRect.y / compH, width: contentRect.width / compW, height: contentRect.height / compH } };
       }
       const X = layer.x * fullW;
       const Y = layer.y * fullH;
@@ -46,15 +48,15 @@ function todaysSave({ fullW, fullH, crop, pad, outScale }) {
         ...layer,
         x: (contentRect.x + (X - contentSrc.x) * outScale) / compW,
         y: (contentRect.y + (Y - contentSrc.y) * outScale) / compH,
-        ...scaledSizes(layer, k),
+        ...scaledNodeSizes(layer, k),
       };
     },
   };
 }
 
 // The numbers a renderer reads off a projected layer.
-const drawn = ({ x, y, scale, rotation = 0, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, overlayRect }) => (
-  { x, y, scale, rotation, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, ...overlayRect && { overlayX: overlayRect.x, overlayY: overlayRect.y, overlayW: overlayRect.width, overlayH: overlayRect.height } }
+const drawn = ({ x, y, scale, rotation = 0, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, rect }) => (
+  { x, y, scale, rotation, fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur, ...rect && { overlayX: rect.x, overlayY: rect.y, overlayW: rect.width, overlayH: rect.height } }
 );
 function expectSame(actual, expected, at, eps = 1e-9) {
   for (const [key, value] of Object.entries(drawn(expected))) {
@@ -69,7 +71,7 @@ describe("an attached layer, projected", () => {
       const frames = makeFrames(geometryFromLegacy({ ...turn, freeAngle, normalizedCrop: crop }), { s1: S1 });
       const save = todaysSave({ fullW: frames.s2.w, fullH: frames.s2.h, crop, pad, outScale });
       for (const layer of LAYERS) {
-        const node = attachedFromLegacy(layer, frames);
+        const node = attached(layer, frames);
         expectSame(projectAttached(node, { frames, ...save }), save.mapLayer(layer), JSON.stringify({ turn, freeAngle, crop, pad, outScale }));
       }
     }
@@ -77,20 +79,20 @@ describe("an attached layer, projected", () => {
 
   it("keeps everything else it has", () => {
     const frames = makeFrames(geometryFromLegacy({ normalizedCrop: null }), { s1: S1 });
-    const node = { ...attachedFromLegacy(TEXT, frames), later: 1 };
+    const node = { ...attached(TEXT, frames), later: 1 };
     expect(projectAttached(node, { frames, toTarget: affine.identity(), target: S1 })).toMatchObject({ id: TEXT.id, text: "TOKYO", tracking: 0, later: 1, occlusion: null });
   });
 
   // However the photo was turned when it was put there.
   it("is where the save puts what the tools read of it, on the photo turned, straightened and cropped another way", () => {
     const first = makeFrames(geometryFromLegacy({ quarterTurns: 1, freeAngle: 4, normalizedCrop: CROPS[1] }), { s1: S1 });
-    const nodes = LAYERS.map((layer) => attachedFromLegacy(layer, first));
+    const nodes = LAYERS.map((layer) => attached(layer, first));
     for (const turn of TURNS) for (const freeAngle of ANGLES) for (const crop of CROPS) for (const pad of PADS) {
       const frames = makeFrames(geometryFromLegacy({ ...turn, freeAngle, normalizedCrop: crop }), { s1: S1 });
       const save = todaysSave({ fullW: frames.s2.w, fullH: frames.s2.h, crop, pad, outScale: 1 });
       for (const node of nodes) {
         const at = JSON.stringify({ turn, freeAngle, crop, pad });
-        expectSame(projectAttached(node, { frames, ...save }), save.mapLayer(legacyFromAttached(node, frames)), at);
+        expectSame(projectAttached(node, { frames, ...save }), save.mapLayer(overPhoto(node, { frames })), at);
       }
     }
   });
@@ -172,12 +174,12 @@ describe("an attached layer, projected", () => {
     const frames = makeFrames(geometryFromLegacy({ normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 } }), { s1: S1 });
     const target = { w: 1500, h: 1000 };
     const toTarget = affine.mul(affine.translate(800, 100), affine.rotateDeg(45), affine.scale(0.2));
-    const { overlayRect, rotation } = projectAttached(createShapeLayer({ id: "w", edge: "left", coverage: 0.4 }), { frames, toTarget, target });
+    const { rect, rotation } = projectAttached(createShapeLayer({ id: "w", edge: "left", coverage: 0.4 }), { frames, toTarget, target });
     expect(rotation).toBeCloseTo(45, 9);
-    expect(overlayRect.width * target.w).toBeCloseTo(0.5 * S1.w * 0.2, 9);
-    expect(overlayRect.height * target.h).toBeCloseTo(0.6 * S1.h * 0.2, 9);
+    expect(rect.width * target.w).toBeCloseTo(0.5 * S1.w * 0.2, 9);
+    expect(rect.height * target.h).toBeCloseTo(0.6 * S1.h * 0.2, 9);
     // Its corners, turned about its centre, are the content's.
-    const box = { x: overlayRect.x * target.w, y: overlayRect.y * target.h, w: overlayRect.width * target.w, h: overlayRect.height * target.h };
+    const box = { x: rect.x * target.w, y: rect.y * target.h, w: rect.width * target.w, h: rect.height * target.h };
     const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
     const turn = affine.mul(affine.translate(cx, cy), affine.rotateDeg(rotation), affine.translate(-cx, -cy));
     const content = affine.quad(toTarget, { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h });

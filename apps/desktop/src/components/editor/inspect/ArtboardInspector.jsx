@@ -45,15 +45,15 @@ export default function ArtboardInspector({
   onPlaceCameraLogo,
   onChooseCameraLogo,
   canAdd,
-  canvasPad,
+  // The artboard's size (its margins and its ratio, null = the photo's) and its background,
+  // the document's own.
+  canvasSize,
   onCanvasPad,
   onCanvasPadCommit,
-  canvasBg,
-  onCanvasBg,
-  onCanvasBgCommit,
-  // The canvas ratio (null = the photo's).
-  canvasAspect,
   onCanvasAspect,
+  canvasFill,
+  onCanvasFill,
+  onCanvasFillCommit,
   // The artboard turned the other way round (ArtboardSection's orientation, landscape,
   // rotateLocked), and the size it is exported at (its exportScale, exportSize, exportEdge,
   // exportLimit and onExportScale).
@@ -105,8 +105,8 @@ export default function ArtboardInspector({
         </Section>
         <Section label={t("frame.canvas")}>
           <ArtboardSection
-            pad={canvasPad} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} bg={canvasBg} onBg={onCanvasBg} onBgCommit={onCanvasBgCommit}
-            aspect={canvasAspect} onAspect={onCanvasAspect}
+            size={canvasSize} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} onAspect={onCanvasAspect}
+            fill={canvasFill} onFill={onCanvasFill} onFillCommit={onCanvasFillCommit}
             orientation={canvasOrientation} landscape={canvasLandscape} onRotate={onCanvasRotate} rotateLocked={canvasRotateLocked}
             exportScale={exportScale} exportSize={exportSize} exportEdge={exportEdge} exportLimit={exportLimit} onExportScale={onExportScale}
             onSplit={onSplit} canOpen={canOpen}

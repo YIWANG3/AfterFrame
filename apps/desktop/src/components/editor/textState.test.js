@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, newGroupId, PRESETS, pickTextStyle, skipIdsOf, TEXT_STYLE_KEYS,
-  toggledFill, toggledStroke, withDrawnFill, withStoredFill,
+  applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, newGroupId, newPictureId, newTextId, newWashId, PICTURE_LOOK,
+  PRESETS, pickTextStyle, skipIdsOf, TEXT_LOOK, TEXT_STYLE_KEYS, toggledFill, toggledStroke, WASH_LOOK, withDrawnFill, withStoredFill,
 } from "./textState";
 
 // A preset put on, as the panel does.
@@ -117,8 +117,31 @@ describe("an overlay layer", () => {
   });
 });
 
+describe("the look of a new one", () => {
+  // One table for each kind, for the layers and the document's nodes.
+  it("is the layers' too: what a node says of a text, a picture and a wash that was not touched", () => {
+    expect(createDefaultLayer()).toMatchObject(TEXT_LOOK);
+    expect(createStickerLayer({})).toMatchObject(PICTURE_LOOK);
+    expect(createOverlayLayer()).toMatchObject(WASH_LOOK);
+    expect(TEXT_LOOK).toMatchObject({ fontFamily: "Plus Jakarta Sans", fontSize: 120, fillColor: "#ffffff", fillEnabled: true, strokeEnabled: false, rotation: 0, preset: null });
+    expect(PICTURE_LOOK).toMatchObject({ scale: 0.4, rotation: 0, opacity: 100, shadow: false, outlineWidth: 0, glow: false });
+    expect(WASH_LOOK).toEqual({ mode: "gradient", color: "#000000", opacity: expect.any(Number), gradient: expect.any(Object), edge: "bottom", coverage: expect.any(Number) });
+  });
+
+  it("is nothing a new one could change for the next", () => {
+    for (const look of [TEXT_LOOK, PICTURE_LOOK, WASH_LOOK]) expect(Object.isFrozen(look)).toBe(true);
+  });
+});
+
 // R5's C4b (audit R5D-15): one rule for the weight a text is drawn in.
 describe("a new layer's id", () => {
+  it("is one for each, whatever it is of, and none that a document that was opened has", () => {
+    const n = Number(newTextId().replace("text-", ""));
+    expect([newPictureId(), newWashId(), newGroupId(), newTextId()]).toEqual([`sticker-${n + 1}`, `overlay-${n + 2}`, `group-${n + 3}`, `text-${n + 4}`]);
+    skipIdsOf({ artboards: [{ children: [{ id: `sticker-${n + 9}` }] }] });
+    expect([newTextId(), createDefaultLayer().id, newPictureId()]).toEqual([`text-${n + 10}`, `text-${n + 11}`, `sticker-${n + 12}`]);
+  });
+
   it("is none that a document that was opened has, wherever it has it", () => {
     const n = Number(createDefaultLayer().id.replace("text-", ""));
     const photo = { id: "photo", children: [{ id: `text-${n + 1}` }, { id: "legacy-900" }, { id: `my-text-${n + 90}` }] };

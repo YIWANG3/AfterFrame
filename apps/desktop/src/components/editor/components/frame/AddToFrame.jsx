@@ -18,7 +18,7 @@ const TOKEN_SOURCES = {
 
 /**
  * @param {object} props
- *   onAddFrameInfo(key, tokenSource): photo info, false when there is nothing to show
+ *   onAddFrameInfo(key, bind): photo info, false when there is nothing to show
  *   cameraLogo: this photo's camera logo (useFrameTool.cameraLogo), placed by
  *     onPlaceCameraLogo, or the brand given one of my logos by onChooseCameraLogo (null:
  *     its own back). Shown first among the logos.

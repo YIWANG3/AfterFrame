@@ -6,7 +6,7 @@ import { Sparkles, Loader2, RotateCcw } from "lucide-react";
 import { SliderRow, TextInput } from "../../../src/ui";
 import { localFileUrl, fileName } from "../../../src/utils/format";
 import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopover";
-import { lutEquals } from "../../../src/components/editor/state/editorStateModel";
+import { sameLut } from "../../../src/components/editor/doc/same";
 import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
 import { cutoutPixels } from "./cutoutLayer";
 import { usePref } from "../../../src/hooks/usePref";
@@ -176,7 +176,7 @@ function CreateNew({
         gradedBy = nowRef.current.lut;
         cut = await cutoutPixels({ ...lookedAtRef.current, instance, grade: nowRef.current.grader(gradedBy) });
         if (!aliveRef.current) return;
-      } while (!lutEquals(gradedBy, nowRef.current.lut));
+      } while (!sameLut(gradedBy, nowRef.current.lut));
       const given = nowRef.current.name === prefilledRef.current ? "" : nowRef.current.name.trim();
       nowRef.current.onPlace({ ...cut, name: given || t("cutoutName") });
     } catch (err) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { wheelZoomFactor } from "../../../utils/wheelZoom";
+import { setCrop } from "../doc/canvasCommands";
 import { editOf, panCrop, wheelZoom } from "./cropGestures";
 import { movesView } from "./editorView";
 
@@ -23,7 +24,8 @@ export function wheelAction(event, kind, pageHeight) {
 
 // Wires native wheel events on the editor viewport (wheelAction). `view`: what the
 // stage shows and how to move it, { kind, pan(dx, dy), zoom(factor) }. Not `open` (in
-// Split), the wheel does nothing: the event is only kept from the page.
+// Split), the wheel does nothing: the event is only kept from the page. `geometryRef`,
+// `apply`, `commitCurrent`: useEditDocument's, for the pan that is an edit.
 //
 // Wheel events over a card on the stage (data-editor-wheel-scope: the panels, the
 // insert bar) are excluded: they scroll that card, or nothing.
@@ -32,11 +34,11 @@ export function useViewportWheel({
   open,
   transformedPreview,
   placement,
-  editorStateRef,
+  geometryRef,
   cropViewRef,
   setCropView,
-  applyState,
-  commitState,
+  apply,
+  commitCurrent,
   view,
 }) {
   // Hold the latest preview+placement+view in a ref so the wheel handler closes
@@ -49,7 +51,7 @@ export function useViewportWheel({
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
     commitTimerRef.current = setTimeout(() => {
       commitTimerRef.current = null;
-      commitState?.();
+      commitCurrent?.();
     }, 160);
   }
 
@@ -60,7 +62,7 @@ export function useViewportWheel({
     if (!commitTimerRef.current) return;
     clearTimeout(commitTimerRef.current);
     commitTimerRef.current = null;
-    commitState?.();
+    commitCurrent?.();
   }
 
   // Drop a pending commit without recording it — drag starts call this so the
@@ -95,8 +97,8 @@ export function useViewportWheel({
         shown.zoom(action.factor);
         return;
       }
-      const state = editorStateRef.current;
-      const edit = editOf(state, cropViewRef.current);
+      const geometry = geometryRef.current;
+      const edit = editOf(geometry, cropViewRef.current);
       if (action.type === "zoom-crop") {
         const zoom = wheelZoom(edit, action.factor, tp, pl);
         if (zoom !== edit.zoom) setCropView({ zoom });
@@ -104,7 +106,7 @@ export function useViewportWheel({
       }
       // Horizontal trackpad scroll = pan image inside crop.
       const { crop } = panCrop(edit, action.dx, action.dy, tp, pl);
-      applyState({ ...state, crop });
+      apply((doc, { head }) => setCrop(doc, { ...geometry, crop }, { head }));
       scheduleCommit();
     }
     el.addEventListener("wheel", onWheel, { passive: false });

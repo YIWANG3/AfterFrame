@@ -85,8 +85,8 @@ function fakeCompositor() {
 
 const text = { id: "t", type: "text", text: "Hi", fontSize: 40, x: 0.5, y: 0.5 };
 const glowing = { ...text, glow: true, glowBlur: 16 };
-const outlined = (scale) => ({ id: "s", type: "sticker", stickerPath: "/s.png", scale, outlineWidth: 16, x: 0.3, y: 0.3 });
-const plain = (scale) => ({ id: "p", type: "sticker", stickerPath: "/p.png", scale, x: 0.7, y: 0.3 });
+const outlined = (scale) => ({ id: "s", type: "image", src: "/s.png", scale, outlineWidth: 16, x: 0.3, y: 0.3 });
+const plain = (scale) => ({ id: "p", type: "image", src: "/p.png", scale, x: 0.7, y: 0.3 });
 
 let root;
 let comp;
@@ -243,7 +243,7 @@ describe("LayerCanvas", () => {
     await show({ nodes: [{ id: "t", layer: text }], pictures });
     expect(loads).toHaveLength(1);
     expect(loads[0].pictures).toBe(pictures);
-    expect(loads[0].layers).toEqual([{ type: "sticker", stickerPath: "/later.png" }]);
+    expect(loads[0].layers).toEqual([{ type: "image", src: "/later.png" }]);
     comp.answer({ waiting: ["/later.png"] });
     await show({ nodes: [{ id: "t", layer: { ...text, x: 0.4 } }], pictures });
     expect(loads).toHaveLength(1);

@@ -14,7 +14,9 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) })
 
 const CAMERA = { id: "camera-screen", camera: "x100vi" };
 
-const opened = (props = {}) => elementsOf(hookHost(ArtboardInspector, { onCanvasPad() {}, ...props }).tree);
+const SIZE = { mode: "hug", pad: { top: 0, right: 0, bottom: 0, left: 0 }, aspect: null, target: "photo" };
+
+const opened = (props = {}) => elementsOf(hookHost(ArtboardInspector, { canvasSize: SIZE, canvasFill: null, onCanvasPad() {}, ...props }).tree);
 const sections = (props) => opened(props).filter((el) => el.type === Section).map((el) => el.props.label);
 const artboardOf = (props) => opened(props).find((el) => el.type === ArtboardSection).props;
 

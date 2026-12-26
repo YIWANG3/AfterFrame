@@ -10,6 +10,7 @@
 // template's thumbnail's) the board is drawn in memory too, and copied as it is.
 
 import { stableHash } from "../../../../shared/editGeometry.mjs";
+import { backgroundMode } from "../doc/canvasCommands";
 import { backgroundLightness, plainSampleRect } from "../logoPlacement";
 import { mockupById, mockupImageIfLoaded } from "../mockups";
 import { IN_MEMORY, drawScrim, isInMemory, releaseCanvasImage } from "./canvasHelpers";
@@ -40,17 +41,19 @@ export function photoLightness(plain, geom, spot) {
 }
 
 // How light the margin is under a spot (output px of `geom`, the user's
-// margins). A flat or gradient background says so itself; one made from the
+// margins), of the artboard's `fill`. A flat or gradient one says so itself; one made from the
 // photo is read from the photo: its colours (`palette`) by height, or the photo
 // (`photoLight`) scaled to cover the canvas as laid out (`layout`, the margins a
-// ratio widened).
-export function marginLightness({ geom, layout, bg, palette, photoLight }, spot) {
-  if (bg?.mode === "palette") {
+// ratio widened). Null is no fill, which is white, as it is drawn (drawCanvasBackground).
+export function marginLightness({ geom, layout, fill, palette, photoLight }, spot) {
+  if (fill === undefined) throw new TypeError("marginLightness: how light a margin is is told by the artboard's fill, or by null for none");
+  const mode = backgroundMode(fill);
+  if (mode === "palette") {
     const p = palette(); // none once the editor is closed
     const t = Math.min(1, Math.max(0, (spot.cy - geom.top + layout.top) / layout.outH));
     return (1 - t) * backgroundLightness({ color: p?.top }) + t * backgroundLightness({ color: p?.bottom });
   }
-  if (bg?.mode === "blur") {
+  if (mode === "blur") {
     const k = Math.max(layout.outW / geom.contentW, layout.outH / geom.contentH);
     const ox = spot.cx - geom.left + layout.left, oy = spot.cy - geom.top + layout.top;
     const at = {
@@ -61,7 +64,7 @@ export function marginLightness({ geom, layout, bg, palette, photoLight }, spot)
     };
     return photoLight(at) * 0.94;
   }
-  return backgroundLightness(bg);
+  return backgroundLightness(fill);
 }
 
 /**
@@ -83,7 +86,7 @@ export function marginLightOn({ content, palette }, box, { fill, layout }) {
     width: Math.max(4, box.w * k), height: Math.max(4, box.h * k),
   };
   const photoLight = (where) => photoLightness(content, geom, where);
-  return marginLightness({ geom, layout: geom, bg: { mode: fill.mode }, palette, photoLight }, spot);
+  return marginLightness({ geom, layout: geom, fill, palette, photoLight }, spot);
 }
 
 // The photo's short edge is one R.
@@ -101,10 +104,10 @@ const pxPerR = ({ width, height }) => Math.min(width, height);
  */
 export function drawSampledBoard(ctx, board, photo, palette) {
   const { W, H, rect } = sampledSize(board, photo);
-  const { bg, photoStyle, mockup, washes } = board;
+  const { fill, photoStyle, mockup, washes } = board;
   const asset = mockup && mockupById(mockup.id);
   composeArtboard(ctx, {
-    W, H, contentRect: rect, short: pxPerR(photo), photo, bg, photoStyle, palette,
+    W, H, contentRect: rect, short: pxPerR(photo), photo, fill, photoStyle, palette,
     mockup: asset && { asset, spec: mockup, image: mockupImageIfLoaded(mockup.id) },
   });
   // On a camera's "screen" the photo is on its display: no wash.
@@ -181,7 +184,7 @@ export function createSampleBase({ onChange = () => {} } = {}) {
     if (isMissing("photo")) found.photo = { key: keys.photo, canvas: await copyOf(photo) };
     if (isMissing("picture")) {
       // A background of the photo's colours: the photo is read for it, too.
-      const palette = board.bg?.mode === "palette" ? photoPalette((found.photo ?? read.photo).canvas) : undefined;
+      const palette = backgroundMode(board.fill) === "palette" ? photoPalette((found.photo ?? read.photo).canvas) : undefined;
       const drawn = photo?.width ? attempt(() => drawnBoard(board, photo, palette)) : null;
       found.picture = { key: keys.picture, canvas: await copyOf(drawn), k: photo && pxPerR(photo) };
       releaseCanvasImage(drawn);
@@ -256,11 +259,11 @@ export function createSampleBase({ onChange = () => {} } = {}) {
       const key = keysOf({ board, photoKey }).picture;
       if (!key) return;
       // A background of the photo's colours is drawn with them.
-      if (board.bg?.mode === "palette") await readPhoto({ photoKey, cut });
+      if (backgroundMode(board.fill) === "palette") await readPhoto({ photoKey, cut });
       await readNow("picture", key, async () => {
         const photo = attempt(cut);
         const shown = read.photo?.key === photoKey ? read.photo.canvas : null;
-        const palette = board.bg?.mode === "palette" && shown ? photoPalette(shown) : undefined;
+        const palette = backgroundMode(board.fill) === "palette" && shown ? photoPalette(shown) : undefined;
         const drawn = photo?.width ? attempt(() => drawnBoard(board, photo, palette)) : null;
         const found = { canvas: await copyOf(drawn), k: photo && pxPerR(photo) };
         releaseCanvasImage(drawn);

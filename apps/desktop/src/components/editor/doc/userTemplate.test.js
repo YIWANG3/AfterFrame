@@ -3,19 +3,19 @@ import { createGroup, createImageLayer, createShapeLayer, createTextLayer } from
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { addAttached, patchBoard, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { withColors } from "./frameColors";
-import { addPlaced, applyTemplate, placedOf, setHidden } from "./frameCommands";
+import { addPlaced, applyTemplate, fillOfBg, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
-import { docFromLegacy, fillFromLegacy } from "./legacy";
 import { gathered } from "./nodeTree";
-import { photoDoc } from "./photoDoc";
+import { blankDoc, photoDoc } from "./photoDoc";
+import { placedOf } from "./testing/edit";
 import {
   LIBRARY, EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
 } from "./testing/todaysFrame";
+import { BASE_STATE, docFromLegacy } from "./testing/v1Edit";
 import { userTemplateFromArtboard } from "./userTemplate";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -235,12 +235,11 @@ const PHOTOS = [["3:2", { w: 6000, h: 4000 }, CANON], ["2:3", { w: 4000, h: 6000
 // its document, and its layout with the colours the app gives, as the editor has them.
 function onGround(component, { s1, exif, bg, light, change = (doc) => doc }) {
   const env = envOf(exif, { sampleBase: () => light, marginLight: () => light });
-  const blank = docFromLegacy({ editorState: BASE_STATE, layers: [] }, { s1, blobs, env });
-  const doc = change(patchBoard(applyTemplate(blank, component, { exif }), { fill: fillFromLegacy(bg) }));
+  const doc = change(patchBoard(applyTemplate(blankDoc({ s1 }), component, { exif }), { fill: fillOfBg(bg) }));
   return { doc, layout: withColors(doc, resolveArtboard(doc, env), env) };
 }
 
-// What is on the artboard, in the order a template keeps it (legacy.js): a template's
+// What is on the artboard, in the order a template keeps it (templateLayers.js): a template's
 // elements over the photo, those beside it, the user's own. A wash has no colour of the
 // app's: it is left out. Each as it is drawn.
 function drawn({ doc, layout }) {

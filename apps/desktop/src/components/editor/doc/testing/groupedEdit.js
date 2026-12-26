@@ -5,15 +5,16 @@
 import { deepFreeze, validateDoc } from "../../../../../shared/editDocument.mjs";
 import { drawablesOf } from "../../render/drawables";
 import { planDocument } from "../../render/renderPlan";
-import { createDefaultLayer, createStickerLayer } from "../../textState";
+import { createBoardLayout, layOutColoured } from "../boardLayout";
 import { boardOf, patchBoard, photoOf } from "../commands";
 import { createCrossings } from "../crossings";
 import { addPlaced, applyTemplate } from "../frameCommands";
 import { resolveArtboard } from "../layout";
-import { placedAt } from "../legacyLayers";
+import { newText, placedAt } from "../newNodes";
 import { childrenOf, placeIn } from "../nodeTree";
-import { createTransition, layOutColoured } from "../transition";
 import { CANON, builtin, openBoard } from "./boardEdit";
+import { pictured } from "./givenNodes";
+import { pictureOf } from "./overPhoto";
 import { EXIF, envOf, measure } from "./todaysFrame";
 
 export const S1 = Object.freeze({ w: 6000, h: 4000 });
@@ -24,25 +25,26 @@ const WORDMARK = { variant: "wordmark", kind: null, strict: false, color: "#1414
 
 /** What the commands go by, as the editor's history has it (editHistory.contextOf). */
 export function contextOf(doc, blobs, { env = FULL, crossings = createCrossings() } = {}) {
-  return { ...createTransition({ s1: S1, blobs, env: () => env }).contextOf(doc), env, crossings };
+  return { ...createBoardLayout({ s1: S1, blobs, env: () => env }).contextOf(doc), env, crossings };
 }
 
 /** A photo with margins, in a template (a built-in's id) or not, and on the artboard the
- *  nodes `nodes(at)`: `at(layer, x, y)` is one with its middle at a fraction of it. */
+ *  nodes `nodes(at)`: `at(node, x, y)` is a new one with its middle at a fraction of it, its
+ *  sizes and a picture's `scale` in R. */
 export function opened({ template = null, fill = null, nodes = () => [], exif = EXIF["Canon R5"], s1 = S1 } = {}) {
   const { doc: bare, blobs } = openBoard({ s1, exif });
   let doc = template ? applyTemplate(bare, builtin(template), { exif }) : patchBoard(bare, { size: { ...boardOf(bare).size, pad: MARGINS } });
   if (fill) doc = patchBoard(doc, { fill });
   const { size } = resolveArtboard(doc, FULL);
-  const at = (layer, x, y) => placedAt(layer, { x: size.w * x, y: size.h * y }, size, { measure, blobs });
+  const at = (node, x, y) => placedAt(pictured(node, blobs), { x: size.w * x, y: size.h * y }, size, { width: node.scale, measure });
   for (const node of nodes(at)) doc = addPlaced(doc, node);
   return { doc: sound(doc), blobs, at };
 }
 
-export const text = (id, more) => createDefaultLayer({ id, text: id, fontSize: 40, ...more });
-export const cat = (more) => createStickerLayer({ stickerPath: "data:cat", naturalWidth: 900, naturalHeight: 300, sourceLabel: "Cat" }, { id: "cat", scale: 0.2, ...more });
-export const camera = (more) => createStickerLayer(
-  { stickerPath: CANON.src, naturalWidth: CANON.naturalWidth, naturalHeight: CANON.naturalHeight, sourceLabel: "Canon" }, { id: "cam", scale: 0.2, logoRef: WORDMARK, ...more },
+export const text = (id, more) => newText({ text: id, fontSize: 40, ...more }, { id });
+export const cat = (more) => pictureOf({ src: "data:cat", natural: { w: 900, h: 300 }, name: "Cat" }, { scale: 0.2, ...more }, { id: "cat" });
+export const camera = (more) => pictureOf(
+  { src: CANON.src, natural: { w: CANON.naturalWidth, h: CANON.naturalHeight }, name: "Canon", logo: WORDMARK }, { scale: 0.2, ...more }, { id: "cam" },
 );
 
 export const nodeOf = (doc, id) => placeIn(doc, id).node;

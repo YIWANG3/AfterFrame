@@ -14,6 +14,7 @@ const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, lacks, pickTool } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
+const { clearLayers, isCameraLogo, isPersonalLogo, mockupOf, ofFrame } = require("./helpers/document");
 
 const W = 1600;
 const H = 1000;
@@ -115,7 +116,7 @@ async function straighten() {
   // 600 px track over ±45°: +80 px is 12°.
   await ctx.window.mouse.move(zero.x + 80, zero.y, { steps: 12 });
   await ctx.window.mouse.up();
-  await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(12, 0);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(12, 0);
   return rendered();
 }
 
@@ -129,13 +130,14 @@ async function frameWith(template) {
   await pickTool(ctx.window, "artboard");
   await ctx.window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), template);
   await expect.poll(async () => {
-    const { canvasPad, canvasMockup, canvasBg } = await state();
-    return canvasPad?.bottom > 0.05 ? canvasMockup?.layout ?? canvasBg?.mode ?? "solid" : "no margins";
+    const s = await state();
+    const { size: { pad }, fill } = s.board;
+    return pad.bottom > 0.05 ? mockupOf(s)?.layout ?? fill?.mode ?? fill?.kind ?? "solid" : "no margins";
   }).toBe(TEMPLATES[template]);
   await rendered();
-  await ctx.window.evaluate(() => window.__afterframeTest.setTestLayers([]));
-  await expect.poll(async () => (await state()).layers.length).toBe(0);
-  if ((await state()).canvasMockup) await expect(camera()).toBeVisible({ timeout: 10_000 });
+  await clearLayers(ctx.window);
+  await expect.poll(async () => (await state()).leaves.length).toBe(0);
+  if (mockupOf(await state())) await expect(camera()).toBeVisible({ timeout: 10_000 });
   return rendered();
 }
 
@@ -183,7 +185,7 @@ async function saved(name) {
 // My logo into the frame of a photo that has none of mine: the colour it is given.
 async function addLogo() {
   await ctx.window.locator(`[data-my-logo="${logo.id}"] > button`).first().click();
-  const mine = async () => (await state()).layers.filter((l) => l.logoRef?.source === "personal").map((l) => l.logoRef.color);
+  const mine = async () => (await state()).leaves.filter(isPersonalLogo).map(({ tint }) => tint?.color);
   await expect.poll(async () => (await mine()).length, { timeout: 10_000 }).toBe(1);
   return (await mine())[0];
 }
@@ -334,7 +336,7 @@ for (const [name, steps] of [
       }, { message: "fitted to the stage" }).toBe(94);
       const drawn = await shown();
       const onScreen = await captureComposed(ctx.app, ctx.window);
-      const { layers, stageLattice } = await state();
+      const { leaves: layers, stageLattice } = await state();
       expect(layers).toEqual([]);
       // In a frame the stage is the file saved at the artboard's width on screen (R5's C5b,
       // the export's lattice at W), so that is the file it is held to. A file at another
@@ -403,14 +405,14 @@ test("the blurred margins are of the photo alone, whatever is written on it", as
   // White, at the photo's bottom edge: what the margin under it is blurred from.
   await ctx.window.evaluate(() => document.fonts.load('400 200px "Plus Jakarta Sans"', "MMMM"));
   await ctx.window.evaluate(() => {
-    window.__afterframeTest.setTestLayers([{
-      id: "at-the-edge", type: "text", text: "MMMM", x: 0.5, y: 0.9, zPosition: 1, rotation: 0, opacity: 100, align: "center",
+    window.__afterframeTest.putLayers([{
+      id: "at-the-edge", type: "text", text: "MMMM", anchor: { u: 0.5, v: 0.9 }, rotation: 0, opacity: 100, align: "center",
       fontFamily: "Plus Jakarta Sans", fontSize: 200, fontWeight: 400, fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100,
       bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
     }]);
     window.__afterframeTest.selectLayers([]);
   });
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const after = await settled();
   expect(after.key).toBe(before.key);
   expect(Buffer.compare((await shown()).data, drawnBefore.data), "the artboard on screen").toBe(0);
@@ -482,7 +484,7 @@ test.describe("under a LUT", () => {
     if (await artboardState()) await expect.poll(async () => (await artboardState())?.lutId, { timeout: 10_000 }).toBe(id);
   }
   const swapRedAndBlue = () => gradeBy("Swap RB");
-  const frameTexts = async () => (await state()).layers.filter((l) => l.type === "text" && l.fromPreset);
+  const frameTexts = async () => (await state()).leaves.filter((l) => l.type === "text" && l.kind !== "attached");
   const modelText = async () => (await frameTexts()).find((l) => /R6 Mark II/.test(l.text));
   const photoAt = async (fx, fy) => (await ctx.window.evaluate(([x, y]) => window.__afterframeTest.sampleVisiblePixel(x, y), [fx, fy])).slice(0, 3);
 
@@ -622,13 +624,13 @@ test.describe("under a LUT", () => {
       await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-full"));
       await expect.poll(async () => (await modelText())?.fillColor).toBe("#1a1a1a"); // on white
       await ctx.window.locator('[data-bg-mode="blur"]').click();
-      await expect.poll(async () => (await state()).canvasBg?.mode, { timeout: 10_000 }).toBe("blur");
+      await expect.poll(async () => (await state()).board.fill?.mode, { timeout: 10_000 }).toBe("blur");
       const bar = (await modelText()).fillColor;
       const logoColor = await addLogo();
       await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-card"));
-      await expect.poll(async () => (await state()).canvasPad?.top).toBeGreaterThan(0.01);
+      await expect.poll(async () => (await state()).board.size.pad.top).toBeGreaterThan(0.01);
       const texts = [...new Set((await frameTexts()).map((l) => l.fillColor))];
-      const marks = (await state()).layers.filter((l) => l.fromPreset && l.logoRef).map((l) => l.logoRef.color);
+      const marks = (await state()).leaves.filter((l) => ofFrame(l) && (isCameraLogo(l) || isPersonalLogo(l))).map(({ tint }) => tint?.color);
       return { bar, logo: logoColor, texts, marks };
     };
     // My logo is mine: it stays on when the template is changed, after the template's.
@@ -650,7 +652,7 @@ test.describe("under a LUT", () => {
       await window.__afterframeTest.waitForRender();
       await window.__afterframeTest.applyFramePreset("blur-card");
     }, cellOf("Invert"));
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
     expect((await lutState()).lut.name).toBe("Invert");
     expect([...new Set((await frameTexts()).map((l) => l.fillColor))]).toEqual(["#141414"]);
   });
@@ -680,9 +682,9 @@ test.describe("under a LUT", () => {
       document.querySelector('[data-bg-color="#ffffff"]').click();
     });
     await expect.poll(async () => (await state()).historyIndex, { timeout: 10_000 }).toBe(historyIndex + 3);
-    expect((await state()).canvasBg).toMatchObject({ mode: "solid", color: "#ffffff" });
+    expect((await state()).board.fill).toMatchObject({ kind: "solid", color: "#ffffff" });
     await ctx.window.evaluate(() => window.__afterframeTest.undo());
-    expect((await rendered()).canvasBg).toMatchObject({ mode: "blur" });
+    expect((await rendered()).board.fill).toMatchObject({ mode: "blur" });
   });
 
   const OPENED = { "the crop": "crop", "the photo's LUTs": "lut" };
@@ -701,7 +703,7 @@ test.describe("under a LUT", () => {
         }
         await applied;
       }, [what, OPENED[what] ?? null]);
-      const { panel, layers, canvasPad, canvasBg } = await rendered();
+      const { panel, leaves: layers, board: { size: { pad: canvasPad }, fill: canvasBg } } = await rendered();
       expect([panel, layers, canvasPad?.bottom || 0, canvasBg]).toEqual([OPENED[what] ?? "artboard", [], 0, null]);
     });
   }
@@ -709,10 +711,10 @@ test.describe("under a LUT", () => {
   // A slider shows each value at once, and its release records it, in turn.
   for (const what of ["an undo", "the photo's panel"]) {
     test(`a blur set while a LUT is graded is a step of its own, though ${what} comes before its turn`, async () => {
-      const { historyIndex, canvasBg } = await beforeTheGrade(async () => {
+      const { historyIndex, board: { fill: canvasBg } } = await beforeTheGrade(async () => {
         await pickTool(ctx.window, "artboard");
         await ctx.window.locator('[data-bg-mode="blur"]').click();
-        await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+        await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
       });
       expect(canvasBg.blur).not.toBe(80);
       await ctx.window.evaluate(async (then) => {
@@ -728,15 +730,15 @@ test.describe("under a LUT", () => {
       }, what);
       if (what === "the photo's panel") {
         const left = await rendered();
-        expect([left.panel, left.canvasBg.blur, left.historyIndex]).toEqual(["image", 80, historyIndex + 2]);
+        expect([left.panel, left.board.fill.blur, left.historyIndex]).toEqual(["image", 80, historyIndex + 2]);
         await ctx.window.evaluate(() => window.__afterframeTest.undo());
       }
       const undone = await rendered();
-      expect([undone.canvasBg, undone.historyIndex]).toEqual([canvasBg, historyIndex + 1]);
+      expect([undone.board.fill, undone.historyIndex]).toEqual([canvasBg, historyIndex + 1]);
       expect((await lutState()).lut?.name).toBe("Invert");
       await ctx.window.evaluate(() => window.__afterframeTest.redo());
       const redone = await rendered();
-      expect([redone.canvasBg, redone.historyIndex]).toEqual([{ ...canvasBg, blur: 80 }, historyIndex + 2]);
+      expect([redone.board.fill, redone.historyIndex]).toEqual([{ ...canvasBg, blur: 80 }, historyIndex + 2]);
     });
   }
 
@@ -919,7 +921,7 @@ test("the depth map lies over the photo in a frame too, straightened with it", a
   // Its toggle is in the photo's panel in Properties.
   await openTool(ctx.window, "image");
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({ top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 }));
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBeCloseTo(0.1, 5);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBeCloseTo(0.1, 5);
   await settled();
   const point = inContent(await state());
   const without = await captureComposed(ctx.app, ctx.window);

@@ -18,10 +18,9 @@ import { shadowReach } from "../render/layerShadows";
 import { shadowsOf } from "../render/layerRaster";
 import { outlinePxAt } from "../render/stickerOutline";
 import { getBgPadding } from "../textState";
-import { quadOfLayer, within } from "./boardLayers";
+import { quadOfNode, sizedAsTurned, within } from "./boardLayers";
 import { PX_PER_R } from "./boxes";
 import { boardOf, patchBoard, patchPhoto, photoOf } from "./commands";
-import { legacyFromAttached, withLaidOutWords } from "./legacyLayers";
 import { leavesOf, shownLeaves, withChildren } from "./nodeTree";
 import { addSource } from "./photoSources";
 import { KEEP_WITHIN, isWholeCrop, resolveSlices, resolveSlicesOf, sliceInputsOf, slicesOf } from "./slices";
@@ -29,15 +28,16 @@ import { thumbnailBase } from "./thumbnailDoc";
 
 // ── What reaches past the photo ──────────────────────────────────────────────
 
-// How far a layer is drawn past the box of its words or its picture (quadOfLayer), at most, in
-// px of a photo 1920 wide: its stroke or outline, its background, and its glow and shadows.
-function reachOf(layer) {
-  const shadows = shadowsOf(layer, PX_PER_R);
+// How far a text or a picture is drawn past the box of its words or its picture (quadOfNode), at
+// most, in px of a photo 1920 wide as it is turned, which its sizes are against (sizedAsTurned):
+// its stroke or outline, its background, and its glow and shadows.
+function reachOf(node) {
+  const shadows = shadowsOf(node, PX_PER_R);
   const fallen = shadows.length ? shadowReach(shadows) : 0;
-  if (layer.type === "sticker") return fallen + outlinePxAt(layer.outlineWidth || 0, layer.scale * PX_PER_R, layer.naturalWidth);
-  const stroke = layer.strokeEnabled ? layer.strokeWidth || 0 : 0;
-  const isBacked = layer.bgMode === "solid" || layer.bgMode === "gradient";
-  const backing = isBacked ? (Math.max(...Object.values(getBgPadding(layer))) / 100) * layer.fontSize : 0;
+  if (node.type === "image") return fallen + outlinePxAt(node.outlineWidth || 0, node.scale * PX_PER_R, node.natural?.w ?? 0);
+  const stroke = node.strokeEnabled ? node.strokeWidth || 0 : 0;
+  const isBacked = node.bgMode === "solid" || node.bgMode === "gradient";
+  const backing = isBacked ? (Math.max(...Object.values(getBgPadding(node))) / 100) * node.fontSize : 0;
   return fallen + Math.max(stroke, backing);
 }
 
@@ -45,12 +45,12 @@ function reachOf(layer) {
 // edge. A wash covers the photo, and ends with it.
 function reachesPast(node, ctx) {
   if (node.type === "shape") return false;
-  const { frames: { s2, s3 }, layout, blobs } = ctx;
-  const layer = legacyFromAttached(withLaidOutWords(node, layout.texts), ctx.frames, { blobs });
-  const turn = ((layer.rotation || 0) * Math.PI) / 180;
-  const reach = (reachOf(layer) / PX_PER_R) * (s2.w / Math.min(s3.w, s3.h)) * (Math.abs(Math.cos(turn)) + Math.abs(Math.sin(turn)));
+  const { frames, layout } = ctx;
+  const { s2, s3 } = frames;
+  const turn = ((node.rotation || 0) * Math.PI) / 180;
+  const reach = (reachOf(sizedAsTurned(node, frames)) / PX_PER_R) * (s2.w / Math.min(s3.w, s3.h)) * (Math.abs(Math.cos(turn)) + Math.abs(Math.sin(turn)));
   const { x, y, w, h } = layout.photo.box;
-  return !within(quadOfLayer(layer, ctx), { x: x + reach, y: y + reach, w: w - 2 * reach, h: h - 2 * reach });
+  return !within(quadOfNode(node, ctx), { x: x + reach, y: y + reach, w: w - 2 * reach, h: h - 2 * reach });
 }
 
 // ── The edit the file is saved of ────────────────────────────────────────────

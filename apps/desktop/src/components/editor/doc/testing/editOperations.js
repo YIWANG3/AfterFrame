@@ -1,33 +1,43 @@
 // Everything the editor's tools do to the history, and what they can do at a bad moment,
 // as operations at random, for the test that runs long edits of them
-// (editHistory.sequences.test.js). What holds after each of them is held against what
-// is worked out anew of the document. Only tests import this.
+// (editHistory.sequences.test.js). Each is made by the command its tool makes it by, but that
+// groups are made and undone by hand, as any a saved edit can have (hidden, seen through, empty).
+// What holds after each of them is held against what is worked out anew of the document. Only
+// tests import this.
 
-import { DEFAULT_FEATHER, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
-import { cropFits, d4Dims, geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
+import { DEFAULT_FEATHER, LAYER_SIZE_FIELDS, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
+import { cropFits, d4Dims, d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
+import { aspectWords } from "../../imageMath";
 import { MOCKUPS } from "../../mockups";
-import { carriedNodes, carryCrop } from "../../state/cropGestures";
-import { BASE_STATE, cloneState, withGeometryOf } from "../../state/editorStateModel";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
-import { blobKeysOf } from "../blobStore";
-import { quadOfLayer } from "../boardLayers";
+import { carriedNodes, carryCrop, settle } from "../../state/cropGestures";
+import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK } from "../../textState";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
-import { boardOf, featherOf, isTaken, patchBoard, patchFeather, photoOf, removeNode, setOcclusion } from "../commands";
+import { blobKeysOf } from "../blobStore";
+import { quadOfNode } from "../boardLayers";
+import { layOutColoured } from "../boardLayout";
+import {
+  lutOf, sameEditState, sameGeometryAs, setBackground, setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio,
+} from "../canvasCommands";
 import { shapeChange } from "../carriedCrop";
+import { boardOf, featherOf, isTaken, patchBoard, patchFeather, photoOf, removeNode, setBoardChildren, setOcclusion } from "../commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
-import { regroupOf } from "../copiedTrees";
+import { treesOf } from "../copiedTrees";
 import { createEditHistory } from "../editHistory";
-import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
+import { setLook, setWords } from "../fieldCommands";
 import { componentOf, detachableOf, detachElement, frameOf, restoreAll, restoreElement, unitOf } from "../frameCommands";
+import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
 import { resolveArtboard } from "../layout";
-import { legacyFromDoc } from "../legacy";
-import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOn, placeIn, withChildren } from "../nodeTree";
-import { ORIGINAL, isOnOriginal, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
+import { attachInMiddle, attachNode, attachedAt, newPicture, newText, newWash, placeNew, placedAt } from "../newNodes";
+import { scaledNodeSizes } from "../nodeSizes";
+import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOf, leavesOn, placeIn, withChildren } from "../nodeTree";
+import { ORIGINAL, isOnOriginal, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
+import { handwritingOf, inkFields, isHandwriting, logoPicture, logoRefOfPicture, pictureRef } from "../pictures";
+import { attachToImage, detachFromImage } from "../reparent";
 import { elementKeys } from "../resolveInstance";
+import { layoutShowing, seenLeaves, seenNode, shownNode } from "../seenNodes";
 import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
-import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
-import { createTransition, layOutColoured } from "../transition";
+import { startGesture, transformed } from "../transformNodes";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
 
 // What the artboard is laid out with, which changes while there is an edit: a font, a logo or
@@ -40,6 +50,7 @@ const TEMPLATES = [
     layers: savedTemplate(canvas).layers.map((layer) => (layer.stickerPath?.startsWith("data:") && !layer.logoRef ? { ...layer, stickerPath: "/s/0.png" } : layer)),
   })),
 ];
+const WITH_CAMERA = TEMPLATES.filter(({ def }) => def.canvas?.mockup);
 
 // What is attached to the photo, and what the user put on the artboard, in groups there too.
 const attachedOf = (doc) => leavesOn(doc, "photo");
@@ -50,6 +61,11 @@ const isGroup = ({ type }) => type === "group";
 // What the user put on the artboard, and the groups of it.
 const ownTreeOf = (doc) => treeOf(boardOf(doc).children).filter((node) => isGroup(node) || (node.place && node.type !== "instance"));
 const groupsOf = (doc) => [...treeOf(photoOf(doc).children), ...treeOf(boardOf(doc).children)].filter(isGroup);
+
+const idsOf = (items) => items.map(({ id }) => id);
+const nodeIn = (doc, id) => placeIn(doc, id)?.node;
+const isAttachedIn = (doc, id) => placeIn(doc, id)?.side === "photo";
+const sameOnes = (a, b) => a.length === b.length && a.every((one, i) => one === b[i]);
 
 const S1 = { w: 6048, h: 4024 };
 // Other renditions of it: of its shape, nearly, and not at all.
@@ -71,155 +87,329 @@ function randomFrom(seed) {
   return { random, pick: (list) => list[Math.floor(random() * list.length)] };
 }
 
-// ── What a tool hands the history: whole arrays of layers and whole states, the
-//    changed part new and the rest as it was read ────────────────────────────
+// ── What a tool writes of what is on the photo and on the artboard ───────────
+//
+// A write is a function of the document there is by then and of the current step's, (doc, head)
+// → doc, as the history asks a command. What it writes, and of which, is picked before, so that it
+// is the same one however often it is asked. `things` are the nodes a tool read, as a panel
+// shows them (seenNodes.shownNode), now or a while ago: it goes by the numbers it read, and
+// writes them to what has their ids by then.
 
-// `isFrames`: whether a layer read now is the frame's, not attached to the photo.
-function layersFrom({ random, pick }, isFrames) {
+const MOST = 14; // of them that are shown
+
+// What the panels write of one: how it looks and how large it is, not what nor where it is.
+const LOOKS = {
+  text: Object.keys(TEXT_LOOK),
+  image: [...Object.keys(PICTURE_LOOK).filter((field) => field !== "scale"), "width"],
+  shape: Object.keys(WASH_LOOK),
+};
+const lookOf = (thing) => structuredClone(Object.fromEntries(LOOKS[thing.type].filter((field) => field in thing).map((field) => [field, thing[field]])));
+
+const isText = ({ type }) => type === "text";
+const isPicture = ({ type }) => type === "image";
+const isWash = ({ type }) => type === "shape";
+
+/**
+ * @param {object} sides  operations's; of them the history, and what is said here of a write:
+ *   `written`, the ids it writes fields of, `touched`, those it takes away, and `ordered`,
+ *   whether it puts something in another place among the others
+ * @param {(id, moves, options) => write} moving  a gesture of one, begun on the document there is
+ */
+function writesFrom({ random, pick }, sides, moving) {
+  const { history } = sides;
+  const contextOf = (doc) => history.contextOf(doc);
   let count = 0;
-  // The ids of those made to be the user's own on the artboard: a write puts one there if
-  // there is no node of it (writeLayers' `onBoard`).
-  const toBoard = new Set();
-  const onBoard = (layer) => {
-    toBoard.add(layer.id);
-    return layer;
-  };
   const id = (letter) => {
     count += 1;
     return `${letter}${count}`;
   };
-  const text = (more) => createDefaultLayer({
-    id: id("t"), text: "t", x: random(), y: random(), fontSize: Math.round(20 + random() * 200),
-    ...(random() < 0.3 ? { glow: true, glowBlur: 31 } : null), ...more,
-  });
-  const sticker = () => createStickerLayer(
-    { stickerPath: random() < 0.5 ? pixels(count % 7) : `/l/${count}.png`, naturalWidth: 900, naturalHeight: 600, sourceLabel: "cat" },
-    { id: id("s"), x: random(), y: random(), scale: 0.05 + random() * 0.3 },
-  );
-  const wash = () => createOverlayLayer({ id: id("o"), sourceLabel: "w", edge: "left", coverage: 0.4 });
-  const ofFrame = () => onBoard(text({ tokenSource: { content: "{camera_model}" } }));
-  const cameraLogo = () => onBoard(createStickerLayer(
-    { stickerPath: pixels("canon"), naturalWidth: pick([480, 1912]), naturalHeight: 400, sourceLabel: "Canon" },
-    { id: id("c"), x: random(), y: random() * 1.2, scale: 0.03 + random() * 0.1, rotation: pick([0, 0, 90]), logoRef: { variant: "wordmark", kind: null, strict: false, color: pick(["#141414", "#ffffff"]), ...pick([null, { scope: "brand" }]) } },
-  ));
-  const newLayer = () => pick([text, sticker, sticker, wash, ofFrame, cameraLogo])();
-  // A copy goes where what it is a copy of was (useTextTool.pasteClipboard).
-  const pastedOf = (layer, wasOnBoard) => {
-    const pasted = { ...layer, id: id("p"), x: layer.x + 0.03, y: layer.y + 0.03 };
-    return wasOnBoard ? onBoard(pasted) : pasted;
+  const all = (writes) => (doc, head) => writes.reduce((now, write) => write(now, head), doc);
+  const nothing = (doc) => doc;
+  const one = (things, isFor, write) => {
+    const chosen = pick(things.filter(isFor));
+    return chosen ? write(chosen) : nothing;
   };
 
-  const one = (layers, edit) => {
-    const chosen = pick(layers);
-    return layers.map((layer) => (layer === chosen ? edit(layer) : layer));
+  // ── Of one that is there ──
+  // A template's element can be another template's by now, of the same name.
+  const isStill = (doc, thing, { layout }) => seenNode(doc, thing.id, layout)?.type === thing.type;
+  const written = (doc, out, thingId, given, head) => {
+    const found = writtenApart(doc, out, thingId, given, { contextOf, head });
+    if (found) throw new Error(`${thingId}, written by a panel: ${found}`);
+    return out;
   };
-  const placed = (edit) => (layer) => (layer.type === "overlay" ? layer : { ...layer, ...edit(layer) });
-  const sized = (layer) => {
-    if (layer.type === "text") return { ...layer, fontSize: layer.fontSize + 1 };
-    if (layer.type === "sticker") return { ...layer, scale: layer.scale * 1.01 };
-    return { ...layer, opacity: (layer.opacity + 1) % 100 };
+  const look = (thing, patch) => {
+    sides.written.add(thing.id);
+    return (doc, head) => {
+      const ctx = contextOf(doc);
+      if (!isStill(doc, thing, ctx)) return doc;
+      const given = typeof patch === "function" ? patch(shownNode(doc, thing.id, ctx)) : patch;
+      return written(doc, setLook(doc, thing.id, patch, { ctx, head }), thing.id, given, head);
+    };
   };
-  const move = placed(({ x, y }) => ({ x: x + 0.0037, y: y - 0.0011 }));
+  const words = (thing, text) => {
+    sides.written.add(thing.id);
+    return (doc, head) => {
+      const ctx = contextOf(doc);
+      if (!isStill(doc, thing, ctx)) return doc;
+      return written(doc, setWords(doc, thing.id, text, { ctx, head }), thing.id, { text }, head);
+    };
+  };
+  const behind = (thing, z) => {
+    sides.written.add(thing.id);
+    return (doc) => (isAttachedIn(doc, thing.id) ? setOcclusion(doc, thing.id, z) : doc);
+  };
+  const without = (ids) => {
+    for (const each of ids) sides.touched.add(each);
+    return (doc) => deleteNodes(doc, ids);
+  };
+  const move = (thing) => {
+    sides.written.add(thing.id);
+    return moving(thing.id, { dx: 0.0037, dy: -0.0011 }, { judges: "panel" });
+  };
+  // Another picture in its place: another file or other pixels, and of another shape; a logo in
+  // another colour; handwriting in another ink.
+  const picture = (thing) => {
+    const [n, color, natural] = [Math.floor(random() * 5), pick(["#141414", "#ffffff"]), pick([{ w: 900, h: 600 }, { w: 600, h: 600 }])];
+    const { blobs } = history;
+    const logo = logoRefOfPicture(thing);
+    if (logo) return look(thing, () => ({ ...logoPicture({ ...logo, color }), pixels: pictureRef(pixels(`l${n}`), blobs) }));
+    if (isHandwriting(thing)) {
+      const handwriting = { ...handwritingOf(thing), fill: { mode: "solid", color } };
+      return look(thing, () => inkFields({ dataUrl: pixels(`i${n}`), natural: thing.natural, handwriting }, blobs));
+    }
+    return look(thing, () => ({ source: pictureRef(pixels(`c${n}`), blobs), natural }));
+  };
+
+  // ── New ones ──
+  // `made`: () => the node, which its pixels go into the history's store with.
+  // Its middle is where it was put, but of what the photo's data make another than it was put
+  // there as.
+  const putAt = (doc, node, x, y) => {
+    const { cx, cy } = mayMove(node) ? roundOf(quadOf(doc, node.id, contextOf(doc))) : { cx: x, cy: y };
+    if (Math.hypot(cx - x, cy - y) > 1e-6) throw new Error(`${node.id} is at ${[cx, cy]}, not where it was put, ${[x, y]}`);
+    return doc;
+  };
+  const onPhoto = (made) => {
+    const at = random() < 0.8 ? { x: random(), y: random() } : null;
+    return (doc) => {
+      const ctx = contextOf(doc);
+      const node = made();
+      if (at) return attachNode(doc, attachedAt(node, at, ctx.frames));
+      const { x, y, w, h } = ctx.layout.photo.box;
+      return putAt(attachInMiddle(doc, node, ctx), node, x + w / 2, y + h / 2);
+    };
+  };
+  const onBoard = (made) => {
+    const [x, y] = [random(), random()];
+    return (doc) => {
+      const { frames: { s2, s3 }, layout: { size }, measure: widthOf, pictureSize } = contextOf(doc);
+      const node = made();
+      // As large as it would be on the photo.
+      const k = s2.w / Math.min(s3.w, s3.h);
+      const options = { width: node.scale * k, measure: widthOf, pictureSize };
+      const out = placeNew(doc, placedAt({ ...node, ...scaledNodeSizes(node, k) }, { x: x * size.w, y: y * size.h }, size, options));
+      if (isText(node) && !nodeIn(out, node.id).autoColor) throw new Error(`${node.id}, new on the artboard, goes by no ground`);
+      return putAt(out, node, x * size.w, y * size.h);
+    };
+  };
+  const either = (made) => (random() < 0.2 ? onBoard : onPhoto)(made);
+  const text = (more) => {
+    const own = { text: "t", fontSize: Math.round(20 + random() * 200), ...(random() < 0.3 ? { glow: true, glowBlur: 31 } : null), ...more };
+    const as = { id: id("t") };
+    return () => newText(own, as);
+  };
+  const boundText = () => onBoard(text({ bind: { content: "{camera_model}" } }));
+  const sticker = () => {
+    const as = { id: id("s") };
+    const src = random() < 0.5 ? pixels(count % 7) : `/l/${count}.png`;
+    const scale = 0.05 + random() * 0.3;
+    return () => newPicture({ source: pictureRef(src, history.blobs), natural: { w: 900, h: 600 }, name: "cat" }, { scale }, as);
+  };
+  const handwriting = () => {
+    const as = { id: id("h") };
+    const ink = { dataUrl: pixels(`i${count % 5}`), natural: { w: 700, h: 300 }, handwriting: { text: "Hi", rawPath: `/h/${count}.png`, fill: { mode: "solid", color: "#ffffff" } } };
+    const scale = 0.1 + random() * 0.3;
+    return () => newPicture({ ...inkFields(ink, history.blobs), name: "Hi" }, { scale }, as);
+  };
+  const cameraLogo = () => {
+    const as = { id: id("c") };
+    const ref = { variant: "wordmark", kind: null, strict: false, color: pick(["#141414", "#ffffff"]), ...pick([null, { scope: "brand" }]) };
+    const natural = { w: pick([480, 1912]), h: 400 };
+    const own = { scale: 0.03 + random() * 0.1, rotation: pick([0, 0, 90]) };
+    return onBoard(() => newPicture({ ...logoPicture(ref), pixels: pictureRef(pixels("canon"), history.blobs), natural, name: "Canon" }, own, as));
+  };
+  const wash = () => {
+    const as = { id: id("o"), name: "w" };
+    return (doc) => attachNode(doc, newWash({ edge: "left", coverage: 0.4 }, as));
+  };
+  const newOne = () => pick([() => either(text()), () => either(sticker()), () => either(sticker()), () => either(handwriting()), wash, boundText, cameraLogo])();
+  // No more of them than MOST: others go, wherever they are, from one of all that are shown on.
+  const capped = () => {
+    const from = random();
+    return (doc) => {
+      const ids = idsOf(seenLeaves(doc, history.layoutOf(doc)));
+      if (ids.length <= MOST) return doc;
+      const first = Math.floor(from * ids.length);
+      const gone = [...ids.slice(first), ...ids.slice(0, first)].slice(0, ids.length - MOST);
+      for (const each of gone) sides.touched.add(each);
+      return deleteNodes(doc, gone);
+    };
+  };
+  // What is new on either side, under all the others there.
+  const underneath = (write) => (doc, head) => {
+    const out = write(doc, head);
+    return [photoOf(out).id, boardOf(out).id].reduce((now, parentId) => {
+      const order = idsOf(childrenOf(now, parentId)).filter((each) => each !== photoOf(now).id);
+      const made = order.filter((each) => !isTaken(doc, each));
+      return made.length ? orderSiblings(now, parentId, [...made, ...order.filter((each) => !made.includes(each))]) : now;
+    }, out);
+  };
+
   const edits = {
-    same: (layers) => layers,
-    copied: (layers) => layers.map((layer) => ({ ...layer })),
-    copiedAndMoved: (layers) => edits.copied(one(layers, move)),
-    moved: (layers) => one(layers, move),
-    sized: (layers) => one(layers, sized),
-    typed: (layers) => one(layers, (layer) => (layer.type === "text" ? { ...layer, text: `${layer.text}a` } : layer)),
-    coloured: (layers) => one(layers, (layer) => (layer.type === "text" ? { ...layer, fillColor: pick(["#ff0000", "#1a1a1a"]) } : layer)),
-    emptied: (layers) => one(layers, (layer) => (layer.type === "text" ? { ...layer, text: "", tokenSource: undefined } : layer)),
-    recoloured: (layers) => one(layers, (layer) => (layer.type === "sticker" ? { ...layer, stickerPath: pixels(`c${Math.floor(random() * 5)}`) } : layer)),
-    putBehind: (layers) => one(layers, placed(() => ({ zPosition: pick([0, 0.3, 1]) }))),
-    rotated: (layers) => one(layers, placed(() => ({ rotation: pick([0, 12.5, 90]) }))),
-    reordered(layers) {
-      const chosen = pick(layers);
-      const rest = layers.filter((layer) => layer !== chosen);
-      const at = Math.floor(random() * layers.length);
-      return chosen ? [...rest.slice(0, at), chosen, ...rest.slice(at)] : layers;
-    },
-    added: (layers) => [...layers, newLayer()].slice(-14),
-    inserted: (layers) => [newLayer(), ...layers].slice(0, 14),
-    deleted(layers) {
-      const chosen = pick(layers);
-      return layers.filter((layer) => layer !== chosen);
-    },
-    cleared: (layers) => (random() < 0.2 ? [] : layers),
-    framed: (layers) => [...layers.filter((layer) => !isFrames(layer)), ofFrame(), ofFrame()],
-    // No tool does it, but a layer can be said to be the artboard's, and not: that is
-    // nothing while there is a node of it.
-    halfFramed(layers) {
-      const [first] = layers;
-      if (first?.type === "text" && !toBoard.delete(first.id)) toBoard.add(first.id);
-      return layers;
-    },
-  };
-  const often = [...Object.keys(edits), ...Array(6).fill("added"), ...Array(4).fill("inserted")];
-  return {
-    edits, pastedOf, any: (layers) => edits[pick(often)](layers), first: () => [text(), wash(), ofFrame(), sticker(), text()],
-    /** A write's options for `given`. */
-    written: (given) => ({ onBoard: given.filter(({ id }) => toBoard.has(id)).map(({ id }) => id) }),
-  };
-}
-
-function statesFrom({ random, pick }) {
-  const canvasWith = (state, patch) => ({ ...state, canvas: { ...state.canvas, ...patch } });
-  const FILLS = [
-    null, { mode: "solid", color: "#fff" }, { mode: "blur", blur: 30 }, { mode: "palette", color: "#123456" },
-    { mode: "gradient", gradient: { from: "#000", to: "#fff", angle: 45 } },
-  ];
-  // One that turns into another preset, one that is no preset on its side, one that is none.
-  const ratio = () => pick([
-    ...["free", "1:1", "4:5", "2.35:1"].map((aspectKey) => ({ aspectKey, customAspect: null })),
-    { aspectKey: "custom", customAspect: { w: 1, h: 2.35 } },
-  ]);
-  return {
-    margins: (state) => canvasWith(state, { pad: { top: random(), right: 0.1, bottom: 0.1, left: 0.1 } }),
-    canvasAspect: (state, aspect = pick([null, "4:5", "9:16"])) => canvasWith(state, { aspect, photo: pick([null, { radius: 3, shadow: 4 }]) }),
-    slots: [
-      (state) => canvasWith(state, { bg: pick(FILLS) }),
-      (state) => canvasWith(state, { scrim: pick([null, { mode: "solid", color: "#000", opacity: 50, edge: "top", coverage: 0.2 }]) }),
-      (state) => canvasWith(state, { mockup: pick([null, { id: "m", fit: "cover", rotation: 0 }, { id: "m", fit: "cover", rotation: 90, reflection: true }]) }),
-      (state) => ({ ...state, lut: pick([null, { id: "a", name: "A", strength: 0.5 }, { id: "a", name: "A", strength: 1 }, { id: "b", name: "B", strength: 0 }]) }),
-    ],
-    geometry: {
-      turned: (state) => ({ ...state, quarterTurns: (state.quarterTurns + 1) % 4, freeAngle: 0, crop: { cx: 1 - state.crop.cy, cy: state.crop.cx, w: state.crop.h, h: state.crop.w } }),
-      straightened: (state) => ({ ...state, freeAngle: pick([3, 7, -12.5]), crop: { ...state.crop, w: state.crop.w * 0.9, h: state.crop.h * 0.9 } }),
-      flippedX: (state) => ({ ...state, flipX: !state.flipX }),
-      flippedY: (state) => ({ ...state, flipY: !state.flipY }),
-      sameOnScreen: (state) => ({ ...state, flipY: !state.flipY, flipX: !state.flipX, quarterTurns: (state.quarterTurns + 2) % 4 }),
-      cropped: (state) => ({ ...state, ...ratio(), crop: { cx: 0.5, cy: 0.5, w: 0.2 + random() * 0.3, h: 0.2 + random() * 0.3 } }),
-    },
-    // What today's comparison leaves out.
-    unsaid: ({ lut, canvas, ...state }) => ({
-      ...state,
-      lut: lut && { ...lut, name: `${lut.name}2` },
-      canvas: {
-        ...canvas,
-        bg: canvas.bg && { ...canvas.bg, gradient: canvas.bg.gradient ?? null },
-        photo: canvas.photo && { ...canvas.photo, name: "soft" },
-        mockup: canvas.mockup && { layout: "screen", exposure: 0, ...canvas.mockup },
-        scrim: canvas.scrim && { ...canvas.scrim, gradient: canvas.scrim.gradient ?? null },
-      },
+    same: (things) => all(things.map((thing) => look(thing, lookOf(thing)))),
+    copied: (things) => all(things.map((thing) => look(thing, () => lookOf(thing)))),
+    copiedAndMoved: (things) => all([edits.copied(things), edits.moved(things)]),
+    moved: (things) => one(things, (thing) => !isWash(thing), move),
+    sized: (things) => one(things, () => true, (thing) => {
+      if (isText(thing)) return look(thing, { fontSize: thing.fontSize + 1 });
+      return look(thing, isPicture(thing) ? { width: thing.width * 1.01 } : { opacity: (thing.opacity + 1) % 100 });
+    }),
+    typed: (things) => one(things, isText, (thing) => words(thing, `${thing.text}a`)),
+    coloured: (things) => one(things, isText, (thing) => look(thing, { fillColor: pick(["#ff0000", "#1a1a1a"]) })),
+    emptied: (things) => one(things, isText, (thing) => words(thing, "")),
+    recoloured: (things) => one(things, isPicture, picture),
+    putBehind: (things) => one(things, (thing) => !isWash(thing) && thing.side === "photo" && !thing.element, (thing) => behind(thing, pick([0, 0.3, 1]))),
+    // In the panel, or by its corner on the stage.
+    rotated: (things) => one(things, (thing) => !isWash(thing), (thing) => {
+      const angle = pick([0, 12.5, 90]);
+      if (random() < 0.5) return look(thing, { rotation: angle });
+      sides.written.add(thing.id);
+      return moving(thing.id, { turn: angle }, { judges: false });
+    }),
+    // Dragged in the layers panel, among those it is with.
+    reordered: (things) => one(things, ({ element }) => !element, (thing) => {
+      const to = random();
+      sides.ordered = true;
+      return (doc) => {
+        const { parent } = placeIn(doc, thing.id) ?? {};
+        if (!parent) return doc;
+        const order = idsOf(childrenOf(doc, parent.id)).filter((each) => each !== photoOf(doc).id && each !== thing.id);
+        const at = Math.floor(to * (order.length + 1));
+        return orderSiblings(doc, parent.id, [...order.slice(0, at), thing.id, ...order.slice(at)]);
+      };
+    }),
+    // One, or some at once.
+    added: () => all([...Array.from({ length: 1 + Math.floor(random() * 3) }, newOne), capped()]),
+    inserted: () => all([underneath(newOne()), capped()]),
+    deleted: (things) => one(things, () => true, (thing) => without([thing.id])),
+    cleared: (things) => (random() < 0.35 ? without(idsOf(things)) : nothing),
+    framed: (things) => all([without(idsOf(things.filter(({ side, element }) => side === "board" || element))), boundText(), boundText()]),
+    // Taken to the side it is on already: that is nothing.
+    halfFramed: (things) => one(things, ({ element }) => !element, ({ id: chosen }) => (doc) => {
+      const across = isAttachedIn(doc, chosen) ? attachToImage : detachFromImage;
+      if (across(doc, [chosen], contextOf(doc)) !== doc) throw new Error(`${chosen}, taken to where it is, is a change`);
+      return doc;
     }),
   };
+  const often = [...Object.keys(edits), ...Array(8).fill("added"), ...Array(4).fill("inserted")];
+  return {
+    edits,
+    /** @returns {{ name, write }} */
+    any(things) {
+      const name = pick(often);
+      return { name, write: edits[name](things) };
+    },
+    /** What a photo that is opened gets first. */
+    first: () => all([onPhoto(text()), wash(), boundText(), onPhoto(sticker()), onPhoto(text())]),
+    capped, words, look, behind, without, newId: id,
+  };
 }
 
-// ── Where a layer is drawn, roughly (docs/edit-document.md, 13.3 item 8) ─────
-//
-// A circle about what is drawn of a v1 layer on the artboard, in R, has all of it: clear
-// of a box, none of it is in the box; its middle in a box, some of it is.
+// ── What a tool writes of the photo and the artboard ─────────────────────────
 
+const RATIOS = [
+  // One that turns into another preset, one that is no preset on its side, one that is none.
+  ...["free", "1:1", "4:5", "2.35:1"].map((aspect) => ({ aspect, customAspect: null })),
+  { aspect: "custom", customAspect: { w: 1, h: 2.35 } },
+];
+const FILLS = [
+  null, { kind: "solid", color: "#fff" }, { kind: "derived", mode: "blur", blur: 30 }, { kind: "derived", mode: "palette", color: "#123456" },
+  { kind: "gradient", gradient: { from: "#000", to: "#fff", angle: 45 } },
+];
+const LUTS = [null, { id: "a", name: "A", strength: 0.5 }, { id: "a", name: "A", strength: 1 }, { id: "b", name: "B", strength: 0 }];
+
+function canvasFrom({ random, pick }) {
+  const turnsOf = (geometry, patch) => {
+    const turns = d4ToLegacy(geometry.orient);
+    return d4FromLegacy({ ...turns, ...patch(turns) });
+  };
+  const ratioOf = (aspect = pick([null, "4:5", "9:16"])) => {
+    const style = pick([null, { radius: 3, shadow: 4 }]);
+    return (doc, head) => setPhotoStyle(setRatio(doc, aspect, head), style, head);
+  };
+  const of = (set, values) => () => {
+    const value = pick(values);
+    return (doc, head) => set(doc, value && structuredClone(value), head);
+  };
+  const margins = () => {
+    const pad = { top: random(), right: 0.1, bottom: 0.1, left: 0.1 };
+    return (doc, head) => setMargins(doc, pad, head);
+  };
+  const lut = of(setLut, LUTS);
+  return {
+    margins, ratioOf, lut,
+    any: () => pick([margins, ratioOf, of(setFill, FILLS), of(setBackground, FILLS), lut])(),
+    geometry: {
+      turned: (geometry) => {
+        const { cx, cy, w, h } = geometry.crop;
+        return { ...geometry, orient: turnsOf(geometry, ({ quarterTurns }) => ({ quarterTurns: (quarterTurns + 1) % 4 })), angle: 0, crop: { cx: 1 - cy, cy: cx, w: h, h: w } };
+      },
+      straightened: (geometry) => ({ ...geometry, angle: pick([3, 7, -12.5]), crop: { ...geometry.crop, w: geometry.crop.w * 0.9, h: geometry.crop.h * 0.9 } }),
+      flippedX: (geometry) => ({ ...geometry, orient: turnsOf(geometry, ({ flipX }) => ({ flipX: !flipX })) }),
+      flippedY: (geometry) => ({ ...geometry, orient: turnsOf(geometry, ({ flipY }) => ({ flipY: !flipY })) }),
+      // Mirrored both ways and upside down: as it was.
+      sameOnScreen: (geometry) => ({ ...geometry, orient: turnsOf(geometry, ({ quarterTurns, flipX, flipY }) => ({ quarterTurns: (quarterTurns + 2) % 4, flipX: !flipX, flipY: !flipY })) }),
+      cropped: (geometry) => ({ ...geometry, ...pick(RATIOS), crop: { cx: 0.5, cy: 0.5, w: 0.2 + random() * 0.3, h: 0.2 + random() * 0.3 } }),
+    },
+    // What there is, said otherwise: a LUT's name and its file, a ratio in numbers or in words, a
+    // field that says what none does.
+    inOtherWords(doc, head) {
+      const { size: { pad, aspect }, fill } = boardOf(doc);
+      const { style, adjustments } = photoOf(doc);
+      const graded = lutOf(adjustments);
+      const [w, h] = (aspectWords(aspect) ?? "").split(":").map(Number);
+      const ratio = typeof aspect === "string" ? { w, h } : aspectWords(aspect) ?? undefined;
+      let out = setLut(doc, graded && { ...graded, name: `${graded.name}2`, hash: "another" }, head);
+      out = setMargins(out, { ...pad }, head);
+      out = setRatio(out, ratio, head);
+      out = setFill(out, fill && { ...fill, gradient: fill.gradient ?? null, ...(fill.kind === "derived" ? { from: "another" } : null) }, head);
+      return setPhotoStyle(out, style && { ...style, name: "soft", innerBorderWidth: style.innerBorderWidth ?? 0 }, head);
+    },
+  };
+}
+
+// ── Where a thing is drawn, roughly (docs/edit-document.md, 13.3 item 8) ─────
+//
+// A circle about the corners of what is drawn of it on the artboard, in R, has all of it: clear
+// of a box, none of it is in the box; its middle in a box, some of it is. And all of its corners
+// in a box, all of it is.
+
+// The corners of one there is, by the layout: of what is attached to the photo it has none.
+function quadOf(doc, id, ctx) {
+  const node = placeIn(doc, id)?.node;
+  return node?.anchor ? quadOfNode(node, ctx) : ctx.layout.boxes[id].quad;
+}
 // Its middle, and how far its farthest corner is from that.
-function roundOf(layer, { frames, layout, measure }) {
-  const quad = quadOfLayer(layer, { frames, layout, measure });
+function roundOf(quad) {
   const [cx, cy] = [0, 1].map((k) => quad.reduce((sum, corner) => sum + corner[k], 0) / 4);
   return { cx, cy, r: Math.max(...quad.map(([x, y]) => Math.hypot(x - cx, y - cy))) };
 }
 const isClearOf = ({ cx, cy, r }, box) => Math.hypot(Math.max(box.x - cx, 0, cx - box.x - box.w), Math.max(box.y - cy, 0, cy - box.y - box.h)) > r + 1e-6;
-const isWellIn = ({ cx, cy, r }, box) => Math.min(cx - box.x, box.x + box.w - cx, cy - box.y, box.y + box.h - cy) > r + 1e-6;
-const isMiddleIn = ({ cx, cy }, box) => isWellIn({ cx, cy, r: 0 }, box);
+const isMiddleIn = ({ cx, cy }, box) => Math.min(cx - box.x, box.x + box.w - cx, cy - box.y, box.y + box.h - cy) > 1e-6;
 const isMiddleOff = ({ cx, cy }, box) => isClearOf({ cx, cy, r: 0 }, box);
+// How far all of its corners are in a box, less than none where one is out of it.
+const roomIn = (quad, box) => Math.min(...quad.flatMap(([x, y]) => [x - box.x, box.x + box.w - x, y - box.y, box.y + box.h - y]));
 const artboardOf = ({ size }) => ({ x: 0, y: 0, ...size });
 
 // ── What is done ─────────────────────────────────────────────────────────────
@@ -229,81 +419,132 @@ const artboardOf = ({ size }) => ({ x: 0, y: 0, ...size });
  *   history: createEditHistory()
  *   view: { zoom }, the crop tool's
  *   photo: { s1 }, which the photo is at the time
- *   clip: { layers, nodes, keys }, what was copied last; no nodes once they are not those
- *     any more. `keys`: the blobs of the copied nodes, which the history keeps for them
+ *   clip: { items, trees, keys }, what was copied last: of each thing its side and how it looked,
+ *     how they are grouped, and the blobs of those on the photo, which the history keeps for as
+ *     long as that is the photo there is
  *   files: Map, the name of each picture there ever was → its file
+ *   touched, written, ordered, crossed, groups: what the last operation names, for what holds of
+ *     the rest (runEdit)
+ * @param {(before, going) => void} expectMoves  after a write: what it took between the photo
+ *   and the artboard, and where what it moved is. `going`: the gesture it went by, or null
  * @returns { usual, unusual, rare }, and what only some edits have (runEdit's options):
  *   `ofGroups`, what makes groups, and `ofPictures`, what the photo is drawn from
  */
-function operations(chance, sides) {
+function operations(chance, sides, expectMoves) {
   const { history, view, photo, clip, env, moved } = sides;
   const { random, pick } = chance;
-  // What is the frame's: an element of the template's, or one of the user's own on the
-  // artboard, as the document has it now.
-  const isFrames = ({ id }) => !isAttached(id);
-  const layers = layersFrom(chance, isFrames);
-  const states = statesFrom(chance);
-  const { edits } = layers;
-  const { geometry } = states;
   const zoomTo = (zoom) => {
     view.zoom = zoom;
   };
+  const docNow = () => history.live.doc;
+  // And which fonts, logos and data of the photo it is of.
+  const contextOf = (doc) => ({ ...history.contextOf(doc), version: env.version });
+  const contextNow = () => contextOf(docNow());
+  const geometryNow = () => photoOf(docNow()).geometry;
+
+  // What there is to see, but the photo: attached to it, on the artboard, and a template's
+  // elements, as a panel shows each. And what of it can be moved.
+  const seen = () => seenLeaves(docNow(), history.layoutOf(docNow()));
+  const things = () => {
+    const ctx = contextNow();
+    return seenLeaves(docNow(), ctx.layout).map(({ id }) => shownNode(docNow(), id, ctx));
+  };
+  const isAttached = (id) => isAttachedIn(docNow(), id);
+  const movable = () => things().filter((thing) => !isWash(thing));
+  // What may go off the photo and back: no wash, no words bound to the photo's data, no logo,
+  // nor what is in a group, nor a template's.
+  const mayGo = (thing) => !isWash(thing) && !thing.bind && !logoRefOfPicture(thing) && !thing.element && !placeIn(docNow(), thing.id)?.groups.length;
+
+  // ── The history's ways to write ──
+  // The gesture that what is written goes by, if it goes by one.
+  let going = null;
+  const byGesture = (gesture, moves, options) => (doc) => {
+    going = { gesture, moves, options };
+    return transformed(doc, gesture, moves, options);
+  };
+  // One begun on the document there is by then, as an arrow key and the align bar begin one.
+  const moving = (id, move, options) => (doc) => byGesture(startGesture(doc, [id], contextOf(doc)), { [id]: move }, options)(doc);
+  // What goes to the other side goes as a drag took it, as the stage and the align bar say.
+  const writing = (how) => {
+    const before = docNow();
+    going = null;
+    how();
+    history.crossings.note(before, docNow(), { dragged: true });
+    expectMoves(before, going);
+  };
+  // `ifChanged`: as some of the panels write.
+  const commit = () => history.commitCurrent();
+  const step = (write) => {
+    const ifChanged = random() < 0.5;
+    writing(() => history.command((doc, { head }) => write(doc, head), { ifChanged }));
+  };
+  const live = (write) => writing(() => history.applyDoc((doc, { head }) => write(doc, head), { ifChanged: false }));
+  const run = (signature, write) => {
+    const ifChanged = random() < 0.5;
+    writing(() => history.commandCoalesced(signature, write, { ifChanged }));
+  };
+  const nudged = (id, by) => writing(() => history.nudge([id], (doc) => moving(id, { dx: by * 0.01 }, { judges: "drag" })(doc)));
+  const apply = (write, options) => history.apply((doc, { head }) => write(doc, head), options);
+  const record = (write, options) => history.record((doc, { head }) => write(doc, head), options);
+  const cropped = (geometry, options) => (doc, head) => setCrop(doc, geometry, { head, ...options });
+
+  const writes = writesFrom(chance, sides, moving);
+  const { edits } = writes;
+  const canvas = canvasFrom(chance);
+  const { geometry } = canvas;
   // What a closure from a while ago would still write.
   let stale = null;
+  const remembered = () => ({ doc: docNow(), ctx: { ...contextNow(), env: { ...env } }, things: things() });
+  // What of it is there by now, mostly; and what is gone since, at times. A tool that has nothing
+  // of it any more reads what there is.
+  const isThere = (thing) => seen().some(({ id }) => id === thing.id);
+  const staleThings = () => {
+    if (!stale.things.some(isThere) && random() < 0.7) stale = remembered();
+    return random() < 0.7 ? stale.things.filter(isThere) : stale.things;
+  };
+  // A gesture of one of them, begun then, goes on.
+  const staleMove = (options) => {
+    const chosen = pick(staleThings().filter((thing) => !isWash(thing)));
+    if (!chosen) return (doc) => doc;
+    sides.written.add(chosen.id);
+    return byGesture(startGesture(stale.doc, [chosen.id], stale.ctx), { [chosen.id]: { dx: 0.0037 * (1 + random()), dy: -0.0011 } }, options);
+  };
 
-  const commit = () => history.commitCurrent();
-  const apply = (state, options) => history.apply(state, options);
-  const record = (state, options) => history.record(state, options);
-  const applyLayers = (given) => history.applyLayers(given, layers.written(given));
-  const commitLayers = (given) => history.commitLayers(given, layers.written(given));
-  const coalesce = (given, signature) => history.commitLayersCoalesced(given, signature, layers.written(given));
-  const copies = (given) => given.map((layer) => ({ ...layer }));
-  const firstMoved = (given, by) => given.map((layer, i) => (i === 0 && layer.type !== "overlay" ? { ...layer, x: layer.x + by * 0.01 } : layer));
   const soften = (feather = pick([DEFAULT_FEATHER, DEFAULT_FEATHER, 0, 0.2, 0.3])) => history.setFeather(feather);
-  const anyState = () => pick([states.margins, states.canvasAspect, ...states.slots]);
-  // The crop and the layers carried over to another rendition (useCarriedCrop), of every
+  // The crop and what is attached carried over to another rendition (useCarriedCrop), of every
   // step and of the baseline.
   const carryTo = (s1 = pick(RENDITIONS)) => {
     const [from, to] = [photo.s1, s1].map(({ w, h }) => ({ width: w / 4, height: h / 4 }));
     const first = random() < 0.5;
-    const carry = (state) => carryCrop(state, from, to, first);
-    const live = carry(history.state);
+    const mapGeometry = (own) => carryCrop(own, from, to, first);
+    const carried = mapGeometry(geometryNow());
     const were = [history.live, ...history.steps];
-    history.mapHistory(carry, carriedNodes(from, to, first), shapeChange(from, to, first) ?? [1, 1]);
-    apply(live, { carried: true });
-    clip.nodes = null;
+    history.mapHistory({ mapGeometry, mapNode: carriedNodes(from, to, first), by: shapeChange(from, to, first) ?? [1, 1] });
+    apply(cropped(carried, { carried: true }), { carried: true });
     [history.live, ...history.steps].forEach(({ doc }, i) => {
       if (!isOnOriginal(were[i].doc) && doc !== were[i].doc) throw new Error("another rendition of the photo is another edit on a picture made of it");
     });
   };
+  // The geometries there were on the photo itself as that got a rendition of another shape.
+  const rerendered = new WeakSet();
   const showRendition = (s1) => {
+    const isOfItsShape = s1.w * photo.s1.h === s1.h * photo.s1.w;
     photo.s1 = s1;
     sides.files.set(ORIGINAL, `/p${s1.w}.jpg`);
     const were = [history.live, ...history.steps];
     history.setPhoto({ s1, source: { path: `/p${s1.w}.jpg` } });
     [history.live, ...history.steps].forEach(({ doc }, i) => {
       if (!isOnOriginal(were[i].doc) && photoOf(doc) !== photoOf(were[i].doc)) throw new Error("another rendition of the photo is another edit on a picture made of it");
+      if (isOnOriginal(doc) && !isOfItsShape) rerendered.add(photoOf(doc).geometry);
     });
   };
   // The photo's EXIF is that of every picture made of it, and there before one is.
   const knowExif = (exif) => Object.assign(env, { exif: Object.fromEntries([...sides.files.keys()].map((sid) => [sid, exif])), version: env.version + 1 });
 
   // ── Between the photo and a margin (docs/edit-document.md, 13.3 item 8) ──
-  const isAttached = (id) => placeIn(history.live.doc, id)?.side === "photo";
-  const layerNow = (id) => history.layers.find((layer) => layer.id === id);
-  // Where a v1 layer's middle is on the artboard, in R, and back: along each axis a scale
-  // and a shift (legacyLayers.centreOnBoard), whatever the photo's angle.
-  const onBoard = () => {
-    const { doc } = history.live;
-    const frames = makeFrames(photoOf(doc).geometry, { s1: readSize(doc, photo) });
-    const layout = history.layoutOf(doc);
-    const board = boardBox(layout);
-    const [o, one] = [{ x: 0, y: 0 }, { x: 1, y: 1 }].map((at) => centreOnBoard(at, frames, board));
-    return { frames, layout, measure: env.measure, toLayer: ([x, y]) => ({ x: (x - o.x) / (one.x - o.x), y: (y - o.y) / (one.y - o.y) }) };
-  };
   // The widest margin, or null where there is none: its middle, and the middle of its far
-  // edge, the artboard's, a hair inside it (a layer there is half past the artboard's edge).
-  const marginOf = ({ layout: { pad, size, photo: { box } } }) => {
+  // edge, the artboard's, a hair inside it (a thing there is half past the artboard's edge).
+  const marginOf = ({ pad, size, photo: { box } }) => {
     const side = ["top", "right", "bottom", "left"].reduce((most, one) => (pad[one] > pad[most] ? one : most), "top");
     if (!(pad[side] > 0)) return null;
     const [mx, my] = [box.x + box.w / 2, box.y + box.h / 2];
@@ -315,43 +556,61 @@ function operations(chance, sides) {
       right: { middle: [box.x + box.w + pad.right / 2, my], edge: [size.w - hair, my] },
     }[side];
   };
-  const marginPoint = (board) => marginOf(board)?.middle ?? null;
-  // Where a middle puts a layer as large as a circle of `r` all past the artboard's edge,
+  // Where a middle puts a thing as large as a circle of `r` all past the artboard's edge,
   // on any side of it: in no margin.
-  const pastPoint = ({ layout: { size } }, r) => {
+  const pastPoint = ({ size }, r) => {
     const out = r * (1.1 + random()) + 0.01;
     const [x, y] = [random() * size.w, random() * size.h];
     return pick([[x, -out], [x, size.h + out], [-out, y], [size.w + out, y]]);
   };
-  const pastOf = (id) => {
-    const board = onBoard();
-    return board.toLayer(pastPoint(board, roundOf(layerNow(id), board).r));
+  /**
+   * A drag on the stage (state/useLayerGestures.js), begun on what there is: every move of it is
+   * worked out from there.
+   * @returns {{ layout, wasOn, by, to, back, past, quad, isMoved }}
+   *   layout: as it began; wasOn: how far all of it was on the photo then
+   *   by(dx, dy): it is that far from where it began, in fractions of the artboard, live
+   *   to([x, y], moves): its middle goes there, in R, in so many moves
+   *   back(): where it began; past(): where it is all past the artboard's edge; quad(): its corners
+   *   isMoved(): whether it is anywhere else than where it began, but for the last digits
+   */
+  const dragOf = (id) => {
+    history.flushLayerCommit();
+    const [doc, ctx] = [docNow(), contextNow()];
+    const { layout } = ctx;
+    const gesture = startGesture(doc, [id], ctx);
+    const corners = quadOf(doc, id, ctx);
+    const from = roundOf(corners);
+    sides.written.add(id);
+    let at = [0, 0];
+    const by = (dx, dy) => {
+      at = [dx, dy];
+      live(byGesture(gesture, { [id]: { dx, dy } }, { judges: "drag" }));
+    };
+    return {
+      layout, by, wasOn: roomIn(corners, layout.photo.box),
+      to([x, y], moves = 3) {
+        const [x0, y0] = at;
+        const [x1, y1] = [(x - from.cx) / layout.size.w, (y - from.cy) / layout.size.h];
+        for (let i = 1; i <= moves; i += 1) by(x0 + ((x1 - x0) * i) / moves, y0 + ((y1 - y0) * i) / moves);
+      },
+      back: () => by(0, 0),
+      past: () => pastPoint(layout, from.r),
+      quad: () => corners.map(([x, y]) => [x + at[0] * layout.size.w, y + at[1] * layout.size.h]),
+      isMoved: () => at.some((way) => Math.abs(way) > 1e-9),
+    };
   };
-  // What may go off the photo and back: no wash, no words bound to the photo's data, no logo,
-  // nor what is in a group.
-  const isGrouped = (id) => !!placeIn(history.live.doc, id)?.groups.length;
-  const mayGo = (layer) => layer.type !== "overlay" && !layer.tokenSource && !layer.logoRef && !layer.id.startsWith("frame/") && !isGrouped(layer.id);
-  const dragTo = (chosen, to, moves = 3) => {
-    for (let i = 1; i <= moves; i += 1) {
-      const at = { x: chosen.x + ((to.x - chosen.x) * i) / moves, y: chosen.y + ((to.y - chosen.y) * i) / moves };
-      applyLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, ...at } : layer)));
-    }
-  };
-
-  // What is copied of what is attached to the photo is read again: its node and its pixels.
-  const clipNodes = (ids) => {
-    const nodes = attachedOf(history.live.doc).filter((node) => ids.has(node.id));
-    clip.nodes = new Map(nodes.map((node) => [node.id, node]));
-    clip.keys = blobKeysOf(nodes);
+  // Of a drag of the first of them that can be moved, or of none.
+  const NO_DRAG = { by() {}, back() {} };
+  const firstDrag = () => {
+    const [first] = movable();
+    return first ? dragOf(first.id) : NO_DRAG;
   };
 
   // ── The layers panel's, by its rows (doc/layerCommands.js) ──
-  const idsOf = (items) => items.map(({ id }) => id);
-  const nodeIn = (doc, id) => placeIn(doc, id)?.node;
   // Every row: the artboard, what is on it, what is attached to the photo, in groups there
   // too, a template's elements (not those deleted), hidden ones too.
   const rowIds = () => {
-    const { doc } = history.live;
+    const doc = docNow();
     const frame = frameOf(doc);
     const elements = frame ? idsOf(history.layoutOf(doc).resolved[frame.id] ?? []) : [];
     return [boardOf(doc).id, ...idsOf(treeOf(boardOf(doc).children)), ...idsOf(treeOf(photoOf(doc).children)), ...elements];
@@ -368,13 +627,6 @@ function operations(chance, sides) {
     }
     return out;
   };
-  // What has an order: [parent, ids], the children of the photo, what is on the artboard over
-  // it, and what each group has in it.
-  const orders = (doc) => [
-    [photoOf(doc).id, idsOf(photoOf(doc).children)],
-    [boardOf(doc).id, idsOf(boardOf(doc).children).filter((id) => id !== photoOf(doc).id)],
-    ...groupsOf(doc).map(({ id, children }) => [id, idsOf(children)]),
-  ];
   const overrideOf = (frame, key) => (Object.hasOwn(frame.overrides, key) ? frame.overrides[key] : undefined);
   // A field a row says yes or no of: its node's, or its element's override's.
   const flagged = (command, field) => () => {
@@ -382,7 +634,7 @@ function operations(chance, sides) {
     const value = random() < 0.5;
     sides.touched = new Set(ids);
     history.command((doc) => command(doc, ids, value));
-    const { doc } = history.live;
+    const doc = docNow();
     const frame = frameOf(doc);
     for (const id of ids) {
       const kind = kindOf(doc, id);
@@ -392,132 +644,226 @@ function operations(chance, sides) {
     }
   };
 
+  // ── Copied and pasted ──
+  // The groups a paste makes, and those this does.
+  let count = 0;
+  const newGroupId = () => {
+    count += 1;
+    sides.groups.add(`group-${count}`);
+    return `group-${count}`;
+  };
+  // What is to be copied of these, by what each is: all of the photo's and of the user's own but
+  // a camera's logo with no picture, and of the template's what is shown.
+  const copy = (ids) => {
+    const doc = docNow();
+    const { logos } = history.layoutOf(doc);
+    const shown = new Set(idsOf(seen()));
+    const isCopied = (id) => {
+      const kind = kindOf(doc, id);
+      return kind === "attached" || (kind === "element" && shown.has(id)) || (kind === "placed" && logos[id] !== null);
+    };
+    const chosen = leafIdsOf(doc, ids);
+    const expected = drawnIn(doc, history.layoutOf(doc)).filter((id) => chosen.includes(id) && isCopied(id));
+    if (history.canCopy(ids) !== expected.length > 0) throw new Error(`${ids} can ${expected.length ? "not " : ""}be copied`);
+    history.copyNodes(ids);
+    if (!expected.length) return;
+    const ctx = contextNow();
+    clip.items = expected.map((id) => {
+      const thing = shownNode(doc, id, ctx);
+      return { id, thing, side: thing.side === "photo" && !thing.element ? "photo" : isWash(thing) ? "photo" : "board" };
+    });
+    // How they are grouped, by what each is of the copies.
+    clip.trees = treesOf(doc, ids, clip.items.map(({ thing }) => ({ node: thing })));
+    clip.keys = blobKeysOf(attachedOf(doc).filter(({ id }) => expected.includes(id)));
+  };
+  const nodeTree = (node) => (isGroup(node)
+    ? { name: node.name, opacity: node.opacity, visible: node.visible, locked: node.locked, children: node.children.map(nodeTree) }
+    : { visible: node.visible, locked: node.locked });
+  // Pasted, there is one more of each, that looks as it did, over what is on the side it was on;
+  // grouped as they were. `isJustCopied`: nothing was done since: they are all as large, and all
+  // as far from what they are copies of.
+  const paste = ({ isJustCopied = false } = {}) => {
+    const were = docNow();
+    const top = history.paste({ idOf: () => writes.newId("p"), groupIdOf: newGroupId });
+    const doc = docNow();
+    const made = Object.fromEntries(["photo", "board"].map((side) => [side, leavesOn(doc, side).filter(({ id }) => !isTaken(were, id))]));
+    const ctx = contextNow();
+    const pairs = ["photo", "board"].flatMap((side) => {
+      const items = clip.items.filter((item) => item.side === side);
+      if (items.length !== made[side].length) throw new Error(`${idsOf(items)} pasted on the ${side} are ${idsOf(made[side])}`);
+      return made[side].map((node, i) => ({ now: shownNode(doc, node.id, ctx), item: items[i] }));
+    });
+    // Of a camera's logo there can be none to see, once the photo is said to be another camera's.
+    for (const { now, item } of pairs) {
+      if (!now && !isJustCopied && logoRefOfPicture(item.thing)) continue;
+      const found = lookApart(now, item.thing, { isJustCopied });
+      if (found) throw new Error(`${now.id}, a copy of ${item.id}, looks otherwise: ${found}`);
+    }
+    const asTree = (tree) => (tree.group ? { ...tree.group, children: tree.children.map(asTree) } : { visible: tree.visible, locked: tree.locked });
+    const regrouped = difference(top.map((id) => nodeTree(nodeIn(doc, id))), (clip.trees ?? []).map((tree) => ({ ...asTree(tree), visible: true, locked: false })));
+    if (regrouped) throw new Error(`pasted, it is grouped in another way: ${regrouped}`);
+    const pasted = new Set([...made.photo, ...made.board].map(({ id }) => id));
+    for (const { id } of [...attachedOf(doc), ...ownOf(doc)]) if (!pasted.has(id) && !valueEquals(placeIn(doc, id).groups, placeIn(were, id).groups)) throw new Error(`${id} is in another group`);
+    if (isJustCopied) expectBeside(pairs, were, doc);
+    moved.pasted += (clip.trees ?? []).filter(({ group }) => group).length;
+    moved.copies += pasted.size;
+  };
+  // Side by side with what they are copies of, all of them by the same distance.
+  const expectBeside = (pairs, were, doc) => {
+    const [before, after] = [were, doc].map((each) => history.contextOf(each));
+    let distance = null;
+    for (const { now, item: { id, thing } } of pairs) {
+      const far = farApart(sizesOf(now), sizesOf(thing));
+      if (far) throw new Error(`${now.id}, a copy of ${id}, is as large as another: ${far}`);
+      if (isWash(thing)) continue;
+      const [from, to] = [roundOf(quadOf(were, id, before)), roundOf(quadOf(doc, now.id, after))];
+      const own = [to.cx - from.cx, to.cy - from.cy];
+      distance ??= own;
+      if (own.some((by, k) => Math.abs(by - distance[k]) > 1e-6)) throw new Error(`${now.id} is ${own} from ${id}, the others ${distance}`);
+    }
+  };
+
   const usual = {
-    layers: () => commitLayers(layers.any(history.layers)),
+    layers() {
+      const { name, write } = writes.any(things());
+      sides.edit = name;
+      step(write);
+    },
     // Off the photo: all of it in the widest margin, or half past that margin's far edge, or
     // its middle on the photo's edge, or all of it past the artboard's edge.
     dragOut() {
       commit();
-      const chosen = pick(history.layers.filter((layer) => isAttached(layer.id) && layer.type !== "overlay"));
+      const chosen = pick(movable().filter(({ id }) => isAttached(id)));
       if (!chosen) return;
-      const board = onBoard();
-      const { box } = board.layout.photo;
-      const margin = marginOf(board);
+      const goes = mayGo(chosen);
+      const drag = dragOf(chosen.id);
+      const { box } = drag.layout.photo;
+      const margin = marginOf(drag.layout);
       const roll = random();
       const where = margin && roll < 0.45 ? "middle" : margin && roll < 0.65 ? "edge" : roll < 0.8 ? "past" : "photo";
-      const to = {
-        middle: () => board.toLayer(margin.middle),
-        edge: () => board.toLayer(margin.edge),
-        past: () => pastOf(chosen.id),
-        photo: () => board.toLayer([box.x + random() * box.w, box.y + box.h]),
-      }[where]();
-      dragTo(chosen, to);
+      drag.to({
+        middle: () => margin.middle,
+        edge: () => margin.edge,
+        past: () => drag.past(),
+        photo: () => [box.x + random() * box.w, box.y + box.h],
+      }[where]());
       commit();
-      // Half on the photo, all past the artboard's edge, or what never goes, is the photo's;
-      // all off the photo and some of it in a margin is not.
-      const round = roundOf(layerNow(chosen.id), board);
-      const isPast = where === "past" && isClearOf(round, artboardOf(board.layout));
-      const stays = !mayGo(chosen) || where === "photo" || isPast;
-      const goes = !stays && where !== "past" && isClearOf(round, box);
-      if ((stays || goes) && isAttached(chosen.id) !== stays) {
+      // Half on the photo, all past the artboard's edge, what never goes, or what is where it was
+      // (off the photo already, by a crop) is the photo's; all off the photo and some of it in a
+      // margin is not.
+      const round = roundOf(drag.quad());
+      const isPast = where === "past" && isClearOf(round, artboardOf(drag.layout));
+      const stays = !goes || !drag.isMoved() || where === "photo" || isPast;
+      const isGone = !stays && where !== "past" && isClearOf(round, box);
+      if ((stays || isGone) && isAttached(chosen.id) !== stays) {
         throw new Error(`${chosen.id} dragged ${{ middle: "into a margin", edge: "onto a margin's far edge", past: "past the artboard's edge", photo: "onto the photo's edge" }[where]} is ${stays ? "not" : "still"} the photo's`);
       }
-      if (goes) moved.dragged += 1;
-      if (goes && where === "edge") moved.edges += 1;
-      if (isPast && mayGo(chosen)) moved.beyond += 1;
+      if (isGone) moved.dragged += 1;
+      if (isGone && where === "edge") moved.edges += 1;
+      if (isPast && goes && drag.isMoved()) moved.beyond += 1;
     },
-    // Onto the middle of the photo: the photo's again if it came from there while it is open.
+    // Onto the middle of the photo: the photo's from then on, if it is all on it there and was
+    // not all on it before; and if a drag took it off the photo, wherever it was but there.
     dragIn() {
       commit();
-      const chosen = pick(history.layers.filter((layer) => !isAttached(layer.id) && layer.type !== "overlay"));
+      const chosen = pick(movable().filter(({ id }) => !isAttached(id)));
       if (!chosen) return;
-      const board = onBoard();
-      const { box } = board.layout.photo;
-      dragTo(chosen, board.toLayer([box.x + box.w / 2, box.y + box.h / 2]));
+      const goes = mayGo(chosen);
+      const drag = dragOf(chosen.id);
+      const { box } = drag.layout.photo;
+      drag.to([box.x + box.w / 2, box.y + box.h / 2]);
       commit();
-      // What came off the photo while it is open goes back, margins or none (2a).
-      const mayCome = moved.fromPhoto.has(chosen.id) && mayGo(chosen);
-      const comes = mayCome && isWellIn(roundOf(layerNow(chosen.id), board), box);
-      if ((comes || !mayCome) && isAttached(chosen.id) !== comes) throw new Error(`${chosen.id} dragged onto the photo is ${comes ? "not " : ""}the photo's`);
+      const room = roomIn(drag.quad(), box);
+      // Whether a corner is in or out is no matter of the last digit.
+      if (goes && [room, drag.wasOn].some((by) => Math.abs(by) < 1e-6)) return;
+      const comes = goes && drag.isMoved() && room > 0 && (drag.wasOn < 0 || moved.fromPhoto.has(chosen.id));
+      if (isAttached(chosen.id) !== comes) throw new Error(`${chosen.id} dragged onto the photo is ${comes ? "not " : ""}the photo's`);
       if (comes) moved.dragged += 1;
+      if (comes && !moved.fromPhoto.has(chosen.id)) moved.new += 1;
     },
     // Into a margin and back where it was, in one drag, by way of past the artboard's edge or
-    // not: the head's own nodes, in their order. Past the edge it is the photo's on the way.
+    // not: what it was, among the others as it was. Past the edge it is the photo's on the way.
     outAndBack() {
       commit();
-      const chosen = pick(history.layers.filter((layer) => isAttached(layer.id) && mayGo(layer)));
-      const into = chosen && marginPoint(onBoard());
-      if (!into) return;
-      const { children } = photoOf(history.live.doc);
-      dragTo(chosen, onBoard().toLayer(into), 2);
+      const margin = marginOf(history.layoutOf(docNow()));
+      const chosen = margin && pick(movable().filter((thing) => isAttached(thing.id) && mayGo(thing)));
+      if (!chosen) return;
+      const { children } = photoOf(docNow());
+      const drag = dragOf(chosen.id);
+      drag.to(margin.middle, 2);
       if (!isAttached(chosen.id)) moved.away += 1;
       if (random() < 0.5) {
-        dragTo(layerNow(chosen.id), pastOf(chosen.id), 1);
+        drag.to(drag.past(), 1);
         if (!isAttached(chosen.id)) throw new Error(`${chosen.id} dragged on past the artboard's edge is not the photo's`);
         moved.beyond += 1;
       }
-      applyLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, x: chosen.x, y: chosen.y } : layer)));
+      drag.back();
       commit();
-      const now = photoOf(history.live.doc).children;
-      if (now.length !== children.length || now.some((node, i) => node !== children[i])) throw new Error(`${chosen.id} there and back is not the head's own, where it was`);
+      const found = difference(photoOf(docNow()).children, children);
+      if (found) throw new Error(`${chosen.id} there and back is not what it was, where it was: ${found}`);
     },
     // Into a margin, maybe past the artboard's edge in a drag of its own, where it is the
     // artboard's still, and back in a drag of its own: the photo's again, as deep as it was.
     outThenIn() {
       commit();
-      const chosen = pick(history.layers.filter((layer) => isAttached(layer.id) && mayGo(layer)));
-      const into = chosen && marginPoint(onBoard());
-      if (!into) return;
+      const margin = marginOf(history.layoutOf(docNow()));
+      const chosen = margin && pick(movable().filter((thing) => isAttached(thing.id) && mayGo(thing)));
+      if (!chosen) return;
       const deep = pick([0.3, 0.6, 1]);
-      commitLayers(history.layers.map((layer) => (layer.id === chosen.id ? { ...layer, zPosition: deep } : layer)));
-      const was = layerNow(chosen.id);
-      dragTo(was, onBoard().toLayer(into));
+      step(writes.behind(chosen, deep));
+      const { cx, cy } = roundOf(quadOf(docNow(), chosen.id, contextNow()));
+      dragOf(chosen.id).to(margin.middle);
       commit();
       if (isAttached(chosen.id)) return;
       if (random() < 0.5) {
-        dragTo(layerNow(chosen.id), pastOf(chosen.id));
+        const drag = dragOf(chosen.id);
+        drag.to(drag.past());
         commit();
         if (isAttached(chosen.id)) throw new Error(`${chosen.id} of the artboard's, dragged past its edge, is the photo's`);
         moved.beyond += 1;
       }
-      const back = onBoard();
-      dragTo(layerNow(chosen.id), { x: was.x, y: was.y });
+      const back = dragOf(chosen.id);
+      back.to([cx, cy]);
       commit();
-      if (!isWellIn(roundOf(layerNow(chosen.id), back), back.layout.photo.box)) return;
+      if (roomIn(back.quad(), back.layout.photo.box) < 1e-6) return;
       moved.depths += 1;
-      const node = attachedOf(history.live.doc).find(({ id }) => id === chosen.id);
+      const node = attachedOf(docNow()).find(({ id }) => id === chosen.id);
       if ((node?.occlusion?.z ?? (node ? 1 : null)) !== deep) throw new Error(`${chosen.id} back on the photo is ${node ? `${node.occlusion?.z ?? 1} deep` : "not on it"}, not ${deep}`);
     },
     coalesced() {
-      const given = edits[pick(["sized", "moved", "copiedAndMoved", "typed", "putBehind", "recoloured", "same"])](history.layers);
-      const signature = pick(["a", "b"]);
-      coalesce(given, signature);
+      const name = pick(["sized", "moved", "copiedAndMoved", "typed", "putBehind", "recoloured", "same"]);
+      const write = edits[name](things());
+      sides.edit = name;
+      run(pick(["a", "b"]), write);
     },
     softened: () => soften(),
     template() {
-      const component = pick(TEMPLATES);
-      const before = componentOf(history.live.doc)?.def.canvas;
-      const { canvas: was } = history.state;
+      // Not many have a camera: those more often than by themselves.
+      const component = pick(random() < 0.4 ? WITH_CAMERA : TEMPLATES);
+      const before = componentOf(docNow())?.def.canvas;
+      const partsOf = (doc) => ({ aspect: boardOf(doc).size.aspect, photo: photoOf(doc).style });
+      const was = partsOf(docNow());
       history.applyTemplate(component, { exif: env.exif.s1 });
+      const now = partsOf(docNow());
       // What the template says, else the user's own, but not what the one before said (N14).
       for (const key of ["aspect", "photo"]) {
         const says = component.def.canvas?.[key];
         const is = was[key] ?? null;
         const ofBefore = before?.[key] !== undefined && valueEquals(before[key] ?? null, is);
         const expected = says !== undefined ? says : ofBefore ? null : is;
-        if (!valueEquals(history.state.canvas[key] ?? null, expected ?? null)) throw new Error(`${key} is ${JSON.stringify(history.state.canvas[key])}, not ${JSON.stringify(expected)}`);
+        if (!valueEquals(now[key] ?? null, expected ?? null)) throw new Error(`${key} is ${JSON.stringify(now[key])}, not ${JSON.stringify(expected)}`);
       }
-      if (valueEquals(frameOf(history.live.doc).overrides, {}) === false) throw new Error("a template put on has changes");
+      if (valueEquals(frameOf(docNow()).overrides, {}) === false) throw new Error("a template put on has changes");
     },
     noTemplate() {
       if (random() > 0.3) return;
       history.removeFrame();
-      if (Object.keys(history.live.doc.components).length) throw new Error("a template nothing is of stays in the document");
+      if (Object.keys(docNow().components).length) throw new Error("a template nothing is of stays in the document");
     },
     camera() {
       const at = history.index;
       history.setMockup(pick([{ id: pick(MOCKUPS).id }, { fit: pick(["fill", "contain"]) }, { rotation: pick([0, 90, "auto"]) }, { layout: pick(["screen", "stack"]) }]), { exif: env.exif.s1 });
-      if (!frameOf(history.live.doc)?.params.mockup && history.index > at + 1) throw new Error("a camera without one is a step");
+      if (!frameOf(docNow())?.params.mockup && history.index > at + 1) throw new Error("a camera without one is a step");
     },
     // Outside the document: never a step.
     surroundings() {
@@ -534,136 +880,149 @@ function operations(chance, sides) {
         () => ({ registry: pick([newEnv().registry, undefined]) }),
         () => ({ profile: { author: pick(["A", "B"]) } }),
       ])(), { version });
-      void history.layers;
+      seen();
       commit();
-      if (history.index !== index || history.live.doc !== doc) throw new Error("the surroundings are a step");
+      if (history.index !== index || docNow() !== doc) throw new Error("the surroundings are a step");
     },
     boardMoved() {
-      const { layers: now } = history;
-      const chosen = pick(now.filter((l) => isFrames(l) && l.type !== "overlay"));
+      const chosen = pick(movable().filter(({ id }) => !isAttached(id)));
       if (!chosen) return;
-      for (let i = 1; i < 4; i += 1) applyLayers(now.map((l) => (l.id === chosen.id ? { ...l, x: l.x + 0.01 * i, y: l.y - 0.02 * i } : l)));
+      const drag = dragOf(chosen.id);
+      for (let i = 1; i < 4; i += 1) drag.by(0.01 * i, -0.02 * i);
       commit();
     },
     boardBack() {
-      const { layers: now } = history;
-      const chosen = pick(now.filter((l) => isFrames(l) && l.type !== "overlay"));
+      const chosen = pick(movable().filter(({ id }) => !isAttached(id)));
       if (!chosen) return;
       commit();
       const { index, live: { doc } } = history;
-      for (let i = 1; i < 4; i += 1) {
-        const [dx, dy] = [random() - 0.5, random() - 0.5];
-        applyLayers(history.layers.map((l) => (l.id === chosen.id ? { ...l, x: chosen.x + dx, y: chosen.y + dy } : l)));
-      }
-      applyLayers(history.layers.map((l) => (l.id === chosen.id ? { ...l, x: chosen.x, y: chosen.y } : l)));
+      const drag = dragOf(chosen.id);
+      for (let i = 1; i < 4; i += 1) drag.by(random() - 0.5, random() - 0.5);
+      drag.back();
       commit();
-      if (history.index !== index || !docEquals(history.live.doc, doc)) throw new Error(`a board layer dragged there and back is a step: ${chosen.id} ${difference(history.live.doc, doc)}`);
+      if (history.index !== index || !docEquals(docNow(), doc)) throw new Error(`a thing on the artboard dragged there and back is a step: ${chosen.id} ${difference(docNow(), doc)}`);
     },
     undoRedo() {
       commit();
-      const { doc } = history.live;
+      const doc = docNow();
       if (history.index === 0) return;
       history.undo();
       history.redo();
-      if (!docEquals(history.live.doc, doc)) throw new Error("redo gives another document");
+      if (!docEquals(docNow(), doc)) throw new Error("redo gives another document");
     },
     waited: () => history.flushLayerCommit(),
     // Texts, stickers, washes, the user's own on the artboard and a template's elements.
-    copied() {
-      const ids = new Set(history.layers.filter(() => random() < 0.3).map(({ id }) => id));
-      history.copyNodes([...ids]);
-      if (!ids.size) return;
-      clip.layers = history.layers.filter((layer) => ids.has(layer.id));
-      clipNodes(ids);
-    },
+    copied: () => copy(someOf(idsOf(seen()))),
     pasted() {
-      const wasOnBoard = history.copiedOnBoard;
-      commitLayers([...history.layers, ...history.copiedLayers.map((layer) => layers.pastedOf(layer, wasOnBoard.has(layer.id)))].slice(-14));
+      paste();
+      step(writes.capped());
     },
     drag() {
-      const from = history.layers;
-      for (let i = 1; i < 4; i += 1) applyLayers(firstMoved(from, i));
+      const drag = firstDrag();
+      for (let i = 1; i < 4; i += 1) drag.by(i * 0.01, 0);
       commit();
     },
     dragBack() {
-      const from = history.layers;
-      applyLayers(firstMoved(from, 1));
-      applyLayers(copies(from));
+      const drag = firstDrag();
+      drag.by(0.01, 0);
+      drag.back();
       commit();
     },
-    state: () => record(anyState()(history.state)),
-    liveState: () => apply(anyState()(history.state)),
+    state: () => record(canvas.any()),
+    liveState: () => apply(canvas.any()),
     commit,
-    geometry: () => record(pick(Object.values(geometry))(history.state)),
+    geometry() {
+      const name = pick(Object.keys(geometry));
+      const next = geometry[name](geometryNow());
+      if (name === "sameOnScreen" && !valueEquals(next, geometryNow())) throw new Error("an orientation written in two ways");
+      record(cropped(next));
+    },
     // The crop panel's buttons.
     turnedByCommand() {
       const command = pick([(from) => turnGeometry(from, 1), (from) => turnGeometry(from, -1), (from) => mirrorGeometry(from, "h"), (from) => mirrorGeometry(from, "v")]);
-      const to = command(geometryFromLegacy(history.state));
-      const options = pick([undefined, { zoom: 1 + random() }]);
-      history.recordGeometry(to, options);
+      history.recordGeometry(command(geometryNow()), pick([undefined, { zoom: 1 + random() }]));
     },
     ruler() {
       const by = random();
       for (let i = 1; i < 5; i += 1) {
-        const { freeAngle, crop, ...state } = history.state;
-        apply({ ...state, freeAngle: freeAngle + by, crop: { ...crop, w: crop.w * 0.99, h: crop.h * 0.99 } }, { zoom: 1 + by, stash: i === 1 });
+        const { angle, crop, ...from } = geometryNow();
+        apply(cropped({ ...from, angle: angle + by, crop: { ...crop, w: crop.w * 0.99, h: crop.h * 0.99 } }), { zoom: 1 + by, stash: i === 1 });
       }
       commit();
     },
     rulerBack() {
       const by = random();
-      const from = history.state;
-      for (let i = 1; i < 5; i += 1) apply({ ...from, freeAngle: from.freeAngle + i * by });
-      apply(from);
+      const from = geometryNow();
+      for (let i = 1; i < 5; i += 1) apply(cropped({ ...from, angle: from.angle + i * by }));
+      apply(cropped(from));
       commit();
     },
     // The crop tool's drags give the document they began on too (useCropTool).
     pan() {
       const by = random();
-      const [from, doc] = [history.state, history.live.doc];
-      for (let i = 1; i < 4; i += 1) apply({ ...from, crop: { ...from.crop, cx: from.crop.cx + i * 0.01 * by } }, { stash: i === 1, from: doc });
+      const [from, doc] = [geometryNow(), docNow()];
+      for (let i = 1; i < 4; i += 1) apply(cropped({ ...from, crop: { ...from.crop, cx: from.crop.cx + i * 0.01 * by } }, { from: doc }), { stash: i === 1, from: doc });
       commit();
     },
-    // The crop tool's drag of a side: the state it began with, a copy of it, with a crop
-    // of another shape on every move. No state is the live one.
+    // The crop tool's drag of a side: the geometry it began with, a copy of it, with a crop of
+    // another shape on every move.
     cropDrag() {
-      const [from, doc] = [cloneState(history.state), history.live.doc];
+      const [from, doc] = [structuredClone(geometryNow()), docNow()];
       for (let i = 0; i < 2 + Math.floor(random() * 2); i += 1) {
-        apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0, from: doc });
+        apply(cropped({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { from: doc }), { stash: i === 0, from: doc });
       }
       commit();
     },
     // And back to where it began: no step, and the step's own margins.
     cropDragBack() {
       commit();
-      const { doc } = history.live;
-      const from = cloneState(history.state);
-      for (let i = 0; i < 3; i += 1) apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0, from: doc });
-      apply(cloneState(from), { stash: false, from: doc });
+      const doc = docNow();
+      const from = structuredClone(geometryNow());
+      for (let i = 0; i < 3; i += 1) apply(cropped({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { from: doc }), { stash: i === 0, from: doc });
+      apply(cropped(structuredClone(from), { from: doc }), { stash: false, from: doc });
       commit();
-      if (doc.artboards[0].size.pad !== history.live.doc.artboards[0].size.pad) throw new Error("a crop dragged there and back has other margins");
+      if (boardOf(doc).size.pad !== boardOf(docNow()).size.pad) throw new Error("a crop dragged there and back has other margins");
     },
     // The box that cannot grow any more: the drag zooms, and the crop is the same.
     zoomingDrag() {
       const by = random();
-      const [from, doc] = [history.state, history.live.doc];
-      apply(from, { zoom: 1 + by, from: doc });
-      apply(from, { zoom: 2 + by, stash: false, from: doc });
-      apply({ ...from, crop: { ...from.crop, cx: from.crop.cx - 0.01 * by } }, { zoom: 1.5 + by, stash: false, from: doc });
+      const [from, doc] = [geometryNow(), docNow()];
+      apply(cropped(from, { from: doc }), { zoom: 1 + by, from: doc });
+      apply(cropped(from, { from: doc }), { zoom: 2 + by, stash: false, from: doc });
+      apply(cropped({ ...from, crop: { ...from.crop, cx: from.crop.cx - 0.01 * by } }, { from: doc }), { zoom: 1.5 + by, stash: false, from: doc });
       commit();
     },
     wheel: () => zoomTo(1 + random() * 3),
     undo: () => history.undo(),
     redo: () => history.redo(),
+    // A ratio that a tool worked out before something was moved.
     stateOfBefore() {
-      const before = history.state;
-      commitLayers(edits.moved(history.layers));
-      apply(states.canvasAspect(before, "1:1"));
+      const ratio = canvas.ratioOf("1:1");
+      step(edits.moved(things()));
+      apply(ratio);
     },
     preset() {
-      apply(states.margins(history.state));
-      applyLayers(edits.framed(history.layers));
+      apply(canvas.margins());
+      live(edits.framed(things()));
       commit();
+    },
+    // The LUTs passed with the arrow keys are one step, once that has ended or whatever is next.
+    browsed() {
+      for (let i = 0; i < 3; i += 1) {
+        const lut = canvas.lut();
+        history.browse((doc, { head }) => lut(doc, head));
+      }
+      if (random() < 0.5) history.endBrowse();
+    },
+    // The arrow keys: held down, or let go of in between.
+    nudged() {
+      const chosen = pick(movable());
+      if (!chosen) return;
+      sides.written.add(chosen.id);
+      for (let i = 0; i < 3; i += 1) {
+        nudged(chosen.id, 1 + random());
+        if (random() < 0.3) history.endNudge();
+      }
     },
     shown: flagged(setShown, "visible"),
     locked: flagged(setLocked, "locked"),
@@ -672,26 +1031,26 @@ function operations(chance, sides) {
       const name = pick(["", "  Sky ", "Sky", null, "天空"]);
       sides.touched = new Set([id]);
       history.command((doc) => renameNode(doc, id, name));
-      const { doc } = history.live;
+      const doc = docNow();
       const kind = kindOf(doc, id);
       const expected = (name ?? "").trim() || null;
       if (["photo", "attached", "placed", "instance", "group"].includes(kind) && nodeIn(doc, id).name !== expected) throw new Error(`${id} is called ${nodeIn(doc, id).name}`);
     },
     // Dragged in the panel: all of a parent's children, in another order.
     orderedNodes() {
-      const { doc } = history.live;
-      const [parent, ids] = pick(orders(doc));
+      const [parent, ids] = pick(ordersOf(docNow()));
       const order = shuffled(ids);
       history.command((now) => orderSiblings(now, parent, order));
-      const [, after] = orders(history.live.doc).find(([id]) => id === parent);
+      const [, after] = ordersOf(docNow()).find(([id]) => id === parent);
       if (!valueEquals(after, order)) throw new Error(`${parent}'s children are ${after}, not ${order}`);
     },
     stepped() {
-      const { doc } = history.live;
+      const doc = docNow();
       const ids = someOf(rowIds());
-      history.command((now) => stepSiblings(now, ids, pick([1, -1])));
-      const was = new Map(orders(doc));
-      orders(history.live.doc).forEach(([parent, after]) => {
+      const by = pick([1, -1]);
+      history.command((now) => stepSiblings(now, ids, by));
+      const was = new Map(ordersOf(doc));
+      ordersOf(docNow()).forEach(([parent, after]) => {
         const before = was.get(parent);
         if (!valueEquals([...after].sort(), [...before].sort())) throw new Error(`stepped, ${before} are ${after}`);
         const chosen = (order) => order.filter((id) => ids.includes(id));
@@ -700,22 +1059,22 @@ function operations(chance, sides) {
     },
     // By kind: the template and one of its elements together, either first, too.
     deletedNodes() {
-      const { doc } = history.live;
+      const doc = docNow();
       const frame = frameOf(doc);
       const rows = rowIds();
       const of = (kind) => rows.filter((id) => kindOf(doc, id) === kind);
       const elements = of("element");
       const ids = pick([
-        () => someOf(of("attached")),
-        () => someOf(of("placed")),
-        () => someOf(elements),
-        () => (frame ? [frame.id] : []),
-        () => (frame && elements.length ? shuffled([frame.id, pick(elements)]) : []),
-        () => someOf(rows),
-      ])();
+        someOf(of("attached")),
+        someOf(of("placed")),
+        someOf(elements),
+        frame ? [frame.id] : [],
+        frame && elements.length ? shuffled([frame.id, pick(elements)]) : [],
+        someOf(rows),
+      ].filter((some) => some.length));
       sides.touched = new Set(ids);
       history.command((now) => deleteNodes(now, ids));
-      const after = history.live.doc;
+      const after = docNow();
       for (const id of ids) {
         const kind = kindOf(doc, id);
         if (["attached", "placed", "group"].includes(kind) && nodeIn(after, id)) throw new Error(`${id} is still there`);
@@ -724,121 +1083,140 @@ function operations(chance, sides) {
         if (kind === "photo" && !nodeIn(after, id)) throw new Error("the photo is gone");
       }
     },
-    // The panel's Copy: hidden ones too.
-    // U2's inspectors: an element as its template has it, a deleted one back too; all of them.
+    // The inspector's: an element as its template has it, a deleted one back too; all of them.
     restoredElement() {
-      const { doc } = history.live;
+      const doc = docNow();
       const frame = frameOf(doc);
       const keys = frame ? elementKeys(componentOf(doc)).filter((key) => !(frame.detached ?? []).includes(key)) : [];
       if (!keys.length) return;
-      const key = pick(keys);
+      const changed = keys.filter((each) => frame.hidden.includes(each) || Object.hasOwn(frame.overrides, each));
+      const key = pick(changed.length && random() < 0.5 ? changed : keys);
       history.command((now) => restoreElement(now, key));
-      const after = frameOf(history.live.doc);
+      const after = frameOf(docNow());
       const flags = Object.keys(after.overrides[key] ?? {}).filter((field) => !["visible", "locked"].includes(field));
       if (after.hidden.includes(key) || flags.length) throw new Error(`${key} is not restored: ${flags}`);
     },
     restoredAll() {
-      if (!frameOf(history.live.doc)) return;
+      if (!frameOf(docNow())) return;
       history.command(restoreAll);
-      const after = frameOf(history.live.doc);
+      const after = frameOf(docNow());
       if (after.hidden.length) throw new Error(`${after.hidden} are still deleted`);
     },
     // The layer inspector's place in front of the subject or behind it.
     occluded() {
-      const nodes = attachedOf(history.live.doc);
+      const nodes = attachedOf(docNow());
       if (!nodes.length) return;
       const { id } = pick(nodes);
       const z = pick([1, 1, 0, 0.2, 0.5, 0.8]);
       sides.touched = new Set([id]);
       history.command((doc) => setOcclusion(doc, id, z));
-      const node = nodeIn(history.live.doc, id);
+      const node = nodeIn(docNow(), id);
       if ((node.occlusion?.z ?? 1) !== z) throw new Error(`${id} is at ${node.occlusion?.z}, not ${z}`);
     },
-    copiedNodes() {
-      const ids = someOf(rowIds());
-      const { doc } = history.live;
-      const read = new Set(idsOf(history.layers));
-      const { logos } = history.layoutOf(doc);
-      const copyable = (id) => {
-        const kind = kindOf(doc, id);
-        return kind === "attached" || (kind === "element" && read.has(id)) || (kind === "placed" && logos[id] !== null);
-      };
-      const was = history.copiedLayers;
-      history.copyNodes(ids);
-      const expected = leafIdsOf(doc, ids).filter(copyable);
-      if (!expected.length) {
-        if (!valueEquals(idsOf(history.copiedLayers), idsOf(was))) throw new Error("nothing copied, and the clipboard is another");
-        return;
-      }
-      if (!valueEquals(idsOf(history.copiedLayers).sort(), [...expected].sort())) throw new Error(`copied ${idsOf(history.copiedLayers)}, not ${expected}`);
-      clip.layers = history.copiedLayers;
-      clipNodes(new Set(expected));
-    },
+    // The panel's Copy: hidden ones too.
+    copiedNodes: () => copy(someOf(rowIds())),
   };
 
   const unusual = {
     remember() {
-      stale = { layers: history.layers, state: history.state };
+      stale = remembered();
     },
-    // Hidden after a tool read the layers, and the tool writes what it read: a node, a group,
-    // the template's instance (one of its elements deleted first, at times) or an element.
+    // Hidden after a tool read it, and the tool writes what it read: a node, a group, the
+    // template's instance (one of its elements deleted first, at times) or an element. Written
+    // itself, it is as hidden as it was; of what a tool writes of the others nothing is its.
     staleHidden() {
-      const read = history.layers;
-      const { doc } = history.live;
+      const read = things();
+      const doc = docNow();
       const frame = frameOf(doc);
-      const elements = idsOf(read).filter((id) => kindOf(doc, id) === "element");
+      const elements = idsOf(read.filter(({ element }) => element));
       const chosen = pick([
         ...idsOf([...treeOf(photoOf(doc).children), ...ownTreeOf(doc)]).filter((id) => isShownIn(doc, id)),
         ...(frame?.visible ? [frame.id] : []),
         ...elements,
       ]);
       if (!chosen) return;
-      if (chosen === frame?.id && elements.length && random() < 0.5) history.command((now) => deleteNodes(now, [pick(elements)]));
-      sides.touched = new Set([chosen]);
+      const isOf = (id) => id === chosen || (chosen === frame?.id && elements.includes(id)) || !!placeIn(doc, id)?.groups.includes(chosen);
+      const drag = read.some((thing) => thing.id === chosen && !isWash(thing)) && startGesture(doc, [chosen], contextNow());
+      const touched = [chosen];
+      if (chosen === frame?.id && elements.length && random() < 0.5) {
+        const gone = pick(elements);
+        history.command((now) => deleteNodes(now, [gone]));
+        touched.push(gone);
+      }
       history.command((now) => setShown(now, [chosen], false));
+      const kind = kindOf(docNow(), chosen);
       // As it is now, of what is hidden: the node, the instance, or the element's change and
-      // whether it is deleted.
-      const kind = kindOf(history.live.doc, chosen);
+      // whether it is deleted. A thing that is written itself, but for that.
+      const isWritten = random() < 0.4 && read.some(({ id }) => id === chosen);
       const key = chosen.slice("frame/".length);
       const hiddenOf = (now) => (kind === "instance" ? frameOf(now)
         : kind === "element" ? [frameOf(now)?.overrides[key], frameOf(now)?.hidden.includes(key)] : nodeIn(now, chosen));
-      const hidden = hiddenOf(history.live.doc);
-      commitLayers(edits[pick(["moved", "sized", "typed", "same", "copied", "added", "deleted", "reordered"])](read));
-      const now = hiddenOf(history.live.doc);
-      if (!valueEquals(now, hidden)) throw new Error(`${chosen}, hidden, is written: ${difference(now, hidden)}`);
-      if (history.layers.some(({ id }) => id === chosen || (kind === "instance" && kindOf(history.live.doc, id) === "element") || placeIn(history.live.doc, id)?.groups.includes(chosen))) throw new Error(`${chosen} is hidden and read`);
+      const [was, hidden] = [docNow(), hiddenOf(docNow())];
+      const given = read.filter(({ id }) => (isWritten ? id === chosen : !isOf(id)));
+      const name = pick(isWritten ? ["moved", "sized", "typed", "coloured", "same", "copied"] : ["moved", "sized", "typed", "same", "copied", "added", "deleted", "reordered"]);
+      sides.edit = name;
+      if (isWritten && name === "moved" && drag) {
+        sides.written.add(chosen);
+        step(byGesture(drag, { [chosen]: { dx: 0.0037, dy: -0.0011 } }, { judges: "panel" }));
+      } else step(edits[name](given));
+      sides.touched = new Set([...sides.touched, ...touched]);
+      const now = hiddenOf(docNow());
+      const isChanged = !valueEquals(now, hidden);
+      if (!isWritten && isChanged) throw new Error(`${chosen}, hidden, is written: ${difference(now, hidden)}`);
+      if (["moved", "sized"].includes(name) && !isChanged && given.some((thing) => thing.id === chosen && !isWash(thing))) throw new Error(`${chosen}, hidden, is not ${name}`);
+      if (isWritten && kind !== "element") {
+        const { side } = placeIn(was, chosen);
+        const [own, others] = [placeIn(docNow(), chosen), nodeIn(was, chosen)];
+        const written = Object.keys({ ...own.node, ...others }).filter((field) => !valueEquals(own.node[field], others[field]));
+        const may = own.side === side ? FIELDS_OF[name](others.type) : null;
+        const more = may && written.filter((field) => !may.includes(field));
+        if (more?.length) throw new Error(`${chosen}, hidden and ${name}, has another ${more}`);
+      }
+      if (seen().some(({ id }) => isOf(id))) throw new Error(`${chosen} is hidden and seen`);
       moved.stale += 1;
+      if (isWritten) moved.hiddenWritten += 1;
     },
-    staleLayers: () => commitLayers(edits[pick(["moved", "sized", "typed", "putBehind", "same", "copied", "added", "deleted"])](stale.layers)),
+    // What a tool read a while ago, and writes now: to what is still there of it.
+    staleLayers() {
+      const name = pick(["moved", "sized", "typed", "putBehind", "same", "copied", "added", "deleted"]);
+      sides.edit = name;
+      step(name === "moved" ? staleMove({ judges: "panel" }) : edits[name](staleThings()));
+    },
     staleLive() {
-      applyLayers(stale.layers);
+      live(random() < 0.5 ? staleMove({ judges: "drag" }) : edits.copied(staleThings()));
       commit();
     },
-    staleState: () => record(pick([anyState(), geometry.turned, geometry.flippedX])(stale.state)),
+    // A drag of the crop tool's that began then goes on now: with all the state it began with.
+    staleState() {
+      const write = pick([canvas.any(), ...[geometry.turned, geometry.flippedX].map((turn) => cropped(turn(photoOf(stale.doc).geometry)))]);
+      record((doc, head) => write(cropped(photoOf(stale.doc).geometry, { from: stale.doc })(doc, head), head));
+    },
     dragUndone() {
-      const from = history.layers;
-      applyLayers(firstMoved(from, 1));
+      const drag = firstDrag();
+      drag.by(0.01, 0);
       history.undo();
-      applyLayers(firstMoved(from, 2));
+      drag.by(0.02, 0);
       commit();
     },
     dragTurned() {
-      const from = history.layers;
-      applyLayers(firstMoved(from, 1));
-      record(geometry.turned(history.state));
-      applyLayers(firstMoved(from, 2));
+      const drag = firstDrag();
+      drag.by(0.01, 0);
+      record(cropped(geometry.turned(geometryNow())));
+      drag.by(0.02, 0);
       commit();
     },
+    // All of it deleted, live, and there again: what is there, or the same of others.
     clearedAndBack() {
-      const from = history.layers;
-      applyLayers([]);
-      applyLayers(pick([(given) => given, copies])(from));
+      const doc = docNow();
+      live(writes.without(idsOf(seen())));
+      live(pick([() => doc, backAgain(doc)]));
+      sides.touched.clear();
       commit();
     },
     behindAndBack() {
-      const from = history.layers;
-      applyLayers(from.map((layer) => (layer.type === "overlay" ? layer : { ...layer, zPosition: 0.2 })));
-      applyLayers(copies(from));
+      const on = things().filter((thing) => isAttached(thing.id) && !isWash(thing));
+      live((doc, head) => on.reduce((now, thing) => writes.behind(thing, 0.2)(now, head), doc));
+      live((doc, head) => on.reduce((now, thing) => writes.behind(thing, thing.occlusion?.z ?? 1)(now, head), doc));
       commit();
     },
     softenedAndBack() {
@@ -849,92 +1227,101 @@ function operations(chance, sides) {
     // All there is on the photo taken off it at once, hidden and in groups too, and the
     // softness as it was or as a photo's begins.
     photoCleared() {
-      const frame = history.layers.filter(isFrames);
+      const others = seen().filter(({ id }) => !isAttached(id));
       const keepsFeather = random() < 0.5;
       history.command((doc) => {
         const bare = photoOf(doc).children.reduce((left, { id }) => removeNode(left, id), doc);
         return patchFeather(bare, keepsFeather ? featherOf(bare) : DEFAULT_FEATHER);
       });
-      const { layers: left } = history;
-      if (left.length !== frame.length || left.some((layer, i) => layer !== frame[i])) {
-        throw new Error(`other layers are left than the frame's: ${difference(left, frame)}`);
-      }
+      if (!sameOnes(seen(), others)) throw new Error(`other things are left than were on the artboard: ${difference(seen(), others)}`);
     },
-    // While it waits, layers go behind the subject or come in front again.
+    // While it waits, things go behind the subject or come in front again.
     softenedInARun() {
       soften();
-      if (random() < 0.5) applyLayers(edits.putBehind(history.layers));
+      if (random() < 0.5) live(edits.putBehind(things()));
       if (random() < 0.5) soften();
       if (random() < 0.3) carryTo();
     },
-    // Layers there and back while the photo is, too.
+    // Things there and back while the photo is, too.
     movedAndBackAtAnAngle() {
-      const { state } = history;
-      apply({ ...state, freeAngle: state.freeAngle + 3.3 });
-      const from = history.layers;
-      applyLayers(firstMoved(from, 1));
-      applyLayers(copies(from));
-      apply(state);
+      history.flushLayerCommit();
+      const [from, doc] = [geometryNow(), docNow()];
+      apply(cropped({ ...from, angle: from.angle + 3.3 }, { from: doc }), { from: doc });
+      const drag = firstDrag();
+      drag.by(0.01, 0);
+      drag.back();
+      apply(cropped(from, { from: doc }), { from: doc });
       commit();
     },
     clearedAndBackTurned() {
-      const { state } = history;
-      apply({ ...state, quarterTurns: (state.quarterTurns + 1) % 4 });
-      const from = history.layers;
-      applyLayers([]);
-      applyLayers(copies(from));
-      apply(state);
+      const [from, doc] = [geometryNow(), docNow()];
+      apply(cropped({ ...from, orient: turnGeometry(from, 1).orient }, { from: doc }), { from: doc });
+      live(writes.without(idsOf(seen())));
+      live(backAgain(doc));
+      sides.touched.clear();
+      apply(cropped(from, { from: doc }), { from: doc });
       commit();
     },
     ratioUndone() {
       zoomTo(1 + random() * 3);
-      record({ ...history.state, aspectKey: pick(["free", "1:1", "4:5"]), customAspect: null });
+      record(cropped({ ...geometryNow(), aspect: pick(["free", "1:1", "4:5"]), customAspect: null }));
       zoomTo(1);
       history.undo();
     },
     zoomedPanUndone() {
       const by = random();
       zoomTo(1 + by * 5);
-      const { crop } = history.state;
-      apply({ ...history.state, crop: { ...crop, cx: crop.cx + 0.001 * by } });
+      const { crop, ...from } = geometryNow();
+      apply(cropped({ ...from, crop: { ...crop, cx: crop.cx + 0.001 * by } }));
       commit();
       history.undo();
     },
-    // Another layer, or another field of it: the run before it is a step of its own.
+    // Another of them, or another field of it: the run before it is a step of its own.
     twoRuns() {
+      const [first] = movable();
+      if (!first) return;
+      sides.written.add(first.id);
       for (const signature of ["a", "b"]) {
-        const given = firstMoved(history.layers, 1 + random());
-        coalesce(given, signature);
+        const by = 1 + random();
+        if (random() < 0.5) nudged(first.id, by);
+        else run(signature, moving(first.id, { dx: by * 0.01 }, { judges: "panel" }));
       }
       commit();
     },
     carriedInARun() {
-      const given = firstMoved(history.layers, 1 + random());
-      coalesce(given, "a");
+      const [first] = movable();
+      if (first) run("a", edits.moved([first]));
       carryTo();
       if (random() < 0.5) history.flushLayerCommit();
     },
     // Zoomed while a crop is on its way: that zoom is not the step's it began on.
     zoomedOnTheWay() {
-      const { crop, ...state } = history.state;
-      apply({ ...state, crop: { ...crop, cx: crop.cx + 0.01 } });
+      const { crop, ...from } = geometryNow();
+      apply(cropped({ ...from, crop: { ...crop, cx: crop.cx + 0.01 } }));
       zoomTo(1 + random() * 3);
-      apply({ ...state, crop: { ...crop, cx: crop.cx + 0.02 } });
+      apply(cropped({ ...from, crop: { ...crop, cx: crop.cx + 0.02 } }));
       commit();
       history.undo();
     },
     // EditorOverlay's: with nothing to reset only the zoom goes back.
     reset() {
-      const next = withGeometryOf(history.state, history.stateOf(history.baseline));
-      if (next === history.state) zoomTo(1);
-      else record(next, { zoom: 1 });
+      const untouched = photoOf(history.untouched.doc).geometry;
+      if (sameGeometryAs(geometryNow(), untouched)) zoomTo(1);
+      else record(cropped(untouched), { zoom: 1 });
     },
-    unsaid: () => record(states.unsaid(history.state)),
+    // The same said otherwise is the very document.
+    unsaid() {
+      const doc = docNow();
+      if (canvas.inOtherWords(doc, history.steps[history.index].doc) !== doc) throw new Error(`the same in other words is another: ${difference(canvas.inOtherWords(doc), doc)}`);
+      record(canvas.inOtherWords);
+      const { mockup } = frameOf(docNow())?.params ?? {};
+      if (mockup) history.setMockup({ layout: "screen", exposure: 0, ...mockup }, { exif: env.exif.s1 });
+    },
     // The artboard section's export size: whatever is asked is kept (it is capped as it is saved).
     exportScaled() {
       const scale = pick([{ mode: "native" }, { mode: "long-edge", px: 2048 }, { mode: "long-edge", px: 4096 }, { mode: "long-edge", px: 1 + Math.floor(random() * 9000) }]);
       history.command((doc) => setExportScale(doc, scale));
-      if (!valueEquals(boardOf(history.live.doc).export.scale, scale)) throw new Error(`the export's scale is not ${JSON.stringify(scale)}`);
+      if (!valueEquals(boardOf(docNow()).export.scale, scale)) throw new Error(`the export's scale is not ${JSON.stringify(scale)}`);
     },
     // The split tool's (useSplitTool): a ratio, a count, the default region again, each a
     // step; and a region dragged, live and then a step as it is let go. The artboard's shape
@@ -958,21 +1345,17 @@ function operations(chance, sides) {
     carried: () => carryTo(),
     // The artboard section's landscape and portrait, of an artboard that hugs its photo.
     turnedArtboard() {
-      const { doc } = history.live;
+      const doc = docNow();
       if (boardOf(doc).size.mode !== "hug" || !resolveArtboard(doc, env).photo) return;
       history.command((now) => rotateArtboard(now, resolveArtboard(now, env)));
     },
     // An element made one's own, where it is (detachElement); one of no picture or a wash is not.
     detached() {
-      const { doc } = history.live;
+      const doc = docNow();
       const frame = frameOf(doc);
       if (!frame) return;
       const layout = resolveArtboard(doc, env);
-      // Not a text on the photo bound to its data: the tools read one attached to the photo
-      // with the words it has stored, the layout with the EXIF there is now, which a late
-      // EXIF makes others. Today's, as of photo info added on the photo; for its own fix.
-      const isBoundOnPhoto = (part) => !part.place && part.type === "text" && !!part.bind;
-      const keys = (layout.resolved[frame.id] ?? []).filter((part) => !isBoundOnPhoto(part) && detachableOf(doc, layout, part.element).ok).map(({ element }) => element);
+      const keys = (layout.resolved[frame.id] ?? []).filter((part) => detachableOf(doc, layout, part.element).ok).map(({ element }) => element);
       if (!keys.length) return;
       const key = pick(keys);
       let id;
@@ -981,7 +1364,7 @@ function operations(chance, sides) {
       } while (isTaken(doc, id));
       sides.touched = new Set([`${frame.id}/${key}`]);
       history.command((now) => detachElement(now, key, { env, seen: layOutColoured(now, env), id, blobs: history.blobs }));
-      const { doc: after } = history.live;
+      const after = docNow();
       if (!frameOf(after).detached.includes(key) || !isTaken(after, id)) throw new Error(`${key} is not detached as ${id}`);
     },
     rendition() {
@@ -990,110 +1373,96 @@ function operations(chance, sides) {
       showRendition(s1);
     },
     burst() {
-      for (let i = 0; i < 8; i += 1) record({ ...history.state, crop: { cx: 0.4 + random() * 0.2, cy: 0.5, w: 0.3, h: 0.3 } });
+      for (let i = 0; i < 8; i += 1) record(cropped({ ...geometryNow(), crop: { cx: 0.4 + random() * 0.2, cy: 0.5, w: 0.3, h: 0.3 } }));
     },
     open() {
-      const base = { ...BASE_STATE };
       photo.s1 = S1;
       sides.files = new Map([[ORIGINAL, null]]);
       history.end();
       moved.fromPhoto.clear();
-      clip.nodes = null;
       clip.keys = new Set();
-      history.setPhoto({ ...photo, slices: initialSlices({ aspectKey: pick(["3:4", "1:1"]) }) });
-      history.setBaseline(base);
-      history.record(base);
-      if (random() < 0.9) commitLayers(layers.first());
-      stale ??= { layers: history.layers, state: history.state };
+      history.seed({ ...photo, slices: initialSlices({ aspectKey: pick(["3:4", "1:1"]) }) });
+      if (random() < 0.9) step(writes.first());
+      if (!stale || random() < 0.7) stale = remembered();
     },
   };
 
   // What makes groups: some of one side in one, a group's own put in its place, and one with
   // nothing in it, as an edit that was saved can have.
-  let count = 0;
-  const newId = () => {
-    count += 1;
-    return `group-${count}`;
-  };
-  const newGroup = () => createGroup({ id: newId(), name: pick([null, "Sky"]), opacity: pick([100, 100, 40, 0]), visible: random() < 0.9, locked: random() < 0.1 });
+  const newGroup = () => createGroup({ id: newGroupId(), name: pick([null, "Sky"]), opacity: pick([100, 100, 40, 0]), visible: random() < 0.9, locked: random() < 0.1 });
   const ofGroups = {
     grouped() {
-      const { doc } = history.live;
-      const [, ids] = pick(orders(doc));
+      const doc = docNow();
+      const [, ids] = pick(ordersOf(doc));
       const chosen = ids.filter((id) => ["attached", "placed", "group"].includes(kindOf(doc, id)) && groupDepthOf(nodeIn(doc, id)) < 3 && random() < 0.5);
       if (!chosen.length) return;
       const group = newGroup();
       history.command((now) => gathered(now, chosen, group));
-      const made = nodeIn(history.live.doc, group.id);
+      const made = nodeIn(docNow(), group.id);
       if (!valueEquals(idsOf(made.children), chosen)) throw new Error(`${group.id} has ${idsOf(made.children)}, not ${chosen}`);
-      if (placeIn(history.live.doc, group.id).side === "photo") moved.groupedOnPhoto += 1;
+      if (isAttached(group.id)) moved.groupedOnPhoto += 1;
       else moved.groupedOnBoard += 1;
       if (made.children.some(isGroup)) moved.nested += 1;
     },
     ungrouped() {
-      const { doc } = history.live;
+      const doc = docNow();
       const group = pick(groupsOf(doc));
-      if (!group || random() < 0.5) return;
+      if (!group || random() < 0.3) return;
       const { parent } = placeIn(doc, group.id);
       history.command((now) => withChildren(now, parent.id, childrenOf(now, parent.id).flatMap((node) => (node.id === group.id ? group.children : [node]))));
     },
     groupEmpty() {
       if (random() < 0.7) return;
-      const { doc } = history.live;
-      const [parent] = pick(orders(doc));
+      const [parent] = pick(ordersOf(docNow()));
       const group = newGroup();
       history.command((now) => withChildren(now, parent, [...childrenOf(now, parent), group]));
     },
-    // Copied, with groups or not, and pasted as the editor does it: what it was grouped as,
-    // but for the groups that are empty.
+    // Copied, with groups or not, and pasted at once: grouped as it was, but for the groups that
+    // are empty.
     pastedGrouped() {
-      usual.copiedNodes();
-      const { doc } = history.live;
-      if (history.layers.length > 14) return;
-      const pasted = history.copiedLayers.map((layer) => layers.pastedOf(layer, history.copiedOnBoard.has(layer.id)));
-      const { regroup, top } = regroupOf(history.copiedTrees, idsOf(pasted), newId);
-      const given = [...history.layers, ...pasted];
-      history.commitLayers(given, { ...layers.written(given), regroup });
-      const now = history.live.doc;
-      const asTree = (tree) => (tree.group ? { ...tree.group, children: tree.children.map(asTree) } : { visible: tree.visible, locked: tree.locked });
-      const nodeTree = (node) => (isGroup(node)
-        ? { name: node.name, opacity: node.opacity, visible: node.visible, locked: node.locked, children: node.children.map(nodeTree) }
-        : { visible: node.visible, locked: node.locked });
-      const found = difference(top.map((id) => nodeTree(nodeIn(now, id))), history.copiedTrees.map((tree) => ({ ...asTree(tree), visible: true, locked: false })));
-      if (found) throw new Error(`pasted, it is grouped in another way: ${found}`);
-      const made = new Set(idsOf(pasted));
-      for (const { id } of [...attachedOf(now), ...ownOf(now)]) if (!made.has(id) && !valueEquals(placeIn(now, id).groups, placeIn(doc, id).groups)) throw new Error(`${id} is in another group`);
-      moved.pasted += regroup.length;
+      const ids = someOf(rowIds());
+      const isCopied = history.canCopy(ids);
+      copy(ids);
+      if (seen().length > MOST) return;
+      paste({ isJustCopied: isCopied });
     },
   };
 
   // What the photo is drawn from: a repaint that has come, a version with what was on it, and
   // back to those there are.
-  const newPicture = (s1Aspect) => {
+  const newMade = (s1Aspect) => {
     const sid = history.newSid();
     if (sides.files.has(sid)) throw new Error(`${sid} is another picture's name`);
     sides.files.set(sid, `/made/${sid}.png`);
     knowExif(env.exif[ORIGINAL]);
     return { sid, source: { assetId: null, path: sides.files.get(sid), s1Aspect }, via: pick(["repaint", "flatten"]), at: "2026-12-23T09:00:00.000Z", job: null };
   };
-  const anotherSid = () => pick(sourceRowsOf(history.live.doc).filter(({ inUse }) => !inUse))?.sid;
+  const anotherSid = () => pick(sourceRowsOf(docNow()).filter(({ inUse }) => !inUse))?.sid;
   // Whether the crop is all in the photo: those here are at random. And as it is on another.
   const isInside = (doc) => {
-    const { geometry } = photoOf(doc);
+    const own = photoOf(doc).geometry;
     const { w, h } = readSize(doc, photo);
-    const s2 = d4Dims(geometry.orient, w, h);
-    return cropFits(geometry, s2, 1e-9 * Math.min(s2.w, s2.h));
+    const s2 = d4Dims(own.orient, w, h);
+    return cropFits(own, s2, 1e-9 * Math.min(s2.w, s2.h));
+  };
+  // Whether it is as large as there is room for in the photo: a larger one, held inside, is it.
+  const isAsLargeAsItGoes = (doc) => {
+    const { crop, angle, orient } = photoOf(doc).geometry;
+    const { w, h } = previewSize(sourceEntry(doc).s1Aspect);
+    const { w: width, h: height } = d4Dims(orient, w, h);
+    const held = settle({ crop: { ...crop, w: crop.w * 1.001, h: crop.h * 1.001 }, zoom: 1, angle }, { width, height });
+    return !farApart(held.crop, crop);
   };
   const change = (make) => {
     history.changeSource(make);
-    if (!docEquals(history.live.doc, history.steps[history.index].doc)) throw new Error("another picture that is no step");
+    if (!docEquals(docNow(), history.steps[history.index].doc)) throw new Error("another picture that is no step");
   };
   const take = (picture) => {
     change((doc) => takeSource(doc, picture));
-    if (sourceIdOf(history.live.doc) !== picture.sid) throw new Error(`${picture.sid} is not taken`);
+    if (sourceIdOf(docNow()) !== picture.sid) throw new Error(`${picture.sid} is not taken`);
   };
   const ofPictures = {
-    tookPicture: () => take(newPicture(pick(PICTURES))),
+    tookPicture: () => take(newMade(pick(PICTURES))),
     // Taken, undone and another one taken: that is another picture's name.
     tookAnother() {
       commit(); // what the undo is to come back to
@@ -1102,9 +1471,9 @@ function operations(chance, sides) {
       ofPictures.tookPicture();
     },
     usedPicture() {
-      const { sid } = pick(sourceRowsOf(history.live.doc));
+      const { sid } = pick(sourceRowsOf(docNow()));
       change((doc) => switchSource(doc, sid));
-      if (sourceIdOf(history.live.doc) !== sid) throw new Error(`${sid} is not used`);
+      if (sourceIdOf(docNow()) !== sid) throw new Error(`${sid} is not used`);
     },
     // Its file is another by now, of another shape.
     usedReplaced() {
@@ -1112,21 +1481,24 @@ function operations(chance, sides) {
       if (!sid) return;
       const w = 1200 * pick(PICTURES);
       change((doc) => switchSource(doc, sid, { size: { w, h: 1200 } }));
-      if (sid !== ORIGINAL && Math.abs(sourceEntry(history.live.doc).s1Aspect / (w / 1200) - 1) > 0.00501) throw new Error(`${sid} has the shape it had`);
+      if (sid !== ORIGINAL && Math.abs(sourceEntry(docNow()).s1Aspect / (w / 1200) - 1) > 0.00501) throw new Error(`${sid} has the shape it had`);
     },
-    // Another picture and home again: every number that is there.
+    // Another picture and home again: every number that is there. But a crop that was larger on
+    // the picture it was made on, and was held inside a rendition of another shape, is as large as
+    // there is room for in this one, if only by a digit (photoSources.carriedOver).
     pictureAndBack() {
       commit();
-      const { doc } = history.live;
+      const doc = docNow();
       const [own, other] = [sourceIdOf(doc), anotherSid()];
       if (!other) return;
       change((now) => switchSource(now, other));
       change((now) => switchSource(now, own));
-      const [was, is] = [doc, history.live.doc].map(photoOf);
+      const [was, is] = [doc, docNow()].map(photoOf);
       const nodes = difference(is.children, was.children);
       if (nodes) throw new Error(`on ${other} and back on ${own}, what is attached is elsewhere: ${nodes}`);
       const crop = isInside(doc) && difference(is.geometry, was.geometry);
-      if (crop) throw new Error(`on ${other} and back, the crop is another: ${crop}`);
+      const isHeldAnew = () => rerendered.has(was.geometry) && isAsLargeAsItGoes(docNow()) && !difference({ ...is.geometry, crop: was.geometry.crop }, was.geometry);
+      if (crop && !isHeldAnew()) throw new Error(`on ${other} and back, the crop is another: ${crop}`);
       moved.home += 1;
     },
     // What EditorOverlay does once the new picture is shown, and an undo and a redo after it.
@@ -1134,22 +1506,18 @@ function operations(chance, sides) {
     pictureUndone() {
       commit();
       // The same edit as the step, as another object: an undo gives the step's.
-      if (history.live.doc !== history.steps[history.index].doc) return;
-      const picture = newPicture(pick(PICTURES));
-      const seen = () => [history.live.doc, history.state, history.layers, history.layoutOf(history.live.doc)];
-      // On one basis after another of the same picture (this crop is at random, and is held
-      // inside) the layers are read anew, as after any crop: then only what they say is the same.
-      const { transition } = history.live;
-      const expectSeen = (were, when) => seen().forEach((part, i) => {
-        const isSame = part === were[i] || (i === 2 && isShared && valueEquals(part, were[i]));
-        if (!isSame) throw new Error(`${when}, the ${["document", "state", "layers", "layout"][i]} is another`);
-      });
-      const before = seen();
+      if (docNow() !== history.steps[history.index].doc) return;
+      const picture = newMade(pick(PICTURES));
+      const all = () => ({ document: [docNow()], layout: [history.layoutOf(docNow())], things: seen() });
+      const expectSeen = (were, when) => {
+        const now = all();
+        for (const what of Object.keys(were)) if (!sameOnes(now[what], were[what])) throw new Error(`${when}, the ${what} is another`);
+      };
+      const before = all();
       const { index } = history;
       take(picture);
       history.setPhoto({ s1: photo.s1, source: { path: sides.files.get(ORIGINAL) } });
-      const after = seen();
-      const isShared = history.live.transition === transition;
+      const after = all();
       if (history.index !== Math.min(index + 1, 79)) throw new Error("a picture taken is not one step");
       history.undo();
       expectSeen(before, "undone");
@@ -1160,52 +1528,192 @@ function operations(chance, sides) {
   return { usual, unusual, rare, ofGroups, ofPictures };
 }
 
-// What leaves what is attached to the photo alone, whichever way up it is, and what leaves
-// the tools the same array of layers, and the same state.
+// The fields of a node that a write of it by its name can change, with those that keep it where
+// it is as large as that makes it.
+const FIELDS_OF = {
+  same: () => [],
+  copied: () => [],
+  // And a camera's logo that is seen as another than it was put there as is that one from then on.
+  moved: (type) => ["anchor", "place", ...(type === "image" ? ["natural", "pixels", "height"] : [])],
+  sized: (type) => [...LAYER_SIZE_FIELDS[type] ?? [], "scale", "height", "width", "place", "opacity", "natural", "pixels"],
+  typed: () => ["text", "bind"],
+  coloured: () => ["fillColor", "autoColor"],
+};
+
+// The document with what `doc` has on the photo and on the artboard, all of it others that are
+// the same.
+const backAgain = (doc) => (now) => {
+  const nodes = boardOf(doc).children.map((node) => (node.type === "instance" ? node : structuredClone(node)));
+  const [photo, { children, masks }] = [photoOf(now), nodes.find(({ id }) => id === photoOf(doc).id)];
+  return setBoardChildren(now, nodes.map((node) => (node.id === photo.id ? { ...photo, children, masks } : node)));
+};
+
+// ── What there is of a document ──────────────────────────────────────────────
+
+// What has an order: [parent, ids], the children of the photo, what is on the artboard over
+// it, and what each group has in it.
+const ordersOf = (doc) => [
+  [photoOf(doc).id, idsOf(photoOf(doc).children)],
+  [boardOf(doc).id, idsOf(boardOf(doc).children).filter((id) => id !== photoOf(doc).id)],
+  ...groupsOf(doc).map(({ id, children }) => [id, idsOf(children)]),
+];
+
+// All of what is drawn but the photo, the lowest first, hidden ones too: a template's elements on
+// the photo, what is attached to it, and what is over it.
+function drawnIn(doc, { resolved }) {
+  const parts = resolved[frameOf(doc)?.id] ?? [];
+  return [
+    ...idsOf(parts.filter(({ place }) => !place)), ...idsOf(attachedOf(doc)),
+    ...leavesOf(boardOf(doc).children).flatMap((node) => {
+      if (node.id === photoOf(doc).id) return [];
+      return node.type === "instance" ? idsOf(parts.filter(({ place }) => place)) : [node.id];
+    }),
+  ];
+}
+
+// The sizes of a thing as a panel shows them, those it says.
+const sizesOf = (thing) => Object.fromEntries([...LAYER_SIZE_FIELDS[thing.type] ?? [], "width"].filter((field) => thing[field] !== undefined).map((field) => [field, thing[field]]));
+
+// How a copy looks otherwise than what it is of did, or null. How large it is and where are no
+// part of it, and neither is a colour that goes by what is behind it, nor, once the photo's data
+// can be others, what words say that are bound and which shape its camera's logo has.
+function lookApart(copy, thing, { isJustCopied }) {
+  const sizes = [...LAYER_SIZE_FIELDS[thing.type] ?? [], "width"];
+  const colours = copy.side === "board" && copy.autoColor !== false ? ["fillColor", "shadowColor"] : [];
+  const fields = [
+    ...LOOKS[thing.type].filter((field) => !sizes.includes(field) && !colours.includes(field)),
+    ...(isText(thing) && (isJustCopied || !thing.bind) ? ["text"] : []), ...(isPicture(thing) ? ["generation", ...(isJustCopied || !logoRefOfPicture(thing) ? ["natural"] : [])] : []),
+  ];
+  // How deep it is, on the photo, and whether its colour is one that was picked. (A wash is in
+  // front of the subject.)
+  const own = (one) => (thing.element || isWash(thing) ? null : { z: one.occlusion?.z ?? 1, isPicked: one.autoColor === false });
+  const of = (one) => ({ ...Object.fromEntries(fields.map((field) => [field, one[field] ?? null])), ...own(one) });
+  return difference(of(copy), of(thing));
+}
+
+// How a thing looks, as it is shown, in numbers that are what it is there. The glow of an element
+// of a camera that is hidden is shown as wide as a new one's, whatever artboard it is read in, and
+// that is not what it is there.
+function sayable(doc, shown) {
+  const { visible, params } = frameOf(doc) ?? {};
+  const { glowBlur, ...look } = lookOf(shown);
+  return glowBlur === undefined || (shown.element && visible === false && params.mockup) ? look : { ...look, glowBlur };
+}
+
+// Whether its colour is the ground's where it is off the photo: none was picked for it, nor for an
+// element, which can be there by its place too.
+function goesByGround(doc, shown) {
+  if (!shown.element) return !!shown.place && shown.autoColor !== false;
+  const { autoColor, fillColor } = frameOf(doc).overrides[shown.element] ?? {};
+  return autoColor !== false && fillColor == null;
+}
+
+// What is wrong with a panel's write (setLook, setWords) of a thing, `given` in the numbers it
+// shows, or null. What was given is what it shows from then on, and it shows all the rest as it
+// did, where it was; all the others are the nodes they were. And all of it as it was, written over
+// that, is the edit there was: there and back is no step.
+function writtenApart(was, now, id, given, { contextOf, head }) {
+  const shownIn = (doc) => shownNode(doc, id, contextOf(doc));
+  const [before, after] = [was, now].map(shownIn);
+  const isOther = (field) => given[field] !== undefined && !!farApart(given[field], before[field] ?? null);
+  const isLogo = !!logoRefOfPicture(before);
+  // Which picture an element has is the template's to say, but for a logo.
+  const isRepictured = !!given.source && (isLogo || !before.element);
+  const isTyped = isOther("text");
+
+  const { source, natural, generation, tint, pixels: _pixels, ...look } = given;
+  const expected = {
+    ...lookOf(before), ...look,
+    ...(isText(before) ? { bind: isTyped ? null : before.bind ?? null } : null),
+    ...(isPicture(before) ? { source: isRepictured ? source : before.source, ...(isRepictured && (isLogo ? { tint } : { natural, generation })) } : null),
+  };
+  // What goes by the ground can be of another colour now, as it reaches over another part of it,
+  // and a camera's logo there is of the ground's whichever is picked. And on the artboard another
+  // picture is as high as the one before, not as wide.
+  const byGround = goesByGround(was, before) ? ["fillColor", "shadowColor"].filter((field) => !isOther(field)).concat(before.element ? [] : "tint") : [];
+  const unsaid = [...byGround, ...(isRepictured && after.place ? ["width"] : [])];
+  for (const [field, value] of Object.entries(expected)) {
+    const far = !unsaid.includes(field) && farApart(after[field] ?? null, value ?? null);
+    if (far) return `another ${field}${far}`;
+  }
+  if (now === was) return null;
+  // A colour picked is the user's, but where that makes it the step's own again.
+  const isHeads = !!head && nodeIn(head, id) === nodeIn(now, id);
+  if (!after.element && isOther("fillColor") && !isHeads && goesByGround(now, after)) return "it goes by the ground";
+
+  const others = (doc) => [...attachedOf(doc), ...ownOf(doc)].filter((node) => node.id !== id);
+  if (!sameOnes(others(now), others(was))) return "others are other nodes";
+  const changesOf = (doc) => ({ ...frameOf(doc)?.overrides, [before.element]: null });
+  if (!valueEquals(changesOf(now), changesOf(was))) return "other elements are changed";
+
+  if (after.anchor && !after.element) {
+    const at = difference([after.anchor, after.occlusion], [before.anchor, before.occlusion]);
+    if (at) return `somewhere else on the photo${at}`;
+  } else if (isOther("width") || isOther("rotation") || (isRepictured && (isLogo || isHandwriting(before)))) {
+    const [from, to] = [was, now].map((doc) => roundOf(layoutShowing(doc, id, contextOf(doc)).boxes[id].quad));
+    if (Math.hypot(to.cx - from.cx, to.cy - from.cy) > 1e-6) return "its middle is somewhere else";
+  } else if (after.place) {
+    // Longer, or of another size, it is where it was pinned, or by the step's own pin.
+    for (const axis of ["h", "v"]) {
+      const isPinnedAs = (one) => !farApart(after.place[axis] ?? null, one?.place?.[axis] ?? null);
+      if (!isPinnedAs(before) && !(head && isPinnedAs(shownIn(head)))) return `another pin ${JSON.stringify(after.place)}`;
+    }
+  }
+
+  const own = sayable(was, before);
+  if (source || (isTyped && before.bind) || (given.glowBlur !== undefined && !("glowBlur" in own))) return null;
+  const options = { ctx: contextOf(now), head: was };
+  const back = isTyped ? setWords(now, id, before.text, options) : setLook(now, id, own, options);
+  return docEquals(back, was) ? null : `there and back is another ${difference(back, was)}`;
+}
+
+// ── What an operation is ─────────────────────────────────────────────────────
+
 const SLICE_OPS = ["sliceAspect", "sliceCount", "sliceReset", "sliceDragged"];
 const PICTURE_OPS = ["tookPicture", "tookAnother", "usedPicture", "usedReplaced", "pictureAndBack", "pictureUndone"];
-const SAME_NODES = new Set([
-  "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst",
-  "restoredElement", "restoredAll", "exportScaled", "turnedArtboard", ...SLICE_OPS,
-]);
-const SAME_LAYERS = new Set(["state", "liveState", "wheel", "commit", "unsaid", ...SLICE_OPS, "softened", "softenedAndBack", "copied", "copiedNodes"]);
+const COPIES = ["copied", "copiedNodes"];
+// What changes the photo's geometry and nothing else.
+const TURNS = ["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "burst", "reset"];
+
+// What leaves what is attached to the photo alone, whichever way up it is: the very nodes. What
+// leaves all there is to see the same, each the very object it was, where there is nothing on the
+// artboard (that is where the photo is). And what leaves the photo and the artboard alone.
+const SAME_NODES = new Set([...TURNS, "staleState", "restoredElement", "restoredAll", "exportScaled", "turnedArtboard", "browsed", ...SLICE_OPS]);
+const SAME_SEEN = new Set(["state", "liveState", "browsed", "wheel", "commit", "unsaid", ...SLICE_OPS, "softened", "softenedAndBack", ...COPIES]);
 const SAME_STATE = new Set([
-  "softened", "softenedAndBack", "photoCleared", "drag", "dragBack", "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive",
-  "clearedAndBack", "behindAndBack", "copied", "pasted", "copiedNodes", ...SLICE_OPS,
+  "softened", "softenedAndBack", "photoCleared", "drag", "dragBack", "boardMoved", "boardBack", "dragOut", "dragIn", "outAndBack", "outThenIn", "nudged",
+  "waited", "layers", "coalesced", "twoRuns", "staleLayers", "staleLive", "clearedAndBack", "behindAndBack", ...COPIES, "pasted", "pastedGrouped", ...SLICE_OPS,
 ]);
 // What leaves one's own on the artboard alone, and what is changed of the template.
-const SAME_OWN = new Set([
-  "template", "noTemplate", "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag",
-  "reset", "burst", "state", "liveState", "softened", "restoredElement", "restoredAll", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS, ...PICTURE_OPS,
-]);
 const SAME_CHANGES = new Set([
-  "camera", "surroundings", "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "burst",
-  "state", "liveState", "softened", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS, ...PICTURE_OPS,
+  ...TURNS, "camera", "surroundings", "state", "liveState", "browsed", "softened", "occluded", "exportScaled", "turnedArtboard", ...SLICE_OPS, ...PICTURE_OPS,
 ]);
+const SAME_OWN = new Set([...SAME_CHANGES, "template", "noTemplate", "restoredElement", "restoredAll"]);
 // What changes the photo's geometry and nothing else, or the picture it is drawn from: a
 // frame around a camera has as many of its units of margin after it (9.2 #2). And what
 // carries the crop over to another rendition, which cuts the same of the picture: the very
 // margins there were.
-const UNITS_KEPT = new Set(["geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "burst", "reset", ...PICTURE_OPS]);
+const UNITS_KEPT = new Set([...TURNS, ...PICTURE_OPS]);
 const PAD_KEPT = new Set(["carried", "rendition"]);
 // What is no step, where nothing was waiting to be one.
 const NO_STEP = new Set([
   "dragBack", "outAndBack", "rulerBack", "cropDragBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned", "unsaid",
-  "commit", "waited", "wheel", "copied", "copiedNodes", "carried", "rendition",
+  "commit", "waited", "wheel", ...COPIES, "carried", "rendition",
+]);
+// What leaves the edit as it is, whatever it does on the way. All the others change it, at
+// times at least (idleIn).
+const CHANGES_NOTHING = new Set([
+  "dragBack", "boardBack", "outAndBack", "rulerBack", "cropDragBack", "clearedAndBack", "behindAndBack", "softenedAndBack", "movedAndBackAtAnAngle", "clearedAndBackTurned",
+  "unsaid", "commit", "waited", "wheel", ...COPIES, "surroundings", "undoRedo", "remember", "pictureAndBack", "layers:same", "layers:copied", "layers:halfFramed", "coalesced:same",
 ]);
 
-// What takes nothing off the photo and puts nothing onto it: no layer is written, and a
-// crop, a turn or other margins are not a move.
-const NEVER_MOVES = new Set([
-  ...SAME_NODES, ...SAME_LAYERS, "template", "noTemplate", "camera", "surroundings", "carried", "rendition", "waited",
-  "shown", "locked", "renamed", "orderedNodes", "stepped", "deletedNodes", "occluded", "detached", ...PICTURE_OPS,
-]);
-// What a hidden node, of the photo's or on the artboard, is there after (it is not drawn, and
-// no write of the layers sees it): all but going back and forth in the steps, the photo
-// cleared, a photo opened, and what the panel does to those it names (`touched`).
-// What it is: all but those, and a crop carried over to another rendition or picture.
-const LOSES_HIDDEN = new Set(["ungrouped", "undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "photoCleared", "open"]);
-const TOUCHES = new Set(["shown", "locked", "renamed", "deletedNodes", "occluded", "detached"]);
+// What goes back and forth in the steps, or opens another photo: what is there after it is what
+// a step has.
+const GOES_BACK = new Set(["undo", "redo", "undoRedo", "dragUndone", "ratioUndone", "zoomedPanUndone", "zoomedOnTheWay", "open"]);
+// What a hidden node, of the photo's or on the artboard, is there after (it is not drawn): all
+// but those, the photo cleared, and what is done to those it names (`touched`). What it is: all
+// but those, a crop carried over to another rendition or picture, and what is written of it.
+const LOSES_HIDDEN = new Set([...GOES_BACK, "ungrouped", "photoCleared"]);
 // What puts another template on, takes it away or changes its camera: the template's and
 // its elements' hidden ones go with it.
 const CHANGES_FRAME = new Set(["template", "noTemplate", "camera"]);
@@ -1218,53 +1726,92 @@ const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softene
 // the photo's data, logos and washes never do.
 const mayMove = (node) => ["text", "image"].includes(node.type) && !node.bind && !["brand-logo", "personal-logo"].includes(node.source?.kind);
 
-// What a write took off the photo, or put onto it (docs/edit-document.md, 13.3 item 8): a
-// node of the artboard's is the photo's only if a write took it off the photo while it is
-// open (`moved.fromPhoto`). Whose a layer is goes by the step the drag began on (`head`):
-// one the photo has there goes off it into a margin only, none of it on the photo and some
-// of it on the artboard, and else is the photo's, also on the way back where it was; one
-// the artboard has there comes onto the photo only all of it.
-// @param drawn  (id) → the layer as the live document draws it, roughly; null where that is not known
-function expectMoves(was, now, moved, report, fail, { head, drawn }) {
-  const of = (doc) => [attachedOf(doc), ownOf(doc)].map((nodes) => new Map(nodes.map((node) => [node.id, node])));
-  const [[wasOn, wasOff], [nowOn, nowOff]] = [of(was), of(now)];
-  const [headsOn, headsOff] = head ? of(head) : [new Map(), new Map()];
+const sidesOf = (doc) => [attachedOf(doc), ownOf(doc)].map((nodes) => new Map(nodes.map((node) => [node.id, node])));
+
+/**
+ * What a write took off the photo, or put onto it (docs/edit-document.md, 13.3 item 8): only what
+ * a gesture moved, by where that has it on the artboard as it was laid out when it began. What
+ * the photo had then goes off it into a margin only, none of it on the photo and some of it on the
+ * artboard, and else is the photo's, also on the way back where it was. What the artboard had then
+ * comes onto the photo only all of it: in a drag what was not all on it, and what a drag took off
+ * the photo while it is open (`moved.fromPhoto`) anyhow.
+ * @param {object|null} going  { gesture, moves, options } of the write, if it went by one
+ */
+function expectMoves(was, now, going, { moved, report, crossed }, fail) {
+  const [[wasOn, wasOff], [nowOn, nowOff]] = [was, now].map(sidesOf);
+  const { gesture, moves = {}, options } = going ?? {};
+  const atOf = (id) => {
+    const { layout } = gesture.ctx;
+    const { quad } = gesture.items.find((item) => item.id === id);
+    const { dx = 0, dy = 0 } = moves[id];
+    const [w, h] = [dx * layout.size.w, dy * layout.size.h];
+    return {
+      ...roundOf(quad.map(([x, y]) => [x + w, y + h])), isStill: !w && !h, room: roomIn(quad, layout.photo.box),
+      photo: layout.photo.box, artboard: artboardOf(layout), began: placeIn(gesture.doc, id).side,
+    };
+  };
+  // What may go is said of it as the gesture begins: an undo in the middle of it can have given
+  // words the photo's data back since.
+  const mayHaveMoved = (id, node) => mayMove(node) || mayMove(nodeIn(gesture.doc, id));
   for (const [id, node] of wasOn) {
     if (!nowOff.has(id)) continue;
-    if (!mayMove(node)) fail(`${id} went off the photo, which a ${node.type} like it never does`);
-    if (nowOff.get(id).autoColor) fail(`${id} came off the photo and takes the ground's colour`);
-    const at = !headsOff.has(id) && drawn(id);
-    if (at && isClearOf(at, at.artboard)) fail(`${id} went off the photo all past the artboard's edge, in no margin`);
-    if (at && isMiddleIn(at, at.photo)) fail(`${id} went off the photo with its middle on it`);
+    if (!moves[id]) fail(`${id} went off the photo, and nothing moved it`);
+    if (!mayHaveMoved(id, node)) fail(`${id} went off the photo, which a ${node.type} like it never does`);
+    const at = atOf(id);
+    if (at.began === "photo" && nowOff.get(id).autoColor) fail(`${id} came off the photo and takes the ground's colour`);
+    if (at.began === "photo" && isClearOf(at, at.artboard)) fail(`${id} went off the photo all past the artboard's edge, in no margin`);
+    if (at.began === "photo" && isMiddleIn(at, at.photo)) fail(`${id} went off the photo with its middle on it`);
+    crossed.add(id);
     moved.fromPhoto.add(id);
     report.off += 1;
   }
   for (const [id, node] of wasOff) {
     if (!nowOn.has(id)) continue;
-    if (!moved.fromPhoto.has(id)) fail(`${id} came onto the photo, which no drag took it off`);
-    if (!mayMove(node)) fail(`${id} came onto the photo, which a ${node.type} like it never does`);
-    const at = drawn(id);
-    if (at && !headsOn.has(id) && isMiddleOff(at, at.photo)) fail(`${id} came onto the photo with its middle off it`);
-    // Where the head has it, it is the head's; elsewhere all off the photo with its middle
-    // on the artboard, it is in a margin.
-    const heads = headsOn.get(id)?.anchor;
-    const isHeads = !!heads && Math.hypot(heads.u - nowOn.get(id).anchor?.u, heads.v - nowOn.get(id).anchor?.v) < 1e-6;
-    if (at && heads && !isHeads && isClearOf(at, at.photo) && isMiddleIn(at, at.artboard)) fail(`${id} came back onto the photo from a margin`);
+    if (!moves[id]) fail(`${id} came onto the photo, and nothing moved it`);
+    if (!mayHaveMoved(id, node)) fail(`${id} came onto the photo, which a ${node.type} like it never does`);
+    const at = atOf(id);
+    if (at.began === "board") {
+      if (!moved.fromPhoto.has(id) && options.judges !== "drag") fail(`${id} came onto the photo, which no drag took it off`);
+      if (!moved.fromPhoto.has(id) && at.room > 1e-6) fail(`${id}, all on the photo as it was dragged, came onto it`);
+      if (isMiddleOff(at, at.photo)) fail(`${id} came onto the photo with its middle off it`);
+    } else if (!at.isStill && isClearOf(at, at.photo) && isMiddleIn(at, at.artboard)) fail(`${id} came back onto the photo from a margin`);
+    crossed.add(id);
     report.on += 1;
   }
 }
 
-// What is on the artboard is in front.
-function expectParents(name, was, now, fail) {
-  for (const node of ownOf(now)) {
-    if (node.occlusion) fail(`${node.id} is behind the subject on the artboard`);
+// Where a gesture has what it moves, and that it leaves all the others the very nodes they were.
+// Not where anything else was done since it began, or the photo is turned or cut by now, or the
+// artboard of another size, or a font came: the place is as it was then, and is written on what
+// there is.
+const leftBy = new WeakMap(); // gesture → the document its last move left
+function expectPlaced(was, now, { gesture, moves }, { history, env }, fail) {
+  for (const node of [...attachedOf(was), ...ownOf(was)]) if (!moves[node.id] && placeIn(now, node.id)?.node !== node) fail(`${node.id} is another, with ${Object.keys(moves)} moved`);
+  const isItsOwn = was === (leftBy.get(gesture) ?? gesture.doc);
+  leftBy.set(gesture, now);
+  if (!isItsOwn || gesture.ctx.version !== env.version) return;
+  const { layout: began } = gesture.ctx;
+  const ctx = history.contextOf(now);
+  if (photoOf(gesture.doc).geometry !== photoOf(now).geometry || !valueEquals([began.size, began.photo.box], [ctx.layout.size, ctx.layout.photo.box])) return;
+  for (const { id, center, kind } of gesture.items) {
+    const { dx, dy } = moves[id];
+    // An element that is another template's by now, or deleted, is none of it.
+    if (dx === undefined || (kind === "element" ? frameOf(gesture.doc).component !== frameOf(now)?.component || !ctx.layout.boxes[id] : !placeIn(now, id))) continue;
+    const { cx, cy } = roundOf(quadOf(now, id, ctx));
+    const far = Math.hypot(cx - center.x - dx * began.size.w, cy - center.y - (dy ?? 0) * began.size.h);
+    if (far > 1e-6) fail(`${id} is ${far} from where it was moved to`);
   }
-  if (!NEVER_MOVES.has(name)) return;
-  const attached = (doc) => new Set(attachedOf(doc).map(({ id }) => id));
-  const [before, after] = [attached(was), attached(now)];
-  for (const node of [...ownOf(was), ...ownOf(now)]) {
-    if (before.has(node.id) || after.has(node.id)) fail(`${name} took ${node.id} between the photo and the artboard`);
-  }
+}
+
+// Whatever was done, a thing is on the side it was on, but for what a gesture took across
+// (`crossed`); and what is on the artboard is in front of the subject.
+function expectParents(name, was, now, crossed, fail) {
+  for (const node of ownOf(now)) if (node.occlusion) fail(`${node.id} is behind the subject on the artboard`);
+  if (GOES_BACK.has(name)) return;
+  const [[wasOn, wasOff], [nowOn, nowOff]] = [was, now].map(sidesOf);
+  const across = [...[...wasOn.keys()].filter((id) => nowOff.has(id)), ...[...wasOff.keys()].filter((id) => nowOn.has(id))];
+  const others = across.filter((id) => !crossed.has(id));
+  if (others.length) fail(`${name} took ${others} between the photo and the artboard`);
 }
 
 // Where two values differ first, or null.
@@ -1303,81 +1850,87 @@ function ungrouped(doc) {
   return groupsOf(doc).length ? { ...doc, artboards: [{ ...boardOf(doc), children: out(boardOf(doc).children) }] } : doc;
 }
 
+// The corners of a thing by its point of the photo, and by the whole layout, which goes by the
+// photo's sides in whole px: a thousandth of R is less than either would be seen by.
+function alikeQuads(actual, expected, id, fail) {
+  const far = Math.max(...actual.map(([x, y], i) => Math.hypot(x - expected[i][0], y - expected[i][1])));
+  if (!(far < 1e-3)) fail(`${id} is ${far} from where it is laid out`);
+}
+
+// Of all the numbers of two values that are the same, how far apart they are at most.
+function furthestApart(actual, expected) {
+  if (typeof actual === "number") return Math.abs(actual - expected);
+  if (!actual || typeof actual !== "object") return 0;
+  return Object.keys(actual).reduce((most, key) => Math.max(most, furthestApart(actual[key], expected[key])), 0);
+}
+
 /** @param {object} report  furthest, blobs: the most there was of it, kept up to date */
-function expectSound({ history, photo, clip, env, files }, report, fail) {
+function expectSound({ history, photo, clip, env, files, moved }, report, fail) {
   const same = (what, actual, expected) => {
     const found = difference(actual, expected);
     if (found) fail(`${what}${found}`);
   };
-  const { live, layers, state } = history;
-  if (history.layers !== layers || history.state !== state) fail("read twice, it is another object");
-  if (state.flipY) fail("an orientation written in two ways");
+  const { doc } = history.live;
+  const layout = history.layoutOf(doc);
+  const seen = seenLeaves(doc, layout);
+  if (history.layoutOf(doc) !== layout || !sameOnes(seenLeaves(doc, layout), seen)) fail("read twice, it is another object");
+  const { orient } = photoOf(doc).geometry;
+  same("an orientation written in two ways", d4FromLegacy(d4ToLegacy(orient)), orient);
 
   // The boxes are at random, so of a photo at an angle some are not all in it.
-  const wrong = validateDoc(live.doc).filter(({ code }) => code !== "crop-fits");
+  const wrong = validateDoc(doc).filter(({ code }) => code !== "crop-fits");
   same("sound", [...wrong, ...history.problems.filter(({ code }) => code !== "crop-fits")], []);
 
-  // As the whole conversion has it, the numbers of layers to their last digits. Of what is in
-  // a group, as it would be out of it.
-  const flat = ungrouped(live.doc);
-  const layout = layOutColoured(flat, env);
-  const s1 = readSize(live.doc, photo);
-  const whole = legacyFromDoc(flat, { s1, blobs: history.blobs, layout });
-  same("order", layers.map(({ id }) => id), whole.layers.map(({ id }) => id));
-  const attached = new Set(attachedOf(live.doc).map(({ id }) => id));
-  layers.forEach((layer, i) => {
-    for (const key of ["type", "text", "fillColor", "shadowColor", "stickerPath", "logoRef", "tokenSource"]) {
-      if (!valueEquals(layer[key], whole.layers[i][key])) fail(`${layer.id} ${key} ${JSON.stringify(layer[key])}, laid out anew ${JSON.stringify(whole.layers[i][key])}`);
-    }
-    // Whose it is: the editor's layer says nothing of it, it is where its node is, and
-    // the v1 conversion says the same.
-    if (["fromPreset", "presetId", "presetKey"].some((key) => key in layer)) fail(`${layer.id} says whose it is`);
-    const { fromPreset, presetKey } = whole.layers[i];
-    const key = layer.id.startsWith("frame/") ? layer.id.slice("frame/".length) : undefined;
-    if (!!fromPreset !== !attached.has(layer.id) || presetKey !== key) fail(`${layer.id} is the frame's ${!attached.has(layer.id)}, converted ${fromPreset} ${presetKey}`);
-  });
-  // What a tool gave is read as it was given; read anew it is that but for the last digits.
-  const anew = createTransition({ s1, blobs: history.blobs, env: () => env });
-  const far = farApart(anew.layers(live.doc), layers);
-  if (far) fail(`read anew${far}`);
+  // What there is to see, laid out anew and all of it at once: the same in the same order, the
+  // numbers but for their last digits. Of what is in a group, as it would be out of it.
+  const flat = ungrouped(doc);
+  const whole = layOutColoured(flat, env);
+  const anew = seenLeaves(flat, whole);
+  same("order", idsOf(seen), idsOf(anew));
+  const alike = (what, actual, expected) => {
+    const far = farApart(actual, expected);
+    if (far) fail(`${what}, laid out anew${far}`);
+    report.furthest = Math.max(report.furthest, furthestApart(actual, expected));
+  };
+  seen.forEach((node, i) => alike(node.id, node, anew[i]));
+  for (const of of ["texts", "logos", "colors"]) for (const [id, said] of Object.entries(layout[of] ?? {})) alike(`${of} of ${id}`, said, whole[of][id]);
+  for (const [id, { quad, matrix }] of Object.entries(layout.boxes)) if (kindOf(doc, id) !== "group") alike(`the box of ${id}`, { quad, matrix }, { quad: whole.boxes[id].quad, matrix: whole.boxes[id].matrix });
+  alike("the artboard", [layout.size, layout.pad, layout.photo.box], [whole.size, whole.pad, whole.photo.box]);
+  // What is attached to the photo is there by its point of it, worked out beside the layout.
+  const ctx = history.contextOf(doc);
+  for (const node of seen) if (node.anchor) alikeQuads(quadOfNode(node, ctx), whole.boxes[node.id].quad, node.id, fail);
+  // Whose each is, by its node and by its id: the photo's, the user's own or the template's.
+  for (const node of seen) {
+    const kind = kindOf(doc, node.id);
+    if (kind !== (node.element ? "element" : node.place ? "placed" : "attached")) fail(`${node.id} is ${kind}, and seen as ${JSON.stringify(node)}`);
+  }
+
   // An artboard around a camera is around one.
-  const frame = frameOf(live.doc);
-  if (frame && live.doc.artboards[0].size.target === frame.id && !frame.params.mockup) fail("an artboard around a camera that is none");
-  same("converted state", { ...whole.state, canvas: { ...whole.state.canvas, scrim: null } }, { ...state, canvas: { ...state.canvas, scrim: null } });
-  // A layer behind the subject, hidden or not, has the mask (commands.hasLayerBehind).
-  const needsMask = attachedOf(live.doc).some(({ occlusion }) => occlusion?.mask === "depth") || history.feather !== DEFAULT_FEATHER;
-  same("mask", photoOf(live.doc).masks, needsMask ? [{ id: "depth", kind: "depth", v: 1, feather: history.feather, model: null }] : []);
-  layers.forEach((layer) => {
-    const other = whole.layers.find(({ id }) => id === layer.id);
-    for (const key of Object.keys(layer)) {
-      if (typeof layer[key] === "number" && typeof other[key] === "number" && Number.isNaN(layer[key] - other[key])) fail(`NaN ${key} ${layer[key]} ${other[key]} ${JSON.stringify(layer)}`);
-      if (typeof layer[key] === "number" && typeof other[key] === "number") report.furthest = Math.max(report.furthest, Math.abs(layer[key] - other[key]));
-    }
-  });
+  const frame = frameOf(doc);
+  if (frame && boardOf(doc).size.target === frame.id && !frame.params.mockup) fail("an artboard around a camera that is none");
+  // A thing behind the subject, hidden or not, has the mask (commands.hasLayerBehind).
+  const feather = featherOf(doc);
+  const needsMask = attachedOf(doc).some(({ occlusion }) => occlusion?.mask === "depth") || feather !== DEFAULT_FEATHER;
+  same("mask", photoOf(doc).masks, needsMask ? [{ id: "depth", kind: "depth", v: 1, feather, model: null }] : []);
 
   // Every step has the photo there is, and each of the pictures made of it by the name it
   // was given: a name is one file's, whatever was undone since.
-  for (const { doc } of [live, ...history.steps, history.baseline, history.untouched]) {
-    const named = [ORIGINAL, ...photoOf(doc).sourceVersions.map(({ source }) => source.sid)];
-    same("the pictures there are", Object.keys(doc.sources), named);
-    if (doc.sources[ORIGINAL].s1Aspect !== photo.s1.w / photo.s1.h) fail("a step on a photo of another shape");
-    for (const sid of named) if (doc.sources[sid].path !== files.get(sid)) fail(`${sid} is ${doc.sources[sid].path}, not ${files.get(sid)}`);
+  for (const { doc: one } of [history.live, ...history.steps, history.baseline, history.untouched]) {
+    const named = [ORIGINAL, ...photoOf(one).sourceVersions.map(({ source }) => source.sid)];
+    same("the pictures there are", Object.keys(one.sources), named);
+    if (one.sources[ORIGINAL].s1Aspect !== photo.s1.w / photo.s1.h) fail("a step on a photo of another shape");
+    for (const sid of named) if (one.sources[sid].path !== files.get(sid)) fail(`${sid} is ${one.sources[sid].path}, not ${files.get(sid)}`);
   }
 
-  // A copy is what it was. On the photo it was copied on, whatever that is drawn from, it is
-  // where its node is, as long as that is the same one, hidden or not.
-  const { copiedLayers } = history;
-  same("copied", copiedLayers.map(({ id }) => id), clip.layers.map(({ id }) => id));
-  for (const node of attachedOf(live.doc)) {
-    if (clip.nodes?.get(node.id) !== node) continue;
-    same(`copy of ${node.id}`, copiedLayers.find(({ id }) => id === node.id), live.transition.read(live.doc, node));
-  }
+  if (history.hasCopied !== clip.items.length > 0) fail(`${clip.items.length} copied, and there is ${history.hasCopied ? "something" : "nothing"} to paste`);
+  // What a drag took off the photo, and nothing else, is known to be the photo's again.
+  for (const { id } of [...attachedOf(doc), ...ownOf(doc)]) if (history.crossings.wasDragged(id) !== moved.fromPhoto.has(id)) fail(`${id} is ${moved.fromPhoto.has(id) ? "not " : ""}known to have been dragged off the photo`);
 
   // Every key has its pixels, and little is kept that no document or copy has.
-  const keys = new Set([live, ...history.steps].flatMap(({ doc }) => [...blobKeysOf(doc.artboards[0].children)]));
+  const keys = new Set([history.live, ...history.steps].flatMap(({ doc: one }) => [...blobKeysOf(boardOf(one).children)]));
   if ([...keys].some((key) => !history.blobs.get(key))) fail("pixels that are gone");
   const copiedKeys = [...clip.keys].filter((key) => !keys.has(key));
-  if (copiedKeys.some((key) => clip.nodes && !history.blobs.get(key))) fail("pixels of a copy that are gone");
+  if (copiedKeys.some((key) => !history.blobs.get(key))) fail("pixels of a copy that are gone");
   if (history.blobs.size() > keys.size + copiedKeys.length + 1) fail(`${history.blobs.size()} blobs kept of ${keys.size} and ${copiedKeys.length} copied`);
   report.blobs = Math.max(report.blobs, keys.size);
 }
@@ -1402,10 +1955,10 @@ const withTheirs = (ids, doc) => new Set([...ids].flatMap((id) => {
   return [id, ...groups, ...(node && isGroup(node) ? treeOf(node.children).map((own) => own.id) : [])];
 }));
 
-// Hidden, a node stays where it is (`same`: and as it is) but where it was named, or, of
-// the template and its elements, where the template was (`frames`: it was not, a command of
-// the frame's put another on, took it away or changed its camera).
-function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
+// Hidden, a node stays where it is (`same`: and as it is, but for what is `written` of it) but
+// where it was named, or, of the template and its elements, where the template was (`frames`: it
+// was not, a command of the frame's put another on, took it away or changed its camera).
+function expectHidden(hidden, now, { exempt, written, same, frames = true }, fail) {
   const frame = frameOf(now);
   const there = {
     photo: treeOf(photoOf(now).children), board: ownTreeOf(now), frame: frame ? [frame] : [],
@@ -1415,30 +1968,32 @@ function expectHidden(hidden, now, { exempt, same, frames = true }, fail) {
     if (exempt.has(id)) continue;
     // The template's id, of it or of one of its elements.
     const of = where === "frame" ? id : where === "element" ? id.slice(0, id.indexOf("/")) : null;
-    if (of && (!frames || exempt.has(of) || (where === "frame" && [...exempt].some((touched) => touched.startsWith(`${of}/`))))) continue;
-    const found = there[where].find((other) => other.id === id);
+    const isOfNamed = (ids) => [...ids].some((one) => one.startsWith(`${of}/`));
+    if (of && (!frames || exempt.has(of) || (where === "frame" && isOfNamed(exempt)))) continue;
+    const isWritten = written.has(id) || (where === "frame" && isOfNamed(written));
+    // Written, it can go to the other side as any other.
+    const found = (isWritten && where !== "frame" && where !== "element" ? [...there.photo, ...there.board] : there[where]).find((other) => other.id === id);
     if (!found) fail(`${id}, hidden, is gone`);
     if (where === "element" ? found.visible !== false : isShownIn(now, id)) fail(`${id}, hidden, is shown`);
     const as = where === "element" ? (({ id: _id, ...change }) => change)(found) : isGroup(found) ? { ...found, children: null } : found;
-    if (same && !valueEquals(as, node)) fail(`${id}, hidden, is another: ${difference(as, node)}`);
+    if (same && !isWritten && !valueEquals(as, node)) fail(`${id}, hidden, is another: ${difference(as, node)}`);
   }
 }
 
-// ── What is in groups ────────────────────────────────────────────────────────
+// ── What is in groups, and in which order ────────────────────────────────────
 
-// What takes groups apart or brings others: back and forth in the steps, the photo
-// cleared, one opened, and what is done to the groups themselves.
-const MAKES_GROUPS = new Set([...LOSES_HIDDEN, "grouped", "ungrouped", "groupEmpty", "pastedGrouped"]);
+// What takes groups apart or puts things in others.
+const MAKES_GROUPS = new Set([...LOSES_HIDDEN, "grouped", "ungrouped", "groupEmpty"]);
 const ORDERS = new Set(["orderedNodes", "stepped"]);
 const NAMES = new Set(["shown", "locked", "renamed", "staleHidden"]);
 
-// Whatever was done, a group is where it was with what was in it, in its order, but for what
-// is no more; it goes with the last of that, and one that had nothing in it stays. What it
-// says of itself is the panel's to change (`touched`).
-function expectGroups(name, was, now, touched, fail) {
-  const ids = (nodes) => nodes.map(({ id }) => id);
+// Whatever was done, a group is where it was with what was in it, in its order (`isOrdered`:
+// maybe in another), but for what is no more; it goes with the last of that, and one that had
+// nothing in it stays. What it says of itself is the panel's to change (`touched`). `made`: the
+// ids of the groups that were made, and are new.
+function expectGroups(name, was, now, { touched, made, isOrdered }, fail) {
   for (const group of groupsOf(was)) {
-    const left = ids(group.children).filter((id) => placeIn(now, id));
+    const left = idsOf(group.children).filter((id) => placeIn(now, id));
     const place = placeIn(now, group.id);
     const isDeleted = name === "deletedNodes" && [group.id, ...placeIn(was, group.id).groups].some((id) => touched.has(id));
     if (isDeleted || (group.children.length && !left.length)) {
@@ -1447,42 +2002,65 @@ function expectGroups(name, was, now, touched, fail) {
     }
     if (!place) fail(`${group.id} is gone, with ${left} there`);
     if (place.parent.id !== placeIn(was, group.id).parent.id) fail(`${group.id} is in ${place.parent.id}`);
-    const now_ = ids(place.node.children);
-    if (!valueEquals(ORDERS.has(name) ? [...now_].sort() : now_, ORDERS.has(name) ? [...left].sort() : left)) fail(`${group.id} has ${now_} in it, not ${left}`);
+    const now_ = idsOf(place.node.children);
+    if (!valueEquals(isOrdered ? [...now_].sort() : now_, isOrdered ? [...left].sort() : left)) fail(`${group.id} has ${now_} in it, not ${left}`);
     if (NAMES.has(name) && touched.has(group.id)) continue;
     const found = difference({ ...place.node, children: null }, { ...group, children: null });
     if (found) fail(`${group.id} is another: ${found}`);
   }
-  const known = new Set(ids(groupsOf(was)));
-  for (const { id } of groupsOf(now)) if (!known.has(id)) fail(`${id} is new`);
+  const known = new Set(idsOf(groupsOf(was)));
+  for (const { id } of groupsOf(now)) if (!known.has(id) && !made.has(id)) fail(`${id} is new`);
 }
 
-// What a write of `given` leaves of the order on a side: what it read as it is given, and
-// all of it, with what it did not read (groups, what is hidden, the template), as it was
-// where it is given as it was. What changed sides is where the head had it. `seen`: the ids
-// there were to read, which a logo has none of while the photo's camera has no such one: a
-// tool can give it as it read it with another camera.
-function expectOrders(was, given, now, seen, fail) {
-  const read = given.map(({ id }) => id);
+// What puts nothing in another place leaves the order on each side, hidden ones, groups and the
+// template with it, but for what went across: what is new is over or under them, or both.
+function expectOrders(was, now, crossed, fail) {
   for (const parentOf of [photoOf, boardOf]) {
-    const [before, after] = [was, now].map((doc) => parentOf(doc).children.map(({ id }) => id));
-    const kept = (order) => order.filter((id) => before.includes(id) && after.includes(id));
-    const isRead = (id) => read.includes(id) && seen.has(id);
-    const [a, b] = [kept(before), kept(after)];
-    const [readBefore, readAfter] = [a, b].map((order) => order.filter(isRead));
-    const asGiven = read.filter((id) => readAfter.includes(id));
-    if (!valueEquals(readAfter, asGiven)) fail(`given as ${asGiven}, they are ${readAfter}`);
-    if (valueEquals(asGiven, readBefore) && !valueEquals(b, a)) fail(`given in the order there was, ${a} are ${b}`);
+    const [before, after] = [was, now].map((doc) => idsOf(parentOf(doc).children));
+    const kept = (order) => order.filter((id) => before.includes(id) && after.includes(id) && !crossed.has(id));
+    if (!valueEquals(kept(after), kept(before))) fail(`${kept(before)} are ${kept(after)}`);
   }
 }
 
-// The layers as they were read, written again, are the document itself, and so are copies.
-function expectEmptyWrite({ history }, fail) {
-  const { live: { doc, transition }, layers } = history;
-  const head = history.steps[history.index]?.doc ?? null;
-  for (const given of [layers, layers.map((layer) => ({ ...layer }))]) {
-    if (transition.writeLayers(doc, given, head) !== doc) fail(`what was read, written, is another document: ${difference(transition.writeLayers(doc, given, head), doc)}`);
+// A write of nothing is the same document: of each thing there is, hidden or not, all that is
+// shown of it, its words, its place among the others, and of the photo and the artboard the same
+// in other objects. One gesture that goes nowhere comes to the same document in other objects.
+function expectEmptyWrite({ history }, turn, fail) {
+  const { doc } = history.live;
+  const head = history.steps[history.index].doc;
+  const ctx = history.contextOf(doc);
+  const nothing = (what, out) => {
+    if (out !== doc) fail(`${what} as it is, written, is another document: ${difference(out, doc)}`);
+  };
+  const { size, fill } = boardOf(doc);
+  const { geometry, style, adjustments } = photoOf(doc);
+  nothing("the margins", setMargins(doc, { ...size.pad }, head));
+  nothing("the ratio", setRatio(doc, structuredClone(size.aspect), head));
+  nothing("the background", setFill(doc, structuredClone(fill), head));
+  nothing("the photo's style", setPhotoStyle(doc, structuredClone(style), head));
+  nothing("the LUT", setLut(doc, structuredClone(lutOf(adjustments)), head));
+  nothing("the geometry", setCrop(doc, structuredClone(geometry), { head }));
+  nothing("the photo and the artboard", setCrop(doc, structuredClone(geometry), { head, from: doc }));
+  nothing("the softness", patchFeather(doc, featherOf(doc)));
+  for (const [parentId, ids] of ordersOf(doc)) nothing(`the order in ${parentId}`, orderSiblings(doc, parentId, ids));
+  for (const node of [...treeOf(photoOf(doc).children), ...treeOf(boardOf(doc).children)]) {
+    nothing(`${node.id}'s name`, renameNode(doc, node.id, node.name));
+    if (node.id === photoOf(doc).id) continue;
+    nothing(`whether ${node.id} is shown`, setShown(doc, [node.id], node.visible));
+    nothing(`whether ${node.id} is locked`, setLocked(doc, [node.id], node.locked));
   }
+  for (const node of attachedOf(doc)) nothing(`how deep ${node.id} is`, setOcclusion(doc, node.id, node.occlusion?.z ?? 1));
+  const things = drawnIn(doc, ctx.layout).filter((id) => seenNode(doc, id, ctx.layout));
+  for (const id of things) {
+    // A template's element on the photo is shown with a point of it, which is no look.
+    nothing(id, setLook(doc, id, (shown) => (shown.element ? sayable(doc, shown) : { ...shown }), { ctx, head }));
+    const { type, text } = seenNode(doc, id, ctx.layout);
+    if (type === "text") nothing(`${id}'s words`, setWords(doc, id, text, { ctx, head }));
+  }
+  if (!things.length) return;
+  const id = things[turn % things.length];
+  const still = transformed(doc, startGesture(doc, [id], ctx), { [id]: { dx: 0, dy: 0 } }, { judges: "drag" });
+  if (!docEquals(still, doc)) fail(`${id}, dragged nowhere, is another: ${difference(still, doc)}`);
 }
 
 // The margins of a frame around a camera, from `was` to `now`, by what `name` is.
@@ -1504,11 +2082,24 @@ function expectCameraMargins(name, was, now, fail) {
 /** How many operations there are in one. */
 export const STEPS = 200;
 
-/** What the edits of a run came to, for a run to see that it did what it is for. */
+/** What the edits of a run came to, for a run to see that it did what it is for. `counts`: of
+ *  each operation, and of each edit of those that have several ("layers:typed"), how often it was
+ *  done, and how often there was another document after it. */
 export const newReport = () => ({
-  steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), off: 0, on: 0, dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, hidden: 0, stale: 0,
-  regionsBack: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0,
+  steps: 0, atCap: 0, furthest: 0, blobs: 0, done: new Set(), counts: new Map(), off: 0, on: 0, dragged: 0, new: 0, away: 0, depths: 0, edges: 0, beyond: 0,
+  hidden: 0, stale: 0, hiddenWritten: 0, regionsBack: 0, copies: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0,
 });
+
+function counted({ counts }, name, isChanged) {
+  const count = counts.get(name) ?? { done: 0, changed: 0 };
+  counts.set(name, { done: count.done + 1, changed: count.changed + (isChanged ? 1 : 0) });
+}
+
+/** Which operations, and edits of them, never changed anything in a run, of those that are to. Not
+ *  one that was done a few times only: most change something once in a while. */
+export const idleIn = ({ counts }) => (
+  [...counts].filter(([name, { done, changed }]) => done >= 20 && !changed && !CHANGES_NOTHING.has(name)).map(([name]) => name)
+);
 
 // What goes back and forth in the steps, sets the slices, or makes the steps anew: the
 // slices after it are none of the rule's.
@@ -1539,10 +2130,6 @@ function expectSlices(name, before, { history }, report, fail) {
   if (expected !== was) report.regionsBack += 1;
 }
 
-// Whose groups are not there again: all the layers taken away and given back are no more in
-// one (writeLayers).
-const NOT_WITH_GROUPS = ["clearedAndBack", "clearedAndBackTurned"];
-
 /**
  * @param {{ groups: boolean, pictures: boolean }} options  whether some of the operations make
  *   groups, on the photo and on the artboard (`ofGroups`), and whether some draw the photo
@@ -1555,96 +2142,100 @@ export function runEdit(seed, report, { groups = false, pictures = false } = {})
   const view = { zoom: 1 };
   const env = newEnv();
   const history = createEditHistory({ get: () => ({ ...view }), set: (next) => Object.assign(view, next) }, { env: () => env });
-  // The ids of what a write took off the photo since it was opened, how often a drag of the
-  // ones for it was sure to take something off or onto the photo, how often there and back
-  // was on the artboard on the way, how often a depth was looked at on the way back, how
-  // often one half past a margin's far edge went, and how often one that may go was dragged
-  // all past the artboard's edge and stayed whose it was.
-  // `stale`: how often one was hidden after a tool read the layers that wrote them then.
-  // `groupedOnPhoto` …: how many groups were made there, with one in them, and pasted.
+  // The ids of what a drag took off the photo since it was opened, how often a drag of the
+  // ones for it was sure to take something off or onto the photo, and how often of these
+  // something that was never on it (`new`), how often there and back was on the artboard on the
+  // way, how often a depth was looked at on the way back, how often one half past a margin's far
+  // edge went, and how often one that may go was dragged all past the artboard's edge and stayed
+  // whose it was.
+  // `stale`: how often one was hidden after a tool read it, and `hiddenWritten` how often that
+  // then wrote it. `copies`: how many were pasted. `groupedOnPhoto` …: how many groups were made
+  // there, with one in them, and pasted.
   // `home`: how often the photo was drawn from another picture and again from its own.
-  const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0 };
-  // `touched`: the ids the layers panel's last operation named.
+  const moved = {
+    fromPhoto: new Set(), dragged: 0, new: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, hiddenWritten: 0, copies: 0,
+    groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0,
+  };
+  // Of the last operation: `touched`, the ids it takes away, shows, hides or names; `written`,
+  // those it writes fields of; `crossed`, those that went between the photo and the artboard;
+  // `ordered`, whether it put one in another place among the others; `edit`, which of its edits
+  // it was. `groups`: the ids of all the groups that were made.
   // `detachedIds`: how many ids detached elements have been given.
-  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, files: new Map(), env, moved, touched: new Set(), detachedIds: 0 };
-  const { usual, unusual, rare, ofGroups, ofPictures } = operations(chance, sides);
-  for (const name of groups ? NOT_WITH_GROUPS : []) delete unusual[name];
-  const ops = { ...usual, ...unusual, ...rare, ...(groups ? ofGroups : null), ...(pictures ? ofPictures : null) };
-  const often = [
-    ...Object.keys(usual), ...Array(3).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual),
-    ...(groups ? [...Object.keys(ofGroups), ...Array(4).fill("grouped")] : []),
-    ...(pictures ? [...Object.keys(ofPictures), ...Array(2).fill("usedPicture")] : []),
-  ];
+  const sides = {
+    history, view, photo: { s1: S1 }, clip: { items: [], trees: [], keys: new Set() }, files: new Map(), env, moved, report,
+    touched: new Set(), written: new Set(), crossed: new Set(), ordered: false, edit: null, groups: new Set(), detachedIds: 0,
+  };
   const trail = [];
   const fail = (what) => { throw new Error(`seed ${seed}, step ${trail.length}, ${trail.slice(-6).join(" > ")}: ${what}`); };
-  // Of a layer as the live document draws it: a circle about it, the photo's box and the
-  // artboard's, in R; null on an artboard of its own size, which has no photo's box.
-  const drawnNow = (id) => {
+  const { usual, unusual, rare, ofGroups, ofPictures } = operations(chance, sides, (before, going) => {
     const { doc } = history.live;
-    const layout = history.layoutOf(doc);
-    const layer = history.layers.find((one) => one.id === id);
-    if (!layout.photo || !layer) return null;
-    const frames = makeFrames(photoOf(doc).geometry, { s1: readSize(doc, sides.photo) });
-    return { ...roundOf(layer, { frames, layout, measure: env.measure }), photo: layout.photo.box, artboard: artboardOf(layout) };
-  };
-  for (const write of ["applyLayers", "commitLayers", "commitLayersCoalesced"]) {
-    const own = history[write];
-    history[write] = (...args) => {
-      const { doc } = history.live;
-      // The step before the write. A commit makes a run of edits waiting a step first, but the
-      // checks of expectMoves that go by this hold of either.
-      const head = history.steps[history.index]?.doc ?? null;
-      const seen = new Set(history.layers.map(({ id }) => id));
-      own(...args);
-      expectMoves(doc, history.live.doc, moved, report, fail, { head, drawn: drawnNow });
-      if (groups) expectOrders(doc, args[0], history.live.doc, seen, fail);
-    };
-  }
+    expectMoves(before, doc, going, sides, fail);
+    if (going) expectPlaced(before, doc, going, sides, fail);
+  });
+  const ops = { ...usual, ...unusual, ...rare, ...(groups ? ofGroups : null), ...(pictures ? ofPictures : null) };
+  const often = [
+    ...Object.keys(usual), ...Array(6).fill("layers"), ...Array(3).fill("coalesced"), "undo", ...Object.keys(unusual),
+    "remember", "dragOut", "dragOut", "dragIn", "outThenIn", "outAndBack", "template", "sliceDragged",
+    ...(groups ? [...Object.keys(ofGroups), ...Array(4).fill("grouped")] : []),
+    ...(pictures ? [...Object.keys(ofPictures), "tookPicture", "pictureAndBack", ...Array(2).fill("usedPicture")] : []),
+  ];
+  const seen = () => seenLeaves(history.live.doc, history.layoutOf(history.live.doc));
 
   rare.open();
   for (let i = 0; i < STEPS; i += 1) {
     const name = chance.random() < 0.03 ? chance.pick(Object.keys(rare)) : chance.pick(often);
     trail.push(name);
-    const { layers, state, index, steps, live: { doc } } = history;
+    const { index, steps, live: { doc } } = history;
+    const were = seen();
     const settled = docEquals(doc, steps[index].doc);
     const before = { doc, head: steps[index].doc, index, length: steps.length };
     deepFreeze(doc);
-    sides.touched = new Set();
+    Object.assign(sides, { touched: new Set(), written: new Set(), crossed: new Set(), ordered: false, edit: null });
     const hidden = hiddenIn(doc);
     ops[name]();
+    const now = history.live.doc;
+    const { touched, written, crossed } = sides;
+    const isOrdered = ORDERS.has(name) || sides.ordered;
     expectSound(sides, report, fail);
     expectSlices(name, before, sides, report, fail);
     if (!LOSES_HIDDEN.has(name)) {
-      const exempt = TOUCHES.has(name) ? withTheirs(sides.touched, doc) : new Set();
-      expectHidden(hidden, history.live.doc, { exempt, same: !ALTERS_HIDDEN.has(name), frames: !CHANGES_FRAME.has(name) }, fail);
+      const exempt = withTheirs(touched, doc);
+      expectHidden(hidden, now, { exempt, written, same: !ALTERS_HIDDEN.has(name), frames: !CHANGES_FRAME.has(name) }, fail);
     }
     if (hidden.size && !LOSES_HIDDEN.has(name)) report.hidden += 1;
-    if (groups) {
-      if (!MAKES_GROUPS.has(name)) expectGroups(name, doc, history.live.doc, sides.touched, fail);
-      expectEmptyWrite(sides, fail);
+    if (!MAKES_GROUPS.has(name)) {
+      expectGroups(name, doc, now, { touched, made: sides.groups, isOrdered }, fail);
+      if (!isOrdered) expectOrders(doc, now, crossed, fail);
     }
-    expectCameraMargins(name, doc, history.live.doc, fail);
-    expectParents(name, doc, history.live.doc, fail);
-    if (SAME_OWN.has(name) && !(ownOf(history.live.doc).length === ownOf(doc).length && ownOf(doc).every((node, n) => node === ownOf(history.live.doc)[n]))) fail("one's own on the artboard are other nodes");
-    if (SAME_CHANGES.has(name) && frameOf(doc) && frameOf(history.live.doc)?.overrides !== frameOf(doc).overrides) fail("the changes of the template are others");
-    if (SAME_NODES.has(name) && photoOf(history.live.doc).children !== photoOf(doc).children) fail("the layers are other nodes");
-    if (SAME_LAYERS.has(name) && doc.artboards[0].children.length === 1 && history.layers !== layers) fail("the layers are another array");
-    if (SAME_STATE.has(name) && history.state !== state) fail("the state is another object");
-    if (NO_STEP.has(name) && settled && (history.index !== index || history.steps.length !== steps.length)) fail(`a step of nothing: ${difference(history.live.doc, doc)}`);
+    expectEmptyWrite(sides, i, fail);
+    expectCameraMargins(name, doc, now, fail);
+    expectParents(name, doc, now, crossed, fail);
+    // The very ones that were live, or those of the step, where they are the same: an undo on the
+    // way gives those.
+    const isLeft = (of) => {
+      const [is, was, heads] = [now, doc, before.head].map(of);
+      return sameOnes(is, was) || (sameOnes(is, heads) && valueEquals(is, was));
+    };
+    if (SAME_OWN.has(name) && !isLeft(ownOf)) fail("one's own on the artboard are other nodes");
+    if (SAME_CHANGES.has(name) && frameOf(doc) && frameOf(now) && !isLeft((one) => [frameOf(one)?.overrides])) fail("the changes of the template are others");
+    if (SAME_NODES.has(name) && !isLeft((one) => [photoOf(one).children])) fail("what is attached are other nodes");
+    if (SAME_SEEN.has(name)) {
+      const are = seen();
+      if (boardOf(doc).children.length === 1 && !sameOnes(are, were)) fail("what there is to see are other nodes");
+      // On the artboard they can be of another colour or in another place. One that is not is the
+      // same object (seenNodes.kept).
+      const other = were.find((node) => are.some((one) => one.id === node.id && one !== node && valueEquals(one, node)));
+      if (other) fail(`${other.id}, seen as it was, is another object`);
+    }
+    if (SAME_STATE.has(name) && !sameEditState(now, doc)) fail("the photo or the artboard is another object");
+    if (NO_STEP.has(name) && settled && (history.index !== index || history.steps.length !== steps.length)) fail(`a step of nothing: ${difference(now, doc)}`);
     report.steps += 1;
     if (history.steps.length === 80) report.atCap += 1;
     report.done.add(name);
+    const isChanged = !docEquals(now, doc);
+    counted(report, name, isChanged);
+    if (sides.edit) counted(report, `${name}:${sides.edit}`, isChanged);
   }
-  report.dragged += moved.dragged;
-  report.away += moved.away;
-  report.depths += moved.depths;
-  report.edges += moved.edges;
-  report.beyond += moved.beyond;
-  report.stale += moved.stale;
-  report.groupedOnPhoto += moved.groupedOnPhoto;
-  report.groupedOnBoard += moved.groupedOnBoard;
-  report.nested += moved.nested;
-  report.pasted += moved.pasted;
-  report.home += moved.home;
+  for (const what of Object.keys(moved)) if (what !== "fromPhoto") report[what] += moved[what];
   return { ...sides, ops: Object.keys(ops), fail };
 }

@@ -6,12 +6,12 @@ import { createGroup, createTextLayer, deepFreeze } from "../../../../shared/edi
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { boardOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { moveSiblings, setLocked, setShown } from "../doc/layerCommands";
 import { childrenOf, gathered, placeIn } from "../doc/nodeTree";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { BASE_STATE } from "../state/editorStateModel";
-import { createDefaultLayer, createStickerLayer } from "../textState";
+import { newText } from "../doc/newNodes";
+import { opened } from "../doc/testing/edit";
+import { attach, pictureOf } from "../doc/testing/overPhoto";
+import { EXIF } from "../doc/testing/todaysFrame";
 import LayerMenu from "./LayerMenu";
 import LayerRow from "./LayerRow";
 import { togglesSelection } from "../state/useLayerSelection";
@@ -29,23 +29,18 @@ vi.mock("../../../shortcuts/store", () => ({
   useShortcuts: () => 0, shortcutPlatform: () => "darwin", shortcutLabel: (id) => id, formatKeys: (keys) => keys,
 }));
 
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
 const t = (key) => key;
 const AT = { h: { edge: "left", d: 0.1 }, v: { edge: "top", d: 0.1 }, of: "parent" };
 
 // A photo in a template, a text and a sticker on it: its history.
 function history() {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const h = opened();
   h.applyTemplate(componentFromBuiltin({ id: "bar-full" }), { exif: EXIF["Canon R5"] });
-  h.commitLayers([
-    ...h.layers,
-    createDefaultLayer({ id: "a", text: "a", x: 0.5, y: 0.5, fontSize: 40 }),
-    createStickerLayer({ stickerPath: "data:image/png;base64,s", naturalWidth: 9, naturalHeight: 3, sourceLabel: "cat" }, { id: "s", x: 0.3, y: 0.4, scale: 0.1 }),
-  ]);
+  attach(
+    h,
+    { node: newText({ text: "a", fontSize: 40 }, { id: "a" }), at: { x: 0.5, y: 0.5 } },
+    { node: pictureOf({ src: "data:image/png;base64,s", natural: { w: 9, h: 3 }, name: "cat" }, { scale: 0.1 }, { id: "s" }), at: { x: 0.3, y: 0.4 } },
+  );
   return h;
 }
 
@@ -606,11 +601,11 @@ describe("the menu on a row", () => {
     expect(stateOn("photo").state).not.toHaveProperty("newVersion");
   });
 
-  // One rule, the history's (editHistory.copiesOf): what a Copy would copy nothing of is
+  // One rule, the history's (editHistory.canCopy): what a Copy would copy nothing of is
   // not offered.
   it("offers Copy where the edit's history copies something: not of an element hidden, nor of the template", () => {
     const h = history();
-    const canCopy = (ids) => h.copiesOf(ids).length > 0;
+    const { canCopy } = h;
     const copies = (ids) => menuStateOf(h.live.doc, ids, ids[0], false, canCopy, anyAction).can.copy;
     expect([copies(["a"]), copies(["s"]), copies(["frame/model"]), copies(["frame"]), copies(["photo", "artboard"])]).toEqual([true, true, true, false, false]);
     h.command((doc) => setShown(doc, ["frame/model"], false));

@@ -1,30 +1,32 @@
 // The render plan (renderPlan.js) of the documents of the save's corpus (testing/saveCorpus.js):
-// what it draws is what the save before it drew, in the order that save drew it, with the
-// same background, style, camera, edit and depth. Its whole pixels are its own (latticeOf):
-// the photo on whole pixels inside the file, the file the size its label says, the save
-// before's but where that was wrong.
+// what it draws is what the document shows, in the order it has it, with the document's
+// background, style, camera, edit and depth. Its whole pixels are its own (latticeOf):
+// the photo on whole pixels inside the file, the file the size its label says, that of the
+// save before the plan but where that was wrong.
 
 import { describe, expect, it } from "vitest";
 import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
-import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { affine, constrainCrop, d4Dims, d4FromLegacy, d4Matrix, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
+import { createBoardLayout } from "../doc/boardLayout";
 import { componentFromBuiltin } from "../doc/components";
+import { rotateArtboard } from "../doc/artboardCommands";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
-import { exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
+import { cameraOf, exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
 import { withChildren } from "../doc/nodeTree";
 import { photoDoc } from "../doc/photoDoc";
+import { seenLeaves } from "../doc/seenNodes";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { createTransition } from "../doc/transition";
-import { canvasActive, canvasMockupAsset, resolveCanvasPad } from "../imageMath";
+import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { mockupOutputScale } from "./mockupLayout";
 import { REGION_MAX_EDGE, drawOrder, drawnNodes, exportPixelsOf, imageOf, latticeOf, pictureCutOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 import { crowded, inGroups } from "./testing/groupedDocs";
 import { contentRect, getOutputDimensions } from "./testing/legacyCuts";
-import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
 
 const EXPORT = { kind: "export" };
@@ -35,65 +37,69 @@ const named = (name) => {
   return entries.get(name);
 };
 
-const transitionOf = (entry) => createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+const layoutsOf = (entry) => createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
 const sourcesOf = (entry, picture = entry.s1) => ({
   [photoOf(entry.doc).source.sid]: { ...picture, downsampled: entry.source === "downsampled" },
 });
-const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sources = sourcesOf(entry) } = {}) => (
-  planDocument(doc, transition.layoutOf(doc), EXPORT, { sources })
+const planOf = (entry, { layouts = layoutsOf(entry), doc = entry.doc, sources = sourcesOf(entry) } = {}) => (
+  planDocument(doc, layouts.layoutOf(doc), EXPORT, { sources })
 );
 
-/** The save before the plan (render/saveImage.js, the canvas path, until R2's C10) of an
- *  entry, from what the editor gave it (testing/legacySave.js): the output's size, the
- *  photo's box on it, the depth's softness. But for
- *  what the user moved wholly off the artboard, which it drew and the plan does not (R2's
- *  C6, question 8): its layers are those it drew of the rest. */
-function todays(entry, transition) {
-  const layout = transition.layoutOf(entry.doc);
-  const all = transition.layers(entry.doc);
-  const edit = legacySavedEdit({ state: transition.state(entry.doc), layers: all, depthFeather: featherOf(entry.doc), layout });
-  const layers = all.filter(({ id }) => !edit.offBoard.includes(id));
-  const { quarterTurns, normalizedCrop } = edit;
-  const [fullW, fullH] = quarterTurns % 2 ? [entry.s1.h, entry.s1.w] : [entry.s1.w, entry.s1.h];
+/** What there is to draw of an entry, read off its document and its layout and not off a
+ *  plan: what is seen, in the order it is drawn, but for what the user moved wholly
+ *  off the artboard (R2's C6, question 8); the turns, the crop, the background, the photo's
+ *  style, the camera and the depth's softness. And the whole pixels it had in the save
+ *  before the plan (the canvas path, until R2's C10; testing/legacyCuts.js), which the plan's
+ *  own are held against: the output's size and the photo's box on it. */
+function todays({ doc, s1 }, layouts) {
+  const layout = layouts.layoutOf(doc);
+  // A template's element is the template's, wherever it is.
+  const isAway = ({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`);
+  const nodes = seenLeaves(doc, layout).filter((node) => !isAway(node));
+  const { geometry, style } = photoOf(doc);
+  const { size: { pad: margins, aspect }, fill } = boardOf(doc);
+  const { quarterTurns, flipX, flipY, freeAngle, overflow } = legacyFromGeometry(geometry);
+  const normalizedCrop = getNormalizedCrop({ crop: geometry.crop, freeAngle, overflow });
+  const mockup = cameraOf(layout);
+  const padActive = canvasActive({ pad: margins, aspect, mockup });
+  const asset = canvasMockupAsset({ mockup });
+  const [fullW, fullH] = quarterTurns % 2 ? [s1.h, s1.w] : [s1.w, s1.h];
   const cut = contentRect(normalizedCrop, fullW, fullH);
-  const padActive = canvasActive({ pad: edit.canvasPad, aspect: edit.canvasAspect, mockup: edit.canvasMockup });
-  const asset = canvasMockupAsset({ mockup: edit.canvasMockup });
   let size = { w: cut.width, h: cut.height };
-  let rect = { x: 0, y: 0, width: cut.width, height: cut.height };
-  let outScale = 1;
+  let place = { x: 0, y: 0, ...size };
   if (padActive) {
     const short = Math.min(cut.width, cut.height);
-    const pad = edit.layoutPad ?? resolveCanvasPad({ pad: edit.canvasPad, aspect: edit.canvasAspect, mockup: edit.canvasMockup }, cut.width, cut.height);
-    const dims = getOutputDimensions({ width: fullW, height: fullH }, pad, normalizedCrop);
-    if (asset) outScale = mockupOutputScale(asset, edit.canvasMockup, cut.width, cut.height);
-    size = { w: Math.max(1, Math.round(dims.width * outScale)), h: Math.max(1, Math.round(dims.height * outScale)) };
-    rect = { x: pad.left * short * outScale, y: pad.top * short * outScale, width: cut.width * outScale, height: cut.height * outScale };
+    const dims = getOutputDimensions({ width: fullW, height: fullH }, layout.pad, normalizedCrop);
+    const k = asset ? mockupOutputScale(asset, mockup, cut.width, cut.height) : 1;
+    size = { w: Math.max(1, Math.round(dims.width * k)), h: Math.max(1, Math.round(dims.height * k)) };
+    place = { x: layout.pad.left * short * k, y: layout.pad.top * short * k, w: cut.width * k, h: cut.height * k };
   }
   return {
-    edit, layers, padActive, camera: padActive && asset ? edit.canvasMockup : null, size, cut, outScale,
-    place: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
-    depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1) ? { feather: edit.depthFeather } : null,
+    ids: nodes.map(({ id }) => id),
+    edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop },
+    padActive, fill, style: padActive ? style : null, camera: padActive && asset ? mockup : null,
+    depth: nodes.some(({ occlusion }) => occlusion && occlusion.z < 1) ? { feather: featherOf(doc) } : null,
+    size, place,
   };
 }
 
 describe("a document's render plan", () => {
-  // Until R2's C10 the plan was also held to the save before in its numbers, by that save's
-  // rule (latticeOf's "today"); its own are held below ("the plan's whole pixels").
+  // Its numbers are held below ("the plan's whole pixels") and, as they come out in a
+  // save's calls, by saveDocument.calls.test.js.
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`draws what the save before it drew, in its order, as it drew it: ${group}`, () => {
+    it(`draws what the document shows, in its order, as it says: ${group}`, () => {
       for (const entry of make()) {
-        const transition = transitionOf(entry);
-        const plan = planOf(entry, { transition });
+        const layouts = layoutsOf(entry);
+        const plan = planOf(entry, { layouts });
         const image = imageOf(plan);
-        const today = todays(entry, transition);
+        const today = todays(entry, layouts);
         const at = entry.name;
         // What is drawn, in the order it is drawn: the strong invariant of R2's C1.
-        expect(drawOrder(plan), at).toEqual(today.layers.map(({ id }) => id));
-        expect(plan.fill, at).toEqual({ drawn: today.padActive, bg: today.edit.canvasBg });
-        expect(image.style, at).toEqual(today.padActive ? today.edit.canvasPhoto : null);
+        expect(drawOrder(plan), at).toEqual(today.ids);
+        expect(plan.fill, at).toEqual({ drawn: today.padActive, fill: today.fill });
+        expect(image.style, at).toEqual(today.style);
         expect(plan.ops.find(({ op }) => op === "camera")?.spec ?? null, at).toEqual(today.camera);
-        const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = today.edit;
-        expect(image.source.edit, at).toEqual({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop });
+        expect(image.source.edit, at).toEqual(today.edit);
         // The depth goes with the photo, on the pixels the plan draws it with (R4's C7: the
         // save before put it by the crop's corner, today's), clipped to it in margins.
         const rect = { x: image.place.x, y: image.place.y, width: image.place.w, height: image.place.h };
@@ -110,9 +116,9 @@ describe("a document's render plan", () => {
     const docs = history.steps.map(({ doc }) => doc);
     expect(docs.length).toBeGreaterThan(20);
     for (const doc of docs) {
-      const transition = createTransition({ s1: photo.s1, blobs: history.blobs, env: () => env });
+      const layouts = createBoardLayout({ s1: photo.s1, blobs: history.blobs, env: () => env });
       const entry = { doc, s1: photo.s1, blobs: history.blobs, exif: null };
-      expect(drawOrder(planOf(entry, { transition }))).toEqual(todays(entry, transition).layers.map(({ id }) => id));
+      expect(drawOrder(planOf(entry, { layouts }))).toEqual(todays(entry, layouts).ids);
     }
   });
 
@@ -154,32 +160,33 @@ describe("a document's render plan", () => {
   it("has nothing in it that the user moved wholly off the artboard", () => {
     for (const name of ["layers/off-board", "layers/off-board-bare"]) {
       const entry = named(name);
-      const transition = transitionOf(entry);
-      const [away] = transition.layers(entry.doc);
-      expect(isOffBoard(transition.layoutOf(entry.doc), away.id), name).toBe(true);
-      const plan = planOf(entry, { transition });
+      const layouts = layoutsOf(entry);
+      const layout = layouts.layoutOf(entry.doc);
+      const [away] = seenLeaves(entry.doc, layout);
+      expect(isOffBoard(layout, away.id), name).toBe(true);
+      const plan = planOf(entry, { layouts });
       expect(drawOrder(plan), name).toEqual([]);
       expect(plan.need.masks, name).toEqual([]);
     }
     // The same text on the artboard is drawn.
     expect(drawOrder(planOf(named("layers/margin-text")))).toHaveLength(2);
     // What is attached to the photo is the photo's wherever it is, also wholly past the
-    // artboard's edge (e2e 141): the layout has no box of it (boardTransition.layoutOf), so
+    // artboard's edge (e2e 141): the layout has no box of it (boardLayout.js layoutOf), so
     // where the photo puts it says, by its words' width (the layout's measure). Without one
     // it is drawn, out of sight.
     const plain = named("layers/text-plain");
     const [words] = photoOf(plain.doc).children;
     const { measure } = corpusEnv(plain.exif);
     const at = (u) => mapAttached(plain.doc, (child) => ({ ...child, anchor: { u, v: 0.5 } }));
-    const drawn = (doc, more) => drawOrder(planDocument(doc, transitionOf(plain).layoutOf(doc), EXPORT, { sources: sourcesOf(plain), ...more }));
-    expect(isOffBoard(transitionOf(plain).layoutOf(at(1.9)), words.id)).toBe(false);
+    const drawn = (doc, more) => drawOrder(planDocument(doc, layoutsOf(plain).layoutOf(doc), EXPORT, { sources: sourcesOf(plain), ...more }));
+    expect(isOffBoard(layoutsOf(plain).layoutOf(at(1.9)), words.id)).toBe(false);
     expect(drawn(at(1.9), { measure })).toEqual([]);
     expect(drawn(at(1.9))).toEqual([words.id]);
     // Its words a little on the artboard still: drawn.
     expect(drawn(at(1.02), { measure })).toEqual([words.id]);
     const witness = named("layers/off-board-attached");
     expect(drawn(witness.doc, { measure })).toEqual([]);
-    expect(transitionOf(witness).offBoardOf(witness.doc)).toEqual(photoOf(witness.doc).children.map(({ id }) => id));
+    expect(layoutsOf(witness).offBoardOf(witness.doc)).toEqual(photoOf(witness.doc).children.map(({ id }) => id));
   });
 
   it("reads a smaller picture of the photo as a preview, which is no pixel-for-pixel copy", () => {
@@ -208,7 +215,7 @@ describe("a document's render plan", () => {
   // A slice is no target (R3): the export, cut into panels (saveDocument).
   it("is of an export, a thumbnail, a view or a layer alone, and there is no slice", () => {
     const entry = named("layers/text-plain");
-    const layout = transitionOf(entry).layoutOf(entry.doc);
+    const layout = layoutsOf(entry).layoutOf(entry.doc);
     const sources = sourcesOf(entry);
     for (const [target, refused] of [
       [{ kind: "slice" }, /there is no target "slice"/],
@@ -235,7 +242,7 @@ describe("a document's render plan", () => {
     for (const [group, make] of Object.entries({ ...GROUPS, ...marginGroups() })) {
       it(`is the export at the photo's own size times its scale: ${group}`, () => {
         for (const entry of make()) {
-          const layout = transitionOf(entry).layoutOf(entry.doc);
+          const layout = layoutsOf(entry).layoutOf(entry.doc);
           const sources = sourcesOf(entry);
           for (const scale of [1, 0.37, 0.05]) {
             const at = `${entry.name} at ${scale}`;
@@ -266,7 +273,7 @@ describe("a document's render plan", () => {
     for (const [group, make] of Object.entries({ ...GROUPS, ...marginGroups() })) {
       it(`at a width is the export saved at that width: ${group}`, () => {
         for (const entry of make()) {
-          const layout = transitionOf(entry).layoutOf(entry.doc);
+          const layout = layoutsOf(entry).layoutOf(entry.doc);
           const sources = sourcesOf(entry);
           const own = stageOwnWidthOf(entry.doc, layout, entry.s1);
           expect(own, entry.name).toBeGreaterThan(0);
@@ -307,7 +314,7 @@ describe("a document's render plan", () => {
 
     it("at a width is a whole number of px, 1 or more, and not a scale too", () => {
       const entry = named("frame/bar-id/3x2");
-      const layout = transitionOf(entry).layoutOf(entry.doc);
+      const layout = layoutsOf(entry).layoutOf(entry.doc);
       const sources = sourcesOf(entry);
       for (const [target, refused] of [
         [{ kind: "view", width: 0 }, /a width of whole px, 1 or more, not 0/],
@@ -326,7 +333,7 @@ describe("a document's render plan", () => {
     it("at a width without the photo's pixels is the photo's own, never the document's export", () => {
       const entry = named("frame/bar-id/3x2");
       const doc = patchBoard(entry.doc, { export: { ...boardOf(entry.doc).export, scale: { mode: "long-edge", px: 900 } } });
-      const layout = transitionOf(entry).layoutOf(doc);
+      const layout = layoutsOf(entry).layoutOf(doc);
       const { target: _w, ...drawn } = planDocument(doc, layout, { kind: "view", width: 700 }, { sources: {} });
       const { target: _s, ...asOwn } = planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: {} });
       expect(drawn.exportScale).toEqual({ mode: "native" });
@@ -339,7 +346,7 @@ describe("a document's render plan", () => {
     it("is the photo's own size times its scale, of a document saved at a width or a long edge", () => {
       for (const name of ["layers/lut-margins", "frame/bar-id/3x2", "frame/camera-screen/3x2/screen"]) {
         const entry = named(name);
-        const layout = transitionOf(entry).layoutOf(entry.doc);
+        const layout = layoutsOf(entry).layoutOf(entry.doc);
         const sources = sourcesOf(entry);
         for (const scale of [{ mode: "width", px: 1080 }, { mode: "long-edge", px: 900 }]) {
           const doc = patchBoard(entry.doc, { export: { ...boardOf(entry.doc).export, scale } });
@@ -371,7 +378,7 @@ describe("a document's render plan", () => {
     it("is one op, the photo's picture: no background, camera, node or depth, nothing encoded", () => {
       for (const name of ["layers/lut-margins", "layers/camera-stack-sticker", "layers/lut-text"]) {
         const entry = named(name);
-        const layout = transitionOf(entry).layoutOf(entry.doc);
+        const layout = layoutsOf(entry).layoutOf(entry.doc);
         const photo = photoOf(entry.doc);
         const exported = imageOf(planOf(entry));
         for (const target of [
@@ -380,7 +387,7 @@ describe("a document's render plan", () => {
           const at = `${name} ${target.stage}`;
           const plan = planDocument(entry.doc, layout, { kind: "layer", ...target }, { sources: sourcesOf(entry) });
           expect(plan.ops.map(({ op }) => op), at).toEqual(["image"]);
-          expect(plan.fill, at).toEqual({ drawn: false, bg: null });
+          expect(plan.fill, at).toEqual({ drawn: false, fill: null });
           expect(plan.encode, at).toBeNull();
           expect(drawOrder(plan), at).toEqual([]);
           const image = imageOf(plan);
@@ -524,13 +531,13 @@ describe("a document's render plan", () => {
   describe("of a thumbnail", () => {
     const SMALL = { w: 240, h: 160 };
     const thumbnailOf = (entry, { doc = entry.doc, maxEdge } = {}) => (
-      planDocument(doc, transitionOf(entry).layoutOf(doc), { kind: "thumbnail", maxEdge }, { sources: sourcesOf(entry, SMALL) })
+      planDocument(doc, layoutsOf(entry).layoutOf(doc), { kind: "thumbnail", maxEdge }, { sources: sourcesOf(entry, SMALL) })
     );
     const exportScaled = (doc, scale) => patchBoard(doc, { export: { ...boardOf(doc).export, scale } });
 
     it("is the picture's own size, the export's at its native scale, whatever scale the export has", () => {
       const entry = named("frame/bar-id/3x2");
-      const native = planDocument(entry.doc, transitionOf(entry).layoutOf(entry.doc), EXPORT, { sources: sourcesOf(entry, SMALL) });
+      const native = planDocument(entry.doc, layoutsOf(entry).layoutOf(entry.doc), EXPORT, { sources: sourcesOf(entry, SMALL) });
       const plan = thumbnailOf(entry);
       expect(imageOf(plan)).toMatchObject({ k: 1, place: { w: SMALL.w, h: SMALL.h } });
       expect(plan.size.h).toBeGreaterThan(SMALL.h);
@@ -564,13 +571,21 @@ describe("a document's render plan", () => {
   // they are given to the plan as they are.
   it("refuses a group cut to its box, which nothing draws yet, wherever it is", () => {
     const entry = named("layers/margin-text");
-    const layout = transitionOf(entry).layoutOf(entry.doc);
+    const layout = layoutsOf(entry).layoutOf(entry.doc);
     const clip = createGroup({ id: "cut", kind: "clip" });
     const onBoard = setBoardChildren(entry.doc, [...boardOf(entry.doc).children, createGroup({ id: "g", children: [clip] })]);
     const onPhoto = withChildren(entry.doc, photoOf(entry.doc).id, [...photoOf(entry.doc).children, clip]);
     for (const doc of [onBoard, onPhoto]) {
       expect(() => planDocument(doc, layout, EXPORT, { sources: sourcesOf(entry) })).toThrow(/"cut" is a group cut to its box/);
     }
+  });
+
+  it("draws the background of an artboard turned the other way round, which has no margins but its ratio's", () => {
+    const entry = named("edge/4032x3024/crop");
+    expect(planOf(entry).fill.drawn).toBe(false);
+    const turned = rotateArtboard(entry.doc, layoutsOf(entry).layoutOf(entry.doc));
+    expect(boardOf(turned).size.aspect).toEqual({ w: expect.any(Number), h: expect.any(Number) });
+    expect(planOf(entry, { doc: turned }).fill.drawn).toBe(true);
   });
 
   it("draws the artboard in the order of the tree, the photo where it is", () => {
@@ -663,11 +678,11 @@ describe("the plan's whole pixels", () => {
   for (const [group, make] of Object.entries(GROUPS)) {
     it(`put the photo on whole pixels inside the file, the size the label says, today's but where it was wrong: ${group}`, () => {
       for (const entry of make()) {
-        const transition = transitionOf(entry);
-        const layout = transition.layoutOf(entry.doc);
-        const plan = planOf(entry, { transition });
+        const layouts = layoutsOf(entry);
+        const layout = layouts.layoutOf(entry.doc);
+        const plan = planOf(entry, { layouts });
         const image = imageOf(plan);
-        const today = todays(entry, transition);
+        const today = todays(entry, layouts);
         const at = entry.name;
         const { place, size } = { place: image.place, size: plan.size };
         const sides = sidesOf({ size, place });
@@ -1028,8 +1043,8 @@ describe("the plan's whole pixels", () => {
     const off = [];
     for (const entry of Object.values(GROUPS).flatMap((make) => make())) {
       for (const shrink of [1, 0.37]) {
-        const transition = transitionOf(entry);
-        const image = imageOf(planDocument(entry.doc, transition.layoutOf(entry.doc), EXPORT, { sources: sourcesOf(entry), shrink }));
+        const layouts = layoutsOf(entry);
+        const image = imageOf(planDocument(entry.doc, layouts.layoutOf(entry.doc), EXPORT, { sources: sourcesOf(entry), shrink }));
         const { quarterTurns, flipX, flipY, freeAngle } = image.source.edit;
         const { w: W, h: H } = image.s1;
         const cut = cutOut(image.source.cut, freeAngle);

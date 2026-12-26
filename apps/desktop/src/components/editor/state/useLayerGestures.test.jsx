@@ -6,10 +6,10 @@ import { act, StrictMode, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { photoOf, setNodeFields, setOcclusion } from "../doc/commands";
+import { newText } from "../doc/newNodes";
 import { placeIn, topmost } from "../doc/nodeTree";
+import { S1, margins, put } from "../doc/testing/edit";
 import { measure, stubbedDocument } from "../doc/testing/todaysFrame";
-import { createDefaultLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 import { useLayerGestures } from "./useLayerGestures";
@@ -43,7 +43,7 @@ const nodeOf = (id) => placeIn(doc(), id).node;
 const sideOf = (id) => placeIn(doc(), id).side;
 const u = (id) => nodeOf(id).anchor.u;
 const at = () => [h.historyIndex, h.history.length];
-const text = (id, more) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5, fontSize: 40, ...more });
+const text = (id, more) => newText({ text: id, fontSize: 40, ...more }, { id });
 
 // A photo with two texts on it and one in the margin under it.
 beforeEach(() => {
@@ -51,9 +51,12 @@ beforeEach(() => {
   begun = 0;
   root = createRoot(stubDocument());
   act(() => root.render(<StrictMode><Host /></StrictMode>));
-  run(() => h.seed(BASE_STATE, { s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } }));
-  run(() => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.5, left: 0 } } }));
-  run(() => h.commitLayers(() => [text("a"), text("b", { x: 0.3 }), text("own", { y: 1.25 })], { onBoard: ["own"] }));
+  run(() => h.seed({ s1: S1, source: { assetId: 1, path: "/a.jpg" } }));
+  run(() => margins(h, { bottom: 0.5 }));
+  // `own` in the middle of the margin, as large as the two are on the photo.
+  run(() => put(h, [
+    text("a", { anchor: { u: 0.5, v: 0.5 } }), text("b", { anchor: { u: 0.3, v: 0.5 } }), text("own", { at: [0.5, 1.25 / 1.5], fontSize: 60 }),
+  ]));
 });
 afterEach(() => {
   act(() => root.unmount());

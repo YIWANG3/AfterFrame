@@ -1,14 +1,18 @@
 // The LUT's part of the test api (editorTestApi.js), whose chunk it is in: loaded with
 // the launchers' flag only. `h` is the editor's bag; `h.lutTool`, what useLutTool gives.
 
+import { lutOf } from "../../../src/components/editor/doc/canvasCommands";
+import { photoOf } from "../../../src/components/editor/doc/commands";
 import { lutPoolInfo } from "./lut/lutPool";
 
+const lutIn = ({ doc }) => lutOf(photoOf(doc).adjustments);
+
 export const lutTestApi = {
-  getLutState: ({ editorStateRef, sourcePath, lutTool: { library, errors, grading, base, gradedTransformed, gradedId, gradedRevision, versionOf } }) => ({
-    lut: editorStateRef.current.lut,
+  getLutState: ({ editRef, sourcePath, lutTool: { library, errors, grading, base, gradedTransformed, gradedId, gradedRevision, versionOf } }) => ({
+    lut: lutIn(editRef.current),
     // Graded with the LUT chosen now, by its file as the library has it (a switch,
     // or another file in its place, shows the previous one until the new grade lands).
-    gradedReady: !!gradedTransformed && gradedId === editorStateRef.current.lut?.id && gradedRevision === versionOf(gradedId),
+    gradedReady: !!gradedTransformed && gradedId === lutIn(editRef.current)?.id && gradedRevision === versionOf(gradedId),
     grading,
     base,
     sourcePath,

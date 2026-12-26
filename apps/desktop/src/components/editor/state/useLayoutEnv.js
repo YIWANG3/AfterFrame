@@ -14,8 +14,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { nextTask } from "../../../utils/nextTask";
 import { naturalSize } from "../doc/bindings";
+import { layOutColoured } from "../doc/boardLayout";
 import { boardOf } from "../doc/commands";
-import { withColors } from "../doc/frameColors";
 import { needsResources, resolveArtboard } from "../doc/layout";
 import { sampledBoard } from "../doc/sampledBoard";
 import { fontLoaded } from "../fontFaces";
@@ -31,8 +31,6 @@ import { loadedFonts, useFrameResources } from "./useFrameResources";
 const SETTLE_LIMIT_MS = 10_000;
 
 const NOTHING = Promise.resolve();
-
-const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc, env), env);
 
 // What to wait for until the logos read are the ones laid out; null when they are.
 const untilShown = (at, holdingRef) => (at.logos === at.resources.logos ? null : holdingRef.current ?? NOTHING);

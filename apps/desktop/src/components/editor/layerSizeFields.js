@@ -1,10 +1,9 @@
-// The sizes in a text or sticker layer's style, all in one unit: 1/1920 of the
-// width of what the layer is laid out on (the photo as stored, the composed
-// output as shown or saved). Whatever changes that width rescales every one of
-// them, or a glow drifts away from the text it is around. Everything that
-// moves a layer between bases (imageMath, saveImage, doc/legacyLayers) or keeps it
-// in a template (frameUserTemplates) reads this one table, which is the
-// document's: a sticker is an image layer there.
+// The sizes in the style of a node, or of a layer of a stored template of the user's
+// (doc/templateLayers.js), all in one unit: 1/1920 of the width of what it is laid out on.
+// Whatever changes that width rescales every one of them, or a glow drifts away from the text
+// it is around. What keeps a layer in a template (frameUserTemplates) or takes it out of one
+// (doc/resolveInstance.js) reads this one table, which is the document's: a sticker is an
+// image layer there.
 
 import { LAYER_SIZE_FIELDS as DOC_SIZE_FIELDS } from "../../../shared/editDocument.mjs";
 
@@ -17,7 +16,8 @@ export const LAYER_SIZE_FIELDS = {
 
 // What the renderers draw for a layer without the field.
 const DEFAULT_SIZE = { glowBlur: 24 };
-const DEFAULT_STICKER_SCALE = 0.4;
+/** How wide a picture is drawn that says nothing of it: a fraction of the photo's width. */
+export const DEFAULT_PICTURE_SCALE = 0.4;
 
 /** The size fields of a layer's style (none for an overlay). */
 export function sizeFieldsOf(layer) {
@@ -34,6 +34,6 @@ export function layerSize(layer, field) {
 export function scaledSizes(layer, k) {
   const patch = {};
   for (const field of sizeFieldsOf(layer)) patch[field] = layerSize(layer, field) * k;
-  if (layer.type === "sticker") patch.scale = (layer.scale ?? DEFAULT_STICKER_SCALE) * k;
+  if (layer.type === "sticker") patch.scale = (layer.scale ?? DEFAULT_PICTURE_SCALE) * k;
   return patch;
 }

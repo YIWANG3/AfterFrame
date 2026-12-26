@@ -30,22 +30,22 @@ test("a picture from the visitor's own files goes on the artboard, comes back af
   };
   await choose({ name: "Broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("this is no picture") });
   await expect(page.getByTestId("toast-card").filter({ hasText: "That picture could not be read" })).toContainText("Broken.jpg");
-  expect((await state(page)).layers).toEqual([]);
+  expect((await state(page)).leaves).toEqual([]);
 
   // 600 × 400 in its file, red on the left: 400 × 600 as it is shown, red above.
   const picture = await sharp({ create: { width: 600, height: 400, channels: 3, background: "#dc1414" } })
     .composite([{ input: { create: { width: 300, height: 400, channels: 3, background: "#1414dc" } }, left: 300, top: 0 }])
     .withMetadata({ orientation: 6 }).jpeg({ quality: 95 }).toBuffer();
   await choose({ name: "Turned.jpg", mimeType: "image/jpeg", buffer: picture });
-  await expect.poll(async () => (await state(page)).layers.length).toBe(1);
-  const { layers: [layer], selectedIds, panel } = await state(page);
-  expect(layer).toMatchObject({ naturalWidth: 400, naturalHeight: 600 });
+  await expect.poll(async () => (await state(page)).leaves.length).toBe(1);
+  const { leaves: [layer], selectedIds, panel } = await state(page);
+  expect(layer).toMatchObject({ natural: { w: 400, h: 600 } });
   expect({ selectedIds, panel }).toEqual({ selectedIds: [layer.id], panel: "layer" });
   await expect(page.locator(`[data-layer-row="${layer.id}"]`)).toContainText("Turned");
 
   for (const [key, count] of [["ControlOrMeta+z", 0], ["ControlOrMeta+Shift+z", 1]]) {
     await page.keyboard.press(key);
-    await expect.poll(async () => (await state(page)).layers.length).toBe(count);
+    await expect.poll(async () => (await state(page)).leaves.length).toBe(count);
   }
 
   const download = page.waitForEvent("download");

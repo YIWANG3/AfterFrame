@@ -8,7 +8,7 @@ import { Cannabis } from "lucide-react";
 // Cut Out Subject, a page of the photo's (manifest `editorTool`).
 export const Panel = lazy(() => import("./StickerPanel.jsx"));
 export { useStickerTool as useTool } from "./useStickerTool";
-// What the panel's onPlace is given, as the node of a layer.
+// What the panel's onPlace is given, as a node on the photo.
 export { cutoutNode } from "./cutoutLayer";
 export { default as Overlay } from "./StickerRegionOverlay.jsx";
 

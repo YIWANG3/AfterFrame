@@ -12,8 +12,6 @@ const EDGES = ["top", "right", "bottom", "left"];
 // The same ratio but for the last digits, which a ratio of R loses.
 const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
 
-const ratioOf = (aspect) => (aspect && typeof aspect === "object" ? aspect.w / aspect.h : aspectRatioOf(aspect));
-
 /**
  * The artboard's size with no ratio of its own, of its layout (doc/layout.js): the photo,
  * the margins the user gave, and the camera's body around it, which is all the margins
@@ -32,7 +30,7 @@ function hugged(doc, layout) {
   const board = boardOf(doc);
   if (board.size.mode !== "hug" || !layout?.photo) throw new RangeError("Only an artboard that hugs its photo has a ratio to turn");
   const bare = bareSize(doc, layout);
-  const own = ratioOf(board.size.aspect);
+  const own = aspectRatioOf(board.size.aspect);
   return { board, bare, ratio: own > 0 ? own : bare.w / bare.h };
 }
 
@@ -94,16 +92,16 @@ function isTurnedPhoto(doc, layout) {
 export function followTurn(after, known, layoutOf) {
   const { size } = boardOf(after);
   if (size.mode !== "hug" || size.aspect == null) return after;
-  const ratio = ratioOf(size.aspect);
-  const sameRatio = (doc) => doc && boardOf(doc).size.aspect != null && near(ratioOf(boardOf(doc).size.aspect), ratio);
+  const ratio = aspectRatioOf(size.aspect);
+  const sameRatio = (doc) => doc && boardOf(doc).size.aspect != null && near(aspectRatioOf(boardOf(doc).size.aspect), ratio);
   const from = known.find(sameRatio);
   if (!from || !isTurnedPhoto(from, layoutOf(from))) return after;
   const layout = layoutOf(after);
   if (!layout?.photo) return after;
-  // The same ratio, as numbers or as a string (a write of the legacy state makes one of
-  // the other), is left as it is: else a write of nothing would be a step.
+  // The same ratio, as numbers or as a string, is left as it is: else a write of nothing would
+  // be a step.
   const next = turnedOf(bareSize(after, layout));
-  if (next && near(ratioOf(next), ratio)) return after;
+  if (next && near(aspectRatioOf(next), ratio)) return after;
   return patchBoard(after, { size: { ...size, aspect: next } });
 }
 

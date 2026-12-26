@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy } from "../../../shared/editGeometry.mjs";
 import { createBlobStore } from "../../../src/components/editor/doc/blobStore";
-import { addAttached, photoOf } from "../../../src/components/editor/doc/commands";
-import { attachedFromLegacy } from "../../../src/components/editor/doc/legacyLayers";
-import { PHOTO_ID, photoDoc } from "../../../src/components/editor/doc/photoDoc";
-import { shownBasisOf, storedFramesOf } from "../../../src/components/editor/doc/shownBasis";
-import { createTransition } from "../../../src/components/editor/doc/transition";
+import { createBoardLayout } from "../../../src/components/editor/doc/boardLayout";
+import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
+import { attachInMiddle, attachNode, newPicture, newText } from "../../../src/components/editor/doc/newNodes";
+import { photoDoc } from "../../../src/components/editor/doc/photoDoc";
+import { pictureRef } from "../../../src/components/editor/doc/pictures";
+import { opened } from "../../../src/components/editor/doc/testing/edit";
 import { CANVAS_LIMIT, fitsCanvas } from "../../../src/components/editor/render/canvasLimit";
 import { drawablesOf } from "../../../src/components/editor/render/drawables";
 import { imageOf, planDocument } from "../../../src/components/editor/render/renderPlan";
 import { regionPlanOf } from "../../../src/components/editor/render/renderPhotoRegion";
 import { recorder } from "../../../src/components/editor/render/testing/recordingContext";
-import { createStickerLayer } from "../../../src/components/editor/textState";
 import { cutoutNode, cutoutPixels, placementOf } from "./cutoutLayer";
 
 const made = vi.hoisted(() => ({ loadImage: null, encodeCanvas: null, inMemoryCopy: null }));
@@ -62,13 +62,13 @@ function found({ s1 = S1, region = null, ...held }, { atCorner = false, share = 
 // The document of the photo held so with the cut-out on it, and what a save of it draws.
 function saved({ s1, geometry, pad = null }, placed) {
   const blobs = createBlobStore();
-  const transition = createTransition({ s1, blobs, env: () => ({ measure: () => 10, renditions: { s1 } }) });
+  const { layoutOf, contextOf } = createBoardLayout({ s1, blobs, env: () => ({ measure: () => 10, renditions: { s1 } }) });
   const bare = photoDoc({ s1, photo: { geometry }, ...(pad && { size: { pad } }) });
-  const view = shownBasisOf({ geometry, s1, layout: transition.layoutOf(bare) });
-  const node = cutoutNode({ dataUrl: "data:image/png;base64,AAAA", name: "cat", ...placed }, { blobs, geometry, s1, view });
-  const doc = addAttached(bare, { layerId: PHOTO_ID, node });
-  const plan = planDocument(doc, transition.layoutOf(doc), { kind: "export" }, { sources: { s1: { ...s1, downsampled: false } } });
-  return { doc, plan, drawn: drawablesOf(plan, { blobs }), blobs, view, node };
+  const ctx = contextOf(bare);
+  const node = cutoutNode({ dataUrl: "data:image/png;base64,AAAA", name: "cat", ...placed }, { id: "cut", blobs, ctx });
+  const doc = attachNode(bare, node);
+  const plan = planDocument(doc, layoutOf(doc), { kind: "export" }, { sources: { s1: { ...s1, downsampled: false } } });
+  return { doc, plan, drawn: drawablesOf(plan, { blobs }), blobs, node, bare, ctx };
 }
 
 const cornersOf = ({ w, h }) => [[0, 0], [w, 0], [w, h], [0, h]];
@@ -155,19 +155,30 @@ describe("where a found subject goes", () => {
 });
 
 describe("the layer", () => {
-  it("is a new sticker, of these pixels at this place, on top of what is on the photo", () => {
+  it("is a new picture of this id, of these pixels at this place, on top of what is on the photo", () => {
     const at = found({ normalizedCrop: CROP, quarterTurns: 1 });
     const placed = placementOf(at);
-    const { doc, node, blobs, view } = saved(at, placed);
+    const { doc, node, blobs, bare, ctx } = saved(at, placed);
     expect(photoOf(doc).children).toEqual([node]);
     expect(blobs.get(node.source.sha1)).toBe("data:image/png;base64,AAAA");
-    expect(node).toMatchObject({ type: "image", name: "cat", natural: placed.natural, anchor: placed.anchor, scale: placed.scale, occlusion: null });
+    expect(node).toMatchObject({ id: "cut", type: "image", name: "cat", natural: placed.natural, anchor: placed.anchor, scale: placed.scale, occlusion: null });
     // Nothing but the place is its own: the look is that of one of the library's put on the photo.
-    const [plain] = view.fromDisplay([createStickerLayer({ stickerPath: "data:image/png;base64,AAAA", sourceLabel: "cat" })]);
-    const sticker = attachedFromLegacy(plain, storedFramesOf(at.geometry, at.s1), { blobs });
-    expect(node.id).not.toBe(sticker.id);
+    const library = { source: pictureRef("data:image/png;base64,AAAA", blobs), name: "cat", natural: { w: 1, h: 1 } };
+    const [sticker] = photoOf(attachInMiddle(bare, newPicture(library, { scale: 0.2 }, { id: "library" }), ctx)).children;
     expect(node.shadowBlur).not.toBe(20);
     expect({ ...node, id: "", anchor: 0, scale: 0, natural: 0 }).toEqual({ ...sticker, id: "", anchor: 0, scale: 0, natural: 0 });
+  });
+
+  // With a step the store lets go of what no document has (doc/editHistory.pixels.test.js).
+  it("has its pixels where a panel's change waits as it is put in: it is made once that is a step", () => {
+    const h = opened();
+    h.command((doc) => attachInMiddle(doc, newText({ text: "t" }, { id: "t" }), h.contextOf(doc)));
+    const cut = { dataUrl: "data:image/png;base64,AAAA", natural: { w: 90, h: 60 }, anchor: { u: 0.4, v: 0.6 }, scale: 0.2, name: "cat" };
+    const { index } = h;
+    h.commandCoalesced("t:opacity", (doc) => setNodeFields(doc, "t", { opacity: 40 }));
+    h.command((doc) => attachNode(doc, cutoutNode(cut, { id: "cut", blobs: h.blobs, ctx: h.contextOf(doc) })));
+    const node = photoOf(h.live.doc).children.at(-1);
+    expect([h.index - index, node.id, h.blobs.get(node.source.sha1)]).toEqual([2, "cut", cut.dataUrl]);
   });
 });
 

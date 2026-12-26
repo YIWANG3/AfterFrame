@@ -33,8 +33,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { docEquals } from "../../../../shared/editDocument.mjs";
+import { backgroundMode, lutOf } from "../doc/canvasCommands";
 import { patchBoard, photoOf } from "../doc/commands";
-import { fillToLegacy, lutToLegacy } from "../doc/legacy";
 import { sliceInputsOf } from "../doc/slices";
 import { loadMockupImage } from "../mockups";
 import { blockToS1 } from "../render/blockDecode";
@@ -63,15 +63,15 @@ const longOf = (plan) => (plan?.size ? Math.max(plan.size.w, plan.size.h) : 0);
  * is drawn from a sharp picture of the photo, R3's threshold: the photo is cropped and the
  * preview, planned at its own size, would draw the artboard under half of `long`.
  * @param {object} options  long, preview, source (the full-size picture, or null),
- *   measure, blobs, pictureSize (the layout's env's, as the save has them)
+ *   measure, pictureSize (the layout's env's, as the save has them)
  * @returns {{ plan, scale, s1, sharp } | null}  null without a size
  */
-export function stagePlanOf(doc, layout, { long, preview, source = null, measure = null, blobs = null, pictureSize }) {
+export function stagePlanOf(doc, layout, { long, preview, source = null, measure = null, pictureSize }) {
   if (!doc || !layout || !(long > 0)) return null;
   const s1 = sizeOf(source) ?? sizeOf(preview);
   if (!s1) return null;
   const { sid } = photoOf(doc).source;
-  const env = { measure, blobs, pictureSize };
+  const env = { measure, pictureSize };
   const viewAt = (scale) => planDocument(doc, layout, { kind: "view", scale }, { sources: { [sid]: s1 }, ...env });
   const native = longOf(viewAt(1));
   if (!native) return null;
@@ -220,11 +220,11 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
   // what strength, of which version of its file (lutVersion); graded where there is the
   // save's step to grade with, as the save is. The window view's palette only where the
   // background is of it and the picture is not graded: a graded picture's are its own.
-  const lutNow = bare ? lutToLegacy(photoOf(bare).adjustments ?? []) : null;
+  const lutNow = bare ? lutOf(photoOf(bare).adjustments ?? []) : null;
   const lutKey = lutNow && lutNow.strength > 0 && grader
     ? `${lutNow.id}:${lutVersion?.(lutNow.id) ?? "?"}@${lutNow.strength}`
     : null;
-  const usesPalette = !!bare && fillToLegacy(bare.artboards[0]?.fill)?.mode === "palette";
+  const usesPalette = !!bare && backgroundMode(bare.artboards[0]?.fill) === "palette";
   const shownPalette = usesPalette && !lutKey ? palette : null;
   const key = useMemo(
     () => (bare && layout && long ? { bare, layout, long, preview, source, depth, grader, pictures, palette: shownPalette, lutKey } : null),
@@ -253,14 +253,14 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       setSoft(null);
     };
     (async () => {
-      const made = stagePlanOf(key.bare, key.layout, { long: key.long, preview: key.preview, source: key.source, measure, blobs, pictureSize });
+      const made = stagePlanOf(key.bare, key.layout, { long: key.long, preview: key.preview, source: key.source, measure, pictureSize });
       if (!made) throw new Error("the artboard has no size to draw");
       const { plan, s1 } = made;
       const image = imageOf(plan);
       // Under a LUT every picture is of the photo cut and straightened at that picture's own
       // pixels, then graded by the save's step (cutPicture), as each panel is (#615): kept by
       // what it is of, the edit, the cut and the LUT, in the view store.
-      const gradeStep = key.lutKey ? key.grader(lutToLegacy(image.adjust)) : null;
+      const gradeStep = key.lutKey ? key.grader(lutOf(image.adjust)) : null;
       const previewPicture = key.preview ? {
         base: key.preview, graded: null, toS1: affine.scale(s1.w / key.preview.width, s1.h / key.preview.height),
       } : null;
@@ -377,7 +377,7 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       if (softPicture) {
         const t0 = performance.now();
         const softPlan = stagePlanOf(key.bare, key.layout, {
-          long: Math.max(1, Math.round(key.long * SOFT_SCALE)), preview: key.preview, source: key.source, measure, blobs, pictureSize,
+          long: Math.max(1, Math.round(key.long * SOFT_SCALE)), preview: key.preview, source: key.source, measure, pictureSize,
         })?.plan ?? plan;
         const canvas = drawWith(softPicture, assets, softPlan);
         softMsRef.current = performance.now() - t0;

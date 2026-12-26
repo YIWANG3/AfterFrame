@@ -8,15 +8,21 @@ import { testHooks } from "../../testHooks";
 import { createTestHooks } from "../../testing/createTestHooks";
 import { testHooksInPlace } from "../../testing/testHooksInPlace";
 import { affine, geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { setBackground, setLut, setMargins } from "./doc/canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "./doc/commands";
-import { componentFromBuiltin } from "./doc/components";
+import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { createEditHistory } from "./doc/editHistory";
 import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
-import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
-import { EXIF, envOf } from "./doc/testing/todaysFrame";
+import { deleteNodes } from "./doc/layerCommands";
+import { anchorFrames, attachedAt, newPicture, newText, turnedWidth } from "./doc/newNodes";
+import { scaledNodeSizes } from "./doc/nodeSizes";
 import { gathered } from "./doc/nodeTree";
-import { artboardLayersOf, asWritten, createEditorTestApi, framedLike, nodesOf, withUnseen } from "./editorTestApi";
+import { UPRIGHT } from "./doc/photoDoc";
+import { UNKNOWN_CAMERA } from "./doc/testing/boardEdit";
+import { put, withGeometry } from "./doc/testing/edit";
+import { EXIF, envOf, savedTemplate } from "./doc/testing/todaysFrame";
+import { artboardLayersOf, createEditorTestApi, framedLike, nodesOf } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds, layersInset } from "./imageMath";
 import { depthPlacement } from "./render/depthProjection";
@@ -25,9 +31,7 @@ import { drawLayersOnCanvas } from "./render/drawLayers";
 import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
 import { recorder } from "./render/testing/recordingContext";
-import { editOf, screenCrop } from "./state/cropGestures";
-import { BASE_STATE } from "./state/editorStateModel";
-import { createDefaultLayer } from "./textState";
+import { screenCrop } from "./state/cropGestures";
 
 // The methods over a bag of handles, or over what `latest` gives of it now.
 const buildEditorTestApi = (bag, latest = () => bag, hooks = createTestHooks()) => createEditorTestApi(latest, hooks);
@@ -69,6 +73,18 @@ const CROP = { x: 0.25, y: 0.5, width: 0.5, height: 0.25 };
 const frames = (geometry = {}) => makeFrames(geometryFromLegacy({ normalizedCrop: CROP, ...geometry }), { s1: { w: 4000, h: 2000 } });
 const BOX = { x: 800, y: 900, w: 2400, h: 700 };
 const ref = (current = null) => ({ current });
+
+// The history of a photo nothing is done to, and the crop tool's zoom as it is by then.
+function opening(s1, options) {
+  let view = { zoom: 1 };
+  const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, options);
+  edits.seed({ s1, source: { assetId: 7, path: "/a.jpg" } });
+  return { edits, viewNow: () => view };
+}
+const geometryRefOf = (edits) => ({ get current() { return photoOf(edits.live.doc).geometry; } });
+const text = (id, look) => newText({ text: id, ...look }, { id });
+// One of the user's under the photo, in the margin of a template's bar.
+const inTheBar = (id, { x = 0.5, ...look } = {}) => ({ ...text(id, { fontSize: 20, ...look }), at: [x, 0.95] });
 
 // The stage's picture of the photo (PlanCanvas) without a frame: what is drawn on it, the
 // sharp raster in its box of the photo by default, or the whole preview.
@@ -197,29 +213,37 @@ describe("sampleDisplayPixel", () => {
 
 describe("the crop", () => {
   const SIZE = { width: 1440, height: 860 };
-  const STATE = { ...BASE_STATE, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
-  const opened = (patch = {}) => {
+  const TILTED = { ...UPRIGHT, angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const cropped = () => {
+    const { edits } = opening({ w: 6000, h: 4000 });
+    edits.record(withGeometry(TILTED));
+    return edits;
+  };
+  const opened = (patch = {}, edits = cropped()) => {
     const handles = {
-      lutTool: {}, stickerTool: {}, itemKey: 7, editBegun: true,
-      editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), displayLayers: [], selectedIds: [],
-      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(BASE_STATE), historyRef: ref([{}, {}]), historyIndexRef: ref(1),
+      lutTool: {}, stickerTool: {}, editBegun: true,
+      editRef: { get current() { return edits.live; } }, geometryRef: geometryRefOf(edits), shownNodes: [], selectedIds: [],
+      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(true),
+      historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
       previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
     };
     handles.setCropView = (next) => { handles.cropViewRef.current = next; };
     return buildEditorTestApi(handles, () => handles);
   };
-  const on = (state, zoom, preview) => screenCrop(editOf(state, { zoom }), preview, getBasePlacement(SIZE, preview));
+  const on = ({ crop, angle }, zoom, preview) => screenCrop({ crop, angle, zoom }, preview, getBasePlacement(SIZE, preview));
 
   it("is of the state as it is now, not of the one last rendered", () => {
-    const handles = { editorStateRef: ref(STATE), cropViewRef: ref({ zoom: 1 }) };
-    const api = opened(handles);
-    const { freeAngle, ...px } = on(STATE, 1, { width: 2200, height: 1467 });
-    expect(api.getState()).toMatchObject({ ...px, freeAngle, crop: STATE.crop, hasCrop: true });
-    const turned = { ...STATE, quarterTurns: 3, freeAngle: 0 };
-    handles.editorStateRef.current = turned;
+    const edits = cropped();
+    const api = opened({}, edits);
+    const { angle, ...px } = on(TILTED, 1, { width: 2200, height: 1467 });
+    expect(px.cropRect).toMatchObject({ width: expect.any(Number), height: expect.any(Number) });
+    expect(api.getState()).toMatchObject({ ...px, photo: { geometry: { angle, crop: TILTED.crop } } });
+    const turned = { ...TILTED, orient: { q: 3, flop: false }, angle: 0 };
+    edits.apply(withGeometry(turned));
     api.setView({ zoom: 2.5 });
     const now = api.getState();
-    expect(now).toMatchObject({ ...on(turned, 2.5, { width: 1467, height: 2200 }), crop: turned.crop, hasCrop: true, imageZoom: 2.5 });
+    const { angle: none, ...turnedPx } = on(turned, 2.5, { width: 1467, height: 2200 });
+    expect(now).toMatchObject({ ...turnedPx, photo: { geometry: { orient: { q: 3 }, angle: none, crop: turned.crop } }, imageZoom: 2.5 });
     expect([now.historyIndex, now.historyLength]).toEqual([1, 2]);
   });
 
@@ -246,15 +270,15 @@ describe("the crop", () => {
   });
 
   it("is nowhere before the photo is opened and the stage measured", () => {
-    for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
-      expect(opened(patch).getState()).toMatchObject({ cropRect: null, hasCrop: false, imageZoom: 1, crop: STATE.crop });
+    for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { hasBegunRef: ref(false) }]) {
+      expect(opened(patch).getState()).toMatchObject({ cropRect: null, imageZoom: 1, photo: { geometry: { crop: TILTED.crop } } });
     }
   });
 
   it("the preview is there when it is decoded, and is edited once the photo's first step is made", () => {
     expect([opened().getPreviewReady(), opened().getEditReady()]).toEqual([true, true]);
     expect([opened({ previewSource: null }).getPreviewReady(), opened({ previewSource: null }).getEditReady()]).toEqual([false, false]);
-    const unseeded = opened({ baseSnapshotRef: ref() });
+    const unseeded = opened({ hasBegunRef: ref(false) });
     expect([unseeded.getPreviewReady(), unseeded.getEditReady()]).toEqual([true, false]);
     expect(opened({ editBegun: false }).getEditReady()).toBe(false);
   });
@@ -312,17 +336,17 @@ describe("the right card opened by a key", () => {
     vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
     const shown = { panel: "crop", childElementCount: 1 };
     vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${shown.panel}"]` ? shown : null) });
-    const edit = openBoard();
+    const { live: { doc } } = opening({ w: 6000, h: 4000 }).edits;
     const calls = [];
     const handles = {
       lutTool: {}, stickerTool: {}, panel: "crop", editBegun,
-      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
-      layers: [], displayLayers: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
-      editRef: ref({ doc: edit.doc }),
+      cropViewRef: ref({ zoom: 1 }), geometryRef: ref(photoOf(doc).geometry), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
+      shownNodes: [], selectedIds: new Set(), historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+      editRef: ref({ doc }),
     };
     const show = () => {
       const { mode, page } = handles.card;
-      const ofSelection = handles.selectedIds.has(photoOf(edit.doc).id) ? "image" : "artboard";
+      const ofSelection = handles.selectedIds.has(photoOf(doc).id) ? "image" : "artboard";
       handles.panel = mode !== "properties" ? mode : page ?? ofSelection;
       const parts = page || mode === "split" ? 2 : 1;
       if (!shows) return;
@@ -349,7 +373,7 @@ describe("the right card opened by a key", () => {
       handles.selectedIds = new Set(ids);
       show();
     };
-    return { api: buildEditorTestApi(handles, () => handles), handles, calls, photoId: photoOf(edit.doc).id };
+    return { api: buildEditorTestApi(handles, () => handles), handles, calls, photoId: photoOf(doc).id };
   }
 
   it("goes the way the user's own buttons go, and is there once its panel is on the page", async () => {
@@ -443,19 +467,16 @@ describe("the right card opened by a key", () => {
 describe("the edit", () => {
   const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const FULL = { width: 6048, height: 4024 };
+  const S1 = { w: FULL.width, h: FULL.height };
   const PREVIEW = { width: 2200, height: 1464 };
-  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const TURNED = { orient: { q: 1, flop: false }, angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
   // The editor on a photo, with its handles on the edit.
   function opened(patch = {}) {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits, viewNow } = opening(S1);
     const api = buildEditorTestApi({
       lutTool: {}, stickerTool: {},
-      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } },
-      cropViewRef: { get current() { return view; } }, getDocumentProblems: () => edits.problems,
+      editRef: { get current() { return edits.live; } }, geometryRef: geometryRefOf(edits),
+      cropViewRef: { get current() { return viewNow(); } }, getDocumentProblems: () => edits.problems,
       sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
       card: { mode: "properties", page: null }, selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
     });
@@ -463,13 +484,9 @@ describe("the edit", () => {
   }
 
   it("has the layers panel's rows as they are now, every template's instance open, a copy of them", () => {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits } = opening(S1, { env: () => FRAME_ENV });
     edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
-    edits.commitLayers([...edits.layers, createDefaultLayer({ id: "a", text: "a" })]);
+    put(edits, [{ ...text("a"), anchor: { u: 0.5, v: 0.5 } }]);
     const api = buildEditorTestApi({
       lutTool: {}, stickerTool: {}, t: (key) => `<${key}>`,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
@@ -484,11 +501,7 @@ describe("the edit", () => {
   });
 
   it("is laid out as the layout has it: the artboard, its margins and bands, the photo, and every node's bounds", () => {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits } = opening(S1, { env: () => FRAME_ENV });
     edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
     const layoutRef = { get current() { return edits.layoutOf(edits.live.doc); } };
     const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, layoutRef });
@@ -506,8 +519,8 @@ describe("the edit", () => {
 
   it("is the document as it is now, a copy of it", () => {
     const { edits, api } = opened();
-    edits.record(STATE);
-    edits.commitLayers([createDefaultLayer({ id: "a", text: "a" })]);
+    edits.record(withGeometry(TURNED));
+    put(edits, [{ ...text("a"), anchor: { u: 0.5, v: 0.5 } }]);
     const now = structuredClone(edits.live.doc);
     const doc = api.getDocument();
     expect(doc).toEqual(now);
@@ -521,7 +534,7 @@ describe("the edit", () => {
   it("has what is wrong with its steps, a copy of it", () => {
     const { edits, api } = opened();
     expect(api.getDocumentProblems()).toEqual([]);
-    edits.record({ ...BASE_STATE, freeAngle: 7 }); // the whole box, past the photo
+    edits.record(withGeometry({ angle: 7 })); // the whole box, past the photo
     const problems = api.getDocumentProblems();
     expect(problems).toEqual([{ code: "crop-fits", path: expect.any(String) }]);
     problems.length = 0;
@@ -530,7 +543,7 @@ describe("the edit", () => {
 
   it("is looked at as the view says, which is of the moment", () => {
     const { edits, api } = opened();
-    edits.apply(STATE, { zoom: 1.5 });
+    edits.apply(withGeometry(TURNED), { zoom: 1.5 });
     expect(api.getView()).toEqual({
       mode: "properties", page: null, selection: ["a"], viewport: { w: 1440, h: 860 },
       cropView: { zoom: 1.5, center: { x: 0.4, y: 0.55 } }, artboardView: { scale: 2, x: 3, y: 4 },
@@ -539,9 +552,9 @@ describe("the edit", () => {
 
   it("has its spaces in the px of the preview and of the full picture", () => {
     const { edits, api } = opened();
-    edits.apply(STATE);
+    edits.apply(withGeometry(TURNED));
     const normalizedCrop = { x: 0.4 - 0.15, y: 0.55 - 0.25, width: 0.3, height: 0.5 };
-    const of = (s1) => makeFrames(geometryFromLegacy({ ...STATE, normalizedCrop }), { s1 });
+    const of = (s1) => makeFrames(geometryFromLegacy({ quarterTurns: 1, freeAngle: 3, normalizedCrop }), { s1 });
     for (const [rendition, { width, height }] of [["preview", PREVIEW], ["full", FULL]]) {
       const there = api.getFrames(rendition);
       expect(there.s1).toEqual({ w: width, h: height });
@@ -554,15 +567,11 @@ describe("the edit", () => {
 
   // The edit of the latest render is the history's once it has rendered: here at once.
   function loading() {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(BASE_STATE);
+    const { edits, viewNow } = opening(S1);
     const bag = {
       lutTool: {}, stickerTool: {}, command: (make) => edits.command(make),
-      editRef: { get current() { return edits.live; } }, get edit() { return edits.live; },
-      cropViewRef: { get current() { return view; } }, get cropView() { return view; },
+      editRef: { get current() { return edits.live; } }, get edit() { return edits.live; }, contextOf: edits.contextOf,
+      cropViewRef: { get current() { return viewNow(); } }, get cropView() { return viewNow(); },
     };
     return { edits, api: buildEditorTestApi(bag, () => bag) };
   }
@@ -592,14 +601,11 @@ describe("the edit", () => {
 
 describe("a template laid out on a document of the photo", () => {
   const CANON = { make: "Canon", camera_model: "Canon EOS R5" };
-  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 }, lut: { id: "lut", strength: 0.5 } };
   function live() {
-    let view = { zoom: 1 };
-    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
-    edits.setBaseline(BASE_STATE);
-    edits.record(STATE);
-    edits.commitLayers([createDefaultLayer({ id: "a", text: "mine" })]);
+    const { edits } = opening({ w: 6000, h: 4000 });
+    edits.record(withGeometry({ orient: { q: 1, flop: false }, angle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } }));
+    edits.record((doc, { head }) => setLut(doc, { id: "lut", strength: 0.5 }, head));
+    put(edits, [{ ...text("a", { text: "mine" }), anchor: { u: 0.5, v: 0.5 } }]);
     return edits.live.doc;
   }
   const template = (id) => componentFromBuiltin(FRAME_TEMPLATES.find((tpl) => tpl.id === id));
@@ -618,10 +624,10 @@ describe("a template laid out on a document of the photo", () => {
   });
 
   it("has the margins and the background the user set, where given", () => {
-    const pad = { bottom: 0.3, left: 0.05 };
-    const framed = framedLike(live(), template("bar-id"), { exif: CANON, canvas: { pad, bg: { mode: "blur" } } });
+    const fill = { kind: "derived", from: "photo", mode: "blur" };
+    const framed = framedLike(live(), template("bar-id"), { exif: CANON, board: { pad: { bottom: 0.3, left: 0.05 }, fill } });
     expect(boardOf(framed).size.pad).toEqual({ top: 0, right: 0, bottom: 0.3, left: 0.05 });
-    expect(boardOf(framed).fill).toMatchObject({ kind: "derived", mode: "blur" });
+    expect(boardOf(framed).fill).toEqual(fill);
     const plain = framedLike(live(), template("bar-id"), { exif: CANON });
     expect(boardOf(plain).fill).toMatchObject({ kind: "solid" });
   });
@@ -641,8 +647,8 @@ describe("a template laid out on a document of the photo", () => {
 
   // The editor of `doc`, whose layout env lays out what it is given to try on at once,
   // with `widths` more asked of the DOM.
-  function trying(doc, { widths = 3, settled = true } = {}) {
-    const env = { measure: (text, { fontPx }) => text.length * fontPx * 0.5, exif: { s1: CANON }, version: 4 };
+  function trying(doc, { widths = 3, settled = true, exif = CANON, env: more } = {}) {
+    const env = { measure: (text, { fontPx }) => text.length * fontPx * 0.5, exif: { s1: exif }, version: 4, ...more };
     let measured = 10;
     const settles = [];
     const bag = {
@@ -652,7 +658,7 @@ describe("a template laid out on a document of the photo", () => {
       layoutEnv: {
         measured: () => measured, tried: null, layout: null,
         tryOn(make) {
-          const laid = make && make(doc, CANON);
+          const laid = make && make(doc, exif);
           measured += make ? widths : 0;
           bag.layoutEnv = { ...bag.layoutEnv, tried: make, doc: laid, env, layout: make && resolveArtboard(laid, env) };
         },
@@ -667,177 +673,339 @@ describe("a template laid out on a document of the photo", () => {
     const out = await api.layoutOfTemplate("bar-id");
     expect(bag.layoutEnv.tried).toEqual(expect.any(Function));
     expect([out.settled, out.version, out.measured, settles.length]).toEqual([true, 4, 3, 1]);
-    expect(new Set(out.layers.map((l) => l.presetId))).toEqual(new Set(["bar-id"]));
-    expect(out.layers.find((l) => l.type === "text" && l.text === "Canon EOS R5")).toMatchObject({ fillColor: expect.any(String), picture: false });
-    expect(out.canvas).toMatchObject({ bg: { mode: "solid", color: "#ffffff" }, mockup: null });
-    expect(out.canvas.pad.bottom).toBeGreaterThan(0);
+    // The nodes, and the document's own parts, as getState has them.
+    expect(out.leaves.map(({ id, kind, template: of }) => [id, kind, of])).toEqual([["frame/model", "element", "bar-id"]]);
+    expect(out.leaves.find(({ type, text }) => type === "text" && text === "Canon EOS R5"))
+      .toMatchObject({ fillColor: expect.any(String), picture: null, box: { x: expect.any(Number) } });
+    expect(out).toMatchObject({ board: { fill: { kind: "solid", color: "#ffffff" } }, photo: { id: "photo" }, frame: { id: "frame" } });
+    expect(out.board.size.pad.bottom).toBeGreaterThan(0);
+    expect(out.frame.params.mockup).toBeUndefined();
+    expect((await api.layoutOfTemplate("bar-id", { board: { pad: { bottom: 0.4 } } })).board.size.pad).toEqual({ top: 0, right: 0, bottom: 0.4, left: 0 });
     // Once more, without waiting.
     expect((await api.layoutOfTemplate("bar-id", { wait: false })).settled).toBe(null);
-    expect(settles).toHaveLength(1);
+    expect(settles).toHaveLength(2);
     api.layOutTheEdit();
     expect(bag.layoutEnv.tried).toBe(null);
+  });
+
+  it("layoutOfTemplate gives each picture's colour where it is asked for", async () => {
+    drawnRed();
+    const { api } = trying(live(), { exif: EXIF["Canon R5"], env: envOf(EXIF["Canon R5"]) });
+    const inks = ({ leaves }) => leaves.map((leaf) => ("ink" in leaf ? leaf.ink : leaf.type));
+    expect(inks(await api.layoutOfTemplate("bar-id", { ink: true }))).toEqual(["text", "text", [200, 10, 20]]);
+    expect(inks(await api.layoutOfTemplate("bar-id"))).toEqual(["text", "text", "image"]);
   });
 
   it("layoutOfTemplate says so when there is no such template, or it was not laid out with everything", async () => {
     await expect(trying(live()).api.layoutOfTemplate("no-such")).rejects.toThrow(/there is no template no-such/);
     expect((await trying(live(), { settled: false }).api.layoutOfTemplate("bar-dark")).settled).toBe(false);
   });
-
-  // Of the frame's: what is on the artboard, and not what is attached to the photo.
-  it("getFrameLayers is of the frame's layers alone, as layoutOfTemplate gives them", async () => {
-    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
-    const api = buildEditorTestApi({
-      lutTool: {}, stickerTool: {}, layersRef: ref([attached, ...edit.layers]), editRef: ref({ doc: edit.doc }),
-    });
-    expect((await api.getFrameLayers()).map(({ id, presetId, presetKey }) => [id, presetId, presetKey])).toEqual([
-      ["frame/model", "bar-id", "model"], ["frame/lens", "bar-id", "lens"], ["frame/logo", "bar-id", "logo"], ["mine", null, null],
-    ]);
-  });
 });
 
-describe("what the specs read and write of the layers", () => {
-  const text = (id) => createDefaultLayer({ id, text: id });
-  // The editor with these layers, as getState and setTestLayers see them.
-  function opened({ layers, itemKey = 7, edit = null }) {
-    const handles = {
-      lutTool: {}, stickerTool: {}, itemKey,
-      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
-      layers, displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
-      editRef: edit && { get current() { return { doc: edit.doc }; } }, layoutRef: edit && { get current() { return edit.board.layoutOf(edit.doc); } },
-      commitLayers: (change) => { handles.layers = change(handles.layers); },
-    };
-    return { handles, api: buildEditorTestApi(handles, () => handles) };
+describe("what the specs read of the layers", () => {
+  // A photo in a template, with these of the user's in its margin.
+  function framed(own = [], exif = EXIF["Canon R5"]) {
+    const { edits } = opening({ w: 6000, h: 4000 }, { env: () => ({ ...envOf(exif), version: 1 }) });
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif });
+    put(edits, own);
+    return edits;
   }
-  const ids = ({ layers }) => layers.map(({ id }) => id);
-
-  it("an array that is written is all there is, before any was read", () => {
-    const { handles, api } = opened({ layers: [text("a"), text("b")] });
-    api.setTestLayers([text("b"), text("c")]);
-    expect(ids(handles)).toEqual(["b", "c"]);
-  });
-
-  it("missing from it is what was read and is not in it: what came since stays where it is", () => {
-    const { handles, api } = opened({ layers: [text("a"), text("b"), text("c")] });
-    expect(api.getState().layers.map(({ id }) => id)).toEqual(["a", "b", "c"]);
-    // A logo whose picture came later, after "a", and one at the start.
-    handles.layers = [text("first"), text("a"), text("logo"), text("b"), text("c")];
-    api.setTestLayers([text("a"), text("c"), text("new")]);
-    expect(ids(handles)).toEqual(["first", "a", "logo", "c", "new"]);
-  });
-
-  it("what was read of another photo is not what is missing on this one", () => {
-    const { handles, api } = opened({ layers: [text("a")] });
-    api.getState();
-    handles.itemKey = 8;
-    handles.layers = [text("a"), text("logo")];
-    api.setTestLayers([text("a")]);
-    expect(ids(handles)).toEqual(["a"]);
-  });
-
-  it("withUnseen keeps a run of them in their order, and writes the array where nothing came", () => {
-    const now = ["x", "a", "y", "z"].map(text);
-    expect(withUnseen(["a"].map(text), now, new Set(["a"])).map(({ id }) => id)).toEqual(["x", "a", "y", "z"]);
-    const next = [text("a")];
-    expect(withUnseen(next, [text("a"), text("b")], new Set(["a", "b"]))).toBe(next);
-  });
-
-  // The editor's layers say nothing of it (legacy.js has it of v1 layers).
-  it("say whose each is, of where its node is: the template's, the user's own on the artboard, the photo's", () => {
-    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
-    const { api } = opened({ layers: [attached, ...edit.layers], edit });
-    expect(api.getState().layers.map(({ id, fromPreset, presetId, presetKey }) => [id, fromPreset, presetId, presetKey])).toEqual([
-      ["on it", false, null, null], ["frame/model", true, "bar-id", "model"], ["frame/lens", true, "bar-id", "lens"],
-      ["frame/logo", true, "bar-id", "logo"], ["mine", true, null, null],
-    ]);
-  });
-
-  it("a new one of the frame's is put on the artboard, and nothing of whose it is is written", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" }));
-    const roles = (fromPreset) => ({ fromPreset, presetId: null, presetKey: null });
-    const { layers, onBoard } = asWritten([{ ...text("a"), ...roles(false) }, { ...text("b"), ...roles(true) }], edit.doc);
-    expect(onBoard).toEqual(["b"]);
-    expect(layers([])).toEqual([text("a"), text("b")]);
-  });
-
-  it("elements of another template than there is change nothing: those there are stay", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" }));
-    const now = edit.layers;
-    const of = (presetId) => [{ ...now[0], fromPreset: true, presetId, presetKey: "model", x: 0.3 }, { ...text("a"), fromPreset: false }];
-    expect(asWritten(of("bar-full"), edit.doc).layers(now)).toEqual([...now, text("a")]);
-    // Of this one they are written, and with none there is they are nothing.
-    expect(asWritten(of("bar-id"), edit.doc).layers(now)).toEqual([{ ...now[0], x: 0.3 }, text("a")]);
-    expect(asWritten(of("bar-id"), openBoard().doc).layers([])).toEqual([text("a")]);
+  // The editor of this edit, as getState reads it.
+  const opened = (edits) => buildEditorTestApi({
+    lutTool: {}, stickerTool: {},
+    geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
+    shownNodes: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
+    editRef: { get current() { return { doc: edits.live.doc }; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
   });
 
   it("are what is on the artboard, element by element and then the user's own, where each is on it", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
-    edit.run((doc) => setHidden(doc, "lens", true));
-    const { api } = opened({ layers: edit.layers, edit });
+    const edits = framed([inTheBar("mine")]);
+    edits.command((doc) => setHidden(doc, "lens", true));
+    const api = opened(edits);
     const { artboardLayers, attachedLayers } = api.getState();
     expect(artboardLayers.map(({ id, kind, element }) => [id, kind, element])).toEqual([
       ["frame/model", "element", "model"], ["frame/logo", "element", "logo"], ["mine", "own", null],
     ]);
-    const { size, photo } = edit.board.layoutOf(edit.doc);
+    const { size, photo } = edits.layoutOf(edits.live.doc);
     const under = (photo.box.y + photo.box.h) / size.h; // the photo's bottom
     for (const { box } of artboardLayers) {
       expect([box.x > 0, box.y > under, box.x + box.w < 1, box.y + box.h < 1]).toEqual([true, true, true, true]);
     }
     expect(attachedLayers).toEqual([]);
-    edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
+    put(edits, [{ ...text("on it"), anchor: { u: 0.5, v: 0.5 } }]);
     expect(api.getState().attachedLayers).toEqual(["on it"]);
     // In a group, it is what is in it.
-    edit.attach(createDefaultLayer({ id: "over it", text: "over it", x: 0.5, y: 0.5 }));
-    edit.run((doc) => gathered(doc, ["over it"], createGroup({ id: "g" })));
+    put(edits, [{ ...text("over it"), anchor: { u: 0.5, v: 0.5 } }]);
+    edits.command((doc) => gathered(doc, ["over it"], createGroup({ id: "g" })));
     expect(api.getState().attachedLayers).toEqual(["on it", "over it"]);
   });
 
   it("are not a logo the camera has none of", () => {
-    const edit = openBoard({ exif: UNKNOWN_CAMERA }).template(componentFromBuiltin({ id: "bar-id" }));
-    expect(artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
+    const edits = framed([], UNKNOWN_CAMERA);
+    expect(artboardLayersOf(edits.live.doc, edits.layoutOf(edits.live.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
   });
 
   // As the layers panel lists them: the elements of a template that is hidden too.
   it("are all there is on it, each saying whether it is drawn: what is not has no box", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
-    const said = (doc) => artboardLayersOf(doc, edit.board.layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
+    const { live: { doc: framedDoc }, layoutOf } = framed([inTheBar("mine")]);
+    const said = (doc) => artboardLayersOf(doc, layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
     const ids = ["frame/model", "frame/lens", "frame/logo", "mine"];
-    const all = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
-    expect(said(edit.doc)).toEqual(ids.map((id) => [id, true, "box"]));
+    const all = artboardLayersOf(framedDoc, layoutOf(framedDoc));
+    expect(said(framedDoc)).toEqual(ids.map((id) => [id, true, "box"]));
     const cases = [
-      [patchOverride(edit.doc, "lens", { visible: false }), ["frame/lens"]],
-      [setNodeFields(edit.doc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
-      [setNodeFields(edit.doc, "mine", { visible: false }), ["mine"]],
-      [patchOverride(edit.doc, "lens", { locked: true }), []],
+      [patchOverride(framedDoc, "lens", { visible: false }), ["frame/lens"]],
+      [setNodeFields(framedDoc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
+      [setNodeFields(framedDoc, "mine", { visible: false }), ["mine"]],
+      [patchOverride(framedDoc, "lens", { locked: true }), []],
     ];
     for (const [doc, hidden] of cases) {
       expect(said(doc)).toEqual(ids.map((id) => (hidden.includes(id) ? [id, false, null] : [id, true, "box"])));
       // What is drawn is where it was.
-      const shown = artboardLayersOf(doc, edit.board.layoutOf(doc)).filter((layer) => layer.shown);
+      const shown = artboardLayersOf(doc, layoutOf(doc)).filter((layer) => layer.shown);
       expect(shown).toEqual(all.filter(({ id }) => !hidden.includes(id)));
     }
     // A deleted element is none of them.
-    expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
+    expect(said(setHidden(framedDoc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
   });
 
   it("are in a group too, each with the group it is in, and not drawn where that is hidden", () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText(), ownText({ id: "other", x: 0.2 }));
-    const flat = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
+    const { live, layoutOf } = framed([inTheBar("mine"), inTheBar("other", { x: 0.2 })]);
+    const flat = artboardLayersOf(live.doc, layoutOf(live.doc));
     expect(flat.map(({ parent }) => parent)).toEqual([null, null, null, null, null]);
-    const doc = gathered(gathered(edit.doc, ["mine"], createGroup({ id: "g" })), ["g", "other"], createGroup({ id: "h" }));
+    const doc = gathered(gathered(live.doc, ["mine"], createGroup({ id: "g" })), ["g", "other"], createGroup({ id: "h" }));
     const of = (at) => artboardLayersOf(at, resolveArtboard(at, { ...envOf(EXIF["Canon R5"]), version: 1 }));
     expect(of(doc)).toEqual(flat.map((layer) => ({ ...layer, parent: { mine: "g", other: "h" }[layer.id] ?? null })));
     expect(of(setNodeFields(doc, "h", { visible: false })).map(({ id, shown, box }) => [id, shown, !!box]).slice(-2)).toEqual([["mine", false, false], ["other", false, false]]);
   });
 });
 
+// Every picture there is, red where it covers. → what of was drawn.
+function drawnRed() {
+  const drawn = [];
+  vi.stubGlobal("Image", class {
+    naturalWidth = 4;
+    naturalHeight = 2;
+    async decode() { drawn.push(this.src); }
+  });
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [200, 10, 20, 255, 0, 0, 0, 0] }) }) }) });
+  return drawn;
+}
+
+describe("the nodes, as the specs read and write them", () => {
+  const MIDDLE = { u: 0.5, v: 0.5 };
+  const words = (id, more) => ({ id, type: "text", text: id, fontFamily: "Inter", fontSize: 90, anchor: MIDDLE, ...more });
+  const cat = (id, more) => ({ id, type: "image", src: "/cat.png", natural: { w: 900, h: 300 }, anchor: MIDDLE, scale: 0.3, ...more });
+  const placed = ({ anchor: _anchor, scale: _scale, ...node }) => ({ ...node, at: [0.5, 0.97], ...(node.type === "image" ? { height: 0.04 } : { fontSize: 20 }) });
+  const BAR = ["frame/model", "frame/lens", "frame/logo"];
+
+  // The editor on a photo, in a template or not; `render` is React's, without which what was
+  // rendered stays as it was.
+  function opened({ template = null, component = template && componentFromBuiltin({ id: template }), exif = EXIF["Canon R5"] } = {}) {
+    const { edits } = opening({ w: 6000, h: 4000 }, { env: () => ({ ...envOf(exif), version: 1 }) });
+    if (component) edits.applyTemplate(component, { exif });
+    const handles = {
+      lutTool: {}, stickerTool: {}, command: (make) => { edits.command(make); }, commandCoalesced: edits.commandCoalesced, blobs: edits.blobs, edit: edits.live, contextOf: edits.contextOf,
+      editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
+      historyRef: { get current() { return edits.steps; } }, historyIndexRef: { get current() { return edits.index; } },
+      geometryRef: geometryRefOf(edits), cropViewRef: ref({ zoom: 1 }), hasBegunRef: ref(false), viewportSize: { width: 0, height: 0 },
+      shownNodes: [], selectedIds: [], selectLayers: (selected) => { handles.selectedIds = selected; },
+    };
+    const api = buildEditorTestApi(handles, () => handles);
+    return {
+      edits, api,
+      render: () => { handles.edit = edits.live; },
+      leaves: () => {
+        handles.edit = edits.live;
+        return api.getState().leaves;
+      },
+    };
+  }
+  const ids = (nodes) => nodes.map(({ id }) => id);
+
+  it("photo, board and frame are the document's as it is now, without what is in them, and copies", () => {
+    const { edits, api } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), placed(words("b"))]);
+    const { children: _onPhoto, ...photoNode } = photoOf(edits.live.doc);
+    const { children: _onBoard, ...board } = boardOf(edits.live.doc);
+    const state = api.getState();
+    expect(state).toMatchObject({ photo: photoNode, board, frame: frameOf(edits.live.doc) });
+    expect([state.photo, state.board].some((node) => "children" in node)).toBe(false);
+    state.board.size.pad.bottom = 9;
+    expect(api.getState().board).toEqual(board);
+    // The template that is hidden is still there.
+    edits.command((doc) => setNodeFields(doc, "frame", { visible: false }));
+    expect(api.getState().frame).toMatchObject({ id: "frame", visible: false });
+    expect(opened().api.getState().frame).toBeNull();
+  });
+
+  it("leaves are what the last render drew, the lowest first, each with whose it is", () => {
+    const { api, render, leaves } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), { id: "w", type: "shape", mode: "solid", color: "#000000", opacity: 60, coverage: 1 }, placed(words("b"))]);
+    expect(ids(api.getState().leaves)).toEqual(BAR);
+    render();
+    expect(leaves().map(({ id, kind, element, template }) => [id, kind, element, template])).toEqual([
+      ["a", "attached", null, null], ["w", "attached", null, null],
+      ["frame/model", "element", "model", "bar-id"], ["frame/lens", "element", "lens", "bar-id"], ["frame/logo", "element", "logo", "bar-id"],
+      ["b", "own", null, null],
+    ]);
+  });
+
+  it("leaves have the words and the colours they are seen with, and no pixels", () => {
+    const { api, leaves } = opened({ template: "bar-id" });
+    api.putLayers([
+      words("bound", { bind: { content: "{camera_model}", from: "driver", resolved: "old" } }), cat("file"), cat("data", { src: "data:dot" }),
+      placed(cat("own", { src: "data:dot" })),
+    ]);
+    const of = Object.fromEntries(leaves().map((leaf) => [leaf.id, leaf]));
+    expect([of.bound.text, of["frame/model"].text]).toEqual(["Canon EOS R5", "Canon EOS R5"]);
+    expect(["bound", "file", "data", "own", "frame/logo", "frame/model"].map((id) => of[id].picture)).toEqual([null, "path", "data", "data", "data", null]);
+    expect(JSON.stringify(leaves())).not.toMatch(/data:/);
+    expect(of.file.source).toEqual({ kind: "file", path: "/cat.png" });
+  });
+
+  it("a user's template that was edited to have its sticker as a data: URL gives no pixels either", () => {
+    const template = savedTemplate();
+    const layers = template.layers.map((layer) => (layer.stickerPath ? { ...layer, stickerPath: "data:cat" } : layer));
+    const leaves = opened({ component: componentFromUserTemplate({ ...template, layers }) }).leaves();
+    expect(leaves.filter(({ picture }) => picture === "data").map(({ source }) => source.path)).toContain(null);
+    expect(JSON.stringify(leaves)).not.toMatch(/data:/);
+  });
+
+  it("leaves are where they are laid out, in fractions of the artboard, what is on the photo too", () => {
+    const { edits, api, leaves } = opened({ template: "bar-id" });
+    api.putLayers([
+      words("a", { anchor: { u: 0.2, v: 0.3 }, rotation: 20 }), cat("cat"), { id: "w", type: "shape", mode: "solid", color: "#000000", coverage: 1 }, placed(words("b")),
+    ]);
+    const { artboardLayers } = api.getState();
+    const { boxes, size } = resolveArtboard(edits.live.doc, { ...envOf(EXIF["Canon R5"]), version: 1 });
+    for (const { id, kind, box } of leaves()) {
+      const { x, y, w, h } = affine.bbox(boxes[id].quad);
+      const fractions = { x: x / size.w, y: y / size.h, w: w / size.w, h: h / size.h };
+      expect(box, id).toEqual(Object.fromEntries(Object.entries(fractions).map(([key, value]) => [key, expect.closeTo(value, 9)])));
+      if (kind !== "attached") expect(box).toEqual(artboardLayers.find((layer) => layer.id === id).box);
+    }
+  });
+
+  it("leaves are without what is hidden and a logo there is none of", () => {
+    const { edits, api, leaves } = opened({ template: "bar-id", exif: UNKNOWN_CAMERA });
+    api.putLayers([words("a"), words("b"), placed(words("c")), placed(words("d"))]);
+    edits.command((doc) => setNodeFields(gathered(doc, ["c", "d"], createGroup({ id: "g", visible: false })), "a", { visible: false }));
+    expect(ids(leaves())).toEqual(["b", "frame/model", "frame/lens"]);
+    edits.command((doc) => setNodeFields(doc, "frame", { visible: false }));
+    expect(ids(leaves())).toEqual(["b"]);
+  });
+
+  it("putLayers: what it is given is all there is of the user's own, read before or not", () => {
+    const { api, leaves } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), words("b")]);
+    api.putLayers([words("b"), words("c")]);
+    expect(ids(leaves())).toEqual(["b", "c", ...BAR]);
+    // One that came since they were read goes as well: `add` is for what is to stay.
+    api.putLayers([words("late")], { add: true });
+    api.putLayers([words("b"), words("c")]);
+    expect(ids(leaves())).toEqual(["b", "c", ...BAR]);
+  });
+
+  it("putLayers is one step, done when it returns, and none where nothing changes", () => {
+    const { edits, api } = opened();
+    const steps = edits.steps.length;
+    expect(api.putLayers([words("a"), cat("b")])).toBe(true);
+    expect([edits.steps.length, ids(photoOf(edits.live.doc).children)]).toEqual([steps + 1, ["a", "b"]]);
+    expect(api.putLayers([words("a"), cat("b")])).toBe(false);
+    expect(api.putLayers([words("c")], { add: true })).toBe(true);
+    expect([edits.steps.length, ids(photoOf(edits.live.doc).children)]).toEqual([steps + 2, ["a", "b", "c"]]);
+    expect(edits.problems).toEqual([]);
+    edits.undo();
+    edits.undo();
+    expect(photoOf(edits.live.doc).children).toEqual([]);
+  });
+
+  it("putLayers has the pixels of a data: URL kept with the edit, over steps without them", () => {
+    const { edits, api } = opened();
+    api.putLayers([cat("a", { src: "data:one" })]);
+    api.putLayers([cat("a", { src: "data:two" })]);
+    api.putLayers([]);
+    edits.undo();
+    edits.undo();
+    const [{ source }] = photoOf(edits.live.doc).children;
+    expect(edits.blobs.get(source.sha1)).toBe("data:one");
+  });
+
+  it("putLayers throws of what is no node, and does nothing", () => {
+    const { edits, api } = opened();
+    const { doc } = edits.live;
+    expect(() => api.putLayers([words("a", { x: 0.5 })])).toThrow(/putLayers: "a" has x/);
+    expect([edits.live.doc, edits.steps.length]).toEqual([doc, 1]);
+  });
+
+  it("command makes one of the document's commands a step, says whether it was one, and knows no other", () => {
+    const { edits, api } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), words("b")]);
+    const steps = edits.steps.length;
+    const node = (id) => photoOf(edits.live.doc).children.find((child) => child.id === id);
+    expect(api.command("setNodeFields", "a", { opacity: 40 })).toBe(true);
+    expect(api.command("setNodeFields", "a", { opacity: 40 })).toBe(false);
+    expect(api.command("setOcclusion", "a", 0.5)).toBe(true);
+    expect(node("a")).toMatchObject({ opacity: 40, occlusion: { z: 0.5 } });
+    expect(api.command("orderSiblings", "photo", ["b", "a"])).toBe(true);
+    expect(ids(photoOf(edits.live.doc).children)).toEqual(["b", "a"]);
+    expect(api.command("deleteNodes", ["b", "frame/lens"])).toBe(true);
+    expect([ids(photoOf(edits.live.doc).children), frameOf(edits.live.doc).hidden]).toEqual([["a"], ["lens"]]);
+    expect(edits.steps.length).toBe(steps + 4);
+    for (const name of ["removeNode", "toString"]) expect(() => api.command(name, "a")).toThrow(new RegExp(`there is no "${name}" \\(setNodeFields, setOcclusion, orderSiblings, deleteNodes\\)`));
+    expect(edits.steps.length).toBe(steps + 4);
+  });
+
+  it("a run of edits that waited to be a step is one before a command, which says it of its own", () => {
+    const { edits, api } = opened();
+    api.putLayers([words("a")]);
+    const steps = edits.steps.length;
+    edits.commandCoalesced("typing", (doc) => setNodeFields(doc, "a", { text: "typed" }));
+    expect(api.command("setNodeFields", "a", { text: "typed" })).toBe(false);
+    expect(edits.steps.length).toBe(steps + 1);
+  });
+
+  it("commandInRun is one too, of all that are one after the other", () => {
+    const { edits, api } = opened();
+    api.putLayers([words("a")]);
+    const steps = edits.steps.length;
+    for (const opacity of [40, 50]) api.commandInRun("setNodeFields", "a", { opacity });
+    expect([edits.steps.length, photoOf(edits.live.doc).children[0].opacity]).toEqual([steps, 50]);
+    api.command("setNodeFields", "a", { opacity: 60 });
+    expect(edits.steps.length).toBe(steps + 2);
+    expect(() => api.commandInRun("removeNode", "a")).toThrow(/there is no "removeNode"/);
+  });
+
+  it("addTextLayer puts a text in the middle of the photo, over what there is, as a step, and selects it", () => {
+    const { edits, api } = opened({ template: "bar-id" });
+    api.putLayers([words("a"), { ...words("b"), visible: false }]);
+    const steps = edits.steps.length;
+    const { id, count } = api.addTextLayer("said");
+    expect(count).toBe(BAR.length + 2);
+    expect(edits.steps.length).toBe(steps + 1);
+    expect(photoOf(edits.live.doc).children.at(-1)).toMatchObject({ id, type: "text", text: "said", anchor: { u: 0.5, v: 0.5 } });
+    expect(api.getState().selectedIds).toEqual([id]);
+    api.addTextLayer();
+    expect(photoOf(edits.live.doc).children.at(-1).text).toBe("Test Text");
+  });
+
+  it("inksOf has the colour of what a logo is drawn of, and null of what has no picture", async () => {
+    const drawn = drawnRed();
+    const { api, render } = opened({ template: "bar-id" });
+    api.putLayers([words("a")]);
+    render();
+    expect(await api.inksOf(["frame/logo", "a", "none"])).toEqual({ "frame/logo": [200, 10, 20], a: null, none: null });
+    expect(drawn).toEqual([expect.stringMatching(/^data:logo,canon/)]);
+  });
+});
+
 describe("the nodes of the document", () => {
   const env = { ...envOf(EXIF["Canon R5"]), version: 1 };
   const grouped = () => {
-    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
-    for (const [id, x] of [["a", 0.2], ["b", 0.8]]) edit.attach(createDefaultLayer({ id, text: id, x, y: 0.5 }));
-    const onPhoto = gathered(edit.doc, ["a", "b"], createGroup({ id: "g", opacity: 40, locked: true }));
+    const { edits } = opening({ w: 6000, h: 4000 }, { env: () => env });
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    put(edits, [inTheBar("mine"), ...[["a", 0.2], ["b", 0.8]].map(([id, u]) => ({ ...text(id), anchor: { u, v: 0.5 } }))]);
+    const onPhoto = gathered(edits.live.doc, ["a", "b"], createGroup({ id: "g", opacity: 40, locked: true }));
     return deepFreeze(gathered(onPhoto, ["mine"], createGroup({ id: "h", visible: false })));
   };
 
@@ -866,11 +1034,11 @@ describe("the nodes of the document", () => {
   });
 
   it("are read of the edit as it is now, with nothing laid out but the photo too", () => {
-    const edit = openBoard();
+    const { edits } = opening({ w: 6000, h: 4000 });
     const { measure } = envOf({});
-    const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, editRef: { get current() { return { doc: edit.doc }; } }, layoutEnv: { env: null, measure, pictureSize: () => null } });
+    const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, editRef: { get current() { return edits.live; } }, layoutEnv: { env: null, measure, pictureSize: () => null } });
     expect(api.getNodes().map(({ id }) => id)).toEqual(["artboard", "photo"]);
-    edit.attach(createDefaultLayer({ id: "a", text: "wide", x: 0.5, y: 0.5 }));
+    put(edits, [{ ...text("a", { text: "wide" }), anchor: { u: 0.5, v: 0.5 } }]);
     const [, , { quad }] = api.getNodes();
     expect(affine.bbox(quad).w).toBeGreaterThan(0.01);
   });
@@ -977,8 +1145,8 @@ describe("the stage's picture of the photo", () => {
 
   it("getState's planTier is the tier the stage shows", () => {
     const state = (patch) => buildEditorTestApi({
-      lutTool: {}, stickerTool: {}, editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }),
-      baseSnapshotRef: ref(), layers: [], displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
+      lutTool: {}, stickerTool: {}, cropViewRef: ref({ zoom: 1 }),
+      geometryRef: ref(UPRIGHT), hasBegunRef: ref(false), shownNodes: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
       viewportSize: { width: 0, height: 0 }, ...patch,
     }).getState().planTier;
     expect(state({})).toBe(null);
@@ -993,7 +1161,7 @@ describe("the stage's picture of the photo", () => {
     const S1 = { w: 1200, h: 800 };
     const PREVIEW = { width: 600, height: 400 };
     const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-    const TURNED = { ...BASE_STATE, quarterTurns: 1, freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.4 } };
+    const TURNED = { orient: { q: 1, flop: false }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.4 } };
     let rec;
     beforeEach(() => {
       rec = recorder();
@@ -1005,25 +1173,34 @@ describe("the stage's picture of the photo", () => {
       });
     });
 
-    // The editor on a 1200 × 800 photo with `state`, the preview half as large, in a frame
-    // where `template` is one, with `layers` on the photo; `patch` over the handles.
-    function stage({ state = TURNED, template = null, layers = null, patch = {} } = {}) {
-      let view = { zoom: 1 };
-      const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
-      edits.setPhoto({ s1: S1, source: { assetId: 7, path: "/a.jpg" } });
-      edits.setBaseline(BASE_STATE);
-      edits.record(state);
+    // Of nodes with { x, y }, a point of the photo as it is turned, and sizes against its width
+    // so, those that are there on this photo.
+    const attachedTo = ({ doc }, layers) => {
+      const frames = anchorFrames(photoOf(doc).geometry, S1);
+      return layers.map(({ x, y, ...node }) => attachedAt({ ...node, ...scaledNodeSizes(node, turnedWidth(frames)) }, { x, y }, frames));
+    };
+    // The editor on a 1200 × 800 photo with `geometry`, the preview half as large, in a frame
+    // where `template` is one, or after this `edit` of the artboard, with `layers` on the photo
+    // (attachedTo) and nothing else of either side; `patch` over the handles.
+    function stage({ geometry = TURNED, template = null, edit = null, layers = null, patch = {} } = {}) {
+      const { edits, viewNow } = opening(S1, { env: () => FRAME_ENV });
+      edits.record(withGeometry(geometry));
+      if (edit) edits.record(edit);
       if (template) edits.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
-      if (layers) edits.commitLayers(layers);
-      const turned = state.quarterTurns % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
+      if (layers) {
+        const elements = edits.layoutOf(edits.live.doc).resolved.frame ?? [];
+        edits.command((doc) => deleteNodes(doc, elements.map(({ id }) => id)));
+        put(edits, attachedTo(edits.live, layers));
+      }
+      const turned = geometry.orient.q % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
       const handles = {
         lutTool: { shown: false, strength: 1 }, stickerTool: {},
-        edit: edits.live, editRef: { get current() { return edits.live; } },
+        edit: edits.live, editRef: { get current() { return edits.live; } }, contextOf: edits.contextOf,
         layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
-        cropView: view, cropViewRef: { get current() { return view; } },
+        cropView: viewNow(), cropViewRef: { get current() { return viewNow(); } },
         sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: rec.picture("source", PREVIEW.width, PREVIEW.height),
         transformedPreview: rec.picture("preview", turned.w, turned.h), normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 },
-        editorState: edits.state, docFramed: !!template,
+        docFramed: !!template,
         // The stage's draft: of the preview, and of the sharp raster where one is asked for.
         stageDraft: { tier: "preview", at: (tier) => (tier === "roi" ? null : rec.picture("plain", 300, 240)) },
         palette: { ready: true, get: () => null }, contentDims: { width: 300, height: 240 },
@@ -1057,7 +1234,7 @@ describe("the stage's picture of the photo", () => {
       expect(drawn()).toEqual([["source", 0, 0, PREVIEW.width, PREVIEW.height]]);
       // Where the plan puts the crop's corners: the corners of the picture, to the half
       // pixel its whole pixels round it by.
-      const frames = makeFrames(geometryFromLegacy(TURNED), { s1: S1 });
+      const frames = makeFrames({ ...UPRIGHT, ...TURNED }, { s1: S1 });
       const corners = affine.quad(affine.mul(imageOf(plan).source.matrix, frames.M("S3", "S1")), { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h });
       [[0, 0], [got.width, got.height]].forEach(([x, y], i) => {
         expect(Math.abs(corners[2 * i][0] - x)).toBeLessThan(0.5);
@@ -1093,7 +1270,7 @@ describe("the stage's picture of the photo", () => {
     });
 
     it("raw is the preview's own pixels of what the crop keeps, unscaled and unsmoothed", async () => {
-      const { api } = stage({ state: { ...TURNED, freeAngle: 0 } });
+      const { api } = stage({ geometry: { ...TURNED, angle: 0 } });
       const got = await api.renderPreviewAt(null, { tier: "preview", raw: true });
       // 0.25, 0.3, 0.5, 0.4 of the turned preview, 400 × 600.
       expect([got.width, got.height]).toEqual([200, 240]);
@@ -1155,8 +1332,8 @@ describe("the stage's picture of the photo", () => {
     const WORDY = new Set(["fillText", "font"]);
     const texts = () => rec.log.filter(([, method]) => WORDY.has(method)).map(([, ...call]) => call);
     const WORDS = [
-      createDefaultLayer({ id: "near", text: "Near", x: 0.3, y: 0.4, fontSize: 90 }),
-      createDefaultLayer({ id: "far", text: "Far away", x: 0.6, y: 0.7, fontSize: 60, align: "left" }),
+      { ...text("near", { text: "Near", fontSize: 90 }), x: 0.3, y: 0.4 },
+      { ...text("far", { text: "Far away", fontSize: 60, align: "left" }), x: 0.6, y: 0.7 },
     ];
     // Each canvas's words and fonts in `log`, but `but`'s, the canvas named as any: a
     // picture of a layer's.
@@ -1282,7 +1459,7 @@ describe("the stage's picture of the photo", () => {
     // size), not the plan at the scale's: that one sizes them for a target round(310.4) px
     // wide, 310.4 / 310 apart (184 #3 on CI's Windows).
     it("with `at`, draws the photo and the layers where the stage has the output, a part of a px and all", async () => {
-      const { api, doc, layout } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      const { api, doc, layout } = stage({ geometry: { ...TURNED, angle: 0 }, layers: WORDS });
       const at = { x: 0.52, y: 0.45, width: 310.4, height: 248.3 };
       const plan = viewOf(doc, layout, 1);
       rec.log.length = 0;
@@ -1308,7 +1485,7 @@ describe("the stage's picture of the photo", () => {
     });
 
     it("has no layers in the preview's own pixels", async () => {
-      const { api } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      const { api } = stage({ geometry: { ...TURNED, angle: 0 }, layers: WORDS });
       await expect(api.renderPreviewAt(null, { tier: "preview", raw: true, layers: true })).rejects.toThrow(/without the layers/);
     });
 
@@ -1319,7 +1496,7 @@ describe("the stage's picture of the photo", () => {
     // corner, then drawn onto the target at that corner; one in front straight onto it.
     it("draws a layer behind the subject on a canvas its size and takes away what the depth hides, as paintLayers", async () => {
       const field = { canvas: rec.document.createElement("canvas"), fw: 8, fh: 6 };
-      const behind = createDefaultLayer({ id: "behind", text: "Behind", x: 0.4, y: 0.5, fontSize: 90, zPosition: 0.5 });
+      const behind = { ...text("behind", { text: "Behind", fontSize: 90 }), x: 0.4, y: 0.5, occlusion: 0.5 };
       const { api, doc, layout } = stage({ template: "bar-id", layers: [WORDS[0], behind], patch: { depthField: field } });
       const plan = viewOf(doc, layout, 1);
       const depth = imageOf(plan).masks?.depth;
@@ -1362,7 +1539,7 @@ describe("the stage's picture of the photo", () => {
         decode = async () => {};
       });
       const stickers = new Map();
-      const sticker = { id: "s", type: "sticker", stickerPath: "data:image/png;base64,AAAA", naturalWidth: 40, naturalHeight: 20, scale: 0.3, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1 };
+      const sticker = { ...newPicture({ name: "s", natural: { w: 40, h: 20 } }, { scale: 0.3 }, { id: "s" }), src: "data:image/png;base64,AAAA", x: 0.5, y: 0.5 };
       const { api } = stage({ layers: [sticker], patch: { stickerImageCache: stickers } });
       const drawsBefore = rec.log.filter(([, method]) => method === "drawImage").length;
       await api.renderPreviewAt(0.5, { layers: true });
@@ -1382,7 +1559,7 @@ describe("the stage's picture of the photo", () => {
       const palette = { ready: false, get() { return this.ready ? colors : null; } };
       const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
       const { api } = stage({
-        state: { ...TURNED, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 0 } } },
+        edit: (doc, { head }) => setBackground(setMargins(doc, pad, head), { kind: "derived", from: "photo", mode: "palette", angle: 0 }, head),
         patch: { docFramed: true, palette },
       });
       setTimeout(() => { palette.ready = true; }, 30);

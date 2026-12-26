@@ -27,7 +27,7 @@ async function rendered() {
 }
 
 // All of the edit there is here, where the history is, and the crop tool's zoom.
-const work = ({ crop, freeAngle, quarterTurns, aspectKey, imageZoom, historyIndex, historyLength }) => (
+const work = ({ photo: { geometry: { crop, angle: freeAngle, orient: { q: quarterTurns }, aspect: aspectKey } }, imageZoom, historyIndex, historyLength }) => (
   { crop, freeAngle, quarterTurns, aspectKey, imageZoom, historyIndex, historyLength }
 );
 
@@ -121,7 +121,7 @@ async function everyStep() {
   const steps = [];
   for (let i = 0; i < historyLength; i++) {
     if (i) await call("redo");
-    const { crop, freeAngle, imageZoom } = await rendered();
+    const { photo: { geometry: { crop, angle: freeAngle } }, imageZoom } = await rendered();
     steps.push({ crop, freeAngle, imageZoom });
   }
   for (let i = historyLength - 1; i > at; i--) await call("undo");
@@ -180,14 +180,14 @@ test("a window made smaller changes neither the crop nor a step, nor Reset, nor 
   });
   const cropped = await step(() => shrinkBox(0.6));
   const panned = await step(() => pan(-30, -20));
-  expect(panned.crop.cx).toBeGreaterThan(cropped.crop.cx);
+  expect(panned.photo.geometry.crop.cx).toBeGreaterThan(cropped.photo.geometry.crop.cx);
   await wheelIn();
   await step(() => shrinkBox(0.8));
   await step(() => call("setAspect", "1:1"));
   // A step to redo.
   await call("undo");
   const before = await rendered();
-  expect(before.freeAngle).toBeCloseTo(12, 0);
+  expect(before.photo.geometry.angle).toBeCloseTo(12, 0);
   expect(before.historyIndex).toBe(before.historyLength - 2);
   const steps = await everyStep();
   expect(work(await rendered())).toEqual(work(before));
@@ -203,8 +203,8 @@ test("a window made smaller changes neither the crop nor a step, nor Reset, nor 
 
     await ctx.window.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(edited()).toHaveCount(0);
-    const { crop, freeAngle } = await rendered();
-    expect([crop, freeAngle]).toEqual([opened.crop, 0]);
+    const { photo: { geometry: { crop, angle: freeAngle } } } = await rendered();
+    expect([crop, freeAngle]).toEqual([opened.photo.geometry.crop, 0]);
     expect(crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: 1 });
   });
   await expect(edited()).toHaveCount(0);
@@ -233,7 +233,7 @@ test("the photo held under the box goes on with the pointer in a smaller window"
   await ctx.window.mouse.move(from.x, from.y);
   await ctx.window.mouse.down();
   await ctx.window.mouse.move(from.x - 20, from.y - 10, { steps: 6 });
-  await expect.poll(async () => (await state()).crop.cx).toBeGreaterThan(before.crop.cx);
+  await expect.poll(async () => (await state()).photo.geometry.crop.cx).toBeGreaterThan(before.photo.geometry.crop.cx);
 
   await inSmallerWindow(async () => {
     const at = await viewport().boundingBox();
@@ -243,19 +243,19 @@ test("the photo held under the box goes on with the pointer in a smaller window"
     const dx = to.x - at.x - (from.x - was.x);
     const dy = to.y - at.y - (from.y - was.y);
     await expect.poll(async () => {
-      const { crop, imageRect } = await rendered();
+      const { photo: { geometry: { crop } }, imageRect } = await rendered();
       return Math.max(
-        Math.abs((crop.cx - before.crop.cx) * imageRect.width + dx),
-        Math.abs((crop.cy - before.crop.cy) * imageRect.height + dy),
+        Math.abs((crop.cx - before.photo.geometry.crop.cx) * imageRect.width + dx),
+        Math.abs((crop.cy - before.photo.geometry.crop.cy) * imageRect.height + dy),
       );
     }).toBeLessThan(1);
     const held = await rendered();
-    expect([held.crop.w, held.crop.h]).toEqual([before.crop.w, before.crop.h]);
+    expect([held.photo.geometry.crop.w, held.photo.geometry.crop.h]).toEqual([before.photo.geometry.crop.w, before.photo.geometry.crop.h]);
     expect(held.historyLength).toBe(before.historyLength);
     await ctx.window.mouse.up();
     await expect.poll(async () => (await state()).historyLength).toBe(before.historyLength + 1);
     await call("undo");
-    expect((await rendered()).crop).toEqual(before.crop);
+    expect((await rendered()).photo.geometry.crop).toEqual(before.photo.geometry.crop);
   });
 });
 
@@ -265,7 +265,7 @@ test("a handle held goes on with the pointer in a smaller window", async () => {
   const { width, height } = before.cropRectRendered;
   await holdCorner();
   await ctx.window.mouse.move(x + width * 0.4, y + height * 0.4, { steps: 6 });
-  await expect.poll(async () => (await state()).crop.w).toBeLessThan(0.9);
+  await expect.poll(async () => (await state()).photo.geometry.crop.w).toBeLessThan(0.9);
 
   await inSmallerWindow(async () => {
     const at = await viewport().boundingBox();
@@ -279,13 +279,13 @@ test("a handle held goes on with the pointer in a smaller window", async () => {
     }).toBeLessThan(2);
     const held = await rendered();
     // And its opposite one still the photo's.
-    expect(held.crop.cx - held.crop.w / 2).toBeCloseTo(0, 6);
-    expect(held.crop.cy - held.crop.h / 2).toBeCloseTo(0, 6);
+    expect(held.photo.geometry.crop.cx - held.photo.geometry.crop.w / 2).toBeCloseTo(0, 6);
+    expect(held.photo.geometry.crop.cy - held.photo.geometry.crop.h / 2).toBeCloseTo(0, 6);
     expect(held.historyLength).toBe(before.historyLength);
     await ctx.window.mouse.up();
     await expect.poll(async () => (await state()).historyLength).toBe(before.historyLength + 1);
     await call("undo");
-    expect((await rendered()).crop).toEqual(before.crop);
+    expect((await rendered()).photo.geometry.crop).toEqual(before.photo.geometry.crop);
   });
 });
 
@@ -296,17 +296,17 @@ test("the zoom slider held is the same gesture in a smaller window, and one step
   for (let i = 0; i < 8; i++) await ctx.window.keyboard.down("ArrowRight");
   await expect.poll(async () => (await state()).imageZoom).toBeGreaterThan(before.imageZoom);
   const held = await rendered();
-  expect(held.crop.w).toBeLessThan(before.crop.w);
+  expect(held.photo.geometry.crop.w).toBeLessThan(before.photo.geometry.crop.w);
   expect(held.historyLength).toBe(before.historyLength);
 
   await inSmallerWindow(async () => {
     expect(work(await rendered())).toEqual(work(held));
     await ctx.window.keyboard.up("ArrowRight");
     await expect.poll(async () => (await state()).historyLength).toBe(before.historyLength + 1);
-    expect((await rendered()).crop).toEqual(held.crop);
+    expect((await rendered()).photo.geometry.crop).toEqual(held.photo.geometry.crop);
     await call("undo");
     const undone = await rendered();
-    expect([undone.crop, undone.imageZoom]).toEqual([before.crop, before.imageZoom]);
+    expect([undone.photo.geometry.crop, undone.imageZoom]).toEqual([before.photo.geometry.crop, before.imageZoom]);
   });
 });
 

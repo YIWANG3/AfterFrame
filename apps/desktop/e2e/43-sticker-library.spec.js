@@ -112,11 +112,11 @@ test("a click on one of the library's puts that one on the photo, selected, with
   await expect(panel("stickers").getByTestId("sticker-item")).toHaveCount(0);
   await search.fill("red");
   await libraryItem("Red disc").click();
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
-  const { layers: [layer], attachedLayers, selectedIds, panel: shown } = await state();
-  expect(layer.type).toBe("sticker");
-  expect(layer.stickerPathKind).toBe("path");
-  expect(layer.naturalWidth).toBeGreaterThan(0);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
+  const { leaves: [layer], attachedLayers, selectedIds, panel: shown } = await state();
+  expect(layer.type).toBe("image");
+  expect(layer.picture).toBe("path");
+  expect(layer.natural.w).toBeGreaterThan(0);
   expect(attachedLayers).toEqual([layer.id]);
   expect(selectedIds).toEqual([layer.id]);
   expect(shown).toBe("layer");
@@ -131,8 +131,8 @@ test("the entry, and the layer placed of it, are as large as the file", async ()
   expect([entry.width, entry.height]).toEqual([file.width, file.height]);
   // The outline of 12 is in the file: 12 and 4 px of room on each side of the cut-out.
   expect(file.width).toBeGreaterThan(32);
-  const [layer] = (await state()).layers;
-  expect([layer.naturalWidth, layer.naturalHeight]).toEqual([file.width, file.height]);
+  const [layer] = (await state()).leaves;
+  expect([layer.natural.w, layer.natural.h]).toEqual([file.width, file.height]);
 });
 
 test("the Stickers view lists it, its inspector toggles the star, and Delete removes the files", async () => {

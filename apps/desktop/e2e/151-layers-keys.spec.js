@@ -68,9 +68,10 @@ async function nothing(edit) {
   expect(await call("getDocument"), "nothing moved").toEqual(doc);
 }
 
-const square = (id, over = {}) => ({
-  id, type: "sticker", stickerPath: squarePicture, naturalWidth: 64, naturalHeight: 64,
-  scale: 0.1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, shadow: false, glow: false, ...over,
+// A square on the photo, its middle at `u` across it and halfway down.
+const square = (id, u) => ({
+  id, type: "image", src: squarePicture, natural: { w: 64, h: 64 },
+  scale: 0.1, anchor: { u, v: 0.5 }, rotation: 0, opacity: 100, outlineWidth: 0, shadow: false, glow: false,
 });
 
 // The editor on the photo, with two squares on it and the last one selected.
@@ -82,7 +83,7 @@ async function open() {
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
   await openEditorOn(window(), item, "inspect");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
-  await step(() => call("setTestLayers", [square("left", { x: 0.3 }), square("right", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("left", 0.3), square("right", 0.7)]));
   await call("selectLayers", ["right"]);
   await expect.poll(selected).toEqual(["right"]);
   return rendered();

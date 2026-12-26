@@ -4,6 +4,8 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cropOfBox } from "../../../testing/cropOfBox";
+import { UPRIGHT } from "../doc/photoDoc";
 import { useRoiRaster } from "./useRoiRaster";
 
 const S1 = { w: 6000, h: 4000 };
@@ -42,9 +44,10 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 
-const crop = (x, y, width, height) => ({ x, y, width, height });
-const LEFT = crop(0.05, 0.1, 0.4, 0.6);
-const RIGHT = crop(0.55, 0.1, 0.4, 0.6);
+// The photo cropped to a box of it.
+const cropped = (x, y, width, height, more) => ({ ...UPRIGHT, crop: cropOfBox({ x, y, width, height }), ...more });
+const LEFT = cropped(0.05, 0.1, 0.4, 0.6);
+const RIGHT = cropped(0.55, 0.1, 0.4, 0.6);
 
 let root;
 let container;
@@ -77,7 +80,7 @@ beforeEach(() => {
   root = createRoot(container);
   props = {
     open: true, active: true, busy: false, source: new Photo(), previewSource: preview(), viewTransform: { scale: 1, x: 0, y: 0 },
-    quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: LEFT,
+    geometry: LEFT,
   };
 });
 afterEach(async () => {
@@ -119,12 +122,12 @@ describe("making it", () => {
     await show({ active: false });
     await settle();
     expect(result).toEqual({ roi: null, frames: null, kept: null });
-    await show({ active: true, normalizedCrop: null });
+    await show({ active: true, geometry: UPRIGHT });
     await settle();
     expect(result.roi).toBe(null);
     expect(result.frames.s1).toEqual(S1);
     const canvas = { width: S1.w, height: S1.h, naturalWidth: S1.w, naturalHeight: S1.h, decode: () => { throw new Error("not a photo"); } };
-    await show({ source: canvas, normalizedCrop: LEFT });
+    await show({ source: canvas, geometry: LEFT });
     await wait(150);
     expect(result.roi).toBe(null);
     expect(drawn).toHaveLength(0);
@@ -134,7 +137,7 @@ describe("making it", () => {
     await show();
     for (let k = 1; k <= 5; k += 1) {
       await wait(100);
-      await show(k % 2 ? { normalizedCrop: crop(0.05, 0.1, 0.4 + k / 50, 0.6) } : { viewTransform: { scale: 1, x: k, y: 0 } });
+      await show(k % 2 ? { geometry: cropped(0.05, 0.1, 0.4 + k / 50, 0.6) } : { viewTransform: { scale: 1, x: k, y: 0 } });
     }
     expect(props.source.decodes).toHaveLength(0);
     await settle();
@@ -165,7 +168,7 @@ describe("making it", () => {
   it("a rounding error in the crop while it decodes is a change too: what both ask for is drawn once", async () => {
     await show();
     await wait(150);
-    await show({ normalizedCrop: crop(LEFT.x + 1e-12, LEFT.y, LEFT.width, LEFT.height) });
+    await show({ geometry: cropped(0.05 + 1e-12, 0.1, 0.4, 0.6) });
     await wait(150);
     await decode();
     expect(drawn).toHaveLength(1);
@@ -176,7 +179,7 @@ describe("making it", () => {
   // whose box is the same but for a rounding error.
   it.each([
     ["the view", (k) => ({ viewTransform: { scale: 1, x: k, y: 0 } })],
-    ["the crop", (k) => ({ normalizedCrop: crop(LEFT.x + k * 1e-12, LEFT.y, LEFT.width, LEFT.height) })],
+    ["the crop", (k) => ({ geometry: cropped(0.05 + k * 1e-12, 0.1, 0.4, 0.6) })],
   ])("%s moving while the photo decodes puts it off until it rests", async (_, moved) => {
     await show();
     await wait(150);
@@ -195,7 +198,7 @@ describe("making it", () => {
   it("a crop gone by the time the photo has decoded is not drawn", async () => {
     await show();
     await wait(150);
-    await show({ normalizedCrop: RIGHT });
+    await show({ geometry: RIGHT });
     await decode();
     expect(drawn).toHaveLength(0);
     await settle();
@@ -224,12 +227,12 @@ describe("making it", () => {
   });
 
   it("is of the photo straightened: all that is in the crop then", async () => {
-    const inMiddle = crop(0.3, 0.3, 0.4, 0.4); // 2400 × 1600 of it
-    await show({ normalizedCrop: inMiddle });
+    const inMiddle = cropped(0.3, 0.3, 0.4, 0.4); // 2400 × 1600 of it
+    await show({ geometry: inMiddle });
     await settle();
     const upright = result.roi;
     expect(upright.box.w).toBeLessThan(2400 * 1.1 + 128);
-    await show({ freeAngle: 30 });
+    await show({ geometry: { ...inMiddle, angle: 30 } });
     expect(result.roi).toBe(null);
     await settle();
     const { box } = result.roi;
@@ -250,7 +253,7 @@ describe("making it", () => {
     expect(result.roi).toBe(null);
     expect(warn).toHaveBeenCalledTimes(1);
     document.createElement = createElement;
-    await show({ normalizedCrop: RIGHT });
+    await show({ geometry: RIGHT });
     await settle();
     expect(result.roi).not.toBe(null);
     warn.mockRestore();
@@ -278,10 +281,10 @@ describe("keeping it", () => {
     await show({ busy: true });
     await show({ busy: false });
     // As a turn and a mirror of the crop tool carry the box with them.
-    await show({ quarterTurns: 1, normalizedCrop: crop(1 - 0.1 - 0.6, 0.05, 0.6, 0.4) });
+    await show({ geometry: cropped(1 - 0.1 - 0.6, 0.05, 0.6, 0.4, { orient: { q: 1, flop: false } }) });
     expect(result.roi).toBe(roi);
     expect(result.frames.orient).toEqual({ q: 1, flop: false });
-    await show({ quarterTurns: 0, flipX: true, normalizedCrop: crop(1 - 0.05 - 0.4, 0.1, 0.4, 0.6) });
+    await show({ geometry: cropped(1 - 0.05 - 0.4, 0.1, 0.4, 0.6, { orient: { q: 0, flop: true } }) });
     expect(result.roi).toBe(roi);
     await wait(1000);
     expect(drawn).toHaveLength(1);
@@ -290,7 +293,7 @@ describe("keeping it", () => {
   it("stays while the crop drifts inside it, and nothing is made", async () => {
     const { roi } = result;
     for (let k = 1; k <= 10; k += 1) {
-      await show({ normalizedCrop: crop(0.05, 0.1, 0.4 + k * 0.001, 0.6 + k * 0.001) });
+      await show({ geometry: cropped(0.05, 0.1, 0.4 + k * 0.001, 0.6 + k * 0.001) });
       await settle();
     }
     expect(result.roi).toBe(roi);
@@ -298,11 +301,11 @@ describe("keeping it", () => {
   });
 
   it("is there until a sharper one is, of a tighter crop", async () => {
-    await show({ normalizedCrop: crop(0.05, 0.1, 0.7, 0.7) });
+    await show({ geometry: cropped(0.05, 0.1, 0.7, 0.7) });
     await settle();
     const { roi } = result;
     expect(drawn).toHaveLength(2);
-    await show({ normalizedCrop: crop(0.1, 0.2, 0.2, 0.3) });
+    await show({ geometry: cropped(0.1, 0.2, 0.2, 0.3) });
     expect(result.roi).toBe(roi);
     await settle();
     expect(drawn).toHaveLength(3);
@@ -312,11 +315,11 @@ describe("keeping it", () => {
 
   it("is not shown for a crop past it; back at the first, it is, at once and without a draw", async () => {
     const { canvas } = result.roi;
-    await show({ normalizedCrop: RIGHT });
+    await show({ geometry: RIGHT });
     expect(result.roi).toBe(null);
     await settle();
     expect(drawn).toHaveLength(2);
-    await show({ normalizedCrop: LEFT });
+    await show({ geometry: LEFT });
     expect(result.roi.canvas).toBe(canvas);
     await wait(1000);
     expect(drawn).toHaveLength(2);
@@ -324,9 +327,9 @@ describe("keeping it", () => {
 
   it("is not shown for the whole photo, nor in another tool; back in this one it is at once", async () => {
     const { roi } = result;
-    await show({ normalizedCrop: null });
+    await show({ geometry: UPRIGHT });
     expect(result.roi).toBe(null);
-    await show({ active: false, normalizedCrop: LEFT });
+    await show({ active: false, geometry: LEFT });
     expect(result.roi).toBe(null);
     await show({ active: true });
     expect(result.roi).toBe(roi);
@@ -361,7 +364,7 @@ describe("keeping it", () => {
 
   it("one whose photo is gone by the time it has decoded is not drawn", async () => {
     const { source } = props;
-    await show({ normalizedCrop: RIGHT });
+    await show({ geometry: RIGHT });
     await wait(150);
     const next = new Photo();
     await show({ source: next });
@@ -380,7 +383,7 @@ it("works in StrictMode, where the effects run, are cleaned up and run again", a
   expect(result.roi).not.toBe(null);
   expect(released(result.roi.canvas)).toBe(false);
   const before = drawn.length;
-  await show({ normalizedCrop: RIGHT });
+  await show({ geometry: RIGHT });
   await settle();
   expect(drawn).toHaveLength(before + 1);
   expect(result.roi.box.x).toBeGreaterThan(S1.w / 2);

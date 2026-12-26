@@ -8,7 +8,6 @@ import { FRAME_TEMPLATES } from "../frameTemplates";
 import { readableTextColor } from "../logoPlacement";
 import { MOCKUPS } from "../mockups";
 import { planDocument } from "../render/renderPlan";
-import { BASE_STATE } from "../state/editorStateModel";
 import { docFromAgentRecipe } from "./agentRecipe";
 import { createBlobStore } from "./blobStore";
 import { boardOf } from "./commands";
@@ -17,8 +16,7 @@ import { withColors } from "./frameColors";
 import { applyTemplate, frameOf } from "./frameCommands";
 import { frameDocument } from "./frameDocument";
 import { resolveArtboard } from "./layout";
-import { docFromLegacy } from "./legacy";
-import { photoDoc } from "./photoDoc";
+import { blankDoc, photoDoc } from "./photoDoc";
 import { EXIF, envOf, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
@@ -34,7 +32,7 @@ const sourcesOf = (s1) => ({ s1: { w: s1.w, h: s1.h, downsampled: false } });
 // apply_frame's base: the photo, as an empty recipe of edit_asset's makes it.
 const recipeBase = (s1) => docFromAgentRecipe({}, { s1, source: SOURCE, blobs: createBlobStore() });
 // The editor's, of a photo it has just opened.
-const editorBase = (s1) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { normalizedCrop: null, s1, source: SOURCE, blobs: createBlobStore(), env });
+const editorBase = (s1) => blankDoc({ s1, source: SOURCE });
 
 // The editor's: the template put on (applyFramePreset), laid out with its colours
 // (layOutColoured), planned as the save plans it.
@@ -81,7 +79,7 @@ describe("frameDocument", () => {
     const bar = FRAME_TEMPLATES.find(({ id }) => id === "bar-id");
     const black = frameDocument({ base: recipeBase(s1), template: bar, options: { background: "#000000" }, exif, env, target: EXPORT, sources: sourcesOf(s1) });
     expect(boardOf(black.doc).fill).toEqual({ kind: "solid", color: "#000000" });
-    expect(black.plan.fill.bg).toMatchObject({ mode: "solid", color: "#000000" });
+    expect(black.plan.fill.fill).toMatchObject({ kind: "solid", color: "#000000" });
     // Its text in colours that read on it, as the editor gives them (frameColors).
     const model = black.layout.resolved.frame.find(({ element }) => element === "model");
     const ink = bar.elements.find(({ key }) => key === "model").style?.color ?? "#141414";

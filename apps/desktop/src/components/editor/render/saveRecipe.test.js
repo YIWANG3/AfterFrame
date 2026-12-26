@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { version as APP_VERSION } from "../../../../package.json";
 import { stableHash } from "../../../../shared/editDocument.mjs";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { checkRecipe, checkStoredDoc, readRecipe, storedDoc } from "../../../../shared/editRecipe.mjs";
 import { recorder } from "./testing/recordingContext";
 
@@ -14,16 +13,16 @@ vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 vi.mock("../../../api", () => ({ default: {} }));
 
 const { createBlobStore } = await import("../doc/blobStore");
-const { addAttached, photoOf, setNodeFields } = await import("../doc/commands");
+const { createBoardLayout } = await import("../doc/boardLayout");
+const { photoOf, setNodeFields } = await import("../doc/commands");
+const { anchoredAt, attachNode, newPicture } = await import("../doc/newNodes");
 const { takeSource } = await import("../doc/photoSources");
-const { attachedFromLegacy } = await import("../doc/legacyLayers");
-const { createTransition } = await import("../doc/transition");
+const { pictureRef } = await import("../doc/pictures");
 const { setSliceCount } = await import("../doc/slices");
 const { setExportScale } = await import("../doc/artboardCommands");
 const { OverwriteRefused } = await import("../overwriteRefused");
 const { saveDocument } = await import("./saveDocument");
 const { layerDrawer } = await import("./drawLayers");
-const { createStickerLayer } = await import("../textState");
 const { corpusEnv, layerGroups, sourceGroups } = await import("./testing/saveCorpus");
 
 const bare = sourceGroups().read().find(({ name }) => name === "source/changed-bare"); // cut to 840 × 640
@@ -75,10 +74,10 @@ afterEach(() => {
 });
 
 const envOf = (entry, more = {}) => {
-  const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+  const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
   const { sid } = photoOf(entry.doc).source;
   return {
-    layout: transition.layoutOf(entry.doc),
+    layout: layouts.layoutOf(entry.doc),
     sources: { [sid]: { picture: r.picture("photo", entry.s1.w, entry.s1.h), pixelPath: ORIGIN, version: "as loaded" } },
     blobs: entry.blobs,
     pictures: layerDrawer(new Map()),
@@ -169,9 +168,8 @@ describe("a new file's recipe", () => {
   // An undo while the picture is drawn lets go of what no step has any more.
   it("has the pictures the document had when it was saved, whatever is let go of meanwhile", async () => {
     const blobs = createBlobStore();
-    const cat = createStickerLayer({ stickerPath: "data:image/png;base64,cat", naturalWidth: 9, naturalHeight: 6 }, { x: 0.5, y: 0.5, scale: 0.1 });
-    const { id: layerId, geometry } = photoOf(bare.doc);
-    const doc = addAttached(bare.doc, { layerId, node: attachedFromLegacy(cat, makeFrames(geometry, { s1: bare.s1 }), { blobs }) });
+    const cat = newPicture({ source: pictureRef("data:image/png;base64,cat", blobs), natural: { w: 9, h: 6 } }, { scale: 0.1 }, { id: "cat" });
+    const doc = attachNode(bare.doc, anchoredAt(cat, { u: 0.5, v: 0.5 }));
     const saving = save({ ...bare, doc, blobs }, {}, { pictures: { drawLayersToCtx: () => {} } });
     blobs.prune(new Set());
     await saving;

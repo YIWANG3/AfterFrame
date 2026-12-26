@@ -3,6 +3,7 @@
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { pickTool } = require("../e2e/helpers/app");
+const { putLayers } = require("../e2e/helpers/document");
 
 const FIXTURE = "/e2e/fixtures/real-images/0Y1A6707-9.jpg"; // 2400 × 1600
 
@@ -56,12 +57,12 @@ test("split exports N panels as browser downloads", async ({ page }) => {
 // is, and the downloads have the text across the two of them.
 test("a text layer is in the panels downloaded", async ({ page }) => {
   await openFixture(page);
-  await page.evaluate(() => window.__afterframeTest.setTestLayers([{
+  await putLayers(page, [{
     id: "words", type: "text", text: "HHHH", fontFamily: "Inter", fontSize: 200, fontWeight: 800, bold: true, align: "center",
     fillMode: "solid", fillColor: "#ff00ff", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0,
-    opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, x: 0.5, y: 0.5,
-  }]));
-  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
+    opacity: 100, rotation: 0, glow: false, shadow: false, anchor: { u: 0.5, v: 0.5 },
+  }]);
+  await expect.poll(() => page.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
   await pickTool(page, "split");
   await expect(page.getByTestId("split-count")).toHaveText("2");
   await expect(page.getByTestId("split-panel-size")).toHaveText("1200 × 1600");

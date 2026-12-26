@@ -15,14 +15,20 @@ import { useEffect, useRef, useState } from "react";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { OPENING_TOASTS, overwriteReasonOf } from "../openRecipe";
 import { missingFonts } from "../render/drawLayers";
+import { lutOf } from "../doc/canvasCommands";
+import { photoOf } from "../doc/commands";
 import { needsResources } from "../doc/layout";
-import { isBehindSubject } from "../doc/legacyLayers";
+import { seenLeaves } from "../doc/seenNodes";
 import { outputOf } from "./savedOutput";
 import { until } from "./until";
 
 const AS_LONG_AS_IT_TAKES = { limit: 3_600_000 };
 
-const hasBehind = ({ layers, offBoard }) => layers.some((layer) => isBehindSubject(layer) && !offBoard.includes(layer.id));
+// Of the parts of an edit (partsNow): whether something that is seen is behind the subject,
+// which only what is on the photo is.
+const hasBehind = ({ doc, layout, offBoard }) => seenLeaves(doc, layout).some(({ id, place, occlusion }) => (
+  !place && occlusion?.z != null && occlusion.z < 1 && !offBoard.includes(id)
+));
 
 /**
  * @param {object} options
@@ -102,7 +108,7 @@ export function useReopenedEdit({
     return () => { isOpen = false; };
   }, [now, isListed, waitsForDepth]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const lut = recipe && partsNow().state.lut;
+  const lut = recipe && lutOf(photoOf(partsNow().doc).adjustments);
   const lacksLut = recipe?.lut?.state === "missing" && lut?.id === recipe.lut.id && lut.strength > 0
     && !luts.library?.luts.some(({ id }) => id === lut.id);
 

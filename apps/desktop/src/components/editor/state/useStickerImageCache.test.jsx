@@ -27,7 +27,7 @@ function Host({ layers }) {
   return null;
 }
 const show = (...paths) => {
-  const layers = [{ type: "text", text: "a" }, ...paths.map((stickerPath) => ({ type: "sticker", stickerPath }))];
+  const layers = [{ type: "text", text: "a" }, ...paths.map((src) => ({ type: "image", src }))];
   return act(async () => root.render(<StrictMode><Host layers={layers} /></StrictMode>));
 };
 

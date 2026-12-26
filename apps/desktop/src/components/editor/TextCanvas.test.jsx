@@ -3,6 +3,7 @@ import { elementsOf, hookHost } from "../../testing/hookHost";
 import SelectionBox from "./components/SelectionBox";
 import SelectionHandles from "./components/SelectionHandles";
 import TextCanvas, { editBoxPlace, typedText } from "./TextCanvas";
+import { DRAWN_FIELDS } from "./render/drawables";
 import { measureTextWidthDOM } from "./textState";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
@@ -15,7 +16,7 @@ vi.mock("./textState", async (original) => {
 // 1920 px wide, so a size is shown at its own number of pixels.
 const imageRect = { x: 0, y: 0, width: 1920, height: 1080 };
 const text = { id: "t", type: "text", text: "Tokyo", x: 0.3, y: 0.3, rotation: 0, fontSize: 72 };
-const sticker = { id: "s", type: "sticker", stickerPath: "", naturalWidth: 10, naturalHeight: 10, x: 0.3, y: 0.3, rotation: 0, scale: 0.4 };
+const sticker = { id: "s", type: "image", src: "", natural: { w: 10, h: 10 }, x: 0.3, y: 0.3, rotation: 0, scale: 0.4 };
 
 let listeners;
 beforeEach(() => {
@@ -39,7 +40,7 @@ const at = ([clientX, clientY], more) => ({
 function canvasWith(layers, more) {
   const canvas = hookHost(TextCanvas, {
     layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onOpen: vi.fn(() => true),
-    onPatch: vi.fn(), onLayersCommit: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
+    onWords: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
   });
   if (canvas.tree) underHeader(canvas, 0);
   return canvas;
@@ -63,11 +64,11 @@ function dragMoves(layer, type, from, ...points) {
   else props.onHandle(at(from), type);
   for (const point of points) listeners.pointermove(at(point));
   listeners.pointerup(at(points.at(-1) ?? from));
-  const { onGestureStart, onGesture, onGestureEnd, onPatch } = canvas.props;
+  const { onGestureStart, onGesture, onGestureEnd, onWords } = canvas.props;
   // It begins once it goes anywhere, and ends whether it did or not.
   expect(onGestureStart.mock.calls).toEqual(onGesture.mock.calls.length ? [[[layer.id]]] : []);
   expect(onGestureEnd).toHaveBeenCalledTimes(1);
-  expect(onPatch).not.toHaveBeenCalled();
+  expect(onWords).not.toHaveBeenCalled();
   // Only what is dragged can go to the other side.
   for (const [, options] of onGesture.mock.calls) expect(!!options?.moving).toBe(type === "move");
   return onGesture.mock.calls.map(([moves]) => moves);
@@ -75,7 +76,7 @@ function dragMoves(layer, type, from, ...points) {
 // And the layer after each.
 const movedBy = (layer, { dx = 0, dy = 0, k = 1, turn = 0 }) => ({
   ...layer, x: layer.x + dx, y: layer.y + dy, rotation: layer.rotation + turn,
-  ...(layer.type === "sticker" ? { scale: layer.scale * k } : { fontSize: layer.fontSize * k }),
+  ...(layer.type === "image" ? { scale: layer.scale * k } : { fontSize: layer.fontSize * k }),
 });
 const dragLayer = (layer, ...drag) => dragMoves(layer, ...drag).map((move) => movedBy(layer, move));
 
@@ -97,24 +98,27 @@ describe("what a gesture changes", () => {
     expect(grown.fontSize).toBe(119);
   });
 
-  it("is the text that was typed, as one step, and nothing where none was", () => {
-    const onPatch = vi.fn();
-    const { canvas, props } = host([text], { onPatch });
+  // As one step: useLayerFields.test.jsx.
+  it("is the text that was typed, said once, and nothing where none was", () => {
+    const onWords = vi.fn();
+    const { props } = host([text], { onWords });
     props.onEditBlur(undefined);
-    expect([onPatch, canvas.props.onLayersCommit].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
+    expect(onWords).not.toHaveBeenCalled();
     props.onEditBlur("Kyoto");
-    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
-    expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
+    expect(onWords.mock.calls).toEqual([["t", "Kyoto"]]);
+    // All of them deleted is something typed too.
+    props.onEditBlur("");
+    expect(onWords.mock.calls.slice(1)).toEqual([["t", ""]]);
   });
 
   // What the inline editor's losing the focus writes is its words, whatever else changed.
   it("is the text alone, though the layer was changed while it was typed", () => {
-    const onPatch = vi.fn();
-    const { canvas, props } = host([text], { onPatch });
+    const onWords = vi.fn();
+    const { canvas, props } = host([text], { onWords });
     props.onDoubleClick();
     canvas.render({ layers: [{ ...text, fontSize: 123 }] });
     props.onEditBlur("Kyoto");
-    expect(onPatch.mock.calls).toEqual([[{ t: { text: "Kyoto" } }]]);
+    expect(onWords.mock.calls).toEqual([["t", "Kyoto"]]);
   });
 });
 
@@ -211,13 +215,13 @@ describe("resizing a layer shown past the usual limits", () => {
 // without its depth, and is the element it was, so nothing of it is drawn anew.
 describe("a layer that changes hands", () => {
   it("is drawn by the element it was drawn by, once, keyed by its id", () => {
-    const words = { ...text, id: "w", zPosition: 0.5 };
+    const words = { ...text, id: "w", z: 0.5 };
     const canvas = canvasWith([words, sticker], { selection: selectionOf("w") });
     const wrappers = () => elementsOf(canvas.tree)
       .filter((el) => el.props["data-editor-layer-wrapper"])
       .map((el) => [el.key, el.props["data-editor-layer-wrapper"]]);
     expect(wrappers()).toEqual([["w", "w"], ["s", "s"]]);
-    canvas.render({ layers: [sticker, { ...words, y: 0.95, zPosition: 1 }] });
+    canvas.render({ layers: [sticker, { ...words, y: 0.95, z: 1 }] });
     expect(wrappers()).toEqual([["s", "s"], ["w", "w"]]);
   });
 });
@@ -386,7 +390,7 @@ describe("the photo pressed, beside the layers", () => {
 // Several, or what is in a group: `ids` what goes, `leaves` what of it is on the stage.
 describe("several dragged together", () => {
   // Two texts and a sticker of 100 px across and 96 px down, none on a line of the photo's.
-  const box = (id, x, y) => ({ ...sticker, id, x: x / 1920, y: y / 1080, scale: 100 / 1920, naturalWidth: 100, naturalHeight: 96 });
+  const box = (id, x, y) => ({ ...sticker, id, x: x / 1920, y: y / 1080, scale: 100 / 1920, natural: { w: 100, h: 96 } });
   const [a, b, c] = [box("a", 300, 300), box("b", 520, 340), box("c", 1000, 700)];
   const moved = { ids: ["g"], leaves: ["a", "b"], isOne: false };
   const canvasOf = (layers, onPick = () => ({ drags: true, released: null, moved })) => canvasWith(layers, { onPick });
@@ -436,7 +440,7 @@ describe("several dragged together", () => {
 
 describe("the one box about several, or a group", () => {
   // From 250 to 570 across, and from 252 to 388 down.
-  const box = (id, x, y, more) => ({ ...sticker, id, x: x / 1920, y: y / 1080, scale: 100 / 1920, naturalWidth: 100, naturalHeight: 96, ...more });
+  const box = (id, x, y, more) => ({ ...sticker, id, x: x / 1920, y: y / 1080, scale: 100 / 1920, natural: { w: 100, h: 96 }, ...more });
   const [a, b, c] = [box("a", 300, 300), box("b", 520, 340), box("c", 1000, 700)];
   const ROUND = { x: 250, y: 252, width: 320, height: 136 };
   const both = { moved: { ids: ["g"], leaves: ["a", "b"], isOne: false }, hasHandles: true, outlined: [] };
@@ -587,7 +591,7 @@ describe("a layer's hit box and a sticker's shape", () => {
   // counted), and loading.
   const decoded = { complete: true, naturalWidth: 924, naturalHeight: 324, decode: async () => {} };
   const loading = { complete: false, naturalWidth: 0, naturalHeight: 0, decode: () => new Promise(() => {}) };
-  const outlined = { ...sticker, id: "o", stickerPath: "/cat.png", naturalWidth: 900, naturalHeight: 300, outlineWidth: 8, outlineColor: "#ff0000", outlineOpacity: 50 };
+  const outlined = { ...sticker, id: "o", src: "/cat.png", natural: { w: 900, h: 300 }, outlineWidth: 8, outlineColor: "#ff0000", outlineOpacity: 50 };
   const canvasOf = (layers, picture) => canvasWith(layers, { stickerPicture: (path) => (path === "/cat.png" ? picture : null) });
   const drawn = (layer, picture) => {
     const el = layerEl(canvasOf([layer], picture), layer.id);
@@ -596,7 +600,7 @@ describe("a layer's hit box and a sticker's shape", () => {
 
   const effects = {
     opacity: 40, shadow: true, shadowX: 4, shadowY: 4, shadowBlur: 8, shadowColor: "#000000", shadowOpacity: 60,
-    glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 12, glowIntensity: 2, zPosition: 0.5,
+    glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 12, glowIntensity: 2, z: 0.5,
   };
   const STYLE_OF_LOOKS = ["filter", "opacity", "maskImage", "WebkitMaskImage", "textShadow", "WebkitTextStrokeWidth", "backgroundImage", "textDecorationLine", "background"];
   const looks = (style) => STYLE_OF_LOOKS.filter((key) => style?.[key] !== undefined);
@@ -626,12 +630,25 @@ describe("a layer's hit box and a sticker's shape", () => {
     expect(words).toMatchObject({ color: "transparent", fontSize: "72px", fontStyle: "italic", whiteSpace: "pre", letterSpacing: `${0.1 * 72}px` });
     expect(looks(words)).toEqual([]);
     expect(els[1].props.children).toBe("Tokyo");
-    const wash = { id: "w", type: "overlay", mode: "solid", color: "#000000", opacity: 50, edge: "bottom", coverage: 0.5 };
+    const wash = { id: "w", type: "shape", mode: "solid", color: "#000000", opacity: 50, edge: "bottom", coverage: 0.5 };
     const all = elementsOf(canvasOf([styled, wash], null).tree);
     const wrappers = all.filter((e) => e.props["data-editor-layer-wrapper"]);
     expect(wrappers.map((e) => e.props["data-editor-layer-wrapper"])).toEqual(["t"]);
     expect(looks(wrappers[0].props.style)).toEqual([]);
     expect(all.filter((e) => e.type === "img" || e.type === "canvas" || e.type === "svg" || e.props["data-editor-layer-type"])).toEqual([]);
+  });
+
+  it("asks nothing of a layer that a drawn node does not say", () => {
+    const read = { text: new Set(), image: new Set() };
+    const watched = (layer) => new Proxy(layer, { get(on, field) { if (typeof field === "string") read[on.type].add(field); return on[field]; } });
+    for (const layer of [{ ...text, ...effects, bgMode: "solid" }, { ...outlined, ...effects }].map(watched)) {
+      drawn(layer, decoded);
+      for (const type of ["move", "resize", "rotate"]) dragMoves(layer, type, [700, 400], [900, 500]);
+    }
+    for (const [type, fields] of Object.entries(read)) {
+      expect(fields.size, type).toBeGreaterThan(5);
+      expect([...fields].filter((field) => !DRAWN_FIELDS[type].includes(field)), type).toEqual([]);
+    }
   });
 
   it("the sticker is its picture's shape, and until that is decoded the shape its layer says", () => {

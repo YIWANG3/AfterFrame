@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, counted, planDraws, medianOf, fmt } = require("./lib");
+const { api, state, leavesOf, geometryOf } = require("./backdoor");
 const { installPlaces, goTo } = require("./places");
 const { launchApp, closeApp, callTool } = helpers;
 const { captureElement } = require(path.join(DESKTOP, "e2e/helpers/screenshot.js"));
@@ -46,9 +47,6 @@ async function wiggle(window, at, dx, dy, rounds = 2, steps = 60) {
   }
   await window.mouse.up();
 }
-
-const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
-const api = (w, name, ...args) => w.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 
 // The app's window resized to [w, h], laid out at it: what it came to, in px of the page.
 // A window is no taller than the screen's work area (macOS): short of the size, the
@@ -111,7 +109,8 @@ async function main() {
         const { out, readbacks, draws } = await counted(window, () => sample(window, fn));
         runs.push({ ...out, draws, readbacks: readbacks.total, readbackKinds: readbacks });
         const s = await state(window).catch(() => null);
-        const brief = s && { panel: s.panel, crop: s.cropRect && [s.cropRect.width, s.cropRect.height].map(Math.round), angle: s.freeAngle, zoom: s.imageZoom && +s.imageZoom.toFixed(3), turns: s.quarterTurns, hist: s.historyLength, layers: s.layers.length, pad: s.canvasPad, tier: s.planTier };
+        const at = s && geometryOf(s);
+        const brief = s && { panel: s.panel, crop: s.cropRect && [s.cropRect.width, s.cropRect.height].map(Math.round), angle: at.angle, zoom: s.imageZoom && +s.imageZoom.toFixed(3), turns: at.turns, hist: s.historyLength, layers: leavesOf(s).length, pad: at.pad, tier: s.planTier };
         console.log(key, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)), "| state", fmt(brief));
         if (reset) await reset();
       } catch (e) {

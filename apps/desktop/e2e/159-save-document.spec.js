@@ -36,6 +36,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, callToolOk, waitForMcp, openTool } = require("./helpers/app");
+const { atPhoto, putLayers } = require("./helpers/document");
 const { previewRaw } = require("./helpers/parity");
 const { readRaw, pixelAt, crop, meanOf, difference } = require("./helpers/pixels");
 
@@ -205,7 +206,7 @@ async function open(file, key) {
 async function openCamera(key) {
   await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera), key);
 }
-const showsTheCamera = async () => (await state()).layers.some((l) => l.presetKey === "logo" || /Canon/.test(l.text ?? ""));
+const showsTheCamera = async () => (await state()).leaves.some((l) => l.element === "logo" || /Canon/.test(l.text ?? ""));
 
 async function close() {
   await expectSoundDocument(ctx.window);
@@ -241,11 +242,11 @@ async function layOut(change) {
 const rowsWhere = (raw, check) => Array.from({ length: raw.height }, (_, y) => y).filter((y) => check(y));
 const columnsWhere = (raw, check) => Array.from({ length: raw.width }, (_, x) => x).filter((x) => check(x));
 
-// These layers, and those there are (a template's elements).
+// These layers over those there are (a template's elements).
 async function addLayers(...layers) {
-  const { layers: there } = await state();
-  await backdoor("setTestLayers", [...there, ...layers]);
-  await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
+  const { leaves: there } = await state();
+  await putLayers(ctx.window, layers, { add: true });
+  await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
 // The template's instance is on the artboard (the templates load with the artboard's panel).
@@ -257,9 +258,10 @@ async function applyTemplate(id) {
   await backdoor("waitForRender");
 }
 
-const plain = { opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false };
-const text = (id, rest) => ({
-  ...plain, id, type: "text", text: "HHHHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
+const plain = { opacity: 100, rotation: 0, glow: false, shadow: false };
+// A text on the photo, its middle at x, y of it.
+const text = (id, { x, y, ...rest }) => ({
+  ...plain, id, type: "text", anchor: { u: x, v: y }, text: "HHHHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
   fillMode: "solid", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, ...rest,
 });
 const solidSticker = async (colour) => `data:image/png;base64,${(await sharp({
@@ -330,7 +332,7 @@ test("a white text on overlay-exif's scrim is white", async () => {
 test("overlay-exif's logo on the photo has its soft shadow in the file", async () => {
   await openCamera("artboard");
   await applyTemplate("overlay-exif");
-  const logoOf = async () => (await state()).layers.find((l) => l.presetKey === "logo") ?? null;
+  const logoOf = async () => (await state()).leaves.find((l) => l.element === "logo") ?? null;
   await expect.poll(logoOf).not.toBeNull();
   expect(await logoOf()).toMatchObject({ shadow: true, shadowX: 0, shadowY: 0 });
   const shadowed = await readRaw(await saveTo("logo-shadow.png"));
@@ -358,8 +360,8 @@ test("a sticker on camera-screen's artboard is drawn over the camera", async () 
   // Square, as wide as the photo, in the middle of it: over the display and past it,
   // onto the camera above and below.
   await addLayers({
-    ...plain, id: "over", type: "sticker", fromPreset: true, stickerPath: await solidSticker(MAGENTA),
-    naturalWidth: 64, naturalHeight: 64, scale: 1, outlineWidth: 0, x: 0.5, y: 0.5,
+    ...plain, id: "over", type: "image", src: await solidSticker(MAGENTA), natural: { w: 64, h: 64 },
+    at: await atPhoto(ctx.window, 0.5, 0.5), height: 1600 / 1000, outlineWidth: 0,
   });
   const doc = await backdoor("getDocument");
   expect(doc.artboards[0].children.map(({ id }) => id)).toContain("over");
@@ -455,7 +457,7 @@ test("a stacked mockup's artboard row says the file's size; straightened under c
   const box = { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 };
   expect(insideTurned(box, 7, { w: 3000, h: 4500 })).toBe(true);
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, angle: 7, crop: box }; });
-  expect((await state()).freeAngle).toBe(7);
+  expect((await state()).photo.geometry.angle).toBe(7);
   const raw = await readRaw(await saveTo("stack-plain-straight.png"));
   await expectLabelOf(raw);
   const { width, height } = raw;
@@ -640,7 +642,7 @@ test("a text dragged wholly off the artboard is in no file: the photo alone, sav
   await expect(editorButton("Overwrite")).toBeEnabled();
 
   const screen = await onScreen();
-  expect(Object.values((await state()).canvasPad ?? {}).every((side) => !side), "no margin").toBe(true);
+  expect(Object.values((await state()).board.size.pad).every((side) => !side), "no margin").toBe(true);
   // Straight right, its left edge well past the artboard's right, clear of where the canvas
   // snaps.
   const { width } = await drawnBox("away");
@@ -733,7 +735,7 @@ test("a photo longer than a canvas draws: drawn smaller, and turned and cut to f
   // turned whole that it does not. Turned clockwise, its left end is at the top: the file is
   // the photo from 0.45 to 0.55 of its length, downwards.
   await layOut((board, photo) => { photo.geometry = { ...photo.geometry, orient: { q: 1, flop: false }, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.1 } }; });
-  expect((await state()).quarterTurns).toBe(1);
+  expect((await state()).photo.geometry.orient.q).toBe(1);
   const turned = await saveTo("long-turned.png");
   expect(savedByTheMainProcess(turned)).toBe(false);
   const raw = await readRaw(turned);
@@ -846,7 +848,7 @@ test("a recipe cropped out past the photo is kept by an edit in the editor, show
   expect(mean, "the stage against edit_asset's file, in levels").toBeLessThan(1);
 
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1", exact: true }).click();
-  await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+  await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
   await expectSoundDocument(ctx.window);
   expect((await photoOf()).geometry).toEqual(geometry);
   await backdoor("waitForRender");
@@ -917,10 +919,10 @@ test("edit_asset past what a canvas draws says it saved smaller, and at what siz
 async function pickBackground(background) {
   if (background === "blur") {
     await ctx.window.locator('[data-bg-mode="blur"]').click();
-    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+    await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
   } else {
     await ctx.window.locator(`[data-bg-color="${background}"]`).click();
-    await expect.poll(async () => (await state()).canvasBg).toMatchObject({ mode: "solid", color: background });
+    await expect.poll(async () => (await state()).board.fill).toMatchObject({ kind: "solid", color: background });
   }
 }
 

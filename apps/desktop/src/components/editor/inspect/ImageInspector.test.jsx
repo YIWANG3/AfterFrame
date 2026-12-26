@@ -101,7 +101,7 @@ describe("the photo's panel", () => {
   it("has the photo's versions under them and then its style, each where it is given, and the scene depth last", () => {
     const given = {
       versions: { rows: [], onUse() {}, onCompare() {}, newVersion: null },
-      style: { photo: { radius: 15, shadow: 0 }, onPhoto() {}, onPhotoCommit() {}, isDrawn: true, hasMargin: false },
+      style: { style: { radius: 15, shadow: 0 }, onStyle() {}, onStyleCommit() {}, isDrawn: true, hasMargin: false },
       depth: { hasSceneDepth: true, depthFeather: 0.1 },
     };
     const sections = (props) => opened(props).filter((el) => [VersionsSection, PhotoStyleSection, DepthSection].includes(el.type));

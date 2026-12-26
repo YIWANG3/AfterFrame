@@ -16,6 +16,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, pickTool } = require("./helpers/app");
+const { mockupOf } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -56,12 +57,12 @@ async function framed() {
   await openEditorOn(window(), row, "crop");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await call("setAspect", "free");
-  await expect.poll(async () => (await state()).aspectKey).toBe("free");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("free");
   await pickTool(window(), "artboard");
   const before = (await rendered()).historyIndex;
   await call("applyFramePreset", "camera-screen-stack");
   await expect.poll(async () => (await state()).historyIndex).toBe(before + 1);
-  await expect.poll(async () => (await state()).canvasMockup?.id ?? null).toBe("canon-eos-r5");
+  await expect.poll(async () => mockupOf(await state())?.id ?? null).toBe("canon-eos-r5");
   return rendered();
 }
 
@@ -73,7 +74,7 @@ async function topOf20() {
   await window().keyboard.type("20");
   await window().keyboard.press("Enter");
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
-  await expect.poll(async () => (await state()).canvasPad.top).toBeCloseTo(0.2, 9);
+  await expect.poll(async () => (await state()).board.size.pad.top).toBeCloseTo(0.2, 9);
   return rendered();
 }
 
@@ -101,7 +102,7 @@ async function dragSouth(index, between = async () => {}) {
   await window().mouse.move(x, at.y + at.height / 2);
   await window().mouse.down();
   await window().mouse.move(x, box.y + box.height * FIRST, { steps: 6 });
-  await expect.poll(async () => (await state()).crop.h).toBeLessThan(atStart.crop.h);
+  await expect.poll(async () => (await state()).photo.geometry.crop.h).toBeLessThan(atStart.photo.geometry.crop.h);
   await between();
   await window().mouse.move(x, box.y + box.height * LAST, { steps: 6 });
   await window().mouse.up();
@@ -112,15 +113,15 @@ async function dragSouth(index, between = async () => {}) {
 
 // The same crop, the same artboard on screen, and the same margins for it.
 function expectSame(released, control) {
-  for (const key of ["cx", "cy", "w", "h"]) expect(released.crop[key], `crop.${key}`).toBeCloseTo(control.crop[key], 9);
+  for (const key of ["cx", "cy", "w", "h"]) expect(released.photo.geometry.crop[key], `crop.${key}`).toBeCloseTo(control.photo.geometry.crop[key], 9);
   // Wider than the photo, clear of the crop's least height: the camera is larger there.
-  expect(released.crop.h).toBeGreaterThan(0.15);
-  expect(released.crop.h).toBeLessThan(0.8);
-  const margins = `top ${released.canvasPad.top} against ${control.canvasPad.top}`;
+  expect(released.photo.geometry.crop.h).toBeGreaterThan(0.15);
+  expect(released.photo.geometry.crop.h).toBeLessThan(0.8);
+  const margins = `top ${released.board.size.pad.top} against ${control.board.size.pad.top}`;
   for (const key of ["x", "y", "width", "height"]) {
     expect(Math.abs(released.outputRect[key] - control.outputRect[key]), `the artboard's ${key} on screen, ${margins}`).toBeLessThanOrEqual(1);
   }
-  for (const edge of EDGES) expect(released.canvasPad[edge], edge).toBeCloseTo(control.canvasPad[edge], 6);
+  for (const edge of EDGES) expect(released.board.size.pad[edge], edge).toBeCloseTo(control.board.size.pad[edge], 6);
 }
 
 test.beforeAll(async () => {
@@ -144,7 +145,7 @@ test("a margin typed and not entered is a step once the photo is clicked, and Cr
   await topField().click();
   await topField().selectText();
   await window().keyboard.type("20");
-  await expect.poll(async () => (await state()).canvasPad.top).toBeCloseTo(0.2, 9);
+  await expect.poll(async () => (await state()).board.size.pad.top).toBeCloseTo(0.2, 9);
   expect((await rendered()).historyIndex).toBe(historyIndex);
   await expect(topField()).toBeFocused();
 
@@ -155,7 +156,7 @@ test("a margin typed and not entered is a step once the photo is clicked, and Cr
   await expect.poll(async () => (await state()).mode).toBe("crop");
   const inCrop = await rendered();
   expect(inCrop.historyIndex).toBe(historyIndex + 1);
-  expect(inCrop.canvasPad.top).toBeCloseTo(0.2, 9);
+  expect(inCrop.board.size.pad.top).toBeCloseTo(0.2, 9);
 });
 
 test("Cmd+Z while a side of the crop is held: the released crop has the margins of a drag without it", async () => {

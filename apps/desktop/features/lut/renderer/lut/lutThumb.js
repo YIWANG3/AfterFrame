@@ -2,7 +2,6 @@
 // before-lut stage), turned, straightened and cut to the crop, 280 px long, drawn from the
 // preview. Its plan and what it is; useLutTool draws it.
 
-import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { photoDoc } from "../../../../src/components/editor/doc/photoDoc";
 import { contentKey0 } from "../../../../src/components/editor/render/contentKeys";
 import { planDocument } from "../../../../src/components/editor/render/renderPlan";
@@ -13,17 +12,17 @@ export const THUMB_EDGE = 280; // px, long edge: a ~140 px cell (two columns) at
 // The preview stands for the photo here: its px are the plan's S1.
 const s1Of = (source) => ({ w: source.width, h: source.height });
 
-// `source`: the preview's { width, height }, not turned. `geometry`: the editor's
-// { quarterTurns, flipX, flipY, freeAngle, normalizedCrop }.
+// `source`: the preview's { width, height }, not turned. `geometry`: the photo's as its
+// thumbnails are cut (render/editOf.js clampedGeometry): what they are is told by all of it.
 // → the layer's plan: its size, whole pixels, and its image op's matrix, the preview's px →
 // its own. The content fills the pixels: rounding the size stretches it by less than one.
 export function lutThumbPlan(source, geometry) {
   const s1 = s1Of(source);
-  const doc = photoDoc({ s1, photo: { geometry: geometryFromLegacy(geometry) } });
+  const doc = photoDoc({ s1, photo: { geometry } });
   return planDocument(doc, null, { kind: "layer", stage: "before-lut", maxEdge: THUMB_EDGE }, { sources: { s1 } });
 }
 
 // What it is (contentKey0): the photo with that geometry, of that preview.
 export function lutThumbKey(source, geometry) {
-  return contentKey0({ geometry: geometryFromLegacy(geometry), rendition: `preview|${sourceId(source)}`, s1: s1Of(source) });
+  return contentKey0({ geometry, rendition: `preview|${sourceId(source)}`, s1: s1Of(source) });
 }

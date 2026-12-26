@@ -75,7 +75,7 @@ function actionsIn(doc, ids, id, { group, ungroup, attach, detach, detachFrame }
 
 /** What the menu on these rows can do (LayerMenu.menuItems' state). `id`: the row it is on,
  *  the one named; `canPaste`: whether there is something copied; `canCopy(ids)`: whether
- *  Copy copies something of these (the edit's history says: editHistory.copiesOf);
+ *  Copy copies something of these (the edit's history says: editHistory.canCopy);
  *  `actionsOf(ids)`, `newVersion`: LayersPanel's. */
 export function menuStateOf(doc, ids, id, canPaste, canCopy, actionsOf, newVersion = null) {
   return {

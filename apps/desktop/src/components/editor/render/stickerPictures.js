@@ -1,11 +1,10 @@
-// The pictures of sticker layers, as an HTMLImageElement each: what
-// drawLayersOnCanvas draws a sticker with, by the layer's stickerPath, and what a
+// The pictures of drawn nodes, as an HTMLImageElement each: what
+// drawLayersOnCanvas draws a sticker with, by the node's `src`, and what a
 // document is laid out with, for its shape (state/frameLoaders.js). A picture can be
 // tens of megapixels (a subject cut out of the photo): it is loaded once for both, and
 // whoever waits for it while it loads waits for the same decode.
 
 import { stickerSrc } from "../../../utils/format";
-import { isStickerLayer } from "../layerStack";
 import { decodeWithin } from "./canvasHelpers";
 
 // Longer than a photo's: the draw decodes a photo itself if it has to, and leaves
@@ -53,15 +52,15 @@ export function createStickerPictures() {
   });
 }
 
-/** Waits until the stickers among `layers` can be drawn from `pictures` (path →
+/** Waits until the pictures among `layers` can be drawn from `pictures` (path →
  *  image), where those that are missing are added. One that can't be read is
  *  left out of what is drawn, as it is on screen. */
 export async function loadStickers(layers, pictures) {
   const loading = [];
-  for (const layer of layers) {
-    if (!isStickerLayer(layer) || !layer.stickerPath) continue;
-    if (!pictures.has(layer.stickerPath)) pictures.set(layer.stickerPath, loadSticker(layer.stickerPath));
-    loading.push(drawable(pictures.get(layer.stickerPath)));
+  for (const { type, src } of layers) {
+    if (type !== "image" || !src) continue;
+    if (!pictures.has(src)) pictures.set(src, loadSticker(src));
+    loading.push(drawable(pictures.get(src)));
   }
   await Promise.all(loading);
 }

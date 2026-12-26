@@ -365,7 +365,7 @@ test("a repaint is what the photo is drawn from, in one step, with the edit as i
   const photo = await photoFor("gulls");
   const bytes = fs.readFileSync(photo);
   await openEdited(photo);
-  const { layers: [text] } = await call("getState");
+  const { leaves: [text] } = await call("getState");
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
   provider.hold();
   await startRepaint(ctx.window, "make it dusk");
@@ -383,7 +383,7 @@ test("a repaint is what the photo is drawn from, in one step, with the edit as i
   expect(title).toMatch(/^gulls\.jpg.*Edited.*1536 × 1024/s);
   const state = await call("getState");
   expect(state).toMatchObject({ page: null, panel: "layer", selectedIds: [text.id] });
-  expect(state.layers).toMatchObject([{ id: text.id, text: "kept", x: text.x, y: text.y }]);
+  expect(state.leaves).toMatchObject([{ id: text.id, text: "kept", anchor: text.anchor }]);
   const file = await saved();
   expect(await sizeOf(file)).toEqual({ width: 1536, height: 1024 });
   // Over the text, which is in the middle, every pixel is the repaint's own.
@@ -636,14 +636,15 @@ test("repaints of the photo that only the library has are put in use from its li
   await rows.nth(1).click();
   await expect.poll(sidNow).toBe("s2");
   await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
-  expect(near(await call("sampleSourcePixel"), RED)).toBe(true);
+  // The document names it before it is drawn.
+  await expect.poll(async () => near(await call("sampleSourcePixel"), RED)).toBe(true);
   expect(await stepsNow()).toEqual([1, 2]);
   await expect(rows).toHaveText(["Original", "Repaint 1In use", names[1]]);
 
   // The one that was made first is the last also where it is used after the other.
   await rows.nth(2).click();
   await expect.poll(sidNow).toBe("s3");
-  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  await expect.poll(async () => near(await call("sampleSourcePixel"), BLUE)).toBe(true);
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
   await openVersions();
@@ -771,13 +772,13 @@ test("a crop of a ratio keeps it on a picture of another shape, and is the one i
   await openEditorOn(ctx.window, photo, "crop");
   await call("setAspect", "3:2");
   await call("waitForRender");
-  const { crop } = await call("getState");
+  const { photo: { geometry: { crop } } } = await call("getState");
   expect((crop.w * 1200) / (crop.h * 900)).toBeCloseTo(1.5, 3);
   await call("addTextLayer", "kept");
   const before = await call("getState");
   await repainted(await repaintPicture({ width: 1024, height: 1024, ground: RED }));
 
-  const { crop: carried, layers: [text] } = await call("getState");
+  const { photo: { geometry: { crop: carried } }, leaves: [text] } = await call("getState");
   expect(carried.w / carried.h).toBeCloseTo(1.5, 3);
   // Of the square one, which has more over and under the scene, a smaller part of its height.
   expect(carried.h).toBeLessThan(crop.h - 0.1);
@@ -793,8 +794,8 @@ test("a crop of a ratio keeps it on a picture of another shape, and is the one i
   await call("undo");
   await call("waitForRender");
   const after = await call("getState");
-  expect(after.crop).toEqual(before.crop);
-  expect(after.layers).toEqual(before.layers);
+  expect(after.photo.geometry.crop).toEqual(before.photo.geometry.crop);
+  expect(after.leaves).toEqual(before.leaves);
 });
 
 test("a repaint that is done while a text is dragged waits for it to be let go of, and is a step after it", async () => {
@@ -804,7 +805,7 @@ test("a repaint that is done while a text is dragged waits for it to be let go o
   provider.hold();
   await startRepaint(ctx.window, "make it dusk");
   await openTool(ctx.window, "inspect");
-  const [{ id, x }] = (await call("getState")).layers;
+  const [{ id, anchor: { u } }] = (await call("getState")).leaves;
   const box = await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
   const { mouse } = ctx.window;
   await mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -818,14 +819,14 @@ test("a repaint that is done while a text is dragged waits for it to be let go o
   await mouse.up();
   await expect.poll(sidNow).toBe("s2");
   expect(await stepsNow()).toEqual([3, 4]);
-  const moved = (await call("getState")).layers[0].x;
-  expect(moved).toBeGreaterThan(x + 0.03);
+  const moved = (await call("getState")).leaves[0].anchor.u;
+  expect(moved).toBeGreaterThan(u + 0.03);
   await call("undo");
   await call("waitForRender");
-  expect([await sidNow(), (await call("getState")).layers[0].x]).toEqual(["s1", moved]);
+  expect([await sidNow(), (await call("getState")).leaves[0].anchor.u]).toEqual(["s1", moved]);
   await call("undo");
   await call("waitForRender");
-  expect((await call("getState")).layers[0].x).toBeCloseTo(x, 9);
+  expect((await call("getState")).leaves[0].anchor.u).toBeCloseTo(u, 9);
 });
 
 test("a repaint that is done while a text is typed waits until it is left", async () => {
@@ -835,7 +836,7 @@ test("a repaint that is done while a text is typed waits until it is left", asyn
   provider.hold();
   await startRepaint(ctx.window, "make it dusk");
   await openTool(ctx.window, "inspect");
-  const [{ id }] = (await call("getState")).layers;
+  const [{ id }] = (await call("getState")).leaves;
   await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().dblclick();
   const words = ctx.window.locator(`[data-editor-layer-wrapper="${id}"] [contenteditable]`);
   await expect(words).toBeFocused();
@@ -848,10 +849,10 @@ test("a repaint that is done while a text is typed waits until it is left", asyn
   expect(await sidNow()).toBe("s1");
   await ctx.window.keyboard.press("ControlOrMeta+Enter"); // done; Escape would take it back
   await expect.poll(sidNow).toBe("s2");
-  expect((await call("getState")).layers[0].text).toContain("typed on");
+  expect((await call("getState")).leaves[0].text).toContain("typed on");
   await call("undo");
   await call("waitForRender");
-  expect([await sidNow(), (await call("getState")).layers[0].text.includes("typed on")]).toEqual(["s1", true]);
+  expect([await sidNow(), (await call("getState")).leaves[0].text.includes("typed on")]).toEqual(["s1", true]);
 });
 
 test("of five repaints the first is let go of, and is there again for an undo", async () => {
@@ -940,7 +941,7 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
   expect({ ...held, says: null, saidAt: null, header: null, panel: null }).toEqual({ ...before, header: null, panel: null });
   middleOf(held.saidAt).forEach((at, i) => expect(Math.abs(at - middleOf(held.photo)[i])).toBeLessThan(2));
   // It is only to be looked at: the text on it is not taken hold of.
-  const [{ id }] = (await call("getState")).layers;
+  const [{ id }] = (await call("getState")).leaves;
   const box = await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
   const { mouse } = ctx.window;
   await mouse.move(box.x + box.width / 4, box.y + box.height / 2);
@@ -1119,7 +1120,7 @@ test("a subject found in the repaint in use is placed on the photo, over itself 
   const photo = await photoFor("cliff");
   await openEditorOn(ctx.window, photo, "repaint");
   await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
-  await call("setTestLayers", [{ id: "wash", type: "overlay", mode: "solid", color: "#000000", opacity: 100, coverage: 1 }]);
+  await call("putLayers", [{ id: "wash", type: "shape", mode: "solid", color: "#000000", opacity: 100, coverage: 1 }]);
   await call("waitForRender");
   const steps = await stepsNow();
 
@@ -1137,14 +1138,14 @@ test("a subject found in the repaint in use is placed on the photo, over itself 
   await ctx.window.getByTestId("image-cutout").click();
   await ctx.window.getByRole("button", { name: "Detect subjects", exact: true }).click();
   await ctx.window.getByTestId("place-cutout").click();
-  await expect.poll(async () => (await call("getState")).layers.length, { timeout: 15_000 }).toBe(2);
+  await expect.poll(async () => (await call("getState")).leaves.length, { timeout: 15_000 }).toBe(2);
 
   // One step: a layer over the wash, picked, with its panel; and nothing in the library.
   await call("waitForRender");
   expect(await stepsNow()).toEqual([steps[0] + 1, steps[1] + 1]);
-  const { layers, selectedIds, page, panel } = await call("getState");
+  const { leaves: layers, selectedIds, page, panel } = await call("getState");
   const cut = layers.find(({ id }) => id !== "wash");
-  expect([cut.type, selectedIds, page, panel]).toEqual(["sticker", [cut.id], null, "layer"]);
+  expect([cut.type, selectedIds, page, panel]).toEqual(["image", [cut.id], null, "layer"]);
   expect(await ctx.window.evaluate(() => window.mediaWorkspace.stickerList())).toEqual([]);
   // The repaint's own pixels, inside the rim and nowhere out of it.
   const out = await readRaw(await saved());
@@ -1152,7 +1153,7 @@ test("a subject found in the repaint in use is placed on the photo, over itself 
   for (const [dx, dy] of [[r + 1, 0], [-r - 2, 0], [0, r + 1], [0, -r - 2]]) expect(pixelAt(out, cx + dx, cy + dy).slice(0, 3), `${dx},${dy}`).toEqual([0, 0, 0]);
   await call("undo");
   await call("waitForRender");
-  expect((await call("getState")).layers.map(({ id }) => id)).toEqual(["wash"]);
+  expect((await call("getState")).leaves.map(({ id }) => id)).toEqual(["wash"]);
 });
 
 test("a layer behind the subject is behind the repaint's from the frame that shows it", async () => {
@@ -1167,9 +1168,9 @@ test("a layer behind the subject is behind the repaint's from the frame that sho
   const red = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
 
   await openEditorOn(ctx.window, photo);
-  await call("setTestLayers", [{
-    id: "behind", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,
-    scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  await call("putLayers", [{
+    id: "behind", type: "image", src: `data:image/png;base64,${red.toString("base64")}`, natural: { w: 64, h: 64 },
+    scale: 1, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
   }]);
   await openTool(ctx.window, "image");
   await ctx.window.getByRole("button", { name: /Generate scene depth/i }).click();
@@ -1333,12 +1334,13 @@ for (const [how, closes] of [["over one on its repaint", false], ["after one on 
     }, [other, !closes]);
     await expect(ctx.window.locator(".editor-header-title")).toContainText(path.basename(other));
     await waitForEditor(ctx.window, { preview: true });
+    // The editor can be ready before the next frame has looked at it.
+    await expect.poll(() => ctx.window.evaluate(() => window.__opening.length)).toBeGreaterThan(0);
     const seen = await ctx.window.evaluate(() => {
       const all = window.__opening;
       window.__opening = null;
       return all;
     });
-    expect(seen.length).toBeGreaterThan(0);
     for (const rgb of seen) expect(isPhoto(rgb), `${rgb}`).toBe(true);
     expect([await sidsNow(), await stepsNow()]).toEqual([["s1"], [0, 1]]);
     await openTool(ctx.window, "repaint");
@@ -1376,7 +1378,7 @@ test("an edit on a repaint is opened again on it, also where its original is gon
     await call("waitForRender");
     expect(await sidNow()).toBe("s2");
     expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
-    expect((await call("getState")).layers).toMatchObject([{ text: "kept" }]);
+    expect((await call("getState")).leaves).toMatchObject([{ text: "kept" }]);
     expect(await stepsNow()).toEqual([0, 1]);
     // The photo itself was not read for this: all that was saved of it goes on being said of it.
     expect((await call("getDocument")).sources.s1).toEqual(sources.s1);

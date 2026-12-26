@@ -142,8 +142,8 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   // Its chip in the panel of a text just put on: the text in the preset.
   await insertText(window, "New Title");
   await window.locator('[data-text-preset="Ghost"]').click();
-  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text").map((l) => l.preset)).toEqual(["Ghost"]);
-  const [ghost] = (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text");
+  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).leaves.filter((l) => l.type === "text").map((l) => l.preset)).toEqual(["Ghost"]);
+  const [ghost] = (await window.evaluate(() => window.__afterframeTest.getState())).leaves.filter((l) => l.type === "text");
   expect([ghost.fillEnabled, ghost.strokeEnabled], "the preset's fill and stroke").toEqual([false, true]);
 
   // On the stage: the text's area, its hit box and its stroke about it (2 of 1920 px, on the

@@ -6,10 +6,10 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
 import { photoDoc } from "../doc/photoDoc";
 import { photoViewOf } from "../doc/photoView";
-import { createTransition } from "../doc/transition";
 import { imageOf, planDocument } from "../render/renderPlan";
 import { roiRectInS2n } from "../render/roiRaster";
 import { stagePlanOf } from "../render/stageLattice";
@@ -73,7 +73,7 @@ const draftOf = (key, tier = "preview") => ({ key, tier, lutId: null, get: () =>
 
 describe("in a frame", () => {
   const entry = named("frame/bar-id/3x2");
-  const layout = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
+  const layout = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
   const sid = photoOf(entry.doc).source.sid;
   const expected = () => planDocument(entry.doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: entry.s1 } });
   beforeEach(() => {
@@ -112,7 +112,7 @@ describe("in a frame", () => {
     const key = framedKeyOf(plan, "d", null);
     const moved = { ...plan, ops: plan.ops.map((op) => (op.op === "image" ? { ...op, place: { ...op.place, y: op.place.y + plan.size.h / 50 } } : op)) };
     expect(framedKeyOf(moved, "d", null)).not.toBe(key);
-    expect(framedKeyOf({ ...plan, fill: { ...plan.fill, bg: { color: "#123456" } } }, "d", null)).not.toBe(key);
+    expect(framedKeyOf({ ...plan, fill: { ...plan.fill, fill: { kind: "solid", color: "#123456" } } }, "d", null)).not.toBe(key);
     expect(framedKeyOf(plan, "d", { spec: { id: "a" } })).not.toBe(key);
     // Not its size: a plan at another scale is the same picture.
     const scaled = { ...plan, size: { w: plan.size.w * 3, h: plan.size.h * 3 } };
@@ -247,7 +247,7 @@ describe("without a frame", () => {
     gradedPreview: null, gradedTransformed: null, gradedId: null, lutShown: false, roi: null, gradedRoi: null, frames, s1: S1, ...more,
   });
   const raster = { key: "roi|k", box: BOX, size: ROI_SIZE, canvas: picture("raster", ROI_SIZE.w, ROI_SIZE.h) };
-  const layout = createTransition({ s1: S1, env: () => ({}) }).layoutOf(doc);
+  const layout = createBoardLayout({ s1: S1, env: () => ({}) }).layoutOf(doc);
   const sid = photoOf(doc).source.sid;
   beforeEach(() => {
     props = { mode: "photo", doc, layout, s1: S1, pictures: pictures(), strength: 1, planned: false };

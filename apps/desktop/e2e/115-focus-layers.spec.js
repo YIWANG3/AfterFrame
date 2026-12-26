@@ -244,7 +244,7 @@ test("in the editor, a layer row's menu keeps the arrows and Delete from the lay
     await expect(panelRow).toBeVisible();
     await editor("waitForRender");
     const before = await editor("getState");
-    const held = ({ layers, historyIndex, selectedIds }) => ({ layers: layers.map(({ id, x, y }) => [id, x, y]), historyIndex, selectedIds });
+    const held = ({ leaves, historyIndex, selectedIds }) => ({ leaves: leaves.map(({ id, anchor }) => [id, anchor]), historyIndex, selectedIds });
 
     await panelRow.click({ button: "right" });
     const menu = window.getByTestId("layer-menu");

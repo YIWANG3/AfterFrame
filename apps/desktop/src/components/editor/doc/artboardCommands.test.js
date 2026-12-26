@@ -1,15 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, geometryFromLegacy, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { savedEdit } from "../render/saveArgs";
-import { UNEDITED, outputOf, sameOutput } from "../state/savedOutput";
 import { orientationOf, rotateArtboard, setExportScale } from "./artboardCommands";
+import { setCrop, setMargins, setRatio } from "./canvasCommands";
 import { boardOf, patchBoard, photoOf, setGeometry } from "./commands";
 import { applyTemplate, frameOf, patchOverride, removeFrame } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { builtin, openBoard } from "./testing/boardEdit";
+import { geometry, opened } from "./testing/edit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { createTransition } from "./transition";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -131,98 +130,99 @@ describe("rotateArtboard", () => {
 });
 
 // The photo's own ratio turned is of the photo as it is now: the margins, a crop and the
-// photo turned, written as the tools write them (transition.writeState, writeGeometry).
+// photo turned, each a step of the history's, which has the ratio follow (editHistory.js).
 describe("the photo's own ratio turned, through what is written after", () => {
-  const S1 = { w: 6000, h: 4000 };
-  const opened = () => {
-    const edit = openBoard();
-    return { edit, transition: createTransition({ s1: S1, blobs: edit.blobs, env: () => ({ ...ENV, version: 1 }) }) };
+  // The edit there is once `change` is made of a photo nothing is done to: its first step.
+  const edited = (change = (doc) => doc) => {
+    const h = opened();
+    const { doc } = h.live;
+    h.open(deepFreeze(change(doc)));
+    return h;
   };
-  const withMargins = (transition, doc, k) => {
-    const state = transition.state(doc);
-    return deepFreeze(transition.writeState(doc, { ...state, canvas: { ...state.canvas, ...margins(k) } }, doc));
-  };
-  const cropped = (transition, doc, box) => {
-    const { crop } = geometryFromLegacy({ normalizedCrop: box });
-    return deepFreeze(transition.writeState(doc, { ...transition.state(doc), crop }, doc));
-  };
-  const unedited = (transition, doc) => sameOutput(outputOf(savedEdit({
-    state: transition.state(doc), layers: transition.layers(doc), depthFeather: null, layout: transition.layoutOf(doc),
-  })), UNEDITED);
+  const cutTo = (box) => ({ crop: geometryFromLegacy({ normalizedCrop: box }).crop });
+  const withMargins = (h, k) => h.record((doc, { head }) => setMargins(doc, margins(k).pad, head));
+  // Another geometry of `from`'s photo, live, as a drag of the crop has it: there and back in
+  // one step.
+  const live = (h, from, geometryOf) => h.apply((doc, { head }) => setCrop(doc, geometryOf(photoOf(from).geometry), { head, from }), { from });
+  const aQuarter = (now) => turnGeometry(now, 1);
+  const asItWas = (now) => now;
 
   it("stays the photo's cell, pressed, through a margin, and turned back is no ratio", () => {
-    const { edit, transition } = opened();
-    const once = rotate(edit.doc);
-    const padded = withMargins(transition, once, 0.05);
-    expect(validateDoc(padded)).toEqual([]);
-    expect(orientation(padded)).toEqual({ cell: "photo", inverted: true });
+    const h = edited();
+    h.command(rotate);
+    withMargins(h, 0.05);
+    expect(h.problems).toEqual([]);
+    expect(orientation(h.live.doc)).toEqual({ cell: "photo", inverted: true });
     // The photo (1.5 × 1) and its margins (0.1 each way), the other way round.
-    expect(ratioOf(padded)).toBeCloseTo(1.1 / 1.6, 9);
-    const back = rotate(padded);
-    expect(aspectOf(back)).toBe(null);
-    expect(sizeOf(back).w).toBeCloseTo(1.6, 9);
-    expect(sizeOf(back).h).toBeCloseTo(1.1, 9);
-    expect(unedited(transition, withMargins(transition, back, 0))).toBe(true);
+    expect(ratioOf(h.live.doc)).toBeCloseTo(1.1 / 1.6, 9);
+    h.command(rotate);
+    expect(aspectOf(h.live.doc)).toBe(null);
+    expect(sizeOf(h.live.doc).w).toBeCloseTo(1.6, 9);
+    expect(sizeOf(h.live.doc).h).toBeCloseTo(1.1, 9);
+    withMargins(h, 0);
+    expect(h.isEdited(h.live)).toBe(false);
   });
 
   it("stays the photo's cell, pressed, through a crop and the photo turned", () => {
-    const { edit, transition } = opened();
-    const once = rotate(edit.doc);
-    const half = cropped(transition, once, { x: 0, y: 0, width: 0.5, height: 1 });
-    expect(orientation(half)).toEqual({ cell: "photo", inverted: true });
-    expect(ratioOf(half)).toBeCloseTo(4 / 3, 9);
-    const upright = deepFreeze(transition.writeGeometry(half, turnGeometry(photoOf(half).geometry, 1), half));
-    expect(orientation(upright)).toEqual({ cell: "photo", inverted: true });
-    expect(ratioOf(upright)).toBeCloseTo(3 / 4, 9);
-    expect(aspectOf(rotate(upright))).toBe(null);
+    const h = edited(rotate);
+    geometry(h, cutTo({ x: 0, y: 0, width: 0.5, height: 1 }));
+    expect(orientation(h.live.doc)).toEqual({ cell: "photo", inverted: true });
+    expect(ratioOf(h.live.doc)).toBeCloseTo(4 / 3, 9);
+    h.recordGeometry(turnGeometry(photoOf(h.live.doc).geometry, 1));
+    expect(orientation(h.live.doc)).toEqual({ cell: "photo", inverted: true });
+    expect(ratioOf(h.live.doc)).toBeCloseTo(3 / 4, 9);
+    expect(aspectOf(rotate(h.live.doc))).toBe(null);
   });
 
   it("is no ratio once the photo is cropped square", () => {
-    const { edit, transition } = opened();
-    const square = cropped(transition, rotate(edit.doc), { x: 0.2, y: 0, width: 4000 / 6000, height: 1 });
-    expect(aspectOf(square)).toBe(null);
-    expect(orientation(square)).toEqual({ cell: "photo", inverted: false });
+    const h = edited(rotate);
+    geometry(h, cutTo({ x: 0.2, y: 0, width: 4000 / 6000, height: 1 }));
+    expect(aspectOf(h.live.doc)).toBe(null);
+    expect(orientation(h.live.doc)).toEqual({ cell: "photo", inverted: false });
   });
 
-  // A write of the legacy state keeps a ratio as a string: the photo turned there and back
-  // is the document it was, not a step of nothing (editHistory.sequences, clearedAndBackTurned).
+  // The photo turned there and back is the document it was, not a step of nothing
+  // (editHistory.sequences, clearedAndBackTurned).
   it("is the ratio as it was stored, the photo turned there and back", () => {
-    const { edit, transition } = opened();
-    const doc = deepFreeze(withSize(edit.doc, { aspect: "1:1.5" }));
+    const h = edited((doc) => withSize(doc, { aspect: "1:1.5" }));
+    const { doc } = h.live;
     expect(orientation(doc)).toEqual({ cell: "photo", inverted: true });
-    const state = transition.state(doc);
-    const turned = deepFreeze(transition.writeState(doc, { ...state, quarterTurns: (state.quarterTurns + 1) % 4 }, doc));
-    expect(ratioOf(turned)).toBeCloseTo(1.5, 9);
-    const back = transition.writeState(turned, state, doc);
-    expect(boardOf(back).size).toEqual(boardOf(doc).size);
+    live(h, doc, aQuarter);
+    expect(ratioOf(h.live.doc)).toBeCloseTo(1.5, 9);
+    live(h, doc, asItWas);
+    expect(boardOf(h.live.doc).size).toEqual(boardOf(doc).size);
   });
 
   // The photo's own ratio in numbers, not turned (an agent's document can have it): the
   // photo on its side has it as its own turned, but the step has not. It was the other way
   // round after the photo was turned there and back in one step.
   it.each(["1.5:1", { w: 3, h: 2 }])("is not what a ratio of the step's own becomes while the photo is on its side: %j", (aspect) => {
-    const { edit, transition } = opened();
-    const doc = deepFreeze(withSize(edit.doc, { aspect }));
+    const h = edited((doc) => withSize(doc, { aspect }));
+    const { doc } = h.live;
     expect(orientation(doc)).toEqual({ cell: "photo", inverted: false });
-    const state = transition.state(doc);
-    const turned = deepFreeze(transition.writeState(doc, { ...state, quarterTurns: (state.quarterTurns + 1) % 4 }, doc));
-    expect(orientation(turned)).toEqual({ cell: "photo", inverted: true });
-    const back = transition.writeState(turned, state, doc);
-    expect(docEquals(back, doc)).toBe(true);
+    live(h, doc, aQuarter);
+    expect(orientation(h.live.doc)).toEqual({ cell: "photo", inverted: true });
+    live(h, doc, asItWas);
+    expect(docEquals(h.live.doc, doc)).toBe(true);
   });
 
   it("leaves a ratio of its own, and one picked, as it is", () => {
-    const { edit, transition } = opened();
     for (const aspect of ["4:5", "7:3", { w: 7, h: 3 }]) {
-      const doc = withSize(edit.doc, { aspect });
-      const after = withMargins(transition, doc, 0.05);
-      expect(orientation(after)).toEqual(orientation(doc));
-      expect(ratioOf(after)).toBeCloseTo(ratioOf(doc), 9);
+      const h = edited((doc) => withSize(doc, { aspect }));
+      const { doc } = h.live;
+      withMargins(h, 0.05);
+      expect(orientation(h.live.doc)).toEqual(orientation(doc));
+      expect(ratioOf(h.live.doc)).toBeCloseTo(ratioOf(doc), 9);
     }
-    const once = rotate(edit.doc);
-    const state = transition.state(once);
-    expect(aspectOf(transition.writeState(once, { ...state, canvas: { ...state.canvas, aspect: "4:5", ...margins(0.05) } }, once))).toBe("4:5");
-    expect(aspectOf(transition.writeState(once, { ...state, canvas: { ...state.canvas, aspect: null } }, once))).toBe(null);
+    const h = edited(rotate);
+    const picked = (make) => {
+      h.record(make);
+      const aspect = aspectOf(h.live.doc);
+      h.undo();
+      return aspect;
+    };
+    expect(picked((doc, { head }) => setMargins(setRatio(doc, "4:5", head), margins(0.05).pad, head))).toBe("4:5");
+    expect(picked((doc, { head }) => setRatio(doc, null, head))).toBe(null);
   });
 });
 

@@ -36,7 +36,7 @@ export function drawFramed(ctx, { plan, draft, draftRect = null, palette, camera
   const contentRect = placeOnTarget(place, plan.size, { x: 0, y: 0, width: W, height: H });
   composeArtboard(ctx, {
     W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft, ...(draftRect && { photoRect: draftRect }),
-    bg: plan.fill.bg, photoStyle: style, mockup: camera, palette, limit,
+    fill: plan.fill.fill, photoStyle: style, mockup: camera, palette, limit,
   });
   return contentRect;
 }
