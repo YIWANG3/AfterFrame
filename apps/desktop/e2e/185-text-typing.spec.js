@@ -41,6 +41,7 @@ const { command, leafOf, putLayers: putNodes } = require("./helpers/document");
 const { registerPhoto } = require("./helpers/slices");
 const { previewRaw } = require("./helpers/parity");
 const { captureElement } = require("./helpers/screenshot");
+const { withIme } = require("./helpers/ime");
 const { readRaw, difference, nearOnTheRight } = require("./helpers/pixels");
 
 sharp.cache(false);
@@ -96,8 +97,14 @@ test.afterEach(async () => {
 // The photo open in Properties with one text on it, its words `words`, not selected:
 // the edit's step count as it is then.
 async function withText(words) {
+  await openPhoto();
+  return putText(words);
+}
+async function openPhoto() {
   await openEditorOn(ctx.window, photo);
   await openTool(ctx.window, "inspect");
+}
+async function putText(words) {
   await putNodes(ctx.window, [{
     id: "words", type: "text", text: words, fontFamily: "Inter", fontSize: 120, fontWeight: 400, bold: false, italic: false,
     underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
@@ -554,33 +561,31 @@ test("5: the caret is between the glyphs the canvas draws: seven fonts, tracking
 });
 
 test("6: an IME's words are drawn as they are composed; once it is done the document has what was put in, one step", async () => {
-  const before = await withText("Hello");
-  await startTyping();
-  // The editor's colour, clear while an IME composes too: Chromium's spellchecker paints a
-  // misspelt word in it (TextCanvas's EDITOR_LOOK; 22). Its fill is the line's then (23).
-  const colour = () => editBox().evaluate((el) => getComputedStyle(el).color);
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  try {
+  await openPhoto();
+  await withIme(ctx, async (ime) => {
+    const before = await putText("Hello");
+    await startTyping();
+    // The editor's colour, clear while an IME composes too: Chromium's spellchecker paints a
+    // misspelt word in it (TextCanvas's EDITOR_LOOK; 22). Its fill is the line's then (23).
+    const colour = () => editBox().evaluate((el) => getComputedStyle(el).color);
     await settled();
     expect(await colour(), "typed in, not composing").toBe("rgba(0, 0, 0, 0)");
     const { rasters } = await layerCanvas();
-    await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+    await ime.compose("nihao");
     await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("nihao");
     expect((await layerCanvas()).rasters, "the words composed made into a picture").toBeGreaterThan(rasters);
     expect(await wordsOf(), "not in the document while composed").toBe("Hello");
     expect(await colour(), "composing: clear still").toBe("rgba(0, 0, 0, 0)");
-    await cdp.send("Input.insertText", { text: "你好" });
+    await ime.put("你好");
     await expect(editBox()).toHaveText("Hello你好");
     await expect.poll(async () => (await layerCanvas()).drafts.words).toBe("Hello你好");
     expect(await colour(), "put in: clear").toBe("rgba(0, 0, 0, 0)");
-  } finally {
-    await cdp.detach();
-  }
-  await ctx.window.keyboard.press("ControlOrMeta+Enter");
-  await expect(editBox()).toHaveCount(0);
-  await expect.poll(wordsOf).toBe("Hello你好");
-  expect((await steps()).historyIndex, "one step").toBe(before.historyIndex + 1);
-  expect((await layerCanvas()).drafts).toEqual({});
+    await ctx.window.keyboard.press("ControlOrMeta+Enter");
+    await expect(editBox()).toHaveCount(0);
+    await expect.poll(wordsOf).toBe("Hello你好");
+    expect((await steps()).historyIndex, "one step").toBe(before.historyIndex + 1);
+    expect((await layerCanvas()).drafts).toEqual({});
+  });
 });
 
 // ── 26: Escape while an IME composes over words selected ─────────────────────
@@ -589,7 +594,7 @@ test("6: an IME's words are drawn as they are composed; once it is done the docu
 // composition took the place of out (as NSTextView does), and a text is entered with all its
 // words selected: they were gone as the box was left. `main`'s editor closed on any Escape.
 test("26: Escape while an IME composes over words selected gives them back, selected, in the box and on the canvas, and is no step; Backspace out of it leaves them deleted", async () => {
-  const before = await withText("BASE");
+  await openPhoto();
   const inBox = () => editBox().evaluate((el) => {
     const selection = getSelection();
     const at = (node, offset) => {
@@ -600,17 +605,16 @@ test("26: Escape while an IME composes over words selected gives them back, sele
     };
     return { text: el.textContent, sel: [at(selection.anchorNode, selection.anchorOffset), at(selection.focusNode, selection.focusOffset)] };
   });
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  const mark = (text) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
   // `key` as the IME takes it (a key of code 229, no command and no text), what it composes gone.
-  const composedAway = async (key) => {
-    for (const text of ["n", "ni", "ni h", "ni hao"]) await mark(text);
+  const composedAway = async (ime, key) => {
+    for (const text of ["n", "ni", "ni h", "ni hao"]) await ime.compose(text);
     await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("ni hao");
-    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode: 229 });
-    await mark("");
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: key === "Escape" ? 27 : 8 });
+    await ime.cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode: 229 });
+    await ime.cancel();
+    await ime.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: key === "Escape" ? 27 : 8 });
   };
-  try {
+  await withIme(ctx, async (ime) => {
+    const before = await putText("BASE");
     for (const { what, key, over, left, sel } of [
       { what: "Escape, over all of it", key: "Escape", over: [0, 4], left: "BASE", sel: [0, 4] },
       { what: "Escape, over a part", key: "Escape", over: [1, 3], left: "BASE", sel: [1, 3] },
@@ -619,7 +623,7 @@ test("26: Escape while an IME composes over words selected gives them back, sele
     ]) {
       await startTyping();
       await editBox().evaluate((el, [from, to]) => getSelection().setBaseAndExtent(el.firstChild, from, el.firstChild, to), over);
-      await composedAway(key);
+      await composedAway(ime, key);
       await expect.poll(inBox, what).toEqual({ text: left, sel });
       await expect.poll(async () => (await layerCanvas()).drafts.words ?? "BASE", `${what}: drawn`).toBe(left);
       if (key === "Backspace") {
@@ -635,44 +639,39 @@ test("26: Escape while an IME composes over words selected gives them back, sele
       expect(await wordsOf(), what).toBe("BASE");
       expect(await steps(), `${what}: no step`).toEqual(before);
     }
-  } finally {
-    await cdp.detach();
-  }
+  });
 });
 
 // The line above an empty last one: composed over, Chromium takes the last line break in, and
 // what Escape leaves is one short of the words around the selection.
 test("27: Escape while an IME composes over the line above an empty last one gives that line back", async () => {
-  await withText("BASE");
-  await startTyping();
-  await ctx.window.keyboard.press("Enter");
-  // Let the draft with its new line finish rendering before changing the
-  // selection and starting the IME's own edit.
-  await settled();
-  // The first line and its break, up to the caret on the empty one.
-  await editBox().evaluate((el) => {
-    const selection = getSelection();
-    selection.setBaseAndExtent(el, 0, selection.focusNode, selection.focusOffset);
-  });
-  const read = () => editBox().evaluate((el) => ({ text: el.textContent, picked: getSelection().toString() }));
-  const before = await read();
-  expect(before.text).toMatch(/^BASE\n+$/);
-  expect(before.picked).toMatch(/^BASE\n/);
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  try {
-    const mark = (text) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-    for (const text of ["n", "ni", "ni h", "ni hao"]) await mark(text);
+  await openPhoto();
+  await withIme(ctx, async (ime) => {
+    await putText("BASE");
+    await startTyping();
+    await ctx.window.keyboard.press("Enter");
+    // Let the draft with its new line finish rendering before changing the
+    // selection and starting the IME's own edit.
+    await settled();
+    // The first line and its break, up to the caret on the empty one.
+    await editBox().evaluate((el) => {
+      const selection = getSelection();
+      selection.setBaseAndExtent(el, 0, selection.focusNode, selection.focusOffset);
+    });
+    const read = () => editBox().evaluate((el) => ({ text: el.textContent, picked: getSelection().toString() }));
+    const before = await read();
+    expect(before.text).toMatch(/^BASE\n+$/);
+    expect(before.picked).toMatch(/^BASE\n/);
+    for (const text of ["n", "ni", "ni h", "ni hao"]) await ime.compose(text);
     await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("ni hao");
-    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
-    await mark("");
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await ime.cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+    await ime.cancel();
+    await ime.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await expect.poll(read).toEqual(before);
-  } finally {
-    await cdp.detach();
-  }
-  await editBox().evaluate((el) => el.blur());
-  await expect(editBox()).toHaveCount(0);
-  await expect.poll(wordsOf).toMatch(/^BASE\n*$/);
+    await editBox().evaluate((el) => el.blur());
+    await expect(editBox()).toHaveCount(0);
+    await expect.poll(wordsOf).toMatch(/^BASE\n*$/);
+  });
 });
 
 // ── 23: an IME's words underlined ────────────────────────────────────────────
@@ -767,7 +766,6 @@ test("23: an IME's words are underlined as they are composed, letter by letter, 
   });
   // The colour as computed: rgb() where it is opaque.
   const css = ([r, g, b], a) => (a === 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${a})`);
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
   const COMPOSED = "nihao";
   try {
     await caretHidden(true);
@@ -795,78 +793,83 @@ test("23: an IME's words are underlined as they are composed, letter by letter, 
       // before the next letter. Last: the view stays zoomed.
       ["white, zoomed ×2 after the second letter", {}, [255, 255, 255], { zoom: 2 }],
     ]) {
-      await putLayers([text("t", { text: "Hello", ...fields })]);
-      if (all) {
-        await hitBoxOf("t").dblclick();
-        await expect(editorOf("t")).toBeFocused();
-        expect(await editorOf("t").evaluate(() => getSelection().toString()), `${look}: put up, its words all selected`).toBe("Hello");
-      } else await typeIn("t");
-      if (enter) await ctx.window.keyboard.press("Enter");
-      await settled();
-      const before = all ? "" : enter ? "Hello\n" : "Hello";
-      let typed = await hitBoxOf("t").boundingBox();
-      const read = async (n) => {
-        const box = await composedBox("t", before.length, n);
-        const area = around(typed, box, 8);
-        return { box, area, ...lineUnder(await shot(area), area, box, colour, dpr, typed.x, fade) };
-      };
-      const fill = css(colour, fade);
-      const steps = [];
-      let first = null;
-      let zoomed = null;
-      let composing = null;
-      for (let n = 1; n <= COMPOSED.length; n++) {
-        const words = COMPOSED.slice(0, n);
-        await cdp.send("Input.imeSetComposition", { text: words, selectionStart: n, selectionEnd: n });
-        await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe(before + words);
-        steps.push(await editorState());
-        if (n === 2 && zoom) {
+      await withIme(ctx, async (ime) => {
+        await putLayers([text("t", { text: "Hello", ...fields })]);
+        if (zoom) { // at the fit, also where a go before this one left it zoomed
           const at = await hitBoxOf("t").boundingBox();
-          const was = (await state()).viewTransform?.scale ?? 1;
-          await zoomAt({ x: at.x + at.width / 2, y: at.y + at.height / 2 }, zoom);
-          await settled();
-          expect((await state()).viewTransform?.scale ?? 1, `${look}: zoomed`).toBeGreaterThan(was * 1.8);
-          typed = await hitBoxOf("t").boundingBox();
-          zoomed = { ...(await editorState()), ...(await read(n)) };
+          await zoomAt({ x: at.x + at.width / 2, y: at.y + at.height / 2 }, 1);
         }
-        if (n === 1 || n === COMPOSED.length) {
-          await settled();
-          const seen = { ...(await editorState()), ...(await read(n)) };
-          if (n === 1) first = seen;
-          else composing = seen;
+        if (all) {
+          await hitBoxOf("t").dblclick();
+          await expect(editorOf("t")).toBeFocused();
+          expect(await editorOf("t").evaluate(() => getSelection().toString()), `${look}: put up, its words all selected`).toBe("Hello");
+        } else await typeIn("t");
+        if (enter) await ctx.window.keyboard.press("Enter");
+        await settled();
+        const before = all ? "" : enter ? "Hello\n" : "Hello";
+        let typed = await hitBoxOf("t").boundingBox();
+        const read = async (n) => {
+          const box = await composedBox("t", before.length, n);
+          const area = around(typed, box, 8);
+          return { box, area, ...lineUnder(await shot(area), area, box, colour, dpr, typed.x, fade) };
+        };
+        const fill = css(colour, fade);
+        const steps = [];
+        let first = null;
+        let zoomed = null;
+        let composing = null;
+        for (let n = 1; n <= COMPOSED.length; n++) {
+          const words = COMPOSED.slice(0, n);
+          await ime.compose(words);
+          await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe(before + words);
+          steps.push(await editorState());
+          if (n === 2 && zoom) {
+            const at = await hitBoxOf("t").boundingBox();
+            const was = (await state()).viewTransform?.scale ?? 1;
+            await zoomAt({ x: at.x + at.width / 2, y: at.y + at.height / 2 }, zoom);
+            await settled();
+            expect((await state()).viewTransform?.scale ?? 1, `${look}: zoomed`).toBeGreaterThan(was * 1.8);
+            typed = await hitBoxOf("t").boundingBox();
+            zoomed = { ...(await editorState()), ...(await read(n)) };
+          }
+          if (n === 1 || n === COMPOSED.length) {
+            await settled();
+            const seen = { ...(await editorState()), ...(await read(n)) };
+            if (n === 1) first = seen;
+            else composing = seen;
+          }
         }
-      }
-      if (cancel) {
-        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
-        await expect(editorOf("t")).toHaveText(before);
-        // Its draft the words as they were, or let go of (the document has them).
-        await expect.poll(async () => (await layerCanvas()).drafts.t ?? before).toBe(before);
-      } else {
-        await cdp.send("Input.insertText", { text: COMPOSED });
-        if (!enter) await expect(editorOf("t")).toHaveText(before + COMPOSED);
-        await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe(before + COMPOSED);
-      }
-      await settled();
-      const done = cancel ? "cancelled" : "put in";
-      const put = { ...(await editorState()), ...lineUnder(await shot(composing.area), composing.area, composing.box, colour, dpr, typed.x, fade) };
-      note(`23 ${look}: the editor's fill and the highlight at each update; the line's columns under the words composed and before them, the accent px over it, at the first letter, zoomed and all; ${done} (dpr ${dpr})`, {
-        steps, first: { ...first, area: undefined }, zoomed: zoomed && { ...zoomed, area: undefined }, composing: { ...composing, area: undefined }, put: { ...put, area: undefined, box: undefined },
+        if (cancel) {
+          await ime.cancel();
+          await expect(editorOf("t")).toHaveText(before);
+          // Its draft the words as they were, or let go of (the document has them).
+          await expect.poll(async () => (await layerCanvas()).drafts.t ?? before).toBe(before);
+        } else {
+          await ime.put(COMPOSED);
+          if (!enter) await expect(editorOf("t")).toHaveText(before + COMPOSED);
+          await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe(before + COMPOSED);
+        }
+        await settled();
+        const done = cancel ? "cancelled" : "put in";
+        const put = { ...(await editorState()), ...lineUnder(await shot(composing.area), composing.area, composing.box, colour, dpr, typed.x, fade) };
+        note(`23 ${look}: the editor's fill and the highlight at each update; the line's columns under the words composed and before them, the accent px over it, at the first letter, zoomed and all; ${done} (dpr ${dpr})`, {
+          steps, first: { ...first, area: undefined }, zoomed: zoomed && { ...zoomed, area: undefined }, composing: { ...composing, area: undefined }, put: { ...put, area: undefined, box: undefined },
+        });
+        expect(steps, `${look}: at each update, the editor's fill the line's colour and all its words drawn clear`).toEqual([...COMPOSED].map(() => ({ fill, all: true, ranges: 1 })));
+        const reads = [["the first letter", first], ...(zoom ? [[`zoomed ×${zoom}, before the next letter`, zoomed]] : []), ["all", composing]];
+        for (const [when, seen] of reads) {
+          expect([seen.fill, seen.all], `${look}, ${when}: the fill the line's colour, the words drawn clear`).toEqual([fill, true]);
+          expect(seen.under, `${look}, ${when}: composing, a line under the words composed`).toBeGreaterThanOrEqual(0.9);
+          expect(seen.before, `${look}, ${when}: composing, none under the words before them`).toBeLessThanOrEqual(0.05);
+          expect(seen.accent, `${look}, ${when}: composing, no glyph in the accent`).toBe(0);
+        }
+        expect([put.fill, put.ranges], `${look}: ${done}, the fill clear, no highlight`).toEqual(["rgba(0, 0, 0, 0)", 0]);
+        expect(put.under, `${look}: ${done}, no line`).toBeLessThanOrEqual(0.05);
+        await ctx.window.keyboard.press("Escape");
+        await expect(editorOf("t")).toHaveCount(0);
       });
-      expect(steps, `${look}: at each update, the editor's fill the line's colour and all its words drawn clear`).toEqual([...COMPOSED].map(() => ({ fill, all: true, ranges: 1 })));
-      const reads = [["the first letter", first], ...(zoom ? [[`zoomed ×${zoom}, before the next letter`, zoomed]] : []), ["all", composing]];
-      for (const [when, seen] of reads) {
-        expect([seen.fill, seen.all], `${look}, ${when}: the fill the line's colour, the words drawn clear`).toEqual([fill, true]);
-        expect(seen.under, `${look}, ${when}: composing, a line under the words composed`).toBeGreaterThanOrEqual(0.9);
-        expect(seen.before, `${look}, ${when}: composing, none under the words before them`).toBeLessThanOrEqual(0.05);
-        expect(seen.accent, `${look}, ${when}: composing, no glyph in the accent`).toBe(0);
-      }
-      expect([put.fill, put.ranges], `${look}: ${done}, the fill clear, no highlight`).toEqual(["rgba(0, 0, 0, 0)", 0]);
-      expect(put.under, `${look}: ${done}, no line`).toBeLessThanOrEqual(0.05);
-      await ctx.window.keyboard.press("Escape");
-      await expect(editorOf("t")).toHaveCount(0);
     }
   } finally {
-    await cdp.detach();
     await caretHidden(false);
   }
 });
@@ -1757,60 +1760,60 @@ test("24: a text taken out while it is typed in (an agent's) and put back as it 
   const u = text("u", { text: "Other", x: 0.5, y: 0.8 });
   // Where the editor is moved to (its box's), as the canvas has it.
   const translate = () => hitBoxOf("t").evaluate((el) => el.style.translate);
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
   try {
     await caretHidden(true);
     for (const [how, words] of [["typed", "XYZ"], ["composed", "nihao"]]) {
-      await putLayers([t, u]);
-      await typeIn("t");
-      await ctx.window.mouse.move(2, 2);
-      await settled();
-      // Room for the words typed either side of the words (the text is in the middle).
-      const box = await hitBoxOf("t").boundingBox();
-      const area = { x: box.x - box.width, y: box.y - 6, width: box.width * 3, height: box.height + 12 };
-      const entered = await shot(area);
-      const placed = await translate();
-      if (how === "typed") await ctx.window.keyboard.type(words);
-      else await cdp.send("Input.imeSetComposition", { text: words, selectionStart: words.length, selectionEnd: words.length });
-      await expect.poll(async () => (await layerCanvas()).drafts.t ?? "", { message: `${how}: the words drawn` }).toBe(`Hello${words}`);
-      // Taken out: its editor with it.
-      await putNodes(ctx.window, [u]);
-      await expect(wrapper("t")).toHaveCount(0);
-      await settled();
-      const out = (await layerCanvas()).drafts;
-      // Put back as it was.
-      await backdoor("traceLayerCanvas", true);
-      await putNodes(ctx.window, [t, u]);
-      await expect(editorOf("t"), `${how}: its editor up again`).toBeFocused();
-      await expect(editorOf("t")).toHaveText("Hello");
-      await ctx.window.keyboard.press("End");
-      await ctx.window.mouse.move(2, 2);
-      await settled();
-      const composes = await backdoor("traceLayerCanvas", false);
-      const back = await shot(area);
-      const apart = difference(entered, back);
-      const drafts = (await layerCanvas()).drafts;
-      const drew = composes.map(({ texts }) => texts.t ?? null);
-      const again = await translate();
-      note(`24 ${how}: the drafts once it is taken out and once it is back, the words each compose from its putting back on drew t with, the canvas against before any key (RGB), the editor's translate before any key and back`, {
-        out, drafts, drew, mean: round(apart.mean, 4), max: apart.max, placed, again,
+      await withIme(ctx, async (ime) => {
+        await putLayers([t, u]);
+        await typeIn("t");
+        await ctx.window.mouse.move(2, 2);
+        await settled();
+        // Room for the words typed either side of the words (the text is in the middle).
+        const box = await hitBoxOf("t").boundingBox();
+        const area = { x: box.x - box.width, y: box.y - 6, width: box.width * 3, height: box.height + 12 };
+        const entered = await shot(area);
+        const placed = await translate();
+        if (how === "typed") await ctx.window.keyboard.type(words);
+        else await ime.compose(words);
+        await expect.poll(async () => (await layerCanvas()).drafts.t ?? "", { message: `${how}: the words drawn` }).toBe(`Hello${words}`);
+        // Taken out: its editor with it.
+        await putNodes(ctx.window, [u]);
+        await expect(wrapper("t")).toHaveCount(0);
+        await settled();
+        const out = (await layerCanvas()).drafts;
+        // Put back as it was.
+        await backdoor("traceLayerCanvas", true);
+        await putNodes(ctx.window, [t, u]);
+        await expect(editorOf("t"), `${how}: its editor up again`).toBeFocused();
+        await expect(editorOf("t")).toHaveText("Hello");
+        await ctx.window.keyboard.press("End");
+        await ctx.window.mouse.move(2, 2);
+        await settled();
+        const composes = await backdoor("traceLayerCanvas", false);
+        const back = await shot(area);
+        const apart = difference(entered, back);
+        const drafts = (await layerCanvas()).drafts;
+        const drew = composes.map(({ texts }) => texts.t ?? null);
+        const again = await translate();
+        note(`24 ${how}: the drafts once it is taken out and once it is back, the words each compose from its putting back on drew t with, the canvas against before any key (RGB), the editor's translate before any key and back`, {
+          out, drafts, drew, mean: round(apart.mean, 4), max: apart.max, placed, again,
+        });
+        expect(drew.length, `${how}: drawn as it is put back`).toBeGreaterThan(0);
+        expect(drew, `${how}: the document's words, in each compose`).toEqual(drew.map(() => "Hello"));
+        expect(apart.max, `${how}: drawn as before any key`).toBe(0);
+        expect(drafts, `${how}: no words typed drawn`).toEqual({});
+        expect(placed, "entered: the editor moved to where the canvas draws the words").toMatch(/px/);
+        expect(again, `${how}: back, the editor where it was before any key`).toBe(placed);
+        // Typed in again: the words typed after the document's; left, the document's.
+        await ctx.window.keyboard.type("!");
+        await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe("Hello!");
+        await ctx.window.keyboard.press("Escape");
+        await expect(editorOf("t")).toHaveCount(0);
+        expect((await layerOf("t")).text).toBe("Hello");
+        expect((await layerCanvas()).drafts).toEqual({});
       });
-      expect(drew.length, `${how}: drawn as it is put back`).toBeGreaterThan(0);
-      expect(drew, `${how}: the document's words, in each compose`).toEqual(drew.map(() => "Hello"));
-      expect(apart.max, `${how}: drawn as before any key`).toBe(0);
-      expect(drafts, `${how}: no words typed drawn`).toEqual({});
-      expect(placed, "entered: the editor moved to where the canvas draws the words").toMatch(/px/);
-      expect(again, `${how}: back, the editor where it was before any key`).toBe(placed);
-      // Typed in again: the words typed after the document's; left, the document's.
-      await ctx.window.keyboard.type("!");
-      await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe("Hello!");
-      await ctx.window.keyboard.press("Escape");
-      await expect(editorOf("t")).toHaveCount(0);
-      expect((await layerOf("t")).text).toBe("Hello");
-      expect((await layerCanvas()).drafts).toEqual({});
     }
   } finally {
-    await cdp.detach();
     await caretHidden(false);
   }
 });

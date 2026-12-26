@@ -464,6 +464,10 @@ function relocateFixturePaths(catalogDir) {
 // takes float seconds, too coarse at today's epoch for Windows' 100 ns file
 // times: a third of the fixtures came back 1 µs off there and read as
 // changed. Python sets them in nanoseconds.
+// A file that has its time already is left alone: setting it again moves its
+// ctime, and the fixtures are shared by every app that runs at the time. An
+// export compares the ctime (electron/photoExport.js, photoVersion) and took a
+// launch beside it for a changed original (177, "no partial copy").
 const SET_MTIMES_PY = [
   "import os, sys",
   "from datetime import datetime",
@@ -474,7 +478,8 @@ const SET_MTIMES_PY = [
   "    stamp = datetime.fromisoformat(iso)",
   "    ns = (int(stamp.replace(microsecond=0).timestamp()) * 1_000_000 + stamp.microsecond) * 1000",
   "    try:",
-  "        os.utime(path, ns=(ns, ns))",
+  "        if os.stat(path).st_mtime_ns != ns:",
+  "            os.utime(path, ns=(ns, ns))",
   "    except OSError:",
   "        pass  # read-only checkout: browse will just flag it",
 ].join("\n");

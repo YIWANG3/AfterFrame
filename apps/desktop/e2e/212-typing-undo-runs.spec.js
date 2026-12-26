@@ -38,6 +38,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, openTool, importThroughT
 const { putLayers } = require("./helpers/document");
 const { registerPhoto } = require("./helpers/slices");
 const { captureElement } = require("./helpers/screenshot");
+const { withIme } = require("./helpers/ime");
 const { readRaw, difference } = require("./helpers/pixels");
 
 sharp.cache(false);
@@ -155,8 +156,14 @@ const LAYER = {
 };
 // The photo open in Properties with one text on it, "Hello": the edit's steps then.
 async function withText() {
+  await openPhoto();
+  return putText();
+}
+async function openPhoto() {
   await openEditorOn(ctx.window, photo);
   await openTool(ctx.window, "inspect");
+}
+async function putText() {
   await putLayers(ctx.window, [LAYER]);
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
@@ -293,51 +300,53 @@ test("3: Edit › Undo takes back a run a node split, Edit › Redo puts it back
 });
 
 test("4: Chromium's own boundaries stay: arrows away and back, Backspace after typing, an insertText no key made, an IME's commit, two IME words, two word deletes", async () => {
-  const before = await enter();
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  await type("abc");
-  await press("ArrowLeft");
-  await press("ArrowRight");
-  await type("def");
-  await press("Backspace");
-  await press("Backspace");
-  await type("gh");
-  await ctx.window.waitForTimeout(1500);
-  await type("ij");
-  // CDP's insertText is an IME's commit to Chromium, not a paste.
-  await cdp.send("Input.insertText", { text: "PASTE" });
-  await type("kl");
-  const compose = async (steps, words) => {
-    for (const s of steps) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
-    await cdp.send("Input.insertText", { text: words });
-  };
-  await compose(["n", "ni", "ni h", "ni ha", "ni hao"], "你好");
-  // A second word right after the first: a step of its own to Chromium (for pinyin, each word
-  // is a composition).
-  await compose(["s", "sh", "shi", "shi j", "shi jie"], "世界");
-  await type("mn big world");
-  await cdp.detach();
-  // Each a step of Chromium's own (TypingCommand adds no delete by word to an open step).
-  await press(WORD_BACK);
-  await press(WORD_BACK);
-  const typed = "HelloabcdghijPASTEkl你好世界mn ";
-  await expectBox(typed, before, "typed");
-  // As Chromium has them with nothing taken out of the page (the typing lane's census, U3; the
-  // second IME word, the review's C1; the word deletes, the second review's B11).
-  const runs = [
-    "HelloabcdghijPASTEkl你好世界mn big ", "HelloabcdghijPASTEkl你好世界mn big world", "HelloabcdghijPASTEkl你好世界",
-    "HelloabcdghijPASTEkl你好", "HelloabcdghijPASTE", "Helloabcdef", "Helloabc", "Hello",
-  ];
-  for (const words of runs) {
+  await openPhoto();
+  await withIme(ctx, async (ime) => {
+    const before = await putText();
+    await startTyping();
+    await type("abc");
+    await press("ArrowLeft");
+    await press("ArrowRight");
+    await type("def");
+    await press("Backspace");
+    await press("Backspace");
+    await type("gh");
+    await ctx.window.waitForTimeout(1500);
+    await type("ij");
+    // CDP's insertText is an IME's commit to Chromium, not a paste.
+    await ime.put("PASTE");
+    await type("kl");
+    const compose = async (steps, words) => {
+      for (const s of steps) await ime.compose(s);
+      await ime.put(words);
+    };
+    await compose(["n", "ni", "ni h", "ni ha", "ni hao"], "你好");
+    // A second word right after the first: a step of its own to Chromium (for pinyin, each word
+    // is a composition).
+    await compose(["s", "sh", "shi", "shi j", "shi jie"], "世界");
+    await type("mn big world");
+    // Each a step of Chromium's own (TypingCommand adds no delete by word to an open step).
+    await press(WORD_BACK);
+    await press(WORD_BACK);
+    const typed = "HelloabcdghijPASTEkl你好世界mn ";
+    await expectBox(typed, before, "typed");
+    // As Chromium has them with nothing taken out of the page (the typing lane's census, U3; the
+    // second IME word, the review's C1; the word deletes, the second review's B11).
+    const runs = [
+      "HelloabcdghijPASTEkl你好世界mn big ", "HelloabcdghijPASTEkl你好世界mn big world", "HelloabcdghijPASTEkl你好世界",
+      "HelloabcdghijPASTEkl你好", "HelloabcdghijPASTE", "Helloabcdef", "Helloabc", "Hello",
+    ];
+    for (const words of runs) {
+      await press(UNDO);
+      await expectBox(words, before, "⌘Z");
+    }
     await press(UNDO);
-    await expectBox(words, before, "⌘Z");
-  }
-  await press(UNDO);
-  await expectBox("Hello", before, "⌘Z: nothing more");
-  for (const words of [...runs.slice(0, -1).reverse(), typed]) {
-    await press(REDO);
-    await expectBox(words, before, "⇧⌘Z");
-  }
+    await expectBox("Hello", before, "⌘Z: nothing more");
+    for (const words of [...runs.slice(0, -1).reverse(), typed]) {
+      await press(REDO);
+      await expectBox(words, before, "⇧⌘Z");
+    }
+  });
 });
 
 test("5: a Mac's Ctrl+B and Ctrl+F take the caret away and back, Ctrl+E at the end leaves it where it is: a run's end each, as Chromium has it", async () => {
@@ -412,27 +421,29 @@ test("7: a run of Backspaces a node split, its top step two Backspaces (Chromium
 // stack, whatever an earlier case left), the box entered as startTyping does (or with its words
 // all selected), `keys` there; then each press and the words it leaves, the field as it was.
 async function underField(label, keys, typed, presses, { allSelected = false, layer = LAYER } = {}) {
-  if (await box().count()) await press("Escape");
-  await expect(box()).toHaveCount(0);
-  await typeInField("abc");
-  const field = await fieldValue();
-  await putLayers(ctx.window, [layer]);
-  if (allSelected) {
-    await backdoor("selectLayers", []);
-    await ctx.window.locator('[data-editor-layer-wrapper="words"] > div').first().dblclick();
-    await expect(box()).toBeFocused();
-    await ctx.window.evaluate(() => window.__historySeen.splice(0));
-  } else {
-    await startTyping();
-  }
-  const before = await steps();
-  await keys();
-  await expectBox(typed, before, `${label}: typed`);
-  for (const [key, words] of presses) {
-    await press(key);
-    await expectBox(words, before, `${label}: ${key === UNDO ? "⌘Z" : "⇧⌘Z"}`);
-  }
-  expect(await fieldValue(), `${label}: the field as it was`).toBe(field);
+  await withIme(ctx, async (ime) => {
+    if (await box().count()) await press("Escape");
+    await expect(box()).toHaveCount(0);
+    await typeInField("abc");
+    const field = await fieldValue();
+    await putLayers(ctx.window, [layer]);
+    if (allSelected) {
+      await backdoor("selectLayers", []);
+      await ctx.window.locator('[data-editor-layer-wrapper="words"] > div').first().dblclick();
+      await expect(box()).toBeFocused();
+      await ctx.window.evaluate(() => window.__historySeen.splice(0));
+    } else {
+      await startTyping();
+    }
+    const before = await steps();
+    await keys(ime);
+    await expectBox(typed, before, `${label}: typed`);
+    for (const [key, words] of presses) {
+      await press(key);
+      await expectBox(words, before, `${label}: ${key === UNDO ? "⌘Z" : "⇧⌘Z"}`);
+    }
+    expect(await fieldValue(), `${label}: the field as it was`).toBe(field);
+  });
 }
 // Chromium's one step back to the floor's words, then nothing more (the field's step under it
 // kept), then the redo.
@@ -766,27 +777,24 @@ test("20: a Mac's ⇧ with the line, paragraph and text keys (⌘, ⌥ or Ctrl),
 
 test("21: a node taken out before an IME word and while one composes: one ⌘Z takes the word back with the typing before it, ⇧⌘Z puts them back, the field kept", async () => {
   await withText();
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  const set = (s) => cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
   const back = (typed) => [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, typed], [REDO, typed]];
   // Before the word: Chromium ends its step there, the run goes on.
-  await underField("a node taken out, then an IME word", async () => {
+  await underField("a node taken out, then an IME word", async (ime) => {
     await type(" ab");
     await removeANode();
-    await set("n");
-    await set("ni");
-    await cdp.send("Input.insertText", { text: "你" });
+    await ime.compose("n");
+    await ime.compose("ni");
+    await ime.put("你");
   }, "Hello ab你", back("Hello ab你"));
   // While it composes, after its first update: Chromium's step goes on over it (the third
   // review's probe), and the box's run too.
-  await underField("a node taken out mid-composition", async () => {
+  await underField("a node taken out mid-composition", async (ime) => {
     await type(" ab");
-    await set("n");
+    await ime.compose("n");
     await removeANode();
-    for (const s of ["ni", "ni h", "ni ha", "ni hao"]) await set(s);
-    await cdp.send("Input.insertText", { text: "你好" });
+    for (const s of ["ni", "ni h", "ni ha", "ni hao"]) await ime.compose(s);
+    await ime.put("你好");
   }, "Hello ab你好", back("Hello ab你好"));
-  await cdp.detach();
 });
 
 test("22: a long session, 110 runs of ten letters and a Backspace (1210 changes, 111 of Chromium's steps): ⌘Z goes back run by run to where the box began, the field kept", async () => {
@@ -808,20 +816,18 @@ test("22: a long session, 110 runs of ten letters and a Backspace (1210 changes,
 
 test("23: an IME's word over a range it selects (an overtype, then a word composed over it) goes on with Chromium's step: one ⌘Z to the floor's words, the next never the field's, ⇧⌘Z back", async () => {
   await withText();
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
   // "Hel|lo": "l", Delete ("Hello" again, the caret at 4), then "LO" composed over "lo" (3 to 5):
   // one step of Chromium's, the selection it began with moved to 3 to 5 (TypingCommand::
   // InsertText; the fourth review's 982). The IME's selection reaches the page after its
   // compositionstart, so the box sees no caret move.
-  await underField("an overtype, then a word composed over it", async () => {
+  await underField("an overtype, then a word composed over it", async (ime) => {
     await press("ArrowLeft");
     await press("ArrowLeft");
     await type("l");
     await press("Delete");
-    await cdp.send("Input.imeSetComposition", { text: "LO", selectionStart: 2, selectionEnd: 2, replacementStart: 3, replacementEnd: 5 });
-    await cdp.send("Input.insertText", { text: "LO" });
+    await ime.compose("LO", { replacementStart: 3, replacementEnd: 5 });
+    await ime.put("LO");
   }, "HelLO", [[UNDO, "Hello"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "HelLO"], [REDO, "HelLO"]]);
-  await cdp.detach();
 });
 
 test("24: words that repeat in a run, two nodes taken out inside it: ⌘Z goes back to the run's start and ⇧⌘Z to its end, where Chromium's steps begin, the field kept", async () => {
@@ -997,29 +1003,28 @@ test("27: a delete by word or line over a selection is a step of Chromium's own 
 test("28: a delete while an IME composes is heard, whether Chromium ends the composition with no compositionend (⌥⌫, ⌘⌫) or it goes on (⌫): ⌘Z takes back each of Chromium's steps and ⇧⌘Z puts them back, the field kept", async () => {
   test.skip(process.platform !== "darwin", "a Mac's ⌥⌫ and ⌘⌫ while composing (not run elsewhere)");
   await withText();
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  const compose = async () => {
-    for (const s of ["n", "ni"]) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
+  const compose = async (ime) => {
+    for (const s of ["n", "ni"]) await ime.compose(s);
   };
   // " big world", "ni" composing, ⌥⌫ (it takes "worldni"), "你" committed (an insertText: no
   // composition is left), "x": Chromium's [" big world" and "ni"] [⌥⌫ and "你"] ["x"]. On
   // d60778d3 the box heard nothing after ⌥⌫: one ⌘Z took "x", the next ones nothing.
-  await underField("ni composing, ⌥⌫, 你, x", async () => {
+  await underField("ni composing, ⌥⌫, 你, x", async (ime) => {
     await type(" big world");
-    await compose();
+    await compose(ime);
     await press("Alt+Backspace");
-    await cdp.send("Input.insertText", { text: "你" });
+    await ime.put("你");
     await type("x");
   }, "Hello big 你x", [
     [UNDO, "Hello big 你"], [UNDO, "Hello big worldni"], [UNDO, "Hello"], [UNDO, "Hello"],
     [REDO, "Hello big worldni"], [REDO, "Hello big 你"], [REDO, "Hello big 你x"],
   ]);
   // ⌘⌫ there takes the whole line.
-  await underField("ni composing, ⌘⌫, 你, x", async () => {
+  await underField("ni composing, ⌘⌫, 你, x", async (ime) => {
     await type(" big world");
-    await compose();
+    await compose(ime);
     await press("Meta+Backspace");
-    await cdp.send("Input.insertText", { text: "你" });
+    await ime.put("你");
     await type("x");
   }, "你x", [
     [UNDO, "你"], [UNDO, "Hello big worldni"], [UNDO, "Hello"], [UNDO, "Hello"],
@@ -1027,12 +1032,12 @@ test("28: a delete while an IME composes is heard, whether Chromium ends the com
   ]);
   // The word composed over "world" (selected by ⇧⌥←), then ⌥⌫, "你", ⌫: Chromium's
   // [" big world"] ["ni" over "world"] [⌥⌫ and "你"] [⌫].
-  await underField("ni over world, ⌥⌫, 你, ⌫", async () => {
+  await underField("ni over world, ⌥⌫, 你, ⌫", async (ime) => {
     await type(" big world");
     await press(SELECT_WORD_BACK);
-    await compose();
+    await compose(ime);
     await press("Alt+Backspace");
-    await cdp.send("Input.insertText", { text: "你" });
+    await ime.put("你");
     await press("Backspace");
   }, "Hello big ", [
     [UNDO, "Hello big 你"], [UNDO, "Hello big ni"], [UNDO, "Hello big world"], [UNDO, "Hello"], [UNDO, "Hello"],
@@ -1042,17 +1047,16 @@ test("28: a delete while an IME composes is heard, whether Chromium ends the com
   // a compositionend comes. Chromium's [" big world" and "ni"] [⌫ and "你"] ["x"]; its
   // beforeinput and input say no composition either way, so ending the composition at them left
   // the commit unheard (a floor at "Hello big world你").
-  await underField("ni composing, ⌫, 你, x", async () => {
+  await underField("ni composing, ⌫, 你, x", async (ime) => {
     await type(" big world");
-    await compose();
+    await compose(ime);
     await press("Backspace");
-    await cdp.send("Input.insertText", { text: "你" });
+    await ime.put("你");
     await type("x");
   }, "Hello big world你x", [
     [UNDO, "Hello big world你"], [UNDO, "Hello big worldni"], [UNDO, "Hello"], [UNDO, "Hello"],
     [REDO, "Hello big worldni"], [REDO, "Hello big world你"], [REDO, "Hello big world你x"],
   ]);
-  await cdp.detach();
 });
 
 // ── with R5's layer canvas: what it draws after a press (skipped where there is none) ─────────
@@ -1193,25 +1197,23 @@ test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo
 
 test("30: a word composed with a space in it where it is all of the box, or of its line (Apple Pinyin's \"ni hao\"), or the first letter in an emptied box: Chromium ends its step inside the composition; one ⌘Z takes the word whole, never back to the pinyin, ⇧⌘Z puts it back, the field kept", async () => {
   await withText();
-  const cdp = await ctx.window.context().newCDPSession(ctx.window);
-  const compose = async () => {
-    for (const s of ["n", "ni", "ni h", "ni ha", "ni hao"]) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
-    await cdp.send("Input.insertText", { text: "你好" });
+  const compose = async (ime) => {
+    for (const s of ["n", "ni", "ni h", "ni ha", "ni hao"]) await ime.compose(s);
+    await ime.put("你好");
   };
   // Chromium's [n, ni, "ni h"] ["ni ha", "ni hao"] ["你好"]: "ni" and its text node went as "ni h" was put in.
   await underField("over all the words", compose, "你好", [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, "你好"], [REDO, "你好"], [UNDO, "Hello"]], { allSelected: true });
-  await underField("in an emptied box", async () => {
+  await underField("in an emptied box", async (ime) => {
     await press("Backspace");
-    await compose();
+    await compose(ime);
   }, "你好", [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, "你好"], [REDO, "你好"]], { allSelected: true });
-  await underField("alone on a new line", async () => {
+  await underField("alone on a new line", async (ime) => {
     await press("Enter");
-    await compose();
+    await compose(ime);
   }, "Hello\n你好", [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello\n你好"], [REDO, "Hello\n你好"]]);
   // A second word after it: a run of its own.
-  await underField("two words, the first over all", async () => {
-    await compose();
-    await compose();
+  await underField("two words, the first over all", async (ime) => {
+    await compose(ime);
+    await compose(ime);
   }, "你好你好", [[UNDO, "你好"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "你好"], [REDO, "你好你好"], [REDO, "你好你好"]], { allSelected: true });
-  await cdp.detach();
 });
