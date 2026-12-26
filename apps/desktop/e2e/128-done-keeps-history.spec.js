@@ -1932,14 +1932,15 @@ test.describe("the LUT's page", () => {
     expect(plain.filter((v) => v === 255).length, "the words").toBeGreaterThan(100);
     await gradeHalf();
     await shows(0.2, photoY * 0.2, GREY / 2, "the graded photo");
-    // The words white where they were, and nowhere else: what is 255 with one photo under them
-    // is so with the other. Not how many places are nearly white: a letter's rim has some of
-    // the photo in it, which is darker now. 254, as a place that is 255 over GREY is covered
-    // .996 at the least, which over half of GREY is 254.2. That is the least read in windows from
-    // 480 to 684 high at a density of 1, and from 480 to 890 at 2; the other way it is 255.
+    // The words white where they were, and nowhere else. Not how many places are nearly white: a
+    // letter's rim has some of the photo in it, which is darker now. A place that is 255 over GREY
+    // is covered .996 at the least, which over half of GREY is 254.2: 254 is the least read in
+    // windows from 480 to 684 high at a density of 1, and from 480 to 890 at 2. And with a darker
+    // photo under the same words no place is lighter than it was.
     const graded = await whiteness();
-    const off = (one, other) => one.filter((v, i) => v === 255 && other[i] < 254).length;
-    expect({ gone: off(plain, graded), come: off(graded, plain) }, "the words, not graded").toEqual({ gone: 0, come: 0 });
+    const gone = plain.filter((v, i) => v === 255 && graded[i] < 254).length;
+    const come = graded.filter((v, i) => v > plain[i]).length;
+    expect({ gone, come }, "the words, not graded").toEqual({ gone: 0, come: 0 });
     await ctx.window.getByTestId("lut-strength").fill("50");
     await ctx.window.getByTestId("lut-strength").dispatchEvent("pointerup"); // let go of: a step
     await shows(0.2, photoY * 0.2, GREY * 0.75, "the photo at half strength");
