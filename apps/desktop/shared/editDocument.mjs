@@ -1,9 +1,6 @@
 // The editor's document: one JSON value for everything an edit is made of — the
 // photos it uses, the templates it applied, and one artboard with its tree of
-// layers. docs/edit-document.md, section 3, has the shape of every part. The app
-// makes none yet: the editor still runs on editorState and its array of layers
-// (src/components/editor/doc/legacy.js goes between the two), and has only the
-// table of their sizes from here (layerSizeFields.js).
+// layers. docs/edit-document.md, section 3, has the shape of every part.
 //
 // Lengths on the artboard are in R, the short edge of the photo's content;
 // sizes of what is attached to a photo are 1/1920 of its width. Nothing in a
@@ -122,7 +119,7 @@ export const MAX_GLOWS = 4;
 // layer is laid out on (a photo it is attached to), or of R on the artboard. An
 // image's own size is `scale`, `width` or `height`, and its outline is in pixels
 // of its picture, so neither is here. Whatever moves a layer from one basis to
-// another reads this one table, today's layers too
+// another reads this one table, a stored template's layers too
 // (src/components/editor/layerSizeFields.js).
 export const LAYER_SIZE_FIELDS = /* @__PURE__ */ deepFreeze({
   text: ["fontSize", "strokeWidth", "shadowX", "shadowY", "shadowBlur", "glowBlur"],

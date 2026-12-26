@@ -2,8 +2,8 @@
 // own box without one.
 
 import { describe, expect, it } from "vitest";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
-import { createTransition } from "../doc/transition";
 import { imageOf } from "./renderPlan";
 import { onScreenPx, photoOnStage } from "./photoOnStage";
 import { parentCornerOf, stageBoxOf, stagePlanOf } from "./stageLattice";
@@ -14,7 +14,7 @@ const entries = Object.values(corpusGroups()).flatMap((make) => make());
 // The stage's plan of a corpus document, `W` px wide, at the photo's own size without.
 function planOf(name, W = null) {
   const entry = entries.find((one) => one.name === name);
-  const layout = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
+  const layout = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
   return stagePlanOf(entry.doc, layout, { sources: { [photoOf(entry.doc).source.sid]: entry.s1 }, W });
 }
 

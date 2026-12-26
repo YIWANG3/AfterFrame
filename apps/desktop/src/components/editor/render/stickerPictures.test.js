@@ -17,7 +17,7 @@ class Picture {
   }));
 }
 const loaded = () => Object.assign(new Picture(), { complete: true, naturalWidth: 8 });
-const sticker = (stickerPath) => ({ type: "sticker", stickerPath });
+const sticker = (src) => ({ type: "image", src });
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
 
 // Whether the wait is over.

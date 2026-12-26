@@ -50,13 +50,13 @@ function createSamples() {
 // The samples the colours of a picture of the photo are mixed of, { key, picture, strength }:
 // it without the LUT, then its graded copy where there is one. None without a picture.
 // `turned`: { base, s1, grade }, see prepare.
-function samplesOf({ base, s1, grade = null }, edit) {
+function samplesOf({ base, s1, grade = null }, geometry) {
   const picture = pickPicture({
     preview: base, transformedPreview: base, s1,
     gradedPreview: grade?.canvas, gradedTransformed: grade?.canvas, gradedId: grade?.id, lutShown: !!grade,
   }, { tier: "preview" });
   if (!picture) return [];
-  const key = plainPartsKey(edit, { s1, base });
+  const key = plainPartsKey(geometry, { s1, base });
   const without = { key, picture, strength: 0 };
   return picture.turned.graded ? [without, { key: `${key}|${grade.id}:${grade.revision}`, picture, strength: 1 }] : [without];
 }
@@ -65,7 +65,7 @@ function samplesOf({ base, s1, grade = null }, edit) {
  * @param {object} o
  *   open: whether the editor is
  *   pictures: pickPicture's input (EditorOverlay's); its preview tier is drawn
- *   edit: the state's { quarterTurns, flipX, flipY, freeAngle, crop, overflow }
+ *   geometry: the photo's
  *   strength, gradedRevision, gradeCurrent: useLutTool's
  *   paletteWanted: whether the colours are asked for (the frame's panels, a palette background)
  * @returns {object}
@@ -73,51 +73,51 @@ function samplesOf({ base, s1, grade = null }, edit) {
  *   ready: there is one, graded by the LUT chosen
  *   draw(): it as it is now, on a canvas the caller releases; null without a picture
  *   palette: { key, ready, get() } its colours ({ top, bottom }), null until they are read
- *   prepare(turned, edit) → Promise: reads the colours of a picture that is about to be
- *     shown, with that edit. `turned`: { base, s1, grade }, it turned and mirrored, the size
+ *   prepare(turned, geometry) → Promise: reads the colours of a picture that is about to be
+ *     shown, by that geometry of the photo. `turned`: { base, s1, grade }, it turned and mirrored, the size
  *     of the photo it is of, and the turned copy under the LUT, useLutTool's gradeOf():
  *     { canvas, id, revision }, null without one. Never rejects
- *   isReady(turned, edit): whether there is nothing of them left to read
+ *   isReady(turned, geometry): whether there is nothing of them left to read
  */
 export function usePlainLayer({
-  open, pictures, edit, strength = 1, gradedRevision = null, gradeCurrent = true, paletteWanted = false,
+  open, pictures, geometry, strength = 1, gradedRevision = null, gradeCurrent = true, paletteWanted = false,
 }) {
   const picture = open ? pickPicture(pictures, { tier: "preview" }) : null;
   const s1 = pictures.s1 ?? null;
   const grade = picture?.turned.graded ? `${picture.lutId}:${gradedRevision}` : null;
   const lutOn = !!grade && strength > 0;
   const parts = picture && s1
-    ? plainPartsKey(edit, { s1, base: picture.turned.base, grade })
+    ? plainPartsKey(geometry, { s1, base: picture.turned.base, grade })
     : null;
   // A drawing of it: at a strength where the LUT is seen.
   const key = parts && (lutOn ? `${parts}|${strength}` : parts);
 
   const latest = useRef(null);
-  latest.current = { picture, edit, s1, strength };
+  latest.current = { picture, geometry, s1, strength };
   const draw = useCallback(() => {
-    const { picture: now, edit: e, s1: size, strength: at } = latest.current;
+    const { picture: now, geometry: of, s1: size, strength: at } = latest.current;
     if (!now || !size) return null;
-    return drawPlainLayer(plainLayerPlan(e, { s1: size, tier: now.turned.size }), now, at);
+    return drawPlainLayer(plainLayerPlan(of, { s1: size, tier: now.turned.size }), now, at);
   }, []);
 
   // The two samples: of the picture without the LUT (`baseKey`), and of its graded copy
   // where there is one, seen or not (`gradedKey`).
   const { gradedTransformed, gradedId } = pictures;
   const grading = gradedTransformed && { canvas: gradedTransformed, id: gradedId, revision: gradedRevision };
-  const own = picture ? samplesOf({ base: picture.turned.base, s1, grade: grading }, edit) : [];
+  const own = picture ? samplesOf({ base: picture.turned.base, s1, grade: grading }, geometry) : [];
   const [baseKey = null, gradedKey = null] = own.map((sample) => sample.key);
   const [samples] = useState(createSamples);
   const [, sampled] = useReducer((count) => count + 1, 0);
   const [baseSample, gradedSample] = own.map(samples.get);
   const toRead = paletteWanted ? own.filter((sample) => samples.get(sample) === undefined) : [];
 
-  // Draws them now and reads them in the worker, of one picture and edit. Kept also where
+  // Draws them now and reads them in the worker, of one picture and geometry. Kept also where
   // that is not on screen any more by then: it may come back.
-  const read = useCallback(async (wanted, { s1: size, edit: e }) => {
+  const read = useCallback(async (wanted, { s1: size, geometry: of }) => {
     const drawn = [];
     let found = [];
     try {
-      const plan = plainLayerPlan(e, { s1: size, tier: wanted[0].picture.turned.size });
+      const plan = plainLayerPlan(of, { s1: size, tier: wanted[0].picture.turned.size });
       for (const sample of wanted) drawn.push(drawPlainLayer(plan, sample.picture, sample.strength));
       const copies = await Promise.all(drawn.map((canvas) => inMemoryCopy(canvas, "palette")));
       found = copies.map((copy) => copy && paletteSampleOf(copy));
@@ -145,8 +145,8 @@ export function usePlainLayer({
   const asked = toRead.map((sample) => sample.key).join("\n");
   useEffect(() => {
     if (!asked) return undefined;
-    // Of this render's picture and edit, which the keys are of.
-    const start = () => { void read(toRead, { s1, edit }); };
+    // Of this render's picture and geometry, which the keys are of.
+    const start = () => { void read(toRead, { s1, geometry }); };
     // A cut that goes on changing is read once it has been still: nothing shows the colours
     // while it does (the crop tool's stage has no frame), and they are read by the time it
     // is left. Anything else at once, a cut that changed quickly but has been still since
@@ -174,10 +174,10 @@ export function usePlainLayer({
     };
   }, [baseKey, gradedKey, ready, lutOn, baseSample, gradedSample, strength]);
 
-  const isReady = useCallback((turned, e) => samplesOf(turned, e).every((sample) => samples.get(sample) !== undefined), [samples]);
-  const prepare = useCallback(async (turned, e) => {
-    const missing = samplesOf(turned, e).filter((sample) => samples.get(sample) === undefined);
-    if (missing.length) await read(missing, { s1: turned.s1, edit: e });
+  const isReady = useCallback((turned, of) => samplesOf(turned, of).every((sample) => samples.get(sample) !== undefined), [samples]);
+  const prepare = useCallback(async (turned, of) => {
+    const missing = samplesOf(turned, of).filter((sample) => samples.get(sample) === undefined);
+    if (missing.length) await read(missing, { s1: turned.s1, geometry: of });
   }, [samples, read]);
 
   return { key, ready: !!picture && !!s1 && gradeCurrent, draw, palette, prepare, isReady };

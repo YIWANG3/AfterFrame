@@ -17,6 +17,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lac
 const { captureComposed } = require("./helpers/screenshot");
 const { previewRaw } = require("./helpers/parity");
 const { stageBox } = require("./helpers/stage");
+const { mockupOf, comparable, leafOf, ofFrame, laidOnPhoto } = require("./helpers/document");
 
 // Four flat columns, left to right.
 const COLUMNS = [10, 90, 170, 250];
@@ -145,7 +146,7 @@ async function straighten() {
   const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
   // 600 px track over ±45°: +80 px is 12°.
   await drag(zero, { x: zero.x + 80, y: zero.y });
-  await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(12, 0);
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(12, 0);
   return rendered();
 }
 
@@ -240,7 +241,7 @@ const focused = () => ctx.window.evaluate(() => (
   document.activeElement === document.body ? "the page" : document.activeElement.dataset.testid ?? document.activeElement.tagName
 ));
 // Everything there is to change by accident.
-const work = ({ layers, canvasPad, canvasBg, canvasAspect, ...s }) => ({ ...edit(s), layers, canvasPad, canvasBg, canvasAspect });
+const work = ({ leaves, board: { size: { pad: canvasPad, aspect: canvasAspect }, fill: canvasBg }, ...s }) => ({ ...edit(s), leaves: comparable({ leaves }), canvasPad, canvasBg, canvasAspect });
 async function withCamera() {
   const detail = () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.exif);
   await expect.poll(async () => (await detail())?.image_metadata?.camera_model, { timeout: 20_000 }).toBeTruthy();
@@ -251,7 +252,7 @@ async function frameIt() {
   // Its logo and its texts come with it.
   await expect(ctx.window.locator('[data-frame-template="bar-id"] img')).toBeVisible({ timeout: 15_000 });
   await ctx.window.locator('[data-frame-template="bar-id"] button').first().click();
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.05);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBeGreaterThan(0.05);
   return rendered();
 }
 
@@ -434,11 +435,11 @@ test("what is still going on when Return comes is a step of its own; a drag on t
     await ctx.window.mouse.move(ruler.x + ruler.width / 2, ruler.y + 8);
     await ctx.window.mouse.down();
     await ctx.window.mouse.move(ruler.x + ruler.width / 2 + 40, ruler.y + 8, { steps: 6 });
-    await expect.poll(async () => (await state()).freeAngle).toBeGreaterThan(3);
+    await expect.poll(async () => (await state()).photo.geometry.angle).toBeGreaterThan(3);
     await ctx.window.keyboard.press("Enter");
     const s = await inPanel("image");
     await ctx.window.mouse.up();
-    expect(s.freeAngle).toBeGreaterThan(3);
+    expect(s.photo.geometry.angle).toBeGreaterThan(3);
     return s;
   });
 
@@ -513,7 +514,7 @@ test("Return does nothing in the panels, on the insert bar's pages and in AI Rep
   await open(await withCamera());
   const bare = await rendered();
   const framed = await frameIt();
-  const own = framed.layers.filter((l) => l.fromPreset);
+  const own = framed.leaves.filter((l) => l.kind !== "attached");
   expect(own.length).toBeGreaterThan(0);
   expect(framed.historyLength).toBe(bare.historyLength + 1);
   for (const panel of ["artboard", "frames", "stickers", "image", "repaint", "layer"]) {
@@ -525,7 +526,7 @@ test("Return does nothing in the panels, on the insert bar's pages and in AI Rep
     expect((await state()).panel).toBe(panel);
   }
   await undo();
-  await expect.poll(async () => (await state()).layers).toEqual([]);
+  await expect.poll(async () => (await state()).leaves).toEqual([]);
   expect(work(await rendered())).toEqual({ ...work(bare), historyLength: framed.historyLength });
 });
 
@@ -571,9 +572,9 @@ test("a crop of a framed photo keeps the frame at Done, which is shown fitted, s
   const cropped = await cropTo(0.3);
   const finished = await clickDone();
   expect(work(finished)).toEqual(work(cropped));
-  expect(finished.canvasPad).toEqual(framed.canvasPad);
-  expect(finished.canvasBg).toEqual(framed.canvasBg);
-  expect(finished.layers.map((l) => l.id)).toEqual(framed.layers.map((l) => l.id));
+  expect(finished.board.size.pad).toEqual(framed.board.size.pad);
+  expect(finished.board.fill).toEqual(framed.board.fill);
+  expect(finished.leaves.map((l) => l.id)).toEqual(framed.leaves.map((l) => l.id));
   expect(finished.historyLength).toBe(framed.historyLength + 1);
   const s = await expectFitted();
   expect(s.outputRect.height).toBeGreaterThan(s.outputContentRect.height + 10);
@@ -581,19 +582,19 @@ test("a crop of a framed photo keeps the frame at Done, which is shown fitted, s
   const saved = await save("framed-done.jpg");
   const photo = { width: Math.round(cropWidth(cropped) * 2400), height: 1600 };
   const short = Math.min(photo.width, photo.height);
-  const { top, right, bottom, left } = finished.canvasPad;
+  const { top, right, bottom, left } = finished.board.size.pad;
   expect(Math.abs(saved.width - (photo.width + (left + right) * short))).toBeLessThan(3);
   expect(Math.abs(saved.height - (photo.height + (top + bottom) * short))).toBeLessThan(3);
 
   await undo();
   await expect.poll(async () => cropWidth(await state())).toBeCloseTo(1, 3);
   const uncropped = await rendered();
-  expect(uncropped.canvasPad).toEqual(framed.canvasPad);
-  expect(uncropped.layers).toEqual(framed.layers);
+  expect(uncropped.board.size.pad).toEqual(framed.board.size.pad);
+  expect(comparable(uncropped)).toEqual(comparable(framed));
   expect(uncropped.panel).toBe("image");
   await undo();
-  await expect.poll(async () => (await state()).layers).toEqual([]);
-  expect((await rendered()).canvasPad.bottom).toBe(0);
+  await expect.poll(async () => (await state()).leaves).toEqual([]);
+  expect((await rendered()).board.size.pad.bottom).toBe(0);
 });
 
 test("no panel and no page has an Apply; Done takes the keyboard's focus on to the photo's row for Crop, and the mouse's nowhere", async () => {
@@ -751,8 +752,8 @@ test("a crop zoomed in on, undone and redone from out of it: fitted all the same
   await dragBy(await middle(), -60, 0);
   await expect.poll(async () => (await state()).historyLength).toBe(cropped.historyLength + 1);
   const zoomed = await wheelIn();
-  expect(zoomed.crop.cx).toBeGreaterThan(cropped.crop.cx + 0.02);
-  expect([zoomed.crop.w, zoomed.crop.h]).toEqual([cropped.crop.w, cropped.crop.h]);
+  expect(zoomed.photo.geometry.crop.cx).toBeGreaterThan(cropped.photo.geometry.crop.cx + 0.02);
+  expect([zoomed.photo.geometry.crop.w, zoomed.photo.geometry.crop.h]).toEqual([cropped.photo.geometry.crop.w, cropped.photo.geometry.crop.h]);
   await pickTool(ctx.window, "inspect");
   await expectFitted();
   const undoPan = async () => {
@@ -764,10 +765,10 @@ test("a crop zoomed in on, undone and redone from out of it: fitted all the same
     await expect.poll(async () => (await state()).imageZoom).toBeCloseTo(zoomed.imageZoom, 6);
   };
   await undoPan();
-  expect((await state()).crop).toEqual(cropped.crop);
+  expect((await state()).photo.geometry.crop).toEqual(cropped.photo.geometry.crop);
   await expectFitted();
   await redoPan();
-  expect((await state()).crop).toEqual(zoomed.crop);
+  expect((await state()).photo.geometry.crop).toEqual(zoomed.photo.geometry.crop);
   await expectFitted();
 
   const hotspot = await ctx.window.locator("[data-editor-photo-pan-hotspot='true']").boundingBox();
@@ -979,7 +980,7 @@ for (const [name, steps] of [
 
     await pickTool(ctx.window, "artboard");
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-    await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.05);
+    await expect.poll(async () => (await state()).board.size.pad.bottom).toBeGreaterThan(0.05);
     await expectShownAsSaved(`${name}, framed`, { framed: true });
 
     // Turned back, and on again, while it is on screen: the same pixels, put another
@@ -998,7 +999,7 @@ for (const [name, steps] of [
 // ── Moving the view ──────────────────────────────────────────────────────────
 
 // All of the edit and of Crop's view a gesture could move, and the history.
-const edit = ({ crop, cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }) => (
+const edit = ({ photo: { geometry: { crop } }, cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }) => (
   { crop, cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIndex, historyLength }
 );
 
@@ -1146,7 +1147,7 @@ test("out of the crop a sideways wheel pans the view and a wheel out zooms it, d
   await expect.poll(async () => shortSide((await state()).cropRect)).toBeCloseTo(48, 6);
   await ctx.window.waitForTimeout(300);
   const smallest = await rendered();
-  expect([smallest.crop, smallest.historyLength]).toEqual([before.crop, before.historyLength]);
+  expect([smallest.photo.geometry.crop, smallest.historyLength]).toEqual([before.photo.geometry.crop, before.historyLength]);
   expect(smallest.imageRect.width).toBeLessThan(crop.imageRect.width * 0.9);
 
   // AI Repaint and the cut-out have the photo where Crop has it, at its zoom.
@@ -1284,10 +1285,10 @@ test.describe("Cut Out Subject", () => {
 
 // The layer that `how` adds, as it is stored.
 async function added(how) {
-  const before = (await state()).layers.length;
+  const before = (await state()).leaves.length;
   await how();
-  await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
-  return (await rendered()).layers.at(-1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(before + 1);
+  return (await rendered()).leaves.at(-1);
 }
 const textByButton = () => insertText(ctx.window);
 const textByApi = () => ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("By the test"));
@@ -1302,9 +1303,9 @@ test("a new text lands in the middle of the crop, as large against it as on a wh
   const byButton = await added(textByButton);
   const byApi = await added(textByApi);
   for (const layer of [byButton, byApi]) {
-    expect(layer.x).toBeCloseTo(width / 2, 3);
-    expect(Math.abs(layer.x - 0.25)).toBeLessThan(0.006);
-    expect(layer.y).toBeCloseTo(0.5, 3);
+    expect(layer.anchor.u).toBeCloseTo(width / 2, 3);
+    expect(Math.abs(layer.anchor.u - 0.25)).toBeLessThan(0.006);
+    expect(layer.anchor.v).toBeCloseTo(0.5, 3);
     expect(layer.fontSize).toBeCloseTo(120 * width, 1);
     const s = await state();
     const at = await viewport().boundingBox();
@@ -1321,7 +1322,7 @@ test("a new text lands in the middle of the crop, as large against it as on a wh
 async function setMargins(pad) {
   const margins = { top: 0, right: 0, bottom: 0, left: 0, ...pad };
   await ctx.window.evaluate((m) => window.__afterframeTest.setPad(m), margins);
-  await expect.poll(async () => (await state()).canvasPad).toEqual(margins);
+  await expect.poll(async () => (await state()).board.size.pad).toEqual(margins);
   return expectFitted();
 }
 
@@ -1345,20 +1346,20 @@ test("with a margin below it a new text lands in the middle of the photo, howeve
   for (const how of [textByButton, textByApi]) {
     const { historyIndex } = await state();
     const layer = await added(how);
-    expect([layer.x, layer.y]).toEqual([0.5, 0.5]);
+    expect(layer.anchor).toEqual({ u: 0.5, v: 0.5 });
     await expectInThePhoto(layer.id);
     const s = await state();
     expect(s.selectedIds).toEqual([layer.id]);
     expect(s.historyIndex).toBe(historyIndex + 1);
   }
   // A preset is a look for the text selected, which stays where it is.
-  const { layers, historyIndex, selectedIds: [id] } = await state();
+  const { leaves: layers, historyIndex, selectedIds: [id] } = await state();
   await ctx.window.locator('[data-text-preset="Noir"]').click();
   await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
   const s = await rendered();
-  expect(s.layers).toHaveLength(layers.length);
+  expect(s.leaves).toHaveLength(layers.length);
   // Noir's own look (textState.js).
-  expect(s.layers.find((l) => l.id === id)).toMatchObject({ x: 0.5, y: 0.5, fontFamily: "Playfair Display", italic: true, fillColor: "#efe8da" });
+  expect(leafOf(s, id)).toMatchObject({ anchor: { u: 0.5, v: 0.5 }, fontFamily: "Playfair Display", italic: true, fillColor: "#efe8da" });
   await expectInThePhoto(id);
   // Taken back: the next new text starts from the look chosen last (text/textStyleMemory.js).
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
@@ -1369,11 +1370,11 @@ test("with margins around a crop that is off centre a new text lands in the crop
   await open(photos.columns);
   await cropTo(0.5);
   await pickTool(ctx.window, "inspect");
-  const { crop } = await setMargins({ left: 0.4, bottom: 0.3 });
+  const { photo: { geometry: { crop } } } = await setMargins({ left: 0.4, bottom: 0.3 });
   expect(Math.abs(crop.cx - 0.25)).toBeLessThan(0.006);
   const layer = await added(textByButton);
-  expect(layer.x).toBeCloseTo(crop.cx, 9);
-  expect(layer.y).toBeCloseTo(crop.cy, 9);
+  expect(layer.anchor.u).toBeCloseTo(crop.cx, 9);
+  expect(layer.anchor.v).toBeCloseTo(crop.cy, 9);
   await expectInThePhoto(layer.id);
   await expect(fontSizeField()).toHaveValue("120");
 });
@@ -1386,10 +1387,11 @@ test("with margins around a straightened crop a new text lands in the crop's mid
   await straighten();
   await pickTool(ctx.window, "inspect");
   const s = await setMargins({ left: 0.4, bottom: 0.3 });
-  expect(Math.hypot(s.crop.cx - 0.5, s.crop.cy - 0.5)).toBeGreaterThan(0.02);
+  expect(Math.hypot(s.photo.geometry.crop.cx - 0.5, s.photo.geometry.crop.cy - 0.5)).toBeGreaterThan(0.02);
   const layer = await added(() => insertText(ctx.window, "New Text"));
-  expect(layer.x).toBeCloseTo(s.crop.cx, 9);
-  expect(layer.y).toBeCloseTo(s.crop.cy, 9);
+  // The photo is turned about the crop's middle, which is on the same of its px at any angle.
+  expect(layer.anchor.u).toBeCloseTo(s.photo.geometry.crop.cx, 9);
+  expect(layer.anchor.v).toBeCloseTo(s.photo.geometry.crop.cy, 9);
   await expectInThePhoto(layer.id);
 
   // White on grey there; the margins are white too.
@@ -1411,9 +1413,9 @@ test("a pasted text stays on the output: beside the copied one, or in the middle
   await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
   await ctx.window.keyboard.press("ControlOrMeta+c");
   const paste = async () => {
-    const before = (await state()).layers.length;
+    const before = (await state()).leaves.length;
     await ctx.window.keyboard.press("ControlOrMeta+v");
-    await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
+    await expect.poll(async () => (await state()).leaves.length).toBe(before + 1);
     const s = await rendered();
     return s.displayLayers.at(-1);
   };
@@ -1432,7 +1434,7 @@ test("a pasted text stays on the output: beside the copied one, or in the middle
   expect(pasted.x).toBeCloseTo(0.5, 3);
   expect(pasted.y).toBeCloseTo(0.5, 3);
   const s = await state();
-  expect(s.layers.at(-1).x).toBeGreaterThan(0.7);
+  expect(s.leaves.at(-1).anchor.u).toBeGreaterThan(0.7);
   const at = await viewport().boundingBox();
   const box = await wrapper(pasted.id).locator("div").first().boundingBox();
   const middle = { x: box.x + box.width / 2 - at.x, y: box.y + box.height / 2 - at.y };
@@ -1448,10 +1450,10 @@ for (const [name, size] of [["marker", [1000, 1000]], ["large", [2801, 2800]]]) 
   test(`a square crop on a square canvas saves as the crop, with no white beside it: the ${name} photo`, async () => {
     await open(photos[name]);
     await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-    await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+    await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("1:1");
     await pickTool(ctx.window, "artboard");
     await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
-    await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+    await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
     const s = await expectFitted();
     // Where the output is drawn: the photo fills it.
     for (const key of ["x", "y", "width", "height"]) expect(s.outputContentRect[key]).toBeCloseTo(s.stageRect[key], 6);
@@ -1470,7 +1472,7 @@ for (const [name, size] of [["marker", [1000, 1000]], ["large", [2801, 2800]]]) 
 
 async function blurBackground() {
   await ctx.window.locator('[data-bg-mode="blur"]').click();
-  await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
+  await expect.poll(async () => (await state()).board.fill?.mode).toBe("blur");
   await expect(ctx.window.locator("[data-frame-background]")).toHaveCount(1);
 }
 
@@ -1503,10 +1505,10 @@ test("without margins the photo's corners and shadow are not shown, as they are 
   });
 
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({}));
-  await expect.poll(async () => (await state()).canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+  await expect.poll(async () => (await state()).board.size.pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
   const s = await expectFitted();
   expect(s.outputRect).toEqual(s.outputContentRect);
-  expect(s.canvasPhoto).toEqual({ radius: 15, shadow: 45 }); // for when there are margins again
+  expect(s.photo.style).toEqual({ radius: 15, shadow: 45 }); // for when there are margins again
   await expect(ctx.window.locator("[data-frame-background]")).toHaveCount(0);
   await expect(ctx.window.locator("[data-frame-photo]")).toHaveCount(0);
   expect(await photoWindow()).toEqual({ corners: false, shadow: false });
@@ -1563,13 +1565,16 @@ test("a template's text goes in the middle of the crop, on screen and in the fil
   await open(detail);
   await cropTo(0.5);
   await pickTool(ctx.window, "artboard");
-  const exifText = async () => (await state()).layers.find((l) => l.fromPreset && l.type === "text");
+  const exifText = async () => (await state()).leaves.find((l) => ofFrame(l) && l.type === "text");
   await expect.poll(async () => {
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
     return !!(await exifText());
   }, { timeout: 30_000 }).toBe(true);
   const text = await exifText();
-  expect(Math.abs(text.x - 0.25)).toBeLessThan(0.02);
+  // A quarter across the whole photo, which is the middle of the crop.
+  const { photo: { geometry: { crop } } } = await rendered();
+  const { x } = await laidOnPhoto(ctx.window, text.id);
+  expect(Math.abs(crop.cx + (x - 0.5) * crop.w - 0.25)).toBeLessThan(0.02);
   const s = await expectFitted();
   expect(Math.abs(s.displayLayers.find((l) => l.id === text.id).x - 0.5)).toBeLessThan(0.02);
 
@@ -1614,12 +1619,12 @@ test("a text behind something is cut where the crop has it", async () => {
   await clickDone();
   const { id } = await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("MMMM"));
   await rendered();
-  const behind = async (zPosition) => {
+  const behind = async (occlusion) => {
     await ctx.window.evaluate((layer) => {
-      window.__afterframeTest.setTestLayers([layer]);
+      window.__afterframeTest.putLayers([layer]);
       window.__afterframeTest.selectLayers([]);
     }, {
-      id, type: "text", text: "MMMM", x: 0.375, y: 0.5, zPosition, rotation: 0, opacity: 100, align: "center",
+      id, type: "text", text: "MMMM", anchor: { u: 0.375, v: 0.5 }, occlusion, rotation: 0, opacity: 100, align: "center",
       fontFamily: "Plus Jakarta Sans", fontSize: 300, fontWeight: 400, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100,
       bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false,
     });
@@ -1654,12 +1659,12 @@ test("looking at a text in a crop changes nothing: a click on it, into it and ou
   await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
   // A step to redo, which any new one would cut off.
   await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("Later"));
-  await expect.poll(async () => (await state()).layers.length).toBe(2);
+  await expect.poll(async () => (await state()).leaves.length).toBe(2);
   await undo();
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
   const edits = async () => {
-    const { layers, historyIndex, historyLength } = await rendered();
-    return { layers, historyIndex, historyLength };
+    const s = await rendered();
+    return { leaves: comparable(s), historyIndex: s.historyIndex, historyLength: s.historyLength };
   };
   const before = await edits();
   expect(before.historyIndex).toBe(before.historyLength - 2);
@@ -1689,10 +1694,10 @@ test("looking at a text in a crop changes nothing: a click on it, into it and ou
   // A panel edit lands in the history a moment later; redo would land it first
   // and find nothing to redo.
   await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
-  await expect.poll(async () => (await state()).layers.length).toBe(2);
+  await expect.poll(async () => (await state()).leaves.length).toBe(2);
   const after = await edits();
   expect(after.historyLength).toBe(before.historyLength);
-  expect(after.layers[0]).toEqual(before.layers[0]);
+  expect(after.leaves[0]).toEqual(before.leaves[0]);
 });
 
 // ── The LUT's page ───────────────────────────────────────────────────────────
@@ -1895,10 +1900,10 @@ test.describe("the LUT's page", () => {
     await cropTo(0.5);
     await pickTool(ctx.window, "artboard");
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-    await expect.poll(async () => (await state()).canvasPad?.bottom).toBeGreaterThan(0.05);
+    await expect.poll(async () => (await state()).board.size.pad.bottom).toBeGreaterThan(0.05);
     await pickTool(ctx.window, "inspect");
     await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
-    await expect.poll(async () => (await state()).layers.length).toBe(1);
+    await expect.poll(async () => (await state()).leaves.length).toBe(1);
     const before = await expectFitted();
     await expect(ctx.window.locator("[data-editor-layer-wrapper]")).toHaveCount(1);
 
@@ -1926,9 +1931,9 @@ test.describe("the LUT's page", () => {
 
     const inLut = await rendered();
     const back = await pickTool(ctx.window, "artboard");
-    expect(back.canvasPad).toEqual(before.canvasPad);
-    expect(back.canvasBg).toEqual(before.canvasBg);
-    expect(back.layers).toEqual(before.layers);
+    expect(back.board.size.pad).toEqual(before.board.size.pad);
+    expect(back.board.fill).toEqual(before.board.fill);
+    expect(comparable(back)).toEqual(comparable(before));
     expect([back.historyIndex, back.historyLength]).toEqual([inLut.historyIndex, inLut.historyLength]);
   });
 
@@ -1937,7 +1942,7 @@ test.describe("the LUT's page", () => {
     await cropTo(0.5);
     await pickTool(ctx.window, "artboard");
     await ctx.window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
-    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
+    await expect.poll(async () => mockupOf(await state())?.layout).toBe("screen");
     const camera = ctx.window.locator('[data-frame-mockup][data-mockup-ready="true"]');
     await expect(camera).toHaveCount(1);
     // In the display's middle, off what is read of it below.

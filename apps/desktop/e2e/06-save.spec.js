@@ -167,7 +167,7 @@ test.describe("Save pipeline", () => {
     await waitForEditor(window, { preview: true });
     await window.getByRole("button", { name: /90° L/ }).click();
     // The turn is React state: save once it is in it.
-    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().quarterTurns)).not.toBe(0);
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().photo.geometry.orient.q)).not.toBe(0);
     const out = path.join(tmpDir, "rotated-save.jpg");
     await saveTo(window, out);
 

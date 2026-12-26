@@ -10,7 +10,7 @@ import { SoftCanvas } from "../../../testing/softCanvas";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { depthMatrixForOutput } from "./testing/depthMatrixForOutput";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
-import { createTransition } from "../doc/transition";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
 import { imageOf, planDocument } from "./renderPlan";
 
@@ -430,7 +430,7 @@ function withLayerBehind(doc) {
 // or more, at most 0.747 px not straightened and 1.159 px straightened
 // ("layers/depth-behind-straight"). Now none, to 1e-9. Each document is planned with a
 // layer behind the subject, so that every one has its depth drawn. 374 from R5's C4b: the
-// corpus has edge/4032x3024/pad-text, the parity test's K3-text's witness. 388 from T2:
+// corpus has edge/4032x3024/pad-text, whose text rounds to the next pixel. 388 from T2:
 // eight more, what the long random edits came to (saveCorpus.js, `met`). 390 from RC1: two
 // with a handwriting (`layers/handwriting`, `layers/handwriting-margin`).
 describe("the depth's place in a file against the photo's, over the corpus", () => {
@@ -441,11 +441,11 @@ describe("the depth's place in a file against the photo's, over the corpus", () 
     for (const make of Object.values({ ...corpusGroups(), ...marginGroups() })) {
       for (const entry of make()) {
         if (entry.throws) continue;
-        const transition = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
+        const layouts = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) });
         const photo = photoOf(entry.doc);
         const doc = entry.depth ? entry.doc : withLayerBehind(entry.doc);
         const sources = { [photo.source.sid]: { ...entry.s1, downsampled: entry.source === "downsampled" } };
-        const image = imageOf(planDocument(doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources }));
+        const image = imageOf(planDocument(doc, layouts.layoutOf(entry.doc), { kind: "export" }, { sources }));
         if (!image?.source.matrix || !image.place) continue;
         const depth = image.masks.depth.matrix;
         const { x, y, w, h } = image.place;

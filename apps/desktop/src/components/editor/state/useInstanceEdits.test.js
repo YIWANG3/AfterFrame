@@ -4,27 +4,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { hookHost } from "../../../testing/hookHost";
-import { BASE_STATE } from "./editorStateModel";
 import { boardOf, photoOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
-import { createEditHistory } from "../doc/editHistory";
 import { frameOf, patchOverride, setHidden } from "../doc/frameCommands";
 import { childrenOf } from "../doc/nodeTree";
-import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { ENV, opened } from "../doc/testing/edit";
+import { EXIF } from "../doc/testing/todaysFrame";
 import { detachedIdOf, keyOfElement, useInstanceEdits } from "./useInstanceEdits";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 
-const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-
 // A photo in `template`, as the editor has one, with `change` made of its document; the
 // hook over it, and what it asked of the editor.
 function edits(template = "bar-full", change = (doc) => doc, { env = ENV, t = (key) => key } = {}) {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
-  h.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 1, path: "/a.jpg" } });
-  h.setBaseline(BASE_STATE);
-  h.record(BASE_STATE);
+  const h = opened();
   h.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
   h.command((doc) => change(doc));
   const asked = { framed: 0, selected: [] };

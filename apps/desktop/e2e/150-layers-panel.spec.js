@@ -203,11 +203,13 @@ function drawnOn(pixels) {
   return pixels.filter((pixel) => pixel.some((v, i) => Math.abs(v - ground[i]) > 64)).length;
 }
 
-// A square of one colour, on the photo unless it is the user's own on the artboard
-// (`fromPreset`). `scale` is its width in the photo's.
-const square = (id, colour, over = {}) => ({
-  id, type: "sticker", stickerPath: squares[colour], naturalWidth: 64, naturalHeight: 64,
-  scale: 0.2, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, shadow: false, glow: false, ...over,
+// A square of one colour, its middle at x, y of what it is on: the photo, its width `scale` of
+// the photo's; or `onBoard`, the user's own on the artboard, which without margins is as large
+// as the photo, its size there against the shorter side.
+const square = (id, colour, { x = 0.5, y = 0.5, scale = 0.2, onBoard = false } = {}) => ({
+  id, type: "image", src: squares[colour], natural: { w: 64, h: 64 },
+  ...(onBoard ? { at: [x, y], height: (scale * W) / H } : { anchor: { u: x, v: y }, scale }),
+  rotation: 0, opacity: 100, outlineWidth: 0, shadow: false, glow: false,
 });
 
 test.beforeAll(async () => {
@@ -247,12 +249,12 @@ test("reference: of two squares on the photo that lie over each other, the later
   // Side by side, each over half of the other: the middle of the photo is under both.
   const red = square("red-square", "red", { x: 0.45 });
   const blue = square("blue-square", "blue", { x: 0.55 });
-  let s = await step(() => call("setTestLayers", [red, blue]));
+  let s = await step(() => call("putLayers", [red, blue]));
   expect(s.attachedLayers).toEqual(["red-square", "blue-square"]);
   let file = await save();
   expect([0.1, 0.4, 0.5, 0.6].map((fx) => colourOf(file.at(fx, 0.5))), "beside them, the red, both, the blue").toEqual(["grey", "red", "blue", "blue"]);
 
-  s = await step(() => call("setTestLayers", [blue, red]));
+  s = await step(() => call("putLayers", [blue, red]));
   expect(s.attachedLayers).toEqual(["blue-square", "red-square"]);
   file = await save();
   expect([0.1, 0.4, 0.5, 0.6].map((fx) => colourOf(file.at(fx, 0.5))), "the other way round").toEqual(["grey", "red", "red", "blue"]);
@@ -279,7 +281,7 @@ test("reference: a square the user put on the artboard is drawn over the templat
 
   // The user's own, larger than the artboard will be, and then the template: put on under
   // what the user has there.
-  s = await step(() => call("setTestLayers", [square("mine", "blue", { fromPreset: true, scale: 1.6 })]));
+  s = await step(() => call("putLayers", [square("mine", "blue", { onBoard: true, scale: 1.6 })]));
   expect(s.attachedLayers).toEqual([]);
   expect(s.artboardLayers.map(({ id, kind }) => [id, kind])).toEqual([["mine", "own"]]);
   await step(() => call("applyFramePreset", "bar-id"));
@@ -376,7 +378,7 @@ test("a template is a row, closed; open, its elements, which can't be dragged; o
 
 test("a group is a row, closed; open, what is in it, a level in; its keys open and close it, what is selected in it opens it", async () => {
   await open();
-  await step(() => call("setTestLayers", ["a", "b", "c"].map((id, i) => square(id, "red", { fromPreset: true, x: 0.2 + 0.2 * i, scale: 0.1 }))));
+  await step(() => call("putLayers", ["a", "b", "c"].map((id, i) => square(id, "red", { onBoard: true, x: 0.2 + 0.2 * i, scale: 0.1 }))));
   const doc = await call("getDocument");
   const [board] = doc.artboards;
   const [photoNode, a, b, c] = board.children;
@@ -437,7 +439,7 @@ test("a group is a row, closed; open, what is in it, a level in; its keys open a
 test("the wheel over the rows scrolls them, and moves nothing of the photo", async () => {
   await open();
   const many = Array.from({ length: 40 }, (_, i) => square(`sq${i}`, i % 2 ? "red" : "blue", { x: 0.05 + i * 0.022, scale: 0.04 }));
-  await step(() => call("setTestLayers", many));
+  await step(() => call("putLayers", many));
   const list = panel().getByRole("tree");
   await expect.poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight + 100)).toBe(true);
   const before = await rendered();
@@ -453,7 +455,7 @@ test("the wheel over the rows scrolls them, and moves nothing of the photo", asy
 
 test("⌘ click (Ctrl on Windows) on the panel, and ⇧ click on the canvas, adds a layer to the selection and takes it away", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("left", "red", { x: 0.3 }), square("right", "blue", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("left", "red", { x: 0.3 }), square("right", "blue", { x: 0.7 })]));
   const before = await rendered();
   await rowOf("left").click();
   await expect.poll(selected).toEqual(["left"]);
@@ -542,7 +544,7 @@ test("with the photo's LUTs open the arrows on a row the keyboard is on go throu
   expect((await window().evaluate((p) => window.mediaWorkspace.importLuts([p]), pack)).failed).toEqual([]);
 
   await open();
-  await step(() => call("setTestLayers", [square("sq", "red")]));
+  await step(() => call("putLayers", [square("sq", "red")]));
   await openTool(window(), "lut");
   await call("refreshLuts");
   const cells = window().locator("[data-lut-cell]");
@@ -565,7 +567,7 @@ test("with the photo's LUTs open the arrows on a row the keyboard is on go throu
 
 test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; what is hidden stays as it is", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
+  await step(() => call("putLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
   const eye = (id) => rowOf(id).getByTestId("layer-visibility");
   await step(() => eye("blue-square").click());
   expect((await nodeNow("blue-square")).visible).toBe(false);
@@ -623,7 +625,7 @@ test("hidden by its eye or ⇧⌘H: not drawn, nor saved, a step each, undone; w
   await step(() => press("ControlOrMeta+Shift+KeyH"));
   expect((await nodeNow(text)).visible).toBe(true);
   await expect(wrapperOf(text)).toHaveCount(1);
-  expect((await rendered()).layers.find(({ id }) => id === text).text).toBe("Hidden words");
+  expect((await rendered()).leaves.find(({ id }) => id === text).text).toBe("Hidden words");
   await expect(content()).toHaveCount(1);
 
   // A template's element: hidden by its instance's say, its row dimmed, not drawn.
@@ -659,7 +661,7 @@ test("named or locked, nothing is there to overwrite the photo with; hidden, the
   await expect(overwriteButton()).toBeDisabled();
 
   // Two squares, written into the photo: nothing new.
-  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
+  await step(() => call("putLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
   await expect(overwriteButton()).toBeEnabled();
   await overwriteButton().click();
   await question().getByRole("button", { name: "Overwrite" }).click();
@@ -689,7 +691,7 @@ test("named or locked, nothing is there to overwrite the photo with; hidden, the
 // is over outlines its layer.
 test("a row selected outlines the photo or the artboard on the stage; one the pointer is over, its layer", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.3 }), square("blue-square", "blue", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("red-square", "red", { x: 0.3 }), square("blue-square", "blue", { x: 0.7 })]));
   // A bar under the photo: the artboard is larger than it.
   await step(() => call("applyFramePreset", "bar-id"));
   await expect(stageOutline()).toHaveCount(0);
@@ -838,7 +840,7 @@ test("the camera's template hidden or shown by its eye, ⇧⌘H, an undo or a re
 
 test("locked by its button or ⇧⌘L: not picked or moved on the canvas; selected, unlocked and deleted from its row", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("left", "red", { x: 0.3 }), square("right", "blue", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("left", "red", { x: 0.3 }), square("right", "blue", { x: 0.7 })]));
   await step(() => rowOf("left").getByTestId("layer-lock").click());
   expect((await nodeNow("left")).locked).toBe(true);
   await expect(wrapperOf("left")).toHaveAttribute("data-layer-locked", "true");
@@ -929,7 +931,7 @@ test("named in place: a double click, a name and Return; Escape keeps the name; 
 
 test("dragged among its siblings a row is drawn there; ⌘] and ⌘[ step it; the user's own square and the template change places", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
+  await step(() => call("putLayers", [square("red-square", "red", { x: 0.45 }), square("blue-square", "blue", { x: 0.55 })]));
   let line;
   let s = await step(async () => { line = await dragRow("red-square", "blue-square", "above"); });
   expect(line).toBe("above");
@@ -949,10 +951,10 @@ test("dragged among its siblings a row is drawn there; ⌘] and ⌘[ step it; th
 test("a row is dropped among the photo's and among the artboard's, whichever it was of", async () => {
   await open();
   // With nothing attached to it, the photo's row has nothing under it, and takes what is dropped there.
-  await step(() => call("setTestLayers", [square("first", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  await step(() => call("putLayers", [square("first", "blue", { onBoard: true, x: 0.2, scale: 0.1 })]));
   await expect(rowOf("photo")).not.toHaveAttribute("aria-expanded", "true");
   expect((await step(async () => expect(await dragRow("first", "photo", "below")).toBe("into"))).attachedLayers).toEqual(["first"]);
-  await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  await step(() => call("putLayers", [square("on-photo", "red"), square("mine", "blue", { onBoard: true, x: 0.2, scale: 0.1 })]));
   let line;
   let s = await step(async () => { line = await dragRow("on-photo", "mine", "above"); });
   expect([line, s.attachedLayers, s.artboardLayers.map(({ id }) => id)]).toEqual(["above", [], ["mine", "on-photo"]]);
@@ -964,7 +966,7 @@ test("a row is dropped among the photo's and among the artboard's, whichever it 
 
 test("a row is not dropped into the template, and an element of that nowhere", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  await step(() => call("putLayers", [square("on-photo", "red"), square("mine", "blue", { onBoard: true, x: 0.2, scale: 0.1 })]));
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
   const instanceId = await instanceRow().getAttribute("data-layer-id");
@@ -981,7 +983,7 @@ test("a row is not dropped into the template, and an element of that nowhere", a
 
 test("Delete, and Delete in a row's menu, take away a text, a sticker, an element, the template; not the photo or the artboard", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("sq", "red", { x: 0.3 }), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  await step(() => call("putLayers", [square("sq", "red", { x: 0.3 }), square("mine", "blue", { onBoard: true, x: 0.2, scale: 0.1 })]));
   await addText();
   await expect.poll(async () => (await state()).attachedLayers.length).toBe(2);
   let s = await step(() => press("Delete"));
@@ -1044,15 +1046,15 @@ test("Delete, and Delete in a row's menu, take away a text, a sticker, an elemen
   expect((await rendered()).historyIndex).toBe(before.historyIndex + 1);
   await step(() => press("ControlOrMeta+z"), -1);
   const back = await rendered();
-  expect(back.layers.filter(({ presetId }) => presetId).map(({ presetId }) => presetId)[0]).toBe("bar-id");
+  expect(back.leaves.filter(({ template }) => template).map(({ template }) => template)[0]).toBe("bar-id");
 
   // In Crop Delete deletes too; in Split it does not.
-  await step(() => call("setTestLayers", [square("cropped", "red")]));
+  await step(() => call("putLayers", [square("cropped", "red")]));
   await openTool(window(), "crop");
   await rowOf("cropped").click();
   s = await step(() => press("Delete"));
   expect(s.attachedLayers).not.toContain("cropped");
-  await step(() => call("setTestLayers", [square("split", "red")]));
+  await step(() => call("putLayers", [square("split", "red")]));
   await openTool(window(), "split");
   await call("selectLayers", ["split"]);
   expect((await noStep(() => press("Delete"))).attachedLayers).toContain("split");
@@ -1062,7 +1064,7 @@ test("Delete, and Delete in a row's menu, take away a text, a sticker, an elemen
 test("copied and pasted by kind; a copy goes where what it is a copy of was, whatever is selected", async () => {
   await open();
   const start = (await rendered()).historyIndex;
-  await step(() => call("setTestLayers", [square("red-square", "red", { x: 0.3, y: 0.3 }), square("mine", "blue", { fromPreset: true, x: 0.85, scale: 0.1 })]));
+  await step(() => call("putLayers", [square("red-square", "red", { x: 0.3, y: 0.3 }), square("mine", "blue", { onBoard: true, x: 0.85, scale: 0.1 })]));
   const pasteOf = async (keys = "ControlOrMeta+v") => {
     const before = (await rendered()).attachedLayers.concat((await rendered()).artboardLayers.map(({ id }) => id));
     const s = await step(() => press(keys));
@@ -1077,8 +1079,8 @@ test("copied and pasted by kind; a copy goes where what it is a copy of was, wha
   let { s, id } = await pasteOf();
   expect(id).toMatch(/^sticker-/);
   expect(s.attachedLayers).toContain(id);
-  const layer = s.layers.find((l) => l.id === id);
-  expect(layer).toMatchObject({ type: "sticker", stickerPathKind: "data" });
+  const layer = s.leaves.find((l) => l.id === id);
+  expect(layer).toMatchObject({ type: "image", picture: "data" });
   expect([layer.text ?? null, layer.fontSize ?? null]).toEqual([null, null]);
   expect(colourOf((await save()).at(0.41, 0.46)), "the copy's corner, off the square copied").toBe("red");
 
@@ -1118,14 +1120,14 @@ test("copied and pasted by kind; a copy goes where what it is a copy of was, wha
   }
   expect((await rendered()).attachedLayers).toEqual([]);
   ({ s, id } = await pasteOf());
-  expect(s.layers.find((l) => l.id === id)).toMatchObject({ type: "sticker", stickerPathKind: "data" });
+  expect(s.leaves.find((l) => l.id === id)).toMatchObject({ type: "image", picture: "data" });
   const file = await save();
   expect(colourOf(file.at(0.32, 0.32)), "the copy's picture").toBe("red");
 });
 
 test("what is selected stays under the frames' and the stickers' pages; a row clicked in Crop is selected and Crop stays, and ⇧⌘H hides it; one clicked over the photo's LUTs closes them", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("sq", "red")]));
+  await step(() => call("putLayers", [square("sq", "red")]));
   await rowOf("sq").click();
   for (const key of ["frames", "stickers", "inspect"]) {
     await openTool(window(), key);
@@ -1155,7 +1157,7 @@ test("what is selected stays under the frames' and the stickers' pages; a row cl
 
 test("Escape lets go of what is selected first, and closes the editor only then", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("sq", "red")]));
+  await step(() => call("putLayers", [square("sq", "red")]));
   await rowOf("sq").click();
   await expect.poll(selected).toEqual(["sq"]);
   await press("Escape");
@@ -1168,7 +1170,7 @@ test("Escape lets go of what is selected first, and closes the editor only then"
 
 test("on a row the keyboard is on, Return or F2 names it and the focus comes back; ⌘] moves it and the focus stays", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("high", "blue", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("low", "red", { x: 0.3 }), square("high", "blue", { x: 0.7 })]));
   await call("selectLayers", ["low"]);
   // The tree's Tab stop is on it once that is drawn.
   await expect(rowOf("low")).toHaveAttribute("tabindex", "0");
@@ -1219,7 +1221,7 @@ test("on a row the keyboard is on, Return or F2 names it and the focus comes bac
 // while a row's menu is open the tree's keys are not the tree's (8.11).
 test("from the keys, collapsing and opening the panel hand the focus between its buttons; a row's menu keeps the tree's keys; a row deleted hands it to the next one", async () => {
   await open();
-  await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("mid", "blue", { x: 0.5 }), square("high", "red", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("low", "red", { x: 0.3 }), square("mid", "blue", { x: 0.5 }), square("high", "red", { x: 0.7 })]));
   expect(await rowIds()).toEqual(["artboard", "photo", "high", "mid", "low"]);
 
   await collapseButton().focus();
@@ -1264,7 +1266,7 @@ test("from the keys, collapsing and opening the panel hand the focus between its
 
   // Something else still selected: the keys go to that, not to the next one, and nothing more
   // is selected.
-  await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("high", "red", { x: 0.7 })]));
+  await step(() => call("putLayers", [square("low", "red", { x: 0.3 }), square("high", "red", { x: 0.7 })]));
   await press("ArrowDown");
   await expect.poll(focusedRow).toBe("high");
   await call("selectLayers", ["photo", "high"]);
@@ -1287,7 +1289,7 @@ test("in CI's window the panel is beside the stage: the angle ruler, Space and a
     const zero = { x: ruler.x + ruler.width / 2, y: ruler.y + ruler.height / 2 };
     expect(zero.x).toBeGreaterThan(card.x + card.width + 80);
     await step(() => drag(zero, { x: zero.x + 80, y: zero.y }));
-    expect((await rendered()).freeAngle).toBeCloseTo(12, 0);
+    expect((await rendered()).photo.geometry.angle).toBeCloseTo(12, 0);
 
     // Space and a drag from the stage's left edge moves the view, and nothing of the edit.
     await openTool(window(), "inspect");
@@ -1322,8 +1324,9 @@ test("in CI's window the panel is beside the stage: the angle ruler, Space and a
 
     // A larger UI leaves the stage less than 280 px beside the panel: it shows collapsed,
     // and is remembered open. Its button opens it for this photo, where a hidden layer's eye
-    // shows it again; collapsed, it is back to that.
-    await step(() => call("setTestLayers", [square("eye", "red", { x: 0.2, y: 0.2, scale: 0.05 })]));
+    // shows it again; collapsed, it is back to that. (Its square is in the upper left of what
+    // the photo, straightened above, is cropped to.)
+    await step(() => call("putLayers", [square("eye", "red", { x: 0.165, y: 0.3, scale: 0.05 })]));
     await step(() => call("setLayerFields", ["eye"], { visible: false }));
     const scale = async (to) => {
       await window().evaluate((s) => window.mediaWorkspace.setUiScale(s), to);
@@ -1381,7 +1384,7 @@ test("collapsed and opened again, the stage is as wide again and nothing of the 
   await expect(openButton()).toBeVisible();
   const closed = await rendered();
   expect(closed.stageBounds.width).toBeCloseTo(wide - 356, 3);
-  expect([closed.crop, closed.historyIndex, closed.aspectKey]).toEqual([before.crop, before.historyIndex, before.aspectKey]);
+  expect([closed.photo.geometry.crop, closed.historyIndex, closed.photo.geometry.aspect]).toEqual([before.photo.geometry.crop, before.historyIndex, before.photo.geometry.aspect]);
   await expect(edited).toHaveCount(1);
   expect(await remembered()).toBe('"collapsed"');
 
@@ -1389,7 +1392,7 @@ test("collapsed and opened again, the stage is as wide again and nothing of the 
   await expect.poll(async () => (await state()).layersPanel).toEqual({ open: true, shown: true });
   const opened = await rendered();
   expect(closed.stageBounds.width - opened.stageBounds.width).toBeCloseTo(264, 3);
-  expect([opened.crop, opened.historyIndex]).toEqual([before.crop, before.historyIndex]);
+  expect([opened.photo.geometry.crop, opened.historyIndex]).toEqual([before.photo.geometry.crop, before.historyIndex]);
   await expect(edited).toHaveCount(1);
   expect(await remembered()).toBe('"open"');
 

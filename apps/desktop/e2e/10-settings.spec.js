@@ -217,7 +217,7 @@ test("Settings opens over the editor and a collage, and keeps its keys to itself
   await expect.poll(settingsOnTop).toBe(true);
   await w.keyboard.press("Backspace");
   await w.keyboard.press("Delete");
-  expect(await w.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
+  expect(await w.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
   await w.keyboard.press("Escape");
   await expect(w.locator("[data-top-layer]")).toHaveCount(0);
   expect(await w.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(true);

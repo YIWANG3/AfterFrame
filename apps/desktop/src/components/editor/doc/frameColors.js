@@ -31,7 +31,7 @@ import { isOverPhoto } from "./resolveInstance";
  *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there
  * @returns {object} the layout: in `resolved` what a template draws with its colours, the very nodes where there are
  *   none to give, and
- *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes (legacyFromNode)
+ *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes
  */
 export function withColors(doc, layout, env) {
   const colors = {};
@@ -135,7 +135,7 @@ function lightOfFlat(fill) {
   if (fill?.kind !== "gradient" || !fill.gradient) return backgroundLightness({ color: inWords(fill?.color) });
   const { from, to, stops } = fill.gradient;
   const colors = Array.isArray(stops) && stops.length ? stops.map((stop) => stop?.color) : [from, to];
-  return backgroundLightness({ mode: "gradient", gradient: { stops: colors.map((color) => ({ color: inWords(color) })) } });
+  return backgroundLightness({ kind: "gradient", gradient: { stops: colors.map((color) => ({ color: inWords(color) })) } });
 }
 
 // A document may have anything for a colour (a logo's tint is checked).

@@ -1,8 +1,10 @@
 // What scripts/e2e-remote.mjs decides and reads, without the calls to git and
 // GitHub around it.
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { MAC, WINDOWS } from "../../../../.github/scripts/route-e2e.mjs";
 
@@ -23,8 +25,8 @@ The other machine gets this checkout as it is: its commits and the changes to
 files git tracks. For a Mac that is the Mac mini. While it runs a whole suite
 (25 minutes) or is offline, the specs run on this Mac instead, and their
 windows open here. For Windows it is the PC, and GitHub's machine when the PC
-is busy. --on ours waits for ours however long it takes, --on github goes
-there. The whole suite is what a pull request runs.`;
+is busy. Leave the choice to it: --on ours and --on github are for what fails
+on that machine only. The whole suite is what a pull request runs.`;
 
 export function parseArguments(argv) {
   const rest = [...argv];
@@ -73,6 +75,24 @@ export function chooseMachine(pool, { on, online, busy, suite, canRunHere }) {
   if (!busy && !suite) return ours;
   if (on === "ours" || scarce) return { ...ours, why: "busy, so this waits for its turn" };
   return { ...github, why: `${pool.oursLong} is busy` };
+}
+
+// The specs take the focus and the clipboard, so on this computer they take
+// turns, whichever checkout they come from. A port is the lock: the system frees
+// it however its holder ends. Resolves to what gives the turn back.
+export async function takeTurn({ port = 42_099, limit = 45 * 60_000, every = 2_000, onWait } = {}) {
+  for (const asked = Date.now(); ;) {
+    const server = await new Promise((resolve, reject) => {
+      const candidate = createServer((socket) => socket.destroy());
+      candidate.once("error", (error) => (error.code === "EADDRINUSE" ? resolve(null) : reject(error)));
+      candidate.listen({ port, host: "127.0.0.1", exclusive: true }, () => resolve(candidate));
+    });
+    if (server) return () => new Promise((resolve) => server.close(resolve));
+    if (Date.now() - asked >= limit) throw new Error(`Other specs have been running on this computer for ${Math.round(limit / 60_000)} minutes (port ${port})`);
+    onWait?.();
+    onWait = undefined;
+    await sleep(every);
+  }
 }
 
 // A request's name starts with when it was made, so what an interrupted one

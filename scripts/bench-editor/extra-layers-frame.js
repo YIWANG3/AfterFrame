@@ -2,6 +2,7 @@
 const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
+const { leavesOf } = require("./backdoor");
 const { goTo } = require("./places");
 
 module.exports = async ({ window, record, wiggle, pause, state }) => {
@@ -20,7 +21,7 @@ module.exports = async ({ window, record, wiggle, pause, state }) => {
       await window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame 2026"));
       await pause(800);
     });
-    const layer = (await state(window)).layers.at(-1);
+    const layer = leavesOf(await state(window)).at(-1);
     if (layer) {
       const wb = await window.locator(`[data-editor-layer-wrapper='${layer.id}']`).boundingBox();
       if (wb) {

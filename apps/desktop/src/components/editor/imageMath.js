@@ -60,8 +60,18 @@ export function hasPad(pad) {
 // Canvas ratios the frame can be set to (null = the photo's own shape).
 export const CANVAS_ASPECTS = ["1:1", "4:5", "3:4", "9:16"];
 
+// An artboard's ratio is words ("4:5") or, turned the other way round, numbers ({ w, h },
+// doc/artboardCommands.js): both are read here, and two ratios are the same by their words.
+
+/** What a ratio is called: "4:5" for { w: 4, h: 5 }, words as they are, null for none. */
+export function aspectWords(aspect) {
+  if (aspect && typeof aspect === "object") return `${aspect.w}:${aspect.h}`;
+  return typeof aspect === "string" ? aspect : null;
+}
+
+/** Its width over its height, of words and of numbers; null where it is no ratio. */
 export function aspectRatioOf(aspect) {
-  const m = typeof aspect === "string" && aspect.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+  const m = aspectWords(aspect)?.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
   if (!m) return null;
   const w = Number(m[1]), h = Number(m[2]);
   return w > 0 && h > 0 ? w / h : null;
@@ -71,12 +81,6 @@ export function padEquals(a, b) {
   const pa = { top: 0, right: 0, bottom: 0, left: 0, ...(a || {}) };
   const pb = { top: 0, right: 0, bottom: 0, left: 0, ...(b || {}) };
   return pa.top === pb.top && pa.right === pb.right && pa.bottom === pb.bottom && pa.left === pb.left;
-}
-
-// Margins and ratio: what changes the framed canvas's shape (and so the fit).
-export function canvasShapeEquals(a, b) {
-  const m = (c) => (c?.mockup ? `${c.mockup.id}|${c.mockup.fit}|${c.mockup.rotation}|${c.mockup.layout}` : null);
-  return padEquals(a?.pad, b?.pad) && (a?.aspect ?? null) === (b?.aspect ?? null) && m(a) === m(b);
 }
 
 // The camera of canvas.mockup, when there is one to draw.
@@ -134,16 +138,6 @@ export function getNormalizedCrop({ crop, freeAngle, overflow = false }) {
   const y = crop.cy - crop.h / 2;
   if (freeAngle || overflow) return { x, y, width: crop.w, height: crop.h };
   return { x: clamp(x, 0, 1), y: clamp(y, 0, 1), width: clamp(crop.w, 0, 1), height: clamp(crop.h, 0, 1) };
-}
-
-// Is the output of two states of the same shape? By how much of the photo the crop
-// takes, not by where on it: the output is always fitted to the middle of the stage.
-// To half a percent: a fit that is off by that is not seen, and not worth the place the
-// view was moved to (3:2 picked on a 3:2 camera's photo is off by less).
-export function outputShapeEquals(a, b) {
-  if (!canvasShapeEquals(a.canvas, b.canvas)) return false;
-  if (Math.abs(a.quarterTurns % 2) !== Math.abs(b.quarterTurns % 2)) return false;
-  return ["w", "h"].every((side) => Math.abs(a.crop[side] - b.crop[side]) <= 0.005 * Math.max(a.crop[side], b.crop[side]));
 }
 
 // Where the WHOLE photo is fitted into the stage: the crop tool's workspace,

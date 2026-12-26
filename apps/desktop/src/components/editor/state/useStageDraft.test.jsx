@@ -4,12 +4,14 @@
 import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { cropOfBox } from "../../../testing/cropOfBox";
+import { UPRIGHT } from "../doc/photoDoc";
 import { recorder } from "../render/testing/recordingContext";
 import { useStageDraft } from "./useStageDraft";
 
 const S1 = { w: 6000, h: 4000 };
-const CROP = { x: 0.1, y: 0.1, width: 0.5, height: 0.6 };
+const CROPPED = { ...UPRIGHT, crop: cropOfBox({ x: 0.1, y: 0.1, width: 0.5, height: 0.6 }) };
 
 let r;
 function stubDocument() {
@@ -40,11 +42,10 @@ const show = (patch = {}) => {
   const host = <Host {...props} />;
   return act(async () => root.render(strict ? <StrictMode>{host}</StrictMode> : host));
 };
-const edit = (patch = {}) => ({ quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: CROP, ...patch });
 const picturesOf = () => ({
   preview: r.picture("preview", 2200, 1467),
   transformedPreview: r.picture("turned", 2200, 1467),
-  frames: makeFrames(geometryFromLegacy(edit()), { s1: S1 }),
+  frames: makeFrames(CROPPED, { s1: S1 }),
   s1: S1,
 });
 const released = () => r.log.filter(([, side, v]) => side === "width" && v === 0).length;
@@ -53,7 +54,7 @@ beforeEach(() => {
   strict = false;
   inChild = null;
   root = createRoot(stubDocument());
-  props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true };
+  props = { open: true, pictures: picturesOf(), geometry: CROPPED, gradeCurrent: true };
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -72,7 +73,7 @@ describe("the stage's draft", () => {
     await show();
     const { get, at } = draft;
     const first = get();
-    await show({ edit: edit({ freeAngle: 3 }) });
+    await show({ geometry: { ...CROPPED, angle: 3 } });
     expect([draft.get, draft.at]).toEqual([get, at]);
     expect(get()).not.toBe(first);
     expect(at("auto")).toBe(get());

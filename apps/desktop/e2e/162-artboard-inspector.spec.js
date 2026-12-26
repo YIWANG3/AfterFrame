@@ -30,6 +30,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, insertText, lacks } = require("./helpers/app");
+const { leafOf, unplaced } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -91,14 +92,19 @@ async function layOut(change) {
   await call("loadDocument", doc);
 }
 
-// A text of the test's, on the photo unless `fromPreset` puts it on the artboard.
-const textLayer = (id, patch) => ({
-  id, type: "text", text: id, fontFamily: "Inter", fontSize: 90, fontWeight: 400, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, bgMode: "none",
-  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
-  shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2, shadowBlur: 8, shadowOpacity: 60,
-  x: 0.3, y: 0.5, ...patch,
-});
+// A text of the test's, its middle at x, y of what it is on: the photo, or `onBoard` the
+// artboard, which without margins is as large as the photo. It is as large there: the sizes
+// are against the photo's width, on the artboard against its shorter side.
+const textLayer = (id, { x = 0.3, y = 0.5, onBoard = false, ...patch } = {}) => {
+  const k = onBoard ? W / H : 1;
+  return {
+    id, type: "text", text: id, fontFamily: "Inter", fontSize: 90 * k, fontWeight: 400, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+    fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, bgMode: "none",
+    strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
+    shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2 * k, shadowBlur: 8 * k, shadowOpacity: 60,
+    ...(onBoard ? { at: [x, y] } : { anchor: { u: x, v: y } }), ...patch,
+  };
+};
 
 // A depth of the test's: far on the left half, near on the right.
 async function halves() {
@@ -529,7 +535,7 @@ test("the photo's panel: Crop, which Done comes back from, and the LUT's row; fr
 test("the scene depth is the photo's, by its row from a text's inspector, and says how it is; with one, the text can be set in it", async () => {
   await open();
   await openTool(window(), "inspect");
-  await step(() => call("setTestLayers", [textLayer("words")]));
+  await step(() => call("putLayers", [textLayer("words")]));
   await rowOf("words").click();
   await expect.poll(() => panelOf(window())).toBe("layer");
   await expect(depthPosition()).toHaveCount(0);
@@ -553,7 +559,7 @@ test("the scene depth is the photo's, by its row from a text's inspector, and sa
 test("a text on the photo is set in its depth in its own inspector, one step a drag; one on the artboard is not; the depth map stays from panel to panel", async () => {
   await open();
   await call("loadTestDepth", await halves());
-  await step(() => call("setTestLayers", [textLayer("on-photo"), textLayer("mine", { fromPreset: true, y: 0.8 })]));
+  await step(() => call("putLayers", [textLayer("on-photo"), textLayer("mine", { onBoard: true, y: 0.8 })]));
   expect((await state()).attachedLayers).toEqual(["on-photo"]);
 
   await call("selectLayers", ["on-photo"]);
@@ -602,7 +608,7 @@ test("a text on the photo is set in its depth in its own inspector, one step a d
 test("a row picked leaves Crop open; else its panel is shown, and a page that is not of it closes; a Delete's next row has its panel too", async () => {
   test.setTimeout(90_000);
   await open();
-  await step(() => call("setTestLayers", [textLayer("words")]));
+  await step(() => call("putLayers", [textLayer("words")]));
   const pick = async (id) => {
     await rowOf(id).click();
     await expect(rowOf(id)).toHaveAttribute("aria-selected", "true");
@@ -666,8 +672,8 @@ test("a text hidden and its row clicked: its inspector; a size typed is one step
   test.setTimeout(90_000);
   await open();
   await openTool(window(), "inspect");
-  await step(() => call("setTestLayers", [textLayer("words")]));
-  const stored = (await rendered()).layers.find(({ id }) => id === "words").fontSize;
+  await step(() => call("putLayers", [textLayer("words")]));
+  const stored = leafOf(await rendered(), "words").fontSize;
   await rowOf("words").click();
   await expect(rowOf("words")).toHaveAttribute("aria-selected", "true");
   await step(() => window().keyboard.press("ControlOrMeta+Shift+KeyH"));
@@ -701,7 +707,7 @@ test("a text hidden and its row clicked: its inspector; a size typed is one step
   await step(() => rowOf("words").getByTestId("layer-visibility").click());
   await expect(wrapperOf("words")).toHaveCount(1);
   await expect(size).toHaveValue(String(larger));
-  expect((await rendered()).layers.find(({ id }) => id === "words").fontSize).toBeGreaterThan(stored);
+  expect(leafOf(await rendered(), "words").fontSize).toBeGreaterThan(stored);
   expect((await pixels("shown.jpg")).equals(unwritten), "the text shown is saved").toBe(false);
 });
 
@@ -776,9 +782,11 @@ test("the photo's row has a picture of it, made again once it is turned and not 
     expect(await call("getWorkerReads", "layer-thumb"), "copies a worker read").toBeGreaterThan(readsBefore);
     await expect(thumb).toBeVisible();
 
-    // A text typed into: the photo as it is seen is the same.
+    // A text typed into: the photo as it is seen is the same. (Turned to the left, the photo
+    // has at 0.3 across it and in its middle what is in the middle of the file and at 0.3 down
+    // it; and it is H wide.)
     await openTool(window(), "inspect");
-    await step(() => call("setTestLayers", [textLayer("words")]));
+    await step(() => call("putLayers", [textLayer("words", { x: 0.5, y: 0.3, fontSize: (90 * H) / W })]));
     await call("selectLayers", ["words"]);
     const words = window().locator('[data-editor-section="Content"] textarea');
     await expect(words).toBeVisible();
@@ -797,7 +805,7 @@ test("the photo's row has a picture of it, made again once it is turned and not 
 
 test("a template put on leaves the artboard's panel open, Change template opens its own, two texts are aligned, Split opens from the artboard's", async () => {
   await open();
-  await step(() => call("setTestLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("wider", { x: 0.6, y: 0.6 })]));
+  await step(() => call("putLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("wider", { x: 0.6, y: 0.6 })]));
   expect(await openTool(window(), "artboard")).toEqual(properties("artboard"));
   await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
   await window().waitForTimeout(300);
@@ -824,14 +832,14 @@ test("a template put on leaves the artboard's panel open, Change template opens 
 // Two texts and a line of the template's: how opaque they are is one row.
 test("several layers have one opacity between them: Mixed where it differs, one step for all of them", async () => {
   await open();
-  await step(() => call("setTestLayers", [textLayer("a", { y: 0.3, opacity: 30 }), textLayer("b", { y: 0.6, opacity: 70 })]));
+  await step(() => call("putLayers", [textLayer("a", { y: 0.3, opacity: 30 }), textLayer("b", { y: 0.6, opacity: 70 })]));
   await openTool(window(), "artboard");
   await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
   const field = () => window().getByTestId("selection-opacity-input");
   const range = () => window().getByTestId("selection-opacity");
   const opacityOf = async (...ids) => {
     const s = await rendered();
-    return ids.map((id) => s.layers.find((layer) => layer.id === id).opacity);
+    return ids.map((id) => s.leaves.find((layer) => layer.id === id).opacity);
   };
   await call("selectLayers", ["a", "b", "frame/model"]);
   await expect(field()).toHaveValue("");
@@ -873,7 +881,7 @@ test("from the keys, Undo that takes away the text inspected and Escape on the p
     return !!el && el !== document.body && !!el.closest("[data-editor-panel]");
   });
   const before = await rendered();
-  await step(() => call("setTestLayers", [textLayer("words")]));
+  await step(() => call("putLayers", [textLayer("words")]));
   await call("selectLayers", ["words"]);
   await expect.poll(() => panelOf(window())).toBe("layer");
   // The footer's Undo, the first of its buttons.
@@ -949,7 +957,7 @@ test("Enter in a margin's cell, clicked with a template on, gives the focus to t
 // that takes the field's panel away after it does not bring the focus back into the card.
 test("Enter in a field from the keys gives the focus to the page: the arrows move the text, and Escape after an Enter that changed nothing leaves it there", async () => {
   await open();
-  await step(() => call("setTestLayers", [textLayer("words")]));
+  await step(() => call("putLayers", [textLayer("words")]));
   expect(await openTool(window(), "inspect")).toEqual(properties("artboard"));
   await call("selectLayers", ["words"]);
   await expect.poll(() => panelOf(window())).toBe("layer");
@@ -982,7 +990,7 @@ test("Enter in a field from the keys gives the focus to the page: the arrows mov
 // ── Typed, and the canvas pressed ────────────────────────────────────────────
 
 const fontSize = () => window().locator('[data-editor-panel="layer"] [data-editor-section="Font"] input[type="number"]').first();
-const sizesNow = async () => Object.fromEntries((await rendered()).layers.map((layer) => [layer.id, layer.fontSize]));
+const sizesNow = async () => Object.fromEntries((await rendered()).leaves.map((layer) => [layer.id, layer.fontSize]));
 const undo = () => step(() => window().keyboard.press("ControlOrMeta+z"), -1);
 // A size typed for the text "a", and not entered.
 async function typeSize(size) {
@@ -996,7 +1004,7 @@ async function typeSize(size) {
 test("a size or words typed for one text are that one's when another, or the photo, is pressed on the canvas, and the keys are the canvas's from then on", async () => {
   await open();
   await openTool(window(), "inspect");
-  await step(() => call("setTestLayers", [textLayer("a", { y: 0.3, fontSize: 70 }), textLayer("b", { y: 0.7, fontSize: 100 })]));
+  await step(() => call("putLayers", [textLayer("a", { y: 0.3, fontSize: 70 }), textLayer("b", { y: 0.7, fontSize: 100 })]));
   const photoBeside = () => window().locator("[data-editor-photo-pan-hotspot]").click({ position: { x: 20, y: 20 } });
   for (const [next, selectedIds] of [[() => onCanvas("b").click(), ["b"]], [photoBeside, ["photo"]]]) {
     await step(async () => {
@@ -1023,7 +1031,7 @@ test("a size or words typed for one text are that one's when another, or the pho
   await step(() => window().keyboard.press("ArrowRight"));
   expect(await at()).toBeGreaterThan(from);
   await step(() => window().keyboard.press("Backspace"));
-  expect((await state()).layers.map(({ id, text }) => [id, text])).toEqual([["a", "alpha"]]);
+  expect((await state()).leaves.map(({ id, text }) => [id, text])).toEqual([["a", "alpha"]]);
 
   // A row the keys went through gives them up as a field does.
   await undo();
@@ -1038,8 +1046,8 @@ test("a size or words typed for one text are that one's when another, or the pho
 test("a size typed for a text and the text at once dragged, scaled or turned on the canvas: both, each a step, from the size typed", async () => {
   await open();
   await openTool(window(), "inspect");
-  await step(() => call("setTestLayers", [textLayer("a", { x: 0.42, y: 0.42, fontSize: 70 })]));
-  const a = async () => (await rendered()).layers[0];
+  await step(() => call("putLayers", [textLayer("a", { x: 0.42, y: 0.42, fontSize: 70 })]));
+  const a = async () => unplaced((await rendered()).leaves[0]);
   const middle = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
   const grip = (name) => window().locator(`[data-selection-handle="${name}"]`).last();
   // From the middle of `on` to `to(it, the text's own middle)`.
@@ -1054,7 +1062,7 @@ test("a size typed for a text and the text at once dragged, scaled or turned on 
   const from = await a();
   const times = (k) => ({ x, y }, about) => ({ x: about.x + k * (x - about.x), y: about.y + k * (y - about.y) });
   const GESTURES = {
-    dragged: [() => onCanvas("a"), ({ x, y }) => ({ x: x + 47, y: y + 61 }), (now) => expect([now.fontSize, now.x > from.x + 0.02, now.y > from.y + 0.02]).toEqual([40, true, true])],
+    dragged: [() => onCanvas("a"), ({ x, y }) => ({ x: x + 47, y: y + 61 }), (now) => expect([now.fontSize, now.anchor.u > from.anchor.u + 0.02, now.anchor.v > from.anchor.v + 0.02]).toEqual([40, true, true])],
     scaled: [() => grip("resize"), times(2), (now) => expect(now.fontSize).toBe(80)],
     turned: [() => grip("rotate"), ({ x, y }) => ({ x: x + 60, y: y + 20 }), (now) => expect([now.fontSize, now.rotation > 20]).toEqual([40, true])],
   };

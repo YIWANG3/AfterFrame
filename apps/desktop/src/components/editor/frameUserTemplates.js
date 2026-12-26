@@ -11,7 +11,7 @@
 //
 // Text that came from a template token ({camera_model}, an EXIF row) keeps its
 // `tokenSource` and is resolved again for the photo it lands on; text the user
-// retyped has lost it (dropEditedSources) and stays as typed. A brand logo
+// retyped has lost it (doc/fieldCommands.js) and stays as typed. A brand logo
 // keeps its `logoRef` (symbol / wordmark, colour) and is matched to the new
 // photo's camera. Its pixels, a data: URL, are never stored.
 
@@ -70,24 +70,6 @@ export function logoElementOf(ref) {
 export function resolveSource(source, exif, profile) {
   if (source?.exif) return formatExif(source.exif.fields, exif, { labeled: source.exif.labeled, sep: source.exif.sep });
   return resolveTokens(source?.content, exif, profile);
-}
-
-// A text layer the user retyped no longer shows its token: drop the source so
-// a saved template keeps the words they chose. `prev` is the stack before the
-// edit; layers match by id.
-export function dropEditedSources(next, prev) {
-  if (!next?.length || !prev?.length) return next;
-  const before = new Map(prev.map((layer) => [layer.id, layer]));
-  let changed = false;
-  const out = next.map((layer) => {
-    if (!layer.tokenSource) return layer;
-    const old = before.get(layer.id);
-    if (!old || old.text === layer.text) return layer;
-    changed = true;
-    const { tokenSource: _dropped, ...rest } = layer;
-    return rest;
-  });
-  return changed ? out : next;
 }
 
 export function extent(w, h, rotation) {

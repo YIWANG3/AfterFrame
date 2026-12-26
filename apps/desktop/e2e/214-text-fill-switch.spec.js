@@ -21,7 +21,7 @@ let photo;
 
 const page = () => ctx.window;
 const call = (name, ...args) => page().evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
-const texts = async () => (await call("getState")).layers.filter(({ type }) => type === "text");
+const texts = async () => (await call("getState")).leaves.filter(({ type }) => type === "text");
 const section = (label) => page().locator(`[data-editor-section="${label}"]`);
 const switchOf = (label) => section(label).getByRole("switch");
 const picker = () => page().getByTestId("color-picker-popover");

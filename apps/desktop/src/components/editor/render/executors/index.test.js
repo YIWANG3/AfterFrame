@@ -3,8 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { ADJUSTMENT_KINDS, normalizeDoc, PROCESS_VERSION } from "../../../../../shared/editDocument.mjs";
+import { createBoardLayout } from "../../doc/boardLayout";
 import { patchPhoto, photoOf } from "../../doc/commands";
-import { createTransition } from "../../doc/transition";
 import { planDocument } from "../renderPlan";
 import { corpusEnv, layerGroups } from "../testing/saveCorpus";
 import { canvas2d, selectExecutor } from "./index";
@@ -34,8 +34,8 @@ describe("a plan no executor draws", () => {
   // A LUT on a build without LUTs: the plan of the corpus's LUT document, and that document
   // opened as normalizeDoc opens it.
   const [graded] = layerGroups().lut();
-  const transition = createTransition({ s1: graded.s1, blobs: graded.blobs, env: () => corpusEnv(graded.exif) });
-  const planOf = (doc) => planDocument(doc, transition.layoutOf(doc), { kind: "export" }, { sources: {} });
+  const layouts = createBoardLayout({ s1: graded.s1, blobs: graded.blobs, env: () => corpusEnv(graded.exif) });
+  const planOf = (doc) => planDocument(doc, layouts.layoutOf(doc), { kind: "export" }, { sources: {} });
 
   it("says why, as normalizeDoc says it of the document", () => {
     const capabilities = { lut: false };

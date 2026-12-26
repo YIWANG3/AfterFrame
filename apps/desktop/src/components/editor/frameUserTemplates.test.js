@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { layersFromTemplate } from "./doc/testing/layersFromTemplate";
-import { dropEditedSources, outputGeometry, templateFromLayers, tokenSourceOf } from "./frameUserTemplates";
+import { outputGeometry, templateFromLayers, tokenSourceOf } from "./frameUserTemplates";
 
 // Monospace stand-in for the DOM measure: half an em per character.
 const measure = (text, { fontPx }) => String(text).length * fontPx * 0.5;
@@ -230,14 +230,5 @@ describe("user frame templates", () => {
       const [bare] = place({ layers: [{ ...style, sizeS: { fontSize: 0.05 } }] }, here);
       expect(bare).toMatchObject({ shadowX: 0, shadowY: 0, shadowBlur: 0, strokeWidth: 0, glowBlur: 48 });
     });
-  });
-
-  it("retyping a token's text drops its source; other edits keep it", () => {
-    const moved = dropEditedSources([{ ...model, x: 0.3 }], [model]);
-    expect(moved[0].tokenSource).toEqual({ content: "{camera_model}" });
-    const retyped = dropEditedSources([{ ...model, text: "My camera" }], [model]);
-    expect(retyped[0].tokenSource).toBeUndefined();
-    const same = [model];
-    expect(dropEditedSources(same, [model])).toBe(same);
   });
 });

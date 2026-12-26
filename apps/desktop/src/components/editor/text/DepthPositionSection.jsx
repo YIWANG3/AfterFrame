@@ -15,7 +15,7 @@ export default function DepthPositionSection({ layer, onDepthPosition, onDepthCo
       <SliderRow
         min={0}
         max={100}
-        value={Math.round((layer.zPosition ?? 1) * 100)}
+        value={Math.round((layer.occlusion?.z ?? 1) * 100)}
         onChange={(v) => onDepthPosition?.(layer.id, v / 100)}
         onCommit={onDepthCommit}
         suffix="%"

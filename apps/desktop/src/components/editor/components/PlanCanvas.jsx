@@ -17,7 +17,9 @@
 // anew (back from Crop or a page) is drawn before it is seen. Panning moves the element.
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { backgroundMode } from "../doc/canvasCommands";
+import { UPRIGHT } from "../doc/photoDoc";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
@@ -115,7 +117,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   const { plan, draft, camera } = view;
   const asset = camera?.asset ?? null;
   const image = useMockupImage(asset?.id);
-  const usesPalette = !!palette && plan?.fill.bg?.mode === "palette";
+  const usesPalette = !!palette && backgroundMode(plan?.fill.fill) === "palette";
   const waitsForPalette = usesPalette && !palette.ready;
 
   const dpr = useDevicePixelRatio();
@@ -358,7 +360,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     <>
       <canvas
         ref={canvasRef}
-        data-frame-background={fill && !waitsForPalette ? fill.bg?.mode || "solid" : undefined}
+        data-frame-background={fill && !waitsForPalette ? backgroundMode(fill.fill) || "solid" : undefined}
         data-frame-mockup={fill && asset ? camera.spec.id : undefined}
         data-mockup-ready={fill && asset ? String(!!image) : undefined}
         data-plan-canvas={stage ? "true" : undefined}
@@ -459,20 +461,20 @@ function PhotoCanvas({ rect, view, onPx = null, hit = null, stage = false, onDra
  * pixels, again only for another field, turn or mirror: not by the backing, nor by a zoom.
  * The caller puts it in the photo's box, where its window clips it (丙 8).
  * @param {object} p  field: the depth field; preview: the preview's size { w, h }, not
- *   turned; turn: { quarterTurns, flipX, flipY }; style: its box and the rest
+ *   turned; orient: how the photo is turned and mirrored, its geometry's { q, flop }; style:
+ *   its box and the rest
  */
-export function PlanDepthMap({ field, preview, turn, style }) {
+export function PlanDepthMap({ field, preview, orient: { q, flop }, style }) {
   const canvasRef = useRef(null);
-  const { quarterTurns = 0, flipX = false, flipY = false } = turn;
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !field || !(preview?.w > 0 && preview?.h > 0)) return;
     const s1 = { w: preview.w, h: preview.h };
-    const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY }), { s1 });
+    const frames = makeFrames({ ...UPRIGHT, orient: { q, flop } }, { s1 });
     canvas.width = frames.s2.w;
     canvas.height = frames.s2.h;
     drawDepthField(canvas.getContext("2d"), field, depthPlacement(field, s1), frames.M("S1", "S2"));
-  }, [field, preview?.w, preview?.h, quarterTurns, flipX, flipY]);
+  }, [field, preview?.w, preview?.h, q, flop]);
   return <canvas ref={canvasRef} data-depth-map="true" className="pointer-events-none absolute block select-none" style={style} />;
 }
 
@@ -656,8 +658,8 @@ export function LayerCanvas({
     const seen = new Set();
     const several = resizing?.size > 1;
     for (const { id, layer } of nodes) {
-      const sticker = layer.type === "sticker";
-      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize)) continue;
+      const sticker = layer.type === "image";
+      if (layer.type === "shape" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize)) continue;
       seen.add(id);
       const now_ = sticker ? layer.scale : layer.fontSize;
       const had = sizes.current.get(id);
@@ -738,7 +740,7 @@ export function LayerCanvas({
     // when, by the clock what is held is timed by.
     testHooks()?.layersComposed(canvas, () => ({
       rasters, groupComposes, held: hold === true ? true : hold ? [...hold] : null,
-      sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+      sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "image" ? layer.scale : layer.fontSize ?? null])),
       texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
       time: now,
     }));
@@ -755,7 +757,7 @@ export function LayerCanvas({
         compositor.pictureLoaded(path);
         latest.current?.draw();
       };
-      loadStickers([{ type: "sticker", stickerPath: path }], pictures).then(done, done);
+      loadStickers([{ type: "image", src: path }], pictures).then(done, done);
     }
   }
 

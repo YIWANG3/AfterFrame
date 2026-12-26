@@ -72,7 +72,7 @@ test.describe("Golden: crop + transform", () => {
     await waitPreview(window);
     await window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await window.evaluate(() => window.releaseEditorMeasurements());
-    await expect.poll(async () => (await state(window)).hasCrop).toBe(true);
+    await expect.poll(async () => !!(await state(window)).cropRect).toBe(true);
     await expect.poll(async () => (await state(window)).stageBounds.width).toBeGreaterThan(200);
   });
   test.afterAll(async () => {
@@ -100,14 +100,14 @@ test.describe("Golden: crop + transform", () => {
     expect(s.imageRect).toBeTruthy();
     for (const side of SIDES) expect(Math.abs(s.outputRect[side] - s.imageRect[side]), side).toBeLessThan(1e-6);
     expect(s.outputRect).toEqual(s.outputContentRect);
-    expect(s.canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(s.board.size.pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
 
     await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
     const cropped = await rendered();
     expect(cropped.cropRectRendered.width).toBeLessThan(cropped.imageRect.width - 10);
     expect(cropped.outputRect).toEqual(cropped.cropRectRendered);
     expect(cropped.outputRect).toEqual(cropped.outputContentRect);
-    expect(cropped.canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    expect(cropped.board.size.pad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
 
     await window.evaluate(() => window.__afterframeTest.undo());
     expect((await rendered()).outputRect).toEqual(s.outputRect);
@@ -115,7 +115,7 @@ test.describe("Golden: crop + transform", () => {
 
   test("rotate 90° L → dims swap + quarterTurns state; undo/redo reverts", async () => {
     await window.getByRole("button", { name: /90° L/ }).click();
-    await expect.poll(async () => (await state(window)).quarterTurns).not.toBe(0);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.q).not.toBe(0);
 
     await save(window, out("rot.jpg"));
     const m = await sharp(out("rot.jpg")).metadata();
@@ -124,24 +124,24 @@ test.describe("Golden: crop + transform", () => {
 
     // transform history (Cmd+Z path), each saved straight after (thenSave)
     await thenSave(window, ["undo"], out("rot-undo.jpg"));
-    expect((await state(window)).quarterTurns).toBe(0);
+    expect((await state(window)).photo.geometry.orient.q).toBe(0);
     const undone = await sharp(out("rot-undo.jpg")).metadata();
     expect([undone.width, undone.height]).toEqual([srcW, srcH]);
     await thenSave(window, ["redo"], out("rot-redo.jpg"));
-    expect((await state(window)).quarterTurns).not.toBe(0);
+    expect((await state(window)).photo.geometry.orient.q).not.toBe(0);
     const redone = await sharp(out("rot-redo.jpg")).metadata();
     expect([redone.width, redone.height]).toEqual([srcH, srcW]);
 
     // leave clean for the next test
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state(window)).quarterTurns).toBe(0);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.q).toBe(0);
   });
 
   test("resizing the window after rotation preserves the full photo", async () => {
     const originalSize = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
     const originalMinimum = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize());
     await window.getByRole("button", { name: /90° L/ }).click();
-    await expect.poll(async () => (await state(window)).quarterTurns).not.toBe(0);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.q).not.toBe(0);
     const before = (await state(window)).imageRect;
     try {
       // The CI display can clamp growth to its work area. Shrink instead,
@@ -169,12 +169,12 @@ test.describe("Golden: crop + transform", () => {
       // The steps too are the same in every window (and whenever the first
       // ResizeObserver measurement came).
       await window.evaluate(() => window.__afterframeTest.undo());
-      await expect.poll(async () => (await state(window)).quarterTurns).toBe(0);
+      await expect.poll(async () => (await state(window)).photo.geometry.orient.q).toBe(0);
       await save(window, out("resize-undo.jpg"));
       const undone = await sharp(out("resize-undo.jpg")).metadata();
       expect([undone.width, undone.height]).toEqual([srcW, srcH]);
       await window.evaluate(() => window.__afterframeTest.redo());
-      await expect.poll(async () => (await state(window)).quarterTurns).not.toBe(0);
+      await expect.poll(async () => (await state(window)).photo.geometry.orient.q).not.toBe(0);
       await save(window, out("resize-redo.jpg"));
       const redone = await sharp(out("resize-redo.jpg")).metadata();
       expect([redone.width, redone.height]).toEqual([srcH, srcW]);
@@ -189,13 +189,13 @@ test.describe("Golden: crop + transform", () => {
     // The exported pixel dimensions above remain an exact assertion.
     await expect.poll(async () => Math.abs((await state(window)).imageRect.width - before.width)).toBeLessThan(1);
     await window.evaluate(() => window.__afterframeTest.undo());
-    await expect.poll(async () => (await state(window)).quarterTurns).toBe(0);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.q).toBe(0);
   });
 
   test("flip H → flipX toggles, dimensions unchanged", async () => {
-    const before = (await state(window)).flipX;
+    const before = (await state(window)).photo.geometry.orient.flop;
     await window.getByRole("button", { name: /Flip H/i }).click();
-    await expect.poll(async () => (await state(window)).flipX).toBe(!before);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.flop).toBe(!before);
 
     await save(window, out("flip.jpg"));
     const m = await sharp(out("flip.jpg")).metadata();
@@ -203,7 +203,7 @@ test.describe("Golden: crop + transform", () => {
     expect(m.height).toBe(srcH);
 
     await window.getByRole("button", { name: /Flip H/i }).click(); // restore
-    await expect.poll(async () => (await state(window)).flipX).toBe(before);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.flop).toBe(before);
   });
 
   // It was of the photo before its turns once: of a turned one Flip H was top to bottom.
@@ -211,9 +211,9 @@ test.describe("Golden: crop + transform", () => {
     const before = await state(window);
     const turnButton = window.getByRole("button", { name: /90° R/ });
     await turnButton.click();
-    await expect.poll(async () => (await state(window)).quarterTurns).toBe(1);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.q).toBe(1);
     await window.getByRole("button", { name: /Flip H/i }).click();
-    await expect.poll(async () => (await state(window)).flipX).toBe(true);
+    await expect.poll(async () => (await state(window)).photo.geometry.orient.flop).toBe(true);
     await expect(window.getByRole("button", { name: /Flip H/i })).toHaveAttribute("class", await turnButton.getAttribute("class"));
 
     await save(window, out("turned-flip.jpg"));
@@ -228,13 +228,13 @@ test.describe("Golden: crop + transform", () => {
     await window.evaluate(() => window.__afterframeTest.undo());
     await expect.poll(async () => {
       const s = await state(window);
-      return [s.quarterTurns, s.flipX, s.historyIndex];
-    }).toEqual([0, before.flipX, before.historyIndex]);
+      return [s.photo.geometry.orient.q, s.photo.geometry.orient.flop, s.historyIndex];
+    }).toEqual([0, before.photo.geometry.orient.flop, before.historyIndex]);
   });
 
   test("aspect 1:1 → cropped output is square", async () => {
     await thenSave(window, ["setAspect", "1:1"], out("square.jpg"));
-    expect((await state(window)).aspectKey).toBe("1:1");
+    expect((await state(window)).photo.geometry.aspect).toBe("1:1");
     const m = await sharp(out("square.jpg")).metadata();
     // centered 1:1 crop → within rounding of square
     expect(Math.abs(m.width - m.height)).toBeLessThanOrEqual(2);

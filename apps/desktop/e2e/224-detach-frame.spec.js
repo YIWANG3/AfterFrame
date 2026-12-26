@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, galleryCards } = require("./helpers/app");
+const { leafOf } = require("./helpers/document");
 const { captureElement } = require("./helpers/screenshot");
 const { crop, difference, readRaw } = require("./helpers/pixels");
 
@@ -36,7 +37,6 @@ const rowOf = (id) => window().locator(`[data-testid="layers-panel"] [data-layer
 const menuItem = (key) => window().getByTestId("layer-menu").locator(`[data-menu-item="${key}"]`);
 const detachAll = () => window().getByTestId("instance-detach-all");
 const press = (keys) => window().keyboard.press(keys);
-const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
 const boxOf = (s, element) => s.artboardLayers.find((layer) => layer.element === element).box;
 
 async function rendered() {
@@ -81,7 +81,7 @@ async function withTemplate(template, color) {
 // The artboard on `color`, one of the panel's.
 async function onBackground(color) {
   await select(null);
-  if ((await rendered()).canvasBg?.color === color) return state();
+  if ((await rendered()).board.fill?.color === color) return state();
   return step(() => cardPanel("artboard").locator(`[data-frame-canvas] [data-bg-color="${color}"]`).click());
 }
 
@@ -121,7 +121,7 @@ async function pictures() {
 }
 
 // The colour a text or a logo is seen in, and what the document has of a node.
-const colorOf = (s, id) => { const { type, fillColor, logoRef } = layerOf(s, id); return type === "text" ? fillColor : logoRef.color; };
+const colorOf = (s, id) => { const { type, fillColor, tint } = leafOf(s, id); return type === "text" ? fillColor : tint.color; };
 const nodeOf = async (id) => (await call("getDocument")).artboards[0].children.find((node) => node.id === id);
 
 // The stage and the saved file as they were.
@@ -203,7 +203,7 @@ test("Detach Frame from the row's menu: one step, the margin's in a group called
 test("what was detached says the data of the photo it is on: pasted onto another camera's, that camera's name", async () => {
   await withTemplate("bar-id", "#ffffff");
   await step(detachFromMenu);
-  const words = (s) => s.layers.filter(({ type }) => type === "text").map(({ text }) => text);
+  const words = (s) => s.leaves.filter(({ type }) => type === "text").map(({ text }) => text);
   expect(words(await rendered())).toContain("Canon EOS R6 Mark II");
   await press("ControlOrMeta+c");
   await open(PORTRAIT);
@@ -217,8 +217,9 @@ test("what was detached says the data of the photo it is on: pasted onto another
 test("what a template has on the photo is attached to it in no group, its wash under its words and its logo and all of it under the user's own; the picture is as it was", async () => {
   await open();
   await putOn("overlay-exif", "exif");
-  const s = await rendered();
-  await step(() => call("setTestLayers", [...s.layers, { ...layerOf(s, "frame/exif"), id: "mine", text: "Mine", fromPreset: false, presetId: null, presetKey: null, y: 0.3 }]));
+  // The user's own looks as the template's line does.
+  const { kind, element, template, picture, box, ...look } = leafOf(await rendered(), "frame/exif");
+  await step(() => call("putLayers", [{ ...look, id: "mine", text: "Mine", anchor: { ...look.anchor, v: 0.3 } }], { add: true }));
   const looked = await pictures();
   await step(detachFromMenu);
   const board = await boardNow();
@@ -259,7 +260,7 @@ test("one element detached before and the whole after it: each once, and the pic
   const all = [...idsIn(board), ...board.children.flatMap((node) => (node.children ? idsIn(node) : []))];
   expect(all.filter((id) => id.startsWith("detached-model"))).toEqual(["detached-model"]);
   expect(new Set(all).size).toBe(all.length);
-  expect((await rendered()).layers.filter(({ text }) => text === "Canon EOS R6 Mark II")).toHaveLength(1);
+  expect((await rendered()).leaves.filter(({ text }) => text === "Canon EOS R6 Mark II")).toHaveLength(1);
   await expectSame(looked);
 });
 

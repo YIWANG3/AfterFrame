@@ -17,6 +17,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks, openTool, pickTool } = require("./helpers/app");
+const { mockupOf, ofFrame } = require("./helpers/document");
 
 const W = 1800;
 const H = 1200;
@@ -48,9 +49,9 @@ const RECOLOURED = ["blur-card", "blur-story", "palette-45"];
 const BARE = ["camera-screen-plain", "camera-screen-stack-plain"];
 
 // What of a template is not laid out as today's tools lay it out, and why:
-// "<template>/<presetKey>.<what>" (what: count, place, size, colour, …, or canvas.<key>)
+// "<template>/<element>.<what>" (what: count, place, size, colour, …, or board.<what>)
 // → the reason. One listed that matches after all fails as well: take it off the list.
-// A wash's sourceLabel (its name in the layer list) is not compared.
+// A wash's name (in the layer list) is not compared.
 const KNOWN = {};
 
 // How far apart two of a kind may be.
@@ -171,73 +172,80 @@ function same(a, b, tol = NEAR) {
 
 const relative = (a, b) => Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-9);
 
-// A background as both sides write it: the kind under one name.
-function bgOf(bg) {
-  if (!bg) return null;
-  const { type, ...rest } = bg;
-  return { ...rest, mode: rest.mode ?? (type === "gradient" ? "gradient" : "solid") };
-}
-
-// What of `laid` is not as `today`, each "<presetKey>.<what>: today vs laid".
-// `preview`: the photo as it is turned, in px of the preview; `short`: its short edge
-// as it is seen, in px (the unit of the margins).
-function differences(today, laid, { preview, short }) {
+// What of `laid` is not as `today`, each "<element>.<what>: today vs laid": of either its
+// `leaves`, `board`, `photo` and `frame`, as getState and layoutOfTemplate have them.
+// `output`: today's artboard, in px of the preview; `short`: the photo's short edge as it is
+// seen, in px (the unit of the margins).
+function differences(today, laid, { output, short }) {
   const found = new Map();
   const note = (key, what, a, b) => found.set(`${key}.${what}`, `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
 
-  const byKey = (layers) => {
+  const byElement = (leaves) => {
     const groups = new Map();
-    for (const layer of layers) groups.set(layer.presetKey, [...(groups.get(layer.presetKey) ?? []), layer]);
+    for (const leaf of leaves) groups.set(leaf.element, [...(groups.get(leaf.element) ?? []), leaf]);
     return groups;
   };
-  const before = byKey(today.layers);
-  const after = byKey(laid.layers);
+  const before = byElement(today.leaves);
+  const after = byElement(laid.leaves);
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(key) ?? [];
     const b = after.get(key) ?? [];
     if (a.length !== b.length) note(key, "count", a.map((l) => l.type), b.map((l) => l.type));
-    for (let i = 0; i < Math.min(a.length, b.length); i++) compareLayers(`${key}`, a[i], b[i], { preview, note });
+    for (let i = 0; i < Math.min(a.length, b.length); i++) compareLeaves(`${key}`, a[i], b[i], { output, short, note });
   }
 
   for (const edge of ["top", "right", "bottom", "left"]) {
-    const a = today.canvas.pad?.[edge] ?? 0;
-    const b = laid.canvas.pad?.[edge] ?? 0;
-    if (Math.abs(a - b) * short > PLACE_PX) note("canvas", `pad.${edge}`, a, b);
+    const [a, b] = [today, laid].map(({ board }) => board.size.pad[edge]);
+    if (!(Math.abs(a - b) * short <= PLACE_PX)) note("board", `pad.${edge}`, a, b);
   }
-  if (!same(bgOf(today.canvas.bg), bgOf(laid.canvas.bg))) note("canvas", "bg", today.canvas.bg, laid.canvas.bg);
-  for (const key of ["aspect", "photo", "mockup"]) {
-    if (!same(today.canvas[key] ?? null, laid.canvas[key] ?? null)) note("canvas", key, today.canvas[key] ?? null, laid.canvas[key] ?? null);
+  for (const [what, of] of Object.entries({
+    fill: ({ board }) => board.fill, aspect: ({ board }) => board.size.aspect, photo: ({ photo }) => photo.style, mockup: mockupOf,
+  })) {
+    const [a, b] = [today, laid].map((side) => of(side) ?? null);
+    if (!same(a, b)) note("board", what, a, b);
   }
   return found;
 }
 
-function compareLayers(key, a, b, { preview, note }) {
+const middleOf = ({ box }) => [box.x + box.w / 2, box.y + box.h / 2];
+
+// Two of one element. Where they are goes by their boxes, which a line measured in another
+// font has another of; and by what the template says of it, which it has not: pins on the
+// artboard, in the photo's short edges, or a point of the photo, in fractions of that. So
+// with a picture's size: its height, or its width.
+function compareLeaves(key, a, b, { output, short, note }) {
   if (a.type !== b.type) {
     note(key, "type", a.type, b.type);
     return;
   }
-  for (const what of ["presetId", "text", "fontFamily", "fontWeight", "italic", "align", "logoRef", "picture"]) {
-    if (!same(a[what], b[what])) note(key, what, a[what], b[what]);
+  // `source` and `tint`: which logo it is, and in what colour.
+  for (const what of ["template", "text", "fontFamily", "fontWeight", "italic", "align", "source", "tint", "picture"]) {
+    if (!same(a[what] ?? null, b[what] ?? null)) note(key, what, a[what] ?? null, b[what] ?? null);
   }
-  if (a.type !== "overlay") {
-    const off = Math.hypot((a.x - b.x) * preview.w, (a.y - b.y) * preview.h);
-    if (!(off <= PLACE_PX)) note(key, "place", [a.x, a.y], [b.x, b.y]);
+  if (a.type !== "shape") {
+    const [[ax, ay], [bx, by]] = [a, b].map(middleOf);
+    const off = Math.hypot((ax - bx) * output.w, (ay - by) * output.h);
+    if (!(off <= PLACE_PX)) note(key, "place", [ax, ay], [bx, by]);
+    if (!same(a.place ?? null, b.place ?? null, PLACE_PX / short)) note(key, "pins", a.place ?? null, b.place ?? null);
+    if (!same(a.anchor ?? null, b.anchor ?? null, PLACE_PX / Math.max(output.w, output.h))) note(key, "anchor", a.anchor ?? null, b.anchor ?? null);
+    if (!(relative(a.box.w, b.box.w) <= SIZE_REL && relative(a.box.h, b.box.h) <= SIZE_REL)) note(key, "size", a.box, b.box);
     if (!(Math.abs(a.rotation - b.rotation) <= 0.01)) note(key, "rotation", a.rotation, b.rotation);
   }
   if (a.type === "text") {
     if (!(relative(a.fontSize, b.fontSize) <= SIZE_REL)) note(key, "fontSize", a.fontSize, b.fontSize);
     if (!same(a.fillColor, b.fillColor)) note(key, "fillColor", a.fillColor, b.fillColor);
-    if (a.shadow !== b.shadow) note(key, "shadow", a.shadow, b.shadow);
+    if (!!a.shadow !== !!b.shadow) note(key, "shadow", !!a.shadow, !!b.shadow);
     else if (a.shadow && !same(a.shadowColor, b.shadowColor)) note(key, "shadowColor", a.shadowColor, b.shadowColor);
   }
-  if (a.type === "sticker") {
-    if (!(relative(a.scale, b.scale) <= SIZE_REL)) note(key, "scale", a.scale, b.scale);
-    const aspect = (l) => l.naturalWidth / l.naturalHeight;
-    if (!(relative(aspect(a), aspect(b)) <= SIZE_REL)) note(key, "aspect", [a.naturalWidth, a.naturalHeight], [b.naturalWidth, b.naturalHeight]);
+  if (a.type === "image") {
+    const size = (leaf) => leaf.height ?? leaf.scale;
+    if (!(relative(size(a), size(b)) <= SIZE_REL)) note(key, "scale", size(a), size(b));
+    const aspect = ({ natural }) => natural.w / natural.h;
+    if (!(relative(aspect(a), aspect(b)) <= SIZE_REL)) note(key, "aspect", a.natural, b.natural);
     if (a.ink && b.ink && a.ink.some((v, i) => Math.abs(v - b.ink[i]) > INK)) note(key, "ink", a.ink, b.ink);
     if (!!a.ink !== !!b.ink) note(key, "ink", a.ink ?? null, b.ink ?? null);
   }
-  if (a.type === "overlay") {
+  if (a.type === "shape") {
     for (const what of ["mode", "edge", "gradient"]) {
       if (!same(a[what] ?? null, b[what] ?? null, 1e-3)) note(key, what, a[what] ?? null, b[what] ?? null);
     }
@@ -255,15 +263,17 @@ async function expectLaidOutAsToday(id, name = id) {
   await rendered();
   await call("applyFramePreset", id);
   const s = await rendered();
-  const today = {
-    layers: await call("getFrameLayers", { ink: true }),
-    canvas: { pad: s.canvasPad, bg: s.canvasBg, aspect: s.canvasAspect, photo: s.canvasPhoto, mockup: s.canvasMockup },
-  };
-  expect(today.layers.every((layer) => layer.presetId === id), "today's frame is of the template").toBe(true);
-  // Without the camera's EXIF there would be nothing to compare but the canvas.
+  const elements = s.leaves.filter(ofFrame);
+  const inks = await call("inksOf", elements.map((leaf) => leaf.id));
+  const today = { ...s, leaves: elements.map((leaf) => (leaf.picture ? { ...leaf, ink: inks[leaf.id] } : leaf)) };
+  expect(today.leaves.every((leaf) => leaf.template === id), "today's frame is of the template").toBe(true);
+  expect(today.leaves.filter((leaf) => leaf.picture && !leaf.ink), `${name}: the colour of each picture is read`).toEqual([]);
+  // Without the camera's EXIF there would be nothing to compare but the artboard.
   if (!BARE.includes(id)) {
-    expect(today.layers.some((layer) => layer.type !== "overlay"), `${name}: today's frame has the camera's words or logo`).toBe(true);
+    expect(today.leaves.some((leaf) => leaf.type !== "shape"), `${name}: today's frame has the camera's words or logo`).toBe(true);
   }
+  // The artboard it is laid out on, in the photo's short edges.
+  const { size } = await call("getLayout");
 
   const laid = await layoutOf(id, { ink: true });
   expect(laid.settled, "everything it needs came").toBe(true);
@@ -274,8 +284,9 @@ async function expectLaidOutAsToday(id, name = id) {
   expect(again.measured, "widths asked of the DOM a second time").toBe(0);
 
   const preview = await ctx.window.evaluate(() => window.__afterframeTest.getFrames("preview").s2);
+  const edge = Math.min(preview.w, preview.h); // the photo is not cropped
   const { sampled } = await layoutEnv();
-  const found = differences(today, laid, { preview, short: Math.min(...sampled.content) });
+  const found = differences(today, laid, { output: { w: size.w * edge, h: size.h * edge }, short: Math.min(...sampled.content) });
   const prefix = `${name}/`;
   const known = Object.keys(KNOWN).filter((key) => key.startsWith(prefix));
   const unexpected = [...found].filter(([what]) => !known.includes(prefix + what)).map(([what, how]) => `${what}: ${how}`);
@@ -330,7 +341,7 @@ for (const id of TEMPLATES) {
     await on("dark");
     const { today } = await expectLaidOutAsToday(id);
     if (id === "bar-id") {
-      expect(today.layers.some((layer) => layer.type === "sticker" && layer.picture), "the camera's logo is drawn").toBe(true);
+      expect(today.leaves.some((leaf) => leaf.type === "image" && leaf.picture), "the camera's logo is drawn").toBe(true);
     }
   });
 }
@@ -340,7 +351,7 @@ for (const id of FROM_THE_PHOTO) {
     await on("light");
     const { today } = await expectLaidOutAsToday(id, `${id}@light`);
     if (RECOLOURED.includes(id)) {
-      const logo = today.layers.find((layer) => layer.presetKey === "logo");
+      const logo = today.leaves.find((leaf) => leaf.element === "logo");
       expect(logo?.ink?.every((v) => v < 64), "the logo is darkened for a light margin").toBe(true);
     }
   });
@@ -373,7 +384,7 @@ test("a camera logo that comes late is laid out when it comes, and that is no ed
     const doc = await call("getDocument");
 
     const early = await layoutOf("bar-id", { wait: false });
-    const pictures = (layout) => layout.layers.filter((layer) => layer.type === "sticker" && layer.picture);
+    const pictures = ({ leaves }) => leaves.filter((leaf) => leaf.type === "image" && leaf.picture);
     expect(pictures(early)).toEqual([]);
 
     const late = await layoutOf("bar-id");
@@ -381,9 +392,9 @@ test("a camera logo that comes late is laid out when it comes, and that is no ed
     expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
     expect(late.settled).toBe(true);
     expect(late.version).toBeGreaterThan(early.version);
-    const stickers = late.layers.filter((layer) => layer.type === "sticker");
-    expect(stickers.length).toBeGreaterThan(0);
-    expect(stickers.every((layer) => layer.picture)).toBe(true);
+    const images = late.leaves.filter((leaf) => leaf.type === "image");
+    expect(images.length).toBeGreaterThan(0);
+    expect(images.every((leaf) => leaf.picture)).toBe(true);
 
     const after = await state();
     expect([after.historyIndex, after.historyLength]).toEqual([historyIndex, historyLength]);
@@ -487,7 +498,7 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
     };
 
     try {
-      await once("a margin", () => layoutOf(id, { canvas: { pad: { bottom: 0.4 } }, wait: false }), { reads: false });
+      await once("a margin", () => layoutOf(id, { board: { pad: { bottom: 0.4 } }, wait: false }), { reads: false });
       await once("a crop", () => call("setAspect", "1:1"), { reads: true });
       if (!lacks("lut")) {
         const lutState = () => call("getLutState");

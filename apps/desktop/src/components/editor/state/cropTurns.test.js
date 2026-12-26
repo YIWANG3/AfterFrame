@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  cropFits, d4Compose, d4MapNorm, d4SwapsAxes, FLIP_X, FLIP_Y, geometryFromLegacy, makeFrames, mirrorGeometry,
+  cropFits, d4Compose, d4MapNorm, d4SwapsAxes, FLIP_X, FLIP_Y, makeFrames, mirrorGeometry,
   TURN_CCW, TURN_CW, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
 import { ASPECT_PRESETS, createCenteredCrop, getAspectRatio, MIN_CROP_SIZE } from "../cropMath";
 import { getBasePlacement, getImageRect, getNormalizedCrop, getStageBounds, MAX_IMAGE_ZOOM } from "../imageMath";
 import { panCrop, screenCrop, straighten, turnEdit, zoomCrop } from "./cropGestures";
-import { BASE_STATE } from "./editorStateModel";
+import { UPRIGHT } from "../doc/photoDoc";
 
 const VIEWPORT = { width: 1440, height: 860 };
 const LANDSCAPE = { width: 2200, height: 1467 };
@@ -35,7 +35,7 @@ const normalized = ({ geometry: { crop, angle } }) => getNormalizedCrop({ crop, 
 // The edit whose crop box is `box`, in fractions of the turned photo.
 function cropped(box, { zoom = 1, ...over } = {}) {
   const crop = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
-  return { geometry: { ...geometryFromLegacy(BASE_STATE), ...over, crop }, zoom };
+  return { geometry: { ...UPRIGHT, ...over, crop }, zoom };
 }
 
 // The turned box is in the photo, and held in it already: a gesture that moves

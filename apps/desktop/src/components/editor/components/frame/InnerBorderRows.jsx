@@ -14,13 +14,13 @@ import { EDGES } from "./edges";
 // The editor's swatches, their near-black the line's own black.
 const PRESETS = COLOR_SWATCHES.map((color) => (color === "#111111" ? DEFAULT_INNER_BORDER_COLOR : color));
 
-export default function InnerBorderRows({ photo, onPhoto, onPhotoCommit }) {
+export default function InnerBorderRows({ style, onStyle, onStyleCommit }) {
   const { t } = useTranslation("editor");
   const [pickerOpen, setPickerOpen] = useState(false);
   const swatchRef = useRef(null);
-  const { width, color, sides } = innerBorderOf(photo);
-  const change = (patch) => onPhoto(patchPhotoStyle(photo, patch));
-  const commit = () => onPhotoCommit?.();
+  const { width, color, sides } = innerBorderOf(style);
+  const change = (patch) => onStyle(patchPhotoStyle(style, patch));
+  const commit = () => onStyleCommit?.();
 
   return (
     <>

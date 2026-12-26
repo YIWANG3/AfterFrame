@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createStickerPictures, loadSticker } from "../render/stickerPictures";
 
-// Pre-decoded sticker images, keyed by absolute PNG path. The export pipeline
+// Pre-decoded sticker images, by the `src` they are drawn by (render/drawables.js). The export pipeline
 // (drawLayersOnCanvas) needs the HTMLImageElement to be `.complete` before it
 // can draw, so we kick off loads as soon as a layer references a new sticker.
 // The layout has a sticker's shape of the same images (useFrameResources'
@@ -15,11 +15,9 @@ export function useStickerImageCache(layers) {
   useEffect(() => {
     const referenced = new Set();
     for (const layer of layers) {
-      if (layer.type === "sticker" && layer.stickerPath) {
-        referenced.add(layer.stickerPath);
-        if (!cache.has(layer.stickerPath)) {
-          cache.set(layer.stickerPath, loadSticker(layer.stickerPath));
-        }
+      if (layer.type === "image" && layer.src) {
+        referenced.add(layer.src);
+        if (!cache.has(layer.src)) cache.set(layer.src, loadSticker(layer.src));
       }
     }
     // data: URLs are multi-MB (handwriting recolors mint a new one per edit) —

@@ -6,8 +6,8 @@
 // `selected` is the editor's Set of ids and `leafId` the layer that was hit (nodeTree.js's
 // leaves): a template's element, its instance and the photo are in no group.
 
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { componentOf, frameOf, kindOfElement } from "../doc/frameCommands";
-import { FRAME_ID } from "../doc/legacy";
 import { placeIn, toggled } from "../doc/nodeTree";
 
 const NONE = Object.freeze([]);

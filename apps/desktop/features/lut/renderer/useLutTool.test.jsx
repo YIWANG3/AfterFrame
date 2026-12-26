@@ -7,12 +7,16 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
+import { newText } from "../../../src/components/editor/doc/newNodes";
+import { UPRIGHT, blankDoc } from "../../../src/components/editor/doc/photoDoc";
+import { put } from "../../../src/components/editor/doc/testing/edit";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
-import { BASE_STATE } from "../../../src/components/editor/state/editorStateModel";
 import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
 import { useEditorView } from "../../../src/components/editor/state/useEditorView";
-import { createDefaultLayer } from "../../../src/components/editor/textState";
+import { cropOfBox } from "../../../src/testing/cropOfBox";
+import { readPref } from "../../../src/utils/prefs";
 import { useLutTool } from "./useLutTool";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -100,7 +104,7 @@ const renders = []; // whether the grade was the one asked for, in each render
 const seen = []; // what each render had to show: the LUT's grade of which photo, and how
 function Host(props) {
   tool = useLutTool({
-    open: true, active: true, previewSource: null, lut: null, editorStateRef: { current: { lut: null } },
+    open: true, active: true, previewSource: null, lut: null, editRef: { current: { doc: blankDoc({ s1: { w: 600, h: 400 } }) } },
     apply: () => {}, record: () => {}, ...props,
   });
   renders.push(tool.gradeCurrent);
@@ -230,7 +234,7 @@ describe("LUT thumbnails of a list that is left and opened again", () => {
 
   it("are of another picture where the photo is another by then", async () => {
     await made();
-    for (const props of [{ flipX: true }, { previewSource: photo(2) }]) {
+    for (const props of [{ geometry: { ...UPRIGHT, orient: { q: 0, flop: true } } }, { previewSource: photo(2) }]) {
       await show({ previewSource: picture, active: false, ...props });
       await show({ previewSource: picture, ...props });
       expect(all.map(tool.thumbs.get)).toEqual(Array(3).fill(undefined));
@@ -288,8 +292,8 @@ describe("LUT thumbnails of a list that is left and opened again", () => {
 
 describe("LUT thumbnails and the crop", () => {
   const picture = { mark: 1, width: 600, height: 400 };
-  const crop = (width) => ({ x: 0, y: 0, width, height: 1 });
-  const turned = { discreteRotationDeg: 90 };
+  // The photo cropped to its left part, as wide as this, and turned.
+  const crop = (width, height = 1, orient = UPRIGHT.orient) => ({ ...UPRIGHT, orient, crop: cropOfBox({ x: 0, y: 0, width, height }) });
   // Each one made says how wide for its height its picture was.
   const askedAt = async (...ids) => {
     await ask(...ids);
@@ -302,17 +306,17 @@ describe("LUT thumbnails and the crop", () => {
 
   it("the tool opens on the crop as it is", async () => {
     await show({ previewSource: picture, active: false });
-    await show({ previewSource: picture, active: false, normalizedCrop: crop(0.5) });
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, active: false, geometry: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     expect(await askedAt("a")).toBeCloseTo(0.75, 2);
     expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("another crop shows once it has been still for 200 ms, and only then is anything made again", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await askedAt("a");
     for (const width of [0.52, 0.55, 0.6]) {
-      await show({ previewSource: picture, normalizedCrop: crop(width) });
+      await show({ previewSource: picture, geometry: crop(width) });
       await wait(150);
       expect(tool.thumbAspect).toBeCloseTo(0.75, 2);
       expect(tool.thumbs.get("a")).toBe("photo 1");
@@ -323,38 +327,38 @@ describe("LUT thumbnails and the crop", () => {
   });
 
   it("a rounding error, or a crop that comes back, is no change", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await askedAt("a");
-    await show({ previewSource: picture, normalizedCrop: crop(0.5 + 1e-9) });
+    await show({ previewSource: picture, geometry: crop(0.5 + 1e-9) });
     await wait(1000);
-    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    await show({ previewSource: picture, geometry: crop(0.6) });
     await wait(100);
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await wait(1000);
     expect(tool.thumbs.get("a")).toBe("photo 1");
   });
 
   it("a turn, a mirror or another picture shows at once, with the crop it comes with", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.5) });
     await askedAt("a");
-    await show({ previewSource: picture, ...turned, normalizedCrop: { x: 0, y: 0, width: 1, height: 0.5 } });
+    await show({ previewSource: picture, geometry: crop(1, 0.5, { q: 1, flop: false }) });
     expect(tool.thumbAspect).toBeCloseTo(4 / 3, 2);
     expect(tool.thumbs.get("a")).toBe(undefined);
-    await show({ previewSource: picture, ...turned, flipX: true, normalizedCrop: { x: 0, y: 0, width: 0.75, height: 0.5 } });
+    await show({ previewSource: picture, geometry: crop(0.75, 0.5, { q: 1, flop: true }) });
     expect(tool.thumbAspect).toBeCloseTo(1, 2);
     const next = { mark: 2, width: 600, height: 400 };
-    await show({ previewSource: next, ...turned, flipX: true, normalizedCrop: null });
+    await show({ previewSource: next, geometry: crop(1, 1, { q: 1, flop: true }) });
     expect(await askedAt("a")).toBeCloseTo(2 / 3, 2);
     expect(tool.thumbs.get("a")).toBe("photo 2");
   });
 
   it("a crop still moving when the tool is left is not made behind another one", async () => {
-    await show({ previewSource: picture, normalizedCrop: crop(0.5) });
-    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
-    await show({ previewSource: picture, normalizedCrop: crop(0.6), active: false });
+    await show({ previewSource: picture, geometry: crop(0.5) });
+    await show({ previewSource: picture, geometry: crop(0.6) });
+    await show({ previewSource: picture, geometry: crop(0.6), active: false });
     await wait(1000);
     expect(tool.thumbAspect).toBe(1);
-    await show({ previewSource: picture, normalizedCrop: crop(0.6) });
+    await show({ previewSource: picture, geometry: crop(0.6) });
     expect(tool.thumbAspect).toBeCloseTo(0.9, 2);
   });
 });
@@ -449,7 +453,9 @@ describe("the sharp raster's grade", () => {
 
   it.each([
     ["the view", (k) => [{}, { viewTransform: { scale: 1, x: k, y: 0 } }]],
-    ["the crop", (k) => [{}, { normalizedCrop: { x: 0.1 + k / 1000, y: 0.1, width: 0.4, height: 0.4 } }]],
+    ["the crop", (k) => [{}, { geometry: { ...UPRIGHT, crop: cropOfBox({ x: 0.1 + k / 1000, y: 0.1, width: 0.4, height: 0.4 }) } }]],
+    ...["cy", "w", "h"].map((side) => [`the crop's ${side}`, (k) => [{}, { geometry: { ...UPRIGHT, crop: { cx: 0.5, cy: 0.5, w: 0.4, h: 0.4, [side]: 0.4 + k / 1000 } } }]]),
+    ["the angle", (k) => [{}, { geometry: { ...UPRIGHT, angle: k } }]],
     ["the strength", (k) => [{ strength: 1 - k / 100 }]],
   ])("waits until %s has been still for 150 ms", async (_, moved) => {
     await use("a");
@@ -540,6 +546,14 @@ describe("the sharp raster's grade", () => {
     expect([tool.gradedId, tool.gradedRoi.id]).toEqual(["a", "a"]);
     await wait(1000);
     expect(underWay()).toEqual([]);
+  });
+
+  it("at no strength is not shown, though it is there", async () => {
+    await use("a", { strength: 0 });
+    await landed();
+    expect([tool.shown, tool.gradedId, tool.strength]).toEqual([false, "a", 0]);
+    await use("a", { strength: 0.01 });
+    expect(tool.shown).toBe(true);
   });
 
   it("is none of a LUT taken off, and of no LUT", async () => {
@@ -1082,14 +1096,14 @@ describe("pictures of the photo that come and go", () => {
     await first(p2);
     await done();
     expect((await first(p1)).turned).toBe(gradedTransformed);
-    const turn = { discreteRotationDeg: 90, flipX: true, flipY: false };
-    const sideways = await first(p1, "a", turn);
+    const orient = { q: 1, flop: true };
+    const sideways = await first(p1, "a", { geometry: { ...UPRIGHT, orient } });
     expect(sideways).toMatchObject(under("a", p1));
     expect(sideways.turned).not.toBe(gradedTransformed);
     expect((await first(p1)).turned).toBe(gradedTransformed);
-    expect(tool.gradeOf(p1, lut("a"), turn)).toEqual({ canvas: sideways.turned, id: "a", revision: tool.versionOf("a") });
-    expect(tool.gradeOf(p3, lut("a"), turn)).toBe(null);
-    expect(tool.gradeOf(p1, null, turn)).toBe(null);
+    expect(tool.gradeOf(p1, lut("a"), orient)).toEqual({ canvas: sideways.turned, id: "a", revision: tool.versionOf("a") });
+    expect(tool.gradeOf(p3, lut("a"), orient)).toBe(null);
+    expect(tool.gradeOf(p1, null, orient)).toBe(null);
   });
 
   it("one that can't be graded is not waited for, and is tried again once it is shown", async () => {
@@ -1129,7 +1143,7 @@ describe("pictures of the photo that come and go", () => {
     await done();
     await prepared;
     expect(late.width).toBe(0);
-    const kept = tool.gradeOf(p1, lut("a"), { discreteRotationDeg: 0, flipX: false, flipY: false }).canvas;
+    const kept = tool.gradeOf(p1, lut("a"), UPRIGHT.orient).canvas;
     tool.forget(p1);
     expect(kept.width).toBe(0);
     expect(tool.isReady(p1, lut("a"))).toBe(false);
@@ -1279,9 +1293,9 @@ describe("the LUT in the editor's history", () => {
   function Editor(props) {
     const view = useEditorView();
     editor = { ...view, ...useEditDocument(view) };
-    const { editorState, editorStateRef, apply, record, browse, endBrowse } = editor;
+    const { editRef, apply, record, browse, endBrowse } = editor;
     tool = useLutTool({
-      open: true, opening: "1", active: true, previewSource: null, lut: editorState.lut, editorStateRef,
+      open: true, opening: "1", active: true, previewSource: null, lut: lut(), editRef,
       apply, record, browse, endBrowse, ...props,
     });
     return null;
@@ -1292,13 +1306,15 @@ describe("the LUT in the editor's history", () => {
   };
   const openPhoto = (path) => act(async () => {
     editor.end();
-    editor.seed(BASE_STATE, { s1: opened, source: { assetId: 1, path } });
+    editor.seed({ s1: opened, source: { assetId: 1, path } });
   });
   const run = (fn) => act(async () => fn());
   const wait = (ms) => act(async () => vi.advanceTimersByTime(ms));
   const press = (...ids) => run(() => ids.forEach((id) => tool.browseTo(entry(id), "pack")));
   const at = () => [editor.historyIndexRef.current, editor.historyRef.current.length];
-  const on = () => editor.editorState.lut?.id ?? null;
+  const photo = () => photoOf(editor.editRef.current.doc);
+  const lut = () => lutOf(photo().adjustments);
+  const on = () => lut()?.id ?? null;
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -1307,7 +1323,7 @@ describe("the LUT in the editor's history", () => {
     given = {};
     await showEditor();
     await openPhoto("/a.jpg");
-    await run(() => editor.commitLayers(() => [{ ...createDefaultLayer({ text: TEXT }), id: "t" }]));
+    await run(() => put(editor, [{ ...newText({ text: TEXT }, { id: "t" }), anchor: { u: 0.5, v: 0.5 } }]));
   });
   afterEach(() => vi.useRealTimers());
 
@@ -1320,17 +1336,18 @@ describe("the LUT in the editor's history", () => {
     await wait(1);
     expect([on(), ...at(), ...library.used]).toEqual(["c", 2, 3, "c"]);
     await run(() => editor.undo());
-    expect([on(), editor.layers.length]).toEqual([null, 1]);
+    expect([on(), photo().children.length]).toEqual([null, 1]);
   });
 
   const faded = (doc) => setNodeFields(doc, "t", { opacity: 0.5 });
+  const isFaded = () => photo().children[0].opacity === 0.5;
   it.each([
-    ["a command", () => editor.command(faded), () => editor.layers[0].opacity === 0.5],
-    ["a commit", () => editor.commitLayers((layers) => layers.map((l) => ({ ...l, opacity: 0.5 }))), () => editor.layers[0].opacity === 0.5],
-    ["a crop", () => editor.record({ ...editor.editorStateRef.current, quarterTurns: 1 }), () => editor.editorState.quarterTurns === 1],
+    ["a command", () => editor.command(faded), isFaded],
+    ["a commit", () => editor.record(faded), isFaded],
+    ["a crop", () => editor.recordGeometry({ ...photo().geometry, orient: { q: 1, flop: false } }), () => photo().geometry.orient.q === 1],
     ["a gesture", () => {
       for (const opacity of [0.9, 0.5]) editor.applyDoc((doc) => setNodeFields(doc, "t", { opacity }));
-    }, () => editor.layers[0].opacity === 0.5, () => editor.commitCurrent()],
+    }, isFaded, () => editor.commitCurrent()],
   ])("%s before that is a step after the LUT's own, and an undo takes back that one alone", async (_what, edit, isDone, release = () => {}) => {
     await press("a", "b");
     await wait(300);
@@ -1342,7 +1359,7 @@ describe("the LUT in the editor's history", () => {
     await run(() => editor.undo());
     expect([on(), isDone()]).toEqual(["b", false]);
     await run(() => editor.undo());
-    expect([on(), editor.layers.length]).toEqual([null, 1]);
+    expect([on(), photo().children.length]).toEqual([null, 1]);
   });
 
   it("an undo before that takes the LUT back and nothing before it, and it is no recent one", async () => {
@@ -1350,7 +1367,7 @@ describe("the LUT in the editor's history", () => {
     await wait(300);
     await run(() => editor.undo());
     await wait(REST);
-    expect([on(), editor.layers.length, ...at()]).toEqual([null, 1, 1, 3]);
+    expect([on(), photo().children.length, ...at()]).toEqual([null, 1, 1, 3]);
     expect(library.used).toEqual([]);
     await run(() => editor.redo());
     expect(on()).toBe("b");
@@ -1369,7 +1386,7 @@ describe("the LUT in the editor's history", () => {
     await press("a");
     await run(() => {
       editor.end();
-      editor.seed(BASE_STATE, { s1: opened, source: { assetId: 2, path: "/b.jpg" } });
+      editor.seed({ s1: opened, source: { assetId: 2, path: "/b.jpg" } });
       given = { ...given, opening: "2" };
       root.render(<Editor {...given} />);
     });
@@ -1436,7 +1453,7 @@ describe("the LUT in the editor's history", () => {
   });
 
   it("the strength dragged is one step after it, of the LUT the arrows were on", async () => {
-    const strength = () => editor.editorState.lut.strength;
+    const strength = () => lut().strength;
     await press("a");
     for (const value of [0.8, 0.6]) await run(() => tool.setStrength(value));
     expect(library.used).toEqual(["a"]);
@@ -1446,6 +1463,80 @@ describe("the LUT in the editor's history", () => {
     expect(at()).toEqual([3, 4]);
     await run(() => editor.undo());
     expect([on(), strength()]).toEqual(["a", 1]);
+  });
+
+  it("one chosen again is taken off, and chosen once more is on: each a step", async () => {
+    const seen = [];
+    for (let i = 0; i < 3; i += 1) {
+      await run(() => tool.select(entry("a"), "pack"));
+      seen.push([on(), ...at()]);
+    }
+    expect(seen).toEqual([["a", 2, 3], [null, 3, 4], ["a", 4, 5]]);
+    expect(library.used).toEqual(["a", "a"]);
+    await press("b");
+    await run(() => tool.select(entry("b"), "pack")); // the arrows' own, before they have stopped
+    expect([on(), ...at()]).toEqual([null, 6, 7]);
+  });
+
+  it("the next LUT has the strength of the one before it, by a click and by the arrows, with none between them that last set", async () => {
+    await run(() => tool.select(entry("a")));
+    expect(lut()).toEqual({ id: "a", name: "a", strength: 1 });
+    for (const value of [0.8, 0.6]) await run(() => tool.setStrength(value));
+    // On its way it is this LUT's alone, and no photo's to come.
+    expect(readPref("lut.strength", 1)).toBe(1);
+    await run(() => tool.select(entry("b")));
+    expect(lut()).toEqual({ id: "b", name: "b", strength: 0.6 });
+    await press("c");
+    expect(lut()).toEqual({ id: "c", name: "c", strength: 0.6 });
+    await run(() => tool.setStrength(0.35, { commit: true }));
+    expect(readPref("lut.strength", 1)).toBe(0.35);
+    await run(() => tool.select(null));
+    await run(() => tool.select(entry("a")));
+    expect(lut()).toEqual({ id: "a", name: "a", strength: 0.35 });
+    await showEditor({ opening: "2" });
+    await openPhoto("/b.jpg");
+    await press("b");
+    expect(lut()).toEqual({ id: "b", name: "b", strength: 0.35 });
+  });
+
+  it("the strength is held to 0 to 1, and is of nothing without a LUT", async () => {
+    await run(() => tool.setStrength(0.5, { commit: true }));
+    expect([on(), ...at(), readPref("lut.strength", 1)]).toEqual([null, 1, 2, 1]);
+    await run(() => tool.select(entry("a")));
+    for (const [given, held] of [[1.4, 1], [-0.2, 0]]) {
+      await run(() => tool.setStrength(given));
+      expect(lut().strength).toBe(held);
+      await run(() => tool.setStrength(given, { commit: true }));
+      expect([lut().strength, readPref("lut.strength", 1)]).toEqual([held, held]);
+    }
+  });
+
+  it("the strength let go of where it was is no step", async () => {
+    await run(() => tool.select(entry("a")));
+    const steps = at();
+    for (const value of [0.4, 1]) await run(() => tool.setStrength(value));
+    await run(() => tool.setStrength(1, { commit: true }));
+    expect(at()).toEqual(steps);
+  });
+
+  // It is found by it where the library has another id for the file (openRecipe.js).
+  it("the LUT of an edit opened again keeps its file's hash as its strength changes, and another has none", async () => {
+    const saved = { id: "gone", name: "Gone", strength: 0.7, hash: "h" };
+    await run(() => editor.record((doc, { head }) => setLut(doc, saved, head)));
+    await run(() => tool.setStrength(0.4, { commit: true }));
+    expect(lut()).toEqual({ ...saved, strength: 0.4 });
+    await run(() => tool.select(entry("a")));
+    expect(lut()).toEqual({ id: "a", name: "a", strength: 0.4 });
+  });
+
+  it("there and back, by the arrows or the strength, is the LUT the step had, its file's hash with it", async () => {
+    await run(() => editor.record((doc, { head }) => setLut(doc, { id: "gone", name: "Gone", strength: 0.7, hash: "h" }, head)));
+    const [had, steps] = [photo().adjustments, at()];
+    await press("a", "gone");
+    await wait(REST);
+    expect([photo().adjustments, at()]).toEqual([had, steps]);
+    for (const value of [0.4, 0.7]) await run(() => tool.setStrength(value));
+    expect(photo().adjustments).toBe(had);
   });
 
   it("a strength from 0 asks for the render a RAW is graded on, once, where it is the camera's JPEG still", async () => {

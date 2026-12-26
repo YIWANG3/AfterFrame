@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createGroup, createShapeLayer } from "../../../../shared/editDocument.mjs";
+import { layOutColoured } from "./boardLayout";
 import { addAttached, setNodeFields } from "./commands";
 import { detachFrame, frameOf } from "./frameCommands";
 import { groupNodes, ungroupNodes } from "./groupCommands";
 import { layerActionsOf } from "./layerActions";
 import { gathered } from "./nodeTree";
 import { attachToImage, detachFromImage } from "./reparent";
-import { layOutColoured } from "./transition";
 import { FULL, camera, contextOf, opened, sound, text } from "./testing/groupedEdit";
 
 const wash = createShapeLayer({ id: "wash", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1 });

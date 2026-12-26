@@ -5,10 +5,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
-import { createEditHistory } from "../doc/editHistory";
 import { deleteNodes } from "../doc/layerCommands";
-import { BASE_STATE } from "../state/editorStateModel";
-import { createDefaultLayer } from "../textState";
+import { newText } from "../doc/newNodes";
+import { opened, put } from "../doc/testing/edit";
 import LayerRow from "./LayerRow";
 import LayersPanel from "./LayersPanel";
 
@@ -29,11 +28,8 @@ const t = (key) => key;
 
 // Two texts on a photo: the rows artboard, photo, b, a.
 function edited(change = (doc) => doc) {
-  let view = { zoom: 1 };
-  const h = createEditHistory({ get: () => view, set: (next) => { view = next; } });
-  h.setPhoto({ s1: { w: 3000, h: 2000 }, source: null });
-  h.record(BASE_STATE);
-  h.commitLayers(["a", "b"].map((id) => createDefaultLayer({ id, text: id, x: 0.5, y: 0.5 })));
+  const h = opened({ s1: { w: 3000, h: 2000 }, source: null });
+  put(h, ["a", "b"].map((id) => newText({ text: id, anchor: { u: 0.5, v: 0.5 } }, { id })));
   const doc = deepFreeze(change(h.live.doc));
   return { doc, layout: h.layoutOf(doc) };
 }

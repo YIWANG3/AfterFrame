@@ -284,7 +284,7 @@ test.describe("LUTs (macOS)", () => {
 
     // An edit made before that.
     await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-    await expect.poll(async () => (await ctx.window.evaluate(() => window.__afterframeTest.getState())).aspectKey).toBe("1:1");
+    await expect.poll(async () => (await ctx.window.evaluate(() => window.__afterframeTest.getState())).photo.geometry.aspect).toBe("1:1");
     // Nor is it asked for the photo selected, whose panel has the LUT's row.
     await openTool(ctx.window, "image");
     await expect(ctx.window.getByTestId("image-lut")).toBeVisible();
@@ -320,7 +320,7 @@ test.describe("LUTs (macOS)", () => {
     await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
     const state = await ctx.window.evaluate(() => window.__afterframeTest.getState());
     expect(state.panel).toBe("lut");
-    expect(state.aspectKey).toBe("1:1");
+    expect(state.photo.geometry.aspect).toBe("1:1");
     // The cells asked for their thumbnails while the render was on its way:
     // they get them now, without being scrolled out of view and back.
     expect((await thumbsInView()).length).toBeGreaterThan(0);
@@ -589,11 +589,11 @@ test.describe("LUTs (macOS)", () => {
     const carried = ({ cx, cy, w, h }) => ({ cx, cy: 0.5 + ((cy - 0.5) * jpegHeight) / height, w, h: (h * jpegHeight) / height });
 
     const whole = await rendered();
-    expectCrop(whole.crop, { cx: 0.5, cy: 0.5, w: 1, h: 1 });
+    expectCrop(whole.photo.geometry.crop, { cx: 0.5, cy: 0.5, w: 1, h: 1 });
     await expectPhoto(width / jpegHeight);
     await call("setAspect", "1:1");
     const square = await rendered();
-    expectCrop(square.crop, { cx: 0.5, cy: 0.5, w: jpegHeight / width, h: 1 });
+    expectCrop(square.photo.geometry.crop, { cx: 0.5, cy: 0.5, w: jpegHeight / width, h: 1 });
     // Its lower right corner half way in: off centre, over the black box.
     const handle = await ctx.window.locator('[data-crop-handle="se"]').boundingBox();
     const at = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
@@ -604,19 +604,19 @@ test.describe("LUTs (macOS)", () => {
     await ctx.window.mouse.up();
     await expect.poll(async () => (await rendered()).historyLength).toBe(square.historyLength + 1);
     const cropped = await rendered();
-    expect(cropped.crop.h).toBeLessThan(0.6);
-    expect(cropped.crop.cy).toBeLessThan(0.4);
+    expect(cropped.photo.geometry.crop.h).toBeLessThan(0.6);
+    expect(cropped.photo.geometry.crop.cy).toBeLessThan(0.4);
     await expectPhoto(width / jpegHeight);
 
     await pickTool(ctx.window, "lut");
     await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
     await expect.poll(async () => ["apple", "libraw"].includes((await lutState()).base), { timeout: 10_000 }).toBe(true);
     // Once the rendering is decoded too.
-    await expect.poll(async () => (await rendered()).crop.h, { timeout: 60_000 }).toBeCloseTo(carried(cropped.crop).h, 6);
+    await expect.poll(async () => (await rendered()).photo.geometry.crop.h, { timeout: 60_000 }).toBeCloseTo(carried(cropped.photo.geometry.crop).h, 6);
     const swapped = await rendered();
-    expectCrop(swapped.crop, carried(cropped.crop));
+    expectCrop(swapped.photo.geometry.crop, carried(cropped.photo.geometry.crop));
     expect(steps(swapped)).toEqual(steps(cropped));
-    expect(swapped.aspectKey).toBe("1:1");
+    expect(swapped.photo.geometry.aspect).toBe("1:1");
     await expectPhoto(width / height);
 
     // The saved file is that part of the rendering, square: the black box is where it
@@ -625,7 +625,7 @@ test.describe("LUTs (macOS)", () => {
     await call("saveAs", out);
     await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
     const { data, info } = await sharp(out).removeAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
-    const { cx, cy, w, h } = swapped.crop;
+    const { cx, cy, w, h } = swapped.photo.geometry.crop;
     expect(Math.abs(info.width - w * width)).toBeLessThan(2);
     expect(Math.abs(info.width - info.height)).toBeLessThan(2);
     const found = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
@@ -645,23 +645,23 @@ test.describe("LUTs (macOS)", () => {
 
     // Every step of the JPEG's is the rendering's now, and Reset's whole photo.
     await call("undo");
-    expectCrop((await rendered()).crop, carried(square.crop));
+    expectCrop((await rendered()).photo.geometry.crop, carried(square.photo.geometry.crop));
     await expectPhoto(width / height);
     await call("undo");
     const first = await rendered();
-    expectCrop(first.crop, carried(whole.crop));
+    expectCrop(first.photo.geometry.crop, carried(whole.photo.geometry.crop));
     await expectPhoto(width / height);
     expect(first.historyIndex).toBe(whole.historyIndex);
     await call("redo");
     await call("redo");
     const redone = await rendered();
-    expect(redone.crop).toEqual(swapped.crop);
+    expect(redone.photo.geometry.crop).toEqual(swapped.photo.geometry.crop);
     expect(steps(redone)).toEqual(steps(cropped));
     await expectPhoto(width / height);
     await pickTool(ctx.window, "crop");
     await ctx.window.getByRole("button", { name: "Reset", exact: true }).click();
-    await expect.poll(async () => (await rendered()).crop.w).toBeCloseTo(1, 6);
-    expectCrop((await rendered()).crop, carried(whole.crop));
+    await expect.poll(async () => (await rendered()).photo.geometry.crop.w).toBeCloseTo(1, 6);
+    expectCrop((await rendered()).photo.geometry.crop, carried(whole.photo.geometry.crop));
     await expect(ctx.window.getByText("Edited", { exact: true })).toHaveCount(0);
     await expectSoundDocument(ctx.window);
     await closeEditor(ctx.window);
@@ -701,7 +701,7 @@ test.describe("LUTs (macOS)", () => {
 
     // A 4:3 photo, turned upright, then the LUTs on it.
     await openEditorOn(ctx.window, path.join(__dirname, "fixtures", "test-image.jpg"), "crop");
-    const quarterTurns = () => ctx.window.evaluate(() => window.__afterframeTest.getState().quarterTurns);
+    const quarterTurns = () => ctx.window.evaluate(() => window.__afterframeTest.getState().photo.geometry.orient.q);
     await ctx.window.getByRole("button", { name: /90° L/ }).click();
     await expect.poll(quarterTurns).not.toBe(0);
     await pickTool(ctx.window, "lut");

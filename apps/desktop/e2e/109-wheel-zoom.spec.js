@@ -160,7 +160,7 @@ test("editor: the workspace zooms by the same rule", async () => {
     await waitForEditor(w, { preview: true });
     await openTool(w, "crop");
     const viewport = w.locator("[data-editor-viewport='true']");
-    const { imageZoom: base, crop, historyLength } = await state();
+    const { imageZoom: base, photo: { geometry: { crop } }, historyLength } = await state();
     const factors = await zoomFactors(w, {
       point: async () => {
         const b = await viewport.boundingBox();
@@ -181,7 +181,7 @@ test("editor: the workspace zooms by the same rule", async () => {
     // Not an edit, nor a step: a pan by the wheel is one 160 ms after its last event.
     await w.waitForTimeout(300);
     const after = await state();
-    expect([after.crop, after.historyLength]).toEqual([crop, historyLength]);
+    expect([after.photo.geometry.crop, after.historyLength]).toEqual([crop, historyLength]);
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
   }

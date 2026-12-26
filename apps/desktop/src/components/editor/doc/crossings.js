@@ -12,9 +12,7 @@ import { leavesOn } from "./nodeTree";
 const SIDES = ["photo", "board"];
 
 /**
- * @returns {{ fromPhoto, clear, depthOf, wasDragged, keptOnPhoto, note }}
- *   fromPhoto: Map, id → how deep it was (1 for in front), of what a drag took off the photo:
- *     as in createBoardLayers, and transition.writeLayers writes in it too
+ * @returns {{ clear, depthOf, wasDragged, keptOnPhoto, note }}
  *   clear(): another photo
  *   depthOf(id) → how deep it was when it last left the photo (`occlusion.z`), null for in
  *     front, undefined for what never did
@@ -22,10 +20,10 @@ const SIDES = ["photo", "board"];
  *   keptOnPhoto(id): whether it was a command that last put it on the photo
  *   note(before, after, { dragged }): what the way from one document to the next was, a drag
  *     or a command. What a command has new in `after` is nothing that was there before,
- *     whatever its id; what a write of the layers puts in again is what it was
+ *     whatever its id
  */
 export function createCrossings() {
-  const fromPhoto = new Map();
+  const fromPhoto = new Map(); // id → how deep, 1 for in front, of what a drag took off the photo
   const detached = new Map(); // id → how deep, of what a command took off the photo
   const attached = new Set(); // what a command put on it
 
@@ -43,7 +41,6 @@ export function createCrossings() {
   }
 
   return {
-    fromPhoto,
     clear() {
       fromPhoto.clear();
       detached.clear();

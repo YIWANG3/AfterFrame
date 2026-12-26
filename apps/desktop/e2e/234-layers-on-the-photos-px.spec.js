@@ -134,10 +134,10 @@ for (const [what, kept, angle, at] of [
   const PART = { ...at, width: 300, height: 200 };
   test(`a picture of a part of a ${what} is over that part where the window has the photo off the screen's px`, async () => {
     await openEditorOn(page(), path.join(dir, "waves.png"), "inspect");
-    await call("setTestLayers", [{
-      id: "same", type: "sticker", stickerPath: `data:image/png;base64,${(await pictureOf(PART, angle)).toString("base64")}`,
-      naturalWidth: PART.width, naturalHeight: PART.height, scale: PART.width / W,
-      x: (PART.x + PART.width / 2) / W, y: (PART.y + PART.height / 2) / H, rotation: 0, opacity: 100, zPosition: 1,
+    await call("putLayers", [{
+      id: "same", type: "image", src: `data:image/png;base64,${(await pictureOf(PART, angle)).toString("base64")}`,
+      natural: { w: PART.width, h: PART.height }, scale: PART.width / W,
+      anchor: { u: (PART.x + PART.width / 2) / W, v: (PART.y + PART.height / 2) / H }, rotation: 0, opacity: 100,
     }]);
     await call("waitForRender");
     // It goes with the photo.

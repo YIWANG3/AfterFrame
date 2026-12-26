@@ -17,15 +17,14 @@
 
 import { createImageLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
-import { logoImage, logoNeed, naturalSize } from "./bindings";
+import { logoImage, logoNeed, naturalSize, withLaidOutWords } from "./bindings";
 import { nodeSize, pinsAt } from "./boxes";
 import { boardOf, featherOf, isTaken, patchFeather, photoOf, setOcclusion } from "./commands";
 import { kindOf } from "./layerCommands";
 import { boundSidOf, pictureShapeOf, seenAspect } from "./layout";
-import { withLaidOutWords } from "./legacyLayers";
 import { childrenOf, leafIdsOf, leavesOf, placeIn, shownLeaves, withChildren } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
-import { isHandwriting, logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { isHandwriting, logoRefOfPicture, pictureRef } from "./pictures";
 
 const isGroup = (node) => node.type === "group";
 const isCameraLogo = (node) => node.source?.kind === "brand-logo";
@@ -112,7 +111,7 @@ function toPhoto(node, { layout, blobs }) {
   return createImageLayer({
     ...made,
     ...(logo ? { natural: logo.natural } : null),
-    ...(isCameraLogo(node) && src ? { pixels: pictureFromLegacy({ stickerPath: src }, blobs).source } : null),
+    ...(isCameraLogo(node) && src ? { pixels: pictureRef(src, blobs) } : null),
     scale: Math.hypot(matrix[0], matrix[3]) / unit,
   });
 }

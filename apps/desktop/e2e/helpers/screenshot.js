@@ -107,8 +107,8 @@ async function captureComposed(app, page) {
   const view = page.locator("[data-editor-viewport]");
   const { rect, layout } = await page.evaluate(() => {
     const s = window.__afterframeTest.getState();
-    const pad = s.canvasPad || {};
-    const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
+    const pad = s.board.size.pad;
+    const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.board.size.aspect || (s.frame?.visible ? s.frame.params.mockup : null));
     if (!framed) return { rect: s.outputContentRect, layout: null };
     const viewport = document.querySelector("[data-editor-viewport]");
     const canvases = viewport.querySelectorAll("canvas[data-plan-canvas]");

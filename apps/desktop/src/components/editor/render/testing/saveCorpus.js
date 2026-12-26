@@ -1,6 +1,6 @@
-// A fixed set of edits to save, for the tests that hold one way of saving against
-// another (saveDocument.parity.test.js) and for the before-and-after run of the built
-// app that does the same with pixels: every template on three shapes of photo and on
+// A fixed set of edits to save, for the test that keeps every call a save makes
+// (saveDocument.calls.test.js) and for the before-and-after run of the built app that
+// compares the files' pixels: every template on three shapes of photo and on
 // its cameras, the turns, mirrors, angles and crops, the ratios, what is on the photo
 // and on the artboard, hidden things, the depth, a LUT, the sources a save reads from,
 // Overwrite, and the agent's recipes. Only tests import this.
@@ -11,16 +11,14 @@
 
 import { constrainCrop, d4Dims, geometryFromLegacy } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
-import { BASE_STATE } from "../../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { createBlobStore } from "../../doc/blobStore";
 import { boardOf, patchBoard, patchPhoto, photoOf, setGeometry, setNodeFields } from "../../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../../doc/components";
-import { applyTemplate, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
+import { addPlaced, applyTemplate, fillOfBg, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
 import { setShown } from "../../doc/layerCommands";
-import { adjustmentsFromLegacy, docFromLegacy, fillFromLegacy } from "../../doc/legacy";
-import { createTransition } from "../../doc/transition";
 import { EXIF, envOf, savedTemplate } from "../../doc/testing/todaysFrame";
+import { BASE_STATE, adjustmentsFromLegacy, docFromLegacy } from "../../doc/testing/v1Edit";
 
 export const CAMERA_EXIF = EXIF["Canon R5"];
 /** What a corpus document is laid out with: the env of doc/testing/todaysFrame.js. */
@@ -76,7 +74,7 @@ function entry(name, { doc, blobs }, more = {}) {
 
 const usesBlobs = (doc) => JSON.stringify(doc).includes('"kind":"blob"');
 
-/** A document from today's state and layers, as docFromLegacy makes it. */
+/** A document from a v1 state and layers, as docFromLegacy makes it. */
 function fromLegacy({ s1, state = {}, layers = [], depth = null, exif = CAMERA_EXIF }) {
   const blobs = createBlobStore();
   const editorState = { ...BASE_STATE, ...state, canvas: { ...BASE_STATE.canvas, ...state.canvas } };
@@ -232,7 +230,7 @@ export function edgeGroups() {
       const [{ s1: fourK, crop: fourKCrop }] = fractional;
       return [
         // edge/4032x3024/pad with a text whose place, moved by the photo's part of a pixel,
-        // rounds to the next pixel (the parity test's K3-text, R5's C4b).
+        // rounds to the next pixel (R5's C4b).
         entry("edge/4032x3024/pad-text", fromLegacy({
           s1: fourK, state: { normalizedCrop: fourKCrop, canvas: { pad: { ...PAD0, top: 0.0333, right: 0.0333, bottom: 0.0333, left: 0.0333 }, bg: { mode: "solid", color: "#f0f0f0" } } },
           layers: [text({ x: 0.4369, y: 0.3 })],
@@ -248,9 +246,8 @@ export function edgeGroups() {
         entry("edge/5472x3648/straight-7-text", withGeometry(fromLegacy({ s1: { w: 5472, h: 3648 }, layers: [TEXTS.plain()] }), fitted({ w: 5472, h: 3648 }, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } })), { s1: { w: 5472, h: 3648 } }),
       ];
     },
-    // What long random edits came to (docs/edit-document.md, T2), each cut down to what makes
-    // the save differ from the one before the plan: a row of the parity test's KNOWN each,
-    // which says why.
+    // What long random edits came to (docs/edit-document.md, T2), each cut down to what made
+    // the save differ from the one before the plan.
     met: () => {
       const [big, whole, fourK] = [{ w: 5472, h: 3648 }, { w: 6000, h: 4000 }, { w: 4032, h: 3024 }];
       const bg = { mode: "solid", color: "#f0f0f0" };
@@ -271,9 +268,16 @@ export function edgeGroups() {
       const farText = () => {
         const crop = { x: 0.3, y: 0.02, width: 0.14, height: 0.96 };
         const made = onCamera(crop, "camera-screen-plain", { id: "leica-m11-p", layout: "screen", fit: "contain" }, { ...inMargins(0.34).pad, top: 0 });
-        const transition = createTransition({ s1: fourK, blobs: made.blobs, env: () => corpusEnv() });
-        const far = text({ id: "far", x: crop.x + 4 * crop.width, y: 0.5, fontSize: 40 });
-        return { ...made, doc: transition.writeLayers(made.doc, [...transition.layers(made.doc), far], null, { onBoard: ["far"] }) };
+        // A text of 40 on the photo: on the artboard its sizes are against the crop's width, 0.14
+        // of the photo's. It is pinned off the right side. The look is text()'s, which counts it
+        // too: the layers made after it are called by that count.
+        const { type, text: said, x: _x, y: _y, zPosition: _z, ...look } = text({ id: "far" });
+        return { ...made, doc: addPlaced(made.doc, {
+          ...look, fontSize: 285.71428571428567, shadowY: 28.57142857142857, shadowBlur: 57.14285714285714, glowBlur: 171.42857142857142,
+          name: null, text: said, bind: null, type,
+          place: { h: { edge: "right", d: -0.6118528895615274 }, v: { edge: "center", d: -0.12878929450722953 }, of: "parent" },
+          visible: true, locked: false, blend: "normal", autoColor: true,
+        }) };
       };
       return [
         entry("edge/straight-pad-text", straight(inMargins(0.05)), { s1: big }),
@@ -441,8 +445,9 @@ export function sourceGroups() {
  * each background, the photo plain and rounded with a shadow, on a camera's screen and in
  * a stack (the camera's picture loaded, and not), a scrim, a LUT, a photo turned and
  * straightened at 9:16; on a small photo and one big enough to be brought down to the
- * camera's resolution. A group a background. Not in corpusGroups: only the parity test
- * saves them (composeArtboard.test.js holds composeArtboard itself to every one).
+ * camera's resolution. A group a background. Not in corpusGroups: only
+ * saveDocument.calls.test.js saves them (composeArtboard.test.js holds composeArtboard
+ * itself to every one).
  */
 export function marginGroups() {
   const pad = { top: 0.07, right: 0.05, bottom: 0.13, left: 0.061 };
@@ -464,7 +469,7 @@ export function marginGroups() {
   const onCamera = (s1, bg, photo, camera, state = {}) => {
     const made = framed(fromLegacy({ s1, state }), componentFromBuiltin({ id: "camera-screen-plain" }));
     let doc = setMockup(made.doc, camera, { exif: CAMERA_EXIF });
-    doc = patchPhoto(patchBoard(doc, { fill: fillFromLegacy(bg ?? { mode: "solid", color: "#ffffff" }) }), { style: photo });
+    doc = patchPhoto(patchBoard(doc, { fill: fillOfBg(bg ?? { mode: "solid", color: "#ffffff" }) }), { style: photo });
     return { ...made, doc };
   };
   const groups = {};
@@ -508,7 +513,7 @@ const AGENT_LAYERS = [
 ];
 const EDIT = { geometry: { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } }, canvas: { pad: { top: 0.05, right: 0.05, bottom: 0.18, left: 0.05 }, bg: "#ffffff" } };
 const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.93, size: 0.05, color: "#222222" };
-// On the photo, its lower half over the caption in the margin under it (K5).
+// On the photo, its lower half over the caption in the margin under it.
 const UNDER = { type: "text", text: "UNDER", x: 0.35, y: 0.84, size: 0.15, color: "#d02020" };
 
 /** edit_asset's recipes as the bridge gets them: `payload` without its paths. */
@@ -524,8 +529,8 @@ export function agentEntries() {
     recipe("scrim", { canvas: { scrim: { mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 } }, layers: [AGENT_LAYERS[1]] }),
     // A box out past the photo, as only an agent can ask for.
     recipe("overflow", { geometry: { crop: { x: -0.1, y: 0.2, w: 0.7, h: 0.9 } }, layers: [CAPTION] }),
-    // R2's C7: a margin's text given before a text on the photo it is over (K5); the box
-    // out past the photo and nothing else (K6); half a quarter turn, refused (K7).
+    // R2's C7: a margin's text given before a text on the photo it is over; the box out
+    // past the photo and nothing else; half a quarter turn, refused.
     recipe("overlap", { ...EDIT, layers: [CAPTION, UNDER] }),
     recipe("overflow-bare", { geometry: { crop: { x: -0.1, y: 0.2, w: 0.7, h: 0.9 } } }),
     // Straightened and not cropped, the photo's own size with its corners empty: by the main

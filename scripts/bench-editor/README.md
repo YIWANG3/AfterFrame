@@ -101,7 +101,7 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 - `reentry`：反复进出边框和 LUT 工具；LUT 库默认 400 个（`NLUT=1200` 可改）；LUT 强度滑块和方向键切换。
 - `close`：关掉编辑器后渲染进程的内存（噪声大，只作参考）。
 - `drags`（不在缺省里）：`STEM`（缺省 `p45`）上的指针拖动，每段 `REPS` 次加中位：`pad-drag`（拖留白的数字框，四边连着）、`pad-scrub-blur-card`（`setPad` 每帧改一次，和 `extra-layers-frame.js` 的同名段一样，作已有的基线一起报）、`radius-drag`、`bg-blur-drag`（`blur-card`）、`mockup-exposure-drag`（`camera-screen-plain`）、`lut-strength-drag`（没边框、`-blur-card`、`-palette-card`，先往 userData 写 400 个 LUT；每种拖完停下后报一次内存 `mem-at-rest…-lut`）、`text-drag`（画板上 `bar-id` 模板的字；照片上的字是 `cost` 的 `textDrag`。抓的是命中框 `[data-editor-layer-wrapper=<id>] > div` 的中间：模板字的包装元素和画板一样大，它的中间在照片上，在那里拖是平移；开头打一行命中框和 DOM 里那串字的框，R5 起 DOM 的字是透明的、只定框的大小，字由图层画布画。计时的几次之后不计时地往右拖 40 px，打出那个字拖之前和之后的 `x`、`y`（只打出来，什么都不判），再撤销）、`sticker-outline-*`（三张 600 × 600、描边 64 的贴纸：拖、拖角改大小、滚轮每次从适配放大到 5 倍和 20 倍，每事件 ms 按真滚了几下算，放大停下后报内存 `sticker-outline-mem-…`，再缩回适配）。每段报每事件的主线程毫秒（`perEventMs`）、帧、`draws`、`readbacks`，以及这段里图层画布做的图（`rasters`）、摆的次数（`layerDraws`）、做的挡过的图（`occlusionBuilds`）（`getLayerCanvas()` 的差，R5 的 C4 之前是 null）；内存是渲染进程和 GPU 进程的 `workingSetSize`，`sticker-outline-mem-…` 另报图层画布的图占的字节（`bytes`）和它的 backing（`backingBytes`，宽 × 高 × 4）。
-- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从照片的面板进画板的面板（以前是边框工具）到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
+- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`occlusion` 0.5，深度遮挡每张缩略图都要画），从照片的面板进画板的面板（以前是边框工具）到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
 
 `reentry` 的进工具和强度拖动也报 `readbacks`。
 
@@ -112,7 +112,7 @@ node scripts/bench-editor/layers.js
 ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
 ```
 
-舞台上的图层（R5 把文字和贴纸画到图层画布上，`docs/edit-document.md`）：文字工具里，`STEM`（缺省 `p45`）放在 `FRAME`（缺省 `blur-card`）上，加深度图（右半边近），图层按 R5 计划第 5 节摆：五个里三个字、两个贴纸，一半的字带阴影、三分之一描边、五分之一发光，贴纸描边 16、一半带阴影，有两个在主体后面（`zPosition` 0.5）。每段 `REPS` 次（缺省 5）加中位，报每事件的主线程毫秒、帧、`draws`、`readbacks`，以及图层画布的 `rasters`、`layerDraws`、`occlusionBuilds`、`groupComposes`（半透明的组合成了几次）、`bytes`（`getLayerCanvas()` 的计数；构建里还没有的那个是 null）。`ONLY` 按段名挑，写段名的前一截（`text-resize`）就是它的几种（`text-resize fit`、`text-resize 100%`）。
+舞台上的图层（R5 把文字和贴纸画到图层画布上，`docs/edit-document.md`）：文字工具里，`STEM`（缺省 `p45`）放在 `FRAME`（缺省 `blur-card`）上，加深度图（右半边近），图层按 R5 计划第 5 节摆：五个里三个字、两个贴纸，一半的字带阴影、三分之一描边、五分之一发光，贴纸描边 16、一半带阴影，有两个在主体后面（`occlusion` 0.5）。每段 `REPS` 次（缺省 5）加中位，报每事件的主线程毫秒、帧、`draws`、`readbacks`，以及图层画布的 `rasters`、`layerDraws`、`occlusionBuilds`、`groupComposes`（半透明的组合成了几次）、`bytes`（`getLayerCanvas()` 的计数；构建里还没有的那个是 null）。`ONLY` 按段名挑，写段名的前一截（`text-resize`）就是它的几种（`text-resize fit`、`text-resize 100%`）。
 
 - `type-stage`：照片上一个 160 px 的字（没边框、没深度），在舞台上双击、光标放到末尾，打 60 个键（有空格和退格），每个键从 keydown 到它上屏后的第一帧；再按 Esc（不记一步，不计时）。`type-panel`：选中它，在右栏「内容」的文字框里打。键和键之间停 30 ms 加 0 到 16 ms 的抖动（固定种子，每次一样）：等间隔打时 p50 主要是键落在帧里的哪个位置，换一次启动能差两三毫秒，比门槛的 1 ms 大。
   - 「上屏后的第一帧」：R5 的 C4 之前是编辑框 `input`（`type-panel` 是舞台上那个字的 DOM 变了）以后的第一个 rAF；有图层画布以后是它的 `draws` 变了以后的第一个 rAF。两边是同一个量法：在这一键自己的任务里画的（计划 4.3 打字的草稿、面板改字的提交），由挂在 `window` 上的 `input` 监听看到（冒泡到 `window` 时 App 自己的处理和它们的微任务都已跑完），照 C0 记下一个 rAF；在下一个 rAF 里画的记那个 rAF；更晚画的记看到 `draws` 变了的那个 rAF 自己的时间（不是再下一个）。改这段时拿一个假的 `draws`（在 `input` 里同步加一）核一遍两边读数一样。
@@ -163,7 +163,7 @@ STEM=p24 REPS=6 SECTIONS=save,open,library node scripts/bench-editor/recipes.js
 
 ## 怎么量，噪声
 
-`pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js`、`layers.js` 和 `right-card.js` 共用；图层那一套（`layerSet`、`staged`）在 `layer-set.js` 里。
+`pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js`、`layers.js` 和 `right-card.js` 共用；图层那一套（`layerSet`、`staged`）在 `layer-set.js` 里。读写图层都走 `backdoor.js`（`leavesOf`、`middleIn`、`geometryOf`、`putLayers`）：脚本里的图层一律写成文档的节点（`docs/edit-document.md` 第 3 节），测试后门没有 `putLayers` 的旧构建，由它换成以前的写法，别处不出现旧字段名。
 
 帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js`、`layers.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。
 

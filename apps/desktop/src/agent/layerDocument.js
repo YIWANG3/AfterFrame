@@ -11,10 +11,10 @@ import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeom
 import { isAnyBehind, mapPictures } from "../../shared/editRecipe.mjs";
 import { exifOf, logoImage, logoNeed, naturalSize } from "../components/editor/doc/bindings";
 import { createBlobStore } from "../components/editor/doc/blobStore";
+import { lutOf } from "../components/editor/doc/canvasCommands";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
-import { lutToLegacy } from "../components/editor/doc/legacy";
 import { isShownIn, leavesOn } from "../components/editor/doc/nodeTree";
-import { logoRefOfPicture, pictureFromLegacy } from "../components/editor/doc/pictures";
+import { logoRefOfPicture, pictureRef } from "../components/editor/doc/pictures";
 import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
 import { logoHeightFactor } from "../components/editor/render/frameLogos";
@@ -99,7 +99,7 @@ async function previewOf(picture, photo, size) {
   try {
     const preview = kept(buildPreviewSource(picture));
     const base = kept(turned(preview));
-    const lut = lutToLegacy(photo.adjustments);
+    const lut = lutOf(photo.adjustments);
     const graded = lut?.strength > 0 ? kept(turned(kept(await gradeCanvas(preview, lut.id, 1)))) : null;
     const rect = pictureCutOf(photo.geometry, { s1: size, size: { w: base.width, h: base.height } });
     return { cut: () => previewContent({ base, graded, strength: lut?.strength, rect, freeAngle }), release };
@@ -137,7 +137,7 @@ function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, 
     const [aspect, aspectWas] = [natural, was].map(({ w, h }) => w / h);
     return setNodeFields(next, id, {
       ...(madeOn.make && name === cameraLabel(madeOn, marks, ref.scope) ? { name: cameraLabel(exif, marks, ref.scope) } : null),
-      pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source,
+      pixels: pictureRef(image.src, blobs),
       natural,
       scale: scale * (aspect / aspectWas) * (logoHeightFactor(aspect) / logoHeightFactor(aspectWas)),
     });

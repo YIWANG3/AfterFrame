@@ -28,28 +28,29 @@ export function bandEdge(pad) {
   return p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
 }
 
-/** The rectangles existing layers cover, in output px (overlays excluded:
- *  they are washes, not things a logo would collide with). `layers` are
- *  STORED (full-photo basis); `measure(text, font)` gives a text's width. */
-export function layerBoxes(layers, geom, measure) {
+/** The rectangles the texts and pictures on the photo cover, in output px, as if none were
+ *  turned and none of the bold ones wider. `nodes`: each with its place `x`, `y` and its sizes
+ *  on the photo as it is turned (doc/newNodes.js seenAttached). A wash covers nothing a logo
+ *  would collide with. `measure(text, font)` gives a text's width. */
+export function layerBoxes(nodes, geom, measure) {
   const g = geom;
   const boxes = [];
-  for (const layer of layers || []) {
-    if (layer.type === "overlay") continue;
-    const cx = layer.x * g.fullW - g.cropX + g.left;
-    const cy = layer.y * g.fullH - g.cropY + g.top;
+  for (const node of nodes) {
+    if (node.type === "shape") continue;
+    const cx = node.x * g.fullW - g.cropX + g.left;
+    const cy = node.y * g.fullH - g.cropY + g.top;
     let w;
     let h;
-    if (layer.type === "sticker") {
-      w = (layer.scale ?? 0.4) * g.fullW;
-      h = layer.naturalWidth && layer.naturalHeight ? (w * layer.naturalHeight) / layer.naturalWidth : w;
+    if (node.type === "image") {
+      w = (node.scale ?? 0.4) * g.fullW;
+      h = node.natural?.w && node.natural.h ? (w * node.natural.h) / node.natural.w : w;
     } else {
-      const fontPx = ((layer.fontSize ?? 0) * g.fullW) / TEXT_SIZE_BASIS;
-      const text = String(layer.text ?? "");
+      const fontPx = ((node.fontSize ?? 0) * g.fullW) / TEXT_SIZE_BASIS;
+      const text = String(node.text ?? "");
       w = measure(text, {
-        fontPx, weight: layer.fontWeight ?? 400, italic: !!layer.italic, family: layer.fontFamily, tracking: layer.tracking || 0,
+        fontPx, weight: node.fontWeight ?? 400, italic: !!node.italic, family: node.fontFamily, tracking: node.tracking || 0,
       });
-      h = fontPx * (layer.lineHeight || 1.2) * Math.max(1, text.split("\n").length);
+      h = fontPx * (node.lineHeight || 1.2) * Math.max(1, text.split("\n").length);
     }
     boxes.push({ x: cx - w / 2, y: cy - h / 2, w, h });
   }
@@ -173,20 +174,21 @@ export function plainSampleRect(plain, geom, spot) {
   return { x, y, width, height };
 }
 
-/** A canvas background's lightness, 0 (black) to 1 (white): a gradient's is
- *  the mean of its ends. */
-export function backgroundLightness(bg) {
+/** An artboard's background's lightness, 0 (black) to 1 (white), of its fill: a
+ *  gradient's is the mean of its ends. { color } alone is a colour's. */
+export function backgroundLightness(fill) {
   const lightness = (hex) => {
     const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
     if (!m) return 1;
     const n = parseInt(m[1], 16);
     return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
   };
-  if (bg?.mode === "gradient" && bg.gradient) {
-    const stops = bg.gradient.stops?.length ? bg.gradient.stops.map((s) => s.color) : [bg.gradient.from, bg.gradient.to];
+  if (fill?.kind === "gradient" && fill.gradient) {
+    const { stops: given, from, to } = fill.gradient;
+    const stops = given?.length ? given.map((s) => s.color) : [from, to];
     return stops.reduce((sum, color) => sum + lightness(color), 0) / stops.length;
   }
-  return lightness(bg?.color || "#ffffff");
+  return lightness(fill?.color || "#ffffff");
 }
 
 // Light and dark ends far enough apart to read (lightness 0..1).

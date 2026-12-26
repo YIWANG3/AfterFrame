@@ -138,8 +138,10 @@ function Stage({ initial, pinned = null, given = null, seen }) {
       <LayerCanvas ref={canvasRef} compositor={compositor} nodes={nodes} rect={image} size={STAGE} typed={typed} typedBox={boxRef} pictures={new Map()} />
       <TextCanvas
         layers={layers} selection={NOTHING} imageRect={image} onPick={() => {}} onSelect={() => {}} onOpen={() => true} pinnedSide={() => pinned}
-        onPatch={(patch) => setLayers((was) => was.map((one) => ({ ...one, ...patch[one.id] })))}
-        onLayersCommit={() => { seen.steps += 1; }}
+        onWords={(id, text) => {
+          setLayers((was) => was.map((one) => (one.id === id ? { ...one, text } : one)));
+          seen.steps += 1;
+        }}
         typeIn={typeIn} onTypeInTaken={() => setTypeIn(null)} onTypingEnded={(how) => seen.ended.push(how)}
         onEditingChange={setTyped} onDraft={(id, text) => canvasRef.current?.draft(id, text)} editBoxRef={boxRef}
       />

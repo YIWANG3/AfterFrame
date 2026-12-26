@@ -2,19 +2,18 @@
 
 import { describe, expect, it } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { boardOf, photoOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { componentOf, frameOf } from "../doc/frameCommands";
-import { FRAME_ID } from "../doc/legacy";
 import { elementKeys } from "../doc/resolveInstance";
-import { openBoard, ownText } from "../doc/testing/boardEdit";
-import { createDefaultLayer } from "../textState";
+import { openBoard, ownText, textAt } from "../doc/testing/boardEdit";
 import { kindsOf, panelFor, panelOf } from "./panelOf";
 
 const edit = openBoard()
   .template(componentFromBuiltin({ id: "bar-id" }))
   .add(ownText())
-  .attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
+  .attach(textAt("on it", { text: "on it" }));
 const doc = setBoardChildren(edit.doc, [...boardOf(edit.doc).children, createGroup({ id: "g", children: [] })]);
 const IDS = {
   artboard: boardOf(doc).id,

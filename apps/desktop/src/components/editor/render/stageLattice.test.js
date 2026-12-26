@@ -2,8 +2,8 @@
 // planned at, where it is drawn, and the corner both stage canvases are put on.
 
 import { describe, expect, it } from "vitest";
+import { createBoardLayout } from "../doc/boardLayout";
 import { boardOf, patchBoard, photoOf } from "../doc/commands";
-import { createTransition } from "../doc/transition";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./canvasHelpers";
 import { planDocument, stageOwnWidthOf } from "./renderPlan";
 import {
@@ -175,7 +175,7 @@ describe("the corner both stage canvases are put at", () => {
 
 describe("the stage's plan", () => {
   const entry = Object.values(corpusGroups()).flatMap((make) => make()).find(({ name }) => name === "frame/bar-id/3x2");
-  const layout = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
+  const layout = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
   const sources = { [photoOf(entry.doc).source.sid]: entry.s1 };
   const ownW = stageOwnWidthOf(entry.doc, layout, entry.s1);
 

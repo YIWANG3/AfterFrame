@@ -23,9 +23,9 @@
 //     photo, which nothing goes under)
 
 import { walkNodes } from "../../../../shared/editDocument.mjs";
+import { lutOf } from "../doc/canvasCommands";
 import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
-import { lutToLegacy } from "../doc/legacy";
 import { changesOf, isChanged } from "../doc/overrides";
 import { elementKeys } from "../doc/resolveInstance";
 import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel, templateName } from "./layerLabels";
@@ -72,7 +72,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       const isGroup = node.type === "group";
       const open = isGroup && expanded.has(node.id);
       // A text bound to the photo's data by the words it is laid out with, which the stage,
-      // the tools and the file have (boardTransition.js layoutOf, review N43).
+      // the tools and the file have (boardLayout.js layoutOf, review N43).
       const text = layout?.texts?.[node.id] ?? node.text;
       row({
         ...own(node, parentId, level), label: nodeLabel(node, t, text), auto: nodeLabel(unnamed(node), t, text), lockedBy, draggable: true,
@@ -92,7 +92,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       row({
         ...own(node, board.id, 1), icon: "photo", label: photoLabel(node, t), auto: photoLabel(unnamed(node), t), hasChildren: attached.length > 0, expanded: true,
         top: attached.at(-1)?.id ?? null,
-        marks: { ...NO_MARKS, lut: !!lutToLegacy(node.adjustments ?? []), depth: depth ?? node.masks?.some(({ kind }) => kind === "depth") ?? false },
+        marks: { ...NO_MARKS, lut: !!lutOf(node.adjustments ?? []), depth: depth ?? node.masks?.some(({ kind }) => kind === "depth") ?? false },
       });
       listNodes(attached, node.id, 2);
     } else if (node.type === "instance") {

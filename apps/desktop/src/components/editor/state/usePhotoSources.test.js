@@ -10,11 +10,13 @@ vi.mock("../render/canvasHelpers", async (original) => ({ ...(await original()),
 vi.mock("../../../utils/nextTask", () => ({ nextTask: async () => {} }));
 
 import { effectHost } from "../../../testing/effectHost";
-import { setOcclusion } from "../doc/commands";
-import { createEditHistory } from "../doc/editHistory";
+import { FLIP_X } from "../../../../shared/editGeometry.mjs";
+import { lutOf } from "../doc/canvasCommands";
+import { photoOf, setOcclusion } from "../doc/commands";
+import { newText } from "../doc/newNodes";
+import { UPRIGHT } from "../doc/photoDoc";
 import { sourceEntry, sourceIdOf, sourceRowsOf, takeSource } from "../doc/photoSources";
-import { createDefaultLayer } from "../textState";
-import { BASE_STATE } from "./editorStateModel";
+import { having, opened, put } from "../doc/testing/edit";
 import { lookOf } from "./photoLook";
 import { createPhotoPictures } from "./photoPictures";
 import { rowStateOf, sourcePathOf, usePhotoSources } from "./usePhotoSources";
@@ -72,8 +74,14 @@ const does = (write) => {
   write(edits);
   host.render();
 };
-const record = (patch) => does(() => edits.record({ ...edits.state, ...patch }));
-const lut = (id) => ({ lut: { id, strength: 0.5 } });
+const record = (parts) => does(() => edits.record(having(parts)));
+const geometryNow = () => photoOf(edits.live.doc).geometry;
+const mirror = (flop = true) => ({ geometry: { orient: flop ? FLIP_X : UPRIGHT.orient } });
+const isMirrored = () => geometryNow().orient.flop;
+const lut = (id) => ({ lut: { id, name: id, strength: 0.5 } });
+const PALETTE = { kind: "derived", mode: "palette", color: "#fff" };
+const PAD = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
+const text = () => newText({ text: "t", fontSize: 40, anchor: { u: 0.5, v: 0.5 } }, { id: "t" });
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -91,11 +99,7 @@ beforeEach(async () => {
     };
   }));
   pictures = createPhotoPictures({ describes: true, onLetGo: () => {} });
-  let zoom = { zoom: 1 };
-  edits = createEditHistory({ get: () => zoom, set: (next) => { zoom = next; } }, { env: () => null });
-  edits.setPhoto({ s1: S1, source: { assetId: "photo", path: PHOTO } });
-  edits.setBaseline(BASE_STATE);
-  edits.record(BASE_STATE, { zoom: 1 });
+  edits = opened({ s1: S1, source: { assetId: "photo", path: PHOTO }, env: null });
   const stay = {};
   props = {
     stay, isOpen: (about) => about === host.props.stay, begun: true, loadState: "ready", recipe: null,
@@ -251,7 +255,7 @@ describe("one the user picks", () => {
 
   it.each([
     ["an undo", () => { host.result.drop(); does(() => edits.undo()); }, "/a.png", [1, 3]],
-    ["a step of the user's", () => record({ flipX: true }), "/b.png", [3, 4]],
+    ["a step of the user's", () => record(mirror()), "/b.png", [3, 4]],
     ["another photo", () => host.render({ stay: {} }), "/b.png", [2, 3]],
   ])("is dropped by %s", async (_, event, path, steps) => {
     const used = outcome(host.result.use("s1"));
@@ -264,13 +268,13 @@ describe("one the user picks", () => {
   it("that a step came before can be picked again at once", async () => {
     const first = outcome(host.result.use(a));
     await tick();
-    record({ flipX: true });
+    record(mirror());
     expect(rowOf(a).state).toBe("ready");
     const second = outcome(host.result.use(a));
     expect(rowOf(a).state).toBe("preparing");
     await tick();
     await read();
-    expect([first.is, second.is, inUse(), at(), edits.state.flipX]).toEqual([false, true, "/a.png", [4, 5], true]);
+    expect([first.is, second.is, inUse(), at(), isMirrored()]).toEqual([false, true, "/a.png", [4, 5], true]);
   });
 
   // What was going on as it was pressed, and a template asked for just before that waits for its
@@ -278,17 +282,17 @@ describe("one the user picks", () => {
   it("is not dropped by what is settled before it", async () => {
     let logoIsThere;
     host.render({
-      settle: () => record({ flipX: true }),
+      settle: () => record(mirror()),
       whenFramed: () => new Promise((resolve) => { logoIsThere = resolve; }),
     });
     const used = outcome(host.result.use(a));
     await tick();
     expect(at()).toEqual([3, 4]);
-    record({ canvas: { ...BASE_STATE.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
+    record({ pad: PAD });
     logoIsThere();
     await tick();
     await read();
-    expect([used.is, inUse(), at(), edits.state.flipX]).toEqual([true, "/a.png", [5, 6], true]);
+    expect([used.is, inUse(), at(), isMirrored()]).toEqual([true, "/a.png", [5, 6], true]);
   });
 
   it("does nothing to another photo that is open by the time that is there", async () => {
@@ -317,7 +321,7 @@ describe("one the user picks", () => {
     void pictures.hold("/render.png");
     await read("/render.png");
     const head = edits.steps[edits.index];
-    edits.mapHistory((state) => ({ ...state, crop: { ...state.crop, w: 0.9 } }));
+    edits.mapHistory({ mapGeometry: (geometry) => ({ ...geometry, crop: { ...geometry.crop, w: 0.9 } }) });
     expect(edits.steps[edits.index]).not.toBe(head);
     host.render({ original: { ...props.original, path: "/render.png" } });
     await read();
@@ -358,8 +362,8 @@ describe("one the user picks", () => {
   });
 
   it("is made for what the edit has of the picture before it is there: its LUT, its depth, its colours", async () => {
-    record({ ...lut("warm"), canvas: { ...BASE_STATE.canvas, bg: { mode: "palette", color: "#fff" }, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } });
-    does(() => edits.commitLayers([createDefaultLayer({ id: "t", text: "t", x: 0.5, y: 0.5, fontSize: 40 })]));
+    record({ ...lut("warm"), fill: PALETTE, pad: PAD });
+    does(() => put(edits, [text()]));
     does(() => edits.command((now) => setOcclusion(now, "t", 0.5)));
     host.result.use(a);
     await tick();
@@ -418,7 +422,7 @@ describe("one the user picks", () => {
 
       // Its file was replaced since the edit was saved.
       it("of another shape than it was has all of its look made for the crop it comes to", async () => {
-        record({ aspectKey: "1:1", crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 }, canvas: { ...BASE_STATE.canvas, bg: { mode: "palette", color: "#fff" } } });
+        record({ geometry: { aspect: "1:1", crop: { cx: 0.5, cy: 0.5, w: 2 / 3, h: 1 } }, fill: PALETTE });
         const crops = [];
         vi.spyOn(tools.plain, "prepare").mockImplementation(async (_, { crop }) => { crops.push(crop); });
         vi.spyOn(tools.plain, "isReady").mockImplementation((_, { crop }) => crops.some(({ h }) => h === crop.h));
@@ -426,8 +430,8 @@ describe("one the user picks", () => {
         const used = outcome(host.result.use("s1"));
         await tick();
         await read(PHOTO, { w: 2000, h: 3000 });
-        expect([used.is, inUse(), at(), crops]).toEqual([true, PHOTO, [4, 5], [edits.state.crop]]);
-        expect(edits.state.crop).toMatchObject({ w: 2 / 3, h: 4 / 9 });
+        expect([used.is, inUse(), at(), crops]).toEqual([true, PHOTO, [4, 5], [geometryNow().crop]]);
+        expect(geometryNow().crop).toMatchObject({ w: 2 / 3, h: 4 / 9 });
       });
 
       // Before anything is rendered with it, and whether it comes to be shown or not.
@@ -527,22 +531,22 @@ describe("one that comes by itself", () => {
   });
 
   it("comes after an undo, on what that left", async () => {
-    record({ flipX: true });
+    record(mirror());
     void host.result.take(repaint("a"));
     await tick();
     host.result.drop();
     does(() => edits.undo());
     reads["/a.png"].read();
     await tick();
-    expect([inUse(), edits.state.flipX, at()]).toEqual(["/a.png", false, [1, 2]]);
+    expect([inUse(), isMirrored(), at()]).toEqual(["/a.png", false, [1, 2]]);
   });
 
   it("has what was done to the edit while it was read", async () => {
     void host.result.take(repaint("a"));
-    record({ flipX: true });
+    record(mirror());
     reads["/a.png"].read();
     await tick();
-    expect([inUse(), edits.state.flipX, at()]).toEqual(["/a.png", true, [2, 3]]);
+    expect([inUse(), isMirrored(), at()]).toEqual(["/a.png", true, [2, 3]]);
   });
 
   it("waits for a drag, a slider, a text that is typed, and has what they came to", async () => {
@@ -551,21 +555,21 @@ describe("one that comes by itself", () => {
     const answer = outcome(host.result.take(repaint("a")));
     reads["/a.png"].read();
     await tick();
-    does(() => edits.apply({ ...edits.state, flipX: true })); // on its way
+    does(() => edits.apply(having(mirror()))); // on its way
     await tick();
     expect([answer.is, inUse()]).toEqual(["waiting", PHOTO]);
     does(() => edits.commitCurrent());
     isIdle = true;
     await tick();
-    expect([answer.is, inUse(), at(), edits.state.flipX]).toEqual(["taken", "/a.png", [2, 3], true]);
+    expect([answer.is, inUse(), at(), isMirrored()]).toEqual(["taken", "/a.png", [2, 3], true]);
   });
 
   // Each made for the picture that comes, though it was chosen on the one there is.
   it.each([
     ["a LUT", () => record(lut("warm")), ["lut warm of /a.png"]],
-    ["a background of the photo's colours", () => record({ canvas: { ...BASE_STATE.canvas, bg: { mode: "palette", color: "#fff" } } }), ["colours of 1000, undefined"]],
+    ["a background of the photo's colours", () => record({ fill: PALETTE }), ["colours of 1000, undefined"]],
     ["the depth, for a text behind the subject", () => {
-      does(() => edits.commitLayers([createDefaultLayer({ id: "t", text: "t", x: 0.5, y: 0.5, fontSize: 40 })]));
+      does(() => put(edits, [text()]));
       does(() => edits.command((now) => setOcclusion(now, "t", 0.5)));
     }, ["depth of s2"]],
   ])("comes with %s that was chosen while it waited", async (_, choose, wanted) => {
@@ -591,7 +595,7 @@ describe("one that comes by itself", () => {
     void host.result.take(repaint("a"));
     reads["/a.png"].read();
     await tick();
-    expect([made, inUse(), edits.state.lut.id]).toEqual([["lut warm of /a.png", "lut cold of /a.png"], "/a.png", "cold"]);
+    expect([made, inUse(), lutOf(photoOf(doc()).adjustments).id]).toEqual([["lut warm of /a.png", "lut cold of /a.png"], "/a.png", "cold"]);
   });
 
   it("waits until the artboard can be laid out with it", async () => {
@@ -666,8 +670,8 @@ describe("one that comes by itself", () => {
 
   // The edit was made into a new file while the repaint was, say.
   it("changes nothing where it is not to be used by then: what was done last is undone, and what was undone is there to redo", async () => {
-    record({ flipX: true });
-    record({ flipX: false });
+    record(mirror());
+    record(mirror(false));
     does(() => edits.undo());
     const { steps } = edits;
     let isStill = true;
@@ -680,10 +684,10 @@ describe("one that comes by itself", () => {
     expect([edits.steps, at(), doc()]).toEqual([steps, [1, 3], steps[1].doc]);
     expect([host.result.rows.map(({ assetId }) => assetId), made]).toEqual([["photo"], []]);
     does(() => edits.redo());
-    expect([edits.state.flipX, at()]).toEqual([false, [2, 3]]);
+    expect([isMirrored(), at()]).toEqual([false, [2, 3]]);
     does(() => edits.undo());
     does(() => edits.undo());
-    expect([edits.state.flipX, at()]).toEqual([false, [0, 3]]);
+    expect([isMirrored(), at()]).toEqual([false, [0, 3]]);
 
     // It can be picked all the same, and is one more of the edit's then.
     expect(await host.result.use(repaint("a"))).toBe(true);

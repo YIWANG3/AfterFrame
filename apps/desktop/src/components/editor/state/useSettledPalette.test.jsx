@@ -4,7 +4,9 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { cropOfBox } from "../../../testing/cropOfBox";
+import { UPRIGHT } from "../doc/photoDoc";
 import { recorder } from "../render/testing/recordingContext";
 import { usePlainLayer } from "./usePlainLayer";
 import { useSettledPalette } from "./useSettledPalette";
@@ -22,7 +24,7 @@ vi.mock("../render/inMemoryCopy", () => ({
 }));
 
 const S1 = { w: 6000, h: 4000 };
-const CROP = { x: 0.1, y: 0.1, width: 0.5, height: 0.6 };
+const cut = (width, angle = 0) => ({ ...UPRIGHT, angle, crop: cropOfBox({ x: 0.1, y: 0.1, width, height: 0.6 }) });
 
 let r;
 function stubDocument() {
@@ -40,9 +42,9 @@ let root;
 let colors; // what the hook returned last
 let props;
 let strict;
-function Host({ wanted, crop, freeAngle = 0, strength = 1, pictures }) {
+function Host({ wanted, geometry, strength = 1, pictures }) {
   const plain = usePlainLayer({
-    open: true, pictures, edit: { quarterTurns: 0, flipX: false, flipY: false, freeAngle, normalizedCrop: crop },
+    open: true, pictures, geometry,
     strength, gradedRevision: "1", gradeCurrent: true, paletteWanted: wanted,
   });
   colors = useSettledPalette(wanted, plain.palette);
@@ -61,7 +63,7 @@ const picturesOf = (lut) => ({
   gradedTransformed: lut ? r.picture("graded turned", 2200, 1467) : null,
   gradedId: lut ? "lut" : null,
   lutShown: lut,
-  frames: makeFrames(geometryFromLegacy({ normalizedCrop: CROP }), { s1: S1 }),
+  frames: makeFrames(cut(0.5), { s1: S1 }),
   s1: S1,
 });
 
@@ -70,7 +72,7 @@ beforeEach(() => {
   strict = false;
   copies.made = 0;
   root = createRoot(stubDocument());
-  props = { wanted: true, crop: CROP, pictures: picturesOf(false) };
+  props = { wanted: true, geometry: cut(0.5), pictures: picturesOf(false) };
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -98,11 +100,11 @@ describe("the swatch's colours", () => {
   });
 
   it("stay through a zoom of a straightened photo, and follow it once it is still", async () => {
-    await show({ freeAngle: 5 });
+    await show({ geometry: cut(0.5, 5) });
     await wait(1000);
     const had = colors;
     for (let n = 1; n <= 10; n++) {
-      await show({ crop: { ...CROP, width: 0.5 - n * 0.002 } });
+      await show({ geometry: cut(0.5 - n * 0.002, 5) });
       await wait(30);
       expect(colors).toBe(had);
     }

@@ -6,6 +6,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useLutTool } from "../../../../features/lut/renderer/useLutTool";
+import { setLut } from "../doc/canvasCommands";
+import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { recorder } from "../render/testing/recordingContext";
 import { usePlainLayer } from "./usePlainLayer";
 
@@ -29,8 +31,6 @@ vi.mock("../render/inMemoryCopy", () => ({
 }));
 
 const S1 = { w: 6000, h: 4000 };
-const TURN = { discreteRotationDeg: 0, flipX: false, flipY: false };
-const EDIT = { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: { x: 0, y: 0, width: 1, height: 1 } };
 const LUT = { id: "a", name: "A", strength: 0.7 };
 
 let r;
@@ -40,10 +40,10 @@ const seen = []; // of each render: whether the LUT is seen, and the colours are
 function Host({ picture, lut }) {
   const { preview, turned } = picture;
   const tool = useLutTool({
-    open: true, active: false, previewSource: preview, lut, editorStateRef: { current: { lut } }, apply: () => {}, record: () => {}, ...TURN,
+    open: true, active: false, previewSource: preview, lut, editRef: { current: { doc: setLut(blankDoc({ s1: S1 }), lut) } }, apply: () => {}, record: () => {}, geometry: UPRIGHT,
   });
   const plain = usePlainLayer({
-    open: true, edit: EDIT, paletteWanted: true, strength: tool.strength, gradedRevision: tool.gradedRevision, gradeCurrent: tool.gradeCurrent,
+    open: true, geometry: UPRIGHT, paletteWanted: true, strength: tool.strength, gradedRevision: tool.gradedRevision, gradeCurrent: tool.gradeCurrent,
     pictures: {
       preview, transformedPreview: turned, gradedPreview: tool.gradedPreview, gradedTransformed: tool.gradedTransformed,
       gradedId: tool.gradedId, lutShown: tool.shown, s1: S1,
@@ -61,10 +61,10 @@ async function first(picture, lut = LUT) {
 }
 const pictureOf = (name, w, h) => ({ preview: Object.assign(r.picture(name, w, h), { name }), turned: r.picture(`${name} turned`, w, h) });
 // What whoever is about to show one asks for, in this order: the colours are of the grade.
-const turnedOf = ({ preview, turned }) => ({ base: turned, s1: S1, grade: hooks.tool.gradeOf(preview, LUT, TURN) });
+const turnedOf = ({ preview, turned }) => ({ base: turned, s1: S1, grade: hooks.tool.gradeOf(preview, LUT, UPRIGHT.orient) });
 const prepare = (picture) => act(async () => {
   await hooks.tool.prepare(picture.preview, LUT);
-  await hooks.plain.prepare(turnedOf(picture), EDIT);
+  await hooks.plain.prepare(turnedOf(picture), UPRIGHT);
 });
 const ready = [true, true, true];
 
@@ -88,7 +88,7 @@ it("a picture prepared before it is shown has its LUT and its colours from the f
   await first(original);
   for (const next of [repaint, flat]) {
     await prepare(next);
-    expect(hooks.tool.isReady(next.preview, LUT) && hooks.plain.isReady(turnedOf(next), EDIT)).toBe(true);
+    expect(hooks.tool.isReady(next.preview, LUT) && hooks.plain.isReady(turnedOf(next), UPRIGHT)).toBe(true);
     expect(await first(next)).toEqual(ready);
   }
   for (const back of [repaint, original, repaint, flat, original]) expect(await first(back)).toEqual(ready);

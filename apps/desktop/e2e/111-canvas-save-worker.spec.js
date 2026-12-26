@@ -12,11 +12,12 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, openTool } = require("./helpers/app");
+const { putLayers } = require("./helpers/document");
 
 const W = 1200;
 const H = 800;
 // Invisible, but a layer: it sends the save down the canvas path.
-const INVISIBLE = [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }];
+const INVISIBLE = [{ id: "canvas-path", type: "shape", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }];
 let ctx;
 let tmp;
 let fixturePath;
@@ -51,8 +52,8 @@ async function saveTo(file) {
 }
 
 async function setLayers(layers) {
-  await ctx.window.evaluate((ls) => window.__afterframeTest.setTestLayers(ls), layers);
-  await expect.poll(async () => (await t()).layers.length).toBe(layers.length);
+  await putLayers(ctx.window, layers);
+  await expect.poll(async () => (await t()).leaves.length).toBe(layers.length);
 }
 
 async function raw(file, region) {
@@ -160,30 +161,30 @@ test("the whole photo, untouched apart from a layer, saves the photo's own pixel
 test("a mirrored photo saves mirrored", async () => {
   await freshEditor();
   await ctx.window.getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await t()).flipX).toBe(true);
+  await expect.poll(async () => (await t()).photo.geometry.orient.flop).toBe(true);
   expect(await expectCanvasMatchesNative("flip")).toEqual({ width: W, height: H });
 });
 
 test("a turned photo saves turned", async () => {
   await freshEditor();
   await ctx.window.getByRole("button", { name: /90° L/ }).click();
-  await expect.poll(async () => (await t()).quarterTurns).not.toBe(0);
+  await expect.poll(async () => (await t()).photo.geometry.orient.q).not.toBe(0);
   expect(await expectCanvasMatchesNative("turn")).toEqual({ width: H, height: W });
 });
 
 test("a turned and mirrored photo saves turned and mirrored", async () => {
   await freshEditor();
   await ctx.window.getByRole("button", { name: /90° L/ }).click();
-  await expect.poll(async () => (await t()).quarterTurns).not.toBe(0);
+  await expect.poll(async () => (await t()).photo.geometry.orient.q).not.toBe(0);
   await ctx.window.getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await t()).flipX).toBe(true);
+  await expect.poll(async () => (await t()).photo.geometry.orient.flop).toBe(true);
   expect(await expectCanvasMatchesNative("turn-flip")).toEqual({ width: H, height: W });
 });
 
 test("a cropped photo saves the crop", async () => {
   await freshEditor();
   await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
-  await expect.poll(async () => (await t()).aspectKey).toBe("1:1");
+  await expect.poll(async () => (await t()).photo.geometry.aspect).toBe("1:1");
   const { width, height } = await expectCanvasMatchesNative("crop");
   expect(width).toBe(height);
   expect(width).toBeLessThanOrEqual(H);
@@ -195,7 +196,7 @@ test("margins frame the photo's own pixels, at full size, in white", async () =>
   expect(await saveTo(nativeFile)).toBeNull();
   // Margins as fractions of the photo's short side (800 px): 40 px, and 80 at the bottom.
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({ top: 0.05, right: 0.05, bottom: 0.1, left: 0.05 }));
-  await expect.poll(async () => (await t()).canvasPad?.bottom).toBe(0.1);
+  await expect.poll(async () => (await t()).board.size.pad.bottom).toBe(0.1);
   const padFile = path.join(tmp, "pad-canvas.jpg");
   expect(await saveTo(padFile)).toBe("worker");
   const meta = await sharp(padFile).metadata();
@@ -221,8 +222,8 @@ test("a layer on a straightened photo lands where it is shown", async () => {
   await ctx.window.mouse.down();
   await ctx.window.mouse.move(centre.x + 40, centre.y, { steps: 10 });
   await ctx.window.mouse.up();
-  await expect.poll(async () => (await t()).freeAngle, { timeout: 5_000 }).toBeGreaterThan(4);
-  await setLayers([{ id: "band", type: "overlay", mode: "solid", color: "#000000", opacity: 100, edge: "bottom", coverage: 0.25 }]);
+  await expect.poll(async () => (await t()).photo.geometry.angle, { timeout: 5_000 }).toBeGreaterThan(4);
+  await setLayers([{ id: "band", type: "shape", mode: "solid", color: "#000000", opacity: 100, edge: "bottom", coverage: 0.25 }]);
   const bandFile = path.join(tmp, "band.jpg");
   expect(await saveTo(bandFile)).toBe("worker");
   const { width, height } = await sharp(bandFile).metadata();

@@ -8,20 +8,19 @@ import { resolveCanvasPad } from "../imageMath";
 import { mockupById } from "../mockups";
 import { logoHeightFactor, withBrandLogos } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
-import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
 import { boundSidOf, cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
-import { docFromLegacy } from "./legacy";
-import { legacyFromAttached } from "./legacyLayers";
+import { newPicture, placedAt } from "./newNodes";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { sampledBoard } from "./sampledBoard";
 import {
   EXIF, LABEL, MOCKUP_CHOICES, SCREEN, SHAPES, differences, envOf, inR, logoOfNeed, measure, registry, s1Of, savedTemplate, stubbedDocument,
   swapLogo, todaysBuiltin, todaysUser, withLogoShadow, withMockup,
 } from "./testing/todaysFrame";
+import { overPhoto } from "./testing/overPhoto";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -47,7 +46,8 @@ function framed({ s1, geometry: geom, component, canvas, instance = {}, photo = 
   });
 }
 
-// A resolved node the same way; one that is on the photo as the layer it would be.
+// A resolved node the same way, in the fields a frame's layer has; one that is on the photo by
+// where it is over that, as such a layer is.
 function nodeInR(node, { layout, frames, view }) {
   if (node.type === "shape") {
     const { type: _t, shape, id: _id, name: _name, visible, locked, blend, rotation, element, ...wash } = node;
@@ -56,21 +56,17 @@ function nodeInR(node, { layout, frames, view }) {
     });
     return { type: "overlay", element, ...wash };
   }
-  if (node.anchor) {
-    const { src: stickerPath, element: presetKey, ...layer } = legacyFromAttached(node, frames);
-    return inR({ ...layer, presetKey, ...(stickerPath ? { stickerPath } : null) }, { view, pad: layout.pad });
-  }
-  const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
   const {
-    type, id: _id, element, place: _place, name, visible: _v, locked: _l, blend: _b, bind, autoColor: _auto,
+    type, id: _id, element, place: _place, name, visible: _v, locked: _l, blend: _b, bind, autoColor: _auto, anchor, occlusion: _z, depth: _d, scale,
     source, tint, natural, src, height, sourceVersions: _sv, geometry: _g, fit: _f, process: _p, adjustments: _a, masks: _m, style: _s, children: _c, ...style
-  } = node;
+  } = node.anchor ? overPhoto(node, { frames }) : node;
   const { from: _from, resolved: _resolved, ...tokenSource } = bind ?? {};
-  if (type === "text") return { ...style, type, element, x, y, ...(bind ? { tokenSource } : null) };
-  return {
-    ...style, type: "sticker", element, x, y, name, width: (height * natural.w) / natural.h,
-    stickerPath: src, naturalWidth: natural.w, naturalHeight: natural.h, logoRef: { ...source.logoRef, color: tint?.color ?? null },
+  const said = type === "text" ? { ...style, type, ...(bind ? { tokenSource } : null) } : {
+    ...style, type: "sticker", stickerPath: src, naturalWidth: natural.w, naturalHeight: natural.h, logoRef: { ...source.logoRef, color: tint?.color ?? null },
   };
+  if (anchor) return inR({ ...said, scale, presetKey: element, sourceLabel: name ?? undefined }, { view, pad: layout.pad });
+  const [x, y] = affine.apply(layout.boxes[node.id].matrix, [0.5, 0.5]);
+  return { ...said, element, x, y, ...(type === "image" ? { name, width: (height * natural.w) / natural.h } : null) };
 }
 
 // Both ways of framing one photo, and every difference between them.
@@ -605,12 +601,11 @@ describe("a node's box", () => {
       expect(sizeOfBox(layout.boxes.after)).toEqual([near(textSize.w), near(textSize.h)]);
       for (const { matrix } of Object.values(layout.boxes)) expect(matrix.every(Number.isFinite)).toBe(true);
     }
-    // Such as an agent's sticker in a margin, and today's.
+    // Such as an agent's sticker in a margin, and one of the user's.
     const s1 = { w: 6000, h: 4000 };
     const ofAgent = docFromAgentRecipe({ canvas: { pad: { bottom: 0.3 } }, layers: [{ type: "sticker", path: "/a.png", x: 0.5, y: 1.1, scale: 0 }] }, { s1, measure });
-    const sticker = createStickerLayer({ stickerPath: "/a.png", naturalWidth: 3, naturalHeight: 2 }, { id: "layer-0", x: 0.5, y: 1.1, scale: 0 });
-    const ofToday = docFromLegacy({ editorState: { canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0.3, left: 0 } } }, layers: [sticker] }, { normalizedCrop: null, s1, env });
-    for (const doc of [ofAgent, ofToday]) {
+    const sticker = placedAt(newPicture({ source: { kind: "file", path: "/a.png" }, natural: { w: 3, h: 2 } }, {}, { id: "layer-0" }), { x: 0.75, y: 1.1 }, { w: 1.5, h: 1.3 }, { width: 0 });
+    for (const doc of [ofAgent, plain({ pad: { bottom: 0.3 }, artboardChildren: [sticker] })]) {
       expect(doc.artboards[0].children[1]).toMatchObject({ id: "layer-0", height: 0 });
       expect(validateDoc(doc, { forWrite: true })).toEqual([]);
       const { boxes } = resolveArtboard(doc, env);
@@ -1073,6 +1068,8 @@ describe("what the user changed of a template", () => {
     const mine = inTemplate("bar-full", { overrides: { logo: { source: { kind: "personal-logo", key: "me" } } } });
     expect(mine.nodes.logo).toMatchObject({ source: { kind: "personal-logo", key: "me" }, src: "data:logo,me,null", natural: { w: 300, h: 100 }, name: null });
     expect(mine.nodes.logo.tint).toBeUndefined();
+    const both = { source: { kind: "personal-logo", key: "me" }, tint: { color: "#b08d57" } };
+    expect(inTemplate("bar-full", { overrides: { logo: both } }).nodes.logo).toMatchObject({ ...both, src: "data:logo,me,#b08d57" });
     expect(inTemplate("bar-full", { overrides: { logo: { source: { kind: "library", id: "ab" } } } }).nodes.logo).toBeUndefined(); // not a logo
     // The template's colour goes with its logo.
     const gold = framed({ s1: S1, component: everything, canvas: EVERYTHING.canvas, instance: { overrides: { k: { source: { kind: "personal-logo", key: "me" } } } } });
@@ -1574,7 +1571,7 @@ describe("a document that is sound", () => {
 });
 
 // R5's C4b (audit R5D-14): one rule for the source a bound text reads, the layout's and the
-// attached texts' (boardTransition.attachedWordsOf).
+// attached texts' (boardLayout.js attachedWordsOf).
 describe("boundSidOf", () => {
   it("is the driver's for none or \"driver\", the image's of its id, and none without sids", () => {
     const sids = { photo: "s1", other: "s2" };

@@ -9,7 +9,7 @@ import { storedDoc } from "../../shared/editRecipe.mjs";
 import { registry } from "../components/editor/doc/testing/todaysFrame";
 import { cameraNamer, logoHeightFactor, withBrandLogos } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
-import { createDefaultLayer } from "../components/editor/textState";
+import { TEXT_LOOK } from "../components/editor/textState";
 
 const PRINT = vi.hoisted(() => ({ size: 3, mtimeMs: 1, quick: "0".repeat(40) }));
 const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], depth: null, can: {}, lut: null, loads: [], logos: [] }));
@@ -209,7 +209,7 @@ describe("a document handed back", () => {
 
 describe("what a document is drawn with", () => {
   it("a text says no font, size or colour: a new one's of the editor, and no more is filled in", async () => {
-    const { fontFamily, fontSize, align, fillColor, strokeColor, bgColor } = createDefaultLayer();
+    const { fontFamily, fontSize, align, fillColor, strokeColor, bgColor } = TEXT_LOOK;
     expect(TEXT_DEFAULTS).toEqual({ fontFamily, fontSize, align, fillColor, strokeColor, bgColor });
     const doc = await edited({ geometry: {}, layers: [CAPTION] });
     at(doc, "photo").children = [

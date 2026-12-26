@@ -19,12 +19,12 @@
 import { IN_MEMORY } from "./canvasHelpers";
 import { affine, placementForField } from "../../../../shared/editGeometry.mjs";
 
-// How many occlusions of one field are kept: one per zPosition in use, and a
+// How many occlusions of one field are kept: one per depth a layer is at, and a
 // few to spare while a slider moves.
 const KEPT_PER_FIELD = 8;
 const occlusions = new WeakMap(); // field → Map("z|feather" → canvas), least recently used first
 
-/** How much of a layer at `zPosition` (0 far .. 1 near) is hidden at each px of
+/** How much of a layer at `depth` (0 far .. 1 near) is hidden at each px of
  *  the depth field, as the alpha of a canvas: what is nearer than the layer hides
  *  it, across `feather` of the depth. The field's outermost px are repeated once
  *  around it, so that where the photo ends between two px of the target, the
@@ -32,8 +32,8 @@ const occlusions = new WeakMap(); // field → Map("z|feather" → canvas), leas
  *  is (fw + 2) × (fh + 2), see depthPlacement. Kept by the field object: a field
  *  loaded again has to be a new one.
  *  @param field { canvas, fw, fh }, R = G = B = depth, 0 far .. 255 near */
-export function buildDepthOcclusion(field, zPosition, feather) {
-  const z = Math.max(0, Math.min(1, zPosition));
+export function buildDepthOcclusion(field, depth, feather) {
+  const z = Math.max(0, Math.min(1, depth));
   const f = Math.max(0, Math.min(0.5, feather));
   const key = `${z.toFixed(3)}|${f}`;
   let kept = occlusions.get(field);

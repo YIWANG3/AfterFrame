@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDefaultLayer, hasFill } from "../textState";
+import { newText } from "../doc/newNodes";
+import { hasFill } from "../textState";
 import { rememberedTextStyle, TEXT_STYLE_PREF } from "./textStyleMemory";
 
 vi.mock("../fontFamilies", () => ({ fontFamilyAvailable: () => true }));
@@ -9,7 +10,7 @@ let stored = {};
 afterEach(() => { stored = {}; });
 const remembered = (style) => {
   stored = { [TEXT_STYLE_PREF]: style };
-  return createDefaultLayer(rememberedTextStyle());
+  return newText(rememberedTextStyle(), { id: "t" });
 };
 
 describe("the look a new text starts with", () => {

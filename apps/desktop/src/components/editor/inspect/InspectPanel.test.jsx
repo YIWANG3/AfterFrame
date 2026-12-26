@@ -3,10 +3,16 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
-import { createDefaultLayer, createStickerLayer, PRESETS } from "../textState";
 import FooterButton from "../components/FooterButton";
+import { setLook } from "../doc/fieldCommands";
+import { newText } from "../doc/newNodes";
+import { shownNode } from "../doc/seenNodes";
+import { opened as openedEdit, put } from "../doc/testing/edit";
+import { pictureOf } from "../doc/testing/overPhoto";
 import LayerInspector from "../text/LayerInspector";
 import PresetStrip from "../text/PresetStrip";
+import { ownLookOf } from "../text/textStyleMemory";
+import { PRESETS } from "../textState";
 import ArtboardInspector from "./ArtboardInspector";
 import ImageInspector from "./ImageInspector";
 import InspectPanel from "./InspectPanel";
@@ -22,7 +28,7 @@ vi.mock("react", async (original) => ({
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
-const TEXT = createDefaultLayer({ id: "a", text: "a" });
+const TEXT = newText({ text: "a" }, { id: "a" });
 const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null, detachFrame: { onDetach() {}, reason: null } };
 const IMAGE = { lut: { name: "Film", strength: 0.5 }, onCrop() {}, onLut() {} };
 const HISTORY = { onReset() {}, onUndo() {}, onRedo() {}, canUndo: true, canRedo: false };
@@ -86,27 +92,35 @@ describe("Properties' panels", () => {
     expect(strip(TEXT).value ?? null).toBeNull();
     expect(strip({ ...TEXT, preset: name }).value).toBe(name);
     strip({ ...TEXT, id: "frame/model" }).onPick(PRESETS[0]);
-    expect(onPatchCoalesced.mock.calls).toEqual([[{ "frame/model": { ...style, preset: name } }, expect.stringMatching(/^frame\/model\|/)]]);
-    expect(strip(createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6 }))).toBeUndefined();
+    expect(onPatchCoalesced.mock.calls).toEqual([["frame/model", { ...style, preset: name }, expect.stringMatching(/^frame\/model\|/)]]);
+    expect(strip(pictureOf({ src: "/s.png", natural: { w: 9, h: 6 } }, {}, { id: "s" }))).toBeUndefined();
     expect(one({ panel: "multi" }, PresetStrip)).toEqual([]);
   });
 
   // "Text" starts from the look of the text the user last styled (text/textStyleMemory.js).
   it("of a text on the photo keeps the look it is given for the next one, of one on the artboard not", () => {
-    const remembered = (isAttached) => {
+    const remembered = (where) => {
+      const edit = openedEdit();
+      put(edit, [{ ...TEXT, ...where }]);
+      const shown = () => {
+        const { doc } = edit.live;
+        const ctx = edit.contextOf(doc);
+        return { layer: shownNode(doc, "a", ctx), ownLook: ownLookOf(doc, "a", ctx) };
+      };
       const stored = new Map();
       vi.stubGlobal("localStorage", { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem() {} });
       effects.run = true;
       try {
-        const host = hookHost(InspectPanel, { panel: "layer", layer: TEXT, isAttached });
-        host.render({ layer: { ...TEXT, fontFamily: "Space Mono" } });
+        const host = hookHost(InspectPanel, { panel: "layer", ...shown() });
+        edit.command((doc) => setLook(doc, "a", { fontFamily: "Space Mono" }, { ctx: edit.contextOf(doc) }));
+        host.render(shown());
         return [...stored].filter(([key]) => key.endsWith("text.style")).map(([, value]) => JSON.parse(value).fontFamily);
       } finally {
         effects.run = false;
         vi.unstubAllGlobals();
       }
     };
-    expect([remembered(() => true), remembered(() => false)]).toEqual([["Space Mono"], []]);
+    expect([remembered({ anchor: { u: 0.5, v: 0.5 } }), remembered({ at: [0.5, 0.5] })]).toEqual([["Space Mono"], []]);
   });
 
   it("of two or more has the align bar and the opacity they share, of a group its opacity; each where there is one", () => {

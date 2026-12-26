@@ -24,6 +24,15 @@ export function boundWords(bind, env, sid) {
   return resolveSource(source, exifOf(env, sid), profileOf(env));
 }
 
+/** A text attached to the photo and bound to its data, with the words `texts` (a layout's,
+ *  boardLayout.js layoutOf) has for it: those it is laid out with, which the tools, the
+ *  stage and the file read alike, not those it last stored (review N43). Any other node as
+ *  it is. */
+export function withLaidOutWords(node, texts) {
+  const text = node.type === "text" && node.bind ? texts?.[node.id] : undefined;
+  return text === undefined || text === node.text ? node : { ...node, text };
+}
+
 /** A photo's words in a font: a camera name's α where it has one (frameGlyphs). */
 export const inFont = (text, family, env) => textForFont(text, family, env.hasGlyph);
 

@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards, openTool } = require("./helpers/app");
+const { isCameraLogo, isPersonalLogo, onPhoto } = require("./helpers/document");
 
 // Each test builds on the one before (the imported logo, the saved template).
 test.describe.configure({ mode: "serial" });
@@ -34,7 +35,12 @@ async function openWatermarkSettings() {
   await window.keyboard.press("ControlOrMeta+,");
   await window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Watermark" }).click();
 }
-const personalLayers = (state) => state.layers.filter((l) => l.logoRef?.source === "personal");
+const personalLayers = (state) => state.leaves.filter(isPersonalLogo);
+// Where the middle of a layer is, in fractions of the photo, once what was done is drawn.
+const placeOf = async ({ id }) => {
+  await window.evaluate(() => window.__afterframeTest.waitForRender());
+  return onPhoto(await editorState(), id);
+};
 // The portrait (2064×2400, no crop) framed by the template: where the logo
 // sits (output px; the bar adds below, so photo px are output px) is black.
 let logoAt;
@@ -83,30 +89,31 @@ test("clicked in the artboard's panel, it goes into the frame, beside what is th
   // No frame: the photo's bottom-right corner, coloured for the photo there.
   await tile().click();
   await expect.poll(async () => personalLayers(await editorState()).length).toBe(1);
-  const corner = await placed();
+  const corner = await placeOf(await placed());
   expect(corner.x).toBeGreaterThan(0.75);
   expect(corner.y).toBeGreaterThan(0.8);
   expect(corner.y).toBeLessThan(1);
-  expect(["#ffffff", "#141414"]).toContain(corner.logoRef.color);
+  expect(["#ffffff", "#141414"]).toContain((await placed()).tint?.color);
   await window.keyboard.press("Delete"); // it was selected on placing
   await expect.poll(async () => personalLayers(await editorState()).length).toBe(0);
 
   // A dark bar: into the bar, white.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-dark"));
   await tile().click();
-  await expect.poll(async () => (await placed())?.logoRef?.color).toBe("#ffffff");
-  expect((await placed()).y).toBeGreaterThan(1); // below the photo: in the bar
+  await expect.poll(async () => (await placed())?.tint?.color).toBe("#ffffff");
+  expect((await placeOf(await placed())).y).toBeGreaterThan(1); // below the photo: in the bar
   await window.keyboard.press("Delete");
 
   // A white bar whose right end holds the camera's logo: just left of it, black.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
   await tile().click();
-  await expect.poll(async () => (await placed())?.logoRef?.color).toBe("#141414");
-  expect((await placed()).y).toBeGreaterThan(1);
-  const brand = (await editorState()).layers.find((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
-  expect((await placed()).x).toBeLessThan(brand.x);
-  expect((await placed()).x).toBeGreaterThan(0.5);
-  expect(await placed()).toMatchObject({ stickerPathKind: "data", logoRef: { source: "personal", id: svgLogo.id } });
+  await expect.poll(async () => (await placed())?.tint?.color).toBe("#141414");
+  const inBar = await placeOf(await placed());
+  expect(inBar.y).toBeGreaterThan(1);
+  const brand = (await editorState()).leaves.find(isCameraLogo);
+  expect(inBar.x).toBeLessThan((await placeOf(brand)).x);
+  expect(inBar.x).toBeGreaterThan(0.5);
+  expect(await placed()).toMatchObject({ picture: "data", source: { kind: "personal-logo", key: svgLogo.id } });
 
   await openTool(window, "artboard"); // the logo placed is selected
   await window.locator("[data-save-frame-template]").click();
@@ -123,7 +130,7 @@ test("clicked in the artboard's panel, it goes into the frame, beside what is th
   await openArtboardOn(PORTRAIT);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
   await expect.poll(async () => personalLayers(await editorState()).length).toBe(1);
-  const onPortrait = personalLayers(await editorState())[0];
+  const onPortrait = await placeOf(await placed());
   logoAt = { x: Math.round(onPortrait.x * 2064), y: Math.round(onPortrait.y * 2400) };
   expect(logoAt.y).toBeGreaterThan(2400); // in the bar below the photo
   const out = path.join(tmp, "portrait-with-logo.jpg");
@@ -153,7 +160,7 @@ test("deleting the logo leaves the template working without it", async () => {
   const [tpl] = await templates();
   await openArtboardOn(LANDSCAPE);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   expect(personalLayers(await editorState())).toHaveLength(0);
   await closeEditor(window);
 });

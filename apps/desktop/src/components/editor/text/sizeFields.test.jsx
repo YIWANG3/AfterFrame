@@ -4,7 +4,8 @@ import GlowSection from "./GlowSection";
 import LayerInspector from "./LayerInspector";
 import { ShadowFieldRow, StrokeFieldRow } from "./PaintRow";
 import StickerLayerInspector from "./StickerLayerInspector";
-import { createDefaultLayer, createStickerLayer } from "../textState";
+import { newText } from "../doc/newNodes";
+import { pictureOf } from "../doc/testing/overPhoto";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
@@ -44,7 +45,8 @@ describe("a size past its field's usual range", () => {
   });
 
   it("a sticker's size, its slider too", () => {
-    const sticker = (scale) => <StickerLayerInspector layer={{ ...createStickerLayer({ stickerPath: "" }), scale }} update={() => {}} />;
+    const cat = pictureOf({ src: "/cat.png", natural: { w: 9, h: 6 } }, {}, { id: "s" });
+    const sticker = (width) => <StickerLayerInspector layer={{ ...cat, width }} update={() => {}} />;
     for (const type of ["number", "range"]) {
       expect(fields(sticker(3.2), type)[0]).toEqual([2, 320, 320]);
       expect(fields(sticker(0.01), type)[0]).toEqual([1, 200, 1]);
@@ -53,7 +55,7 @@ describe("a size past its field's usual range", () => {
   });
 
   it("a font size", () => {
-    const text = (fontSize) => <LayerInspector layer={createDefaultLayer({ id: "t", fontSize })} onPatchCoalesced={() => {}} />;
+    const text = (fontSize) => <LayerInspector layer={newText({ fontSize }, { id: "t" })} onPatchCoalesced={() => {}} />;
     expect(fields(text(3000))[0]).toEqual([8, 3000, 3000]);
     expect(fields(text(6.5))[0]).toEqual([6.5, 2000, 6.5]);
     expect(fields(text(72))[0]).toEqual([8, 2000, 72]);

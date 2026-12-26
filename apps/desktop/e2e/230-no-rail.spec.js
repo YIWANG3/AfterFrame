@@ -25,14 +25,18 @@ const { markCentroid, pixelAt, readRaw } = require("./helpers/pixels");
 const { registerPhoto } = require("./helpers/slices");
 const { stageBox } = require("./helpers/stage");
 const { addSwapLut } = require("./helpers/swapLut");
+const { isCameraLogo, isPersonalLogo, mockupOf } = require("./helpers/document");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 
 // The gallery's own under the editor, which reads again what a save changed, and the timers';
-// what its card says of the photo that is selected, which can still be on its way.
+// what its card says of the photo that is selected, which can still be on its way; and the
+// passes over a library that has just been opened (App.jsx, useCatalogCatchUp), which on a slow
+// machine come after its first photos are there to be clicked.
 const LIBRARY = [
   "browseImages", "getInfo", "getSummary", "getCatalogRoots", "listCollections", "getFacetValues", "listFolders",
   "getWatchedDirs", "checkSources", "discoverCollections", "getActiveJobs", "getDevStaleness",
   "findSimilar", "getAnnotationSettings", "listTags", "tagShortcuts",
+  "startColorAnalysis", "startVisualAnalysis", "startOrientationScan",
 ];
 
 let ctx;
@@ -141,7 +145,7 @@ async function openWithText(key) {
   await openEditorOn(ctx.window, photo);
   await call("applyFramePreset", "camera-screen");
   await call("addTextLayer", "kept");
-  await expect.poll(async () => (await state()).layers.some(({ text }) => text === "kept")).toBe(true);
+  await expect.poll(async () => (await state()).leaves.some(({ text }) => text === "kept")).toBe(true);
   if (key) await openTool(ctx.window, key);
 }
 // A key as the system sends it held down: one press and its repeats.
@@ -239,8 +243,8 @@ async function chooseMoonFile() {
   await sharp({ create: { width: 60, height: 40, channels: 3, background: "#000000" } }).png().toFile(file);
   await answerDialog(file);
 }
-// Those of the layers that are a picture of the user's: not the template's, no logo.
-const picturesIn = ({ layers }) => layers.filter(({ type, logoRef, presetId }) => type === "sticker" && !logoRef && !presetId);
+// What is drawn that is a picture of the user's: not the template's, no logo.
+const picturesIn = ({ leaves }) => leaves.filter((leaf) => leaf.type === "image" && !leaf.template && !isCameraLogo(leaf) && !isPersonalLogo(leaf));
 // The LUT "Swap", there from the first test that needs it; and more of them than their list
 // shows at once, each of which changes next to nothing. An open editor reads them once.
 const readLutsAgain = async () => { if (await editorIsOpen()) await call("refreshLuts"); };
@@ -272,10 +276,10 @@ test.describe("Escape with a slider held", () => {
       // A frame of no camera: on one's display the photo has the display's corners.
       open: async () => {
         await call("applyFramePreset", "bar-id");
-        await expect.poll(async () => (await state()).canvasMockup).toBe(null);
+        await expect.poll(async () => mockupOf(await state())).toBe(null);
         await openTool(ctx.window, "image");
       },
-      value: async () => (await state()).canvasPhoto?.radius ?? 0,
+      value: async () => (await state()).photo.style?.radius ?? 0,
     },
     "the camera's exposure": {
       testId: "frame-mockup-exposure",
@@ -283,7 +287,7 @@ test.describe("Escape with a slider held", () => {
         await call("selectLayers", ["frame"]);
         await openTool(ctx.window, "inspect");
       },
-      value: async () => (await state()).canvasMockup.exposure,
+      value: async () => mockupOf(await state()).exposure,
     },
     "a LUT's strength": {
       testId: "lut-strength",
@@ -337,7 +341,7 @@ test.describe("Escape with a slider held", () => {
         await call("undo");
         const undone = await state();
         expect([await value(), undone.historyIndex]).toEqual([was, historyIndex]);
-        expect(undone.layers.some(({ text }) => text === "kept")).toBe(true);
+        expect(undone.leaves.some(({ text }) => text === "kept")).toBe(true);
         await call("redo");
         expect(await value()).toBe(held);
       });
@@ -448,7 +452,7 @@ test.describe("a picture from a file", () => {
     await write(RED);
     await openWithText();
     await call("applyFramePreset", "bar-id");
-    await expect.poll(async () => (await state()).canvasMockup).toBe(null);
+    await expect.poll(async () => mockupOf(await state())).toBe(null);
     await openTool(ctx.window, "image");
     let choose = await ask();
     const before = await state();
@@ -461,10 +465,10 @@ test.describe("a picture from a file", () => {
     await expect.poll(async () => (await inserted()).length).toBe(1);
     // The slider's step, and the picture's after it.
     const after = await state();
-    expect([after.historyIndex, after.panel, after.canvasPhoto.radius > 0]).toEqual([before.historyIndex + 2, "layer", true]);
+    expect([after.historyIndex, after.panel, after.photo.style.radius > 0]).toEqual([before.historyIndex + 2, "layer", true]);
     await call("undo");
     expect(await inserted()).toHaveLength(0);
-    expect((await state()).canvasPhoto.radius).toBe(after.canvasPhoto.radius);
+    expect((await state()).photo.style.radius).toBe(after.photo.style.radius);
 
     await openTool(ctx.window, "image");
     choose = await ask();
@@ -476,7 +480,7 @@ test.describe("a picture from a file", () => {
     expect([await inserted(), (await state()).panel]).toEqual([[], "image"]);
     await ctx.window.keyboard.press("Enter");
     await expect.poll(async () => (await inserted()).length).toBe(1);
-    expect((await state()).canvasPhoto.radius).toBe(12);
+    expect((await state()).photo.style.radius).toBe(12);
   });
 
   test("is as it was chosen, whatever becomes of its file, and as it is now where it is chosen again", async () => {
@@ -513,10 +517,10 @@ test.describe("each panel", () => {
   // The panel of a selection, by what is selected.
   const SELECTED = {
     instance: () => ["frame"],
-    layer: ({ layers }) => [layers.find(({ text }) => text === "kept").id],
-    wash: ({ layers }) => [layers.find(({ type }) => type === "overlay").id],
-    picture: ({ layers }) => [layers.find(({ type, presetId }) => type === "sticker" && !presetId).id],
-    multi: ({ layers }) => layers.filter(({ text, type }) => text === "kept" || type === "overlay").map(({ id }) => id),
+    layer: ({ leaves: layers }) => [layers.find(({ text }) => text === "kept").id],
+    wash: ({ leaves: layers }) => [layers.find(({ type }) => type === "shape").id],
+    picture: ({ leaves: layers }) => [layers.find(({ type, template }) => type === "image" && !template).id],
+    multi: ({ leaves: layers }) => layers.filter(({ text, type }) => text === "kept" || type === "shape").map(({ id }) => id),
   };
 
   async function openAll() {
@@ -648,7 +652,7 @@ test("with the mouse: the photo's panel and the bar lead to all there is, each w
     const { x, y, width, height } = await button(`insert-${key}`).boundingBox();
     await ctx.window.mouse.click(x + width / 2, y + height / 2);
   }
-  expect(await state()).toMatchObject({ mode: "split", panel: "split", layers: [], historyIndex: inSplit });
+  expect(await state()).toMatchObject({ mode: "split", panel: "split", leaves: [], historyIndex: inSplit });
   await button("panel-back").click();
   expect(await state()).toMatchObject({ ...BOARD, historyIndex: inSplit });
   expect(await askedForMore()).toEqual([]);
@@ -660,7 +664,7 @@ test("with the mouse: the photo's panel and the bar lead to all there is, each w
     await click(besideIt());
     await expect(words()).toHaveCount(0);
   });
-  expect(written.layers.map(({ text }) => text)).toEqual(["typed"]);
+  expect(written.leaves.map(({ text }) => text)).toEqual(["typed"]);
 
   await insert(ctx.window, "frame");
   expect(await steps(1, "a frame", () => templateCell("frames", "bar-id").click())).toMatchObject(BOARD);
@@ -673,7 +677,7 @@ test("with the mouse: the photo's panel and the bar lead to all there is, each w
   const stuck = await steps(1, "a sticker", () => (HAS_LIBRARY ? moonCell().click() : insert(ctx.window, "image")));
   expect(stuck).toMatchObject({ page: null, panel: "layer", selectedIds: picturesIn(stuck).map(({ id }) => id) });
   const washed = await steps(1, "a wash", () => insert(ctx.window, "shape"));
-  expect(washed).toMatchObject({ page: null, panel: "layer", selectedIds: [washed.layers.find(({ type }) => type === "overlay").id] });
+  expect(washed).toMatchObject({ page: null, panel: "layer", selectedIds: [washed.leaves.find(({ type }) => type === "shape").id] });
 
   // Nothing else was a step, and all of them are taken back.
   expect(washed.historyIndex).toBe(lacks("lut") ? 6 : 7);
@@ -705,7 +709,7 @@ test.describe("what is put in with something waiting", () => {
   const FROM = {
     "a pan of the crop by the wheel": {
       first: "wheel", panel: "crop",
-      waiting: async () => (await state()).crop.cx,
+      waiting: async () => (await state()).photo.geometry.crop.cx,
     },
     "a LUT gone to by an arrow": {
       first: "ArrowRight", panel: "lut",
@@ -730,27 +734,27 @@ test.describe("what is put in with something waiting", () => {
         if (panel === "lut") await expect(card("lut").locator("[data-lut-cell]").first()).toBeVisible();
       };
       await toPanel();
-      const { historyIndex: base, layers: { length: had } } = await state();
+      const { historyIndex: base, leaves: { length: had } } = await state();
       const was = await waiting();
 
       // Cancel in the dialog leaves all as it is, the mode too.
       await answerDialog(null);
       await steps(1, "Cancel", () => inOneTurn(first, PUT.image));
-      expect([(await state()).panel, (await state()).layers.length]).toEqual([panel, had]);
+      expect([(await state()).panel, (await state()).leaves.length]).toEqual([panel, had]);
       await backTo(base);
       await answerDialog(file);
 
       for (const [name, { adds, page = null, ...put }] of Object.entries(PUT)) {
         await toPanel();
         const now = await steps(1 + adds, name, () => inOneTurn(first, put));
-        expect([name, now.layers.length, now.page]).toEqual([name, had + adds, page]);
+        expect([name, now.leaves.length, now.page]).toEqual([name, had + adds, page]);
         if (name === "text") await ctx.window.keyboard.press("Escape");
         const then = await waiting();
         expect(then, name).not.toEqual(was);
         // Undone, what was put in is gone, and what waited is there.
         if (adds) {
           await call("undo");
-          expect([name, (await state()).layers.length, await waiting()]).toEqual([name, had, then]);
+          expect([name, (await state()).leaves.length, await waiting()]).toEqual([name, had, then]);
         }
         await call("undo");
         expect([name, (await state()).historyIndex, await waiting()]).toEqual([name, base, was]);
@@ -780,16 +784,16 @@ test("a drag of the crop goes on whatever is pressed meanwhile, on a bar that lo
   await mouse.down();
   await mouse.move(x + width / 2 - 80, y + height / 2 - 50, { steps: 4 });
   const held = await state();
-  expect(held.crop.w).toBeLessThan(before.crop.w);
+  expect(held.photo.geometry.crop.w).toBeLessThan(before.photo.geometry.crop.w);
   expect(await looks()).toEqual(was);
   await ctx.window.evaluate(() => {
     for (const el of document.querySelectorAll("[data-insert-bar='true'] button, [data-testid='crop-done']")) el.click();
   });
   await ctx.window.keyboard.press("Escape");
-  expect(await state()).toMatchObject({ mode: "crop", page: null, layers: [], crop: held.crop, historyIndex: before.historyIndex });
+  expect(await state()).toMatchObject({ mode: "crop", page: null, leaves: [], photo: { geometry: { crop: held.photo.geometry.crop } }, historyIndex: before.historyIndex });
   await mouse.up();
   await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex + 1);
-  expect((await state()).crop).toEqual(held.crop);
+  expect((await state()).photo.geometry.crop).toEqual(held.photo.geometry.crop);
   expect(await asked()).toEqual([]);
 });
 
@@ -814,12 +818,12 @@ test("in a small window with the layers panel open, a job's card and the Saved o
       for (const it of cards) await expect(it).toBeVisible({ timeout: 15_000 });
 
       const ruler = await button("angle-ruler").boundingBox();
-      const { historyIndex, crop } = await state();
+      const { historyIndex, photo: { geometry: { crop } } } = await state();
       await ctx.window.mouse.click(ruler.x + ruler.width / 2 + (10 * ruler.width) / 90, ruler.y + 8);
-      expect(await state()).toMatchObject({ freeAngle: 10, historyIndex: historyIndex + 1 });
+      expect(await state()).toMatchObject({ photo: { geometry: { angle: 10 } }, historyIndex: historyIndex + 1 });
       const corner = await ctx.window.locator('[data-crop-handle="se"]').boundingBox();
       await drag([corner.x + corner.width / 2, corner.y + corner.height / 2], [-60, -40]);
-      expect((await state()).crop.w).toBeLessThan(crop.w);
+      expect((await state()).photo.geometry.crop.w).toBeLessThan(crop.w);
       const scale = card("crop").getByRole("slider", { name: "Image scale" });
       await scale.scrollIntoViewIfNeeded();
       expect(await scale.evaluate((el) => {
@@ -983,7 +987,7 @@ test("Escape goes out of one thing at a time: a mode gone into, a page from its 
     await press("Escape");
     await expect(words()).toHaveCount(0);
   });
-  const { layers: [text], selectedIds } = await state();
+  const { leaves: [text], selectedIds } = await state();
   expect([text.text, selectedIds]).toEqual(["they stay", [text.id]]);
 
   await press("Escape");
@@ -1003,7 +1007,7 @@ test("a template that comes late closes the page it was picked on, and leaves wh
     // Opened for each: a logo that is there is not waited for again.
     await openCanon("inspect");
     await call("addTextLayer", "kept");
-    const { layers: [{ id: text }], historyIndex } = await state();
+    const { leaves: [{ id: text }], historyIndex } = await state();
     await call("selectLayers", []);
     await openTool(ctx.window, "frames");
     await expect(templateCell("frames", "bar-id")).toBeVisible({ timeout: 15_000 });
@@ -1140,7 +1144,7 @@ test("an edit of a RAW opened again: until its picture is there nothing opens an
   await ctx.window.waitForTimeout(500);
   await forgetAsked();
   await pressAll([...PHOTO_ROWS.map((key) => `image-${key}`), "image-crop", ...BAR]);
-  expect(await call("getState")).toMatchObject({ mode: "properties", page: null, panel: "image", selectedIds: ["photo"], layers: [] });
+  expect(await call("getState")).toMatchObject({ mode: "properties", page: null, panel: "image", selectedIds: ["photo"], leaves: [] });
   await press("Escape");
   await expect(button("artboard-split")).toBeVisible();
   await pressAll(["artboard-split"]);
@@ -1152,7 +1156,7 @@ test("an edit of a RAW opened again: until its picture is there nothing opens an
   await openHeld();
   await ctx.app.evaluate(() => globalThis.readOn());
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 30_000 });
-  expect(await state()).toMatchObject({ mode: "properties", page: null, panel: "image", canvasPad: { top: 0.1 } });
+  expect(await state()).toMatchObject({ mode: "properties", page: null, panel: "image", board: { size: { pad: { top: 0.1 } } } });
   await button("image-crop").click();
   expect((await state()).mode).toBe("crop");
 });
@@ -1185,7 +1189,7 @@ test("a picture from outside the library: a file that is none says so, a templat
 
   await answerDialog(picture);
   const [layer] = picturesIn(await steps(1, "the picture", () => insert(ctx.window, "image")));
-  expect([layer.naturalWidth, layer.naturalHeight]).toEqual([400, 600]);
+  expect(layer.natural).toEqual({ w: 400, h: 600 });
 
   await openTool(ctx.window, "artboard");
   await card("artboard").locator("[data-save-frame-template]").click();

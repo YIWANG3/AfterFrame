@@ -6,9 +6,10 @@ import { FRAME_TEMPLATES } from "../frameTemplates";
 import { blobKeysOf } from "./blobStore";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { needsResources, resolveArtboard } from "./layout";
-import { legacyFromNode } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { drawnPath, handwritingOf } from "./pictures";
 import { isOverPhoto } from "./resolveInstance";
+import { overPhoto } from "./testing/overPhoto";
 import { EXIF, envOf, savedTemplate, todaysUser } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
 
@@ -180,11 +181,12 @@ describe("a template's sticker that is a data: URL", () => {
     const tpl = template(patch);
     const { doc, env, layout, nodes } = framed(componentFromUserTemplate(tpl));
     const frames = makeFrames(doc.artboards[0].children[0].geometry, { s1: S1 });
-    const layer = legacyFromNode(nodes.get("l6"), frames, layout);
+    const node = overPhoto(nodes.get("l6"), { frames, layout });
     const today = todaysUser(tpl, { view: { width: S1.w, height: S1.h, crop: null }, exif: CANON }).layers.find(({ presetKey }) => presetKey === "l6");
-    expect(layer).toMatchObject({ stickerPath: PIXELS, naturalWidth: 200, naturalHeight: 400, ...patch });
-    for (const field of ["x", "y", "scale"]) expect(layer[field]).toBeCloseTo(today[field], 9);
-    expect(layer.stickerPath).toBe(today.stickerPath);
+    expect([drawnPath(node), node.natural]).toEqual([PIXELS, { w: 200, h: 400 }]);
+    if (patch.handwriting) expect(handwritingOf(node)).toMatchObject(patch.handwriting);
+    for (const field of ["x", "y", "scale"]) expect(node[field]).toBeCloseTo(today[field], 9);
+    expect(drawnPath(node)).toBe(today.stickerPath);
     // Loaded for its shape, which a handwriting's own size says.
     expect(needsResources(doc, env).stickers).toEqual(patch.handwriting ? [] : [{ kind: "file", path: PIXELS }]);
     expect(blobKeysOf(doc.artboards[0].children)).toEqual(new Set());
@@ -211,10 +213,9 @@ describe("a template's sticker with what only a node has", () => {
   it("is drawn from the picture the template names, and from no other", () => {
     const [plain, odd] = [framed(withMembers({})), framed(withMembers(NODES))];
     expect([...odd.nodes.values()]).toEqual([...plain.nodes.values()]);
-    const drawn = ({ doc, nodes, layout }) => {
-      const frames = makeFrames(doc.artboards[0].children[0].geometry, { s1: S1 });
-      return [...nodes.values()].filter(({ type }) => type === "image").map((node) => legacyFromNode(node, frames, layout).stickerPath);
-    };
+    const drawn = ({ nodes, layout }) => (
+      [...nodes.values()].filter(({ type }) => type === "image").map((node) => layout.logos[node.id]?.src ?? node.src ?? drawnPath(node))
+    );
     expect(drawn(odd)).toEqual(drawn(plain));
     expect(drawn(odd)).toContain(savedTemplate().layers.find(({ stickerPath }) => stickerPath).stickerPath);
     expect(needsResources(odd.doc, odd.env)).toEqual(needsResources(plain.doc, plain.env));

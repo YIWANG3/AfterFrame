@@ -15,8 +15,8 @@ import { drawOrder, imageOf } from "./renderPlan";
  *   - the export is not at the photo's own pixels (nor drawn smaller than it, plan.shrink),
  *     or is around a camera.
  *   - the main process cannot cut it at the size asked for: a crop out past the photo (an
- *     agent's), which it would move inside or cut short (K6 of R2's plan). On a canvas it
- *     keeps its size, what no photo covers empty.
+ *     agent's), which it would move inside or cut short. On a canvas it keeps its size,
+ *     what no photo covers empty.
  * Whether the file is still the one the editor loaded is for the caller to ask (it is
  * asked of the main process).
  * @param {object} plan  planDocument's

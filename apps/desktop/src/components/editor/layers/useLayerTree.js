@@ -5,7 +5,7 @@
 // stays closed. A group that is selected itself, as one just made is, stays as it is.
 
 import { useMemo, useState } from "react";
-import { FRAME_ID } from "../doc/legacy";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { placeIn } from "../doc/nodeTree";
 import { layerTreeOf } from "./layerTree";
 

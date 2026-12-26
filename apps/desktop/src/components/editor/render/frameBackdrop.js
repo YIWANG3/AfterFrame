@@ -8,6 +8,7 @@
 // CONTENT's short edge (the cropped photo), like the margins, so a preview at
 // screen size and the export at full resolution look the same.
 
+import { backgroundMode } from "../doc/canvasCommands";
 import { PHOTO_SIDES, innerBorderOf } from "../photoStyle";
 import { IN_MEMORY, angledLinearGradient, parseCssColor, scratchCanvas } from "./canvasHelpers";
 import { CANVAS_LIMIT, fitFactor, fitsCanvas } from "./canvasLimit";
@@ -21,6 +22,8 @@ const RADIUS_FRACTION_AT_100 = 0.1;
 // 100 on the inner border slider = a line 5% of the short edge wide.
 const INNER_BORDER_FRACTION_AT_100 = 0.05;
 
+/** Is a template's background, `mode` for what it is, made of the photo? Of an artboard's fill
+ *  canvasCommands.isOfPhoto says it. */
 export function bgUsesPhoto(bg) {
   return PHOTO_BG_MODES.includes(bg?.mode);
 }
@@ -283,8 +286,8 @@ export function paletteGradient(palette, angle = 180) {
 
 // ── The photo, blurred, filling the canvas ─────────────────────────────────
 
-export function bgBlurPx(bg, short) {
-  return ((bg?.blur ?? DEFAULT_BG_BLUR) / 100) * BLUR_FRACTION_AT_100 * short;
+export function bgBlurPx(fill, short) {
+  return ((fill?.blur ?? DEFAULT_BG_BLUR) / 100) * BLUR_FRACTION_AT_100 * short;
 }
 
 /** Cover W×H with `source` (its part `rect`, all of it where not given) blurred by
@@ -447,7 +450,8 @@ export function clipToPhoto(ctx, rect, photoStyle, short) {
  * Paint the canvas background into ctx (0,0)-(W,H).
  *
  * @param {CanvasRenderingContext2D} ctx
- * @param {object} bg            canvas.bg
+ * @param {object|null} fill     the artboard's, null for none (white). It has to be said: one
+ *   that is undefined is a mistake of who draws, which white would hide
  * @param {object} g
  * @param {number} g.W
  * @param {number} g.H
@@ -461,23 +465,24 @@ export function clipToPhoto(ctx, rect, photoStyle, short) {
  * @param {object} [g.limit]               how large a canvas draws (canvasLimit.js),
  *   Chromium's by default: the blurred photo is worked on none larger
  */
-export function drawCanvasBackground(ctx, bg, { W, H, source, sourceRect = null, short, palette, limit }) {
-  const mode = bg?.mode;
+export function drawCanvasBackground(ctx, fill, { W, H, source, sourceRect = null, short, palette, limit }) {
+  if (fill === undefined) throw new TypeError("drawCanvasBackground: an artboard is drawn with its fill, or with null for none");
+  const mode = backgroundMode(fill);
   if (mode === "palette" && (palette || source)) {
     const p = palette || photoPalette(source, sourceRect);
-    ctx.fillStyle = angledLinearGradient(ctx, paletteGradient(p, bg.angle ?? 180), W, H);
+    ctx.fillStyle = angledLinearGradient(ctx, paletteGradient(p, fill.angle ?? 180), W, H);
     ctx.fillRect(0, 0, W, H);
     return;
   }
   if (mode === "blur" && source) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, H);
-    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94, limit, rect: sourceRect });
+    drawBlurredCover(ctx, source, W, H, bgBlurPx(fill, short), { brightness: 0.94, limit, rect: sourceRect });
     return;
   }
-  ctx.fillStyle = bg?.mode === "gradient" && bg.gradient
-    ? angledLinearGradient(ctx, bg.gradient, W, H, { fromDefault: "#ffffff", toDefault: "#000000" })
-    : bg?.color || "#ffffff";
+  ctx.fillStyle = mode === "gradient" && fill.gradient
+    ? angledLinearGradient(ctx, fill.gradient, W, H, { fromDefault: "#ffffff", toDefault: "#000000" })
+    : fill?.color || "#ffffff";
   ctx.fillRect(0, 0, W, H);
 }
 

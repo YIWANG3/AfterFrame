@@ -9,19 +9,15 @@
 //     drawn, the target put back
 //
 // The file's drawing (drawLayersOnCanvas, and canvas2d's paintLayers through it) calls the
-// three in this order and lets go of what it drew from: the calls it makes, to the canvas
-// and to every canvas it makes, are those it made in one go before (testing/
-// layerRaster.calls.json, saveCorpus.calls.json, stickerOutline.calls.json). One thing
-// keeps that order: a text's opacity is set on the target between its glyphs and the
-// pressing of its shadows, so the file asks rasterLayer not to press (`press: false`) and
-// finishLayer presses what is not pressed yet, after the opacity, as the file always did.
-// The stage's compositor (layerCompositor.js) presses in rasterLayer, keeps what it gets,
-// and draws it again with beginLayer and finishLayer alone: nothing is drawn on any other
-// canvas then. The pixels are the same either way: pressing draws on its own canvases.
+// three in this order and lets go of what it drew from. The calls it makes, to the canvas
+// and to every canvas it makes, are kept (testing/layerRaster.calls.json,
+// saveCorpus.calls.json, stickerOutline.calls.json). The stage's compositor
+// (layerCompositor.js) keeps what rasterLayer gives and draws it again with beginLayer and
+// finishLayer alone: nothing is drawn on any other canvas then.
 // A picture past what a canvas draws (layerCut.js) the file draws as the part of it that
-// lands on the target: beginLayer works a text's out (`cutTo`) before its background, the
-// file a sticker's (fileCutOf) before beginLayer, and finishLayer presses its shadows
-// (`pressCut`). Every picture that fits is drawn whole, its calls as they were.
+// lands on the target, with that part's shadows under it: beginLayer works a text's out
+// (`cutTo`) before its background, the file a sticker's (fileCutOf) before beginLayer.
+// Every picture that fits is drawn whole.
 //
 // Units are the target's px; a layer's places are fractions of the target, its sizes
 // against a target 1920 px wide (drawables.js).
@@ -117,17 +113,17 @@ export function measureText(ctx, layer, fontSize) {
 /** A sticker's picture where it can be drawn (loaded, of a size), or null: a layer without
  *  one is not drawn at all. */
 export function pictureOf(layer, pictures) {
-  const img = pictures?.get(layer.stickerPath);
+  const img = pictures?.get(layer.src);
   return img && img.complete && img.naturalWidth !== 0 ? img : null;
 }
 
 /**
- * A wash over its box (overlayRect), turned about the box's centre by its rotation: a
- * document's wash has one, 0 while the photo cannot be turned as a layer (docs/edit-
+ * A wash over its box (`rect`), turned about the box's centre by its rotation where it has one:
+ * a drawn node has none (drawables.js) while the photo cannot be turned as a layer (docs/edit-
  * document.md 13.3, item 24). Drawn straight on the target, whole: not a picture kept.
  */
 export function drawWash(ctx, layer, canvasWidth, canvasHeight) {
-  const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+  const r = layer.rect || { x: 0, y: 0, width: 1, height: 1 };
   const rect = { x: r.x * canvasWidth, y: r.y * canvasHeight, width: r.width * canvasWidth, height: r.height * canvasHeight };
   if (!layer.rotation) {
     drawScrim(ctx, layer, rect);
@@ -210,7 +206,7 @@ export function beginLayer(ctx, layer, W, px, py, { measured = null, cutTo = nul
   ctx.translate(px, py);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
   const attrs = ctx.getContextAttributes?.();
-  if (layer.type === "sticker") {
+  if (layer.type === "image") {
     ctx.globalAlpha = (layer.opacity ?? 100) / 100;
     return { attrs };
   }
@@ -246,13 +242,11 @@ export function fileCutOf(layer, W, px, py, target, { measured, picture } = {}) 
     { reach: shadows.length ? shadowReach(shadows) : 0 });
 }
 
-// A raster's shadows pressed under its picture (pressShadows), unless `press` is false or
-// it is a cut (a stage piece's shadows are the compositor's to put under it, R5's C6; the
-// file's part of a picture past what a canvas draws has them pressed by finishLayer,
-// `pressCut`).
+// A raster's shadows pressed under its picture (pressShadows), unless `press` is false: those
+// of a stage's piece or stand-in are the compositor's to put under it (R5's C6).
 function pressed(raster, attrs, press) {
-  if (!raster.shadows.length || !press || raster.cut) return { ...raster, below: null, pad: 0, k: 1, attrs };
-  return { ...raster, ...pressShadows(raster.picture, raster.shadows, attrs), attrs };
+  if (!raster.shadows.length || !press) return { ...raster, below: null, pad: 0, k: 1 };
+  return { ...raster, ...pressShadows(raster.picture, raster.shadows, attrs) };
 }
 
 // A text's offscreen: its size, where its lines start on it, and where it goes against the
@@ -307,7 +301,7 @@ function boxWith(at, width, height, shadows) {
  * (R5's C6): its shadows' box (layerBox) is larger, and this is not to be had back of that.
  */
 export function pictureBox(layer, W, { measured, picture, layout } = {}) {
-  if (layer.type === "sticker") {
+  if (layer.type === "image") {
     const { at, offW, offH } = stickerGeometry(layer, W, picture);
     return { width: offW, height: offH, at, baseline: null };
   }
@@ -328,10 +322,11 @@ export function layerBox(layer, W, { measured, picture } = {}) {
   return boxWith(at, width, height, shadowsOf(layer, W));
 }
 
-/** A layer's glow and shadows, as rasterLayer presses them, at a target `W` wide. */
+/** A layer's glow and shadows, as rasterLayer presses them, at a target `W` wide; or a node's of
+ *  the document, whose picture is an "image", its sizes against that width. */
 export function shadowsOf(layer, W) {
   const scale = W / 1920;
-  return layer.type === "sticker" ? stickerShadows(layer, scale) : textShadows(layer, scale);
+  return layer.type === "image" ? stickerShadows(layer, scale) : textShadows(layer, scale);
 }
 
 /**
@@ -462,33 +457,31 @@ function rasterSticker(layer, W, { attrs, pictures, press, scratches, cut }) {
  *   canvases a sticker's outline was drawn on are put in it, for the caller to let go of
  *   (the stage's compositor: each as large as the picture, kept till a GC otherwise).
  *   `cut` { x, y, width, height }, whole px of the picture's canvas (pictureBox's), past it
- *   too: only that part of it, on a canvas its size, never pressed (`cut` in what it gives;
- *   the stage's compositor's piece, R5's C6, or the file's part of a picture past what a
- *   canvas draws, fileCutOf's). The stage's compositor's alone: `layout` "exact", a text laid
- *   out to scale (laidOut)
+ *   too: only that part of it, on a canvas its size, and that part's shadows (`cut` in what
+ *   it gives; the stage's compositor's piece, R5's C6, or the file's part of a picture past
+ *   what a canvas draws, fileCutOf's). The stage's compositor's alone: `press` false, the
+ *   shadows left for it to put under; `layout` "exact", a text laid out to scale (laidOut)
  */
 export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true, scratches = null, cut = null, layout = null } = {}) {
-  if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press, scratches, cut });
+  if (layer.type === "image") return rasterSticker(layer, W, { attrs, pictures, press, scratches, cut });
   return rasterText(layer, W, { font, letterSpacing, attrs, measured, press, cut, layout });
 }
 
 /**
- * The third step, on the target: a text's opacity, the shadows pressed if they are not yet
- * (the file's), the picture drawn with them under it, and the target restored. An unturned
- * text's picture on a whole pixel of the target: `px`, `py` are beginLayer's. `release`:
- * what was pressed let go of after (the file's: nothing is drawn from it again; one pressed
- * here is let go of whatever it says). `stretch`: a picture made for a target of another
+ * The third step, on the target: a text's opacity, the picture drawn, with what rasterLayer
+ * pressed under it, and the target restored. An unturned text's picture on a whole pixel of
+ * the target: `px`, `py` are beginLayer's. `release`: what was pressed let go of after (the
+ * file's: nothing is drawn from it again). `stretch`: a picture made for a target of another
  * width (raster.W), drawn that much larger about the layer's place, not on a whole pixel
  * (a picture kept, until one at this size is made). Returns where the picture's corner went
  * about the layer's place, in its own px before it is stretched: raster.at, an unturned
  * text's moved to the whole pixel (the stage's layer canvas reports the box drawn by it).
- * A cut (raster.cut, rasterLayer's) is drawn where that part of the whole picture would be:
- * the stage's piece with its shadows in it; with `pressCut` (the file's, fileCutOf's part)
- * its shadows pressed under it here, as a whole picture's are. The stage's compositor's
- * alone (R5's C6): `under` { raster, stretch }, a picture of the whole drawn first where the
- * cut is not (an even-odd clip), `stretch` as large about the place.
+ * A cut (raster.cut, rasterLayer's) is drawn where that part of the whole picture would be.
+ * The stage's compositor's alone (R5's C6): `under` { raster, stretch }, a picture of the
+ * whole drawn first where the cut is not (an even-odd clip), `stretch` as large about the
+ * place.
  */
-export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1, under = null, pressCut = false } = {}) {
+export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1, under = null } = {}) {
   if (raster.kind === "text") ctx.globalAlpha = layer.opacity / 100;
   let { x, y } = raster.at;
   if (stretch !== 1) {
@@ -497,18 +490,11 @@ export function finishLayer(ctx, raster, layer, px, py, { release = false, stret
     x = wholePixel(px + x) - px;
     y = wholePixel(py + y) - py;
   }
-  if (raster.cut) {
-    const at = { x: x + raster.cut.x, y: y + raster.cut.y, width: raster.cut.width, height: raster.cut.height };
-    if (under) drawAround(ctx, under.raster, under.stretch / stretch, at);
-    if (pressCut && raster.shadows.length) drawPressed(ctx, raster.picture, pressShadows(raster.picture, raster.shadows, raster.attrs), at.x, at.y, { release: true });
-    else ctx.drawImage(raster.picture, at.x, at.y);
-  } else if (!raster.shadows.length) {
-    ctx.drawImage(raster.picture, x, y);
-  } else if (raster.below) {
-    drawPressed(ctx, raster.picture, raster, x, y, { release });
-  } else {
-    drawPressed(ctx, raster.picture, pressShadows(raster.picture, raster.shadows, raster.attrs), x, y, { release: true });
-  }
+  const { cut } = raster;
+  const at = cut ? { x: x + cut.x, y: y + cut.y, width: cut.width, height: cut.height } : { x, y };
+  if (cut && under) drawAround(ctx, under.raster, under.stretch / stretch, at);
+  if (raster.below) drawPressed(ctx, raster.picture, raster, at.x, at.y, { release });
+  else ctx.drawImage(raster.picture, at.x, at.y);
   ctx.restore();
   return { x, y };
 }

@@ -3,14 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { SliderRow } from "../../../ui";
-import { createEditHistory } from "../doc/editHistory";
-import { writeHiddenNode } from "../doc/hiddenLayers";
+import { setLook } from "../doc/fieldCommands";
 import { setShown } from "../doc/layerCommands";
+import { newText, newWash } from "../doc/newNodes";
 import { RESTORE_GROUPS } from "../doc/overrides";
-import { shownView } from "../doc/testing/shownView";
-import { inspectedOf } from "../inspect/inspected";
-import { BASE_STATE } from "../state/editorStateModel";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
+import { seenLeaves, shownNode } from "../doc/seenNodes";
+import { having, opened as openedEdit, put } from "../doc/testing/edit";
+import { pictureOf } from "../doc/testing/overPhoto";
+import { PRESETS } from "../textState";
 import { PresetPreview, Section } from "./controls";
 import DepthPositionSection from "./DepthPositionSection";
 import LayerInspector from "./LayerInspector";
@@ -27,9 +27,9 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
-const TEXT = createDefaultLayer({ id: "a", text: "a" });
-const STICKER = { ...createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6, sourceLabel: "s" }), id: "s" };
-const WASH = { ...createOverlayLayer({ sourceLabel: "w" }), id: "w" };
+const TEXT = newText({ text: "a" }, { id: "a" });
+const STICKER = { ...pictureOf({ src: "/s.png", natural: { w: 9, h: 6 }, name: "s" }, {}, { id: "s" }), width: 0.4 };
+const WASH = newWash({}, { id: "w", name: "w" });
 
 const opened = (props) => elementsOf(hookHost(LayerInspector, { onPatchCoalesced() {}, ...props }).tree);
 const sections = (layer) => opened({ layer }).filter((el) => el.type === Section).map((el) => el.props.label);
@@ -69,25 +69,25 @@ describe("the inspector of a layer", () => {
 
   it("writes a place in the depth by the layer's id, from 0 to 1, a drag one step its release ends", () => {
     const [onDepthPosition, onDepthCommit] = [vi.fn(), () => {}];
-    const at = (zPosition) => elementsOf(hookHost(DepthPositionSection, { layer: { ...TEXT, zPosition }, onDepthPosition, onDepthCommit }).tree)
+    const at = (occlusion) => elementsOf(hookHost(DepthPositionSection, { layer: { ...TEXT, occlusion }, onDepthPosition, onDepthCommit }).tree)
       .find((el) => el.type === SliderRow).props;
-    expect(at(0.4)).toMatchObject({ min: 0, max: 100, value: 40, suffix: "%", testId: "depth-position", ariaLabel: "text.depthPosition", onCommit: onDepthCommit });
-    expect(at(undefined).value).toBe(100);
-    at(1).onChange(25);
+    expect(at({ z: 0.4 })).toMatchObject({ min: 0, max: 100, value: 40, suffix: "%", testId: "depth-position", ariaLabel: "text.depthPosition", onCommit: onDepthCommit });
+    expect([at(null).value, at({ z: 0 }).value]).toEqual([100, 0]);
+    at({ z: 1 }).onChange(25);
     expect(onDepthPosition.mock.calls).toEqual([["a", 0.25]]);
   });
 
   it("writes a field of its one layer as one step with what follows of the same fields", () => {
     const onPatchCoalesced = vi.fn();
     const { update } = ofType({ layer: STICKER, onPatchCoalesced }, StickerLayerInspector).props;
-    update("s", { scale: 0.5 });
+    update("s", { width: 0.5 });
     update("s", { shadowY: 1, shadowX: 2 });
     const fill = () => ({});
-    update("s", fill, ["stickerPath", "handwriting"]);
+    update("s", fill, ["tint", "pixels"]);
     expect(onPatchCoalesced.mock.calls).toEqual([
-      [{ s: { scale: 0.5 } }, "s|scale"],
-      [{ s: { shadowY: 1, shadowX: 2 } }, "s|shadowX,shadowY"],
-      [{ s: fill }, "s|handwriting,stickerPath"],
+      ["s", { width: 0.5 }, "s|width"],
+      ["s", { shadowY: 1, shadowX: 2 }, "s|shadowX,shadowY"],
+      ["s", fill, "s|pixels,tint"],
     ]);
   });
 
@@ -102,33 +102,32 @@ describe("the inspector of a layer", () => {
     expect([off.right.props.on, off.children.type, off.children.props.value]).toEqual([false, SliderRow, 70]);
     off.children.props.onChange(30);
     off.right.props.onChange();
-    expect(onPatchCoalesced.mock.calls.map(([patch]) => patch.a)).toEqual([{ fillEnabled: false }, { opacity: 30 }, { fillEnabled: true }]);
+    expect(onPatchCoalesced.mock.calls.map(([, patch]) => patch)).toEqual([{ fillEnabled: false }, { opacity: 30 }, { fillEnabled: true }]);
   });
 });
 
-// A text the user hid is still one to edit (inspect/inspected.js), in the numbers the panel
-// shows.
+// A text the user hid is still one to edit (doc/seenNodes.js shownNode), in the numbers the
+// panel shows.
 describe("the inspector of a hidden text", () => {
   it("is a text's, and what is written there is of the text, which stays hidden", () => {
-    const view = shownView({ s1: { w: 3000, h: 2000 }, crop: { x: 0.5, y: 0, width: 0.5, height: 1 } });
-    let zoom = 1;
-    const edits = createEditHistory({ get: () => ({ zoom }), set: (next) => { zoom = next.zoom; } });
-    edits.setPhoto({ s1: { w: 3000, h: 2000 }, source: null });
-    edits.record(BASE_STATE);
-    edits.commitLayers([createDefaultLayer({ id: "a", text: "a", x: 0.3, y: 0.6, fontSize: 40 })]);
-    const [shown] = view.toDisplay(edits.layers);
+    const edits = openedEdit({ s1: { w: 3000, h: 2000 } });
+    edits.record(having({ geometry: { crop: { cx: 0.75, cy: 0.5, w: 0.5, h: 1 } } }));
+    put(edits, [newText({ text: "a", anchor: { u: 0.8, v: 0.6 }, fontSize: 40 }, { id: "a" })]);
+    const layerOf = () => shownNode(edits.live.doc, "a", edits.contextOf(edits.live.doc));
+    const shown = layerOf();
+    // Half as wide a picture: twice as large a text.
+    expect(shown.fontSize).toBe(80);
     edits.command((doc) => setShown(doc, ["a"], false));
-    const layerOf = () => view.toDisplay([inspectedOf(edits.live.doc, "a", edits.live.transition)])[0];
-    expect(layerOf()).toEqual(shown);
+    expect(layerOf()).toEqual({ ...shown, visible: false });
     expect(sections(layerOf())).toEqual(sections(TEXT));
-    const onPatchCoalesced = (patches, signature) => edits.commandCoalesced(signature, (doc, head) => (
-      writeHiddenNode(doc, "a", patches.a, { view, head, transition: edits.live.transition })
+    const onPatchCoalesced = (id, patch, signature) => edits.commandCoalesced(signature, (doc, head) => (
+      setLook(doc, id, patch, { ctx: edits.contextOf(doc), head })
     ));
     const [content] = opened({ layer: layerOf(), onPatchCoalesced }).filter((el) => el.type === Section);
     content.props.children.props.onChange("Typed");
     edits.flushLayerCommit();
-    expect(layerOf()).toEqual({ ...shown, text: "Typed" });
-    expect(edits.layers).toEqual([]);
+    expect(layerOf()).toEqual({ ...shown, visible: false, text: "Typed" });
+    expect(seenLeaves(edits.live.doc, edits.contextOf(edits.live.doc).layout)).toEqual([]);
   });
 });
 

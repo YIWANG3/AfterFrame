@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas, layerDrawer, lineBaselines, loadLayerFonts, missingFonts, TEXT_RENDERING } from "./drawLayers";
 import { loadSystemFontFamilies } from "../fontFamilies";
-import { createDefaultLayer, createOverlayLayer } from "../textState";
+import { drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
 // document.fonts stand-in: records each load(font, text) and answers with `answer`.
@@ -27,9 +27,9 @@ describe("loadLayerFonts", () => {
   it("loads each text layer's face for the characters it draws", async () => {
     const calls = stubFonts();
     await loadLayerFonts([
-      createDefaultLayer({ text: "AfterFrame" }),
-      createDefaultLayer({ text: "night", fontFamily: "Playfair Display", italic: true, fontWeight: 600, textCase: "upper" }),
-      createDefaultLayer({ text: "" }),
+      drawnText({ text: "AfterFrame" }),
+      drawnText({ text: "night", fontFamily: "Playfair Display", italic: true, fontWeight: 600, textCase: "upper" }),
+      drawnText({ text: "" }),
     ]);
     expect(calls).toEqual([
       ['normal 400 16px "Plus Jakarta Sans", sans-serif', "AfterFrame"],
@@ -41,8 +41,8 @@ describe("loadLayerFonts", () => {
   it("leaves out overlays and stickers", async () => {
     const calls = stubFonts();
     await loadLayerFonts([
-      createOverlayLayer({}),
-      { id: "s", type: "sticker", stickerPath: "/a.png", x: 0.5, y: 0.5 },
+      drawnWash({}),
+      { id: "s", type: "image", src: "/a.png", x: 0.5, y: 0.5 },
     ]);
     expect(calls).toEqual([]);
   });
@@ -53,8 +53,8 @@ describe("loadLayerFonts", () => {
       return Promise.reject(new Error("network"));
     });
     await expect(loadLayerFonts([
-      createDefaultLayer({ text: "a", fontFamily: "Gone" }),
-      createDefaultLayer({ text: "b", fontFamily: "Broken" }),
+      drawnText({ text: "a", fontFamily: "Gone" }),
+      drawnText({ text: "b", fontFamily: "Broken" }),
     ])).resolves.toBeUndefined();
   });
 
@@ -62,7 +62,7 @@ describe("loadLayerFonts", () => {
     vi.useFakeTimers();
     stubFonts(() => new Promise(() => {}));
     let done = false;
-    const wait = loadLayerFonts([createDefaultLayer({ text: "a" })], { timeoutMs: 3000 }).then(() => { done = true; });
+    const wait = loadLayerFonts([drawnText({ text: "a" })], { timeoutMs: 3000 }).then(() => { done = true; });
     await vi.advanceTimersByTimeAsync(2999);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -71,7 +71,7 @@ describe("loadLayerFonts", () => {
   });
 
   it("does nothing without a document", async () => {
-    await expect(loadLayerFonts([createDefaultLayer({ text: "a" })])).resolves.toBeUndefined();
+    await expect(loadLayerFonts([drawnText({ text: "a" })])).resolves.toBeUndefined();
   });
 });
 
@@ -91,7 +91,7 @@ describe("layerDrawer", () => {
     get: (target, key) => target[key] ?? ((...args) => { if (key === "drawImage") drawn.push(args[0]); }),
     set: (target, key, value) => { target[key] = value; return true; },
   });
-  const LAYERS = [{ id: "s", type: "sticker", stickerPath: "data:recoloured", x: 0.5, y: 0.5 }];
+  const LAYERS = [{ id: "s", type: "image", src: "data:recoloured", x: 0.5, y: 0.5 }];
 
   // The sticker's layer is deleted while a save waits for the copy, or the fonts:
   // with it the picture goes from the cache, and the save has that layer still.
@@ -141,8 +141,8 @@ describe("layerDrawer", () => {
 describe("what is drawn without", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const text = (fontFamily, id = fontFamily) => ({ ...createDefaultLayer({ text: "a", fontFamily }), id });
-  const sticker = (id, stickerPath) => ({ id, type: "sticker", stickerPath, x: 0.5, y: 0.5, scale: 0.1 });
+  const text = (fontFamily, id = fontFamily) => ({ ...drawnText({ text: "a", fontFamily }), id });
+  const sticker = (id, src) => ({ id, type: "image", src, x: 0.5, y: 0.5, scale: 0.1 });
 
   it("names each sticker whose picture is not there once, however often it is drawn", () => {
     const r = recorder();
@@ -179,12 +179,12 @@ describe("a wash", () => {
     const r = recorder();
     vi.stubGlobal("document", r.document);
     const canvas = document.createElement("canvas");
-    drawLayersOnCanvas(canvas.getContext("2d"), 400, 200, [{ ...layer, overlayRect: { x: 0.25, y: 0.1, width: 0.5, height: 0.6 } }], new Map());
+    drawLayersOnCanvas(canvas.getContext("2d"), 400, 200, [{ ...layer, rect: { x: 0.25, y: 0.1, width: 0.5, height: 0.6 } }], new Map());
     return r.log.filter(([on]) => on === "c0.ctx");
   };
 
   it("is turned about its box's centre by its rotation", () => {
-    const wash = createOverlayLayer({ mode: "solid", color: "#003300", opacity: 40 });
+    const wash = drawnWash({ mode: "solid", color: "#003300", opacity: 40 });
     const flat = drawn(wash);
     const turned = drawn({ ...wash, rotation: 30 });
     // The box is 200 × 120 at (100, 20): its centre is (200, 80).
@@ -207,7 +207,7 @@ describe("a text", () => {
     const r = recorder();
     vi.stubGlobal("document", r.document);
     const canvas = document.createElement("canvas");
-    const layer = createDefaultLayer({ text: "Two lines\nand more", fontSize: 90, x, y, ...more });
+    const layer = drawnText({ text: "Two lines\nand more", fontSize: 90, x, y, ...more });
     drawLayersOnCanvas(canvas.getContext("2d"), 1920, 1080, [layer], new Map());
     return { log: r.log, at: { x: x * 1920, y: y * 1080 }, layer };
   };
@@ -308,7 +308,7 @@ describe("a text", () => {
     const bare = new Proxy(target, {
       get: (ctx, key) => (key === "measureText" ? (text) => ({ width: ctx.measureText(text).width }) : ctx[key]),
     });
-    drawLayersOnCanvas(bare, 1920, 1080, [createDefaultLayer({ text: "Two lines\nand more", fontSize: 90, x: 0.3141, y: 0.2718 })], new Map());
+    drawLayersOnCanvas(bare, 1920, 1080, [drawnText({ text: "Two lines\nand more", fontSize: 90, x: 0.3141, y: 0.2718 })], new Map());
     const ys = on(r.log, "c1.ctx", "fillText").map(([, , , , y]) => y);
     expect(ys).toHaveLength(2);
     expect(ys[1] - ys[0]).toBe(lineBaselines(2, 1.2 * EM, 0.8 * EM, 0.2 * EM)[1] - lineBaselines(2, 1.2 * EM, 0.8 * EM, 0.2 * EM)[0]);

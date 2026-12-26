@@ -19,6 +19,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, pickTool } = require("./helpers/app");
+const { leafOf, putLayers } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -59,7 +60,6 @@ const photoIn = (doc) => boardIn(doc).children.find((node) => node.id === boardI
 const attachedIn = (doc, id) => photoIn(doc).children.find((node) => node.id === id) ?? null;
 const ownIn = (doc, id) => boardIn(doc).children.find((node) => node.id === id) ?? null;
 
-const layerOf = (s, id) => s.layers.find((layer) => layer.id === id);
 const isOwnOnBoard = (s, id) => s.artboardLayers.some((layer) => layer.id === id && layer.kind === "own");
 
 // How light a colour ("#rrggbb") is, 0 to 1.
@@ -125,24 +125,24 @@ async function open() {
 // A margin below the photo half as tall as the photo (pad is in its short edge).
 async function withMargin() {
   await step(() => call("setPad", { bottom: 0.5 }));
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.5);
   return onScreen();
 }
 
 // Behind the subject, low on the photo and alone, so that no snap line is near it as it
 // is dragged straight down.
 const words = (over = {}) => ({
-  id: "words", type: "text", text: "Margin", x: 0.5, y: 0.9, zPosition: 0.5, rotation: 0, opacity: 100, align: "center",
+  id: "words", type: "text", text: "Margin", anchor: { u: 0.5, v: 0.9 }, occlusion: 0.5, rotation: 0, opacity: 100, align: "center",
   fontFamily: "Plus Jakarta Sans", fontSize: 90, fontWeight: 400, fillMode: "solid", fillColor: "#ff0000", fillOpacity: 100,
   bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, glow: false, ...over,
 });
 const sticker = (over = {}) => ({
-  id: "sticker", type: "sticker", stickerPath: red, naturalWidth: 64, naturalHeight: 64,
-  scale: 0.06, x: 0.3, y: 0.9, rotation: 0, opacity: 100, zPosition: 1, ...over,
+  id: "sticker", type: "image", src: red, natural: { w: 64, h: 64 },
+  scale: 0.06, anchor: { u: 0.3, v: 0.9 }, rotation: 0, opacity: 100, ...over,
 });
 
 async function put(layers) {
-  await step(() => call("setTestLayers", layers));
+  await step(() => putLayers(window(), layers));
   await expect.poll(async () => (await state()).attachedLayers).toEqual(layers.map(({ id }) => id));
   return rendered();
 }
@@ -231,7 +231,7 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   await open();
   const screen = await withMargin();
   // A sticker above it, high on the photo and out of the way.
-  const before = await put([words(), sticker({ x: 0.15, y: 0.25 })]);
+  const before = await put([words(), sticker({ anchor: { u: 0.15, v: 0.25 } })]);
   const was = await documentNow();
   const start = middleOf(await drawn("words").boundingBox());
   const to = bottomMargin(screen);
@@ -302,7 +302,7 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   await expectBelowPhoto("words", screen, "dropped");
   expect(s.attachedLayers).toEqual(["sticker"]);
   expect(isOwnOnBoard(s, "words")).toBe(true);
-  expect(s.layers.map(({ id }) => id), "in front of what is on the photo").toEqual(["sticker", "words"]);
+  expect(s.leaves.map(({ id }) => id), "in front of what is on the photo").toEqual(["sticker", "words"]);
   const doc = await documentNow();
   expect(attachedIn(doc, "words")).toBeNull();
   expect(ownIn(doc, "words")).toMatchObject({ type: "text", text: "Margin" });
@@ -349,7 +349,7 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
   await step(() => dragTo("words", bottomMargin(screen)));
   expect(isOwnOnBoard(await rendered(), "words")).toBe(true);
   await step(() => call("setPad", { bottom: 0 }));
-  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0);
+  await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0);
   s = await step(async () => dragTo("words", photoMiddle(await onScreen())));
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
@@ -364,7 +364,7 @@ test("a text over a template's line is under it while it is the photo's, and ove
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
-  const index = (s, id) => s.layers.findIndex((layer) => layer.id === id);
+  const index = (s, id) => s.leaves.findIndex((layer) => layer.id === id);
   const screen = await onScreen();
   const { board } = screen;
   const model = (await rendered()).artboardLayers.find(({ element }) => element === "model").box;
@@ -419,7 +419,7 @@ test("where a template has no margins nothing goes off the photo", async () => {
   await step(() => call("applyFramePreset", "overlay-exif"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ kind }) => kind === "element")).toBe(true);
   const s0 = await rendered();
-  expect(Object.values(s0.canvasPad ?? {}).every((value) => value === 0), JSON.stringify(s0.canvasPad)).toBe(true);
+  expect(Object.values(s0.board.size.pad).every((value) => value === 0), JSON.stringify(s0.board.size.pad)).toBe(true);
   const screen = await onScreen();
   expect(Math.abs(screen.board.h - screen.photo.h), "no margin drawn").toBeLessThan(1);
 
@@ -513,7 +513,11 @@ test("through the bar and on past the artboard's edge in one drag a text is the 
 test("a sticker and handwriting go into the margin and back as a text does", async () => {
   await open();
   const screen = await withMargin();
-  const hand = sticker({ id: "hand", x: 0.7, handwriting: { text: "hi", provider: "mock", styleId: "brush" } });
+  // Made of a file, and drawn of what was cut out of that.
+  const hand = sticker({
+    id: "hand", anchor: { u: 0.7, v: 0.9 }, source: { kind: "file", path: "/hand.png" },
+    generation: { kind: "handwriting", text: "hi", provider: "mock", styleId: "brush" },
+  });
   await put([sticker(), hand]);
 
   for (const id of ["sticker", "hand"]) {
@@ -522,21 +526,21 @@ test("a sticker and handwriting go into the margin and back as a text does", asy
     await expectBelowPhoto(id, screen, id);
     expect(s.attachedLayers, id).not.toContain(id);
     expect(isOwnOnBoard(s, id), id).toBe(true);
-    expect(layerOf(s, id).stickerPathKind, id).toBe("data");
+    expect(leafOf(s, id).picture, id).toBe("data");
 
     s = await step(() => dragTo(id, photoMiddle(screen)));
     expect(s.attachedLayers, id).toContain(id);
     expect(isOwnOnBoard(s, id), id).toBe(false);
   }
   const s = await rendered();
-  expect(layerOf(s, "hand").handwriting).toEqual({ text: "hi", provider: "mock", styleId: "brush" });
-  expect(layerOf(s, "hand").stickerPathKind).toBe("data");
+  expect(leafOf(s, "hand").generation).toEqual({ kind: "handwriting", text: "hi", provider: "mock", styleId: "brush" });
+  expect(leafOf(s, "hand").picture).toBe("data");
 });
 
 test("Save as template keeps a photo text dragged into the margin, and not one left on the photo", async () => {
   await open();
   const screen = await withMargin();
-  await put([words({ text: "In the margin" }), words({ id: "stays", text: "On the photo", x: 0.5, y: 0.3, zPosition: 1 })]);
+  await put([words({ text: "In the margin" }), words({ id: "stays", text: "On the photo", anchor: { u: 0.5, v: 0.3 }, occlusion: 1 })]);
   await step(() => dragTo("words", bottomMargin(screen)));
   expect((await rendered()).attachedLayers).toEqual(["stays"]);
 
@@ -566,7 +570,7 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   await pickTool(window(), "artboard");
   await step(() => window().locator("[data-frame-text]").click());
   const auto = (await own()).find((id) => id !== picked);
-  const ink = async (id) => lightness(layerOf(await rendered(), id).fillColor);
+  const ink = async (id) => lightness(leafOf(await rendered(), id).fillColor);
   expect(await ink(auto), "the app's colour on white").toBeLessThan(0.3);
 
   // The other one red. The pick is a step once nothing more has come for a moment.
@@ -586,11 +590,11 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   const copied = await rendered();
   await window().keyboard.press("ControlOrMeta+c");
   await window().keyboard.press("ControlOrMeta+v");
-  await expect.poll(async () => (await state()).layers.length).toBe(copied.layers.length + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(copied.leaves.length + 1);
   await expect.poll(async () => (await state()).selectedIds).not.toEqual([picked]);
   const [copy] = (await rendered()).selectedIds;
   expect(isOwnOnBoard(await rendered(), copy)).toBe(true);
-  expect(layerOf(await rendered(), copy).fillColor, "the copy on white").toBe(RED);
+  expect(leafOf(await rendered(), copy).fillColor, "the copy on white").toBe(RED);
   expect(ownIn(await documentNow(), copy).autoColor, "the copy's colour is picked").toBe(false);
 
   // The camera's name red too, copied and pasted: a text of the user's own, red as well.
@@ -606,19 +610,19 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   const lined = await rendered();
   await window().keyboard.press("ControlOrMeta+c");
   await window().keyboard.press("ControlOrMeta+v");
-  await expect.poll(async () => (await state()).layers.length).toBe(lined.layers.length + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(lined.leaves.length + 1);
   await expect.poll(async () => (await state()).selectedIds).not.toEqual(["frame/model"]);
   const [line] = (await rendered()).selectedIds;
   expect(isOwnOnBoard(await rendered(), line)).toBe(true);
-  expect(layerOf(await rendered(), line).fillColor, "the line's copy on white").toBe(RED);
+  expect(leafOf(await rendered(), line).fillColor, "the line's copy on white").toBe(RED);
   expect(ownIn(await documentNow(), line).autoColor, "the line's copy's colour is picked").toBe(false);
 
   // On black the app's colour goes light, the picked ones stay.
   await pickTool(window(), "artboard");
   await step(() => window().locator('[data-frame-canvas] [data-bg-color="#000000"]').click());
   expect(await ink(auto), "the app's colour on black").toBeGreaterThan(0.7);
-  expect(layerOf(await rendered(), picked).fillColor, "the text on black").toBe(RED);
-  expect(layerOf(await rendered(), copy).fillColor, "the copy on black").toBe(RED);
-  expect(layerOf(await rendered(), "frame/model").fillColor, "the line on black").toBe(RED);
-  expect(layerOf(await rendered(), line).fillColor, "the line's copy on black").toBe(RED);
+  expect(leafOf(await rendered(), picked).fillColor, "the text on black").toBe(RED);
+  expect(leafOf(await rendered(), copy).fillColor, "the copy on black").toBe(RED);
+  expect(leafOf(await rendered(), "frame/model").fillColor, "the line on black").toBe(RED);
+  expect(leafOf(await rendered(), line).fillColor, "the line's copy on black").toBe(RED);
 });

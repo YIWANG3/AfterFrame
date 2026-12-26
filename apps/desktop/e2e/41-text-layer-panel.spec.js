@@ -9,22 +9,23 @@
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool } = require("./helpers/app");
+const { leafOf, putLayers, unplaced } = require("./helpers/document");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 let ctx;
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
-const layerById = async (id) => (await state()).layers.find((l) => l.id === id);
+const layerById = async (id) => leafOf(await state(), id);
 const addLayer = async (text) => {
-  const before = (await state()).layers.length;
+  const before = (await state()).leaves.length;
   const added = await ctx.window.evaluate((t) => window.__afterframeTest.addTextLayer(t), text);
-  await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(before + 1);
   return added.id;
 };
 const wrapper = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`);
 // Every test starts from "one text layer, selected": a failed test restarts
 // the worker with a fresh app, so nothing may rely on an earlier test's layer.
 async function ensureLayer(text = "Alpha") {
-  const existing = (await state()).layers.find((l) => l.type === "text");
+  const existing = (await state()).leaves.find((l) => l.type === "text");
   const id = existing ? existing.id : await addLayer(text);
   await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), id);
   await expect.poll(async () => (await state()).selectedIds).toEqual([id]);
@@ -98,18 +99,18 @@ test("what an undo took back in the middle of a drag stays taken back", async ()
   const at = await pageCentre(other);
   await drag(at, { x: at.x + 90, y: at.y - 60 });
   await rendered();
-  expect((await layerById(other)).x).toBeGreaterThan(before.x + 0.02);
+  expect((await layerById(other)).anchor.u).toBeGreaterThan(before.anchor.u + 0.02);
 
   const from = await pageCentre(dragged);
   await window.mouse.move(from.x, from.y);
   await window.mouse.down();
   await window.mouse.move(from.x + 20, from.y + 15, { steps: 3 });
   await window.keyboard.press("ControlOrMeta+z"); // the other one's drag
-  await expect.poll(async () => (await layerById(other)).x).toBe(before.x);
+  await expect.poll(async () => (await layerById(other)).anchor.u).toBe(before.anchor.u);
   await window.mouse.move(from.x + 45, from.y + 30, { steps: 3 });
   await window.mouse.up();
   await rendered();
-  expect(await layerById(other)).toMatchObject({ x: before.x, y: before.y });
+  expect((await layerById(other)).anchor).toEqual(before.anchor);
   expect((await pageCentre(dragged)).x - from.x).toBeGreaterThan(25); // and the drag went on
 
   for (const id of [dragged, other]) {
@@ -187,7 +188,7 @@ test("words typed in one text are kept, a step of their own, as another is doubl
   const { window } = ctx;
   const rendered = () => window.evaluate(() => window.__afterframeTest.waitForRender());
   const editor = (id) => wrapper(id).locator("[contenteditable]");
-  const said = async () => { await rendered(); const { layers } = await state(); return layers.map(({ text }) => text); };
+  const said = async () => { await rendered(); const { leaves: layers } = await state(); return layers.map(({ text }) => text); };
   // All of its words are selected as it is double-clicked: what is typed takes their place.
   const typeIn = async (id) => {
     await rendered();
@@ -260,13 +261,13 @@ test("a text's rows in the layers panel select, reorder by drag and delete", asy
     }
     await dst.dispatchEvent("drop", { dataTransfer: dt, clientX: dstBox.x + 30, clientY: dstBox.y + dstBox.height - 3 });
     await src.dispatchEvent("dragend", { dataTransfer: dt });
-    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([second, first]);
+    await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([second, first]);
 
     // Its row clicked, and Delete: a row has no delete button of its own.
     await panelRow(second).click();
     await expect.poll(async () => (await state()).selectedIds).toEqual([second]);
     await ctx.window.keyboard.press("Delete");
-    await expect.poll(async () => (await state()).layers.map((l) => l.id)).toEqual([first]);
+    await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([first]);
   });
 });
 
@@ -289,11 +290,11 @@ test("shift-click builds a multi-selection and the align bar centres it", async 
   await ctx.window.getByTitle("Center H", { exact: true }).click();
   await expect.poll(async () => {
     const s = await state();
-    const xs = s.layers.filter((l) => [first, second].includes(l.id)).map((l) => l.x);
-    return Math.abs(xs[0] - xs[1]);
+    const us = s.leaves.filter((l) => [first, second].includes(l.id)).map((l) => l.anchor.u);
+    return Math.abs(us[0] - us[1]);
   }).toBeLessThan(0.001);
   await ctx.window.evaluate((id) => window.__afterframeTest.deleteLayer(id), second);
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  await expect.poll(async () => (await state()).leaves.length).toBe(1);
 });
 
 test("the font dropdown filters and applies with Enter", async () => {
@@ -402,23 +403,21 @@ async function cropWithMargins(width, margin) {
     return Math.abs(s.cropRectRendered.width / s.imageRect.width - width);
   }, { timeout: 5_000 }).toBeLessThan(0.01);
   await ctx.window.evaluate((m) => window.__afterframeTest.setPad({ top: m, right: m, bottom: m, left: m }), margin);
-  await expect.poll(async () => (await state()).canvasPad?.left).toBe(margin);
+  await expect.poll(async () => (await state()).board.size.pad.left).toBe(margin);
   await openTool(ctx.window, "inspect");
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 }
 
-const textLayer = (id, patch) => ({
+// `x`, `y`: its middle, in fractions of the whole photo.
+const textLayer = (id, { x = 0.3, y = 0.5, ...patch } = {}) => ({
   id, type: "text", text: id, fontFamily: "Inter", fontSize: 70, fontWeight: 400, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
-  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, bgMode: "none",
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, bgMode: "none",
   strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
   shadow: false, shadowColor: "#000000", shadowX: 0, shadowY: 2, shadowBlur: 8, shadowOpacity: 60,
-  x: 0.3, y: 0.5, ...patch,
+  anchor: { u: x, v: y }, ...patch,
 });
 
-async function setLayers(layers) {
-  await ctx.window.evaluate((ls) => window.__afterframeTest.setTestLayers(ls), layers);
-  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
-}
+const setLayers = (layers) => putLayers(ctx.window, layers);
 
 const numberField = (section) => ctx.window.locator(`[data-editor-section="${section}"] input[type="number"]`).first();
 const sectionLabel = (section) => ctx.window.locator(`[data-editor-section="${section}"]`).getByText(section, { exact: true }).first();
@@ -435,19 +434,19 @@ async function clickInAndOut(section) {
 
 // What looking at a value must leave alone, every decimal of the layers too.
 async function editsSoFar() {
-  const { layers, historyLength, historyIndex } = await state();
-  return { layers, historyLength, historyIndex };
+  const { leaves, historyLength, historyIndex } = await state();
+  return { layers: leaves.map(unplaced), historyLength, historyIndex };
 }
 
 test("clicking into a text or a number field and out again changes nothing and keeps the redo", async () => {
   await cropWithMargins(0.6, 0.07);
   const layers = [
-    { id: "wash", type: "overlay", mode: "solid", color: "#000000", opacity: 10, edge: "bottom", coverage: 1 },
+    { id: "wash", type: "shape", mode: "solid", color: "#000000", opacity: 10, edge: "bottom", coverage: 1 },
     textLayer("one", { x: 0.21, y: 0.08, fontSize: 31 }),
     textLayer("two", { x: 0.37, y: 0.17, fontSize: 44, shadow: true, shadowX: 3, shadowY: 7 }),
     textLayer("three", { x: 0.19, y: 0.27, fontSize: 23, strokeEnabled: true, strokeWidth: 3 }),
     textLayer("four", { x: 0.41, y: 0.35, fontSize: 57, glow: true, glowBlur: 11 }),
-    { id: "mark", type: "sticker", stickerPath: SQUARE, naturalWidth: 1, naturalHeight: 1, scale: 0.03, x: 0.11, y: 0.83, rotation: 0, opacity: 100, zPosition: 1, shadowX: 1, shadowY: 8, shadowBlur: 13 },
+    { id: "mark", type: "image", src: SQUARE, natural: { w: 1, h: 1 }, scale: 0.03, anchor: { u: 0.11, v: 0.83 }, rotation: 0, opacity: 100, shadowX: 1, shadowY: 8, shadowBlur: 13 },
     textLayer("five", { x: 0.39, y: 0.8, fontSize: 37 }),
     // The one that is looked at. Its last line break is kept, too.
     textLayer("six", { text: "Harbour\n", x: 0.3, y: 0.55, fontSize: 70 }),
@@ -493,7 +492,7 @@ test("clicking into a text or a number field and out again changes nothing and k
   await size.fill("90");
   await size.press("Enter");
   await expect.poll(async () => (await layerById("six")).fontSize).not.toBe(70);
-  const { layers: edited } = await state();
+  const { layers: edited } = await editsSoFar();
   const { fontSize } = edited.find((l) => l.id === "six");
   expect(edited).toEqual(after.layers.map((l) => (l.id === "six" ? { ...l, fontSize } : l)));
 });
@@ -530,7 +529,7 @@ test("a stroke shown past its field's usual limit stays as it is until it is dra
 test("the slider takes a sticker shown past its usual range from where it is", async () => {
   // 0.4 of the photo's width is about 320 % of this output, over the usual 200.
   await cropWithMargins(0.12, 0.02);
-  await setLayers([{ id: "mark", type: "sticker", stickerPath: SQUARE, naturalWidth: 1, naturalHeight: 1, scale: 0.4, x: 0.06, y: 0.5, rotation: 0, opacity: 100, zPosition: 1 }]);
+  await setLayers([{ id: "mark", type: "image", src: SQUARE, natural: { w: 1, h: 1 }, scale: 0.4, anchor: { u: 0.06, v: 0.5 }, rotation: 0, opacity: 100 }]);
   await ctx.window.evaluate(() => window.__afterframeTest.selectLayers(["mark"]));
   await expect.poll(async () => (await state()).selectedIds).toEqual(["mark"]);
   const slider = ctx.window.locator('[data-editor-section="Transform"] input[type="range"]').first();

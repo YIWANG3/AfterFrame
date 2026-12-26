@@ -3,7 +3,7 @@ import fixture from "../../../../shared/fixtures/edit-document.json";
 import { createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
 import { componentFromBuiltin, componentId } from "./components";
 import {
-  MAX_GROUP_DEPTH, childrenOf, gathered, groupDepthOf, groupsAround, idsOn, isLockedIn, isShownIn, leafIdsOf, leavesOf, leavesOn, placeIn,
+  MAX_GROUP_DEPTH, childrenOf, gathered, groupDepthOf, groupsAround, isLockedIn, isShownIn, leafIdsOf, leavesOf, leavesOn, placeIn,
   shownLeaves, siblingsOf, toggled, topmost, withChildren, withoutEmptyGroups,
 } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -70,11 +70,6 @@ describe("where a node is", () => {
     expect(siblingsOf(DOC, "d")).toBe(childrenOf(DOC, "g2"));
     expect(idsOf(siblingsOf(DOC, "g3"))).toContain("under");
     for (const id of [BOARD_ID, "frame/model", "nope"]) expect(siblingsOf(DOC, id)).toEqual([]);
-  });
-
-  it("each side has the ids of all that is on it, a group's before those in it, but not the artboard's", () => {
-    expect(idsOn(DOC, "photo")).toEqual(["w1", "a", "g1", "b", "g2", "c", "d"]);
-    expect(idsOn(DOC, "board")).toEqual([PHOTO_ID, "under", "frame", "g3", "own", "g4", "mine", "w2"]);
   });
 
   it("a picture on the artboard, not in the photo's place, has no side of its own", () => {

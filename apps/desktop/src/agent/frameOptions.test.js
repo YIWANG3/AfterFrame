@@ -3,12 +3,12 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docEquals } from "../../shared/editDocument.mjs";
-import { createBlobStore } from "../components/editor/doc/blobStore";
+import { backgroundMode, setBackground, setPhotoStyle, setRatio } from "../components/editor/doc/canvasCommands";
 import { boardOf, photoOf } from "../components/editor/doc/commands";
-import { applyTemplate, frameOf, photoBgPatch, setMockup } from "../components/editor/doc/frameCommands";
-import { builtin, openBoard } from "../components/editor/doc/testing/boardEdit";
-import { EXIF, envOf, stubbedDocument } from "../components/editor/doc/testing/todaysFrame";
-import { createTransition } from "../components/editor/doc/transition";
+import { componentFromBuiltin } from "../components/editor/doc/components";
+import { applyTemplate, frameOf, setMockup } from "../components/editor/doc/frameCommands";
+import { opened } from "../components/editor/doc/testing/edit";
+import { EXIF, stubbedDocument } from "../components/editor/doc/testing/todaysFrame";
 import { MOCKUPS } from "../components/editor/mockups";
 import { DEFAULT_BG_BLUR } from "../components/editor/render/frameBackdrop";
 import { frameCameras, frameOptionsToCommands, hasFrameOptions } from "./frameOptions";
@@ -21,26 +21,23 @@ const S1 = { w: 6000, h: 4000 };
 const MARGINS = { top: 0.08, right: 0.08, bottom: 0.08, left: 0.08 };
 
 // The photo with a template on, as the panel puts it on.
-const framed = (id) => applyTemplate(openBoard({ s1: S1 }).doc, builtin(id), CANON);
+const framed = (id) => applyTemplate(opened({ s1: S1 }).live.doc, componentFromBuiltin({ id }), CANON);
 const options = (doc, given) => frameOptionsToCommands(doc, given, CANON);
 
-// The panel's: each step a change of the canvas it has (EO's recordCanvas, by way of the
-// transition), or a command of its own (the camera's).
-const transition = createTransition({ s1: S1, blobs: createBlobStore(), env: () => ({ ...envOf(EXIF["Canon R5"]), version: 1 }) });
-function panel(doc, ...steps) {
-  return steps.reduce((at, step) => {
-    if (typeof step !== "function") return setMockup(at, step.camera, CANON);
-    const state = transition.state(at);
-    return transition.writeState(at, { ...state, canvas: { ...state.canvas, ...step(state.canvas) } });
-  }, doc);
-}
-// The artboard section's buttons and sliders (ArtboardSection), and onCanvasBg's photoBgPatch.
-const swatch = (color) => (canvas) => photoBgPatch(canvas, { mode: "solid", color });
-const photoMode = (mode) => (canvas) => photoBgPatch(canvas, canvas.bg?.mode === mode ? canvas.bg
-  : { mode, ...(mode === "palette" ? {} : { blur: canvas.bg?.blur ?? DEFAULT_BG_BLUR }) });
-const blurSlider = (blur) => (canvas) => photoBgPatch(canvas, { ...canvas.bg, blur });
-const ratio = (aspect) => () => ({ aspect });
-const slider = (patch) => (canvas) => ({ photo: { ...{ radius: 0, shadow: 0, ...canvas.photo }, ...patch } });
+// The panel's: each step a command of the artboard's or the photo's, on the document the one
+// before it left.
+const panel = (doc, ...steps) => steps.reduce((at, step) => step(at), doc);
+// The artboard section's buttons and sliders (ArtboardSection), and the camera's menu.
+const camera = (id) => (doc) => setMockup(doc, { id }, CANON);
+const swatch = (color) => (doc) => setBackground(doc, { kind: "solid", color });
+const photoMode = (mode) => (doc) => {
+  const { fill } = boardOf(doc);
+  return setBackground(doc, backgroundMode(fill) === mode ? fill
+    : { kind: "derived", mode, ...(mode === "palette" ? {} : { blur: fill?.blur ?? DEFAULT_BG_BLUR }) });
+};
+const blurSlider = (blur) => (doc) => setBackground(doc, { ...boardOf(doc).fill, blur });
+const ratio = (aspect) => (doc) => setRatio(doc, aspect);
+const slider = (patch) => (doc) => setPhotoStyle(doc, { radius: 0, shadow: 0, ...photoOf(doc).style, ...patch });
 const corner = (radius) => slider({ radius });
 const shadow = (value) => slider({ shadow: value });
 
@@ -70,8 +67,8 @@ describe("frameOptionsToCommands", () => {
       ["blur-card", { background: "#ffffff", photoCorner: 0 }, [swatch("#ffffff"), corner(0)]],
       ["blur-story", { ratio: "none" }, [ratio(null)]],
       ["palette-card", { background: "#000000" }, [swatch("#000000")]],
-      ["camera-screen", { camera: other, background: "#ffffff" }, [{ camera: { id: other } }, swatch("#ffffff")]],
-      ["camera-screen", { camera: "auto" }, [{ camera: { id: "auto" } }]],
+      ["camera-screen", { camera: other, background: "#ffffff" }, [camera(other), swatch("#ffffff")]],
+      ["camera-screen", { camera: "auto" }, [camera("auto")]],
     ];
     for (const [id, given, steps] of cases) {
       const doc = framed(id);

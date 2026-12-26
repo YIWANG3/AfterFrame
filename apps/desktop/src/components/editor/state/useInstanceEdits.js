@@ -5,6 +5,8 @@
 // once (detachAll).
 
 import { useMemo } from "react";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
+import { layOutColoured } from "../doc/boardLayout";
 import { isTaken } from "../doc/commands";
 import {
   componentOf, deletedElementsOf, detachableOf, detachedIn, detachElement, detachFrame, frameOf, restoreAll, restoreElement, restoreFields,
@@ -12,10 +14,8 @@ import {
 } from "../doc/frameCommands";
 import { kindOf } from "../doc/layerCommands";
 import { resolveArtboard } from "../doc/layout";
-import { FRAME_ID } from "../doc/legacy";
 import { changedFieldsOf, changedGroupsOf, changesOf, isChanged } from "../doc/overrides";
 import { elementKeys } from "../doc/resolveInstance";
-import { layOutColoured } from "../doc/transition";
 import { templateName } from "../layers/layerLabels";
 import { newGroupId } from "../textState";
 

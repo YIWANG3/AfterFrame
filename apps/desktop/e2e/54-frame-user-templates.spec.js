@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards, openTool, insert, insertText, panelOf } = require("./helpers/app");
+const { atPhoto, leafOf, putLayers } = require("./helpers/document");
 const { readRaw, difference } = require("./helpers/pixels");
 
 let app, window, userDataDir, mcpPort;
@@ -82,9 +83,9 @@ test("the author set in Settings is what the artboard's Photo info › Author wr
 
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   await window.locator("[data-token='author']").click();
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain(AUTHOR);
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain(AUTHOR);
 });
 
 test("a preset plus your own text saves as a template that keeps where each part came from", async () => {
@@ -121,25 +122,25 @@ test("in the layers panel the photo's text is the photo's and the template's are
   await openTool(window, "artboard");
   const [tpl] = await templates();
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   // Each of its layers knows its place in the template.
-  expect((await editorState()).layers.filter((l) => l.fromPreset).map((l) => [l.presetId, l.presetKey]))
+  expect((await editorState()).leaves.filter((l) => l.kind !== "attached").map((l) => [l.template, l.element]))
     .toEqual(tpl.layers.map((_, i) => [tpl.id, `l${i}`]));
   // The layers panel lists the photo's text under the photo, and the template's under its
   // row, opened.
   await openTool(window, "inspect");
-  const { layers } = await editorState();
+  const { leaves: layers } = await editorState();
   const photoText = layers.find((l) => l.text === "On the photo");
   await withLayersPanel(async () => {
     await expect(panelRow(photoText.id)).toHaveAttribute("data-layer-parent", "photo");
     const instance = await openInstanceRow();
-    for (const { id } of layers.filter((l) => l.presetId === tpl.id)) await expect(panelRow(id)).toHaveAttribute("data-layer-parent", instance);
+    for (const { id } of layers.filter((l) => l.template === tpl.id)) await expect(panelRow(id)).toHaveAttribute("data-layer-parent", instance);
   });
   // Another template, then no frame at all: the photo's text is still there.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-dark"));
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("On the photo");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("On the photo");
   await window.evaluate(() => window.__afterframeTest.clearFramePreset());
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toEqual(["On the photo"]);
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toEqual(["On the photo"]);
   await closeEditor(window);
 });
 
@@ -149,11 +150,11 @@ test("in the layers panel the photo's text is the photo's and the template's are
 test("a click on a frame's text selects it; its row is shown, and it stays selected over the templates' page", async () => {
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   const before = await editorState();
   expect(before.selectedIds).toEqual([]);
-  const model = before.layers.find((l) => l.text === "Canon EOS R6 Mark II");
-  expect([model.fromPreset, model.presetKey]).toEqual([true, "model"]);
+  const model = before.leaves.find((l) => l.text === "Canon EOS R6 Mark II");
+  expect([model.kind !== "attached", model.element]).toEqual([true, "model"]);
 
   await withLayersPanel(async () => {
     await window.locator(`[data-editor-layer-wrapper="${model.id}"]`).locator("div").first().click();
@@ -178,7 +179,7 @@ test("a click on a frame's text selects it; its row is shown, and it stays selec
   const copied = await rendered();
   await window.keyboard.press("ControlOrMeta+c");
   await window.keyboard.press("ControlOrMeta+v");
-  await expect.poll(async () => (await editorState()).layers.length).toBe(copied.layers.length + 1);
+  await expect.poll(async () => (await editorState()).leaves.length).toBe(copied.leaves.length + 1);
   await expect.poll(async () => (await editorState()).selectedIds).not.toEqual([model.id]);
   const pasted = await rendered();
   expect(pasted.selectedIds).toHaveLength(1);
@@ -186,7 +187,7 @@ test("a click on a frame's text selects it; its row is shown, and it stays selec
   expect(id).not.toMatch(/^frame\//);
   expect(pasted.attachedLayers).toEqual(copied.attachedLayers);
   expect(pasted.artboardLayers.find((l) => l.id === id)?.kind).toBe("own");
-  expect(pasted.layers.find((l) => l.id === id)).toMatchObject({ text: "Canon EOS R6 Mark II", fromPreset: true, presetKey: null });
+  expect(leafOf(pasted, id)).toMatchObject({ text: "Canon EOS R6 Mark II", kind: "own", element: null });
   await closeEditor(window);
 });
 
@@ -195,7 +196,7 @@ test("a click on a frame's text selects it; its row is shown, and it stays selec
 test("with a frame on, a text on the photo is picked and dragged, and an undo puts it back", async () => {
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
   await window.evaluate(() => window.__afterframeTest.selectLayers([]));
@@ -204,7 +205,7 @@ test("with a frame on, a text on the photo is picked and dragged, and an undo pu
   await box.click();
   await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
 
-  const at = (s) => s.layers.find((l) => l.id === id);
+  const at = (s) => leafOf(s, id).anchor;
   const before = await rendered();
   const { x, y, width, height } = await box.boundingBox();
   await window.mouse.move(x + width / 2, y + height / 2);
@@ -213,15 +214,15 @@ test("with a frame on, a text on the photo is picked and dragged, and an undo pu
   await window.mouse.up();
   await expect.poll(async () => (await editorState()).historyIndex).toBe(before.historyIndex + 1);
   const moved = await rendered();
-  expect(at(moved).x).toBeGreaterThan(at(before).x);
-  expect(at(moved).y).toBeGreaterThan(at(before).y);
+  expect(at(moved).u).toBeGreaterThan(at(before).u);
+  expect(at(moved).v).toBeGreaterThan(at(before).v);
   expect(moved.attachedLayers).toContain(id);
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await editorState()).historyIndex).toBe(before.historyIndex);
   const back = await rendered();
-  expect(at(back).x).toBeCloseTo(at(before).x, 9);
-  expect(at(back).y).toBeCloseTo(at(before).y, 9);
+  expect(at(back).u).toBeCloseTo(at(before).u, 9);
+  expect(at(back).v).toBeCloseTo(at(before).v, 9);
   await closeEditor(window);
 });
 
@@ -231,7 +232,7 @@ test("with a frame on, a text on the photo is picked and dragged, and an undo pu
 test("in the layers panel a template's elements are not dragged; the user's own and the template are", async () => {
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   const ownIds = async () => (await editorState()).artboardLayers.filter((l) => l.kind === "own").map((l) => l.id);
   for (const count of [1, 2]) {
     await openTool(window, "artboard"); // the first is selected, and its panel shown
@@ -260,7 +261,7 @@ test("in the layers panel a template's elements are not dragged; the user's own 
       await panelRow(source).dispatchEvent("dragend", { dataTransfer });
     }
     const before = await rendered();
-    const ids = (s) => s.layers.map((l) => l.id);
+    const ids = (s) => s.leaves.map((l) => l.id);
     const ownOrder = (s) => ids(s).filter((id) => id === first || id === second);
     const templateOrder = (s) => ids(s).filter((id) => id.startsWith("frame/"));
     const [under, over] = ownOrder(before); // the panel shows the one over the other above it
@@ -300,12 +301,12 @@ test("a text styled on the photo is the look the next one starts from", async ()
   await search.fill("Space Mono");
   await search.press("ArrowDown");
   await search.press("Enter");
-  await expect.poll(async () => (await editorState()).layers.find((l) => l.id === id).fontFamily).toBe("Space Mono");
+  await expect.poll(async () => (await editorState()).leaves.find((l) => l.id === id).fontFamily).toBe("Space Mono");
 
-  const had = new Set((await editorState()).layers.map((l) => l.id));
+  const had = new Set((await editorState()).leaves.map((l) => l.id));
   await insertText(window);
-  await expect.poll(async () => (await editorState()).layers.length).toBe(had.size + 1);
-  const added = (await editorState()).layers.find((l) => !had.has(l.id));
+  await expect.poll(async () => (await editorState()).leaves.length).toBe(had.size + 1);
+  const added = (await editorState()).leaves.find((l) => !had.has(l.id));
   expect([added.text, added.fontFamily]).toEqual(["Text", "Space Mono"]);
   await closeEditor(window);
 });
@@ -331,11 +332,11 @@ test("after a restart the template is still there, and renaming keeps its id", a
 test("on a portrait photo from another camera the template is re-resolved and saved at full size", async () => {
   const [tpl] = await templates();
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
-  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("CFV 100C/907X");
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("CFV 100C/907X");
   const state = await editorState();
-  expect(state.layers.map((l) => l.text)).toContain(AUTHOR);
-  expect(state.layers.map((l) => l.text)).not.toContain("Canon EOS R6 Mark II");
-  expect(state.canvasPad.bottom).toBeCloseTo(tpl.canvas.pad.bottom, 6);
+  expect(state.leaves.map((l) => l.text)).toContain(AUTHOR);
+  expect(state.leaves.map((l) => l.text)).not.toContain("Canon EOS R6 Mark II");
+  expect(state.board.size.pad.bottom).toBeCloseTo(tpl.canvas.pad.bottom, 6);
 
   // Saved at the photo's own size, the bar added below it.
   const outPath = path.join(tmp, "portrait-framed.jpg");
@@ -386,16 +387,14 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
   // Settings is still open.
   await window.keyboard.press("Escape");
   await expect(window.locator("[data-settings-overlay]")).toHaveCount(0);
-  // 2400 px wide: the sticker 240 px, its shadow 96/1920 of that, 120 px.
+  // 2400×1600: the sticker 0.15 of the short side, 240 px, its shadow 144/1920 of it, 120 px.
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.setPad({ top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }));
-  await window.evaluate((sticker) => {
-    const shared = { fromPreset: true, opacity: 100, rotation: 0, zPosition: 1 };
-    window.__afterframeTest.setTestLayers([
-      { ...shared, id: "glow-text", type: "text", text: "Glow", fontFamily: "Inter", fontSize: 100, fontWeight: 600, align: "center", fillMode: "solid", fillColor: "#202020", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 0, shadowBlur: 0, glow: true, glowColor: "#00a000", glowOpacity: 100, glowBlur: 48, glowIntensity: 1, x: 0.25, y: 1.3 },
-      { ...shared, id: "shadow-sticker", type: "sticker", stickerPath: sticker, naturalWidth: 64, naturalHeight: 64, scale: 0.1, shadow: true, shadowColor: "#0000ff", shadowOpacity: 100, shadowX: 0, shadowY: 96, shadowBlur: 0, glow: false, glowBlur: 24, outlineWidth: 0, x: 0.5, y: 1.3 },
-    ]);
-  }, stickerPath);
+  const shared = { opacity: 100, rotation: 0 };
+  await putLayers(window, [
+    { ...shared, id: "glow-text", type: "text", text: "Glow", fontFamily: "Inter", fontSize: 150, fontWeight: 600, align: "center", fillMode: "solid", fillColor: "#202020", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, shadow: false, shadowX: 0, shadowY: 0, shadowBlur: 0, glow: true, glowColor: "#00a000", glowOpacity: 100, glowBlur: 72, glowIntensity: 1, at: await atPhoto(window, 0.25, 1.3) },
+    { ...shared, id: "shadow-sticker", type: "image", src: stickerPath, natural: { w: 64, h: 64 }, height: 0.15, shadow: true, shadowColor: "#0000ff", shadowOpacity: 100, shadowX: 0, shadowY: 144, shadowBlur: 0, glow: false, glowBlur: 36, outlineWidth: 0, at: await atPhoto(window, 0.5, 1.3) },
+  ]);
   // Its hit box, and the layer canvas has drawn it (R5's C4).
   await expect(window.locator('[data-editor-layer-wrapper="shadow-sticker"] > div').first()).toBeVisible();
   await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.nodes.some((node) => node.id === "shadow-sticker" && node.drawn) ?? false)).toBe(true);
@@ -432,16 +431,18 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
   // 2064×2400: the short side is 2064 px, not 1600.
   await openArtboardOn(PORTRAIT);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
-  const layerOf = async (type) => (await editorState()).layers.find((l) => l.type === type);
+  const layerOf = async (type) => (await editorState()).leaves.find((l) => l.type === type);
   await expect.poll(async () => (await layerOf("text"))?.text).toBe("Glow");
   const text = await layerOf("text");
   expect(text.glow).toBe(true);
-  // 100/1920 of 2400 px is 125 px, on a short side of 1600 px; here that is
-  // 161.25 px of 2064, 150/1920 of the photo's width.
-  expect(Math.abs(text.fontSize - 150)).toBeLessThan(0.5); // the preview is measured in whole px
-  expect(text.glowBlur / text.fontSize).toBeCloseTo(48 / 100, 6);
-  const sticker = await layerOf("sticker");
-  expect(sticker.shadowY / (sticker.scale * 1920)).toBeCloseTo(0.5, 6);
+  // 150/1920 of a short side of 1600 px is 125 px; here, of 2064 px, that is
+  // 161.25 px, 150/1920 of the photo's width, which is the short side here.
+  const { size, photo } = await window.evaluate(() => window.__afterframeTest.getLayout());
+  expect(Math.abs(text.fontSize / photo.w - 150)).toBeLessThan(0.5);
+  expect(text.glowBlur / text.fontSize).toBeCloseTo(72 / 150, 6);
+  const sticker = await layerOf("image");
+  // Against the width it is laid out at: its height is only what the template says.
+  expect(sticker.shadowY / (sticker.box.w * size.w * 1920)).toBeCloseTo(0.5, 6);
   const there = await savedColumn("shadow-portrait.png");
   expect(there.red).toBeGreaterThan(here.red * (2064 / 1600) - 4);
   expect(there.red).toBeLessThan(here.red * (2064 / 1600) + 4);
@@ -480,10 +481,10 @@ test("a template saved on a black ground gives light text where it is put on, in
   await closeEditor(window);
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
-  const modelColor = async () => (await editorState()).layers.find((l) => l.text === "Canon EOS R6 Mark II")?.fillColor ?? null;
+  const modelColor = async () => (await editorState()).leaves.find((l) => l.text === "Canon EOS R6 Mark II")?.fillColor ?? null;
   await expect.poll(modelColor).toBe("#1a1a1a");
   await window.locator('[data-bg-color="#000000"]').click();
-  await expect.poll(async () => (await editorState()).canvasBg?.color).toBe("#000000");
+  await expect.poll(async () => (await editorState()).board.fill?.color).toBe("#000000");
   await expect.poll(modelColor).toBe("#f4f4f4");
 
   await window.locator("[data-save-frame-template]").click();
@@ -504,7 +505,7 @@ test("a template saved on a black ground gives light text where it is put on, in
   const cell = window.locator(`[data-frame-template="${tpl.id}"] > button`).first();
   await expect(cell).toBeVisible();
   await cell.click();
-  await expect.poll(async () => (await editorState()).layers.find((l) => l.text === "CFV 100C/907X")?.fillColor ?? null).toBe("#f4f4f4");
+  await expect.poll(async () => (await editorState()).leaves.find((l) => l.text === "CFV 100C/907X")?.fillColor ?? null).toBe("#f4f4f4");
   // A JPEG at the editor's quality, as apply_frame saves.
   const framed = path.join(tmp, "on-black.jpg");
   await window.evaluate((p) => window.__afterframeTest.saveAs(p), framed);
@@ -531,14 +532,14 @@ test("a template saved with an inner border has it on another photo, in the edit
   if (await window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(window);
   await openArtboardOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-inner-gold"));
-  await expect.poll(async () => (await editorState()).canvasPhoto?.innerBorderWidth).toBe(18);
+  await expect.poll(async () => (await editorState()).photo.style?.innerBorderWidth).toBe(18);
   await openTool(window, "image"); // its width is the photo's
   const width = window.getByTestId("frame-photo-inner-border");
   await expect(width).toHaveValue("18");
   await width.fill("60");
   await width.dispatchEvent("pointerup");
   const line = { innerBorderWidth: 60, innerBorderColor: "#f5d45b", innerBorderSides: ["bottom"] };
-  await expect.poll(async () => (await editorState()).canvasPhoto).toEqual({ radius: 0, shadow: 0, ...line });
+  await expect.poll(async () => (await editorState()).photo.style).toEqual({ radius: 0, shadow: 0, ...line });
 
   await openTool(window, "artboard");
   await window.locator("[data-save-frame-template]").click();
@@ -564,7 +565,7 @@ test("a template saved with an inner border has it on another photo, in the edit
   };
   await openArtboardOn(PORTRAIT);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
-  await expect.poll(async () => (await editorState()).canvasPhoto).toEqual({ radius: 0, shadow: 0, ...line });
+  await expect.poll(async () => (await editorState()).photo.style).toEqual({ radius: 0, shadow: 0, ...line });
   const saved = path.join(tmp, "gold-line.png");
   await window.evaluate((p) => window.__afterframeTest.saveAs(p), saved);
   const inEditor = await gold(saved);

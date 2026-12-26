@@ -1,18 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   DEFAULT_FEATHER, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, deepFreeze, docEquals, findNode, validateDoc,
 } from "../../../../shared/editDocument.mjs";
-import { BASE_STATE } from "../state/editorStateModel";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { createBlobStore } from "./blobStore";
 import {
   addAttached, boardOf, featherOf, mapAttached, patchBoard, patchFeather, patchPhoto, photoOf, removeNode, reorderChildren, setGeometry, setNodeFields,
   setOcclusion,
 } from "./commands";
-import { docFromLegacy } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
-import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
-import { createTransition } from "./transition";
 
 const S1 = { w: 6000, h: 4000 };
 
@@ -261,8 +255,7 @@ describe("the depth's softness", () => {
   });
 });
 
-// The panel's "behind the subject" of a node hidden from the layers' array (U2): what the
-// tools do with v1's zPosition, as a command.
+// The panel's "behind the subject".
 describe("setOcclusion", () => {
   const behind = (z) => ({ mask: "depth", invert: false, z });
   const occlusionOf = (doc, id) => node(doc, id).occlusion;
@@ -313,33 +306,6 @@ describe("setOcclusion", () => {
     const doc = framed();
     for (const id of ["f", PHOTO_ID, "nothing"]) expect(() => setOcclusion(doc, id, 0.4)).toThrow(RangeError);
     for (const z of [-0.1, 1.2, Number.NaN, "0.4", null]) expect(() => setOcclusion(doc, "a", z)).toThrow(RangeError);
-  });
-
-  describe("as today's tools write it (transition.writeLayers)", () => {
-    beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
-    afterAll(() => vi.unstubAllGlobals());
-
-    const ENV = Object.freeze({ ...envOf(EXIF["Canon R5"]), version: 1 });
-    const LAYERS = [
-      createDefaultLayer({ id: "t", text: "t", x: 0.3, y: 0.6, fontSize: 120 }),
-      createStickerLayer({ stickerPath: "/cat.png", naturalWidth: 900, naturalHeight: 600, sourceLabel: "c" }, { id: "s", x: 0.7, y: 0.4, scale: 0.2 }),
-      createOverlayLayer({ id: "w", sourceLabel: "w", edge: "left", coverage: 0.4 }),
-    ];
-
-    it.each([["t"], ["s"], ["w"]])("is the same document: %s", (id) => {
-      const blobs = createBlobStore();
-      const T = createTransition({ s1: S1, blobs, env: () => ENV });
-      const doc = deepFreeze(docFromLegacy({ editorState: BASE_STATE, layers: LAYERS }, { s1: S1, blobs, env: ENV }));
-      const v1 = (from, z) => T.writeLayers(from, T.layers(from).map((layer) => (layer.id === id ? { ...layer, zPosition: z } : layer)), from);
-      let mine = doc;
-      let theirs = doc;
-      for (const z of [0.4, 0, 0.7, 1]) {
-        mine = deepFreeze(setOcclusion(mine, id, z));
-        theirs = deepFreeze(v1(theirs, z));
-        expect(docEquals(mine, theirs), `${id} at ${z}`).toBe(true);
-      }
-      expect(docEquals(mine, doc)).toBe(true);
-    });
   });
 });
 

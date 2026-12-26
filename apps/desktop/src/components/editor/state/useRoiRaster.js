@@ -10,15 +10,16 @@
 // or turning the photo makes nothing: the raster only goes somewhere else on screen.
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { decodeWithin, getSourceDimensions } from "../render/canvasHelpers";
 import { createRoiStore, planRoi, renderRoi, roiCovers, roiServes } from "../render/roiRaster";
 
 const SETTLE_MS = 150;
 
 // `active`: the tool shows what is saved. `source` is the decoded photo,
-// `previewSource` the preview made of it; the rest is the edit, and `viewTransform`
-// only says that the view moves.
+// `previewSource` the preview made of it, `geometry` the photo's as the raster is cut
+// (render/editOf.js clampedGeometry), the same object for as long as it says the same;
+// `viewTransform` only says that the view moves.
 //
 // → { roi, frames }
 //   roi     what stands in for the preview, the same object for as long as it is the
@@ -30,19 +31,13 @@ const SETTLE_MS = 150;
 //   kept    the last raster made of this photo, as `roi` is, whether active or not: the
 //           split tool draws from it where it covers the content and is dense enough
 //           (useSplitPicture). Null where there is none, or it has been let go of
-export function useRoiRaster({
-  open, active, busy, source, previewSource, viewTransform,
-  quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
-}) {
+export function useRoiRaster({ open, active, busy, source, previewSource, viewTransform, geometry }) {
   const frames = useMemo(() => {
     if (!active || !source) return null;
     const { width, height } = getSourceDimensions(source);
     if (!width || !height) return null;
-    return makeFrames(
-      geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }),
-      { s1: { w: width, h: height } },
-    );
-  }, [active, source, quarterTurns, flipX, flipY, freeAngle, normalizedCrop]);
+    return makeFrames(geometry, { s1: { w: width, h: height } });
+  }, [active, source, geometry]);
   const plan = useMemo(
     () => (frames && previewSource ? planRoi({ source, frames, previewScale: previewSource.width / frames.s1.w }) : null),
     [frames, source, previewSource],

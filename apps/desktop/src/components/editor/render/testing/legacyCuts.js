@@ -2,10 +2,10 @@
 // renderPlan.js: latticeOf's cut, pictureCutOf), frozen: the canvas save's (contentRect,
 // getOutputDimensions) and the preview's (previewCutRect, previewContentRect,
 // getContentDims), as render/renderContent.js and imageMath.js had them. What the frozen
-// save and draft are made with (legacySave.js, todaysDraft.js), and what the plan's are
-// compared with. And the margins the view was fitted by, worked out of a state on the
-// preview's pixels (laidOut): what a document's layout has in the margins, but for the
-// rounding of those. Only tests import this.
+// draft is made with (todaysDraft.js), and what the plan's are compared with. And the
+// margins the view was fitted by, worked out of a crop on the preview's pixels (laidOut):
+// what a document's layout has in the margins, but for the rounding of those. Only tests
+// import this.
 
 import { steady } from "../../../../utils/math";
 import { getNormalizedCrop, resolveCanvasPad } from "../../imageMath";
@@ -50,10 +50,11 @@ export function getContentDims(transformedPreview, crop) {
   };
 }
 
-/** A state with the margins it comes to on this preview, as editorView's placeEdit has them. */
-export function laidOut(state, transformedPreview) {
-  const { width, height } = getContentDims(transformedPreview, getNormalizedCrop(state));
-  return { ...state, pad: resolveCanvasPad(state.canvas, width, height) };
+/** What editorView's placeEdit is given of a crop, { crop, angle, canvas }: with the margins it
+ *  comes to on this preview. */
+export function laidOut({ crop, angle, canvas }, transformedPreview) {
+  const { width, height } = getContentDims(transformedPreview, getNormalizedCrop({ crop, freeAngle: angle }));
+  return { crop, angle, pad: resolveCanvasPad(canvas, width, height) };
 }
 
 /** The content expanded by `pad` margins (fractions of its short edge); without margins

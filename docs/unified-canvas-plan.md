@@ -114,7 +114,7 @@
 > 今天逐像素一致;任何输出变化都是单独、可审查的提交,不是重构的副作用。
 
 ### Phase 1 — 可扩展画布(地基,pad=0 时零变化)
-- `editorStateModel` 增 `canvas: { pad:{t,r,b,l}, bg }`(默认全 0 / 透明)。
+- `editorStateModel` 增 `canvas: { pad:{t,r,b,l}, bg }`(默认全 0 / 透明)。（后来编辑换成一份图层文档，留白和底色是画板的 `size.pad`、`fill`，没有这个模块了，见 [edit-document.md](edit-document.md)。）
 - `imageMath` / `useEditorViewport`:`placement`/`imageRect` 从「照片铺满视口」改为
   「**输出矩形**铺满视口,照片是其中子矩形」。`pad=0` → 输出 === 照片,**几何不变**。
 - `TextCanvas` + `pointFromClient`:坐标基准从 `imageRect` 换成**输出矩形**。

@@ -164,7 +164,7 @@ test("with nothing edited there is nothing to overwrite", async () => {
   // A question coming up after all would be over the button pressed next.
   await window().keyboard.press("ControlOrMeta+s");
   await window().getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   await expect(question()).toHaveCount(0);
   await expect(overwriteButton()).toBeEnabled();
   expect(fs.readFileSync(photo).equals(original)).toBe(true);
@@ -179,7 +179,7 @@ test("it asks first, and Cancel leaves the file as it was", async () => {
   await expect(question()).toHaveCount(1);
   await window().keyboard.press("Escape");
   await expect(question()).toHaveCount(0);
-  expect((await state()).flipX).toBe(true); // the editor is still there, with the edit
+  expect((await state()).photo.geometry.orient.flop).toBe(true); // the editor is still there, with the edit
 
   await overwriteButton().click();
   await question().getByRole("button", { name: "Cancel" }).click();
@@ -192,7 +192,7 @@ test("it asks first, and Cancel leaves the file as it was", async () => {
 test("Overwrite writes the edit into the same file, and it stays the same photo", async () => {
   test.setTimeout(90_000);
   await window().evaluate(() => window.__afterframeTest.setAspect("1:1"));
-  await expect.poll(async () => (await state()).aspectKey).toBe("1:1");
+  await expect.poll(async () => (await state()).photo.geometry.aspect).toBe("1:1");
   await window().evaluate(() => window.__afterframeTest.waitForRender());
   await overwriteButton().click();
   await question().getByRole("button", { name: "Overwrite" }).click();
@@ -215,7 +215,7 @@ test("Overwrite writes the edit into the same file, and it stays the same photo"
 
 test("the editor goes on: layers, undo, and another overwrite that does not ask", async () => {
   test.setTimeout(150_000);
-  expect(await state()).toMatchObject({ flipX: true, aspectKey: "1:1" });
+  expect(await state()).toMatchObject({ photo: { geometry: { orient: { flop: true }, aspect: "1:1" } } });
   // Nothing new: the key neither asks nor writes.
   const written = fs.statSync(photo).mtimeMs;
   await window().keyboard.press("ControlOrMeta+s");
@@ -235,7 +235,7 @@ test("the editor goes on: layers, undo, and another overwrite that does not ask"
   await step("undo");
   await step("undo");
   await step("undo");
-  expect(await state()).toMatchObject({ flipX: false, aspectKey: "free", layers: [] });
+  expect(await state()).toMatchObject({ photo: { geometry: { orient: { flop: false }, aspect: "free" } }, leaves: [] });
   await overwriteButton().click();
   await expectSaved();
   expect(await look(photo)).toBe("whole, as it was");
@@ -244,7 +244,7 @@ test("the editor goes on: layers, undo, and another overwrite that does not ask"
   await step("redo");
   await step("redo");
   await step("redo");
-  expect((await state()).layers.map((layer) => layer.text)).toEqual(["AB"]);
+  expect((await state()).leaves.map((layer) => layer.text)).toEqual(["AB"]);
   await overwriteButton().click();
   await expectSaved();
   expect(await look(photo)).toBe("square, mirrored");
@@ -275,7 +275,7 @@ test("closed, it leaves no copy, and the library shows the photo as it is now", 
 
 test("opened again it starts from the file, and asks again", async () => {
   await editInGrid(assetId);
-  expect(await state()).toMatchObject({ flipX: false, layers: [] });
+  expect(await state()).toMatchObject({ photo: { geometry: { orient: { flop: false } } }, leaves: [] });
   await expect(overwriteButton()).toBeDisabled();
   // Through the canvas, which draws the picture the editor has: not one
   // Chromium remembers from before.
@@ -297,7 +297,7 @@ test("what is saved next to an overwrite is of the photo as it was, too", async 
   try {
     await editInGrid(assetId);
     await window().getByRole("button", { name: /Flip H/i }).click();
-    await expect.poll(async () => (await state()).flipX).toBe(true);
+    await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
     await overwriteButton().click();
     await question().getByRole("button", { name: "Overwrite" }).click();
     await expectSaved();
@@ -388,7 +388,7 @@ test("a photo that an overwrite takes out of the filter is edited on", async () 
   await expect(saveAsButton()).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window(), { preview: true });
   await window().getByRole("button", { name: "90° R" }).click();
-  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
   await overwriteButton().click();
   await question().getByRole("button", { name: "Overwrite" }).click();
   await expectSaved();
@@ -399,7 +399,7 @@ test("a photo that an overwrite takes out of the filter is edited on", async () 
   // lightbox would have another one, and the details are the new file's.
   await expect(shown).toHaveCount(0, { timeout: 15_000 });
   await expect(saveAsButton()).toBeVisible();
-  expect((await state()).quarterTurns).toBe(1);
+  expect((await state()).photo.geometry.orient.q).toBe(1);
   await expect(lightbox()).toHaveCount(0);
   const details = window().locator("[data-inspector-variant='panel']");
   await expect(details.getByTestId("inspector-asset-title")).toHaveText(LONG_NAME);
@@ -418,7 +418,7 @@ test("a photo another program wrote meanwhile is not overwritten, and the editor
   await dismissToasts();
   await editInGrid(assetId);
   await window().getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   const theirs = await sharp(original).resize(300, 200).jpeg().toBuffer();
   fs.writeFileSync(photo, theirs);
   await overwriteButton().click();
@@ -437,7 +437,7 @@ test("a photo another program wrote meanwhile is not overwritten, and the editor
   // Opened again, it is the photo to edit.
   await editInGrid(assetId);
   await window().getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   await overwriteButton().click();
   await question().getByRole("button", { name: "Overwrite" }).click();
   await expectSaved();
@@ -491,7 +491,7 @@ test("a HEIC can't be overwritten: the Save key opens the save panel", async () 
   await editInGrid((await rows()).find((r) => r.stem === "IMG_4021").asset_id);
   await dismissToasts();
   await window().getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   await expect(overwriteButton()).toBeDisabled();
   await expect(overwriteButton()).toHaveAttribute("title", "Only JPEG, PNG and WebP files can be overwritten");
   await window().keyboard.press("ControlOrMeta+s");
@@ -511,7 +511,7 @@ test("a repaint after an overwrite, and the compare with it, are of the photo as
   await editInGrid(assetId);
   expect(await look(photo)).toBe("whole, mirrored");
   await window().getByRole("button", { name: /Flip H/i }).click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   await overwriteButton().click();
   await question().getByRole("button", { name: "Overwrite" }).click();
   await expectSaved();
@@ -588,7 +588,7 @@ test("a frame with the author's name, the name changed in the profile, is someth
     await window().evaluate(() => window.__afterframeTest.waitForRender());
     const s = await state();
     const own = s.artboardLayers.find(({ kind }) => kind === "own");
-    return own ? { text: s.layers.find((l) => l.id === own.id)?.text, box: own.box } : null;
+    return own ? { text: s.leaves.find((l) => l.id === own.id)?.text, box: own.box } : null;
   };
   // How much of `box` is another shade in one picture than in the other.
   const changedIn = async (a, b, box) => {

@@ -15,6 +15,7 @@ const {
   launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks, pickTool,
   wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
+const { isCameraLogo, putLayers } = require("./helpers/document");
 const { readRaw, difference, markCentroid, meanOf, pixelAt } = require("./helpers/pixels");
 const { resizedRaw } = require("./helpers/parity");
 const { writeSyntheticDng } = require("./helpers/images");
@@ -172,17 +173,17 @@ async function dragCorner(dx = -90, dy = -45) {
 async function turnMirrorStraightenCrop() {
   await openTool(ctx.window, "crop");
   await button("90° R").click();
-  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
   await button("Flip H").click();
-  await expect.poll(async () => (await state()).flipX).toBe(true);
+  await expect.poll(async () => (await state()).photo.geometry.orient.flop).toBe(true);
   // The ruler: 600 px over ±45°, so +47 px is 7°.
   const zero = middleOf(await ctx.window.getByTestId("angle-ruler").boundingBox());
   await drag(zero, { x: zero.x + 47, y: zero.y });
-  await expect.poll(async () => (await state()).freeAngle).toBeCloseTo(7, 0);
-  const { crop } = await state();
+  await expect.poll(async () => (await state()).photo.geometry.angle).toBeCloseTo(7, 0);
+  const { photo: { geometry: { crop } } } = await state();
   const corner = middleOf(await ctx.window.locator('[data-crop-handle="se"]').boundingBox());
   await drag(corner, { x: corner.x - 60, y: corner.y - 30 });
-  await expect.poll(async () => (await state()).crop.w).toBeLessThan(crop.w - 0.02);
+  await expect.poll(async () => (await state()).photo.geometry.crop.w).toBeLessThan(crop.w - 0.02);
   await backdoor("waitForRender");
 }
 
@@ -218,18 +219,18 @@ function expectTiled(windows, board) {
   expect(windows[0].top + windows[0].height).toBeLessThanOrEqual(board.h);
 }
 
-// A text layer as the specs write them (159's).
-const text = (id, rest) => ({
-  opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false,
-  id, type: "text", text: "HHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
+// A text on the photo as the specs write them (159's), its middle at x, y of it.
+const text = (id, { x, y, ...rest }) => ({
+  opacity: 100, rotation: 0, glow: false, shadow: false,
+  id, type: "text", anchor: { u: x, v: y }, text: "HHHH", fontFamily: "Inter", fontSize: 160, fontWeight: 800, bold: true, align: "center",
   fillMode: "solid", fillOpacity: 100, bgMode: "none", strokeEnabled: false, strokeWidth: 0, ...rest,
 });
 
-// These layers, and those there are: a step.
+// These layers over those there are: a step.
 async function addLayers(...layers) {
-  const { layers: there } = await state();
-  await backdoor("setTestLayers", [...there, ...layers]);
-  await expect.poll(async () => (await state()).layers.length).toBe(there.length + layers.length);
+  const { leaves: there } = await state();
+  await putLayers(ctx.window, layers, { add: true });
+  await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
 // The template's instance on the artboard (the templates load with its panel), laid
@@ -540,7 +541,7 @@ test("a dragged region stays through 0.27% of the artboard's shape, is the defau
 
   await ctx.window.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await state()).historyIndex).toBe(index);
-  expect((await state()).canvasPad.right).toBeCloseTo(0.008, 6);
+  expect((await state()).board.size.pad.right).toBeCloseTo(0.008, 6);
   expect(await slicesOf()).toEqual(dragged);
   expect((await split()).auto).toBe(false);
 });
@@ -622,7 +623,7 @@ test("a photo not decoded whole: the main process cuts it at its own size, turne
   await openEditorOn(ctx.window, photos.tall);
   await openTool(ctx.window, "crop");
   await button("90° R").click();
-  await expect.poll(async () => (await state()).quarterTurns).toBe(1);
+  await expect.poll(async () => (await state()).photo.geometry.orient.q).toBe(1);
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
   const s = await split();
@@ -785,7 +786,7 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     const { generation } = (await split()).picture;
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(start + 1);
-    expect((await state()).layers.map(({ id }) => id)).toEqual(["green"]);
+    expect((await state()).leaves.map(({ id }) => id)).toEqual(["green"]);
     expect((await state()).panel).toBe("split");
     await pictureDrawn(generation);
     expect(await onPicture(RED)).toBe(0);
@@ -796,9 +797,9 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     await rowOf("green").click();
     await expect.poll(selected).toEqual(["green"]);
     await ctx.window.keyboard.press("ControlOrMeta+v");
-    await expect.poll(async () => (await state()).layers.length).toBe(2);
+    await expect.poll(async () => (await state()).leaves.length).toBe(2);
     await ctx.window.keyboard.press("Delete");
-    await expect.poll(async () => (await state()).layers.map(({ id }) => id)).toEqual(["green"]);
+    await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual(["green"]);
     expect((await state()).historyIndex).toBe(start + 3);
 
     // The text being typed is a step of its own as Split opens (丙 21), the one ⌘Z takes back.
@@ -816,10 +817,10 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
       return at;
     });
     expect(opened).toBe(index + 1);
-    expect((await state()).layers[0].text).toBe("II");
+    expect((await state()).leaves[0].text).toBe("II");
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(index);
-    expect((await state()).layers[0].text).toBe("I");
+    expect((await state()).leaves[0].text).toBe("I");
     expect((await state()).panel).toBe("split");
   });
 });
@@ -1029,12 +1030,12 @@ test("a LUT, a text in front and one behind, a sticker and a wash: in the panels
   const orange = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 255, g: 140, b: 0, alpha: 1 } } }).png().toBuffer()).toString("base64")}`;
   await addLayers(
     text("front", { text: "HH", fontSize: 200, fillColor: "#ff0080", x: 0.125, y: 0.3 }),
-    text("behind", { text: "HH", fontSize: 200, fillColor: "#80ff00", x: 0.75, y: 0.3, zPosition: 0.5 }),
+    text("behind", { text: "HH", fontSize: 200, fillColor: "#80ff00", x: 0.75, y: 0.3, occlusion: 0.5 }),
     {
-      opacity: 100, rotation: 0, zPosition: 1, glow: false, shadow: false, id: "orange", type: "sticker", stickerPath: orange,
-      naturalWidth: 64, naturalHeight: 64, scale: 0.08, outlineWidth: 0, x: 0.375, y: 0.3,
+      opacity: 100, rotation: 0, glow: false, shadow: false, id: "orange", type: "image", src: orange,
+      natural: { w: 64, h: 64 }, scale: 0.08, outlineWidth: 0, anchor: { u: 0.375, v: 0.3 },
     },
-    { id: "wash", type: "overlay", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.2 },
+    { id: "wash", type: "shape", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.2 },
   );
   await expect.poll(() => backdoor("getLayerMask", "behind"), { timeout: 10_000 }).not.toBeNull();
   await backdoor("waitForRender");
@@ -1189,8 +1190,8 @@ test("the export waits for a logo on its way, and the panels have it", async () 
   // fills its box once its transparent margin is trimmed, π/4 of it less its soft edge (140's).
   const st = await state();
   const drawn = st.artboardLayers.find(({ element }) => element === "logo");
-  const layer = st.layers.find((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
-  expect(layer.naturalWidth / layer.naturalHeight).toBeCloseTo(1, 1);
+  const { natural } = st.leaves.find(isCameraLogo);
+  expect(natural.w / natural.h).toBeCloseTo(1, 1);
   const span = spanOf(last.windows);
   const box = {
     left: Math.round(drawn.box.x * last.board.w) - span.left, top: Math.round(drawn.box.y * last.board.h) - span.top,
@@ -1349,7 +1350,7 @@ test("decoded from the file off the main thread, a tight crop in each EXIF orien
 // and blue swapped, at 50 %, as Save As writes it: plain, straightened, and in black
 // margins. The magenta disc is the one the swap leaves as it is (cyan and yellow both go a
 // light green at 50 %); in margins the photo is on whole pixels of the stage's picture and
-// of the file, up to half a pixel apart each (saveDocument.parity's K3), so its disc is
+// of the file, which round it each on their own, up to half a pixel apart, so its disc is
 // held to a pixel and a half there.
 test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save As writes it, plain, straightened and in margins", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");

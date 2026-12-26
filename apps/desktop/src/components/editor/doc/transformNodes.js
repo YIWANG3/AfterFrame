@@ -17,17 +17,17 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent } from "../frameUserTemplates";
 import { layerSize } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
+import { withLaidOutWords } from "./bindings";
 import { apart, quadOfBox, within } from "./boardLayers";
-import { near } from "./boardTransition";
 import { boxAbout, nodeSize, pinsAt, placedCentre } from "./boxes";
-import { removeNode, setNodeFields } from "./commands";
+import { removeNode, sameItems, setNodeFields } from "./commands";
 import { componentOf, frameOf, patchOverride } from "./frameCommands";
 import { resolveInstance } from "./layout";
-import { withLaidOutWords } from "./legacyLayers";
-import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost } from "./nodeTree";
+import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost, withNode } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
 import { sourceIdOf } from "./photoSources";
-import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
+import { logoRefOfPicture, pictureRef } from "./pictures";
+import { near, whole } from "./same";
 import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 
 const isGroup = ({ type }) => type === "group";
@@ -167,13 +167,6 @@ const isStill = (move, size) => !isGrown(move) && !isTurned(move) && alongOf(mov
 // of that to stay.
 const says = (move, ...keys) => keys.some((key) => move[key] !== undefined);
 
-// A size or an angle that is a whole number but for its last digits is that number: it was
-// asked for as one, and came as so many times what it was.
-function whole(value) {
-  const nearest = Math.round(value);
-  return Math.abs(value - nearest) <= 1e-9 * Math.max(1, Math.abs(value)) ? nearest + 0 : value;
-}
-
 // ── What it makes of a leaf ──────────────────────────────────────────────────
 
 // Below, `own` has the fields as they were, which they are again where the move is none: the
@@ -181,8 +174,8 @@ function whole(value) {
 
 const angleAfter = (node, own, move) => (isTurned(move) ? whole((node.rotation ?? 0) + move.turn) : own.rotation);
 
-// The sizes that go with it: a text's own, and with `effects` its outline, shadow and glow. (A
-// picture's own is another field on each side.)
+/** The sizes that go with it: a text's own, and with `effects` its outline, shadow and glow.
+ *  (A picture's own is another field on each side.) */
 function sizesAfter(node, own, { k = 1, effects = false }) {
   const fields = effects ? LAYER_SIZE_FIELDS[node.type] : node.type === "text" ? ["fontSize"] : [];
   return Object.fromEntries(fields.map((field) => [field, k === 1 ? own[field] : whole(layerSize(node, field) * k)]));
@@ -218,7 +211,7 @@ function placedAfter(node, own, { center, size }, move, { layout, measure, blobs
   const isStored = isAnother && !isBack;
   if (isAnother) {
     const src = layout.colors?.[node.id]?.src ?? logo.src;
-    Object.assign(fields, isStored ? { natural: logo.natural, pixels: pictureFromLegacy({ stickerPath: src }, blobs).source } : { natural: own.natural, pixels: own.pixels });
+    Object.assign(fields, isStored ? { natural: logo.natural, pixels: pictureRef(src, blobs) } : { natural: own.natural, pixels: own.pixels });
   }
   if (node.type === "image" && (isAnother || says(move, "k"))) {
     Object.assign(fields, isStored || isGrown(move) ? { height: grown.h, width: undefined } : { height: own.height, width: own.width });
@@ -229,11 +222,11 @@ function placedAfter(node, own, { center, size }, move, { layout, measure, blobs
   return { ...fields, place: Object.keys(pins).length ? { ...own.place, ...pins, of: "parent" } : own.place };
 }
 
-// The pins that change. Along an axis it was moved along, a thing is pinned to what it is
-// nearest to there now. What was only made bigger, or turned, stays about its middle and keeps
-// the edge it is pinned to, at another distance; pinned to the artboard's middle, or by a
-// template to its band's, it is as far from that as it was.
-function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved, isResized }) {
+/** The pins that change. Along an axis it was moved along, a thing is pinned to what it is
+ *  nearest to there now. What was only made bigger, or turned, stays about its middle and keeps
+ *  the edge it is pinned to, at another distance; pinned to the artboard's middle, or by a
+ *  template to its band's, it is as far from that as it was. */
+export function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved, isResized }) {
   const made = pinsAt({ x, y }, { w, h }, rotation, { x: 0, y: 0, ...artboard });
   const { ew, eh } = extent(w, h, rotation);
   const kept = {
@@ -248,7 +241,8 @@ function pinsAfter(place, { x, y }, { w, h }, rotation, { artboard, moved, isRes
   return pins;
 }
 
-// The pin to the same edge, which is now this far from the artboard's start or its end.
+/** The pin to the same edge, which is now this far from the artboard's start or its end; null
+ *  where there is none to keep, or it is of the middle. */
 function samePin(pin, fromStart, fromEnd) {
   if (!pin || pin.edge === "center") return null;
   return { ...pin, d: pin.edge === "left" || pin.edge === "top" ? fromStart : fromEnd };
@@ -313,6 +307,25 @@ function doneMeanwhile(now, was, k) {
 
 const withoutNone = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 
+// A node a move has put back as it was as the gesture began is that very one: what goes by the
+// object (a layout, a picture kept) goes on by the one it had. So is a group, where all that is
+// in it is. What the move did not move stays the one there is, though it says the same.
+function asBegan(node, was, isMoved) {
+  if (!was || node === was) return node;
+  if (!isGroup(node) || !isGroup(was)) return isMoved(node.id) && valueEquals(node, was) ? was : node;
+  const before = new Map(was.children.map((child) => [child.id, child]));
+  const mapped = sameItems(node.children, node.children.map((child) => asBegan(child, before.get(child.id), isMoved)));
+  const children = sameItems(was.children, mapped);
+  const made = children === node.children ? node : { ...node, children };
+  return children === was.children && valueEquals(made, was) ? was : made;
+}
+
+// `out`, which a move has made of `latest`, with what it wrote of this node so.
+function backAsBegan(out, latest, gesture, id, isMoved) {
+  const [node, now, was] = [out, latest, gesture.doc].map((doc) => placeIn(doc, id)?.node);
+  return node === now ? out : withNode(out, asBegan(node, was, isMoved));
+}
+
 // Where it was as the gesture began: over what it was over that is there still.
 function backAt(doc, gesture, { id }) {
   const parentId = placeIn(gesture.doc, id).parent.id;
@@ -342,13 +355,14 @@ export function transformed(latest, gesture, moves, { judges }) {
   const { units, ctx } = gesture;
   const itemsOf = units.map(() => []);
   for (const item of gesture.items) if (item.kind === "element" || placeIn(latest, item.id)) itemsOf[item.unit].push(item);
+  const isMoved = (id) => !!moves[id];
   let out = latest;
   const crossing = []; // [{ unit, to, node }], in the order they are drawn
   units.forEach((unit, i) => {
     const items = itemsOf[i];
     if (!items.length) return;
     if (items[0].kind === "element") {
-      out = elementAfter(out, items[0], moves[unit.id], ctx);
+      out = backAsBegan(elementAfter(out, items[0], moves[unit.id], ctx), latest, gesture, frameOf(latest)?.id, () => true);
       return;
     }
     const at = placeIn(latest, unit.id);
@@ -363,6 +377,7 @@ export function transformed(latest, gesture, moves, { judges }) {
     for (const item of items) {
       if (moves[item.id] && placeIn(latest, item.id).side === at.side) out = setNodeFields(out, item.id, nodeAfter(item, leafOn(gesture, unit, item, at.side), moves[item.id], ctx));
     }
+    if (at.side === unit.side) out = backAsBegan(out, latest, gesture, at.groups[0] ?? unit.id, isMoved);
   });
   return crossing.length ? putAcross(out, gesture, crossing) : out;
 }
@@ -400,7 +415,9 @@ function putAcross(doc, gesture, crossing) {
     out = putConverted(out, node, at, unitOn(gesture, unit, to).depths);
     last[to] = { ...at, above: unit.id };
   }
-  for (const { unit, node } of crossing.filter(isBack)) out = putConverted(out, node, backAt(out, gesture, unit));
+  for (const { unit, node } of crossing.filter(isBack)) {
+    out = putConverted(out, asBegan(node, placeIn(gesture.doc, unit.id).node, () => true), backAt(out, gesture, unit));
+  }
   return out;
 }
 

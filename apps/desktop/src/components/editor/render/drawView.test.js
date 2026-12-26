@@ -3,8 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { affine, d4Matrix } from "../../../../shared/editGeometry.mjs";
+import { createBoardLayout } from "../doc/boardLayout";
 import { photoOf } from "../doc/commands";
-import { createTransition } from "../doc/transition";
 import { composeArtboard } from "./composeArtboard";
 import { drawFramed, drawPhotoBacking, paintPhoto } from "./drawView";
 import { imageOf, planDocument } from "./renderPlan";
@@ -23,7 +23,7 @@ const named = (name) => entries.find((entry) => entry.name === name);
 
 function viewOf(name, scale = 1) {
   const entry = named(name);
-  const layout = createTransition({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
+  const layout = createBoardLayout({ s1: entry.s1, blobs: entry.blobs, env: () => corpusEnv(entry.exif) }).layoutOf(entry.doc);
   return planDocument(entry.doc, layout, { kind: "view", scale }, { sources: { [photoOf(entry.doc).source.sid]: entry.s1 } });
 }
 
@@ -49,7 +49,7 @@ describe("drawFramed", () => {
       const byHand = r.document.createElement("canvas");
       composeArtboard(byHand.getContext("2d"), {
         W: backing.W, H: backing.H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft,
-        bg: plan.fill.bg, photoStyle: style, mockup, palette,
+        fill: plan.fill.fill, photoStyle: style, mockup, palette,
       });
       const [first, second] = [r.nameOf(drawn), r.nameOf(byHand)].map((canvas) => callsOn(`${canvas}.ctx`));
       expect(first.length, name).toBeGreaterThan(2);
@@ -66,7 +66,7 @@ describe("drawFramed", () => {
 
   it("makes no canvas past `limit` where one is given (the stage's window): the photo blurred behind a frame from a smaller copy; Chromium's where none is", () => {
     const plan = viewOf("frame/bar-id/3x2", 1);
-    const blurred = { ...plan, fill: { ...plan.fill, bg: { ...plan.fill.bg, mode: "blur", blur: 2 } } };
+    const blurred = { ...plan, fill: { ...plan.fill, fill: { kind: "derived", mode: "blur", blur: 2 } } };
     const backing = { W: 6000, H: 4000 };
     const limit = { area: 16e6, edge: 4096 };
     // The canvases drawFramed made, as large as they were made.
