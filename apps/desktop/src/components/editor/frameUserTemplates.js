@@ -19,6 +19,7 @@ import { refOfText } from "../../../shared/editRecipe.mjs";
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 import { clonePhotoStyle } from "./photoStyle";
+import { shapeSize } from "./shapes";
 import { fontWeightOf } from "./textState";
 
 export const USER_TEMPLATE_PREFIX = "user:";
@@ -112,6 +113,8 @@ export function textBox(layer, fontPx, measure) {
   return { w, h: fontPx * (layer.lineHeight || 1.2) * lines };
 }
 
+const pinOf = (cx, cy, ew, eh, g) => ({ h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) });
+
 // Where a template has a sticker's picture, or null where it cannot have it: only the
 // library keeps its files for as long as the templates are there. Not pixels in a data: URL,
 // not a picture from a file, which may be moved, and not a file of edit-assets, which is
@@ -172,17 +175,23 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
         ...(layer.logoRef ? { logoRef: lastingLogo(layer.logoRef) } : { stickerPath, naturalWidth, naturalHeight }),
         heightS: heightPx / g.short,
         sizeS: sizesInShorts(layer, g),
-        pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },
+        pin: pinOf(cx, cy, ew, eh, g),
       });
       continue;
     }
     const sizeS = sizesInShorts(layer, g);
+    if (layer.type === "shape") {
+      const { w, h } = shapeSize({ ...layer, ...sizeS });
+      const { ew, eh } = extent(w * g.short, h * g.short, layer.rotation);
+      saved.push({ ...rest, sizeS, pin: pinOf(cx, cy, ew, eh, g) });
+      continue;
+    }
     const { w, h } = textBox(layer, sizeS.fontSize * g.short, measure);
     const { ew, eh } = extent(w, h, layer.rotation);
     saved.push({
       ...rest,
       sizeS,
-      pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },
+      pin: pinOf(cx, cy, ew, eh, g),
     });
   }
   return {

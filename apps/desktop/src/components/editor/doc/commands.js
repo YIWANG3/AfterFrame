@@ -5,7 +5,7 @@
 // document. Asking for what cannot be done is a bug of the caller's and throws a
 // RangeError.
 
-import { DEFAULT_FEATHER, findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, findNode, isSoundId, isWash, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { leavesOn } from "./nodeTree";
 
 export const boardOf = (doc) => doc.artboards[0];
@@ -164,8 +164,8 @@ export function setOcclusion(doc, id, z) {
   const node = leavesOn(doc, "photo").find((leaf) => leaf.id === id);
   if (!node) throw new RangeError(`Not attached to the photo: ${id}`);
   if (!(typeof z === "number" && z >= 0 && z <= 1)) throw new RangeError(`Not a place in front of or behind the subject: ${z}`);
-  // A wash in front has no occlusion at all, a picture or text one of null (createShapeLayer).
-  const front = node.type === "shape" ? undefined : null;
+  // A wash in front has no occlusion at all, all else one of null (createShapeLayer).
+  const front = isWash(node) ? undefined : null;
   const out = setNodeFields(doc, id, { occlusion: z < 1 ? { mask: DEPTH_MASK_ID, invert: false, z } : front });
   return out === doc ? doc : patchFeather(out, featherOf(out));
 }

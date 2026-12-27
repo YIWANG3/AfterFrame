@@ -13,7 +13,7 @@
 // corner, a background or a colour that is made of the photo, and a template's words on the
 // photo, which were under what is attached to it, are now of a picture that has that in it.
 
-import { createArtboard, createDoc } from "../../../../shared/editDocument.mjs";
+import { createArtboard, createDoc, isShape, isWash } from "../../../../shared/editDocument.mjs";
 import { shadowReach } from "../render/layerShadows";
 import { shadowsOf } from "../render/layerRaster";
 import { outlinePxAt } from "../render/stickerOutline";
@@ -28,12 +28,14 @@ import { thumbnailBase } from "./thumbnailDoc";
 
 // ── What reaches past the photo ──────────────────────────────────────────────
 
-// How far a text or a picture is drawn past the box of its words or its picture (quadOfNode), at
-// most, in px of a photo 1920 wide as it is turned, which its sizes are against (sizedAsTurned):
-// its stroke or outline, its background, and its glow and shadows.
+// How far a text, a picture or a shape is drawn past the box of its words, its picture or its
+// outline (quadOfNode), at most, in px of a photo 1920 wide as it is turned, which its sizes are
+// against (sizedAsTurned): its stroke or outline (a shape's is inside), its background, and its
+// glow and shadows.
 function reachOf(node) {
   const shadows = shadowsOf(node, PX_PER_R);
   const fallen = shadows.length ? shadowReach(shadows) : 0;
+  if (isShape(node)) return fallen;
   if (node.type === "image") return fallen + outlinePxAt(node.outlineWidth || 0, node.scale * PX_PER_R, node.natural?.w ?? 0);
   const stroke = node.strokeEnabled ? node.strokeWidth || 0 : 0;
   const isBacked = node.bgMode === "solid" || node.bgMode === "gradient";
@@ -41,10 +43,10 @@ function reachOf(node) {
   return fallen + Math.max(stroke, backing);
 }
 
-// Whether something of a text or a picture attached to the photo is drawn past the photo's
+// Whether something of a text, a picture or a shape attached to the photo is drawn past the photo's
 // edge. A wash covers the photo, and ends with it.
 function reachesPast(node, ctx) {
-  if (node.type === "shape") return false;
+  if (isWash(node)) return false;
   const { frames, layout } = ctx;
   const { s2, s3 } = frames;
   const turn = ((node.rotation || 0) * Math.PI) / 180;

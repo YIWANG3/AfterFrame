@@ -4,9 +4,9 @@ import fs from "node:fs";
 import { URL } from "node:url";
 import {
   ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_FEATHER, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
-  LAYER_SIZE_FIELDS, MASK_KINDS, MAX_GLOWS, SOURCE_KINDS,
+  LAYER_SIZE_FIELDS, LINE_KINDS, MASK_KINDS, MAX_GLOWS, SHAPE_KINDS, SOURCE_KINDS,
   adjustmentProblem, createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
-  docEquals, findNode, migrateDoc, normalizeDoc, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
+  docEquals, findNode, isLine, isShape, isWash, migrateDoc, normalizeDoc, sizeFieldsOf, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
 } from "./editDocument.mjs";
 
 // The two documents of section 3.12: a framed photo with text behind its
@@ -468,7 +468,7 @@ const READ_ONLY = [
   ["version 3", (d) => { d.version = 3; }, "newer-version", "version"],
   ["an adjustment layer", (d) => { board(d).children.push({ id: "a", type: "adjustment", blend: "normal", adjustments: [] }); }, "adjustment-layer", "artboards[0].children[3]"],
   ["a node of another type", (d) => { board(d).children.push({ id: "a", type: "video", blend: "normal" }); }, "unknown-node", "artboards[0].children[3]"],
-  ["a rectangle", (d) => { board(d).children.push(wash({ shape: "rect", place: copy(node(d, "sig").place) })); }, "unknown-node", "artboards[0].children[3].shape"],
+  ["a shape of another kind", (d) => { board(d).children.push(wash({ shape: "blob", place: copy(node(d, "sig").place) })); }, "unknown-node", "artboards[0].children[3].shape"],
   ["a group of another kind", (d) => { board(d).children.push(createGroup({ id: "g", kind: "boolean" })); }, "unknown-group", "artboards[0].children[3]"],
   ["a source of another kind", (d) => { node(d, "k1").source = { kind: "cloud", id: "x" }; }, "unknown-source", "artboards[0].children[0].children[1].source"],
   ["an earlier source of another kind", (d) => { photo(d).sourceVersions = [{ source: { kind: "cloud" }, via: "repaint", at: "2026-12-01" }]; }, "unknown-source", "artboards[0].children[0].sourceVersions[0]"],
@@ -791,6 +791,61 @@ test("the registered kinds", () => {
   assert.deepEqual(Object.entries(MASK_KINDS).filter(([, kind]) => kind.implemented).map(([name]) => name), ["depth"]);
   for (const kinds of [ADJUSTMENT_KINDS, MASK_KINDS, SOURCE_KINDS, COMPONENT_FORMATS, BIND_TOKENS, BIND_EXIF_FIELDS, LAYER_SIZE_FIELDS, LAYER_SIZE_FIELDS.text, DEFAULT_GEOMETRY.crop]) {
     assert.ok(Object.isFrozen(kinds));
+  }
+});
+
+// ── Shapes (3.7) ─────────────────────────────────────────────────────────────
+
+const shape = (kind, patch) => createShapeLayer({ id: "s", shape: kind, width: 100, ...(LINE_KINDS.includes(kind) ? null : { height: 80 }), ...patch });
+const ON_PHOTO = "artboards[0].children[0].children[2]";
+
+test("a shape is a wash, which covers what it is in, or one that is put somewhere; a kind not known is no shape of the app's", () => {
+  assert.deepEqual(SHAPE_KINDS, ["wash", "rect", "ellipse", "triangle", "polygon", "star", "line", "arrow"]);
+  for (const kind of SHAPE_KINDS) {
+    const node = { type: "shape", shape: kind };
+    assert.deepEqual([isWash(node), isShape(node), isLine(node)], [kind === "wash", kind !== "wash", ["line", "arrow"].includes(kind)], kind);
+  }
+  for (const node of [{ type: "shape", shape: "blob" }, { type: "shape" }]) assert.deepEqual([isWash(node), isShape(node), isLine(node)], [true, false, false]);
+  for (const node of [null, undefined, { type: "text", shape: "rect" }, { type: "image" }]) assert.deepEqual([isWash(node), isShape(node), isLine(node)], [false, false, false]);
+});
+
+test("the sizes a shape has: a line no height, an ellipse no corners, a wash none", () => {
+  const sizes = Object.fromEntries(SHAPE_KINDS.map((kind) => [kind, sizeFieldsOf({ type: "shape", shape: kind }).slice(0, -3)]));
+  const all = ["width", "height", "cornerRadius", "strokeWidth"];
+  assert.deepEqual(sizes, {
+    wash: [], rect: all, triangle: all, polygon: all, star: all, ellipse: ["width", "height", "strokeWidth"], line: ["width", "strokeWidth"], arrow: ["width", "strokeWidth"],
+  });
+  assert.deepEqual(sizeFieldsOf({ type: "text" }), LAYER_SIZE_FIELDS.text);
+  for (const node of [{ type: "group" }, { type: "instance" }, null]) assert.deepEqual(sizeFieldsOf(node), []);
+});
+
+test("a shape on the photo has an anchor and may be behind its subject, one beside it a place, as a text has", () => {
+  const attachedOne = (kind, patch) => validateDoc(changed((d) => { photo(d).children.push(shape(kind, { anchor: { u: 0.5, v: 0.5 }, ...patch })); }), { forWrite: true });
+  const placedOne = (kind, patch) => validateDoc(changed((d) => { board(d).children.push(shape(kind, { place: place(), ...patch })); }), { forWrite: true });
+  for (const kind of SHAPE_KINDS.filter((name) => name !== "wash")) {
+    assert.deepEqual(attachedOne(kind), [], kind);
+    assert.deepEqual(attachedOne(kind, { occlusion: { mask: photo(EXAMPLES.framed).masks[0].id, invert: false, z: 0.5 } }), [], kind);
+    assert.deepEqual(attachedOne(kind, { anchor: undefined }), [{ path: `${ON_PHOTO}.anchor`, code: "anchor" }], kind);
+    assert.deepEqual(placedOne(kind), [], kind);
+    assert.deepEqual(placedOne(kind, { place: undefined }), [{ path: "artboards[0].children[3].place", code: "place" }], kind);
+  }
+});
+
+test("what is not sound of a shape: how many corners, how far in, a size that is none", () => {
+  const problems = (kind, patch) => validateDoc(changed((d) => { photo(d).children.push(shape(kind, { anchor: { u: 0.5, v: 0.5 }, ...patch })); }));
+  for (const [kind, field, value, code] of [
+    ["polygon", "sides", 2, "shape-corners"], ["polygon", "sides", 5.5, "shape-corners"], ["polygon", "sides", "6", "shape-corners"], ["star", "points", 61, "shape-corners"],
+    ["star", "inner", 1.2, "bad-number"], ["star", "inner", -0.1, "bad-number"], ["rect", "cornerRadius", -1, "bad-number"], ["rect", "strokeWidth", -1, "bad-number"],
+  ]) assert.deepEqual(problems(kind, { [field]: value }), [{ path: `${ON_PHOTO}.${field}`, code }], `${field} ${value}`);
+  for (const [kind, patch] of [["polygon", { sides: 3 }], ["star", { points: 60, inner: 1 }], ["star", { points: null, inner: 0 }], ["rect", { cornerRadius: 0 }]]) assert.deepEqual(problems(kind, patch), []);
+  // Another kind of node has no use for them, and says nothing by them.
+  assert.deepEqual(validateDoc(changed((d) => { node(d, "t1").sides = 2; })), []);
+});
+
+test("a shape of each kind is read as it was written", () => {
+  for (const kind of SHAPE_KINDS) {
+    const doc = changed((d) => { photo(d).children.push(kind === "wash" ? wash() : shape(kind, { anchor: { u: 0.5, v: 0.5 } })); });
+    assert.deepEqual(normalizeDoc(copy(doc)), { doc, readOnly: null }, kind);
   }
 });
 

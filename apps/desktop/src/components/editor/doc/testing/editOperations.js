@@ -5,11 +5,12 @@
 // What holds after each of them is held against what is worked out anew of the document. Only
 // tests import this.
 
-import { DEFAULT_FEATHER, LAYER_SIZE_FIELDS, createGroup, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
+import { DEFAULT_FEATHER, LAYER_SIZE_FIELDS, createGroup, deepFreeze, docEquals, isShape, isWash, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
 import { aspectWords } from "../../imageMath";
 import { MOCKUPS } from "../../mockups";
+import { lookOfKind } from "../../shapes";
 import { carriedNodes, carryCrop, settle } from "../../state/cropGestures";
 import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK } from "../../textState";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
@@ -28,7 +29,7 @@ import { setLook, setWords } from "../fieldCommands";
 import { componentOf, detachableOf, detachElement, frameOf, restoreAll, restoreElement, unitOf } from "../frameCommands";
 import { deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings } from "../layerCommands";
 import { resolveArtboard } from "../layout";
-import { attachInMiddle, attachNode, attachedAt, newPicture, newText, newWash, placeNew, placedAt } from "../newNodes";
+import { attachInMiddle, attachNode, attachedAt, newPicture, newShape, newText, newWash, placeNew, placedAt } from "../newNodes";
 import { scaledNodeSizes } from "../nodeSizes";
 import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOf, leavesOn, placeIn, withChildren } from "../nodeTree";
 import { ORIGINAL, isOnOriginal, previewSize, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
@@ -103,11 +104,11 @@ const LOOKS = {
   image: [...Object.keys(PICTURE_LOOK).filter((field) => field !== "scale"), "width"],
   shape: Object.keys(WASH_LOOK),
 };
-const lookOf = (thing) => structuredClone(Object.fromEntries(LOOKS[thing.type].filter((field) => field in thing).map((field) => [field, thing[field]])));
+const looksOf = (thing) => (isShape(thing) ? Object.keys(lookOfKind(thing.shape, 0)) : LOOKS[thing.type]);
+const lookOf = (thing) => structuredClone(Object.fromEntries(looksOf(thing).filter((field) => field in thing).map((field) => [field, thing[field]])));
 
 const isText = ({ type }) => type === "text";
 const isPicture = ({ type }) => type === "image";
-const isWash = ({ type }) => type === "shape";
 
 /**
  * @param {object} sides  operations's; of them the history, and what is said here of a write:
@@ -239,11 +240,16 @@ function writesFrom({ random, pick }, sides, moving) {
     const own = { scale: 0.03 + random() * 0.1, rotation: pick([0, 0, 90]) };
     return onBoard(() => newPicture({ ...logoPicture(ref), pixels: pictureRef(pixels("canon"), history.blobs), natural, name: "Canon" }, own, as));
   };
+  const shape = () => {
+    const as = { id: id("r"), width: 40 + random() * 600 };
+    const own = { shape: pick(["rect", "ellipse", "triangle", "polygon", "star", "line", "arrow"]), rotation: pick([0, 0, 30]) };
+    return () => newShape(own, as);
+  };
   const wash = () => {
     const as = { id: id("o"), name: "w" };
     return (doc) => attachNode(doc, newWash({ edge: "left", coverage: 0.4 }, as));
   };
-  const newOne = () => pick([() => either(text()), () => either(sticker()), () => either(sticker()), () => either(handwriting()), wash, boundText, cameraLogo])();
+  const newOne = () => pick([() => either(text()), () => either(sticker()), () => either(sticker()), () => either(handwriting()), () => either(shape()), wash, boundText, cameraLogo])();
   // No more of them than MOST: others go, wherever they are, from one of all that are shown on.
   const capped = () => {
     const from = random();
@@ -273,6 +279,7 @@ function writesFrom({ random, pick }, sides, moving) {
     moved: (things) => one(things, (thing) => !isWash(thing), move),
     sized: (things) => one(things, () => true, (thing) => {
       if (isText(thing)) return look(thing, { fontSize: thing.fontSize + 1 });
+      if (isShape(thing)) return look(thing, pick([{ width: thing.width * 1.01 }, { strokeWidth: thing.strokeWidth + 1 }]));
       return look(thing, isPicture(thing) ? { width: thing.width * 1.01 } : { opacity: (thing.opacity + 1) % 100 });
     }),
     typed: (things) => one(things, isText, (thing) => words(thing, `${thing.text}a`)),
@@ -1581,7 +1588,7 @@ function lookApart(copy, thing, { isJustCopied }) {
   const sizes = [...LAYER_SIZE_FIELDS[thing.type] ?? [], "width"];
   const colours = copy.side === "board" && copy.autoColor !== false ? ["fillColor", "shadowColor"] : [];
   const fields = [
-    ...LOOKS[thing.type].filter((field) => !sizes.includes(field) && !colours.includes(field)),
+    ...looksOf(thing).filter((field) => !sizes.includes(field) && !colours.includes(field)),
     ...(isText(thing) && (isJustCopied || !thing.bind) ? ["text"] : []), ...(isPicture(thing) ? ["generation", ...(isJustCopied || !logoRefOfPicture(thing) ? ["natural"] : [])] : []),
   ];
   // How deep it is, on the photo, and whether its colour is one that was picked. (A wash is in
@@ -1724,7 +1731,7 @@ const ALTERS_HIDDEN = new Set([...LOSES_HIDDEN, "carried", "rendition", "softene
 
 // Texts, stickers and handwriting go between the photo and the artboard; words bound to
 // the photo's data, logos and washes never do.
-const mayMove = (node) => ["text", "image"].includes(node.type) && !node.bind && !["brand-logo", "personal-logo"].includes(node.source?.kind);
+const mayMove = (node) => (["text", "image"].includes(node.type) || isShape(node)) && !node.bind && !["brand-logo", "personal-logo"].includes(node.source?.kind);
 
 const sidesOf = (doc) => [attachedOf(doc), ownOf(doc)].map((nodes) => new Map(nodes.map((node) => [node.id, node])));
 

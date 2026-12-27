@@ -4,7 +4,8 @@
 // asking for what cannot be done throws a RangeError.
 
 import {
-  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, isSoundId, valueEquals, walkNodes,
+  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer, isShape, isSoundId, isWash,
+  valueEquals, walkNodes,
 } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID, PHOTO_ID } from "../../../../shared/editRecipe.mjs";
@@ -323,6 +324,7 @@ export function kindOfElement(component, key) {
   if (component?.format === USER_FRAME_FORMAT) {
     const saved = component.def.layers?.[Number(key.slice(1))];
     if (saved?.type === "overlay") return { type: "shape" };
+    if (saved?.type === "shape") return { type: "shape", shape: saved.shape };
     if (saved?.type === "sticker") return { type: "image", source: saved.logoRef ? { kind: "brand-logo" } : null };
     return { type: "text", text: saved?.text ?? "" };
   }
@@ -360,7 +362,7 @@ export function detachableOf(doc, layout, key) {
   const frame = frameOf(doc);
   const part = frame && layout?.resolved?.[frame.id]?.find(({ element }) => element === key);
   if (!part) return { ok: false, reason: "not-laid-out" };
-  if (part.type === "shape") return { ok: false, reason: "scrim" };
+  if (isWash(part)) return { ok: false, reason: "scrim" };
   if (!part.place && part.type === "image" && isLogo(part)) return { ok: false, reason: "logo-on-photo" };
   return { ok: true, reason: null };
 }
@@ -507,11 +509,11 @@ export function detachedIn(before, after) {
 
 // ── What is the user's own on the artboard ───────────────────────────────────
 
-const PLACEABLE = ["image", "text"];
+const isPlaceable = (node) => node.type === "image" || node.type === "text" || isShape(node);
 
 /** Puts a node on the artboard, over the others. */
 export function addPlaced(doc, node) {
-  if (!PLACEABLE.includes(node.type) || !node.place) throw new RangeError(`Not a node to put on the artboard: ${node.type}`);
+  if (!isPlaceable(node) || !node.place) throw new RangeError(`Not a node to put on the artboard: ${node.type}`);
   checkIsFree(doc, node.id);
   return setBoardChildren(doc, [...boardOf(doc).children, node]);
 }

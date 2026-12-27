@@ -9,7 +9,7 @@
 // (doc/frameColors.js): the history's (editHistory.layoutOf), or a whole one. `ctx` is a
 // history's contextOf(doc), with its `layoutOf`.
 
-import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
+import { isShape, isWash, sizeFieldsOf, valueEquals } from "../../../../shared/editDocument.mjs";
 import { DEFAULT_PICTURE_SCALE, layerSize } from "../layerSizeFields";
 import { withLaidOutWords } from "./bindings";
 import { isLayer } from "./boardLayers";
@@ -85,8 +85,8 @@ function elementsOf(doc, instance, layout) {
   return layout.resolved[instance.id].map((part) => kept(part, layout, component, () => part));
 }
 
-// Whether there is something to see of a node on the artboard: it is a text or a picture (not
-// the photo), and of a camera's logo this photo's camera has one.
+// Whether there is something to see of a node on the artboard: it is a text, a picture (not
+// the photo) or a shape, and of a camera's logo this photo's camera has one.
 const isThere = (node, layout) => isLayer(node) && layout.logos[node.id] !== null;
 
 /**
@@ -153,7 +153,7 @@ export function partOnBoard(doc, id, ctx) {
   const layout = layoutShowing(doc, id, ctx);
   const part = seenNode(doc, id, layout);
   if (!part?.element) return null;
-  if (part.place || part.type === "shape") return part;
+  if (part.place || isWash(part)) return part;
   const frame = frameOf(doc);
   const parts = memoOf(placedParts, layout, () => resolveInstance(frame, componentOf(doc, frame), layout, ctx.env, { onBoard: true }));
   const colours = Object.fromEntries(GIVEN_COLOURS.filter((field) => field in part).map((field) => [field, part[field]]));
@@ -184,7 +184,7 @@ export function unsaidGlow(doc, id, ctx) {
  * The node of this id as a panel shows it, and setLook takes it (fieldCommands.js): as it is
  * seen, but its sizes in 1/1920 of the output's width (nodeSizes.js), where a photo on its own
  * says nothing of one it has not; a picture's own is its `width`, a fraction of the same, and
- * not `scale` or `height`. A size or an angle that is a whole number but for its last digits
+ * not `scale` or `height` (a shape's `width` and `height` are sizes as the others). A size or an angle that is a whole number but for its last digits
  * is that number. Null where seenNode is.
  * @returns {object} with `side`: "photo" | "board", what it is on. A template's element says
  *   which it is of (`element`): one on the photo is not attached to it
@@ -196,10 +196,11 @@ export function shownNode(doc, id, ctx) {
   const side = placeIn(doc, id)?.side ?? (seen.place ? "board" : "photo");
   const ways = sizeWays(ctx);
   const way = seen.place ? ways.placed : ways.attached;
-  const { scale, width: _width, height: _height, ...node } = seen;
+  const { scale, width: _width, height: _height, ...others } = seen;
+  const node = isShape(seen) ? seen : others;
   const shown = { ...node, side };
   if (node.rotation !== undefined) shown.rotation = whole(node.rotation);
-  for (const field of LAYER_SIZE_FIELDS[node.type] ?? []) {
+  for (const field of sizeFieldsOf(node)) {
     if (!way.isSame || node[field] !== undefined) shown[field] = whole(way.shown(layerSize(node, field)));
   }
   if (unsaidGlow(doc, id, ctx) !== null) shown.glowBlur = UNSAID_GLOW;
@@ -222,7 +223,7 @@ export const takenAlong = (node) => Object.fromEntries(Object.entries(node).filt
  *  not turned, and words that are bound say to what, not to whose data nor what came of it last. */
 export function saidOf(node) {
   const said = takenAlong(node);
-  if (node.type === "shape") {
+  if (isWash(node)) {
     delete said.shape;
     delete said.rotation;
   }

@@ -11,7 +11,7 @@
 // Plain ESM with no Node and no DOM, like editDocument.mjs: the main process require()s
 // it and Vite bundles it. Files, their hashes and their dates are the main process's.
 
-import { SOURCE_ID, USER_FRAME_FORMAT, migrateDoc, stableHash, validateDoc, walkNodes } from "./editDocument.mjs";
+import { SOURCE_ID, USER_FRAME_FORMAT, isWash, migrateDoc, stableHash, validateDoc, walkNodes } from "./editDocument.mjs";
 import { EXPORT_FORMAT_NAMES, needsBrowserTranscode } from "./formats.mjs";
 
 export const RECIPE_KIND = "afterframe.edit-recipe";
@@ -375,13 +375,13 @@ function envelopeProblem({ file, render, provenance }) {
   return isPlain(provenance) ? null : invalid("provenance");
 }
 
-// Whether the editor has such a layer there. A text, a picture and a group of them are on the
-// photo, on the artboard or in a group on either; a frame is on the artboard itself, and a
-// wash on the photo itself. A group that cuts off what is in it nothing makes (3.8).
-function isLayerIn(parent, { type, kind }, board) {
+// Whether the editor has such a layer there. A text, a picture, a shape and a group of them
+// are on the photo, on the artboard or in a group on either; a frame is on the artboard
+// itself, and a wash on the photo itself. A group that cuts off what is in it nothing makes (3.8).
+function isLayerIn(parent, { type, kind, shape }, board) {
   if (type === "instance") return parent === board;
-  if (type === "shape") return parent.type === "image";
-  return type === "group" ? kind === "group" : type === "text" || type === "image";
+  if (isWash({ type, shape })) return parent.type === "image";
+  return type === "group" ? kind === "group" : type === "text" || type === "image" || type === "shape";
 }
 
 // The first thing in a document no recipe has, `given` as readRecipe's. In this order: what

@@ -1,6 +1,7 @@
-// New nodes: a text, a picture or a wash, and where it goes, on the photo or on the artboard.
+// New nodes: a text, a picture, a shape or a wash, and where it goes, on the photo or on the
+// artboard.
 //
-// newText and newPicture give what a node says and looks like, but not where it is: it is a
+// newText, newPicture and newShape give what a node says and looks like, but not where it is: it is a
 // whole one, which the document takes, once it is attached to the photo or pinned to the
 // artboard. Its sizes are the look's until then, and each way of placing it says which unit it
 // takes them in. A wash is whole as it is made: it covers the photo, and has no place on it.
@@ -10,11 +11,12 @@
 // them: a run of edits that waits becomes a step first, and the history lets go of the pixels
 // that none of its documents has.
 
-import { LAYER_SIZE_FIELDS, createImageLayer, createShapeLayer, createTextLayer, isSoundId } from "../../../../shared/editDocument.mjs";
+import { createImageLayer, createShapeLayer, createTextLayer, isSoundId, sizeFieldsOf } from "../../../../shared/editDocument.mjs";
 import { d4Invert, d4MapNorm, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { layerSize } from "../layerSizeFields";
 import { normalizeScrim } from "../render/canvasHelpers";
+import { lookOfKind } from "../shapes";
 import { PICTURE_LOOK, TEXT_LOOK } from "../textState";
 import { nodeSize, pinsAt } from "./boxes";
 import { addAttached, featherOf, isTaken, patchFeather, photoOf } from "./commands";
@@ -48,13 +50,23 @@ export function newPicture({ name = null, natural, ...picture }, look, { id }) {
   return { id, ...PICTURE_LOOK, ...look, name, ...picture, natural, type: "image" };
 }
 
+/**
+ * A shape, in the look of a new one of its kind but for what is given.
+ * @param {object} look  any of a shape's fields (shapes.js lookOfKind); `shape`: which it is
+ * @param {object} options
+ *   width: how wide a new one is, where the look says nothing of it, in the unit of its sizes
+ */
+export function newShape({ shape, name = null, ...look }, { id, width = look.width ?? 0 }) {
+  return { id, ...lookOfKind(shape, width), ...look, name, type: "shape", shape };
+}
+
 /** A wash over the photo, of what a template or a wash says of one (canvasHelpers.normalizeScrim
  *  fills in the rest: textState.WASH_LOOK). */
 export function newWash(scrim, { id, name }) {
   return createShapeLayer({ id, ...normalizeScrim(scrim), name: name || "Overlay", rotation: 0 });
 }
 
-const MAKE = { text: createTextLayer, image: createImageLayer };
+const MAKE = { text: createTextLayer, image: createImageLayer, shape: createShapeLayer };
 
 // ── On the photo ─────────────────────────────────────────────────────────────
 // Places are in W: fractions of the photo as it is turned, whatever the crop. An angle turns the
@@ -96,7 +108,7 @@ export function placeOfAnchor({ u, v }, frames) {
  *  size a node has none of is the renderers' default, in whichever unit it is in. */
 export const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
 
-/** A node of newText's or newPicture's at a point of the photo, whole: its sizes, and a
+/** A node of newText's, newPicture's or newShape's at a point of the photo, whole: its sizes, and a
  *  picture's `scale`, are of the photo's width already. It is as far behind the subject as it
  *  says (`occlusion`), and in front of it where it says nothing. */
 export function anchoredAt({ type, occlusion = null, ...node }, anchor) {
@@ -128,7 +140,7 @@ export function seenAttached(node, frames) {
 export function sizedForPhoto(node, ctx) {
   const { stored, isSame } = sizeWays(ctx).attached;
   if (isSame) return node;
-  const sizes = LAYER_SIZE_FIELDS[node.type].map((field) => [field, stored(layerSize(node, field))]);
+  const sizes = sizeFieldsOf(node).map((field) => [field, stored(layerSize(node, field))]);
   return { ...node, ...Object.fromEntries(sizes), ...(node.scale === undefined ? null : { scale: stored(node.scale) }) };
 }
 
@@ -139,7 +151,7 @@ export function attachNode(doc, node) {
   return patchFeather(out, featherOf(out));
 }
 
-/** A node of newText's or newPicture's put on the photo, in the middle of what the crop keeps
+/** A node of newText's, newPicture's or newShape's put on the photo, in the middle of what the crop keeps
  *  of it, its sizes as they are shown. That is not the output's middle where the margins differ. */
 export function attachInMiddle(doc, node, ctx) {
   const { geometry } = photoOf(doc);
@@ -150,7 +162,7 @@ export function attachInMiddle(doc, node, ctx) {
 // ── On the artboard ──────────────────────────────────────────────────────────
 
 /**
- * A node of newText's or newPicture's with its centre at `centre` { x, y } of the artboard
+ * A node of newText's, newPicture's or newShape's with its centre at `centre` { x, y } of the artboard
  * { w, h }, all in R: pinned to the edges it is nearest, as a saved template pins its layers.
  * Its sizes are of R already.
  * @param {object} options
@@ -163,7 +175,7 @@ export function attachInMiddle(doc, node, ctx) {
 export function placedAt({ scale: _scale, ...node }, centre, { w, h }, { width, measure, pictureSize } = {}) {
   const shape = node.type === "image" && pictureSize && !logoRefOfPicture(node) ? pictureShapeOf(node, { pictureSize }) : node.natural;
   const aspect = shape?.w && shape.h ? shape.w / shape.h : 1;
-  const size = nodeSize({ ...node, width }, { measure, aspect });
+  const size = nodeSize(node.type === "image" ? { ...node, width } : node, { measure, aspect });
   const place = pinsAt(centre, size, node.rotation, { x: 0, y: 0, w, h });
   return MAKE[node.type]({ ...node, place, ...(node.type === "image" ? { height: size.h } : null) });
 }
