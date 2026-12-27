@@ -1,9 +1,8 @@
 // How the photo lies in its frame, in the frame's panel: the ratio of the whole (null: the
 // photo's) and a button that turns it the other way round, the margins around the photo (four
 // scrub inputs with a link: linked moves all four together, an asymmetric margin unlinks them),
-// the background (a colour, a gradient, or made from the photo: its colours or a blur of it)
-// and, once anything is around the photo, its corners, shadow and border. Margins are fractions
-// of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
+// and the background (a colour, a gradient, or made from the photo: its colours or a blur of
+// it). Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
 // and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +16,6 @@ import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
-import PhotoStyleSection from "../../inspect/PhotoStyleSection";
 import { EDGES } from "./edges";
 
 const toPct = (v) => Math.round((v || 0) * 100);
@@ -34,8 +32,6 @@ export default function ArtboardSection({
   // by its ratio alone. `landscape`: wider than tall, which the button turns upright.
   // `rotateLocked`: a camera is around the photo, which its own Holding turns.
   orientation = null, landscape = false, onRotate, rotateLocked = false,
-  // PhotoStyleSection's props, or null: nothing is around the photo, or it has a display's corners.
-  photoStyle = null,
 }) {
   const { t } = useTranslation("editor");
   const [linked, setLinked] = useState(true);
@@ -221,8 +217,6 @@ export default function ArtboardSection({
           testId="frame-bg-blur"
         />
       )}
-
-      {photoStyle && <PhotoStyleSection {...photoStyle} />}
     </div>
   );
 }

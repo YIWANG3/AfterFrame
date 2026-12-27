@@ -103,6 +103,12 @@ export function canvasActive(canvas) {
   return hasPad(canvas?.pad) || aspectRatioOf(canvas?.aspect) != null || !!canvasMockupAsset(canvas);
 }
 
+// Is anything drawn but the photo: what is around it (canvasActive), or the background behind
+// its round corners. `style`: the photo's (photoStyle.js), or null.
+export function isFramed(canvas, style) {
+  return canvasActive(canvas) || (style?.radius ?? 0) > 0;
+}
+
 // The margins actually laid out around content of contentW×contentH: the
 // user's own, out from the camera's body when the photo plays back on a camera
 // mockup, widened evenly on the narrow axis until the output has the canvas's

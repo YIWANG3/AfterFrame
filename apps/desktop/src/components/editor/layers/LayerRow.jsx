@@ -189,6 +189,11 @@ export default function LayerRow({
           aria-label={t("layers.marks.changed")}
         />
       )}
+      {row.icon === "photo" && (
+        <span data-testid="layer-main" className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.mainPhotoHint")}>
+          {t("layers.marks.main")}
+        </span>
+      )}
       {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
       {row.marks.lut && (
         <span className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.marks.lut")}>

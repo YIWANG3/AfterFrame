@@ -13,7 +13,7 @@ import { isLogo } from "../layers/layerLabels";
  */
 export function titleOf(doc, ids, layer, t) {
   if (ids.size > 1) return t("layers.selected", { count: ids.size });
-  if (!layer) return kindOf(doc, [...ids][0]) === "group" ? t("layers.names.group") : "";
+  if (!layer) return t(kindOf(doc, [...ids][0]) === "group" ? "layers.names.group" : "layers.mainPhoto");
   if (layer.type === "text") {
     const token = tokenOfNode(doc, layer.id, layer);
     return t(token ? `text.tokens.${token}` : "insert.text");

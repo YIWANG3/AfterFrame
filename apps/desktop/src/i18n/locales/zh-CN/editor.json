@@ -450,8 +450,7 @@
         "notInLibrary": "不在图库",
         "changed": "换过"
       }
-    },
-    "styleNeedsMargin": "照片外面要有边距"
+    }
   },
   "instance": {
     "restoreAll": "恢复模板原样",
@@ -467,6 +466,8 @@
     "title": "图层",
     "artboard": "画板",
     "photo": "照片",
+    "mainPhoto": "主照片",
+    "mainPhotoHint": "主照片：画板的大小跟着它，固定在最底下",
     "names": {
       "empty": "空",
       "logo": "logo",
@@ -489,7 +490,8 @@
       "depth": "深度",
       "lut": "LUT",
       "z": "深度位置 {{value}}%",
-      "changed": "改过"
+      "changed": "改过",
+      "main": "主"
     },
     "menu": {
       "rename": "改名",

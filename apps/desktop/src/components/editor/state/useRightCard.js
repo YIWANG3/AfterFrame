@@ -1,5 +1,5 @@
 // What the right card shows (docs/edit-document.md 8.3). It has a mode: Properties, which is
-// the panel of what is selected (inspect/panelOf.js; none of the photo, nor of nothing), or Crop
+// the panel of what is selected (inspect/panelOf.js; none of nothing), or Crop
 // or Split, which have the stage to themselves. In Properties a page can be open: the photo's
 // LUTs, cut-out and repaint, the stickers. A page is of the selection it was opened over and
 // goes with it.
@@ -48,7 +48,7 @@ const sameIds = (a, b) => a === b || (a.size === b.size && [...a].every((id) => 
  *   toProperties(): the panel of what is selected
  *   openMode(mode), openPage(key)
  *   back({ button }): out of a page or a mode; given the button pressed where that goes with
- *     what it closes. The photo is let go of with a page of its own
+ *     what it closes. What was selected before a page of the photo's is again
  *   pick(ids | (selected) => ids): the layers panel's: selected, and their panel shown
  *   begin(): what the opening opens in, once more; lands nothing
  */
@@ -100,10 +100,12 @@ export function useRightCard({ owner, opensIn, photoId, selectedIds, setSelected
   }
   function openPage(key) {
     if (!lands(key)) return false;
+    const { page } = cardRef.current;
+    const before = PHOTO_PAGES.has(page?.key) ? page.before : selectedRef.current;
     if (PHOTO_PAGES.has(key)) select(new Set([photoId]));
     set({
       mode: "properties",
-      page: { key, ids: selectedRef.current },
+      page: { key, ids: selectedRef.current, before },
       usedRepaint: cardRef.current.usedRepaint || key === "repaint",
     });
     return true;
@@ -111,7 +113,7 @@ export function useRightCard({ owner, opensIn, photoId, selectedIds, setSelected
   function back({ button } = {}) {
     const { mode, page } = cardRef.current;
     if ((mode === "properties" && !page) || !lands()) return false;
-    if (PHOTO_PAGES.has(page?.key)) select(new Set());
+    if (PHOTO_PAGES.has(page?.key)) select(page.before);
     set({ mode: "properties", page: null });
     hand({ testId: buttonOf(page?.key ?? mode) }, { button });
     return true;

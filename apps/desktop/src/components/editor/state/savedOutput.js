@@ -12,7 +12,7 @@
 import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
 import { backgroundMode } from "../doc/canvasCommands";
 import { isNativeScale } from "../doc/layout";
-import { aspectWords, canvasActive } from "../imageMath";
+import { aspectWords, isFramed } from "../imageMath";
 
 // A crop moved by less than this, in fractions of the photo, is the same one:
 // turned there and back, its centre and size can come out rounded differently.
@@ -45,8 +45,8 @@ export function outputOf({
   leaves = [], groups = [], depthField = null, depthFeather = null, lut = null, lutRevision = null, exportScale = null, rendition = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
-  // a margin, a ratio, a camera, or one of its elements.
-  const framed = canvasActive({ pad, aspect, mockup: camera });
+  // a margin, a ratio, a camera, the photo's round corners, or one of its elements.
+  const framed = isFramed({ pad, aspect, mockup: camera }, style);
   const behind = depthField && leaves.some(({ z }) => z < 1);
   return {
     orient,

@@ -15,15 +15,15 @@ export function kindsOf(doc, ids) {
 const LAYERS = new Set(["element", "attached", "placed"]);
 
 /**
- * The panel of these kinds: "artboard" for the artboard, "frame" for the template on it, "layer"
- * for one layer, "group" for one group, "multi" for two or more of anything. Null, none, with
- * nothing selected or the photo: what is done to that is on the rail.
+ * The panel of these kinds: "artboard" for the artboard, "photo" for its photo, "frame" for the
+ * template on it, "layer" for one layer, "group" for one group, "multi" for two or more of
+ * anything. Null, none, with nothing selected.
  */
 export function panelFor(kinds) {
   if (kinds.length > 1) return "multi";
   const [kind] = kinds;
   if (kind === "instance") return "frame";
-  if (kind === "artboard" || kind === "group") return kind;
+  if (kind === "artboard" || kind === "photo" || kind === "group") return kind;
   return LAYERS.has(kind) ? "layer" : null;
 }
 

@@ -824,7 +824,7 @@ export default function EditorOverlay({
   const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
   // In a frame the photo is drawn with it, by the artboard.
-  const docFramed = showsFrame("artboard", outputCanvasOf(boardOf(edit.doc).size, editLayout));
+  const docFramed = showsFrame("artboard", outputCanvasOf(boardOf(edit.doc).size, editLayout), photoOf(edit.doc).style);
   const framed = inWindow && docFramed;
 
   // The part of the photo the crop keeps, sharp, in place of the preview's: the
@@ -1737,14 +1737,13 @@ export default function EditorOverlay({
     onRotate: orientation ? rotateBoard : undefined,
     // A camera's picture is turned by how it is held (MockupControls).
     rotateLocked: !!camera,
-    // The photo's corners, shadow and border: drawn with something around it only, and on a
-    // camera's display they are the display's.
-    photoStyle: !docFramed || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
-      style: photoOf(edit.doc).style,
-      onStyle: applyPhotoStyle,
-      onStyleCommit: () => commitCurrent(),
-      hasMargin: hasPad(editLayout.pad),
-    },
+  };
+  // The photo's corners, shadow and border: on a camera's display they are the display's.
+  const photoProps = panel !== "photo" || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
+    style: photoOf(edit.doc).style,
+    onStyle: applyPhotoStyle,
+    onStyleCommit: () => commitCurrent(),
+    hasMargin: hasPad(editLayout.pad),
   };
   // The frame's panel (inspect/FramePanel.jsx): all that is around the photo.
   const frameProps = panel !== "frame" ? null : {
@@ -2336,6 +2335,7 @@ export default function EditorOverlay({
                     title={titleOf(edit.doc, selectedIds, inspectedLayer, t)}
                     frame={frameProps}
                     artboard={{ artboard: artboardProps, onDone: closePanel }}
+                    photo={photoProps}
                     layer={inspectedLayer}
                     inspector={{
                       onPatchCoalesced: layerFields.onPatchCoalesced,

@@ -452,8 +452,7 @@
         "notInLibrary": "Not in library",
         "changed": "Changed"
       }
-    },
-    "styleNeedsMargin": "Needs a margin around the photo"
+    }
   },
   "instance": {
     "restoreAll": "Reset to the Template",
@@ -469,6 +468,8 @@
     "title": "Layers",
     "artboard": "Artboard",
     "photo": "Photo",
+    "mainPhoto": "Main Photo",
+    "mainPhotoHint": "Main photo: it sets the artboard’s size and stays at the bottom",
     "names": {
       "empty": "Empty",
       "logo": "Logo",
@@ -491,7 +492,8 @@
       "depth": "Depth",
       "lut": "LUT",
       "z": "Depth position {{value}}%",
-      "changed": "Changed"
+      "changed": "Changed",
+      "main": "Main"
     },
     "menu": {
       "rename": "Rename",
