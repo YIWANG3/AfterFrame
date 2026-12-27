@@ -4,6 +4,7 @@
 
 const METHODS = new Set([
   "save", "restore", "translate", "rotate", "scale", "setTransform", "beginPath", "rect", "roundRect",
+  "moveTo", "lineTo", "arcTo", "ellipse", "closePath",
   "clip", "fill", "stroke", "fillRect", "clearRect", "drawImage", "putImageData", "fillText", "strokeText",
 ]);
 // What a context has before anything is set on it, as Chromium's: code asks
@@ -48,6 +49,8 @@ export function recorder() {
         log.push([name, "createImageData", w, h]);
         return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
       },
+      // Not worked out: what is drawn moved is drawn on a group's canvas alone.
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
       getContextAttributes: () => ({ willReadFrequently: !!options?.willReadFrequently }),
       // A text is as wide as its characters: 0.55 em each, at the font's px. The
       // font's box, whatever the text: 0.92 em above the baseline, 0.24 below.

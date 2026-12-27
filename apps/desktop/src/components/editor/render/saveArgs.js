@@ -3,6 +3,7 @@
 // rendered can be a step behind the edit, and while a save waits (for a font, a
 // picture, a copy of the photo) the edit goes on.
 
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { lutOf } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
 import { cameraOf } from "../doc/layout";
@@ -49,8 +50,8 @@ function savedLeaf(node, { frames, layout, blobs }) {
     frames, toTarget: frames.M("S3", "W"), target: frames.s2, layout, blobs, rect: WHOLE, k: 1,
     asStored: frames.s2.w === frames.s1.w,
   });
-  // A text or a picture without a depth is in front, as at 1. A wash says only the one it has.
-  if (type !== "shape") leaf.z ??= 1;
+  // A text, a picture or a shape without a depth is in front, as at 1. A wash says only the one it has.
+  if (!isWash(node)) leaf.z ??= 1;
   if (bind !== undefined) leaf.bind = bind;
   if (preset !== undefined) leaf.preset = preset;
   if (type === "image") {
