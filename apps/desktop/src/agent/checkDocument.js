@@ -3,7 +3,7 @@
 // where they are drawn, and whether there is a picture of its camera; and once it is laid
 // out, which of its layers nothing is seen of.
 
-import { walkNodes } from "../../shared/editDocument.mjs";
+import { isShape, walkNodes } from "../../shared/editDocument.mjs";
 import { PHOTO_ID } from "../../shared/editRecipe.mjs";
 import { isOffBoard } from "../components/editor/doc/boardLayers";
 import { frameOf } from "../components/editor/doc/frameCommands";
@@ -67,7 +67,7 @@ export function checkDocument(doc) {
 }
 
 /**
- * The texts and pictures of a document that are shown, as every group they are in is, and of
+ * The texts, pictures and shapes of a document that are shown, as every group they are in is, and of
  * which nothing is seen.
  * @param {object} layout  frameEnv.settle's
  * @returns {Array<{ id, why }>}  why: "empty", no words on this photo; "noLogo", its camera's,
@@ -76,8 +76,9 @@ export function checkDocument(doc) {
  */
 export function unseenIn(doc, layout) {
   const unseen = [];
-  walkNodes(doc, ({ id, type, text }) => {
-    if (id === PHOTO_ID || (type !== "text" && type !== "image") || !isShownIn(doc, id)) return;
+  walkNodes(doc, (node) => {
+    const { id, type, text } = node;
+    if (id === PHOTO_ID || !(type === "text" || type === "image" || isShape(node)) || !isShownIn(doc, id)) return;
     const why = type === "text" && !(layout.texts[id] ?? text).trim() ? "empty"
       : layout.logos[id] === null ? "noLogo"
         : isOffBoard(layout, id) ? "outside" : null;

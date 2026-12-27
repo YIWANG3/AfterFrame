@@ -3,7 +3,7 @@
 // may have what this app has no use for. A recipe of the app's own has none of it. What the
 // page alone can tell, a colour and a camera, src/agent/checkDocument.js has.
 
-const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, walkNodes } = require("../../shared/editDocument.mjs");
+const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, isLine, isShape, isWash, walkNodes } = require("../../shared/editDocument.mjs");
 const { PHOTO_ID } = require("../../shared/editRecipe.mjs");
 const { FILL, NESTED } = require("./recipeWords");
 
@@ -64,6 +64,12 @@ function pictureUndrawn(node, isOnPhoto) {
     : { field: null, why: "a picture has a size: its scale on the photo, its width or height on the artboard" };
 }
 
+// A shape is as large as it says, and of one that says nothing there is none.
+function shapeUndrawn(node) {
+  const missing = (isLine(node) ? ["width"] : ["width", "height"]).find((field) => !(node[field] > 0));
+  return missing ? { field: missing, why: "a shape has a width and a height, in the unit of the sizes, and a line a width, its length" } : null;
+}
+
 // Another thing it is given it would be drawn without, and one with nothing in it is nothing
 // that is drawn.
 function groupUndrawn(group) {
@@ -114,9 +120,10 @@ function undrawnIn(doc, raw) {
     const isOnPhoto = path.startsWith(ON_PHOTO);
     if (node.type === "group") at(path, groupUndrawn(node));
     else at(path, placeUndrawn(node, isOnPhoto));
-    at(path, fieldUndrawn(node, { isWash: node.type === "shape" }));
+    at(path, fieldUndrawn(node, { isWash: isWash(node) }));
     if (wordless.has(path)) at(path, { field: "text", why: "a text has its words here" });
     if (node.type === "image") at(path, pictureUndrawn(node, isOnPhoto));
+    if (isShape(node)) at(path, shapeUndrawn(node));
     if (node.type === "instance") at(path, overrideUndrawn(node, doc.components[node.component]));
   });
   return found;
