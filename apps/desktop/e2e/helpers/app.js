@@ -688,8 +688,10 @@ async function pickTool(window, key, { rendered = true } = {}) {
   }, rendered);
 }
 // A button of the insert bar, over the right card: "text", "frame", "sticker", "image", "shape".
-async function insert(window, key) {
+// "shape" asks which in a menu: `kind` is picked there, a wash over the photo unless given.
+async function insert(window, key, kind = "wash") {
   await window.getByTestId(`insert-${key}`).click();
+  if (key === "shape") await window.getByTestId(`shape-${kind}`).click();
 }
 // A text put on the photo by the insert bar, which is typed in at once: over with Escape,
 // which keeps its words, `words` or the ones it came with. It is selected. The text is one
