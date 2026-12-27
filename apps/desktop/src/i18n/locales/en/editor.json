@@ -539,5 +539,20 @@
     "cutout": "Cut Out",
     "repaint": "Repaint",
     "split": "Split"
+  },
+  "shape": {
+    "rect": "Rectangle",
+    "ellipse": "Ellipse",
+    "triangle": "Triangle",
+    "polygon": "Polygon",
+    "star": "Star",
+    "line": "Line",
+    "arrow": "Arrow",
+    "wash": "Overlay",
+    "appearance": "Appearance",
+    "cornerRadius": "Radius",
+    "sides": "Sides",
+    "points": "Points",
+    "inner": "Inner %"
   }
 }

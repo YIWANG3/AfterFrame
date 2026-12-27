@@ -6,6 +6,7 @@
 // Each says all it is drawn with: a stored node with the words, the camera's logo and the
 // colours it has on its photo.
 
+import { isShape, isWash } from "../../../../shared/editDocument.mjs";
 import { affine, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { aspectWords } from "../imageMath";
 import { scaledSizes } from "../layerSizeFields";
@@ -28,6 +29,7 @@ function pictureFields({ source, pixels, tint, generation }, blobs) {
 
 // All but where it is and its sizes.
 function layerFields({ type, name, visible: _visible, locked: _locked, blend: _blend, ...rest }, blobs) {
+  if (isShape({ type, shape: rest.shape })) return { ...rest, type, ...(name == null ? null : { sourceLabel: name }) };
   if (type === "shape") {
     const { shape: _shape, rotation: _rotation, ...wash } = rest;
     return { ...wash, type: "overlay", sourceLabel: name };
@@ -56,14 +58,16 @@ function layerFields({ type, name, visible: _visible, locked: _locked, blend: _b
 // An element the template has on the photo.
 function onPhoto({ anchor, occlusion: _occlusion, ...node }, frames, blobs) {
   const fields = layerFields(node, blobs);
-  if (node.type === "shape") return fields;
+  if (isWash(node)) return fields;
   const layer = { ...fields, ...placeOfAnchor(anchor, frames), zPosition: 1 };
   const k = 1 / turnedWidth(frames);
   return k === 1 ? layer : { ...layer, ...scaledSizes(layer, k) };
 }
 
 // What is on the artboard around it.
-function onBoard({ place: _place, width: _width, height: _height, children: _children, ...node }, frames, layout, blobs) {
+function onBoard({ place: _place, children: _children, ...stored }, frames, layout, blobs) {
+  const { width: _width, height: _height, ...others } = stored;
+  const node = isShape(stored) ? stored : others; // a picture's is its scale here
   const { s2, s3 } = frames;
   const { matrix } = layout.boxes[node.id];
   const { box } = layout.photo;
@@ -99,7 +103,7 @@ export function layerOfNode({ element: _element, src: ownSrc, ...stored }, frame
 
 /**
  * What a template saved of a document has (frameUserTemplates.templateFromLayers).
- * @param {object} doc  with one photo on its artboard, texts and pictures beside it, and
+ * @param {object} doc  with one photo on its artboard, texts, pictures and shapes beside it, and
  *   template instances. What is attached to the photo is the photo's, and in no template
  * @param {object} options
  *   s1: the photo's size { w, h }

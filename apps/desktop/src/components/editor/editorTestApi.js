@@ -14,7 +14,7 @@ import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { editorToolFeatures } from "../../../features/index.js";
 import { affine, makeFrames } from "../../../shared/editGeometry.mjs";
-import { validateDoc } from "../../../shared/editDocument.mjs";
+import { isWash, validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer, quadOfBox } from "./doc/boardLayers";
 import { boxAbout, nodeSize } from "./doc/boxes";
@@ -513,7 +513,7 @@ export function nodesOf(doc, env) {
 // it. A wash covers the photo.
 function attachedQuad(node, { frames, layout, measure, pictureSize }) {
   const { box } = layout.photo;
-  if (node.type === "shape") return quadOfBox(box);
+  if (isWash(node)) return quadOfBox(box);
   const { s3 } = frames;
   const toTarget = affine.mul(affine.translate(box.x, box.y), affine.scale(1 / Math.min(s3.w, s3.h)));
   const { x, y, ...shown } = projectAttached(node, { frames, toTarget, target: { w: 1, h: 1 } });

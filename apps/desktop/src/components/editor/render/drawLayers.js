@@ -1,4 +1,4 @@
-// Layer renderer — turns drawn nodes (drawables.js: texts, pictures and washes) into pixels
+// Layer renderer — turns drawn nodes (drawables.js: texts, pictures, shapes and washes) into pixels
 // on a canvas context. Pure: takes everything it needs as args, no React, no globals
 // (loadLayerFonts, which a caller awaits before drawing, and missingFonts read
 // document.fonts, and layerDrawer's loadLayerPictures loads pictures).
@@ -8,9 +8,11 @@
 // picture past what a canvas draws is drawn as the part of it that lands on the canvas, or
 // not at all (layerCut.js): never as a canvas that draws nothing.
 
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { fontFamilyAvailable } from "../fontFamilies";
 import { applyTextCase } from "../textState";
 import { beginLayer, drawWash, fileCutOf, finishLayer, layerFont, pictureOf, rasterLayer } from "./layerRaster";
+import { drawShape } from "./drawShape";
 import { isEmptyCut } from "./layerCut";
 import { loadStickers } from "./stickerPictures";
 
@@ -32,7 +34,8 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
   const leftOut = [];
   for (const layer of layersToRender) {
     if (layer.type === "shape") {
-      drawWash(ctx, layer, canvasWidth, canvasHeight);
+      if (isWash(layer)) drawWash(ctx, layer, canvasWidth, canvasHeight);
+      else drawShape(ctx, layer, canvasWidth, layer.x * canvasWidth, layer.y * canvasHeight);
       continue;
     }
     const picture = layer.type === "image" ? pictureOf(layer, stickerImageCache) : null;

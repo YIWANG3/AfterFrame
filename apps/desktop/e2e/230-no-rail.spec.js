@@ -688,23 +688,26 @@ test("with the mouse: the photo's panel and the bar lead to all there is, each w
 test.describe("what is put in with something waiting", () => {
   // Both in one turn of the page: a pan by the wheel is a step 160 ms after its last move, a
   // LUT gone to by an arrow after 700.
-  const inOneTurn = (first, then) => ctx.window.evaluate(([before, after]) => {
+  const inOneTurn = (first, then) => ctx.window.evaluate(async ([before, after]) => {
     const press = (key) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: key.length === 1, bubbles: true, cancelable: true }));
     if (before === "wheel") {
       document.querySelector("[data-editor-viewport='true']").dispatchEvent(new WheelEvent("wheel", { deltaX: 40, bubbles: true, cancelable: true }));
     } else {
       press(before);
     }
-    if (after.press) document.querySelector(`[data-testid="${after.press}"]`).click();
-    else press(after.key);
+    if (after.key) press(after.key);
+    for (const id of after.press ?? []) {
+      document.querySelector(`[data-testid="${id}"]`).click();
+      await null; // a menu it opens is there, still in this turn
+    }
   }, [first, then]);
   const PUT = {
-    text: { press: "insert-text", adds: 1 },
-    shape: { press: "insert-shape", adds: 1 },
-    image: { press: "insert-image", adds: 1 },
+    text: { press: ["insert-text"], adds: 1 },
+    shape: { press: ["insert-shape", "shape-wash"], adds: 1 },
+    image: { press: ["insert-image"], adds: 1 },
     paste: { key: "v", adds: 1 },
-    frames: { press: "insert-frame", adds: 0, page: "frames" },
-    stickers: { press: "insert-sticker", adds: 0, page: "stickers" },
+    frames: { press: ["insert-frame"], adds: 0, page: "frames" },
+    stickers: { press: ["insert-sticker"], adds: 0, page: "stickers" },
   };
   const FROM = {
     "a pan of the crop by the wheel": {
@@ -900,10 +903,15 @@ test("by the keys the focus stays on what is still there, and goes on into the p
   await openCanon("artboard");
   await answerDialog(path.join(out, "put-in-by-key.png"));
   await sharp({ create: { width: 60, height: 40, channels: 3, background: GREY } }).png().toFile(path.join(out, "put-in-by-key.png"));
-  for (const key of ["shape", "image"]) {
-    await steps(1, key, () => pressOn(`insert-${key}`));
-    await isFocusOn(`insert-${key}`);
-  }
+  await steps(1, "a wash, the last in Shape's menu", async () => {
+    await pressOn("insert-shape");
+    await isFocusOn("shape-rect");
+    await press("End");
+    await press("Enter");
+  });
+  await isFocusOn("insert-shape");
+  await steps(1, "a picture", () => pressOn("insert-image"));
+  await isFocusOn("insert-image");
   await steps(2, "a text and its words", async () => {
     await pressOn("insert-text");
     await expect(words()).toBeFocused();

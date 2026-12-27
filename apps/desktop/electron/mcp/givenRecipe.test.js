@@ -278,7 +278,7 @@ test("a group is taken on the photo and beside it, with what the editor puts in 
       assert.equal(node(taken, "p").source.path, star);
     }
   }
-  const layer = "over the photo are texts, images, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group (layer)";
+  const layer = "over the photo are texts, images, shapes, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group (layer)";
   const frame = { ...example().artboards[0].children.find(({ type }) => type === "instance"), slots: {} };
   const clip = { kind: "clip", width: 0.2, height: 0.2 };
   for (const [doc, at] of [

@@ -1,7 +1,7 @@
 // One photo's edit as far as the artboard goes, for the tests of what is on it: the document,
 // the steps there are of it, and the commands of the tools and the panels. Only tests import this.
 
-import { deepFreeze, docEquals, validateDoc } from "../../../../../shared/editDocument.mjs";
+import { deepFreeze, docEquals, isWash, validateDoc } from "../../../../../shared/editDocument.mjs";
 import { createBlobStore } from "../blobStore";
 import { createBoardLayout } from "../boardLayout";
 import { setCrop, setFill, setMargins } from "../canvasCommands";
@@ -159,7 +159,7 @@ export const UNKNOWN_CAMERA = Object.freeze({ ...EXIF["Canon R5"], make: "Acme O
 function attachedOf(thing, { frames, blobs }) {
   const { x, y, depth, ...node } = pictured(inNewWords(thing), blobs);
   const occlusion = depth < 1 ? { mask: DEPTH_MASK_ID, invert: false, z: depth } : null;
-  return node.type === "shape" ? { ...node, ...(occlusion && { occlusion }) } : attachedAt({ ...node, occlusion }, { x, y }, frames);
+  return isWash(node) ? { ...node, ...(occlusion && { occlusion }) } : attachedAt({ ...node, occlusion }, { x, y }, frames);
 }
 
 // Its colour goes by what is behind it (placeNew).

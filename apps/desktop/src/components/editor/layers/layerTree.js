@@ -10,7 +10,7 @@
 //   kind: "artboard", a node's type ("image", "text", "shape", "instance", "group") or
 //     "element"; type: the node's type, an element's too (null for the artboard)
 //   icon: what kind of thing it shows ("artboard", "photo", "text", "image", "logo",
-//     "overlay", "frame", "group")
+//     "overlay", "frame", "group"), a shape's its kind ("rect", "line", …)
 //   name: the node's own, null without one; label: what the row says; auto: what it
 //     says without a name of its own (what a name cleared goes back to)
 //   marks: { lut, depth } of the photo, { z } of what is attached to it and goes behind
@@ -22,7 +22,7 @@
 //     what is drawn last in it, listed or not, null for nothing in it (but the artboard's
 //     photo, which nothing goes under)
 
-import { walkNodes } from "../../../../shared/editDocument.mjs";
+import { isShape, walkNodes } from "../../../../shared/editDocument.mjs";
 import { lutOf } from "../doc/canvasCommands";
 import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
@@ -37,7 +37,7 @@ const NONE = Object.freeze(new Set());
 // it is a sticker or a photo from a file. An element's has no source: a picture in a
 // template is a logo.
 const ICONS = { text: "text", shape: "overlay", instance: "frame", group: "group" };
-const iconOf = (node) => (node.type === "image" ? (!node.source || isLogo(node) ? "logo" : "image") : ICONS[node.type] ?? "group");
+const iconOf = (node) => (node.type === "image" ? (!node.source || isLogo(node) ? "logo" : "image") : isShape(node) ? node.shape : ICONS[node.type] ?? "group");
 
 // The artboard's children as the panel lists them: the last drawn first, its photo last.
 function listed(board) {

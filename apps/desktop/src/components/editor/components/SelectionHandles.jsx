@@ -36,6 +36,18 @@ const handleStyle = (x, y, cursor) => ({
   pointerEvents: "auto",
 });
 
+/** A line's: one at each end of it, "start" and "end", by which it is as long and lies as it does. */
+export function EndHandles({ onHandle, attribute = "data-selection-handle" }) {
+  return ["start", "end"].map((name) => (
+    <div
+      key={name}
+      {...{ [attribute]: name }}
+      style={{ ...handleStyle("50%", "50%", "move"), cursor: "crosshair", borderRadius: "50%", left: `calc(${name === "end" ? "100%" : "0%"} - ${HANDLE_SIZE / 2}px)` }}
+      onPointerDown={(e) => onHandle(e, name)}
+    />
+  ));
+}
+
 /** `onHandle(e, name)`: one was pressed, one of `places` or "rotate". `attribute`: what each
  *  says its name by. */
 export default function SelectionHandles({ onHandle, places = ALL_ROUND, attribute = "data-selection-handle" }) {

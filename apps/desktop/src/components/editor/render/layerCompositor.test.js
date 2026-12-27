@@ -5,7 +5,7 @@ import { layerBox, lineBaselines, measureText, pictureBox, rasterLayer, setTextH
 import { pressedBox } from "./layerShadows";
 import { buildDepthOcclusion } from "./depthProjection";
 import { createTestHooks } from "../../../testing/createTestHooks";
-import { drawnText, drawnWash } from "./testing/drawn";
+import { drawnShape, drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
 // What a test counts of a compositor.
@@ -2037,5 +2037,51 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
       compose(fresh, nodes, viewOf({ x: -700 }));
       expect(got).toEqual(pieceDrawn(since(fresh.r, at0)));
     });
+  });
+});
+
+describe("a shape", () => {
+  const SHAPES = [
+    drawnShape({ id: "a", shape: "star", rotation: 30, x: 0.2 }),
+    drawnShape({ id: "b", shape: "ellipse", strokeEnabled: true, opacity: 40, x: 0.4 }),
+    drawnShape({ id: "c", shape: "rect", cornerRadius: 40, ...shadow, x: 0.6 }),
+    drawnShape({ id: "d", shape: "arrow", x: 0.8 }),
+  ];
+  const shapesOf = (log) => log.map((entry) => entry.map((v) => (typeof v === "string" ? v.replace(/^c\d+/, "c") : v)));
+
+  it("is drawn as the file draws it, call for call, each time, and nothing of it is kept", () => {
+    const file = setup();
+    const start = file.r.log.length;
+    drawLayersOnCanvas(file.ctx, W, H, SHAPES, file.pictures);
+    const { r, ctx, comp, view } = setup();
+    for (let i = 0; i < 2; i++) {
+      const from = r.log.length;
+      expect(comp.compose(ctx, SHAPES.map(node), view)).toMatchObject({ rasters: 0, settled: true });
+      expect(shapesOf(since(r, from))).toEqual(shapesOf(since(file.r, start)));
+    }
+    expect(comp.stats().bytes).toBe(0);
+    expect(comp.stats().nodes.map(({ id, drawn }) => [id, drawn])).toEqual(["a", "b", "c", "d"].map((id) => [id, true]));
+  });
+
+  it("is not drawn where none of it is in sight", () => {
+    const { ctx, comp, view } = setup();
+    comp.compose(ctx, SHAPES.map(node), { ...view, area: { x: 0, y: 0, width: W * 0.28, height: H } });
+    expect(comp.stats().nodes.filter(({ drawn }) => drawn).map(({ id }) => id)).toEqual(["a"]);
+  });
+
+  it("behind the subject, has what is seen of it kept until it, or the depth, is another", () => {
+    const { r, ctx, comp } = setup();
+    const depth = depthOf(r);
+    const behind = drawnShape({ id: "behind", z: 0.5 });
+    const compose = (layer, more) => comp.compose(ctx, [node(layer)], { width: W, height: H, depth, ...more });
+    compose(behind);
+    compose(behind);
+    expect(comp.stats()).toMatchObject({ rasters: 0, occlusionBuilds: 1 });
+    expect(comp.stats().nodes[0]).toMatchObject({ occluded: true, drawn: true });
+    // As wide as it is now, which no picture of it is kept by.
+    compose({ ...behind, width: 500 });
+    expect(comp.stats().occlusionBuilds).toBe(2);
+    compose({ ...behind, width: 500, sides: 5 }, { depth: { ...depth, feather: 0.3 } });
+    expect(comp.stats().occlusionBuilds).toBe(3);
   });
 });

@@ -9,13 +9,14 @@
 // once another photo is there this too, goes by what was seen when it was copied: its place, and
 // its sizes against the photo's width.
 
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeDriver } from "../../../../shared/editGeometry.mjs";
 import { withLaidOutWords } from "./bindings";
 import { DEPTH_MASK_ID, addAttached, boardOf, featherOf, patchFeather, photoOf } from "./commands";
 import { regroupOf, regrouped, treesOf } from "./copiedTrees";
 import { addPlaced, frameOf } from "./frameCommands";
 import {
-  anchorFrames, attachedAt, contentPoint, freeId, newPicture, newText, newWash, placeOfContent, placedAt, seenAttached,
+  anchorFrames, attachedAt, contentPoint, freeId, newPicture, newShape, newText, newWash, placeOfContent, placedAt, seenAttached,
 } from "./newNodes";
 import { scaledNodeSizes } from "./nodeSizes";
 import { isShownIn, leafIdsOf, leavesOf, placeIn } from "./nodeTree";
@@ -101,14 +102,17 @@ export function copyOf(doc, ids, ctx) {
     const { side, node: stored } = placeIn(doc, node.id) ?? {};
     if (side === "photo") return { node: takenAlong(stored), ...(stored.anchor ? { attached: stored } : null), side, seen: seenOnPhoto(stored, frames, ctx) };
     const seen = node.place ? seenOnBoard(node, ctx) : seenOnPhoto(node, ctx.frames, ctx);
-    return { node: ownOf(doc, node), side: node.type === "shape" ? "photo" : "board", seen };
+    return { node: ownOf(doc, node), side: isWash(node) ? "photo" : "board", seen };
   });
   return { items, trees: treesOf(doc, ids, items) };
 }
 
 // ── How it is seen ───────────────────────────────────────────────────────────
 
-const drawnOf = (node, blobs) => (node.type === "text" ? { text: node.text } : { src: node.src || drawnPath(node, blobs) });
+const drawnOf = (node, blobs) => {
+  if (node.type === "shape") return null;
+  return node.type === "text" ? { text: node.text } : { src: node.src || drawnPath(node, blobs) };
+};
 
 // `frames`: those its point of the photo is a place in W by.
 function seenOnPhoto(node, frames, { layout, blobs }) {
@@ -196,8 +200,9 @@ function placesFor(copies, { shown, stored }) {
 // A new node of a copy, its sizes in W, by the maker of its kind.
 function madeOf({ node, seen }, id, blobs) {
   const { id: _id, type, name, anchor: _anchor, occlusion: _depth, autoColor: _auto, source, pixels: _pixels, tint, generation, natural, ...look } = node;
-  if (type === "shape") return newWash(node, { id, name });
+  if (isWash(node)) return newWash(node, { id, name });
   const { x: _x, y: _y, src, ...asSeen } = seen;
+  if (type === "shape") return newShape({ ...look, ...asSeen, name }, { id });
   if (type === "text") return newText({ ...look, ...asSeen, name }, { id });
   const picture = pictureLike({ source, tint, generation }, pictureRef(src, blobs));
   return newPicture({ ...picture, natural: { w: natural?.w ?? 0, h: natural?.h ?? 0 }, name }, { ...look, ...asSeen }, { id });
@@ -235,7 +240,7 @@ export function pasted(doc, clip, { ctx, idOf, groupIdOf }) {
     const id = freeId(out, idOf(copy.node));
     const made = madeOf(copy, id, ctx.blobs);
     ids.push(id);
-    if (made.type === "shape") out = addAttached(out, { layerId, node: made });
+    if (isWash(made)) out = addAttached(out, { layerId, node: made });
     else if (copy.side === "photo") out = addAttached(out, { layerId, node: attachedAt({ ...made, occlusion: depthOf(copy.node) }, at[i], frames) });
     else {
       const { autoColor } = copy.node;

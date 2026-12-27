@@ -109,7 +109,9 @@ afterEach(() => {
 const MIDDLE = { u: 0.5, v: 0.5 };
 const THINGS = [
   ["a text", ({ onText }) => onText(TEXT), { type: "text", text: "frame.newText", anchor: MIDDLE }],
-  ["a shape", ({ onShape }) => onShape(), { type: "shape", shape: "wash", name: "text.overlayLayer" }],
+  ["a wash", ({ onShape }) => onShape("wash"), { type: "shape", shape: "wash", name: "text.overlayLayer" }],
+  ["a shape", ({ onShape }) => onShape("star"), { type: "shape", shape: "star", name: null, anchor: MIDDLE, points: 5, fillColor: "#ffffff" }],
+  ["a line", ({ onShape }) => onShape("line"), { type: "shape", shape: "line", anchor: MIDDLE, strokeColor: "#ffffff" }],
   ["a sticker", ({ placeSticker }) => placeSticker(LEAF), {
     ...PICTURE_LOOK, type: "image", source: { kind: "file", path: LEAF.path }, natural: { w: 300, h: 200 }, name: "Leaf", anchor: MIDDLE,
   }],

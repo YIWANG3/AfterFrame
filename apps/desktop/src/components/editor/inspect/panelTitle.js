@@ -2,6 +2,7 @@
 // its words, which the panel has. What the frame says of the photo is called as the frame's own
 // panel lists it.
 
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { kindOf } from "../doc/layerCommands";
 import { tokenOfNode } from "../doc/frameInfo";
 import { isLogo } from "../layers/layerLabels";
@@ -17,6 +18,6 @@ export function titleOf(doc, ids, layer, t) {
     const token = tokenOfNode(doc, layer.id, layer);
     return t(token ? `text.tokens.${token}` : "insert.text");
   }
-  if (layer.type === "shape") return t("layers.names.overlay");
+  if (layer.type === "shape") return t(isWash(layer) ? "layers.names.overlay" : `shape.${layer.shape}`);
   return t(layer.element || isLogo(layer) ? "layers.names.logo" : "layers.names.image");
 }

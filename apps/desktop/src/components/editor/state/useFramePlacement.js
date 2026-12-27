@@ -10,6 +10,7 @@
 
 import { useRef, useState } from "react";
 import api from "../../../api";
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { newPictureId, newTextId } from "../textState";
@@ -58,13 +59,13 @@ function insideBands(geom, bands) {
 // would collide with, and what is hidden is not drawn (the layout has a box for it all the
 // same). `s1`: the photo's size, or its shape, that its layout is made with.
 export function occupiedOn(geom, { doc, layout, s1, measure }) {
-  const covering = (side) => leavesOn(doc, side).filter(({ id, type }) => type !== "shape" && isShownIn(doc, id));
+  const covering = (side) => leavesOn(doc, side).filter((node) => !isWash(node) && isShownIn(doc, node.id));
   const frames = anchorFrames(photoOf(doc).geometry, s1);
   const attached = covering("photo").map((node) => ({ ...withLaidOutWords(node, layout.texts), ...seenAttached(node, frames) }));
   const frame = frameOf(doc);
   const elements = frame?.visible ? layout.resolved[frame.id] ?? [] : [];
   const ids = [
-    ...elements.filter(({ type, visible }) => type !== "shape" && visible !== false).map(({ id }) => id),
+    ...elements.filter((node) => !isWash(node) && node.visible !== false).map(({ id }) => id),
     ...covering("board").map(({ id }) => id),
   ];
   const boxes = ids.flatMap((id) => {

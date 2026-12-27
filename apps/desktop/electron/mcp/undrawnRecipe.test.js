@@ -74,6 +74,24 @@ test("a layer has where it is on its own side, and not on the one it was taken f
   assert.equal(saidOf("k1", { place: null }), null);
 });
 
+test("a shape has a size, a line its length, and is put on its side as a text is; a wash has neither", () => {
+  const why = "a shape has a width and a height, in the unit of the sizes, and a line a width, its length";
+  const ANCHOR = { u: 0.5, v: 0.5 };
+  const given = (patch, on = "photo") => said((doc) => {
+    (on === "photo" ? node(doc, "photo") : doc.artboards[0]).children.push(createShapeLayer({ id: "s", shape: "star", ...(on === "photo" ? { anchor: ANCHOR } : { place: PLACE }), ...patch }));
+  });
+  const at = "artboards[0].children[0].children[1]";
+  for (const on of ["photo", "board"]) {
+    assert.equal(given({ width: 100, height: 80 }, on), null);
+    assert.equal(given({ shape: "arrow", width: 100 }, on), null);
+  }
+  assert.deepEqual(given({ width: 100 }), { at: `${at}.height`, why });
+  assert.deepEqual(given({ width: 0, height: 80 }), { at: `${at}.width`, why });
+  assert.deepEqual(given({ shape: "line" }), { at: `${at}.width`, why });
+  assert.deepEqual(given({ width: 100, height: 80, fillOpacity: 0.5 }), { at: `${at}.fillOpacity`, why: "an opacity is a number from 0 to 100, and this is 0.5" });
+  assert.equal(given({ shape: "wash" }), null);
+});
+
 test("what is in a group is looked at as what is in none", () => {
   assert.deepEqual(saidOf("t2", { content: "Hi" }), { at: `${pathOf("t2")}.content`, why: "the words are its text" });
   assert.deepEqual(saidOf("sig", { fillOpacity: 0.5 }), { at: `${pathOf("sig")}.fillOpacity`, why: "an opacity is a number from 0 to 100, and this is 0.5" });

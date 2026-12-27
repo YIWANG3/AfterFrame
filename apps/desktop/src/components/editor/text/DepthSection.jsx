@@ -1,4 +1,4 @@
-// How a text or a sticker on the photo is set behind what is nearer in it (docs/edit-document.md
+// How a text, a sticker or a shape on the photo is set behind what is nearer in it (docs/edit-document.md
 // 8.7), in its own inspector. The photo's scene depth, made once per photo by a model (Depth
 // Anything V2 unless the user picks one of theirs), is made from here, and with it where this
 // layer is in it. The rest is the photo's, the same for every layer in it: how softly what is
@@ -19,7 +19,7 @@ const canMakeDepth = () => api.has("computeDepth") && api.can("depth");
 
 /**
  * @param {object} props
- *   layer: the text or the sticker; onDepthPosition(id, z): where it is in the depth, 1 in
+ *   layer: the text, the sticker or the shape; onDepthPosition(id, z): where it is in the depth, 1 in
  *     front of everything, less behind what is nearer, a drag one step that onDepthCommit() ends
  *   hasSceneDepth: whether the photo has its depth; depthGenerating, depthError: as it is made
  *   depthDue: whether the edit was saved with one that is not there (yet), without which it is

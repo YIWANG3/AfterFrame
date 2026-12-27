@@ -6,11 +6,14 @@
 import { useEffect, useRef, useState } from "react";
 import { pressedByKeys } from "../../../ui/layers";
 import { readPref } from "../../../utils/prefs";
-import { attachInMiddle, attachNode, newPicture, newText, newWash } from "../doc/newNodes";
+import { attachInMiddle, attachNode, newPicture, newShape, newText, newWash } from "../doc/newNodes";
 import { inkFields, pictureRef } from "../doc/pictures";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { TEXT_STYLE_PREF, rememberedTextStyle } from "../text/textStyleMemory";
-import { FONT_OPTIONS, newPictureId, newTextId, newWashId, pickTextStyle } from "../textState";
+import { FONT_OPTIONS, newPictureId, newShapeId, newTextId, newWashId, pickTextStyle } from "../textState";
+
+// How wide a new shape is, and a line long: a quarter of the output, in 1/1920 of its width.
+const SHAPE_WIDTH = 480;
 
 // Once the window has nothing else to do, or 2 s on: one that is covered or drawing all the
 // while may never say so. → what calls it off. (Safari has no idle callback.)
@@ -33,7 +36,9 @@ function whenIdle(run) {
  *   insertImage(): useImageInsert's
  *   hand(target, press): usePanelFocus's
  * @returns {object}
- *   onText, onSticker, onImage, onShape: the insert bar's, given the button pressed
+ *   onText, onSticker, onImage: the insert bar's, given the button pressed
+ *   onShape(kind): the insert bar's too, a kind of editDocument's SHAPE_KINDS: a wash over the
+ *     photo, or any other in the middle
  *   placeSticker(sticker), placeHandwriting(result): one of the library's, and what
  *     HandwritingModal makes, on the photo
  *   handwriting: { isOpen, open(button), close() }, whether that is open
@@ -88,8 +93,13 @@ export function useInsert({ owner, card, canInsert, canSwitch, command, contextO
     isTextOfKeysRef.current = pressedByKeys(button);
     patch({ typeIn: id });
   }
-  function onShape() {
+  function onShape(kind) {
     if (!comesOut()) return;
+    if (kind !== "wash") {
+      const id = newShapeId();
+      putInMiddle(id, () => newShape({ shape: kind }, { id, width: SHAPE_WIDTH }));
+      return;
+    }
     const id = newWashId();
     command((doc) => attachNode(doc, newWash({}, { id, name: t("text.overlayLayer") })));
     setSelectedIds(new Set([id]));

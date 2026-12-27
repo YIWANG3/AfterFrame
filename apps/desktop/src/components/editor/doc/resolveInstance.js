@@ -11,7 +11,9 @@
 // like the others and then attached, where they are: a photo under a margin can
 // have an anchor outside [0, 1]. A wash covers the photo.
 
-import { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import {
+  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer, isShape, isWash,
+} from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_FONTS } from "../frameTemplates";
 import { extent, logoRefOf, tokenSourceOf } from "../frameUserTemplates";
@@ -20,6 +22,7 @@ import { bgUsesPhoto } from "../render/frameBackdrop";
 import { logoHeightFor } from "../render/frameLogos";
 import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, resolveTokens } from "../render/frameRender";
 import { withMockupFor } from "../render/mockupRender";
+import { lookOfKind } from "../shapes";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer, withStoredFill } from "../textState";
 import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
@@ -99,7 +102,7 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
   } else if (component?.format === USER_FRAME_FORMAT) {
     layersOf(component.def).forEach((saved, i) => {
       const override = overrideOf(node, `l${i}`);
-      if (saved.type === "overlay") return;
+      if (saved.type === "overlay" || saved.type === "shape") return;
       if (saved.type !== "sticker") text(saved, userWords(saved, override, ctx), override);
       else if (saved.logoRef) logo(logoPicture(saved.logoRef), override);
       else {
@@ -328,7 +331,8 @@ function resolveUser(ctx) {
     if (saved.type === "overlay") return [{ element, node: washFrom(createOverlayLayer(saved), saved.sourceLabel ?? null) }];
     const { pin, heightS, sizeS, sourceLabel = null, ...style } = saved;
     const look = { ...style, ...outputSizes(saved, ctx.layout.size) };
-    const node = saved.type === "sticker"
+    if (saved.type === "shape" && !isShape(saved)) return []; // of a kind of a later version
+    const node = saved.type === "shape" ? userShape(look, sourceLabel, ctx) : saved.type === "sticker"
       ? userSticker(look, { name: sourceLabel, height: heightS || 0 }, ctx, override)
       : userText(look, sourceLabel, ctx, override);
     return node ? [{ element, node: { ...node, place: { h: pin?.h ?? CENTRED, v: pin?.v ?? CENTRED, of: "parent" } } }] : [];
@@ -356,6 +360,10 @@ function userText(saved, name, ctx, override) {
   // Emptied by the user it is still there, to be typed in.
   if (!words.text && override?.text == null) return null;
   return { ...textNode(createDefaultLayer(withStoredFill(look)), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
+}
+
+function userShape({ shape, ...look }, name, ctx) {
+  return createShapeLayer({ ...styleOf({ type: "shape", shape, ...lookOfKind(shape, 0), ...look }, ctx), name });
 }
 
 // Its picture is the one it names. What else a node would be drawn from is no look of a layer's.
@@ -463,7 +471,7 @@ function withOverride(node, override) {
   return {
     ...node,
     ...patch,
-    ...(place && node.type !== "shape" ? { place: { ...node.place, ...notNull(place) } } : null),
+    ...(place && !isWash(node) ? { place: { ...node.place, ...notNull(place) } } : null),
     ...(node.type === "text" && patch.fillColor !== undefined ? { autoColor: false } : null),
   };
 }
@@ -482,7 +490,8 @@ function onThePhoto(node, { env, layout, photo }) {
   const size = nodeSize(node, { measure: env.measure, aspect });
   const { x, y } = placedCentre(node, size, { x: 0, y: 0, ...layout.size });
   const [u, v] = affine.apply(photo.toS1n, [x, y]);
-  const { place: _place, height: _height, width: _width, children: _children, ...rest } = node;
+  const { place: _place, height: _height, width: _width, children: _children, ...others } = node;
+  const rest = isShape(node) ? { ...others, width: node.width, ...(node.height !== undefined && { height: node.height }) } : others;
   return {
     ...rest,
     ...scaledNodeSizes(rest, 1 / photo.unit),

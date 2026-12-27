@@ -7,7 +7,7 @@
 // history's current step (`head`) has it is the head's own, to the last digit and with what it
 // says nothing of: there and back is no step.
 
-import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
+import { isLine, isShape, sizeFieldsOf, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { nodeSize, pinsAt, placedCentre } from "./boxes";
 import { boardOf, sameItems, setBoardChildren, setNodeFields } from "./commands";
@@ -59,8 +59,10 @@ export function setLook(doc, id, patch, { ctx, head = null }) {
   if (!given) return doc;
   const isAttached = placeIn(doc, id)?.side === "photo";
   const { stored } = sizeWays(ctx)[isAttached ? "attached" : "placed"];
-  const sizes = LAYER_SIZE_FIELDS[shown.type] ?? [];
-  const { width, side: _side, ...others } = given;
+  const sizes = sizeFieldsOf(shown);
+  const { side: _side, ...all } = given;
+  const { width, ...rest } = all;
+  const others = isShape(shown) ? all : rest; // a shape's width is a size as the others
   const fields = Object.fromEntries(Object.entries(others).map(([field, value]) => [
     field, sizes.includes(field) && value !== undefined ? stored(value) : value,
   ]));
@@ -69,7 +71,7 @@ export function setLook(doc, id, patch, { ctx, head = null }) {
   if (given.glowBlur !== undefined && near(given.glowBlur, UNSAID_GLOW)) {
     fields.glowBlur = [doc, head].map((of) => of && unsaidGlow(of, id, ctx)).find((wide) => wide != null) ?? fields.glowBlur;
   }
-  if (width !== undefined && !near(width, shown.width)) {
+  if (!isShape(shown) && width !== undefined && !near(width, shown.width)) {
     if (isAttached) fields.scale = stored(width);
     else fields.height = stored(width) / aspectOf({ ...shown, ...given }, ctx);
   }
@@ -138,8 +140,8 @@ function writePlaced(doc, id, given, { ctx, head, keepsPins }) {
   let fields = changedIn(was, given);
   if (isNone(fields)) return doc;
   if (has(fields, "text")) Object.assign(fields, wordsOf(fields));
-  if (has(fields, "fillColor")) fields.autoColor = false; // it goes by no background any more
-  let isResized = isGrown(fields, keepsPins);
+  if (node.type === "text" && has(fields, "fillColor")) fields.autoColor = false; // it goes by no background any more
+  let isResized = isGrown(node, fields, keepsPins);
   if (node.type === "image") {
     // A camera's logo that is another than it was put there as is stored as it is seen, once
     // anything but its look is changed: its size is said of that one from here on.
@@ -195,7 +197,7 @@ function writeElement(doc, id, given, { ctx, head, keepsPins }) {
   const key = part.element;
   const before = overrideOf(frame, key);
   const override = { ...before, ...fields };
-  if (part.place && isGrown(fields, keepsPins)) {
+  if (part.place && isGrown(part, fields, keepsPins)) {
     // One on the photo is pinned nowhere yet: to both its edges, where it is.
     const isPinned = !!seenNode(doc, id, layout).place;
     const pins = aboutItsMiddle(isPinned ? part.place : null, now, sizeAfter(now, fields, at, ctx), at.middle, layout);
@@ -219,8 +221,9 @@ function writeElement(doc, id, given, { ctx, head, keepsPins }) {
 // ── Where it is ──────────────────────────────────────────────────────────────
 
 // What is about its middle as it was. A text's size is not where that keeps its pins: it is laid
-// out from them.
-const isGrown = (fields, keepsPins) => has(fields, "rotation", "height") || (has(fields, "fontSize") && !keepsPins);
+// out from them. A line is as high as its stroke.
+const isGrown = (node, fields, keepsPins) => has(fields, "rotation", "height") || (has(fields, "fontSize") && !keepsPins)
+  || (isShape(node) && has(fields, "width")) || (isLine(node) && has(fields, "strokeWidth"));
 
 // Where the layout has a thing: its middle, and its size before it is turned.
 function boxOf(id, layout) {
@@ -239,7 +242,7 @@ function aspectOf(node, { pictureSize }) {
 // The size of a node as it is once `fields` are written, its words and its look all in it: a
 // preset can be a font, a weight, a size and a turn at once.
 function sizeAfter(now, fields, { size }, ctx) {
-  if (now.type === "text") return nodeSize(now, ctx);
+  if (now.type === "text" || isShape(now)) return nodeSize(now, ctx);
   const aspect = aspectOf(now, ctx);
   return has(fields, "height") ? { w: fields.height * aspect, h: fields.height } : { w: size.w, h: size.w / aspect };
 }

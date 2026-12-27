@@ -6,7 +6,7 @@
 //
 // Every length is in R. The artboard is the plane (0, 0) to (size.w, size.h).
 
-import { LEAST, walkNodes } from "../../../../shared/editDocument.mjs";
+import { LEAST, isWash, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
 import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
 import { mockupById, resolveMockupSpec } from "../mockups";
@@ -313,7 +313,7 @@ function layOut(board, layout, context) {
 
   function attachedBox(node, frames) {
     const shown = projectAttached(node, { frames, toTarget: frames.M("S3", "A"), target: { w: 1, h: 1 } });
-    if (node.type !== "shape") return boxAbout(shown, sizeOf(shown), shown.rotation);
+    if (!isWash(node)) return boxAbout(shown, sizeOf(shown), shown.rotation);
     const { x, y, width: w, height: h } = shown.rect;
     return boxAbout({ x: x + w / 2, y: y + h / 2 }, { w, h }, shown.rotation);
   }
@@ -381,7 +381,8 @@ function layOut(board, layout, context) {
   }
 
   const BOX_OF = new Map([
-    ["image", imageBox], ["text", (node, parent) => placedBox(withWords(node), parent)], ["shape", (_node, parent) => boxOfRect(parent)],
+    ["image", imageBox], ["text", (node, parent) => placedBox(withWords(node), parent)],
+    ["shape", (node, parent) => (isWash(node) ? boxOfRect(parent) : placedBox(node, parent))],
     ["group", groupBox], ["instance", instanceBox],
   ]);
   function layOutAll(nodes, parent) {

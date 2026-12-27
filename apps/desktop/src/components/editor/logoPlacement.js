@@ -9,8 +9,10 @@
 // insets (0.05 of 1.5 × the short edge). Everything is in output pixels
 // (frameUserTemplates.outputGeometry).
 
+import { isWash } from "../../../shared/editDocument.mjs";
 import { LOGO_SCALE } from "./render/frameLogos";
 import { parseCssColor } from "./render/canvasHelpers";
+import { shapeSize } from "./shapes";
 
 const INSET = 0.075; // of the short edge: the built-in bars' 0.05 × 1.5
 const IN_BAND = 0.4 * LOGO_SCALE; // of the band's height, on the marks' scale
@@ -28,7 +30,7 @@ export function bandEdge(pad) {
   return p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
 }
 
-/** The rectangles the texts and pictures on the photo cover, in output px, as if none were
+/** The rectangles the texts, pictures and shapes on the photo cover, in output px, as if none were
  *  turned and none of the bold ones wider. `nodes`: each with its place `x`, `y` and its sizes
  *  on the photo as it is turned (doc/newNodes.js seenAttached). A wash covers nothing a logo
  *  would collide with. `measure(text, font)` gives a text's width. */
@@ -36,7 +38,7 @@ export function layerBoxes(nodes, geom, measure) {
   const g = geom;
   const boxes = [];
   for (const node of nodes) {
-    if (node.type === "shape") continue;
+    if (isWash(node)) continue;
     const cx = node.x * g.fullW - g.cropX + g.left;
     const cy = node.y * g.fullH - g.cropY + g.top;
     let w;
@@ -44,6 +46,9 @@ export function layerBoxes(nodes, geom, measure) {
     if (node.type === "image") {
       w = (node.scale ?? 0.4) * g.fullW;
       h = node.natural?.w && node.natural.h ? (w * node.natural.h) / node.natural.w : w;
+    } else if (node.type === "shape") {
+      ({ w, h } = shapeSize(node));
+      [w, h] = [w, h].map((size) => (size * g.fullW) / TEXT_SIZE_BASIS);
     } else {
       const fontPx = ((node.fontSize ?? 0) * g.fullW) / TEXT_SIZE_BASIS;
       const text = String(node.text ?? "");

@@ -5,6 +5,7 @@
 // What is not shown (an element the user deleted) is not in it, and there are no groups in
 // one: what is in a group is in it by itself, as it is seen (templateLayers.js).
 
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { pickMockupId } from "../mockups";
@@ -46,5 +47,5 @@ export function userTemplateFromArtboard(doc, layout, { id, name, measure, exif 
   const own = canvas.mockup && pickMockupId(exif, { portrait: s3.h > s3.w * 1.02 });
   const mockup = canvas.mockup && { ...canvas.mockup, id: canvas.mockup.id === own ? "auto" : canvas.mockup.id };
   const saved = templateFromLayers({ id, name, layers, geom, ...canvas, mockup, measure, stickers });
-  return { ...saved, leftOnPhoto: shownLeaves(photo.children).filter(({ type }) => type !== "shape").length };
+  return { ...saved, leftOnPhoto: shownLeaves(photo.children).filter((node) => !isWash(node)).length };
 }

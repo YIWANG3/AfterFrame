@@ -74,8 +74,11 @@
 // moved by whole px while it goes on, and composed once where it is when it has stood still
 // RESIZE_SETTLE_MS (stats().stillIn, as a piece's). These canvases are not of what is kept
 // (maxBytes): one a group, let go of once a compose has nothing of the group.
+//
+// Shapes: a wash and a shape (drawShape.js) are drawn as they are at each compose, sharp at
+// any density, and only what of one is behind the subject is kept.
 
-import { LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
+import { LAYER_SIZE_FIELDS, isWash } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { blurOf, pressEffects, pressedBox } from "./layerShadows";
@@ -83,6 +86,7 @@ import { LAYER_CACHE_BYTES, RESIZE_SETTLE_MS, layerCacheBytesOf } from "./stageL
 import { pieceWithin } from "./stageWindow";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { drawInGroups } from "./drawInGroups";
+import { drawShape, shapeReach } from "./drawShape";
 import { editedLook } from "./editedLook";
 import { fontLoaded } from "../fontFaces";
 import { layerSize } from "../layerSizeFields";
@@ -341,7 +345,7 @@ export function createLayerCompositor({
   }
   // An occluded picture's (4.5): what it is a picture of (the node's picture, by the number
   // it was made with: one made again, or one of before drawn stretched, is another; or a
-  // wash), all the node's fields but its id (its place, turn, opacity, background), the
+  // wash or a shape), all the node's fields but its id (its place, turn, opacity, background), the
   // target's size and the depth that hides it. Not where the target is on ctx: a pan by whole
   // px is drawn from it, made again never (the plan's 4.5; its 180 #12, e2e 184 here, and
   // 131 hold occlusionBuilds over a pan), moved by the pan (drawOccluded); one by a part of
@@ -449,8 +453,9 @@ export function createLayerCompositor({
       // The text typed in, in its look while it is (R5's C5c).
       const look = text && id === view.editing ? editedLook(given) : given;
       const layer = draft ? drafted(look, draft) : look;
-      if (layer.type === "shape") return { id, layer, within, wash: true };
+      if (isWash(layer)) return { id, layer, within, wash: true };
       const item = { id, layer, within, at: [view.x + layer.x * view.width, view.y + layer.y * view.height], draft: !!draft };
+      if (layer.type === "shape") return { ...item, shape: true };
       if (layer.type === "image") {
         item.picture = pictureOf(layer, pictures);
         if (!item.picture) {
@@ -461,7 +466,7 @@ export function createLayerCompositor({
       settle(item, view.width);
       return item;
     });
-    const drawable = items.filter((item) => !item.wash && !item.missing);
+    const drawable = items.filter((item) => !item.wash && !item.shape && !item.missing);
 
     // Over what may be kept: the nodes seen furthest from the middle at half the density,
     // until what is seen fits. One past its cap stays a piece there (the plan's 2.9), whether
@@ -515,7 +520,7 @@ export function createLayerCompositor({
       made += 1;
     }
 
-    // Drawn in order: a wash whole; a node from its picture, or from the one it had,
+    // Drawn in order: a wash and a shape as they are; a node from its picture, or from the one it had,
     // stretched; one behind the subject through its occluded picture; what is in a group that
     // is seen through on the group's canvas.
     const inUse = new Set();
@@ -619,6 +624,13 @@ export function createLayerCompositor({
             return { box: washBox(layer, view) };
           },
         };
+      } else if (item.shape) {
+        const box = shapeReach(layer, view.width, ...item.at);
+        if (apart(box, area) > 0) return;
+        const made = occluded ? occludedShape(layer, box, view) : null;
+        if (made) inUse.add(made);
+        if (occluded && !made) return;
+        item.shown = { of: [], made, box, draw: (c) => ({ box: made ? drawOccluded(c, made, view) : drawShape(c, layer, view.width, ...item.at) }) };
       } else if (item.cut) {
         // Past its cap (R5's C6): its piece, or its stand-in, or its background alone.
         Object.assign(record, { density: null, stale: !item.covered, cut: false, covered: item.covered, standIn: item.standIn ? "made" : null, fits: false, piece: null });
@@ -1162,6 +1174,12 @@ export function createLayerCompositor({
       c.restore();
       return null;
     });
+  }
+  function occludedShape(layer, box, view) {
+    const okey = occludedKeyOf("shape", layer, view);
+    return occludedAt(okey, view, box) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => (
+      drawShape(c, layer, view.width, ox + layer.x * view.width, oy + layer.y * view.height)
+    ));
   }
   // The occluded picture kept for `okey`, if it can be drawn where the target is now: made
   // where the target was at the same part of a px (to 1/64), so that the pan moves it by
