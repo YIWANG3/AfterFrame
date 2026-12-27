@@ -262,12 +262,6 @@
     "shadow": "Shadow",
     "innerBorder": "Border",
     "innerBorderColor": "Border color",
-    "innerBorderSide": {
-      "top": "Border on top",
-      "bottom": "Border at the bottom",
-      "left": "Border on the left",
-      "right": "Border on the right"
-    },
     "presets": "Presets",
     "clear": "Clear",
     "collapse": "Collapse",

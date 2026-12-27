@@ -1467,7 +1467,7 @@ describe("a change on its way", () => {
 
   it("is none for the inner border slid out and back, and there is no step and nothing edited", () => {
     const index = h.index;
-    for (const photo of [{ innerBorderWidth: 12 }, { innerBorderWidth: 40 }, patchPhotoStyle({ innerBorderWidth: 40 }, { innerBorderWidth: 0 })]) {
+    for (const photo of [{ innerBorderWidth: 12 }, { innerBorderWidth: 40 }, patchPhotoStyle({ innerBorderWidth: 40 }, { innerBorderWidths: { top: 0, right: 0, bottom: 0, left: 0 } })]) {
       h.apply(styled(photo));
     }
     h.record(styled(null));

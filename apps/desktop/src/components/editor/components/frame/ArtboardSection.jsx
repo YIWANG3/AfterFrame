@@ -1,14 +1,13 @@
 // How the photo lies in its frame, in the frame's panel: the ratio of the whole (null: the
-// photo's) and a button that turns it the other way round, the margins around the photo (four
-// scrub inputs with a link: linked moves all four together, an asymmetric margin unlinks them),
-// and the background (a colour, a gradient, or made from the photo: its colours or a blur of
-// it). Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
+// photo's) and a button that turns it the other way round, the margins around the photo
+// (EdgeInputs.jsx), and the background (a colour, a gradient, or made from the photo: its colours
+// or a blur of it). Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
 // and one step when it is let go of.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link2, Link2Off, RectangleHorizontal, RectangleVertical } from "lucide-react";
-import { NumberInput, SliderRow } from "../../../../ui";
+import { RectangleHorizontal, RectangleVertical } from "lucide-react";
+import { SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { backgroundMode, isOfPhoto } from "../../doc/canvasCommands";
@@ -16,6 +15,7 @@ import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
+import EdgeInputs from "./EdgeInputs";
 import { EDGES } from "./edges";
 
 const toPct = (v) => Math.round((v || 0) * 100);
@@ -34,15 +34,9 @@ export default function ArtboardSection({
   orientation = null, landscape = false, onRotate, rotateLocked = false,
 }) {
   const { t } = useTranslation("editor");
-  const [linked, setLinked] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const swatchRef = useRef(null);
-  const { pad: p, aspect } = size;
-  // An asymmetric pad (e.g. a bottom-bar preset) auto-unlinks the edges —
-  // otherwise the first linked edit would flatten the preset's layout to a
-  // uniform border.
-  const edgesEqual = (p.top || 0) === (p.right || 0) && (p.top || 0) === (p.bottom || 0) && (p.top || 0) === (p.left || 0);
-  useEffect(() => { if (!edgesEqual) setLinked(false); }, [edgesEqual]);
+  const { aspect } = size;
   const bgMode = backgroundMode(fill) === "gradient" ? "gradient" : "solid";
   const photoBg = isOfPhoto(fill) ? fill.mode : null;
   const bgColor = fill?.color || "#ffffff";
@@ -92,39 +86,12 @@ export default function ArtboardSection({
           )}
         </div>
       )}
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between text-[10px] text-muted2">
-          <span>{t("border.margin")}</span>
-          <button
-            type="button"
-            title={linked ? t("border.linked") : t("border.unlinked")}
-            aria-pressed={linked}
-            onClick={() => setLinked((v) => !v)}
-            className={`flex h-5 w-5 items-center justify-center rounded transition ${linked ? "bg-[rgb(var(--accent-color)/0.16)] text-[rgb(var(--accent-color))]" : "text-muted2 hover:bg-hover hover:text-text"}`}
-          >
-            {linked ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-        <div role="group" aria-label={t("border.margin")} className="flex items-center justify-between gap-1">
-          {EDGES.map(([edge, Icon]) => (
-            <div key={edge} className="flex items-center gap-1" title={t(`border.${edge}`)}>
-              <Icon className="h-3 w-3 shrink-0 text-muted2" />
-              <NumberInput
-                drag
-                className="w-9"
-                ariaLabel={t(`border.${edge}`)}
-                min={0} max={100}
-                value={toPct(p[edge])}
-                onChange={(v) => {
-                  const f = v / 100;
-                  onPad(linked ? { top: f, right: f, bottom: f, left: f } : { [edge]: f });
-                }}
-                onCommit={onPadCommit}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
+      <EdgeInputs
+        label={t("border.margin")}
+        values={Object.fromEntries(EDGES.map(([edge]) => [edge, toPct(size.pad[edge])]))}
+        onChange={(patch) => onPad(Object.fromEntries(Object.entries(patch).map(([edge, v]) => [edge, v / 100])))}
+        onCommit={onPadCommit}
+      />
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2">

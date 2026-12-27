@@ -1,8 +1,8 @@
 // The photo's corners, its shadow and its inner border, in its panel. The corners are there
 // always: with nothing around the photo the artboard's background shows behind them. The shadow
 // is drawn behind round corners or in a margin, the border only in a margin: each is there once
-// it can be. A drag of a slider, or in the border's colour picker, is live, and one step when it
-// is let go of.
+// it can be. A drag of a slider or a number, or in the border's colour picker, is live, and one
+// step when it is let go of.
 
 import { useTranslation } from "react-i18next";
 import { SliderRow } from "../../../ui";
@@ -43,7 +43,11 @@ export default function PhotoStyleSection({ style, onStyle, onStyleCommit, hasMa
           testId="frame-photo-shadow"
         />
       )}
-      {hasMargin && <InnerBorderRows style={style} onStyle={onStyle} onStyleCommit={onStyleCommit} />}
+      {hasMargin && (
+        <div className="pt-2">
+          <InnerBorderRows style={style} onStyle={onStyle} onStyleCommit={onStyleCommit} />
+        </div>
+      )}
     </div>
   );
 }

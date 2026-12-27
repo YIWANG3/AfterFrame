@@ -113,8 +113,8 @@ const SCALE_MODES = ["native", "width", "long-edge", "factor"];
 const FITS = ["crop", "fill"];
 const MATTE_KINDS = ["luminance"];
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
-// The sides a photo's inner border can be on (style.innerBorderSides), in the order they
-// are written in.
+// The sides of a photo, each with an inner border as wide as it likes (style.innerBorderWidths),
+// in the order they are written in.
 export const PHOTO_SIDES = /* @__PURE__ */ Object.freeze(["top", "right", "bottom", "left"]);
 
 // Layers nest about four deep. Nothing is read further down than this, where a
@@ -737,7 +737,9 @@ function checkPhotoStyle(style, path, add) {
   checkNumbers(style, ["radius", "shadow"], path, add);
   checkNumbers(style, ["innerBorderWidth"], path, add, { least: 0 });
   checkStrings(style, ["innerBorderColor"], path, add);
-  const sides = style.innerBorderSides;
+  const { innerBorderWidths: widths, innerBorderSides: sides } = style;
+  if (isPlain(widths)) checkNumbers(widths, PHOTO_SIDES, `${path}.innerBorderWidths`, add, { least: 0 });
+  else if (widths != null) add(`${path}.innerBorderWidths`, "not-an-object");
   if (sides == null) return;
   if (!Array.isArray(sides)) add(`${path}.innerBorderSides`, "not-a-list");
   else sides.forEach((side, i) => { if (!PHOTO_SIDES.includes(side) || sides.indexOf(side) !== i) add(`${path}.innerBorderSides[${i}]`, "side"); });

@@ -260,12 +260,6 @@
     "shadow": "阴影",
     "innerBorder": "内边框",
     "innerBorderColor": "内边框颜色",
-    "innerBorderSide": {
-      "top": "上侧内边框",
-      "bottom": "下侧内边框",
-      "left": "左侧内边框",
-      "right": "右侧内边框"
-    },
     "presets": "预设",
     "clear": "清除",
     "collapse": "收起",

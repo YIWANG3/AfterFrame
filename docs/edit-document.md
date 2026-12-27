@@ -287,7 +287,8 @@ ImageLayer = LayerCommon & Rotatable & (Place | Anchor | {}) & {
   masks: Mask[],               // 这个图层的蒙版（深度等），给它的调整和子节点引用
   style: null | {              // 今天的 canvas.photo：照片圆角、阴影、内边框，单位相对这张图在画板上框的短边（frameBackdrop 单位）；字段都可以不写，不写就是默认值（7.7）
     radius?: 0..100, shadow?: 0..100,
-    innerBorderWidth?: 0..100, innerBorderColor?: "#rrggbb", innerBorderSides?: ("top" | "right" | "bottom" | "left")[],
+    innerBorderWidth?: 0..100, innerBorderWidths?: { top, right, bottom, left }, innerBorderColor?: "#rrggbb",
+    innerBorderSides?: ("top" | "right" | "bottom" | "left")[], // 只读：内置模板这样写
   },
   // 贴纸、logo、手写字的样式沿用今天贴纸图层的扁平字段（不改成效果列表，免得多一轮迁移和 e2e 改动）：
   //   shadow*, glow*, outlineWidth, outlineColor, outlineOpacity（outlineWidth 是贴纸自然像素，同今天）
@@ -498,7 +499,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 - 照片的 `sourceVersions`（U4，`checkSourceVersions`）：照片和那一项都是 `kind: "source"` 时才查，那一项的 `sid` 要在 `sources` 里（代码 `source`），不能是 `s1`、不能重复（`source-version`），`via` 是字符串（`via`）。
 - 排版要算的数都在 ±1e9 以内；比例、裁剪、`{ w, h }` 一类的宽高、clip 组和导出的尺寸至少 1e-9。`export.scale` 的 `px`、`k` 为正；给了的 `rotation`、`tracking`、`lineHeight`、尺寸字段是数；图片的 `width`、`height`、`scale` ≥ 0（0 合法，窄于 1e-9 R 的画板图片当作一个点）。
 - 要变成字、或者拿去查表的值是字符串或不写：节点、覆盖、用户模板图层的 `text`、`fontFamily`、`fontWeight`（字重也可以是数），绑定的 `content`、`from`、`resolved`、`exif.sep`，内置元素的 `content`、`sep`、`color`、`style.font`、`style.weight`，logo 的 `source.bind`、`source.key`、`logoRef` 的 id 和颜色、`tint.color`，`stickerPath`。
-- 图片的 `style`（和模板 `def.canvas.photo`）是对象或 null；`radius`、`shadow` 是数，`innerBorderWidth` 是 ≥ 0 的数，`innerBorderColor` 是字符串，`innerBorderSides` 是列表、每项是四条边之一且不重复（代码 `side`）；都可以不写。
+- 图片的 `style`（和模板 `def.canvas.photo`）是对象或 null；`radius`、`shadow` 是数，`innerBorderWidth` 是 ≥ 0 的数，`innerBorderWidths` 是对象、四条边各是 ≥ 0 的数，`innerBorderColor` 是字符串，`innerBorderSides` 是列表、每项是四条边之一且不重复（代码 `side`）；都可以不写。
 - 节点的 `name` 是字符串或不写（`not-a-string`），`visible`、`locked` 是布尔或不写（`not-a-boolean`）；有 `driver` 时它是 `artboard.children` 的第一个（`driver-order`：照片在画板最底。R2 本来要随旧保存路径删掉它，U3 放开换父节点以后仍留着，面板也不让拖到照片下面）。这三条 U1 加。
 - 贴合画板：`driver` 存在，是 `artboard.children` 里的图片图层（可以同时被 `slots.photo` 引用，比如机模屏幕），`fit: "crop"`，`rotation` 为 0；`target` 是主图或一个插槽引用主图的实例；留白可以是负的，但上加下、左加右都要大于 -1，留下至少 1e-9 R 的照片。固定画板：`aspect` 为正。
 - 附着节点：有 Anchor（`shape: "wash"` 除外），锚点的两个数只要是数，可以落在 [0, 1] 之外（D4a：半压在照片边上的文字仍是照片的，13.3 第 8、26 项；原来的范围检查和这两项打架）；没有 children 字段（`attached-children`），不能是实例或裁切组（`attached-type`）；普通组可以附着，自己不带 `occlusion`、锚点不查，里面的照这一条查（U3）；`occlusion` 指向父图片 `masks` 里存在的一项，指向深度蒙版时有 `z ∈ [0, 1]`。调整的 `mask` 同理，指向同一图层的蒙版。没有被引用的蒙版可以存在，不进缓存键。
@@ -1274,7 +1275,7 @@ Executor = {
 - 「虚化」「照片取色」是画板的 `fill: { kind: "derived", from: 主图 }`，从主图的 plain 取样（5.6）；「改成可编辑」把当时的取色冻成渐变。
 - 照片圆角、阴影是主图的 `style`。第一次选照片类底色时自动设留白 0.08、圆角 15、阴影 45（7.4 的 `broughtBy`），和底色是同一步撤销。
 - 内边框（2026-12-21，按 #548 重做）：从照片边缘往外、画在留白里的一条线，也是主图 `style` 的字段，不占地方、不改画板大小。`photoStyle.js` 管存法和比较，`frameBackdrop.js` 的 `innerBorderPx`、`grownPhoto`、`drawInnerBorder` 管尺寸和画法。
-  - 存法：`innerBorderWidth` 0 到 100，100 是照片短边的 5%；`innerBorderColor` 不写是黑色；`innerBorderSides` 按上、右、下、左的次序，不写是四边，`[]` 是一边都没有。只存和默认不一样的：拖出去再拖回 0 就是原来的 `style`（原来是 `null` 就还是 `null`），不留下一步撤销，也不亮「已编辑」。宽度回到 0 时颜色和边留着，再拖开还是那条线。
+  - 存法：四边一样宽时是 `innerBorderWidth`，0 到 100，100 是照片短边的 5%；不一样时是 `innerBorderWidths` `{ top, right, bottom, left }`，单位相同；`innerBorderColor` 不写是黑色。`innerBorderSides`（只有这几边有 `innerBorderWidth` 那么宽的线）只读不写：内置模板和 2026-12-27 以前存的编辑这样写，改过一次就换成上面两种。只存和默认不一样的：拖出去再拖回 0 就是原来的 `style`（原来是 `null` 就还是 `null`），不留下一步撤销，也不亮「已编辑」。宽度回到 0 时颜色留着。面板上和边距是同一个控件（`EdgeInputs.jsx`）：四个数字加一个联动。
   - 宽度：每条边不超过那条边的留白；开着但没有留白的边什么都不画。留白由 `composeArtboard` 从画板和照片框算，所以舞台、文件、缩略图、取样底图、Agent 一种算法，不另传参数。边是画板的边，和留白一样不跟着照片转。
   - 角：方角照片外角也是方的；圆角照片外角半径是照片半径加线宽，两边宽度不同时按 CSS 的边框分别加（椭圆），所以只开一部分边时线沿着圆角收到没有，方角时线两头和照片边齐平。
   - 次序：底色、相机、阴影、内边框、照片。有内边框时阴影是照片连同内边框的外形投的。线往照片底下多画 1 px，照片边缘落在半个像素上时不露底色；没开的边不多画。
