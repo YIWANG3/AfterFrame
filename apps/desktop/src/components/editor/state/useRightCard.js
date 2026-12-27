@@ -36,6 +36,7 @@ const sameIds = (a, b) => a === b || (a.size === b.size && [...a].every((id) => 
  *   opensIn: { mode, selected } of this opening, `selected` a Set of ids
  *   photoId: the photo's id in every document
  *   selectedIds, setSelectedIds: the editor's selection (useLayerSelection)
+ *   keeps(page, ids): whether that page of the photo's is of what is selected, an added picture
  *   switchRef: { current: { canSwitch, land } }, this render's. What says so comes after the
  *     card in a render, so the editor sets it there. canSwitch: this opening's edit has begun
  *     and nothing is dragged; nothing switches without. land({ to }): what waits becomes steps
@@ -52,7 +53,7 @@ const sameIds = (a, b) => a === b || (a.size === b.size && [...a].every((id) => 
  *   pick(ids | (selected) => ids): the layers panel's: selected, and their panel shown
  *   begin(): what the opening opens in, once more; lands nothing
  */
-export function useRightCard({ owner, opensIn, photoId, selectedIds, setSelectedIds, switchRef, hand }) {
+export function useRightCard({ owner, opensIn, photoId, selectedIds, setSelectedIds, keeps = () => false, switchRef, hand }) {
   const opened = () => ({ owner, mode: opensIn.mode, page: null, usedRepaint: false });
   const [state, setState] = useState({ owner: undefined }); // no opening's yet
   let card = state;
@@ -102,7 +103,7 @@ export function useRightCard({ owner, opensIn, photoId, selectedIds, setSelected
     if (!lands(key)) return false;
     const { page } = cardRef.current;
     const before = PHOTO_PAGES.has(page?.key) ? page.before : selectedRef.current;
-    if (PHOTO_PAGES.has(key)) select(new Set([photoId]));
+    if (PHOTO_PAGES.has(key)) select(keeps(key, before) ? before : new Set([photoId]));
     set({
       mode: "properties",
       page: { key, ids: selectedRef.current, before },

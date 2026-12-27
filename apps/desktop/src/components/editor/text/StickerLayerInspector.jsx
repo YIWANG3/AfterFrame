@@ -4,7 +4,8 @@
 import { useTranslation } from "react-i18next";
 import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
-import { handwritingOf, inkFields, isHandwriting } from "../doc/pictures";
+import { cornersOf } from "../doc/pictureEdits";
+import { handwritingOf, inkFields, isHandwriting, logoRefOfPicture } from "../doc/pictures";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
 import { layerKeyOf } from "../textState";
 import { dottedRow, Section } from "./controls";
@@ -69,6 +70,8 @@ export default function StickerLayerInspector({ layer, update, depth = null, dot
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const { rawPath, fill: hwFill } = isHandwriting(layer) ? handwritingOf(layer) : {};
+  // A picture's, as the photo has them: a logo and handwriting have no corners of their own.
+  const hasCorners = !layer.element && !rawPath && !logoRefOfPicture(layer);
   // Against the output's width, so a crop with margins can show a sticker past
   // the usual 2..200: the range reaches as far as it is.
   const sizePct = Math.round(layer.width * 100);
@@ -82,6 +85,9 @@ export default function StickerLayerInspector({ layer, update, depth = null, dot
         {dottedRow(
           <SliderRow label={t("text.opacity")} min={0} max={100} value={layer.opacity ?? 100} onChange={(v) => update(layer.id, { opacity: v })} suffix="%" />,
           dotOf("opacity", t("text.opacity")),
+        )}
+        {hasCorners && (
+          <SliderRow label={t("border.radius")} min={0} max={100} value={layer.style?.radius ?? 0} onChange={(v) => update(layer.id, cornersOf(layer, v))} testId="picture-radius" />
         )}
       </Section>
 

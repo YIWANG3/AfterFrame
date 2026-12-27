@@ -19,6 +19,9 @@ export { stableHash };
 export const DOC_SCHEMA = "afterframe.edit";
 export const DOC_VERSION = 2; // 1 is editorState and its layers, which were never written anywhere
 export const PROCESS_VERSION = 1; // what a layer's adjustments look like, section 3.6
+// A picture added to the photo that is cropped, graded or has round corners says it is of this
+// one: an app that only draws the photo so opens the edit to look at, and draws none of it wrong.
+export const EDITED_PICTURE_PROCESS = 2;
 export const DEFAULT_FEATHER = 0.08; // a depth mask's softness until the user changes it
 export const HANDWRITING_MATTE = /* @__PURE__ */ deepFreeze({ noiseCut: 18, gain: 1.1, alphaFloor: 8 }); // render/handwritingMatte.js
 
@@ -449,7 +452,7 @@ function* unsupportedInImage(layer, path, capabilities) {
   }
   if (!FITS.includes(layer.fit)) yield { reason: "unsupported", at: `${path}.fit` };
   if (layer.matte != null && !MATTE_KINDS.includes(layer.matte.kind)) yield { reason: "unsupported", at: `${path}.matte.kind` };
-  if (isNewer(layer.process, PROCESS_VERSION)) yield { reason: "newer-process", at: `${path}.process` };
+  if (isNewer(layer.process, EDITED_PICTURE_PROCESS)) yield { reason: "newer-process", at: `${path}.process` };
   if (layer.geometry?.warp != null) yield { reason: "warp", at: `${path}.geometry.warp` };
   for (const [i, adjustment] of list(layer.adjustments).entries()) {
     const at = `${path}.adjustments[${i}]`;

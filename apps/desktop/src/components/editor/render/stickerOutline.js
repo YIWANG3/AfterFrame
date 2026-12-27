@@ -21,15 +21,17 @@ export const outlinePad = (px) => Math.ceil(px) + 4;
 export const outlinePxAt = (outlineWidth, drawnWidth, pictureWidth) =>
   outlineWidth > 0 ? outlineWidth * (drawnWidth / pictureWidth) : 0;
 
-// The picture in `box`: at its own size where the box has none.
-function drawPicture(ctx, image, { x, y, width, height }) {
-  if (width === undefined) ctx.drawImage(image, x, y);
+// The picture in `box`: at its own size where the box has none. One that is edited draws itself
+// (editedPicture.js).
+function drawPicture(ctx, image, { x, y, width, height }, options) {
+  if (image.draw) image.draw(ctx, { x, y, width: width ?? image.naturalWidth, height: height ?? image.naturalHeight }, options);
+  else if (width === undefined) ctx.drawImage(image, x, y);
   else ctx.drawImage(image, x, y, width, height);
 }
 
 // The outline's shape, in the colour, on all of ctx's canvas.
 function stampAndTint(ctx, image, box, px, color) {
-  for (const { dx, dy } of OFFSETS) drawPicture(ctx, image, { ...box, x: box.x + dx * px, y: box.y + dy * px });
+  for (const { dx, dy } of OFFSETS) drawPicture(ctx, image, { ...box, x: box.x + dx * px, y: box.y + dy * px }, { silhouette: true });
   ctx.globalCompositeOperation = "source-in";
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);

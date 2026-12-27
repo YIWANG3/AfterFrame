@@ -23,6 +23,7 @@ import { drawnPath } from "../doc/pictures";
 import { projectAttached } from "../doc/projectLayers";
 import { seenLeaves, seenOf } from "../doc/seenNodes";
 import { TEXT_STYLE_KEYS } from "../textState";
+import { editedSrc, lookOfPicture, seenSizeOf } from "./editedPicture";
 import { drawnNodes, imageOf } from "./renderPlan";
 
 const LOOK = {
@@ -89,9 +90,11 @@ export function drawnNode(node, { rect, turn = 0, k, asStored = false, blobs, ..
   Object.assign(drawn, { x, y });
   if (turn) drawn.rotation = (node.rotation ?? 0) + turn;
   if (node.type === "image") {
-    // A path or a data: URL: what the pictures loaded are kept by.
-    drawn.src = node.src ?? drawnPath(node, blobs);
-    drawn.natural = node.natural ?? NO_SIZE;
+    // A path or a data: URL, with what is done to it (editedPicture.js): what the pictures loaded
+    // are kept by.
+    const look = lookOfPicture(node);
+    drawn.src = editedSrc(node.src ?? drawnPath(node, blobs), look);
+    drawn.natural = seenSizeOf(look, node.natural ?? NO_SIZE);
     if (node.place) drawn.scale = widthOf(ctx.layout.boxes[node.id].matrix);
   }
   if (asStored && !node.place) return drawn;

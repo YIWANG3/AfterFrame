@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isMinted } from "../render/editedPicture";
 import { createStickerPictures, loadSticker } from "../render/stickerPictures";
 
 // Pre-decoded sticker images, by the `src` they are drawn by (render/drawables.js). The export pipeline
@@ -22,10 +23,10 @@ export function useStickerImageCache(layers) {
     }
     // data: URLs are multi-MB (handwriting recolors mint a new one per edit) —
     // drop entries no layer references anymore, or the map retains every
-    // intermediate recolor for the session. File-path keys are cheap and shared
+    // intermediate recolor for the session; and so with an edited picture's. File-path keys are cheap and shared
     // across layers, so those stay.
     for (const key of cache.keys()) {
-      if (key.startsWith("data:") && !referenced.has(key)) cache.delete(key);
+      if (isMinted(key) && !referenced.has(key)) cache.delete(key);
     }
   }, [layers, cache]);
   return cache;

@@ -88,6 +88,7 @@ import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { drawInGroups } from "./drawInGroups";
 import { drawShape, shapeReach } from "./drawShape";
 import { editedLook } from "./editedLook";
+import { isMinted } from "./editedPicture";
 import { fontLoaded } from "../fontFaces";
 import { layerSize } from "../layerSizeFields";
 import { applyTextCase, fontWeightOf } from "../textState";
@@ -440,7 +441,7 @@ export function createLayerCompositor({
     // again, as it is when its picture comes again). A file's path is kept, as the pictures
     // keep it: it is short, and shared by layers.
     for (const path of pathIds.keys()) {
-      if (path.startsWith("data:") && !pictures.has(path)) {
+      if (isMinted(path) && !pictures.has(path)) {
         pathIds.delete(path);
         generations.delete(path);
       }
@@ -462,6 +463,8 @@ export function createLayerCompositor({
           if (layer.src && !pictures.get(layer.src)?.complete) waiting.push(layer.src);
           return { ...item, missing: true };
         }
+        // Drawn with the grade it had until its own is made (editedPicture.js).
+        if (item.picture.isPending) waiting.push(layer.src);
       }
       settle(item, view.width);
       return item;

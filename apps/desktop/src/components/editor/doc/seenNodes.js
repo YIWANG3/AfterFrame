@@ -11,6 +11,7 @@
 
 import { isShape, isWash, sizeFieldsOf, valueEquals } from "../../../../shared/editDocument.mjs";
 import { DEFAULT_PICTURE_SCALE, layerSize } from "../layerSizeFields";
+import { lookOfPicture } from "../render/editedPicture";
 import { withLaidOutWords } from "./bindings";
 import { isLayer } from "./boardLayers";
 import { componentOf, frameOf, replaceOnBoard } from "./frameCommands";
@@ -216,8 +217,16 @@ const UNSAID = new Set([
   "element", "visible", "locked", "blend", "autoColor", "adjustments", "masks", "geometry", "sourceVersions", "style", "fit", "process", "matte",
 ]);
 
+// But a picture put on the photo or the artboard that is cropped, graded or has round corners
+// (doc/pictureEdits.js) looks like that by some of those.
+const PICTURE_EDITS = new Set(["adjustments", "geometry", "style", "process"]);
+const isEditedPicture = (node) => node.type === "image" && node.source?.kind !== "source" && (!!lookOfPicture(node) || node.adjustments?.length > 0);
+
 /** What a copy of a node takes along of it. */
-export const takenAlong = (node) => Object.fromEntries(Object.entries(node).filter(([field]) => !UNSAID.has(field)));
+export function takenAlong(node) {
+  const isEdited = isEditedPicture(node);
+  return Object.fromEntries(Object.entries(node).filter(([field]) => !UNSAID.has(field) || (isEdited && PICTURE_EDITS.has(field))));
+}
 
 /** A node with only what it says of how it looks, which is what two are told apart by. A wash is
  *  not turned, and words that are bound say to what, not to whose data nor what came of it last. */

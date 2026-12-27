@@ -12,7 +12,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { nodeSize, pinsAt, placedCentre } from "./boxes";
 import { boardOf, sameItems, setBoardChildren, setNodeFields } from "./commands";
 import { frameOf, replaceOnBoard, setOverride } from "./frameCommands";
-import { pictureShapeOf } from "./layout";
+import { pictureShapeOf, seenAspect } from "./layout";
 import { scaledNodeSizes, sizeWays } from "./nodeSizes";
 import { placeIn, withNode } from "./nodeTree";
 import { isHandwriting, logoPicture, logoRefOfPicture, pictureRef } from "./pictures";
@@ -235,8 +235,8 @@ function boxOf(id, layout) {
 
 // How wide a picture is to its height as the layout has it (pictureShapeOf); a logo as the logo.
 function aspectOf(node, { pictureSize }) {
-  const { w, h } = (logoRefOfPicture(node) ? node.natural : pictureShapeOf(node, { pictureSize })) ?? {};
-  return w > 0 && h > 0 ? w / h : 1;
+  const size = (logoRefOfPicture(node) ? node.natural : pictureShapeOf(node, { pictureSize })) ?? {};
+  return size.w > 0 && size.h > 0 ? seenAspect(node, size) : 1;
 }
 
 // The size of a node as it is once `fields` are written, its words and its look all in it: a

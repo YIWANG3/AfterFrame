@@ -7,7 +7,7 @@ import { DEFAULT_PICTURE_SCALE } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { withLaidOutWords } from "./bindings";
 import { boxAbout, nodeSize } from "./boxes";
-import { pictureShapeOf } from "./layout";
+import { pictureShapeOf, seenAspect } from "./layout";
 import { scaledNodeSizes } from "./nodeSizes";
 import { leavesOn } from "./nodeTree";
 import { logoRefOfPicture } from "./pictures";
@@ -81,7 +81,7 @@ export function quadOfNode(node, { frames, layout, measure, pictureSize }) {
     : node.type === "image" ? { ...inR, width: inR.scale } : inR;
   const shape = node.type === "image" && !logoRefOfPicture(node)
     ? pictureShapeOf({ ...node, source: node.pixels ?? node.source }, { pictureSize }) : node.natural;
-  const size = nodeSize(shown, { measure, aspect: shape?.w > 0 && shape.h > 0 ? shape.w / shape.h : 1 });
+  const size = nodeSize(shown, { measure, aspect: shape?.w > 0 && shape.h > 0 ? seenAspect(node, shape) : 1 });
   return boxAbout(attachedCentre(node, frames, layout), size, node.rotation).quad;
 }
 

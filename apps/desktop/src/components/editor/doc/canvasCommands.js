@@ -31,7 +31,7 @@ export function lutOf(adjustments) {
 
 // The file's hash is only worked out for a recipe that is saved. One that was opened has it,
 // and keeps it as its strength changes: the LUT is found by it where its id is another's.
-function adjustmentsOf(lut) {
+export function adjustmentsOf(lut) {
   if (!lut) return [];
   const { id, name, strength, hash = null } = lut;
   return [{ id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash, input: "display" } }];

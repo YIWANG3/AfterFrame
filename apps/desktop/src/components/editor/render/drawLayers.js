@@ -79,7 +79,7 @@ export function layerDrawer(stickerImageCache) {
       for (const { src } of layers) {
         if (!pictures.has(src) && stickerImageCache.has(src)) pictures.set(src, stickerImageCache.get(src));
       }
-      return loadStickers(layers, pictures);
+      return loadStickers(layers, pictures, { full: true });
     },
     drawLayersToCtx(ctx, width, height, layers) {
       for (const { id } of drawLayersOnCanvas(ctx, width, height, layers, pictures)) leftOut.add(id);

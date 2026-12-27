@@ -21,7 +21,7 @@ import { PICTURE_LOOK, TEXT_LOOK } from "../textState";
 import { nodeSize, pinsAt } from "./boxes";
 import { addAttached, featherOf, isTaken, patchFeather, photoOf } from "./commands";
 import { addPlaced } from "./frameCommands";
-import { pictureShapeOf } from "./layout";
+import { pictureShapeOf, seenAspect } from "./layout";
 import { scaledNodeSizes, sizeWays } from "./nodeSizes";
 import { logoRefOfPicture } from "./pictures";
 
@@ -174,7 +174,7 @@ export function attachInMiddle(doc, node, ctx) {
  */
 export function placedAt({ scale: _scale, ...node }, centre, { w, h }, { width, measure, pictureSize } = {}) {
   const shape = node.type === "image" && pictureSize && !logoRefOfPicture(node) ? pictureShapeOf(node, { pictureSize }) : node.natural;
-  const aspect = shape?.w && shape.h ? shape.w / shape.h : 1;
+  const aspect = shape?.w && shape.h ? seenAspect(node, shape) : 1;
   const size = nodeSize(node.type === "image" ? { ...node, width } : node, { measure, aspect });
   const place = pinsAt(centre, size, node.rotation, { x: 0, y: 0, w, h });
   return MAKE[node.type]({ ...node, place, ...(node.type === "image" ? { height: size.h } : null) });

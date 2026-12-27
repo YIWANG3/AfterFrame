@@ -6,7 +6,7 @@
 //
 // Every length is in R. The artboard is the plane (0, 0) to (size.w, size.h).
 
-import { LEAST, isWash, walkNodes } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, LEAST, isWash, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
 import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
 import { mockupById, resolveMockupSpec } from "../mockups";
@@ -46,7 +46,7 @@ const ratioOf = ({ w, h }) => w / h;
 
 /** How wide to its height a picture is seen that is itself of the shape `size` { w, h }: as
  *  its node has it turned and cropped. */
-export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3);
+export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry ?? DEFAULT_GEOMETRY, { s1: soundSize(size) }).s3);
 
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
