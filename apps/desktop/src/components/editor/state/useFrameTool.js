@@ -117,6 +117,13 @@ export function useFrameTool({
     return logoCacheRef.current.get(need.key) || null;
   }
 
+  /** Which of the camera's logos a brand logoRef is drawn as on this photo: a mark's id, or one of
+   *  my logos' (`mine`); null when the camera has none, or they are not read yet. */
+  function cameraMarkOf(ref) {
+    const need = logos && collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, logos.registry, { outH: 1600 })[0];
+    return need ? { id: need.personal ? null : need.variant.id, mine: need.personal } : null;
+  }
+
   /** The layer-list name of this camera's logo as it stands now (`level`
    *  "brand": of the brand's, whatever the model has). */
   async function cameraLogoLabel(level) {
@@ -249,7 +256,7 @@ export function useFrameTool({
     // A token source ({camera_model}, an EXIF row, {author}) for this photo.
     resolveSource: (source) => resolveSource(source, labelledExif(exif, logos), profile),
     logosReady: !!logos,
-    cameraLogo, brandLogoFor, cameraLogoLabel, setCameraLogo,
+    cameraLogo, brandLogoFor, cameraMarkOf, cameraLogoLabel, setCameraLogo,
     mockupMissing,
     // Which of my logos cameras use ({ brand or brand#model: logo id }).
     brandLogos: logos?.brandLogos || null,

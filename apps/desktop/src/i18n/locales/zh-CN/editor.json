@@ -408,22 +408,13 @@
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo",
     "yours": "我的模板",
     "title": "边框",
+    "back": "回到边框",
     "none": "无",
     "all": "全部",
     "myLogo": "我的 logo",
     "remove": "去掉{{name}}",
     "style": "{{name}}的样式",
-    "templateName": "模板名",
-    "families": {
-      "margin": "留白",
-      "bar": "信息条",
-      "photo-bg": "照片做底",
-      "mockup": "机模",
-      "overlay": "图内叠加",
-      "dual": "双标",
-      "vertical": "竖排",
-      "editorial": "杂志"
-    }
+    "templateName": "模板名"
   },
   "artboard": {
     "rotate": "转横竖",
@@ -474,6 +465,7 @@
   },
   "layers": {
     "title": "图层",
+    "artboard": "画板",
     "photo": "照片",
     "names": {
       "empty": "空",
@@ -517,7 +509,7 @@
       "paste": "粘贴",
       "delete": "删除",
       "reason": {
-        "main": "照片不能编组",
+        "main": "照片和画板不能编组",
         "instance": "先分离边框",
         "element": "先从边框分离",
         "wash": "蒙层只能留在照片上",

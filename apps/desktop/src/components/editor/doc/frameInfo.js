@@ -9,6 +9,7 @@ import { tokenSourceOf } from "../frameUserTemplates";
 import { isLogo } from "../layers/layerLabels";
 import { boardOf } from "./commands";
 import { componentOf, frameOf, kindOfElement } from "./frameCommands";
+import { logoRefOfPicture } from "./pictures";
 import { seenNode } from "./seenNodes";
 
 /** What "Photo info" can add, by token, as the sources a text is bound to. */
@@ -38,8 +39,8 @@ function tokenOfElement(component, key) {
 
 /**
  * The texts and the logos of the frame, the template's first, in its order:
- * [{ id, kind: "text" | "logo", token, text, isMine }], `isMine`: a logo of the user's own, not
- * a camera's. The other pictures and the washes are layers like any, with their own panels.
+ * [{ id, kind: "text" | "logo", token, text, isMine, logoRef }], `isMine`: a logo of the user's
+ * own, not a camera's, which has its `logoRef`. The other pictures and the washes are layers like any, with their own panels.
  */
 export function frameInfoOf(doc, layout) {
   if (!layout) return [];
@@ -47,7 +48,7 @@ export function frameInfoOf(doc, layout) {
   const component = componentOf(doc, frame);
   const rowOf = (node, token) => {
     if (node.type === "text") return [{ id: node.id, kind: "text", token, text: node.text ?? "", isMine: false }];
-    if (node.type === "image" && isLogo(node)) return [{ id: node.id, kind: "logo", token: null, text: "", isMine: node.source.kind === "personal-logo" }];
+    if (node.type === "image" && isLogo(node)) return [{ id: node.id, kind: "logo", token: null, text: "", isMine: node.source.kind === "personal-logo", logoRef: logoRefOfPicture(node) }];
     return [];
   };
   const board = boardOf(doc);

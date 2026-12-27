@@ -1,30 +1,29 @@
 // The row over a panel on the right: what it is of, and at the right what it has of its own
 // (`children`). It stands outside whatever a page loads by itself. `onDone`: of a panel whose
 // foot has no room for Done (the foot of the others, PanelFooter), its way out is here. `parent`:
-// what the panel's own is a part of, { label, title, onOpen }: a template's element is of the
-// frame, whose panel that leads back to.
+// what the panel's own is a part of, { label, onOpen }: a template's element is of the frame,
+// whose panel the arrow before the title leads back to.
 
 import { useTranslation } from "react-i18next";
+import { ChevronLeft } from "lucide-react";
 
 export default function PanelHeader({ title, parent = null, onDone = null, children }) {
   const { t } = useTranslation("editor");
   return (
     <div className="flex h-10 flex-none items-center gap-1 pl-4 pr-2" data-panel-header="true">
       {parent && (
-        <>
-          <button
-            type="button"
-            data-testid="panel-parent"
-            title={parent.title}
-            onClick={parent.onOpen}
-            className="-ml-1.5 flex-none rounded-md px-1.5 py-0.5 text-[13px] text-muted transition-colors hover:bg-hover hover:text-text"
-          >
-            {parent.label}
-          </button>
-          <span aria-hidden="true" className="flex-none text-[13px] text-muted2/60">/</span>
-        </>
+        <button
+          type="button"
+          data-testid="panel-parent"
+          title={parent.label}
+          aria-label={parent.label}
+          onClick={parent.onOpen}
+          className="-ml-2 flex h-6 w-6 flex-none items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
       )}
-      <h3 className={`min-w-0 flex-1 truncate text-[13px] font-semibold text-text ${parent ? "pl-1" : ""}`}>{title}</h3>
+      <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text">{title}</h3>
       {children}
       {onDone && (
         <button

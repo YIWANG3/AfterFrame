@@ -1670,12 +1670,12 @@ export default function EditorOverlay({
   // The whole photo, and its depth map, in the photo's window: by the window's corner.
   const wholeInWindow = photoBox && { ...wholeBox, x: wholeBox.x - photoBox.x, y: wholeBox.y - photoBox.y };
   const waitedOver = inWindow ? photoBox : wholeBox; // where a wait is said: what is seen of the photo
-  // The photo and the frame have no box of their own on the canvas: with the pointer on their
+  // The photo, the frame and the artboard have no box of their own on the canvas: with the pointer on their
   // row they are outlined there (8.4), and not for being selected, which a line round the picture
   // that is judged would say for as long.
   const stageOutline = !hover || hover.onStage ? null
     : hover.id === photoOf(edit.doc).id ? { kind: "photo", rect: photoBox }
-      : hover.id === frameOf(edit.doc)?.id ? { kind: "frame", rect: stageRect } : null;
+      : [frameOf(edit.doc)?.id, boardOf(edit.doc).id].includes(hover.id) ? { kind: "frame", rect: stageRect } : null;
   const dimsLabel = (() => {
     if (!s1 || !(imageRect || isReadAgain)) return null;
     const dims = `${s1.w} × ${s1.h}`;
@@ -1703,6 +1703,48 @@ export default function EditorOverlay({
 
   const canUndo = historyIndex > 0;
   const canRedo = historyIndex >= 0 && historyIndex < history.length - 1;
+  // How the photo lies on the artboard: the artboard's panel, and a part of the frame's.
+  const artboardProps = panel !== "frame" && panel !== "artboard" ? null : {
+    size: boardOf(edit.doc).size,
+    // Live (no history) while dragging the slider: keeps it smooth.
+    onPad: (patch) => applyCanvasPad({ ...boardOf(editRef.current.doc).size.pad, ...patch }),
+    onPadCommit: () => commitCurrent(),
+    onAspect: (aspect) => recordCanvasInTurn((doc, { head }) => setRatio(doc, aspect, head)),
+    fill: boardOf(edit.doc).fill,
+    onFill: (fill, { live = false } = {}) => {
+      // A slider, or the colour picker, mid-drag: show it, record on release.
+      if (live) {
+        bgLiveRef.current = true;
+        applyState((doc, { head }) => setFill(doc, fill, head));
+        return;
+      }
+      // A margin, corners and a shadow come with a background made
+      // from the photo, as apply_frame gives them (setBackground).
+      recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
+    },
+    // The colour picker let go of: the background it has put on screen, as it is now. None
+    // (a press that chose nothing, the picker closed after a drag): no step.
+    onFillCommit: () => {
+      if (!bgLiveRef.current) return;
+      const { fill } = boardOf(editRef.current.doc);
+      recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
+    },
+    palette: bgPalette,
+    paletteNow: plain.palette.get,
+    orientation,
+    landscape: editLayout.size.w > editLayout.size.h,
+    onRotate: orientation ? rotateBoard : undefined,
+    // A camera's picture is turned by how it is held (MockupControls).
+    rotateLocked: !!camera,
+    // The photo's corners, shadow and border: drawn with something around it only, and on a
+    // camera's display they are the display's.
+    photoStyle: !docFramed || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
+      style: photoOf(edit.doc).style,
+      onStyle: applyPhotoStyle,
+      onStyleCommit: () => commitCurrent(),
+      hasMargin: hasPad(editLayout.pad),
+    },
+  };
   // The frame's panel (inspect/FramePanel.jsx): all that is around the photo.
   const frameProps = panel !== "frame" ? null : {
     templates: {
@@ -1731,7 +1773,8 @@ export default function EditorOverlay({
       }),
       onAddText: () => addFrameText({ text: t("frame.newText") }),
       cameraLogo: frameTool.cameraLogo,
-      onPlaceCameraLogo: (mark) => placeCameraLogo(mark),
+      markOf: ({ logoRef }) => frameTool.cameraMarkOf(logoRef),
+      onPlaceCameraLogo: (mark, at) => placeCameraLogo(mark, at),
       onChooseCameraLogo: (logo, scope) => chooseCameraLogo(logo, scope),
       onPlaceLogo: (logo) => placePersonalLogo(logo),
       isReady: loadState === "ready",
@@ -1745,47 +1788,7 @@ export default function EditorOverlay({
       missing: frameTool.mockupMissing,
       onChange: changeMockup,
     } : null,
-    artboard: {
-      size: boardOf(edit.doc).size,
-      // Live (no history) while dragging the slider: keeps it smooth.
-      onPad: (patch) => applyCanvasPad({ ...boardOf(editRef.current.doc).size.pad, ...patch }),
-      onPadCommit: () => commitCurrent(),
-      onAspect: (aspect) => recordCanvasInTurn((doc, { head }) => setRatio(doc, aspect, head)),
-      fill: boardOf(edit.doc).fill,
-      onFill: (fill, { live = false } = {}) => {
-        // A slider, or the colour picker, mid-drag: show it, record on release.
-        if (live) {
-          bgLiveRef.current = true;
-          applyState((doc, { head }) => setFill(doc, fill, head));
-          return;
-        }
-        // A margin, corners and a shadow come with a background made
-        // from the photo, as apply_frame gives them (setBackground).
-        recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
-      },
-      // The colour picker let go of: the background it has put on screen, as it is now. None
-      // (a press that chose nothing, the picker closed after a drag): no step.
-      onFillCommit: () => {
-        if (!bgLiveRef.current) return;
-        const { fill } = boardOf(editRef.current.doc);
-        recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
-      },
-      palette: bgPalette,
-      paletteNow: plain.palette.get,
-      orientation,
-      landscape: editLayout.size.w > editLayout.size.h,
-      onRotate: orientation ? rotateBoard : undefined,
-      // A camera's picture is turned by how it is held (MockupControls).
-      rotateLocked: !!camera,
-      // The photo's corners, shadow and border: drawn with something around it only, and on a
-      // camera's display they are the display's.
-      photoStyle: !docFramed || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
-        style: photoOf(edit.doc).style,
-        onStyle: applyPhotoStyle,
-        onStyleCommit: () => commitCurrent(),
-        hasMargin: hasPad(editLayout.pad),
-      },
-    },
+    artboard: artboardProps,
     onDone: closePanel,
   };
   // The layer of Properties' layer panel: the one selected, hidden or not, in the numbers the
@@ -1806,25 +1809,21 @@ export default function EditorOverlay({
   // The rail's: each its own panel, whatever is selected. Crop and Split opened from the frame's
   // panel close it: Done leads to the picture, not back to that.
   function openFromRail(key) {
-    if (key === "frame") card.pick(new Set([frameIdNow()]));
+    if (key === "frame") card.pick(new Set([FRAME_ID]));
     else if (PHOTO_PAGES.has(key)) card.openPage(key);
     else if (card.openMode(key) && panel === "frame") setSelectedIds(new Set());
   }
-  // The template on the artboard, or with none that itself: what the frame's panel is of.
-  function frameIdNow() {
-    const { doc } = editRef.current;
-    return frameOf(doc)?.id ?? boardOf(doc).id;
-  }
   // The panel that is open closed: by Done, or its lit button on the rail pressed again.
   function closePanel(button) {
-    if (panel !== "frame") card.back({ button });
-    else if (card.pick(new Set())) hand({ testId: "tool-frame" }, { button });
+    if (panel !== "frame" && panel !== "artboard") card.back({ button });
+    else if (card.pick(new Set())) hand({ testId: panel === "frame" ? "tool-frame" : "artboard-row" }, { button });
   }
-  // A press on the canvas beside the photo: on the frame round it the frame is selected, as by
-  // its row; past that, nothing is.
+  // A press on the canvas beside the photo: on the frame round it that is selected, as by its
+  // row, the artboard where it has no template; past that, nothing is.
   function pressBeside(event) {
     const at = pointFromClient(event.clientX, event.clientY);
-    setSelectedIds(framed && isInRect(at, stageRect) ? new Set([frameIdNow()]) : new Set());
+    const { doc } = editRef.current;
+    setSelectedIds(new Set(framed && isInRect(at, stageRect) ? [(frameOf(doc) ?? boardOf(doc)).id] : []));
   }
   // A click beside what the crop keeps is done with it, as it is beside anything in hand. A drag
   // there moves the photo, and near the box's edge it is its handles that are meant.
@@ -2188,6 +2187,7 @@ export default function EditorOverlay({
           onPick={card.pick}
           t={t}
           depth={!!depthField}
+          size={exportSize}
           photoThumb={photoThumb}
           frozen={layersLocked}
           onHover={hoverRow}
@@ -2334,6 +2334,7 @@ export default function EditorOverlay({
                     panel={panel}
                     title={titleOf(edit.doc, selectedIds, inspectedLayer, t)}
                     frame={frameProps}
+                    artboard={{ artboard: artboardProps, onDone: closePanel }}
                     layer={inspectedLayer}
                     inspector={{
                       onPatchCoalesced: layerFields.onPatchCoalesced,
@@ -2356,9 +2357,8 @@ export default function EditorOverlay({
                       } : null,
                       ...elementEdits,
                     }}
-                    // What is in the frame leads back to it.
-                    onOpenFrame={inspectedLayer?.side === "board" || (inspectedLayer && elementEdits.elementOf(inspectedLayer.id))
-                      ? () => setSelectedIds(new Set([frameIdNow()])) : null}
+                    // What the template has leads back to the frame, as its row is under that.
+                    onOpenFrame={inspectedLayer && elementEdits.elementOf(inspectedLayer.id) ? () => setSelectedIds(new Set([FRAME_ID])) : null}
                     ownLook={inspectedLayer && ownLookOf(edit.doc, inspectedLayer.id, contextOf(edit.doc))}
                     {...selectionEdits}
                   />

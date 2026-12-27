@@ -12,12 +12,11 @@ import MoreMenu from "./MoreMenu";
 /**
  * @param {object} props
  *   template; thumb: its picture, or none yet; cellAspect: a cell's width over its height
- *   label: its name under the picture, if shorter than all of it
  *   isOn: whether it is the one on
  *   nameField: the field its name is typed in, in the name's place, or null
  *   onApply(template), onRename(template), onDuplicate(id, name), onDelete(id)
  */
-export default function TemplateCell({ template, thumb, cellAspect, isOn = false, label = null, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
+export default function TemplateCell({ template, thumb, cellAspect, isOn = false, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
   const { t } = useTranslation("editor");
   const { id } = template;
   const isMine = isUserTemplate(template);
@@ -55,7 +54,7 @@ export default function TemplateCell({ template, thumb, cellAspect, isOn = false
         <div className="mt-0.5 flex h-4 items-center" data-frame-template-name="true">{nameField}</div>
       ) : (
         <div className="mt-0.5 flex h-4 items-center gap-0.5">
-          <div className="min-w-0 flex-1 truncate text-center text-[10px] leading-4 text-muted2">{label ?? name}</div>
+          <div className="min-w-0 flex-1 truncate text-center text-[10px] leading-4 text-muted2">{name}</div>
           {isMine && (
             <MoreMenu
               title={t("border.more")}

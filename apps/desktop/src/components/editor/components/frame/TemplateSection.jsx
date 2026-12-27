@@ -1,44 +1,25 @@
-// The templates in the frame's panel: six cells, the first of them none, then the user's own and
-// one of each kind; All opens every one in place, the user's own first, then by kind. A cell has
-// its name under it; one of the user's a "⋯" to rename, duplicate or delete it. Saving the look
-// as a template is the panel's menu's, and its name is typed here.
+// The templates in the frame's panel: one row that scrolls sideways, the first cell none, then
+// the user's own, then the built-in ones, so that what is under it stays in sight. All opens the
+// same cells in rows, in place. A cell has its name under it; one of the user's a "⋯" to rename,
+// duplicate or delete it. Saving the look as a template is the panel's menu's, and its name is
+// typed here.
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ban } from "lucide-react";
 import InlineEdit from "../../../InlineEdit";
 import { isUserTemplate } from "../../frameUserTemplates";
-import { builtinTemplateName } from "../../layers/layerLabels";
 import { Section } from "../../text/controls";
+import { showCell } from "../showCell";
 import TemplateCell from "./TemplateCell";
 
-// One of each kind, for the closed list, in order.
+// One of each kind, which come first of the built-in ones: the row has two or three in sight.
 const PICKS = ["border-stack", "bar-dark", "blur-card", "camera-screen", "overlay-exif"];
-const CLOSED_CELLS = 5; // beside None
-const MINE_FIRST = 2;
-// The kinds (a template's `family`) as All lists them; one that is new to it comes last.
-const FAMILIES = ["margin", "bar", "photo-bg", "mockup", "overlay", "dual", "vertical", "editorial"];
-
-/** Which templates the closed list has: the one that is on wherever it is, the user's own
- *  newest, then one of each kind. */
-export function closedList(templates, current) {
-  const byId = new Map(templates.map((template) => [template.id, template]));
-  const wanted = [...templates.filter(isUserTemplate).slice(0, MINE_FIRST), ...PICKS.map((id) => byId.get(id)), ...templates].filter(Boolean);
-  const list = [...new Set(wanted)].slice(0, CLOSED_CELLS);
-  const on = byId.get(current);
-  return on && !list.includes(on) ? [on, ...list.slice(0, CLOSED_CELLS - 1)] : list;
-}
-
-/** All of them by kind: [{ key, templates }], the user's own first. */
-export function familiesOf(templates) {
-  const groups = new Map([["mine", []], ...FAMILIES.map((key) => [key, []])]);
-  for (const template of templates) {
-    const key = isUserTemplate(template) ? "mine" : template.family ?? "other";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(template);
-  }
-  return [...groups].filter(([, list]) => list.length > 0).map(([key, list]) => ({ key, templates: list }));
-}
+const rankOf = (template) => {
+  if (isUserTemplate(template)) return -1;
+  const at = PICKS.indexOf(template.id);
+  return at < 0 ? PICKS.length : at;
+};
 
 /**
  * @param {object} props
@@ -58,19 +39,10 @@ export default function TemplateSection({
   // The id of the user's template whose name is being typed, in its own cell.
   const [renamed, setRenamed] = useState(null);
 
-  // In a group whose name its own begins with, a template is called by the rest: in a cell this
-  // narrow the first words were all there was of each.
-  const shortName = (template, family) => {
-    if (isUserTemplate(template)) return template.name;
-    const name = builtinTemplateName(template, t);
-    const prefix = family ? `${t(`frame.families.${family}`, { defaultValue: "" })} · ` : null;
-    return prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
-  };
-  const cellOf = (template, family = null) => (
+  const cellOf = (template) => (
     <TemplateCell
       key={template.id}
       template={template}
-      label={shortName(template, family)}
       thumb={thumbs?.get?.(template.id)}
       cellAspect={cellAspect}
       isOn={template.id === current}
@@ -108,7 +80,10 @@ export default function TemplateSection({
       <div aria-hidden="true" className="mt-0.5 h-4 truncate text-center text-[10px] leading-4 text-muted2">{t("frame.none")}</div>
     </div>
   );
-  const grid = "grid grid-cols-3 gap-x-1.5 gap-y-1";
+  const list = [...templates].sort((a, b) => rankOf(a) - rankOf(b));
+  // The one that is on is in sight, also one picked while all of them were.
+  const at = 1 + list.findIndex(({ id }) => id === current);
+  const showCurrent = useCallback((strip) => showCell(strip, at), [at]);
 
   return (
     <Section
@@ -131,20 +106,16 @@ export default function TemplateSection({
             <InlineEdit initial="" placeholder={t("frame.templateName")} onConfirm={onNamed} onCancel={() => onNamed(null)} />
           </div>
         )}
-        {!isExpanded ? (
-          <div className={grid}>
+        {isExpanded ? (
+          <div className="grid grid-cols-3 gap-x-1.5 gap-y-1">
             {none}
-            {closedList(templates, current).map((template) => cellOf(template))}
+            {list.map(cellOf)}
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
-            <div className={grid}>{none}</div>
-            {familiesOf(templates).map(({ key, templates: list }) => (
-              <div key={key} data-frame-group={key}>
-                <div className="mb-1 text-[10px] text-muted2">{t(key === "mine" ? "frame.yours" : `frame.families.${key}`, { defaultValue: key })}</div>
-                <div className={grid}>{list.map((template) => cellOf(template, key))}</div>
-              </div>
-            ))}
+          // To the panel's edge: the cell cut there says that there are more.
+          <div ref={showCurrent} data-frame-strip="true" className="-mr-4 flex gap-1.5 overflow-x-auto pr-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[76px] [&>*]:flex-none">
+            {none}
+            {list.map(cellOf)}
           </div>
         )}
       </div>

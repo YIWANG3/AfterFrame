@@ -1,11 +1,11 @@
 // One row of the layers panel (docs/edit-document.md 8.2): an arrow where it has rows in
 // it, what kind of thing it is, its name, its marks, and two buttons that are always
-// there, to show or hide it and to lock it. The photo is neither hidden nor locked: its row
-// keeps the buttons' room empty, so the names line up.
+// there, to show or hide it and to lock it. The artboard and the photo are neither hidden
+// nor locked: their row keeps the buttons' room empty, so the names line up.
 
 import { useEffect, useRef } from "react";
 import {
-  Blend, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, Type,
+  Blend, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
 } from "lucide-react";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
@@ -13,11 +13,11 @@ import PhotoThumb from "./PhotoThumb";
 import { opens } from "./treeKeys";
 
 const ICONS = {
-  photo: Image, logo: Image, text: Type, image: Image, overlay: Blend, frame: PhotoFrame, group: Group,
+  artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, image: Image, overlay: Blend, frame: PhotoFrame, group: Group,
 };
 
 export const ROW_HEIGHT = 30;
-// Each level in from the first, and how many there is room for: a row further in than
+// Each level in from the artboard's row, and how many there is room for: a row further in than
 // that starts where those do, and its name keeps some of the panel's width.
 export const ROW_INDENT = 14;
 const MAX_INDENTS = 6;
@@ -54,7 +54,8 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
 /**
  * @param {object} props
  *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; position: { at, of },
- *     which one it is of those in its parent
+ *     which one it is of those in its parent; size: the artboard's export size
+ *     ("3000 × 2000"), on its row
  *   thumb: the photo's picture in place of its icon (PhotoThumb's source and onDrawn),
  *     on its row only
  *   focusable: the tree's one Tab stop
@@ -69,13 +70,13 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
  *   onDragStart(event), onDragOver(event), onDragLeave(event), onDrop(event), onDragEnd()
  */
 export default function LayerRow({
-  row, selected = false, dimmed = false, position = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
+  row, selected = false, dimmed = false, position = null, size = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
   renaming = false, dropLine = null,
   onSelect, onToggleOpen, onShow, onLock, onHover, onBeginRename, onRename, onCancelRename, onMenu,
   onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
 }) {
   const Icon = ICONS[row.icon] ?? Layers;
-  const fixed = row.icon === "photo";
+  const fixed = row.icon === "artboard" || row.icon === "photo";
   const indent = 6 + ROW_INDENT * Math.min(row.depth, MAX_INDENTS);
   const z = row.marks.z;
   // A row taken away from under the pointer (into a group that is closed) is told of no leave,
@@ -98,6 +99,7 @@ export default function LayerRow({
       data-layer-kind={row.kind}
       data-layer-depth={row.depth}
       data-layer-parent={row.parentId ?? undefined}
+      data-testid={row.kind === "artboard" ? "artboard-row" : undefined}
       draggable={row.draggable && !frozen && !renaming}
       className={[
         "relative flex flex-none items-center gap-1.5 rounded-md pr-1 outline-offset-[-2px] transition-colors",
@@ -185,6 +187,7 @@ export default function LayerRow({
           aria-label={t("layers.marks.changed")}
         />
       )}
+      {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
       {row.marks.lut && (
         <span className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.marks.lut")}>
           {t("layers.marks.lut")}

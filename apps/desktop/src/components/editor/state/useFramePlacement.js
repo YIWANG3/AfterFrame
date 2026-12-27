@@ -11,6 +11,7 @@
 import { useRef, useState } from "react";
 import api from "../../../api";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { newPictureId, newTextId } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
@@ -22,13 +23,20 @@ import { marginLightness } from "../render/sampleBase";
 import { withLaidOutWords } from "../doc/bindings";
 import { backgroundMode, isOfPhoto } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
-import { frameOf, hasCameraLogo } from "../doc/frameCommands";
+import { setFields } from "../doc/fieldCommands";
+import { frameOf, hasCameraLogo, setHidden } from "../doc/frameCommands";
 import { exportScaleOf } from "../doc/layout";
 import { anchorFrames, newPicture, newText, placeNew, placedAt, seenAttached } from "../doc/newNodes";
 import { scaledNodeSizes } from "../doc/nodeSizes";
-import { isShownIn, leavesOn } from "../doc/nodeTree";
+import { isShownIn, leavesOn, placeIn } from "../doc/nodeTree";
 import { logoPicture, pictureRef } from "../doc/pictures";
 import { until } from "./until";
+
+// A camera's logo, by the mark it is: { level: "brand" | "model", variant: a built-in mark's id },
+// the logo of mine the brand or the model was given with none.
+const cameraLogoRef = ({ level = "brand", variant } = {}) => ({
+  variant: variant || "wordmark", kind: null, strict: false, ...(level === "brand" ? { scope: "brand" } : {}),
+});
 
 // A layer's sizes are of 1920 px across the photo it is stored on.
 const TEXT_SIZE_BASIS = 1920;
@@ -189,22 +197,33 @@ export function useFramePlacement({
   // "brand": Sony's "symbol" α or its "wordmark", or the brand's logo of mine)
   // or the model row (its own logo), placed like my logos and coloured for
   // what is behind it. It follows the photo's camera, and the logo chosen for it.
-  async function addCameraLogo({ level = "brand", variant } = {}, dropped) {
+  async function addCameraLogo(mark, dropped) {
     const tool = frameToolRef.current;
     if (!tool?.cameraLogo) return;
-    const ref = { variant: variant || "wordmark", kind: null, strict: false, color: "#141414", ...(level === "brand" ? { scope: "brand" } : {}) };
+    const ref = { ...cameraLogoRef(mark), color: "#141414" };
     const probe = await tool.brandLogoFor(ref);
     if (!probe) return;
     const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped);
     if (!placed) return;
     if (placed.dark) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
-    const name = await tool.cameraLogoLabel(level);
+    const name = await tool.cameraLogoLabel(mark?.level ?? "brand");
     if (dropped()) return;
     stickerImageCache.set(img.src, img);
     putLogo(ref, img, name, placed);
   }
-  const placeCameraLogo = (mark) => inTurn((dropped) => addCameraLogo(mark, dropped));
+  // `id`: the camera's logo there is, which is that mark from then on, where it is and in the
+  // colour it has; `gone`: the key of one deleted of the template, back as that. Neither: a new one.
+  const placeCameraLogo = (mark, { gone = null, id = gone && `${FRAME_ID}/${gone}` } = {}) => inTurn(async (dropped) => {
+    if (!id) return addCameraLogo(mark, dropped);
+    const ref = cameraLogoRef(mark);
+    if (!(await frameToolRef.current?.brandLogoFor(ref)) || dropped()) return undefined;
+    return command((doc, { head }) => {
+      const there = gone === null ? doc : setHidden(doc, gone, false);
+      const own = placeIn(there, id)?.node ?? frameOf(there)?.overrides[id.slice(FRAME_ID.length + 1)];
+      return setFields(there, id, { ...logoPicture(ref), tint: own?.tint }, { ctx: contextOf(there), head });
+    });
+  });
 
   // Give the camera's brand, or just its model, one of my logos (null: take
   // that choice back). No step: the camera's logos on the artboard are laid out with

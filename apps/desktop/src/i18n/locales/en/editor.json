@@ -410,22 +410,13 @@
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo",
     "yours": "Yours",
     "title": "Frame",
+    "back": "Back to Frame",
     "none": "None",
     "all": "All",
     "myLogo": "My logo",
     "remove": "Remove {{name}}",
     "style": "How {{name}} looks",
-    "templateName": "Template name",
-    "families": {
-      "margin": "Margin",
-      "bar": "Bar",
-      "photo-bg": "Photo background",
-      "mockup": "Camera",
-      "overlay": "Overlay",
-      "dual": "Two Logos",
-      "vertical": "Vertical",
-      "editorial": "Editorial"
-    }
+    "templateName": "Template name"
   },
   "artboard": {
     "rotate": "Swap orientation",
@@ -476,6 +467,7 @@
   },
   "layers": {
     "title": "Layers",
+    "artboard": "Artboard",
     "photo": "Photo",
     "names": {
       "empty": "Empty",

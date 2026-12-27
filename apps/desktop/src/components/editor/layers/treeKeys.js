@@ -8,12 +8,12 @@
 import { keyboardFocused } from "../../../ui/layers";
 import { shouldIgnoreKey } from "../keys";
 
-/** Whether a row opens and closes: a group's or an instance's with something in it. The photo
- *  is always open. */
+/** Whether a row opens and closes: a group's or an instance's with something in it. The
+ *  artboard and the photo are always open. */
 export const opens = (row) => (row.kind === "instance" || row.kind === "group") && row.hasChildren;
 
-/** Whether a row can be named: not an element of a template. */
-export const renames = (row) => row.kind !== "element";
+/** Whether a row can be named: not the artboard, nor an element of a template. */
+export const renames = (row) => row.kind !== "artboard" && row.kind !== "element";
 
 /**
  * What `key` does on the row `id` of `rows` (layerTree.layerTreeOf, as they are shown):
