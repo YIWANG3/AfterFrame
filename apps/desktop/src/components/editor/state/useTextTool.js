@@ -1,10 +1,11 @@
 // Copy and paste of what is selected, of every kind. What was copied lives in the edit's history
 // (doc/clipboard.js), and with it from photo to photo.
 
-import { newGroupId, newPictureId, newTextId, newWashId } from "../textState";
+import { isWash } from "../../../../shared/editDocument.mjs";
+import { newGroupId, newPictureId, newShapeId, newTextId, newWashId } from "../textState";
 
-const NEW_ID = { text: newTextId, image: newPictureId, shape: newWashId };
-const idOf = ({ type }) => NEW_ID[type]();
+const NEW_ID = { text: newTextId, image: newPictureId, shape: newShapeId };
+const idOf = (node) => (isWash(node) ? newWashId() : NEW_ID[node.type]());
 
 /**
  * @param {object} options

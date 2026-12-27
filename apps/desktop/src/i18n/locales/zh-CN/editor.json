@@ -533,5 +533,20 @@
     "cutout": "抠图",
     "repaint": "重绘",
     "split": "切图"
+  },
+  "shape": {
+    "rect": "矩形",
+    "ellipse": "椭圆",
+    "triangle": "三角形",
+    "polygon": "多边形",
+    "star": "星形",
+    "line": "直线",
+    "arrow": "箭头",
+    "wash": "蒙层",
+    "appearance": "外观",
+    "cornerRadius": "圆角",
+    "sides": "边数",
+    "points": "角数",
+    "inner": "内径 %"
   }
 }

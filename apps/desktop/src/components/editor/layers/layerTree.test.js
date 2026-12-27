@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { deepFreeze, findNode } from "../../../../shared/editDocument.mjs";
+import { SHAPE_KINDS, deepFreeze, findNode } from "../../../../shared/editDocument.mjs";
 import { setLut } from "../doc/canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { patchOverride, setHidden } from "../doc/frameCommands";
 import { moveSiblings, renameNode, setLocked, setShown } from "../doc/layerCommands";
-import { newText, newWash } from "../doc/newNodes";
+import { newShape, newText, newWash } from "../doc/newNodes";
 import { opened as openedPhoto, put } from "../doc/testing/edit";
 import { attach, pictureOf, place } from "../doc/testing/overPhoto";
 import { EXIF } from "../doc/testing/todaysFrame";
@@ -217,6 +217,16 @@ describe("layerTreeOf", () => {
     const elements = rows.filter(({ kind }) => kind === "element");
     expect(elements.map(({ type }) => type)).toContain("image");
     for (const { type, icon } of elements) expect(icon).toBe(type === "text" ? "text" : "logo");
+  });
+
+  it("a shape is called and shown as what it is, until it is given a name", () => {
+    const h = opened();
+    const kinds = SHAPE_KINDS.filter((kind) => kind !== "wash");
+    attach(h, ...kinds.map((kind) => ({ node: newShape({ shape: kind }, { id: kind, width: 100 }), at: { x: 0.5, y: 0.5 } })));
+    h.command((doc) => renameNode(doc, "star", "Mine"));
+    const rows = layerTreeOf(...laidOut(h), { t: (key) => key });
+    expect(kinds.map((kind) => [rowOf(rows, kind).icon, rowOf(rows, kind).label])).toEqual(kinds.map((kind) => [kind, kind === "star" ? "Mine" : `shape.${kind}`]));
+    for (const { shape } of [en, zh]) expect(kinds.filter((kind) => !shape[kind])).toEqual([]);
   });
 
   it("without a template there is no instance", () => {

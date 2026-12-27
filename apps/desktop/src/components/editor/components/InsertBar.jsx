@@ -1,21 +1,24 @@
 // The card over the panel and the rail: what can be put into the edit. Text, a sticker, an image
-// and a shape become a layer, Frame opens the templates; Frame and Sticker have a page in the
-// panel under the bar (`page`, the one it shows) and are pressed while theirs is open.
+// and a shape become a layer, Shape asking which in a menu (ShapeMenu), Frame opens the
+// templates; Frame and Sticker have a page in the panel under the bar (`page`, the one it
+// shows) and are pressed while theirs is open.
 //
 // What can't be used now stays in its place, greyed, and still takes the focus, so that a
 // button the keys are on keeps it (docs/focus-design.md). From Crop and Split too something is
 // put in: they are left for it (useInsert).
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Blend, Cannabis, Image as ImageIcon, Type } from "lucide-react";
+import { Cannabis, Image as ImageIcon, Shapes, Type } from "lucide-react";
 import { PhotoFrame } from "../photoFrameIcon";
+import ShapeMenu from "./ShapeMenu";
 
 const BUTTONS = [
   { key: "text", icon: Type },
   { key: "frame", icon: PhotoFrame, page: "frames" },
   { key: "sticker", icon: Cannabis, page: "stickers" },
   { key: "image", icon: ImageIcon },
-  { key: "shape", icon: Blend },
+  { key: "shape", icon: Shapes },
 ];
 
 /**
@@ -24,14 +27,18 @@ const BUTTONS = [
  *   page: the page open in the panel (useRightCard), or null
  *   stickersHint, imageHint: where this version can't do that one, what it takes, in words
  *     (DesktopOnly's LOCKED_HINT_KEY); else null
- *   onText, onFrame, onSticker, onImage, onShape: given the button pressed
+ *   onText, onFrame, onSticker, onImage: given the button pressed
+ *   onShape(kind): the kind picked in Shape's menu
  */
 export default function InsertBar({
   isEnabled, page = null, stickersHint = null, imageHint = null,
   onText, onFrame, onSticker, onImage, onShape,
 }) {
   const { t } = useTranslation("editor");
-  const press = { text: onText, frame: onFrame, sticker: onSticker, image: onImage, shape: onShape };
+  // The Shape button while its menu is open, else null.
+  const [shapeAnchor, setShapeAnchor] = useState(null);
+  const toggleShapes = (button) => setShapeAnchor((was) => (was ? null : button));
+  const press = { text: onText, frame: onFrame, sticker: onSticker, image: onImage, shape: toggleShapes };
   const hints = { sticker: stickersHint, image: imageHint };
   return (
     <div
@@ -53,6 +60,7 @@ export default function InsertBar({
             type="button"
             data-testid={`insert-${key}`}
             aria-pressed={own ? isOpen : undefined}
+            {...(key === "shape" && { "aria-haspopup": "menu", "aria-expanded": !!shapeAnchor })}
             aria-disabled={isOff || undefined}
             title={hint ? `${label} · ${hint}` : undefined}
             onClick={(event) => {
@@ -69,6 +77,7 @@ export default function InsertBar({
           </button>
         );
       })}
+      {shapeAnchor && <ShapeMenu anchor={shapeAnchor} onPick={onShape} onClose={() => setShapeAnchor(null)} />}
     </div>
   );
 }

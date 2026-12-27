@@ -1,6 +1,7 @@
 import api from "../api";
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isWash } from "../../shared/editDocument.mjs";
 import { FRAME_ID } from "../../shared/editRecipe.mjs";
 import { fileName } from "../utils/format";
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
@@ -728,7 +729,7 @@ export default function EditorOverlay({
   // What the canvas lets the pointer through: what is locked, and a locked template's elements.
   const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
   // The layers that have a box on the canvas: a wash has none.
-  const boxedIds = useMemo(() => new Set(shownNodes.filter(({ type }) => type !== "shape").map(({ id }) => id)), [shownNodes]);
+  const boxedIds = useMemo(() => new Set(shownNodes.filter((node) => !isWash(node)).map(({ id }) => id)), [shownNodes]);
   const stageSelection = useMemo(() => stageSelectionOf(edit.doc, selectedIds, boxedIds), [edit.doc, selectedIds, boxedIds]);
   // A layer pressed on the canvas, and double-clicked: what is chosen then (TextCanvas).
   function pressOnStage(id, how) {
@@ -985,8 +986,8 @@ export default function EditorOverlay({
         at = i + 1;
         continue;
       }
-      if (placed && layer.type === "shape") continue;
-      const node = { id: layer.id, layer: layer.type === "shape" && washRect ? { ...layer, rect: washRect } : layer };
+      if (placed && isWash(layer)) continue;
+      const node = { id: layer.id, layer: isWash(layer) && washRect ? { ...layer, rect: washRect } : layer };
       nodes.splice(at, 0, inGroups(node, outsideWithin[layer.id]));
       at += 1;
     }
@@ -1787,9 +1788,9 @@ export default function EditorOverlay({
   // The layer of Properties' layer panel: the one selected, hidden or not, in the numbers the
   // panel shows.
   const inspectedLayer = panel === "layer" ? [...selectedIds].map(layerFields.shownOf).find(Boolean) ?? null : null;
-  // Whether it can go behind something in the photo: a text or a picture on it. The map of the
-  // photo's depth is shown with the panel that has its box.
-  const isInDepth = !!inspectedLayer && attachedIds.has(inspectedLayer.id) && inspectedLayer.type !== "shape";
+  // Whether it can go behind something in the photo: a text, a picture or a shape on it, not a
+  // wash. The map of the photo's depth is shown with the panel that has its box.
+  const isInDepth = !!inspectedLayer && attachedIds.has(inspectedLayer.id) && !isWash(inspectedLayer);
   const depthMapShown = isInDepth && depthMapVisible && !!depthField;
 
   // The row over a page, and over Crop and Split. Outside what the page loads by itself.

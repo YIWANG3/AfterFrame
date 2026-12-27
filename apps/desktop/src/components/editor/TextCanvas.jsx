@@ -2,19 +2,22 @@
 // typed in. What the layers look like is drawn on the stage's layer canvas (R5's C4:
 // PlanCanvas's LayerCanvas), under this: a text's box holds its words laid out, and
 // transparent (the canvas's lines are laid out the same way, R5's 甲1); a sticker's box is
-// its picture's shape. Nothing here draws a layer: no picture, canvas, filter or mask. The
-// words typed in a text are drawn by the canvas too (its draft, R5's C5 and 定2): the editor
-// is transparent, there for the caret, the selection, the IME and assistive technology.
+// its picture's shape, a shape's what its outline is in. Nothing here draws a layer: no
+// picture, canvas, filter or mask. The words typed in a text are drawn by the canvas too (its
+// draft, R5's C5 and 定2): the editor is transparent, there for the caret, the selection, the
+// IME and assistive technology.
 
 import { useRef, useCallback, useState, useEffect, useLayoutEffect } from "react";
+import { isLine, isShape, isWash } from "../../../shared/editDocument.mjs";
 import { fontWeightOf, measureTextWidthDOM, getDisplayText } from "./textState";
 import { clamp } from "../../utils/math";
 import SelectionBox from "./components/SelectionBox";
-import SelectionHandles from "./components/SelectionHandles";
+import SelectionHandles, { EndHandles } from "./components/SelectionHandles";
 import { naturalSize } from "./doc/bindings";
 import { boxAbout } from "./doc/boxes";
 import { pictureShapeOf } from "./doc/layout";
-import { boundsOf, boxScale, commonLimit, snapAngle, resizeRatio, snapAxis } from "./selectionMath";
+import { boundsOf, boxDrag, boxScale, commonLimit, endDrag, snapAngle, resizeRatio, snapAxis } from "./selectionMath";
+import { shapeSize } from "./shapes";
 import { textFill } from "./render/layerRaster";
 import { CLEAR_FILL_MOST, fillNearlyClear } from "./render/editedLook";
 import { hexToRgba } from "./render/canvasHelpers";
@@ -27,12 +30,15 @@ function stickerShape(layer, picture) {
 }
 const heightOver = ({ w, h }) => (w > 0 && h > 0 ? h / w : 1);
 
-// A layer where it is drawn (R5 plan 丙4): its place and angle, and a text's size or a
-// sticker's, those of `at` (the plan's layer of it, drawablesOf's); the rest its own. As
-// it is without `at`.
+// What each kind of layer is as large as: a line is as high as its stroke is wide.
+const SIZES = { image: ["scale"], text: ["fontSize"], shape: ["width", "height", "strokeWidth"] };
+
+// A layer where it is drawn (R5 plan 丙4): its place and angle, and a text's size, a
+// sticker's or a shape's, those of `at` (the plan's layer of it, drawablesOf's); the rest its
+// own. As it is without `at`.
 export function shownLayer(layer, at) {
   if (!at) return layer;
-  const size = layer.type === "image" ? { scale: at.scale ?? layer.scale } : { fontSize: at.fontSize ?? layer.fontSize };
+  const size = Object.fromEntries(SIZES[layer.type].map((field) => [field, at[field] ?? layer[field]]));
   return { ...layer, x: at.x, y: at.y, rotation: at.rotation ?? layer.rotation, ...size };
 }
 
@@ -42,8 +48,12 @@ export function shownLayer(layer, at) {
 // the web font loads; stickers use scale, and their picture's shape (stickerPicture).
 function layerHalfFrac(layer, imageRect, stickerPicture) {
   if (!imageRect?.width) return { hw: 0, hh: 0 };
-  if (layer.type === "shape") return { hw: 0, hh: 0 };
+  if (isWash(layer)) return { hw: 0, hh: 0 };
   const s = imageRect.width / 1920; // same display scale TextCanvas renders at
+  if (layer.type === "shape") {
+    const { w, h } = shapeSize(layer);
+    return { hw: (w * s) / 2 / imageRect.width, hh: (h * s) / 2 / imageRect.height };
+  }
   if (layer.type === "image") {
     const aspect = heightOver(stickerShape(layer, stickerPicture?.(layer.src) ?? null));
     const wPx = (layer.scale || 0.4) * imageRect.width;
@@ -323,10 +333,20 @@ export function editBoxPlace({ px, rotation = 0, pinned = null, edgePx = null })
 
 // The size a layer's handles change, and how small and how large they make it: no smaller, nor
 // larger, than it is already, where that is past them (a crop with margins can show one so).
-const sizeOf = (layer) => (layer.type === "image" ? { size: layer.scale, min: 0.02, max: 2 } : { size: layer.fontSize, min: 8, max: 2000 });
+const sizeOf = (layer) => (layer.type === "image" ? { size: layer.scale, min: 0.02, max: 2 }
+  : layer.type === "shape" ? { size: layer.width, min: 4, max: 8000 } : { size: layer.fontSize, min: 8, max: 2000 });
 
 // How many times its own size that is. An agent's may have none, and no other to grow to.
 const timesOf = (size, own) => (own > 0 ? size / own : 1);
+
+// A shape's own handles: which side of its box each is on, across and down.
+const SHAPE_HANDLES = [
+  ["nw", "0%", "0%", "nwse"], ["n", "50%", "0%", "ns"], ["ne", "100%", "0%", "nesw"],
+  ["w", "0%", "50%", "ew"], ["e", "100%", "50%", "ew"],
+  ["sw", "0%", "100%", "nesw"], ["s", "50%", "100%", "ns"], ["se", "100%", "100%", "nwse"],
+];
+const sideOf = (name) => [name.endsWith("e") ? 1 : name.endsWith("w") ? -1 : 0, name.startsWith("s") ? 1 : name.startsWith("n") ? -1 : 0];
+const LINE_ENDS = { start: -1, end: 1 };
 
 // A box on the stage (px) as a layer's place and half its size are given: fractions of `imageRect`.
 const middleOf = ({ x, y, width, height }, rect) => ({
@@ -543,7 +563,7 @@ export default function TextCanvas({
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
-      if (going.includes(l) || l.type === "shape") continue;
+      if (going.includes(l) || isWash(l)) continue;
       const other = shownOf(l);
       const h = layerHalfFrac(other, imageRect, stickerPicture);
       targetsX.push(other.x - h.hw, other.x, other.x + h.hw);
@@ -594,6 +614,23 @@ export default function TextCanvas({
       if (released && isClick) onSelect(released);
     });
   }, [layers, shownOf, boxOf, imageRect, follow, onSelect, onGesture, onResizingChange, stickerPicture]);
+
+  // By a handle of the one shape: a corner makes it as wide and as high as the pointer goes, or with
+  // ⇧ keeps its shape, a side is moved by itself, and what is across stays, or with ⌥ the middle. A
+  // line's end goes where the pointer does, with ⇧ to a whole 45°, and the other stays.
+  const startShape = useCallback((e, name, moved) => {
+    const layer = shownOf(layers.find(({ id }) => id === moved.leaves[0]));
+    const { hw, hh } = layerHalfFrac(layer, imageRect);
+    const box = { w: 2 * hw * imageRect.width, h: 2 * hh * imageRect.height, rotation: layer.rotation ?? 0 };
+    // No shorter than two of its own units, whatever the zoom.
+    const least = (2 * imageRect.width) / 1920;
+    follow(e, moved.ids, (me) => {
+      const by = [me.clientX - e.clientX, me.clientY - e.clientY];
+      const { dx, dy, ...grown } = LINE_ENDS[name] ? endDrag(box, LINE_ENDS[name], by, { snaps: me.shiftKey, least })
+        : boxDrag(box, sideOf(name), by, { keepsShape: me.shiftKey, aboutMiddle: me.altKey, least });
+      onGesture?.({ ...grown, dx: dx / imageRect.width, dy: dy / imageRect.height });
+    }, () => {});
+  }, [layers, shownOf, imageRect, follow, onGesture]);
 
   // By a handle of the one box about all of it: a corner scales it, the one across staying where
   // it is, or with ⌥ the middle; the one above turns it about its middle.
@@ -697,7 +734,7 @@ export default function TextCanvas({
       ) : null}
       {layers.map((own) => {
         // A wash has no box: the photo under it is panned and double-clicked through it.
-        if (own.type === "shape") return null;
+        if (isWash(own)) return null;
         const layer = shownOf(own);
         // Image-relative coords inside the per-layer wrapper
         const px = layer.x * imageRect.width;
@@ -721,7 +758,7 @@ export default function TextCanvas({
 
         const locked = !!lockedIds?.has(layer.id);
         const outline = outlined.includes(layer.id) ? SELECTED_OUTLINE : hovered.includes(layer.id) ? HOVER_OUTLINE : undefined;
-        const onHandle = (e, name) => startDrag(e, name, moved);
+        const onHandle = (e, name) => (isShape(layer) && name !== "rotate" ? startShape : startDrag)(e, name, moved);
         const hover = onHover && {
           onPointerEnter: () => onHover(layer.id, true),
           onPointerLeave: () => onHover(layer.id, false),
@@ -742,6 +779,19 @@ export default function TextCanvas({
                 py={py}
                 imageWidth={imageRect.width}
                 picture={stickerPicture?.(layer.src) ?? null}
+                isSelected={isSelected}
+                outline={outline}
+                hover={hover}
+                onPress={(e) => pressLayer(e, layer.id)}
+                onHandle={onHandle}
+                onDoubleClick={() => handleDoubleClick(layer.id)}
+              />
+            ) : layer.type === "shape" ? (
+              <ShapeLayerEl
+                layer={layer}
+                px={px}
+                py={py}
+                scale={scale}
                 isSelected={isSelected}
                 outline={outline}
                 hover={hover}
@@ -927,6 +977,43 @@ function StickerLayerEl({ layer, px, py, imageWidth, picture = null, isSelected,
       }}
     >
       {isSelected && <SelectionHandles onHandle={onHandle} />}
+    </div>
+  );
+}
+
+// The least a line's box is high for the pointer, px.
+const LINE_REACH = 14;
+
+// A shape's box: what its outline is in, turned; a line's as high as can be pressed. The layer
+// canvas draws it, under.
+function ShapeLayerEl({ layer, px, py, scale, isSelected, outline, hover = null, onPress, onHandle, onDoubleClick }) {
+  const { w, h } = shapeSize(layer);
+  const line = isLine(layer);
+  const height = h * scale;
+  return (
+    <div
+      data-editor-shape={layer.shape}
+      style={{
+        position: "absolute",
+        left: `${px}px`,
+        top: `${py}px`,
+        width: `${w * scale}px`,
+        height: `${line ? Math.max(LINE_REACH, height) : height}px`,
+        transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
+        cursor: "move",
+        userSelect: "none",
+        zIndex: isSelected ? 2 : 1,
+        outline,
+        pointerEvents: "auto",
+      }}
+      {...hover}
+      onPointerDown={onPress}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onDoubleClick();
+      }}
+    >
+      {isSelected && (line ? <EndHandles onHandle={onHandle} /> : <SelectionHandles places={SHAPE_HANDLES} onHandle={onHandle} />)}
     </div>
   );
 }

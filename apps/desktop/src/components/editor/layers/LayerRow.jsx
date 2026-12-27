@@ -9,11 +9,13 @@ import {
 } from "lucide-react";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
+import { SHAPE_ICONS } from "../shapeIcons";
 import PhotoThumb from "./PhotoThumb";
 import { opens } from "./treeKeys";
 
 const ICONS = {
   artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, image: Image, overlay: Blend, frame: PhotoFrame, group: Group,
+  ...SHAPE_ICONS,
 };
 
 export const ROW_HEIGHT = 30;

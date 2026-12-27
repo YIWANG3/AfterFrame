@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import SelectionBox from "./components/SelectionBox";
-import SelectionHandles from "./components/SelectionHandles";
+import SelectionHandles, { EndHandles } from "./components/SelectionHandles";
 import TextCanvas, { editBoxPlace, typedText } from "./TextCanvas";
 import { DRAWN_FIELDS } from "./render/drawables";
 import { measureTextWidthDOM } from "./textState";
@@ -119,6 +119,48 @@ describe("what a gesture changes", () => {
     canvas.render({ layers: [{ ...text, fontSize: 123 }] });
     props.onEditBlur("Kyoto");
     expect(onWords.mock.calls).toEqual([["t", "Kyoto"]]);
+  });
+});
+
+describe("a shape resized by its handles", () => {
+  const rect = { id: "r", type: "shape", shape: "rect", x: 0.5, y: 0.5, rotation: 0, width: 400, height: 200 };
+  const line = { id: "l", type: "shape", shape: "line", x: 0.5, y: 0.5, rotation: 0, width: 400, strokeWidth: 6 };
+  const near = (move) => Object.fromEntries(Object.entries(move).map(([key, v]) => [key, expect.closeTo(v, 9)]));
+  // The last of what the canvas says of a drag of one handle.
+  function resized(layer, name, by, keys) {
+    const { canvas, props } = host([layer, { ...text, id: "other", x: 0.8 }]);
+    props.onHandle(at([0, 0]), name);
+    listeners.pointermove(at(by, keys));
+    listeners.pointerup(at(by, keys));
+    const [move, options] = canvas.props.onGesture.mock.calls.at(-1);
+    expect(options?.moving).toBeFalsy();
+    expect(canvas.props.onGestureEnd).toHaveBeenCalledTimes(1);
+    return move;
+  }
+
+  it("a corner makes it as wide and as high as the pointer goes, a side alone", () => {
+    expect(resized(rect, "se", [200, -50])).toEqual(near({ kw: 1.5, kh: 0.75, dx: 100 / 1920, dy: -25 / 1080 }));
+    expect(resized(rect, "nw", [-200, 50])).toEqual(near({ kw: 1.5, kh: 0.75, dx: -100 / 1920, dy: 25 / 1080 }));
+    expect(resized(rect, "e", [200, -50])).toEqual(near({ kw: 1.5, kh: 1, dx: 100 / 1920, dy: 0 }));
+    expect(resized(rect, "n", [200, -50])).toEqual(near({ kw: 1, kh: 1.25, dx: 0, dy: -25 / 1080 }));
+  });
+
+  it("in its shape with ⇧, about its middle with ⌥", () => {
+    const { kw, kh } = resized(rect, "se", [400, 0], { shiftKey: true });
+    expect(kw).toBeCloseTo(kh, 9);
+    expect(kw).toBeGreaterThan(1);
+    expect(resized(rect, "e", [100, 0], { altKey: true })).toEqual(near({ kw: 1.5, kh: 1, dx: 0, dy: 0 }));
+  });
+
+  it("a line goes from its one end to where the other is taken, at a whole 45° with ⇧", () => {
+    expect(resized(line, "end", [0, 400])).toEqual(near({ kw: Math.SQRT2, turn: 45, dx: 0, dy: 200 / 1080 }));
+    expect(resized(line, "start", [-200, 0])).toEqual(near({ kw: 1.5, turn: 0, dx: -100 / 1920, dy: 0 }));
+    expect(resized(line, "end", [0, 390], { shiftKey: true }).turn).toBe(45);
+  });
+
+  it("is turned and moved as any other", () => {
+    expect(resized(rect, "rotate", [100, 100])).toEqual({ turn: expect.any(Number) });
+    expect(dragMoves(rect, "move", [700, 400], [900, 500])).toEqual([{ dx: expect.closeTo(200 / 1920, 9), dy: expect.closeTo(100 / 1080, 9) }]);
   });
 });
 
@@ -648,6 +690,25 @@ describe("a layer's hit box and a sticker's shape", () => {
     for (const [type, fields] of Object.entries(read)) {
       expect(fields.size, type).toBeGreaterThan(5);
       expect([...fields].filter((field) => !DRAWN_FIELDS[type].includes(field)), type).toEqual([]);
+    }
+  });
+
+  it("a shape's is the box its outline is in, turned, with nothing of how it looks; a line's as high as can be pressed", () => {
+    const star = { id: "x", type: "shape", shape: "star", x: 0.5, y: 0.5, rotation: 30, width: 300, height: 200, fillColor: "#ff0000", ...effects };
+    const style = (layer) => {
+      const els = drawn(layer, null);
+      expect(els.map((e) => e.type)).toEqual(["div"]);
+      expect(looks(els[0].props.style)).toEqual([]);
+      return els[0].props.style;
+    };
+    expect(style(star)).toMatchObject({ left: "960px", top: "540px", width: "300px", height: "200px", transform: "translate(-50%, -50%) rotate(30deg)" });
+    const line = { ...star, shape: "line", strokeWidth: 4 };
+    expect(style(line)).toMatchObject({ width: "300px", height: "14px" });
+    expect(style({ ...line, strokeWidth: 40 })).toMatchObject({ width: "300px", height: "40px" });
+    // Selected: a line has its ends.
+    for (const [layer, handles] of [[star, SelectionHandles], [line, EndHandles]]) {
+      const el = layerEl(canvasWith([layer], { selection: selectionOf("x") }), "x");
+      expect(elementsOf(hookHost(el.type, el.props).tree).map((e) => e.type)).toEqual(["div", handles]);
     }
   });
 
