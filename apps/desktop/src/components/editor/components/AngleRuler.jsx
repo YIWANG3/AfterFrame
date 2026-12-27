@@ -5,6 +5,7 @@
 import { useEffect, useRef } from "react";
 import { clamp } from "../../../utils/math";
 import { MIN_FREE_ANGLE, MAX_FREE_ANGLE } from "../cropMath";
+import { ANGLE_RULER_TOP } from "../imageMath";
 
 const RULER_W = 600;
 const TICK_RANGE = 45;
@@ -68,7 +69,7 @@ export default function AngleRuler({ value, viewportWidth, viewportHeight, cente
   }, [onChangeStart, onChange, onChangeEnd]);
 
   const vw = viewportWidth || 0;
-  const top = viewportHeight - 88;
+  const top = viewportHeight - ANGLE_RULER_TOP;
   const left = centerX !== undefined ? centerX - RULER_W / 2 : (vw - RULER_W) / 2;
 
   const ticks = [];

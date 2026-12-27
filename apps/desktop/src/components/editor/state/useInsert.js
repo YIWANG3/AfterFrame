@@ -33,7 +33,7 @@ function whenIdle(run) {
  *   insertImage(): useImageInsert's
  *   hand(target, press): usePanelFocus's
  * @returns {object}
- *   onText, onFrame, onSticker, onImage, onShape: the insert bar's, given the button pressed
+ *   onText, onSticker, onImage, onShape: the insert bar's, given the button pressed
  *   placeSticker(sticker), placeHandwriting(result): one of the library's, and what
  *     HandwritingModal makes, on the photo
  *   handwriting: { isOpen, open(button), close() }, whether that is open
@@ -97,12 +97,12 @@ export function useInsert({ owner, card, canInsert, canSwitch, command, contextO
   function onImage() {
     if (canInsert && canSwitch) void insertImage();
   }
-  // A page of the bar's own, over what is selected; pressed again, it closes.
-  const togglePage = (page) => (button) => {
+  // The bar's own page, whatever is selected; pressed again, it closes.
+  function onSticker(button) {
     if (!canInsert) return;
-    if (card.page === page) card.back({ button });
-    else if (card.mode !== "crop" || card.back()) card.openPage(page, { button });
-  };
+    if (card.page === "stickers") card.back({ button });
+    else card.openPage("stickers");
+  }
 
   // The library may not know how large its picture is.
   function placeSticker({ path, width, height, name, sourceLabel }) {
@@ -136,7 +136,7 @@ export function useInsert({ owner, card, canInsert, canSwitch, command, contextO
   }
 
   return {
-    onText, onFrame: togglePage("frames"), onSticker: togglePage("stickers"), onImage, onShape,
+    onText, onSticker, onImage, onShape,
     placeSticker, placeHandwriting,
     handwriting: { isOpen: now.isWriting, open: openWriting, close: closeWriting },
     typeIn: now.typeIn,

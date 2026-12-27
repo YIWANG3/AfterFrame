@@ -1,19 +1,19 @@
 // The list of LUTs (docs/lut-plan.md §4), a page over the photo's panel: the current photo
 // through each LUT in the library, grouped by folder; the chosen one's strength; import and
-// "add a folder" (read in place, no copy). Its title, the way back and AddLuts stand in the
-// row over it (PanelHeader), Undo and Redo at its foot. Presentational: useLutTool owns
+// "add a folder" (read in place, no copy). Its title and AddLuts stand in the row over it
+// (PanelHeader), Done at its foot. Presentational: useLutTool owns
 // the state, EditorOverlay draws the graded photo.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Search, FileInput, FolderPlus, FolderOpen, Eye, X,
-  Trash2, Tag, Undo2, Redo2, Plus, ChevronsDownUp, ChevronsUpDown,
+  Trash2, Tag, Plus, ChevronsDownUp, ChevronsUpDown,
   Star, StarOff, Grid2x2, Grid3x3,
 } from "lucide-react";
 import api from "../../../src/api";
 import { Spinner, TextInput } from "../../../src/ui";
-import FooterButton from "../../../src/components/editor/components/FooterButton";
+import PanelFooter from "../../../src/components/editor/components/PanelFooter";
 import FaceMenu from "../../../src/components/FaceMenu";
 import { formatBytes } from "../../../src/utils/format";
 import { insideRefs, useLayer, useOwnsKeys } from "../../../src/ui/layers";
@@ -109,10 +109,10 @@ function baseLabel(base, t) {
 /**
  * @param {object} props
  *   tool: useLutTool's; lut: the LUT that is on, or null; base: useLutSource's
- *   onBack(): Escape in the search goes back to the photo's panel
+ *   onDone(button): closes the page, as Escape in the search does (with no button)
  */
 export default function LutPanel({
-  tool, lut, base, onUndo, onRedo, canUndo, canRedo, onBack,
+  tool, lut, base, onDone,
 }) {
   const { t } = useTranslation("lut");
   const scrollRef = useRef(null);
@@ -299,7 +299,7 @@ export default function LutPanel({
                 onKeyDown={(event) => {
                   if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !ownsKeys()) return;
                   event.preventDefault();
-                  onBack();
+                  onDone();
                 }}
                 placeholder={t("search")}
                 data-testid="lut-search"
@@ -460,13 +460,11 @@ export default function LutPanel({
         )}
       </div>
 
-      <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("undo")} />
-        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("redo")} />
+      <PanelFooter onDone={onDone}>
         {library ? (
           <button
             type="button"
-            className="ml-auto flex min-w-0 items-center gap-1.5 px-1 py-1 text-left text-[10.5px] text-muted2 transition-colors hover:text-text"
+            className="flex min-w-0 items-center gap-1.5 px-1 py-1 text-left text-[10.5px] text-muted2 transition-colors hover:text-text"
             onClick={() => api.openCacheDir?.("luts")}
             title={library.library?.dir}
             data-testid="lut-library-footer"
@@ -477,7 +475,7 @@ export default function LutPanel({
             </span>
           </button>
         ) : null}
-      </div>
+      </PanelFooter>
 
       {dropActive ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-app/70" data-testid="lut-drop-hint">

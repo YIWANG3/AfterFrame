@@ -387,9 +387,9 @@
   },
   "frame": {
     "templates": "模板",
-    "canvas": "画板",
+    "canvas": "版面",
     "add": "加到边框里",
-    "info": "照片信息",
+    "info": "信息",
     "freeText": "文字",
     "newText": "文字",
     "placeCameraLogo": "放进边框",
@@ -407,7 +407,24 @@
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo",
-    "yours": "我的模板"
+    "yours": "我的模板",
+    "title": "边框",
+    "none": "无",
+    "all": "全部",
+    "myLogo": "我的 logo",
+    "remove": "去掉{{name}}",
+    "style": "{{name}}的样式",
+    "templateName": "模板名",
+    "families": {
+      "margin": "留白",
+      "bar": "信息条",
+      "photo-bg": "照片做底",
+      "mockup": "机模",
+      "overlay": "图内叠加",
+      "dual": "双标",
+      "vertical": "竖排",
+      "editorial": "杂志"
+    }
   },
   "artboard": {
     "rotate": "转横竖",
@@ -449,7 +466,7 @@
   "instance": {
     "changed": "改过 {{count}} 项",
     "removed": "已删掉 {{count}} 项",
-    "restoreAll": "全部恢复",
+    "restoreAll": "恢复模板原样",
     "restore": "恢复",
     "restoreNone": "没改过",
     "detach": "分离",
@@ -461,7 +478,6 @@
   },
   "layers": {
     "title": "图层",
-    "artboard": "画板",
     "photo": "照片",
     "names": {
       "empty": "空",
@@ -513,12 +529,12 @@
         "camera": "相机边框不能编组，也不能分离",
         "deep": "组不能再套了"
       }
-    }
+    },
+    "selected": "{{count}} 个图层"
   },
   "insert": {
-    "label": "插入",
+    "label": "添加",
     "text": "文字",
-    "frame": "边框",
     "sticker": "贴纸",
     "image": "图片",
     "shape": "形状",
@@ -527,8 +543,8 @@
   },
   "rail": {
     "label": "照片工具",
-    "artboard": "画板",
     "crop": "裁剪",
+    "frame": "边框",
     "lut": "LUT",
     "cutout": "抠图",
     "repaint": "重绘",

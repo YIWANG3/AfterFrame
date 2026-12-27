@@ -1,30 +1,25 @@
-// Properties' right card (docs/edit-document.md 8.3, U2): the panel of what is selected
-// (panelOf.js). With nothing selected, or the photo, it is the artboard's (ArtboardInspector);
-// the template's instance has its templates and camera; one layer its inspector, a
-// template's element with the template's row over it, a text the looks to choose from
-// (text/PresetStrip.jsx); a group its opacity, two or more theirs and the align bar
-// (SelectionSection). Each is one body that scrolls, as high as the card leaves it, and a
-// footer under it. Reset, of the artboard and the instance, takes the template off (as Clear);
-// the others have Undo and Redo only.
+// Properties' right card (docs/edit-document.md 8.3): the panel of what is selected
+// (panelOf.js). The frame's is all that is around the photo (FramePanel); one layer has its
+// inspector, a text the looks to choose from (text/PresetStrip.jsx); a group its opacity, two or
+// more theirs and the align bar (SelectionSection). Over each a row that says what it is of, and
+// of what is in the frame, the way back to the frame's panel.
 
 import { useTranslation } from "react-i18next";
-import { Undo2, Redo2, RotateCcw } from "lucide-react";
-import FooterButton from "../components/FooterButton";
+import PanelHeader from "../components/PanelHeader";
 import LayerInspector, { useLayerUpdate } from "../text/LayerInspector";
 import PresetStrip from "../text/PresetStrip";
 import { useRememberTextStyle } from "../text/textStyleMemory";
-import ArtboardInspector from "./ArtboardInspector";
-import InstanceInspector from "./InstanceInspector";
+import FramePanel from "./FramePanel";
 import SelectionSection from "./SelectionSection";
-import TemplateHeader from "./TemplateHeader";
 
 /**
  * @param {object} props
- *   panel: panelOf's, "artboard" | "instance" | "layer" | "group" | "multi"
- *   artboard: ArtboardInspector's props, which InstanceInspector's are of
+ *   panel: panelOf's, "frame" | "layer" | "group" | "multi"
+ *   title: what is selected, in words; count: how many, of two and more
+ *   frame: FramePanel's props
  *   layer: the node inspected (layer panel), in the numbers the panel shows; inspector:
  *     LayerInspector's other props (onPatchCoalesced, depth, elementOf, …)
- *   template: of a template's element, TemplateHeader's props; null of any other layer
+ *   onOpenFrame(): of a layer that is in the frame, the frame's panel; null of any other
  *   ownLook: ownLookOf it (text/textStyleMemory.js), of a text attached to the photo, whose look
  *     is kept for the next one; else null
  *   align, opacity: SelectionSection's, of a group or of two and more; null where the
@@ -32,44 +27,32 @@ import TemplateHeader from "./TemplateHeader";
  */
 export default function InspectPanel({
   panel,
-  artboard = {},
+  title,
+  frame = {},
   layer = null,
   inspector = {},
-  template = null,
+  onOpenFrame = null,
   ownLook = null,
   align = null,
   opacity = null,
-  onReset,
-  onUndo,
-  onRedo,
-  canUndo = false,
-  canRedo = false,
 }) {
   const { t } = useTranslation("editor");
   useRememberTextStyle(layer, panel === "layer" ? ownLook : null);
   const update = useLayerUpdate(inspector.onPatchCoalesced);
 
-  if (panel === "artboard") return <ArtboardInspector {...artboard} onReset={onReset} onUndo={onUndo} onRedo={onRedo} canUndo={canUndo} canRedo={canRedo} />;
+  if (panel === "frame") return <FramePanel {...frame} />;
 
   return (
     <>
+      <PanelHeader title={title} parent={onOpenFrame && { label: t("frame.title"), onOpen: onOpenFrame }} />
       <div className="relative min-h-0 flex-1 overflow-y-auto">
-        {panel === "instance" && <InstanceInspector {...artboard} />}
         {panel === "layer" && (
           <>
-            {template && <TemplateHeader {...template} />}
             {layer?.type === "text" && <PresetStrip value={layer.preset} onPick={({ name, style }) => update(layer.id, { ...style, preset: name })} />}
             <LayerInspector layer={layer} {...inspector} />
           </>
         )}
         <SelectionSection t={t} align={align} opacity={opacity} />
-      </div>
-
-      {/* Footer: Reset takes the template off, as Clear does, where the templates are. */}
-      <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-        {panel === "instance" && <FooterButton icon={RotateCcw} label={t("text.reset")} onClick={onReset} />}
-        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
-        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
       </div>
     </>
   );

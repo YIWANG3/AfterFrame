@@ -8,8 +8,13 @@
 // Letting go is the same however often it is done, so StrictMode's second run of the
 // effect changes nothing. It is done as the document is drawn: later, it would also let go of
 // what was made and selected meanwhile, which the document it goes by has not.
+//
+// The panel of the frame is of the template that is on, or of the artboard with none: with only
+// that selected, a template taken away or put on (None, one picked, an undo) selects the other,
+// and the panel stays.
 
 import { useLayoutEffect, useState } from "react";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { boardOf } from "../doc/commands";
 import { kindOf } from "../doc/layerCommands";
 import { selectableIds } from "../layers/layerTree";
@@ -22,7 +27,10 @@ export function useLayerSelection({ doc, layout }) {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   useLayoutEffect(() => {
     if (!doc || !layout) return;
-    setSelectedIds((prev) => kept(prev, keepable(doc, layout)));
+    const isKeepable = keepable(doc, layout);
+    const boardId = boardOf(doc).id;
+    const [from, to] = isKeepable(FRAME_ID) ? [boardId, FRAME_ID] : [FRAME_ID, boardId];
+    setSelectedIds((prev) => (prev.size === 1 && prev.has(from) ? new Set([to]) : kept(prev, isKeepable)));
   }, [doc, layout]);
 
   return {

@@ -12,7 +12,6 @@ const ENGLISH = {
   "layers.names.layer": "Layer",
   "layers.names.frame": "Frame",
   "layers.names.group": "Group",
-  "layers.artboard": "Artboard",
   "layers.photo": "Photo",
 };
 
@@ -50,9 +49,6 @@ export const reasonLabel = (reason, t = englishLabels) => (REASONS.includes(reas
 
 /** The photo's. */
 export const photoLabel = (photo, t = englishLabels) => nameOf(photo) ?? t("layers.photo");
-
-/** The artboard's: what it is, whatever the file is called. */
-export const artboardLabel = (t = englishLabels) => t("layers.artboard");
 
 /** A built-in template's name, in the editor's language (border.templateNames); the one
  *  it has where there is none for it. */

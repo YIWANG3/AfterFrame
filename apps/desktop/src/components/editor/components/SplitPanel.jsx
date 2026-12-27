@@ -1,11 +1,11 @@
 // Seamless split's panel: panel aspect presets, panel count stepper,
-// coverage readout, the N-panel carousel preview, the output folder, and the
-// export button. Presentational — EditorOverlay owns the state and passes the
+// coverage readout, the N-panel carousel preview, the output folder, and in
+// its foot Done, the way out, by the export. Presentational — EditorOverlay owns the state and passes the
 // commit handlers (mirrors CropPanel). The readouts are of the panels' whole
 // pixels the files are cut on (`windows`), the previews of the stage picture.
 
 import { useEffect, useRef, useState } from "react";
-import { Minus, Plus, Undo2, Redo2, RotateCcw, FolderOpen } from "lucide-react";
+import { Minus, Plus, RotateCcw, FolderOpen } from "lucide-react";
 import { ASPECT_PRESETS } from "../cropMath";
 import FooterButton from "./FooterButton";
 import {
@@ -120,7 +120,7 @@ export default function SplitPanel({
   folder, addToFolder, onAddToFolderChange,
   canExport,
   exporting, progress, onExport,
-  onUndo, canUndo, onRedo, canRedo,
+  onDone,
 }) {
   useShortcuts();
   const exportKey = shortcutLabel("app.export");
@@ -287,9 +287,8 @@ export default function SplitPanel({
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
         <FooterButton icon={RotateCcw} onClick={onResetRegion} title={t("split.resetRegion")} testId="split-reset" />
-        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
-        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
         <div className="flex-1" />
+        <FooterButton label={t("overlay.done")} onClick={(event) => onDone(event.currentTarget)} testId="split-done" />
         <FooterButton
           label={choosing ? t("exports.waiting", { ns: "settings" }) : exporting && progress
             ? t("split.exporting", { done: progress.done, total: progress.total })

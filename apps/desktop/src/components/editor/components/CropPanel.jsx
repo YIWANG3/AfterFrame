@@ -1,16 +1,16 @@
 // Crop's panel: aspect-ratio presets, quarter-turn + flip buttons, the image-scale slider,
-// and the reset/undo/redo/done footer. Presentational — the parent (EditorOverlay) owns all
+// and at its foot Reset and Done. Presentational — the parent (EditorOverlay) owns all
 // state and passes the commit handlers + current values, and says whether there is a picture
-// (`ready`): without one nothing of it does anything but undo, redo and Done, the way out,
+// (`ready`): without one nothing of it does anything but Done, the way out,
 // which is there once the edit has begun (`canDone`), whatever became of the picture.
 
 import { useTranslation } from "react-i18next";
 import {
-  RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2, Undo2, Redo2,
+  RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2,
 } from "lucide-react";
 import { ASPECT_PRESETS, getAspectRatio } from "../cropMath";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
-import FooterButton from "./FooterButton";
+import PanelFooter from "./PanelFooter";
 import { SliderRow } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
 
@@ -67,8 +67,6 @@ export default function CropPanel({
   onTurn, onMirror,
   imageZoom, minZoom, onZoomChange, onZoomCommit,
   onReset,
-  onUndo, canUndo,
-  onRedo, canRedo,
   onDone,
   ready, canDone,
 }) {
@@ -146,13 +144,7 @@ export default function CropPanel({
       </div>
       <CornerRoom />
 
-      <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-        <FooterButton icon={RotateCcw} label={t("overlay.reset")} onClick={onReset} disabled={!ready} />
-        <FooterButton icon={Undo2} onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} />
-        <FooterButton icon={Redo2} onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} />
-        <div className="flex-1" />
-        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
-      </div>
+      <PanelFooter onReset={onReset} canReset={ready} onDone={onDone} canDone={canDone} doneTestId="crop-done" />
     </>
   );
 }

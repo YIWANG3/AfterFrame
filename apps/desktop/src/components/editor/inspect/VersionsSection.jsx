@@ -1,9 +1,9 @@
-// The versions of the photo, in the artboard's panel (docs/edit-document.md 8.10): the
+// The versions of the photo, in the card under its name (docs/edit-document.md 8.10): the
 // original, its repaints and what was saved of it as a new version while it was edited. The
-// one pressed is what the edit goes on with, a step of it. Listed once there are two; by the
-// heading, what saves the photo with what is on it as one more. A control that can't be
-// pressed is aria-disabled, not disabled, and a row keeps its element as another is put in
-// use: the keys' focus stays where it is.
+// one pressed is what the edit goes on with, a step of it. By the heading, what saves the
+// photo with what is on it as one more. A control that can't be pressed is aria-disabled, not
+// disabled, and a row keeps its element as another is put in use: the keys' focus stays where
+// it is.
 
 import { useTranslation } from "react-i18next";
 import { Columns2, FilePlus2, Loader } from "lucide-react";
@@ -44,7 +44,7 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
   );
   return (
     <Section label={t("image.versions.title")} action={save}>
-      {rows.length > 1 && (
+      {rows.length > 0 && (
         <div className="flex flex-col gap-0.5">
           {rows.map((row) => {
             const { sid, via, inUse, size, state, canUse } = row;

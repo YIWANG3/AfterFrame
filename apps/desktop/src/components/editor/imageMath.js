@@ -6,15 +6,21 @@ import { clamp } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
 
-// The cards over the picture: on the right the panel and the rail beside it, with the insert
-// bar over the two, and on the left the layers panel, each as far from the window's edge and
-// from the next. The stage is what is between them, less the padding on either side of it.
+// The cards over the picture: on the right the rail and beside it the panel of what is selected
+// or open, on the left the layers panel, each as far from the window's edge and from the next.
+// The stage is what is between them, less the padding on either side of it. It stays as it is
+// where no panel is open: the picture does not move as one comes and goes.
 export const PANEL_WIDTH = 300;
-export const RAIL_WIDTH = 56;
+export const RAIL_WIDTH = 46;
 export const LAYERS_PANEL_WIDTH = 256;
 export const LAYERS_PANEL_EDGE = 8;
-/** The panel, the rail and what is between them: as wide as the insert bar. */
+/** The panel, the rail and what is between them. */
 export const RIGHT_CARDS_WIDTH = PANEL_WIDTH + LAYERS_PANEL_EDGE + RAIL_WIDTH;
+// The bar at the bottom of the stage (InsertBar), under what the stage has for the picture and
+// for Crop's angle ruler (AngleRuler, whose top is this far from the bottom).
+export const INSERT_BAR_HEIGHT = 36;
+export const INSERT_BAR_EDGE = 12;
+export const ANGLE_RULER_TOP = 106;
 export const CANVAS_SIDE_PADDING = 24;
 export const MIN_IMAGE_ZOOM = 0.72;
 export const MAX_IMAGE_ZOOM = 20;

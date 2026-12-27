@@ -1,15 +1,16 @@
 // The layers panel's tree (docs/edit-document.md, 8.2): the whole document, what is
-// drawn last at the top. The artboard, then what is on it, its photo always at the
-// bottom; a template's instance with its elements under it while it is open, the photo
+// drawn last at the top. What is on the artboard, which has no row of its own, its photo always
+// at the bottom; a template's instance with its elements under it while it is open, the photo
 // with what is attached to it, a group with what is in it while it is open. Pure functions
 // of the document and of where its layout puts things (doc/layout.js); none of the panel's
 // own state but which rows are open.
 //
 // A row: { id, kind, type, icon, parentId, depth, name, label, auto, visible, locked,
 //   lockedBy, draggable, hasChildren, expanded, top, marks }
-//   kind: "artboard", a node's type ("image", "text", "shape", "instance", "group") or
-//     "element"; type: the node's type, an element's too (null for the artboard)
-//   icon: what kind of thing it shows ("artboard", "photo", "text", "image", "logo",
+//   kind: a node's type ("image", "text", "shape", "instance", "group") or
+//     "element"; type: the node's type, an element's too
+//   parentId: the artboard's id for what is on it
+//   icon: what kind of thing it shows ("photo", "text", "image", "logo",
 //     "overlay", "frame", "group")
 //   name: the node's own, null without one; label: what the row says; auto: what it
 //     says without a name of its own (what a name cleared goes back to)
@@ -18,9 +19,8 @@
 //     changed and of its instance where one is changed or deleted (doc/overrides.js)
 //   lockedBy: the id of what is locked with this in it (lockedIds): an element's instance,
 //     the nearest such group around a node; else null
-//   top: of what other rows can be dropped into (a group, the photo, the artboard), the id of
-//     what is drawn last in it, listed or not, null for nothing in it (but the artboard's
-//     photo, which nothing goes under)
+//   top: of what other rows can be dropped into (a group, the photo), the id of what is drawn
+//     last in it, listed or not, null for nothing in it
 
 import { walkNodes } from "../../../../shared/editDocument.mjs";
 import { lutOf } from "../doc/canvasCommands";
@@ -28,7 +28,7 @@ import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
 import { changesOf, isChanged } from "../doc/overrides";
 import { elementKeys } from "../doc/resolveInstance";
-import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel, templateName } from "./layerLabels";
+import { englishLabels, instanceLabel, isLogo, nodeLabel, photoLabel, templateName } from "./layerLabels";
 
 const NO_MARKS = Object.freeze({ lut: false, depth: false, z: null, changed: false });
 const NONE = Object.freeze(new Set());
@@ -82,19 +82,15 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       if (open) listNodes(node.children, node.id, level + 1, node.locked === true ? node.id : lockedBy);
     }
   };
-  row({
-    id: board.id, kind: "artboard", icon: "artboard", parentId: null, depth: 0, label: artboardLabel(t), hasChildren: board.children.length > 0, expanded: true,
-    top: board.children.filter(({ id }) => id !== board.driver).at(-1)?.id ?? null,
-  });
   for (const node of listed(board)) {
     if (node.id === board.driver) {
       const attached = node.children ?? [];
       row({
-        ...own(node, board.id, 1), icon: "photo", label: photoLabel(node, t), auto: photoLabel(unnamed(node), t), hasChildren: attached.length > 0, expanded: true,
+        ...own(node, board.id, 0), icon: "photo", label: photoLabel(node, t), auto: photoLabel(unnamed(node), t), hasChildren: attached.length > 0, expanded: true,
         top: attached.at(-1)?.id ?? null,
         marks: { ...NO_MARKS, lut: !!lutOf(node.adjustments ?? []), depth: depth ?? node.masks?.some(({ kind }) => kind === "depth") ?? false },
       });
-      listNodes(attached, node.id, 2);
+      listNodes(attached, node.id, 1);
     } else if (node.type === "instance") {
       const parts = layout?.resolved?.[node.id] ?? [];
       const open = expanded.has(node.id);
@@ -103,7 +99,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       const camera = layout?.mockups?.[node.id]?.spec?.id ?? null;
       const { changed, deleted } = changesOf(node, elementKeys(component));
       row({
-        ...own(node, board.id, 1), label: instanceLabel(node, { template, camera }, t), auto: instanceLabel(unnamed(node), { template, camera }, t),
+        ...own(node, board.id, 0), label: instanceLabel(node, { template, camera }, t), auto: instanceLabel(unnamed(node), { template, camera }, t),
         draggable: true, hasChildren: parts.length > 0, expanded: open,
         marks: changed.length || deleted.length ? { ...NO_MARKS, changed: true } : NO_MARKS,
       });
@@ -111,14 +107,14 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       // In the template's order: they are not to be put in another.
       for (const part of parts) {
         row({
-          id: part.id, kind: "element", type: part.type, icon: iconOf({ type: part.type }), parentId: node.id, depth: 2, name: null,
+          id: part.id, kind: "element", type: part.type, icon: iconOf({ type: part.type }), parentId: node.id, depth: 1, name: null,
           label: nodeLabel({ ...part, name: null }, t, layout.texts?.[part.id] ?? part.text),
           visible: part.visible !== false, locked: part.locked === true, lockedBy: node.locked === true ? node.id : null,
           marks: isChanged(node, part.element) ? { ...NO_MARKS, changed: true } : NO_MARKS,
         });
       }
     } else {
-      listNodes([node], board.id, 1);
+      listNodes([node], board.id, 0);
     }
   }
   return rows;
@@ -135,9 +131,9 @@ export function zoneOf(row, y, height) {
 /**
  * Where rows dragged onto a `zone` of another (zoneOf) go: { parentId, above }, right over
  * `above` in what `parentId` has in it, null for under all of it (on the artboard, right over
- * its photo); or null where they can't. Dropped into something, they are on top of all in it;
- * under the photo, the artboard or a group that is open is into it too, as what is in it is
- * listed there. A template that is open has its elements under it, which keep its order.
+ * its photo: what is attached to the photo is taken off it by a drop over its row); or null
+ * where they can't. Dropped into something, they are on top of all in it; under the photo or a
+ * group that is open is into it too, as what is in it is listed there. A template that is open has its elements under it, which keep its order.
  * @param {object} options
  *   allows(ids, to): whether the document's command can have these there, or they are there
  */
@@ -154,7 +150,6 @@ function placeAt(rows, over, zone) {
   if (over.kind === "element") return null;
   const isInto = zone === "into" || (zone === "below" && over.expanded);
   if (over.top !== undefined && isInto) return { parentId: over.id, above: over.top };
-  if (over.kind === "artboard") return null;
   if (zone === "above") return { parentId: over.parentId, above: isPhoto(over) ? null : over.id };
   if (over.kind === "instance" && over.expanded && over.hasChildren) return null;
   const siblings = rows.filter(({ parentId }) => parentId === over.parentId);

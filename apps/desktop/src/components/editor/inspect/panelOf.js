@@ -14,16 +14,16 @@ export function kindsOf(doc, ids) {
 const LAYERS = new Set(["element", "attached", "placed"]);
 
 /**
- * The panel of these kinds: "artboard" with nothing, the artboard or the photo, which has no
- * panel of its own (what is done to it is on the rail), "instance" for the template's instance,
- * "layer" for one layer, "group" for one group, "multi" for two or more of anything.
+ * The panel of these kinds: "frame" for the artboard or the template on it, "layer" for one
+ * layer, "group" for one group, "multi" for two or more of anything. Null, none, with nothing
+ * selected or the photo: what is done to that is on the rail.
  */
 export function panelFor(kinds) {
   if (kinds.length > 1) return "multi";
   const [kind] = kinds;
-  if (kind === "instance" || kind === "group") return kind;
-  if (LAYERS.has(kind)) return "layer";
-  return "artboard";
+  if (kind === "artboard" || kind === "instance") return "frame";
+  if (kind === "group") return "group";
+  return LAYERS.has(kind) ? "layer" : null;
 }
 
 /** The panel Properties shows for `ids` (a Set or a list) of `doc`. */

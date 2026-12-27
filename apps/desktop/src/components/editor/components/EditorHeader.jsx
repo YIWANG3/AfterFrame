@@ -1,11 +1,13 @@
-// Editor top bar: source label + edited badge + dimensions readout, then
-// Save As, Overwrite and Close on the right, with the "add to <folder>" box
-// before them when the editor was opened from a folder. Purely presentational:
-// the parent computes `dimsLabel` and passes flags. Extracted from EditorOverlay
-// (Phase 4). The three columns are in index.css (4c).
+// Editor top bar: in the middle the photo's name, which opens its versions, the edited badge and
+// the dimensions; on the right Undo and Redo, the export size, Save As, Overwrite and Close, with
+// the "add to <folder>" box before those when the editor was opened from a folder. Purely
+// presentational: the parent computes `dimsLabel` and passes flags. The three columns are in
+// index.css (4c).
 
-import { Download, Loader, Save, X } from "lucide-react";
-import ExportPresetPicker from "../../ExportPresetPicker";
+import { ChevronDown, Download, Loader, Redo2, Save, Undo2, X } from "lucide-react";
+import { ExportMenu } from "./ExportSize";
+import HeaderPopover from "./HeaderPopover";
+import VersionsSection from "../inspect/VersionsSection";
 import { Button, Checkbox } from "../../../ui";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 
@@ -33,9 +35,12 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
 // `offersOverwrite`: a photo has a file to write back to (not on the web);
 // `canOverwrite`: this one's format is one an edit is saved in, and the edit is saved at
 // its own size; `overwriteReason`: why one of such a format can't be ("size"), or null.
+// `versions`: VersionsSection's props, or null: the photo has one and none can be made here;
+// `exportSize`: ExportSize's, or null where what is saved has its own (Split).
 export default function EditorHeader({
   sourceLabel, edited, dimsLabel, saving, ready, offersOverwrite, canOverwrite, overwriteReason = null, hasChanges,
   onSaveAs, onOverwrite, onClose, t, choosing, showPresets, split,
+  onUndo, canUndo, onRedo, canRedo, versions = null, exportSize = null,
   folder, addToFolder, onAddToFolderChange,
 }) {
   useShortcuts();
@@ -47,11 +52,42 @@ export default function EditorHeader({
   return (
     <div className="relative flex h-11 shrink-0 items-center justify-center border-b border-border/60 bg-chrome px-4">
       <div className="editor-header-title flex min-w-0 items-center gap-2 text-[12px]">
-        <span className="min-w-[64px] max-w-[40vw] shrink-[1000] truncate text-muted2">{sourceLabel}</span>
+        {versions ? (
+          <HeaderPopover
+            testId="versions-menu"
+            title={t("image.versions.title")}
+            align="center"
+            width={300}
+            // 24 high: those of 28 are the bar's pills (index.css, 4c).
+            className="flex h-6 min-w-[64px] max-w-[40vw] shrink-[1000] items-center gap-1 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
+            label={(
+              <>
+                <span className="min-w-0 truncate">{sourceLabel}</span>
+                <ChevronDown className="h-3 w-3 flex-none opacity-60" />
+              </>
+            )}
+          >
+            {(close) => (
+              <VersionsSection
+                {...versions}
+                onCompare={(sid) => {
+                  close();
+                  versions.onCompare(sid);
+                }}
+              />
+            )}
+          </HeaderPopover>
+        ) : <span className="min-w-[64px] max-w-[40vw] shrink-[1000] truncate text-muted2">{sourceLabel}</span>}
         {edited ? <span className="shrink-0 text-[11px] text-muted2/60">{t("overlay.edited")}</span> : null}
         {dimsLabel ? <span className="min-w-0 truncate text-[11px] text-muted2/60">{dimsLabel}</span> : null}
       </div>
       <div className="editor-header-actions flex items-center gap-1">
+        <Button variant="icon" size="sm" className="text-muted2" onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} aria-label={t("overlay.undo")} data-testid="editor-undo">
+          <Undo2 className="h-3.5 w-3.5" />
+        </Button>
+        <Button variant="icon" size="sm" className="mr-1 text-muted2" onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} aria-label={t("overlay.redo")} data-testid="editor-redo">
+          <Redo2 className="h-3.5 w-3.5" />
+        </Button>
         {folder ? (
           <Checkbox
             className="mr-2 max-w-[240px]"
@@ -61,7 +97,7 @@ export default function EditorHeader({
             testId="editor-add-to-folder"
           />
         ) : null}
-        {showPresets && <ExportPresetPicker disabled={busy} />}
+        <ExportMenu size={exportSize} hasPresets={showPresets} disabled={busy} />
         <SaveButton
           icon={Download}
           label={choosing ? t("exports.waiting", { ns: "settings" }) : offersOverwrite ? t("overlay.saveAs") : t("overlay.saveButton")}

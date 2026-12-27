@@ -364,6 +364,8 @@ export default function TextCanvas({
   // onSelect) if it is let go of where it was, or null for no other, and what is dragged.
   onPick,
   onSelect,
+  // A press beside every layer and the photo, on the frame's margin or past it: what it selects.
+  onPressBeside,
   // A layer was double-clicked: (id) → whether its words are typed in now. What it chooses is
   // the editor's too.
   onOpen,
@@ -466,10 +468,10 @@ export default function TextCanvas({
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
-      onSelect(new Set());
+      onPressBeside(e);
       setEditingId(null);
     }
-  }, [onSelect]);
+  }, [onPressBeside]);
 
   // What is selected stays while the view is moved: it is let go of beside the photo.
   const handleBackgroundPanPointerDown = useCallback((e) => {

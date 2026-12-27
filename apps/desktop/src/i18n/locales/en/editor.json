@@ -389,9 +389,9 @@
   },
   "frame": {
     "templates": "Templates",
-    "canvas": "Artboard",
+    "canvas": "Layout",
     "add": "Add to the frame",
-    "info": "Photo info",
+    "info": "Info",
     "freeText": "Text",
     "newText": "Text",
     "placeCameraLogo": "Put in the frame",
@@ -409,7 +409,24 @@
     "uploadCustomHint": "Upload a signature, a studio mark… (SVG or PNG, several at once) to use on every photo",
     "uploadCamera": "Upload",
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo",
-    "yours": "Yours"
+    "yours": "Yours",
+    "title": "Frame",
+    "none": "None",
+    "all": "All",
+    "myLogo": "My logo",
+    "remove": "Remove {{name}}",
+    "style": "How {{name}} looks",
+    "templateName": "Template name",
+    "families": {
+      "margin": "Margin",
+      "bar": "Bar",
+      "photo-bg": "Photo background",
+      "mockup": "Camera",
+      "overlay": "Overlay",
+      "dual": "Two Logos",
+      "vertical": "Vertical",
+      "editorial": "Editorial"
+    }
   },
   "artboard": {
     "rotate": "Swap orientation",
@@ -451,7 +468,7 @@
   "instance": {
     "changed": "Changed {{count}}",
     "removed": "Removed {{count}}",
-    "restoreAll": "Restore all",
+    "restoreAll": "Reset to the Template",
     "restore": "Restore",
     "restoreNone": "Not changed",
     "detach": "Detach",
@@ -463,7 +480,6 @@
   },
   "layers": {
     "title": "Layers",
-    "artboard": "Artboard",
     "photo": "Photo",
     "names": {
       "empty": "Empty",
@@ -515,12 +531,12 @@
         "camera": "A camera frame can’t be grouped or detached",
         "deep": "Groups can’t nest any deeper"
       }
-    }
+    },
+    "selected": "{{count}} layers"
   },
   "insert": {
-    "label": "Insert",
+    "label": "Add",
     "text": "Text",
-    "frame": "Frame",
     "sticker": "Sticker",
     "image": "Image",
     "shape": "Shape",
@@ -529,8 +545,8 @@
   },
   "rail": {
     "label": "Photo tools",
-    "artboard": "Artboard",
     "crop": "Crop",
+    "frame": "Frame",
     "lut": "LUT",
     "cutout": "Cut Out",
     "repaint": "Repaint",
