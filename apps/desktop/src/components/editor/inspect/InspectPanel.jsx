@@ -1,7 +1,6 @@
 // Properties' right card (docs/edit-document.md 8.3, U2): the panel of what is selected
-// (panelOf.js). With nothing selected it is the artboard's (ArtboardInspector); the photo's has
-// the rows that open its pages and Crop, its versions, its corners and shadow and the scene
-// depth; the template's instance its templates and camera; one layer its inspector, a
+// (panelOf.js). With nothing selected, or the photo, it is the artboard's (ArtboardInspector);
+// the template's instance has its templates and camera; one layer its inspector, a
 // template's element with the template's row over it, a text the looks to choose from
 // (text/PresetStrip.jsx); a group its opacity, two or more theirs and the align bar
 // (SelectionSection). Each is one body that scrolls, as high as the card leaves it, and a
@@ -15,18 +14,16 @@ import LayerInspector, { useLayerUpdate } from "../text/LayerInspector";
 import PresetStrip from "../text/PresetStrip";
 import { useRememberTextStyle } from "../text/textStyleMemory";
 import ArtboardInspector from "./ArtboardInspector";
-import ImageInspector from "./ImageInspector";
 import InstanceInspector from "./InstanceInspector";
 import SelectionSection from "./SelectionSection";
 import TemplateHeader from "./TemplateHeader";
 
 /**
  * @param {object} props
- *   panel: panelOf's, "artboard" | "image" | "instance" | "layer" | "group" | "multi"
+ *   panel: panelOf's, "artboard" | "instance" | "layer" | "group" | "multi"
  *   artboard: ArtboardInspector's props, which InstanceInspector's are of
- *   image: ImageInspector's props
  *   layer: the node inspected (layer panel), in the numbers the panel shows; inspector:
- *     LayerInspector's other props (onPatchCoalesced, hasSceneDepth, onDepthPosition, elementOf, …)
+ *     LayerInspector's other props (onPatchCoalesced, depth, elementOf, …)
  *   template: of a template's element, TemplateHeader's props; null of any other layer
  *   ownLook: ownLookOf it (text/textStyleMemory.js), of a text attached to the photo, whose look
  *     is kept for the next one; else null
@@ -36,7 +33,6 @@ import TemplateHeader from "./TemplateHeader";
 export default function InspectPanel({
   panel,
   artboard = {},
-  image = {},
   layer = null,
   inspector = {},
   template = null,
@@ -59,7 +55,6 @@ export default function InspectPanel({
     <>
       <div className="relative min-h-0 flex-1 overflow-y-auto">
         {panel === "instance" && <InstanceInspector {...artboard} />}
-        {panel === "image" && <ImageInspector {...image} />}
         {panel === "layer" && (
           <>
             {template && <TemplateHeader {...template} />}

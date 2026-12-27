@@ -1,10 +1,10 @@
-// The card over the properties panel: what can be put into the edit. Text, a sticker, an image
+// The card over the panel and the rail: what can be put into the edit. Text, a sticker, an image
 // and a shape become a layer, Frame opens the templates; Frame and Sticker have a page in the
 // panel under the bar (`page`, the one it shows) and are pressed while theirs is open.
 //
 // What can't be used now stays in its place, greyed, and still takes the focus, so that a
-// button the keys are on keeps it (docs/focus-design.md); in Split, where nothing is put in
-// for as long as it is open, the bar is no tab stop either.
+// button the keys are on keeps it (docs/focus-design.md). From Crop and Split too something is
+// put in: they are left for it (useInsert).
 
 import { useTranslation } from "react-i18next";
 import { Blend, Cannabis, Image as ImageIcon, Type } from "lucide-react";
@@ -21,14 +21,13 @@ const BUTTONS = [
 /**
  * @param {object} props
  *   isEnabled: whether the edit can take something now
- *   inSplit: whether the panel is Split's
  *   page: the page open in the panel (useRightCard), or null
  *   stickersHint, imageHint: where this version can't do that one, what it takes, in words
  *     (DesktopOnly's LOCKED_HINT_KEY); else null
  *   onText, onFrame, onSticker, onImage, onShape: given the button pressed
  */
 export default function InsertBar({
-  isEnabled, inSplit = false, page = null, stickersHint = null, imageHint = null,
+  isEnabled, page = null, stickersHint = null, imageHint = null,
   onText, onFrame, onSticker, onImage, onShape,
 }) {
   const { t } = useTranslation("editor");
@@ -41,7 +40,7 @@ export default function InsertBar({
       data-insert-bar="true"
       data-editor-wheel-scope="insert"
       // 60 high with its (transparent) border.
-      className="pointer-events-auto grid flex-none grid-cols-5 gap-1 rounded-xl border border-border/60 bg-chrome/95 p-[7px] shadow-overlay backdrop-blur-xl"
+      className="pointer-events-auto col-span-2 grid grid-cols-5 gap-1 rounded-xl border border-border/60 bg-chrome/95 p-[7px] shadow-overlay backdrop-blur-xl"
     >
       {BUTTONS.map(({ key, icon: Icon, page: own }) => {
         const label = t(`insert.${key}`);
@@ -55,7 +54,6 @@ export default function InsertBar({
             data-testid={`insert-${key}`}
             aria-pressed={own ? isOpen : undefined}
             aria-disabled={isOff || undefined}
-            tabIndex={inSplit ? -1 : undefined}
             title={hint ? `${label} · ${hint}` : undefined}
             onClick={(event) => {
               if (!isOff) press[key](event.currentTarget);

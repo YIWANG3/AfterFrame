@@ -15,7 +15,7 @@ import FontSelect, { WeightSelect } from "./FontSelect";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import OverlayLayerInspector from "./OverlayLayerInspector";
 import StickerLayerInspector from "./StickerLayerInspector";
-import DepthPositionSection from "./DepthPositionSection";
+import DepthSection from "./DepthSection";
 import GlowSection from "./GlowSection";
 import RestoreDot from "./RestoreDot";
 import { paintFromFields, paintToFields } from "./textPanelLogic";
@@ -49,8 +49,8 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *     null: none
  *   onPatchCoalesced(id, patch, signature): what is changed of it, a step with what follows of
  *     the same signature
- *   hasSceneDepth: whether a text or a sticker can be set in the photo's depth (one on the
- *     photo, with a depth map); onDepthPosition(id, z), onDepthCommit(): DepthPositionSection's
+ *   depth: DepthSection's props but the layer, of a text or a sticker on the photo, which can be
+ *     set behind something in it; null of any other
  *   elementOf(id): of a template's element, { restorable, changed, detach: { ok, reason } },
  *     `changed` the groups of its fields that are (doc/overrides.js); null of any other layer
  *   onRestoreElement(id), onDetachElement(id): each one step; the latter says whether it was
@@ -59,7 +59,7 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *     the controls have no dots
  */
 export default function LayerInspector({
-  layer, onPatchCoalesced, hasSceneDepth = false, onDepthPosition, onDepthCommit,
+  layer, onPatchCoalesced, depth = null,
   elementOf = () => null, onRestoreElement, onDetachElement, onRestoreField,
 }) {
   const { t } = useTranslation("editor");
@@ -122,7 +122,7 @@ export default function LayerInspector({
       </Section>
 
       {/* Depth: after the words, where it is seen without scrolling. */}
-      {hasSceneDepth && <DepthPositionSection layer={current} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
+      {depth && <DepthSection layer={current} {...depth} />}
 
       {/* Font */}
       <Section label={t("text.font")} dot={dotOf("font", t("text.font"))}>
@@ -306,7 +306,7 @@ export default function LayerInspector({
         </div>
       )}
       {layer.type === "image" ? (
-        <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} dotOf={dotOf} />
+        <StickerLayerInspector layer={layer} update={update} depth={depth} dotOf={dotOf} />
       )
         : layer.type === "shape" ? <OverlayLayerInspector layer={layer} update={update} />
           : textSections(layer)}

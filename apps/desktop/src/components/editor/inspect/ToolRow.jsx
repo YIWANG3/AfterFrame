@@ -1,11 +1,10 @@
-// A row of a panel that opens a page over it, or Crop or Split (Properties' Crop, LUT, Cut Out
-// Subject and AI Repaint, the artboard's Split, the stickers page's handwriting): its name,
-// what is on now where it says, and a chevron. `onOpen` is given the button, for the editor to
-// tell a press of the keys from a click and to give it the focus back (docs/focus-design.md).
+// A row of a panel that opens something else (the stickers page's handwriting): its name, what
+// is on now where it says, and a chevron. `onOpen` is given the button, for the editor to tell a
+// press of the keys from a click and to give it the focus back (docs/focus-design.md).
 //
-// `locked`: it can't be opened, and stays in its place, greyed. Without a `hint` it can't yet:
-// the edit has not begun. With one this build lacks it: the hint, what it takes, is the row's
-// title, and there is no test id, as it is not one the tests can open.
+// `locked`: it can't be opened, and stays in its place, greyed. Without a `hint` it can't yet.
+// With one this build lacks it: the hint, what it takes, is the row's title, and there is no
+// test id, as it is not one the tests can open.
 
 import { ChevronRight } from "lucide-react";
 

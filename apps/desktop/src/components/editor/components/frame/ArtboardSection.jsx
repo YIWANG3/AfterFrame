@@ -1,10 +1,9 @@
 // The artboard, in its own panel: its ratio (null: the photo's) and a button that turns it the
 // other way round, the margins around the photo (four scrub inputs with a link: linked moves
 // all four together, an asymmetric margin unlinks them), the background (a colour, a
-// gradient, or made from the photo: its colours or a blur of it), the size it is exported at,
-// and Split, which has the stage to itself. Margins are fractions of the photo's short edge; a
-// scrub, or a drag of a slider or in the colour picker, is live, and one step when it is let
-// go of.
+// gradient, or made from the photo: its colours or a blur of it), once anything is around the
+// photo its corners, shadow and border, and the size it is exported at. Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the
+// colour picker, is live, and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +16,7 @@ import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
 import { SegGroup } from "../../text/controls";
-import ToolRow from "../../inspect/ToolRow";
+import PhotoStyleSection from "../../inspect/PhotoStyleSection";
 import { EDGES } from "./edges";
 
 const toPct = (v) => Math.round((v || 0) * 100);
@@ -47,13 +46,12 @@ export default function ArtboardSection({
   // by its ratio alone. `landscape`: wider than tall, which the button turns upright.
   // `rotateLocked`: a camera is around the photo, which its own Holding turns.
   orientation = null, landscape = false, onRotate, rotateLocked = false,
+  // PhotoStyleSection's props, or null: nothing is around the photo, or it has a display's corners.
+  photoStyle = null,
   // The export's scale as it is asked (board.export.scale), the size it is saved at ("3000
   // × 2000") and that size's long edge, and the long edge it is never larger than
   // (exportLimitOf); null where not known.
   exportScale = null, exportSize = null, exportEdge = null, exportLimit = null, onExportScale,
-  // Split opened from here (丙 15), given the button pressed. `canOpen`: whether the edit has
-  // begun, before which the row is greyed.
-  onSplit, canOpen,
 }) {
   const { t } = useTranslation("editor");
   const [linked, setLinked] = useState(true);
@@ -251,6 +249,8 @@ export default function ArtboardSection({
         />
       )}
 
+      {photoStyle && <PhotoStyleSection {...photoStyle} />}
+
       {onExportScale && (
         <div className="flex flex-col gap-1.5" data-export="true">
           <div className="flex items-center justify-between text-[10px] text-muted2">
@@ -299,8 +299,6 @@ export default function ArtboardSection({
           )}
         </div>
       )}
-
-      <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} locked={!canOpen} />
     </div>
   );
 }

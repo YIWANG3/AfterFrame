@@ -1,4 +1,4 @@
-// The versions of the photo, in Properties' panel of it (docs/edit-document.md 8.10): the
+// The versions of the photo, in the artboard's panel (docs/edit-document.md 8.10): the
 // original, its repaints and what was saved of it as a new version while it was edited. The
 // one pressed is what the edit goes on with, a step of it. Listed once there are two; by the
 // heading, what saves the photo with what is on it as one more. A control that can't be

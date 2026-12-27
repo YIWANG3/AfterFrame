@@ -8,7 +8,7 @@ import { handwritingOf, inkFields, isHandwriting } from "../doc/pictures";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
 import { layerKeyOf } from "../textState";
 import { dottedRow, Section } from "./controls";
-import DepthPositionSection from "./DepthPositionSection";
+import DepthSection from "./DepthSection";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import GlowSection from "./GlowSection";
 import { mergeHandwritingPatch } from "./textPanelLogic";
@@ -65,7 +65,7 @@ function inkIn(handwriting, alpha, patch) {
 
 // `dotOf(group, field)`: LayerInspector's, a template's logo's dots. Its picture has no control
 // here: the dot of it is the section's, over its size.
-export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit, dotOf = () => null }) {
+export default function StickerLayerInspector({ layer, update, depth = null, dotOf = () => null }) {
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const { rawPath, fill: hwFill } = isHandwriting(layer) ? handwritingOf(layer) : {};
@@ -111,7 +111,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
         </Section>
       )}
 
-      {hasSceneDepth && <DepthPositionSection layer={layer} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
+      {depth && <DepthSection layer={layer} {...depth} />}
 
       {/* Outline — same shape as text Stroke (StrokeFieldRow handles both) */}
       <Section label={t("text.outline")} dot={dotOf("outline", t("text.outline"))} right={

@@ -201,9 +201,10 @@
     },
     "depth": {
       "title": "Scene Depth",
-      "generate": "Generate scene depth",
+      "generate": "Generate",
+      "again": "Regenerate",
+      "position": "Position",
       "inferring": "Inferring depth…",
-      "ready": "Depth ready — regenerate",
       "photoChanged": "The photo changed on disk. Close the editor and open it again to make its depth.",
       "showMap": "Show depth map",
       "model": "Advanced depth settings",
@@ -426,7 +427,6 @@
   },
   "image": {
     "lut": "LUT",
-    "lutNone": "None",
     "cutOut": "Cut Out Subject",
     "unavailable": "Unavailable",
     "repainting": "Repainting…",
@@ -446,7 +446,6 @@
         "changed": "Changed"
       }
     },
-    "styleNeedsFrame": "Needs a margin, a ratio or a camera around the photo",
     "styleNeedsMargin": "Needs a margin around the photo"
   },
   "instance": {
@@ -528,7 +527,13 @@
     "imageFailed": "That picture could not be read",
     "imageNotKept": "That picture could not be saved to the library"
   },
-  "panel": {
-    "back": "Back"
+  "rail": {
+    "label": "Photo tools",
+    "artboard": "Artboard",
+    "crop": "Crop",
+    "lut": "LUT",
+    "cutout": "Cut Out",
+    "repaint": "Repaint",
+    "split": "Split"
   }
 }

@@ -6,12 +6,15 @@ import { clamp } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
 
-// The cards over the picture: the panel on the right (with the insert bar over it) and the
-// layers panel on the left, each as far from the window's edge. The stage is what is between
-// them, less the padding on either side of it.
+// The cards over the picture: on the right the panel and the rail beside it, with the insert
+// bar over the two, and on the left the layers panel, each as far from the window's edge and
+// from the next. The stage is what is between them, less the padding on either side of it.
 export const PANEL_WIDTH = 300;
+export const RAIL_WIDTH = 56;
 export const LAYERS_PANEL_WIDTH = 256;
 export const LAYERS_PANEL_EDGE = 8;
+/** The panel, the rail and what is between them: as wide as the insert bar. */
+export const RIGHT_CARDS_WIDTH = PANEL_WIDTH + LAYERS_PANEL_EDGE + RAIL_WIDTH;
 export const CANVAS_SIDE_PADDING = 24;
 export const MIN_IMAGE_ZOOM = 0.72;
 export const MAX_IMAGE_ZOOM = 20;
@@ -19,7 +22,7 @@ export const MAX_IMAGE_ZOOM = 20;
 // What the stage gives up to the layers panel while it is open.
 export const layersInset = (open) => (open ? LAYERS_PANEL_WIDTH + LAYERS_PANEL_EDGE : 0);
 // The least the stage keeps with the panel open: in a window narrower than that leaves
-// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 404.
+// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 340.
 export const LAYERS_MIN_STAGE = 280;
 
 // `viewportSize.left`: what the stage gives up on its left (layersInset), none by default.
@@ -27,7 +30,7 @@ export const LAYERS_MIN_STAGE = 280;
 export function getStageBounds(viewportSize) {
   const left = viewportSize.left ?? 0;
   return {
-    width: Math.max(200, viewportSize.width - left - PANEL_WIDTH - LAYERS_PANEL_EDGE - 2 * CANVAS_SIDE_PADDING),
+    width: Math.max(200, viewportSize.width - left - RIGHT_CARDS_WIDTH - LAYERS_PANEL_EDGE - 2 * CANVAS_SIDE_PADDING),
     height: Math.max(200, viewportSize.height - 140),
   };
 }

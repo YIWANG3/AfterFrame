@@ -59,6 +59,7 @@ import HeldStage from "./editor/components/HeldStage";
 import InsertBar from "./editor/components/InsertBar";
 import PanelChrome from "./editor/components/PanelChrome";
 import PanelHeader from "./editor/components/PanelHeader";
+import PhotoRail from "./editor/components/PhotoRail";
 import FramesPage from "./editor/components/frame/FramesPage";
 import CropPanel from "./editor/components/CropPanel";
 import CropOverlay from "./editor/components/CropOverlay";
@@ -112,7 +113,7 @@ import { useTextTool } from "./editor/state/useTextTool";
 import { useImageInsert } from "./editor/state/useImageInsert";
 import { useInsert } from "./editor/state/useInsert";
 import { usePanelFocus } from "./editor/state/usePanelFocus";
-import { PHOTO_PAGES, locksLayers, panelShown, useRightCard } from "./editor/state/useRightCard";
+import { PHOTO_PAGES, locksLayers, panelShown, railKeyOf, useRightCard } from "./editor/state/useRightCard";
 import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLayersPanel } from "./editor/state/useLayersPanel";
 import { useSelectionEdits } from "./editor/state/useSelectionEdits";
@@ -145,7 +146,7 @@ import {
   IDENTITY_VIEW_TRANSFORM,
   LAYERS_PANEL_EDGE,
   padEquals,
-  PANEL_WIDTH,
+  RIGHT_CARDS_WIDTH,
   stageCenterX,
 } from "./editor/imageMath";
 
@@ -164,9 +165,9 @@ const ONCE_A_PRESS = new Set(["group", "ungroup"]);
 const NUDGES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 // A slider has the arrows of its own.
 const SLIDER = 'input[type="range"], [role="slider"]';
-// What has a row over it in the right card, its name and the way back: the pages, and Split.
+// What has a row over it in the right card, with its name: the pages, Crop and Split.
 const TITLES = {
-  lut: "image.lut", cutout: "image.cutOut", repaint: "repaint:tool", frames: "insert.frame", stickers: "insert.sticker", split: "overlay.tools.split",
+  crop: "overlay.tools.crop", lut: "image.lut", cutout: "image.cutOut", repaint: "repaint:tool", frames: "insert.frame", stickers: "insert.sticker", split: "overlay.tools.split",
 };
 // The panels that say how the photo is framed: its templates, its EXIF, its colours.
 const FRAME_PANELS = new Set(["artboard", "instance", "frames"]);
@@ -182,7 +183,7 @@ function overlayOf(page) {
 }
 
 // The pages of the photo this version lacks, by key, as their manifests say they are then
-// (ImageInspector's `lacking`).
+// (PhotoRail's `lacking`).
 const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }) => !api.can(cap)).map(({ key, unavailable }) => [key, unavailable]));
 
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
@@ -1445,8 +1446,8 @@ export default function EditorOverlay({
   });
 
   // What the insert bar and the stickers page put in: nothing where the picture of the photo
-  // is not there, or in Split.
-  const canInsert = editBegun && loadState === "ready" && !layersLocked;
+  // is not there. Crop and Split are left for it.
+  const canInsert = editBegun && loadState === "ready";
   const insertImage = useImageInsert({
     owner, stickerImageCache, pushToast, t,
     // Nor over a field that is typed in: its words or its number are the user's to end.
@@ -1503,8 +1504,8 @@ export default function EditorOverlay({
   // A surface layer (ui/layers.js): Escape closes the editor unless a field
   // has the focus or something is open over the editor (a dialog, a picker,
   // Settings), and then the editor's shortcuts stand aside too.
-  // A page is closed first, or a mode gone into left, as by its way back (in the middle of a
-  // drag, nothing is); then what is selected is let go of, one level at a time where that is
+  // A page is closed first, or a mode gone into left, for the panel of what is selected (in the
+  // middle of a drag, nothing is); then what is selected is let go of, one level at a time where that is
   // in a group (docs/edit-document.md 8.11).
   const editorLayer = useLayer(open, {
     kind: "surface",
@@ -1762,34 +1763,47 @@ export default function EditorOverlay({
     exportEdge: exportPixels ? Math.max(exportPixels.w, exportPixels.h) : null,
     exportLimit,
     onExportScale: chooseExportScale,
-    onSplit: (button) => card.openMode("split", { button }),
-    canOpen: editBegun,
     canvasMockup: mockupAsset ? camera : null,
     mockupRotation: mockupAsset && contentDims
       ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height)
       : 0,
     onCanvasMockup: changeMockup,
     mockupMissing: frameTool.mockupMissing,
-  };
-  // The photo's corners, shadow and border: on a camera's display they are the display's.
-  const photoStyle = mockupAsset && mockupHidesPhoto(camera) ? null : {
-    style: photoOf(edit.doc).style,
-    onStyle: applyPhotoStyle,
-    onStyleCommit: () => commitCurrent(),
-    isDrawn: docFramed,
-    hasMargin: hasPad(editLayout.pad),
+    // The photo's corners, shadow and border: drawn with something around it only, and on a
+    // camera's display they are the display's.
+    photoStyle: !docFramed || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
+      style: photoOf(edit.doc).style,
+      onStyle: applyPhotoStyle,
+      onStyleCommit: () => commitCurrent(),
+      hasMargin: hasPad(editLayout.pad),
+    },
+    versions: versionRows.length > 1 ? {
+      rows: versionRows,
+      onUse: photoSources.use,
+      onCompare: (of) => setCompareState({ afterPath: versionRows.find((row) => row.sid === of).path }),
+      newVersion,
+    } : null,
   };
   // The layer of Properties' layer panel: the one selected, hidden or not, in the numbers the
   // panel shows.
   const inspectedLayer = panel === "layer" ? [...selectedIds].map(layerFields.shownOf).find(Boolean) ?? null : null;
+  // Whether it can go behind something in the photo: a text or a picture on it. The map of the
+  // photo's depth is shown with the panel that has its box.
+  const isInDepth = !!inspectedLayer && attachedIds.has(inspectedLayer.id) && inspectedLayer.type !== "shape";
+  const depthMapShown = isInDepth && depthMapVisible && !!depthField;
 
-  // The row over a page, and over Split. Outside what the page loads by itself: from the keys
-  // the focus goes to its way back at once.
+  // The row over a page, and over Crop and Split. Outside what the page loads by itself.
   const panelHeader = TITLES[panel] && (
-    <PanelHeader title={t(TITLES[panel])} onBack={(button) => card.back({ button })}>
+    <PanelHeader title={t(TITLES[panel])}>
       {page === "lut" && <Suspense fallback={null}><LutActions tool={lutTool} /></Suspense>}
     </PanelHeader>
   );
+  // The rail's: each its own panel, whatever is selected.
+  function openFromRail(key) {
+    if (key === "artboard") card.pick(new Set([boardOf(edit.doc).id]));
+    else if (PHOTO_PAGES.has(key)) card.openPage(key);
+    else card.openMode(key);
+  }
   // What this version can't do: what it takes, in words.
   const lockedHint = t(LOCKED_HINT_KEY, { ns: "common" });
   const hintUnless = (can) => (can ? null : lockedHint);
@@ -1923,7 +1937,7 @@ export default function EditorOverlay({
                           onDraw={countPlanDraw}
                         />
                       )}
-                      {depthMapVisible && depthField && (
+                      {depthMapShown && (
                         <PlanDepthMap
                           field={depthField}
                           preview={previewSize}
@@ -1968,7 +1982,7 @@ export default function EditorOverlay({
 
                   {/* Show depth map (debug overlay), in the photo's box, under the same
                       turn: pixel-aligned with it at any zoom. */}
-                  {depthMapVisible && depthField && mode !== "split" && (
+                  {depthMapShown && (
                     <PlanDepthMap
                       field={depthField}
                       preview={previewSize}
@@ -2135,12 +2149,11 @@ export default function EditorOverlay({
         />
 
         <div
-          className="pointer-events-none absolute z-20 flex flex-col gap-2"
-          style={{ right: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE, bottom: LAYERS_PANEL_EDGE, width: PANEL_WIDTH }}
+          className="pointer-events-none absolute z-20 grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] gap-2"
+          style={{ right: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE, bottom: LAYERS_PANEL_EDGE, width: RIGHT_CARDS_WIDTH }}
         >
           <InsertBar
             isEnabled={canInsert}
-            inSplit={mode === "split"}
             page={page}
             stickersHint={handwritingHint && libraryHint}
             imageHint={hintUnless(api.has("pickLayerImage"))}
@@ -2149,6 +2162,15 @@ export default function EditorOverlay({
             onSticker={insert.onSticker}
             onImage={insert.onImage}
             onShape={insert.onShape}
+          />
+          {/* On the right of the panel, and before it for the keys: what it opens comes next. */}
+          <PhotoRail
+            at={railKeyOf(panel)}
+            canOpen={editBegun}
+            lacking={lackingPages()}
+            lockedHint={lockedHint}
+            isRepainting={!!repaintingAssetId && repaintingAssetId === source?.asset_id}
+            onOpen={openFromRail}
           />
           <PanelChrome ref={panelRef}>
             {/* The panel's root says which it is (data-editor-panel): a column of the card's
@@ -2274,31 +2296,11 @@ export default function EditorOverlay({
                   <InspectPanel
                     panel={panel}
                     artboard={artboardProps}
-                    image={{
-                      canOpen: editBegun,
-                      lacking: lackingPages(),
-                      lockedHint,
-                      lut: editBegun && lut ? {
-                        ...lut,
-                        fault: lutTool.fault,
-                        onStrength: lutTool.setStrength,
-                        onRemove: () => lutTool.select(null),
-                      } : null,
-                      onCrop: (button) => card.openMode("crop", { button }),
-                      onLut: (button) => card.openPage("lut", { button }),
-                      onCutOut: (button) => card.openPage("cutout", { button }),
-                      repaint: {
-                        onOpen: (button) => card.openPage("repaint", { button }),
-                        busy: !!repaintingAssetId && repaintingAssetId === source?.asset_id,
-                      },
-                      versions: newVersion || versionRows.length > 1 ? {
-                        rows: versionRows,
-                        onUse: photoSources.use,
-                        onCompare: (of) => setCompareState({ afterPath: versionRows.find((row) => row.sid === of).path }),
-                        newVersion,
-                      } : null,
-                      style: photoStyle,
-                      depth: {
+                    layer={inspectedLayer}
+                    inspector={{
+                      onPatchCoalesced: layerFields.onPatchCoalesced,
+                      depth: isInDepth ? {
+                        ...depthPosition,
                         hasSceneDepth: !!depthField,
                         depthDue: reopened.lacksDepth,
                         depthGenerating,
@@ -2313,13 +2315,7 @@ export default function EditorOverlay({
                         depthModel,
                         onPickDepthModel: handlePickDepthModel,
                         onResetDepthModel: handleResetDepthModel,
-                      },
-                    }}
-                    layer={inspectedLayer}
-                    inspector={{
-                      onPatchCoalesced: layerFields.onPatchCoalesced,
-                      hasSceneDepth: !!depthField && !!inspectedLayer && attachedIds.has(inspectedLayer.id),
-                      ...depthPosition,
+                      } : null,
                       ...elementEdits,
                     }}
                     template={inspectedLayer && elementEdits.elementOf(inspectedLayer.id) ? {

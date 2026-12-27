@@ -1,7 +1,7 @@
-// The artboard's panel, which Properties has with nothing selected (docs/edit-document.md 8.6
-// and 13.3): the templates, the artboard (its ratio and turning it, margins, background, the
-// export size, Split), the camera when a template plays the photo back on one, and what to add
-// to the frame.
+// The artboard's panel, which the rail leads to, and the photo's too (docs/edit-document.md 8.6
+// and 13.3): the photo's versions once there are two, the artboard (its ratio and turning it,
+// margins, background, the photo's corners in it, the export size), the templates, the camera
+// when a template plays the photo back on one, and what to add to the frame.
 
 import { useTranslation } from "react-i18next";
 import { Undo2, Redo2, RotateCcw } from "lucide-react";
@@ -11,6 +11,7 @@ import AddToFrame from "../components/frame/AddToFrame";
 import ArtboardSection from "../components/frame/ArtboardSection";
 import TemplateSection from "../components/frame/TemplateSection";
 import { Section } from "../text/controls";
+import VersionsSection from "./VersionsSection";
 
 export default function ArtboardInspector({
   onReset,
@@ -18,6 +19,10 @@ export default function ArtboardInspector({
   onRedo,
   canUndo = false,
   canRedo = false,
+  // VersionsSection's props, or null: the photo has one version.
+  versions = null,
+  // The photo's corners, shadow and border (ArtboardSection's photoStyle).
+  photoStyle = null,
   // The templates, theirs and the user's, and the one that is on (its id, or null).
   framePresets = [],
   frameThumbs,
@@ -66,10 +71,6 @@ export default function ArtboardInspector({
   exportEdge = null,
   exportLimit = null,
   onExportScale,
-  // Split opened from the artboard's section, given the button pressed; `canOpen`: whether it
-  // can be, once the edit has begun.
-  onSplit,
-  canOpen,
   // The colours the photo lends a background, as the swatch shows them, and a
   // function that gives them as they are at that moment.
   bgPalette,
@@ -85,6 +86,16 @@ export default function ArtboardInspector({
   return (
     <>
       <div className="relative min-h-0 flex-1 overflow-y-auto">
+        {versions && <VersionsSection {...versions} />}
+        <Section label={t("frame.canvas")}>
+          <ArtboardSection
+            size={canvasSize} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} onAspect={onCanvasAspect}
+            fill={canvasFill} onFill={onCanvasFill} onFillCommit={onCanvasFillCommit}
+            orientation={canvasOrientation} landscape={canvasLandscape} onRotate={onCanvasRotate} rotateLocked={canvasRotateLocked}
+            exportScale={exportScale} exportSize={exportSize} exportEdge={exportEdge} exportLimit={exportLimit} onExportScale={onExportScale}
+            palette={bgPalette} paletteNow={bgPaletteNow} photoStyle={photoStyle}
+          />
+        </Section>
         <Section label={t("frame.templates")}>
           <TemplateSection
             templates={framePresets}
@@ -101,16 +112,6 @@ export default function ArtboardInspector({
             removed={removedElements}
             onRestoreAll={onRestoreAll}
             onRestoreRemoved={onRestoreRemoved}
-          />
-        </Section>
-        <Section label={t("frame.canvas")}>
-          <ArtboardSection
-            size={canvasSize} onPad={onCanvasPad} onPadCommit={onCanvasPadCommit} onAspect={onCanvasAspect}
-            fill={canvasFill} onFill={onCanvasFill} onFillCommit={onCanvasFillCommit}
-            orientation={canvasOrientation} landscape={canvasLandscape} onRotate={onCanvasRotate} rotateLocked={canvasRotateLocked}
-            exportScale={exportScale} exportSize={exportSize} exportEdge={exportEdge} exportLimit={exportLimit} onExportScale={onExportScale}
-            onSplit={onSplit} canOpen={canOpen}
-            palette={bgPalette} paletteNow={bgPaletteNow}
           />
         </Section>
         {canvasMockup && (

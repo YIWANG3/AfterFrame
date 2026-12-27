@@ -199,9 +199,10 @@
     },
     "depth": {
       "title": "场景深度",
-      "generate": "生成场景深度",
+      "generate": "生成",
+      "again": "重新生成",
+      "position": "位置",
       "inferring": "正在推断深度…",
-      "ready": "深度就绪，重新生成",
       "photoChanged": "照片文件在磁盘上变了，请关闭编辑器重新打开再生成深度。",
       "showMap": "显示深度图",
       "model": "深度模型高级设置",
@@ -424,7 +425,6 @@
   },
   "image": {
     "lut": "LUT",
-    "lutNone": "无",
     "cutOut": "抠出主体",
     "unavailable": "不可用",
     "repainting": "重绘中…",
@@ -444,7 +444,6 @@
         "changed": "换过"
       }
     },
-    "styleNeedsFrame": "照片外面要有边距、比例或机模",
     "styleNeedsMargin": "照片外面要有边距"
   },
   "instance": {
@@ -526,7 +525,13 @@
     "imageFailed": "这张图片读不出来",
     "imageNotKept": "这张图片存不进图库"
   },
-  "panel": {
-    "back": "返回"
+  "rail": {
+    "label": "照片工具",
+    "artboard": "画板",
+    "crop": "裁剪",
+    "lut": "LUT",
+    "cutout": "抠图",
+    "repaint": "重绘",
+    "split": "切图"
   }
 }
