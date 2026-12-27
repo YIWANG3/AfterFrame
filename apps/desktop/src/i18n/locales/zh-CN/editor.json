@@ -182,7 +182,7 @@
     "depthPosition": "深度位置",
     "reset": "重置",
     "clear": "清除",
-    "noStickers": "还没有贴纸。选中照片，点「抠出主体」。",
+    "noStickers": "还没有贴纸。用右边的「抠图」抠一个。",
     "linkTopBottom": "链接上/下",
     "unlinkTopBottom": "取消链接上/下",
     "linkLeftRight": "链接左/右",
@@ -388,7 +388,6 @@
   "frame": {
     "templates": "模板",
     "canvas": "版面",
-    "add": "加到边框里",
     "info": "信息",
     "freeText": "文字",
     "newText": "文字",
@@ -464,8 +463,6 @@
     "styleNeedsMargin": "照片外面要有边距"
   },
   "instance": {
-    "changed": "改过 {{count}} 项",
-    "removed": "已删掉 {{count}} 项",
     "restoreAll": "恢复模板原样",
     "restore": "恢复",
     "restoreNone": "没改过",
@@ -473,7 +470,6 @@
     "detachScrim": "蒙层不能分离",
     "detachLogo": "照片上的 logo 不能分离",
     "detachNotReady": "还没排好",
-    "switch": "换模板",
     "restoreField": "恢复{{field}}"
   },
   "layers": {
@@ -521,7 +517,7 @@
       "paste": "粘贴",
       "delete": "删除",
       "reason": {
-        "main": "照片和画板不能编组",
+        "main": "照片不能编组",
         "instance": "先分离边框",
         "element": "先从边框分离",
         "wash": "蒙层只能留在照片上",

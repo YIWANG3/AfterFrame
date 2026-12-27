@@ -5,11 +5,11 @@
 
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Z } from "../ui";
-import { LAYERS_PANEL_EDGE, PANEL_WIDTH, RAIL_WIDTH, RIGHT_CARDS_WIDTH } from "./editor/imageMath";
+import { INSERT_BAR_EDGE, INSERT_BAR_HEIGHT, LAYERS_PANEL_EDGE, PANEL_WIDTH, RAIL_WIDTH, RIGHT_CARDS_WIDTH } from "./editor/imageMath";
 
 const IN_CORNER = { right: 16, bottom: 16 };
-// Left of the card, over the stage.
-const BESIDE = { right: RIGHT_CARDS_WIDTH + 2 * LAYERS_PANEL_EDGE, bottom: 16 };
+// Left of the card, over the stage and above the add bar at its foot.
+const BESIDE = { right: RIGHT_CARDS_WIDTH + 2 * LAYERS_PANEL_EDGE, bottom: 2 * INSERT_BAR_EDGE + INSERT_BAR_HEIGHT };
 // On the card, over its footer (49 high) and as wide as what is in it. Crop and Split have a
 // box on the stage, up to its lower right corner, and a handle there: the "Saved" of one crop
 // would lie on it for 20 s while the next is drawn.

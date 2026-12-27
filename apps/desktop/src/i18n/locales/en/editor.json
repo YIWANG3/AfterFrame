@@ -184,7 +184,7 @@
     "depthPosition": "Depth Position",
     "reset": "Reset",
     "clear": "Clear",
-    "noStickers": "No stickers yet. Select the photo and choose Cut Out Subject.",
+    "noStickers": "No stickers yet. Make one with Cut Out on the right.",
     "linkTopBottom": "Link top/bottom",
     "unlinkTopBottom": "Unlink top/bottom",
     "linkLeftRight": "Link left/right",
@@ -390,7 +390,6 @@
   "frame": {
     "templates": "Templates",
     "canvas": "Layout",
-    "add": "Add to the frame",
     "info": "Info",
     "freeText": "Text",
     "newText": "Text",
@@ -466,8 +465,6 @@
     "styleNeedsMargin": "Needs a margin around the photo"
   },
   "instance": {
-    "changed": "Changed {{count}}",
-    "removed": "Removed {{count}}",
     "restoreAll": "Reset to the Template",
     "restore": "Restore",
     "restoreNone": "Not changed",
@@ -475,7 +472,6 @@
     "detachScrim": "A scrim can’t be detached",
     "detachLogo": "A logo on the photo can’t be detached",
     "detachNotReady": "Not laid out yet",
-    "switch": "Change template",
     "restoreField": "Restore {{field}}"
   },
   "layers": {
@@ -523,7 +519,7 @@
       "paste": "Paste",
       "delete": "Delete",
       "reason": {
-        "main": "The photo and the artboard can’t be grouped",
+        "main": "The photo can’t be grouped",
         "instance": "Detach the frame first",
         "element": "Detach it from the frame first",
         "wash": "Washes stay on the photo",
