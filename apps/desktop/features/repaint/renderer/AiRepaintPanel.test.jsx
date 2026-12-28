@@ -470,7 +470,7 @@ describe("a repaint started elsewhere", () => {
 
 describe("the versions", () => {
   const original = { sid: "s1", via: null, number: 1, inUse: false, path: "/photos/shot.arw", assetId: "shot", state: "ready", canUse: true };
-  const repainted = { sid: "s2", via: "repaint", number: 1, inUse: true, path: "/photos/r1.png", assetId: "r1", at: "2026-12-23T08:00:00.000Z", state: "ready", canUse: true };
+  const repainted = { sid: "s2", via: "repaint", number: 1, inUse: true, path: "/photos/r1.png", previewPath: "/previews/r1.jpg", assetId: "r1", at: "2026-12-23T08:00:00.000Z", state: "ready", canUse: true };
   const row = (name) => versionButtons().find((node) => textOf(node).startsWith(name));
 
   it("are not listed while there is only the original", async () => {
@@ -603,7 +603,7 @@ describe("the versions", () => {
     const [side, stack] = compares();
     await press(side);
     await press(stack);
-    expect(onCompareChange.mock.calls).toEqual(["side", "stack"].map((layout) => [{ afterPath: "/photos/r1.png", layout, name: "Repaint 1" }]));
+    expect(onCompareChange.mock.calls).toEqual(["side", "stack"].map((layout) => [{ afterPath: "/photos/r1.png", afterPreview: "/previews/r1.jpg", layout, name: "Repaint 1" }]));
 
     await show({ versions: [original, gone, repainted], onCompareChange, compareState: { afterPath: "/photos/r1.png", layout: "side" } });
     const lit = compares().find((node) => node.attributes.title === "exitCompare");
