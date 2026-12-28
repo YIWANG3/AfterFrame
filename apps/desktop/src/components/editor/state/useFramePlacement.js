@@ -140,13 +140,13 @@ export function useFramePlacement({
   // `spot` is (px of `g.geom`), pinned to the edges it is nearest. A step of its own, and what is
   // selected. `make()`: the node of this id, made in the command: the store lets go of a picture's
   // pixels where no document has them (newNodes.js).
-  function put(id, make, { cx, cy }, { geom: { fullW, short }, size }) {
+  function put(id, make, { cx, cy }, { geom: { fullW, short }, size }, how) {
     command((doc) => {
       const node = make();
       const sized = { ...node, ...scaledNodeSizes(node, fullW / short) };
       return placeNew(doc, placedAt(sized, { x: cx / short, y: cy / short }, size, { width: sized.scale, measure, pictureSize }));
     });
-    setSelectedIds(new Set([id]));
+    setSelectedIds(new Set([id]), how);
   }
 
   // Where a logo goes (placeLogo), with the geometry it was worked out in; null
@@ -287,7 +287,7 @@ export function useFramePlacement({
     const width = Math.min(w / 2, (h / 2) * (naturalWidth / naturalHeight), naturalWidth / exportScaleOf(doc, layout, s1));
     const id = newPictureId();
     const make = () => newPicture({ source: pictureRef(path, blobs), natural: { w: naturalWidth, h: naturalHeight }, name }, { scale: width / fullW }, { id });
-    put(id, make, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size });
+    put(id, make, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size }, { isListed: false });
   }
 
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
@@ -352,6 +352,7 @@ export function useFramePlacement({
       const leftOut = [
         res.skipped && t("border.templateSkipped", { count: res.skipped }),
         res.leftOnPhoto && t("border.templateOnPhoto", { count: res.leftOnPhoto }),
+        res.ungraded && t("border.templateUngraded", { count: res.ungraded }),
       ].filter(Boolean);
       pushToast?.({
         title: t("border.templateSaved"),

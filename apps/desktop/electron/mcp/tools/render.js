@@ -485,7 +485,7 @@ module.exports = (ctx) => {
           template: { type: "string", description: "Frame template id" },
           background: { type: "string", description: "The margin: 'blur' (the photo blurred), 'palette' (a gradient of the photo's colours) or a colour as #rrggbb. Default: the template's" },
           background_blur: { type: "number", description: "With background 'blur': how blurred, 0-100 as on the editor's slider (default 50, or the template's)" },
-          ratio: { type: "string", description: "Canvas ratio W:H, the margins widening to fill it (get_editor_capabilities frame_ratios: 1:1, 4:5, 3:4, 9:16; any W:H works), or 'none' for the photo's own shape. Default: the template's" },
+          ratio: { type: "string", description: "Canvas ratio W:H, the margins widening to fill it (the usual ones: get_editor_capabilities' frame_ratios; any W:H works), or 'none' for the photo's own shape. Default: the template's" },
           photo_corner: { type: "number", description: "The photo's corner rounding, 0-100 as on the editor's slider (0 square)" },
           photo_shadow: { type: "number", description: "The photo's drop shadow, 0-100 as on the editor's slider (0 none)" },
           camera: { type: "string", description: "Mockup templates only: the camera whose screen shows the photo, an id from get_editor_capabilities frame_cameras. Default 'auto': the photo's own camera, else its maker's" },

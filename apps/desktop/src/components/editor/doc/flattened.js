@@ -14,6 +14,7 @@
 // photo, which were under what is attached to it, are now of a picture that has that in it.
 
 import { createArtboard, createDoc, isShape, isWash } from "../../../../shared/editDocument.mjs";
+import { lookOfPicture, seenSizeOf } from "../render/editedPicture";
 import { shadowReach } from "../render/layerShadows";
 import { shadowsOf } from "../render/layerRaster";
 import { outlinePxAt } from "../render/stickerOutline";
@@ -36,7 +37,7 @@ function reachOf(node) {
   const shadows = shadowsOf(node, PX_PER_R);
   const fallen = shadows.length ? shadowReach(shadows) : 0;
   if (isShape(node)) return fallen;
-  if (node.type === "image") return fallen + outlinePxAt(node.outlineWidth || 0, node.scale * PX_PER_R, node.natural?.w ?? 0);
+  if (node.type === "image") return fallen + outlinePxAt(node.outlineWidth || 0, node.scale * PX_PER_R, seenSizeOf(lookOfPicture(node), node.natural)?.w ?? 0);
   const stroke = node.strokeEnabled ? node.strokeWidth || 0 : 0;
   const isBacked = node.bgMode === "solid" || node.bgMode === "gradient";
   const backing = isBacked ? (Math.max(...Object.values(getBgPadding(node))) / 100) * node.fontSize : 0;

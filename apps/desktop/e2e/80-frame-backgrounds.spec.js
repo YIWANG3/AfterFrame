@@ -832,11 +832,12 @@ test.describe("Frame backgrounds made from the photo", () => {
     await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
     await restyled(LINE);
     expect(await comparePlaces("inner-border-camera")).toBe(18);
-    // On the camera's screen the photo has none, and no controls for it.
+    // On the camera's screen the photo has none, and no panel: there are no controls for it.
     await backdoor("applyFramePreset", "camera-screen");
     await expect.poll(async () => mockupOf(await state())?.layout).toBe("screen");
-    await toPhoto();
-    await expect(window.locator('[data-editor-panel="photo"]')).toBeVisible();
+    await backdoor("selectLayers", ["photo"]);
+    await expect.poll(async () => (await state()).selectedIds).toEqual(["photo"]);
+    expect((await state()).panel).toBeNull();
     await expect(window.locator("[data-frame-photo-style]")).toHaveCount(0);
   });
 

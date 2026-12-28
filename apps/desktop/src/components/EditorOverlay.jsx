@@ -1479,9 +1479,9 @@ export default function EditorOverlay({
     transformedPreview, geometry, photoLight: layoutEnv.photoLight, palette: plain.palette, whenGraded: lutTool.whenGraded,
     editRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, s1, blobs, stickerImageCache, frameToolRef,
     command: documentCommand, contextOf, pushToast,
-    // Selected, but for what is added in the frame's panel: that lists it, and stays.
-    setSelectedIds: (ids) => {
-      if (panelNameRef.current !== "frame") setSelectedIds(ids);
+    // Selected, but for what the frame's panel lists, put in with it open: it stays.
+    setSelectedIds: (ids, { isListed = true } = {}) => {
+      if (!isListed || panelNameRef.current !== "frame") setSelectedIds(ids);
     },
      t, inTurn: frameTurns.take, locked: layersLocked || isReadAgain, owner,
     onLogoDropped: () => mode !== "crop" || card.toProperties(),
@@ -1550,10 +1550,10 @@ export default function EditorOverlay({
     if (!transformedPreview || !placement || mode === "split") return;
     const inCrop = view === "workspace";
     const shown = inCrop ? imageRect : screenOutputRect;
-    const full = inWindow ? splitBoard?.w : s1 && turnedSize(geometry, { width: s1.w, height: s1.h }).width;
+    const full = inWindow ? splitBoard?.w : cropSubject ? cropSubject.turned.width : s1 && turnedSize(geometry, { width: s1.w, height: s1.h }).width;
     const factor = direction ? WHEEL_ZOOM_STEP ** direction : full / shown?.width;
     if (!(factor > 0)) return;
-    if (inCrop) setCropView({ zoom: wheelZoom(editOf(geometryRef.current, cropViewRef.current), factor, transformedPreview, placement) });
+    if (inCrop) cropped.setView({ zoom: wheelZoom(editOf(cropped.geometryRef.current, cropped.viewRef.current), factor, cropped.turned, placement) });
     else zoomView(factor);
   }
 

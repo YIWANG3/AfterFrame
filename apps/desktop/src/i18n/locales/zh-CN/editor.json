@@ -271,6 +271,7 @@
     "templateSaved": "已存为模板",
     "templateSkipped": "{{count}} 个图层只有像素或是你的文件，没有存进模板",
     "templateOnPhoto": "{{count}} 个图层在照片上，没有存进模板。先「从照片分离」再存就会留下",
+    "templateUngraded": "{{count}} 张图片存进模板时不带 LUT",
     "templateFailed": "模板没能保存",
     "placeLogo": "放进边框",
     "dropLogo": "松开，导入为我的 logo",

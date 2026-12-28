@@ -57,6 +57,14 @@ export default function FrameInfo({
     field?.select();
   }, [rows]);
 
+  // A text that has had two lines keeps the field of two while the panel is open: another field
+  // in its place would lose the keys' focus in the middle of the typing.
+  const longRef = useRef(new Set());
+  const isLong = ({ id, text }) => {
+    if (text.includes("\n")) longRef.current.add(id);
+    return longRef.current.has(id);
+  };
+
   const nameOf = ({ kind, token, isMine }) => {
     if (kind === "logo") return t(isMine ? "layers.names.logo" : "frame.cameraLogos");
     return token ? t(`text.tokens.${token}`) : t("frame.freeText");
@@ -132,14 +140,14 @@ export default function FrameInfo({
           {cameraLogo && (logoRows.length ? logoRows : [null]).map(logoLine)}
           {rows.filter((row) => !logoRows.includes(row)).map((row) => {
             const name = nameOf(row);
-            const Field = row.text.includes("\n") ? TextArea : TextInput;
+            const Field = isLong(row) ? TextArea : TextInput;
             return (
               <div key={row.id} className="flex flex-col gap-1" data-frame-info-row={row.id} data-token-row={row.token ?? undefined}>
                 <div className="flex items-center gap-1.5">
                   <button type="button" title={t("frame.style", { name })} onClick={() => onOpen(row.id)} className={NAME}>{name}</button>
                   {row.kind === "text" ? (
                     <Field
-                      {...(row.text.includes("\n") ? { rows: 2 } : null)}
+                      {...(Field === TextArea ? { rows: 2 } : null)}
                       className="min-w-0 flex-1"
                       aria-label={name}
                       value={row.text}
@@ -165,8 +173,9 @@ export default function FrameInfo({
       )}
       <div className="flex flex-wrap gap-1" data-token-menu="true">
         {Object.keys(TOKEN_SOURCES).map(tokenChip)}
-        {/* A text of the template that says nothing of the photo, by its words. */}
-        {removed.filter(({ token, isLogo }) => !token && !isLogo).map(({ key, label }) => (
+        {/* A text of the template that says nothing of the photo, by its words; and a camera's
+            logo beside one that is there (with none there, those above put it back). */}
+        {removed.filter(({ token, isLogo }) => !token && (!isLogo || logoRows.length > 0)).map(({ key, label }) => (
           chip(`gone-${key}`, label, () => onRestoreRemoved(key), { "data-frame-removed": key })
         ))}
         {chip("text", t("frame.freeText"), () => {

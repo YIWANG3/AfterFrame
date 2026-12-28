@@ -65,6 +65,12 @@ describe("a text of the frame", () => {
     expect([all(TextInput).map(({ value }) => value), all(TextArea).map(({ value, rows }) => [value, rows])]).toEqual([["a"], [["a\nb", 2]]]);
   });
 
+  it("keeps the field of two while the words are typed over, the last break taken out too: another would lose the focus", () => {
+    const { all, host } = info({ rows: [text("two", null, "a\nb")] });
+    host.render({ rows: [text("two", null, "a")] });
+    expect([all(TextInput), all(TextArea).map(({ value, rows }) => [value, rows])]).toEqual([[], [["a", 2]]]);
+  });
+
   it("leads by its name to its own panel, and is taken away by a cross that names it", () => {
     const { calls, rowOf, named } = info({ rows: [text("frame/model", "camera_model")] });
     named(rowOf("frame/model"), "title", "frame.style text.tokens.camera_model").onClick();
@@ -167,6 +173,12 @@ describe("what is not in the frame yet", () => {
     expect(calls).toEqual([["onRestoreRemoved", "model"], ["onRestoreRemoved", "by"]]);
     // A logo is put back by the camera's own.
     expect(chips().some(([label]) => label === "Logo")).toBe(false);
+  });
+
+  it("has one of a template's two logos that was deleted, beside the other", () => {
+    const { calls, chip } = info({ cameraLogo: CAMERA, rows: [logo("frame/brand")], removed: [{ key: "model", label: "Logo", token: null, isLogo: true }] });
+    chip("Logo").onClick();
+    expect(calls).toEqual([["onRestoreRemoved", "model"]]);
   });
 
   it("says so where the photo has nothing of it, until something is added", async () => {

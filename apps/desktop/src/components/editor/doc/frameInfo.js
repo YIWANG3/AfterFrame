@@ -7,8 +7,8 @@
 import { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT } from "../../../../shared/editDocument.mjs";
 import { tokenSourceOf } from "../frameUserTemplates";
 import { isLogo } from "../layers/layerLabels";
-import { boardOf } from "./commands";
 import { componentOf, frameOf, kindOfElement } from "./frameCommands";
+import { leavesOn } from "./nodeTree";
 import { logoRefOfPicture } from "./pictures";
 import { seenNode } from "./seenNodes";
 
@@ -51,10 +51,9 @@ export function frameInfoOf(doc, layout) {
     if (node.type === "image" && isLogo(node)) return [{ id: node.id, kind: "logo", token: null, text: "", isMine: node.source.kind === "personal-logo", logoRef: logoRefOfPicture(node) }];
     return [];
   };
-  const board = boardOf(doc);
   return [
     ...(frame ? layout.resolved?.[frame.id] ?? [] : []).flatMap((part) => rowOf(part, tokenOfElement(component, part.element))),
-    ...board.children.filter(({ id, type }) => id !== board.driver && (type === "text" || type === "image")).flatMap((node) => {
+    ...leavesOn(doc, "board").filter(({ type }) => type === "text" || type === "image").flatMap((node) => {
       const seen = seenNode(doc, node.id, layout);
       return seen ? rowOf(seen, tokenOf(node.bind)) : [];
     }),

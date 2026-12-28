@@ -652,6 +652,10 @@ function checkSavedLayer(layer, path, add) {
   checkBind(layer.tokenSource, `${path}.tokenSource`, add);
   checkNumbers(layer.sizeS, ALL_SIZES, `${path}.sizeS`, add);
   if (layer.type === "shape") checkShape(layer, path, add);
+  if (layer.type === "sticker") {
+    if (layer.geometry != null && !isSoundGeometry(layer.geometry)) add(`${path}.geometry`, "geometry");
+    checkPhotoStyle(layer.style, `${path}.style`, add);
+  }
   if (layer.pin != null) for (const axis of AXES) if (layer.pin[axis] != null && !isSoundPin(layer.pin[axis], axis)) add(`${path}.pin.${axis}`, "place");
   if (layer.type === "overlay") checkStops(layer, path, add);
 }

@@ -237,9 +237,9 @@ export function useFrameTool({
     if (!transformedPreview) return null;
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
     const stickers = await stickersFor(doc);
-    const { template, skipped, leftOnPhoto } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
+    const { template, ...left } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
     await persistTemplates([template, ...userTemplates]);
-    return { template, skipped, leftOnPhoto };
+    return { template, ...left };
   }
   // The id never changes: an agent holding it keeps working after a rename.
   const renameTemplate = (id, name) => persistTemplates(userTemplates.map((t) => (t.id === id ? { ...t, name } : t)));

@@ -14,6 +14,7 @@ import { isLayer } from "./boardLayers";
 import { backgroundMode } from "./canvasCommands";
 import { placeOfAnchor, placeOfContent, turnedWidth } from "./newNodes";
 import { fadedBy, groupsAround, shownLeaves } from "./nodeTree";
+import { lookOfPicture } from "../render/editedPicture";
 import { drawnPath, handwritingOf, logoRefOfPicture } from "./pictures";
 import { isWholeCrop } from "./slices";
 
@@ -27,6 +28,13 @@ function pictureFields({ source, pixels, tint, generation }, blobs) {
   return picture;
 }
 
+// How a picture that was put in is cropped, and its corners. Its LUT is in no template, as an
+// element's could not be taken off: `isGraded` says that it has one.
+function editsOf(picture) {
+  const { geometry = null, radius = 0, lut = null } = lookOfPicture(picture) ?? {};
+  return { ...(geometry && { geometry }), ...(radius > 0 && { style: { radius } }), ...(lut && { isGraded: true }) };
+}
+
 // All but where it is and its sizes.
 function layerFields({ type, name, visible: _visible, locked: _locked, blend: _blend, ...rest }, blobs) {
   if (isShape({ type, shape: rest.shape })) return { ...rest, type, ...(name == null ? null : { sourceLabel: name }) };
@@ -37,7 +45,7 @@ function layerFields({ type, name, visible: _visible, locked: _locked, blend: _b
   if (type === "image") {
     const {
       source, sourceVersions: _versions, geometry: _geometry, fit: _fit, process: _process, adjustments: _adjustments,
-      masks: _masks, style: _style, tint, matte: _matte, generation, pixels, natural, autoColor: _auto, ...style
+      masks: _masks, style: _photoStyle, tint, matte: _matte, generation, pixels, natural, autoColor: _auto, ...style
     } = rest;
     return {
       ...style,
@@ -46,6 +54,7 @@ function layerFields({ type, name, visible: _visible, locked: _locked, blend: _b
       naturalWidth: natural?.w ?? 0,
       naturalHeight: natural?.h ?? 0,
       ...pictureFields({ source, pixels, tint, generation }, blobs),
+      ...editsOf(rest),
     };
   }
   const { bind, autoColor: _auto, ...style } = rest;

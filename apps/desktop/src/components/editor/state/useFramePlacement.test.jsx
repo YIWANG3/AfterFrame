@@ -92,6 +92,7 @@ let waiting; // resolves whenGraded()s
 let edit; // the photo's edit (doc/testing/boardEdit.js)
 let log; // what was done to it, in order
 let selected;
+let isListed; // what was put in last is a row of the frame's panel
 function Host(hookProps) {
   hook = useFramePlacement(hookProps);
   return null;
@@ -157,7 +158,10 @@ beforeEach(async () => {
     },
     stickerImageCache: new Map(),
     frameToolRef: { current: null },
-    setSelectedIds: (next) => { selected = typeof next === "function" ? next(selected) : next; },
+    setSelectedIds: (next, how) => {
+      selected = typeof next === "function" ? next(selected) : next;
+      isListed = how?.isListed ?? true;
+    },
     onLogoDropped: () => true, pushToast: () => {}, t: (key) => key,
     inTurn: (task) => task(() => false),
   };
@@ -395,6 +399,7 @@ describe("a picture from a file", () => {
     expect(node).toMatchObject({ type: "image", name: "Paris", source: { kind: "file", path: PATH }, natural: { w: 3000, h: 2000 } });
     expect(node).not.toHaveProperty("autoColor");
     expect([own().length, edit.steps - steps, [...selected], photoOf(edit.doc).children]).toEqual([2, 1, [node.id], []]);
+    expect(isListed, "in the frame's panel, as the logo is").toBe(false);
     const { size } = layout();
     const { x, y } = centreOf(node.id);
     near(x, size.w / 2);
@@ -885,6 +890,7 @@ describe("Save as template", () => {
     ["without what is only pixels", { skipped: 2, leftOnPhoto: 0 }, "border.templateSkipped 2", 7000],
     ["without what is on the photo", { skipped: 0, leftOnPhoto: 3 }, "border.templateOnPhoto 3", 7000],
     ["without either", { skipped: 2, leftOnPhoto: 3 }, "border.templateSkipped 2 · border.templateOnPhoto 3", 7000],
+    ["without the LUT of a picture that is", { skipped: 0, leftOnPhoto: 0, ungraded: 1 }, "border.templateUngraded 1", 7000],
   ])("says what is not in it: %s", async (_what, res, message, ttl) => {
     const pushToast = vi.fn();
     props.frameToolRef.current = { saveTemplate: async () => ({ template: {}, ...res }) };

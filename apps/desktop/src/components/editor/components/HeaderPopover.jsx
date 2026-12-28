@@ -28,7 +28,12 @@ export default function HeaderPopover({ label, className, title, testId, align =
   const cardRef = useRef(null);
   const areKeysRef = useRef(false);
   const close = () => setOpen(false);
-  useDismiss([cardRef, buttonRef], close, { enabled: isOpen, isOwn: true });
+  useDismiss([cardRef, buttonRef], (event) => {
+    // A press elsewhere ends what is typed in it (the export's size): React hears no blur of a
+    // field it is taking away.
+    if (event.type !== "keydown" && cardRef.current?.contains(document.activeElement)) document.activeElement.blur();
+    close();
+  }, { enabled: isOpen, isOwn: true });
 
   useLayoutEffect(() => {
     if (!isOpen) {

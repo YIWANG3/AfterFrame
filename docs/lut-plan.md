@@ -254,7 +254,7 @@
   - 断言文件名带 `SLog3` 的 LUT 显示 Log 标签。
   - 断言设置页显示 LUT 个数和大小。
   - 用 `e2e/fixtures/raw/` 里的 DNG 打开 LUT 工具，断言底图标签是「Apple RAW 渲染」，保存后的尺寸等于 RAW 的完整尺寸。
-  - 非 Mac 平台整条跳过（工具被隐藏），写法同现有的平台相关 spec（如 `14-video`）；另加一条断言：Windows 上照片的面板里没有 LUT 那一行（`162-artboard-inspector` 里）。
+  - 非 Mac 平台整条跳过（工具被隐藏），写法同现有的平台相关 spec（如 `14-video`）；另加一条断言：Windows 上右边的工具条里没有 LUT（`162-artboard-inspector` 里）。
   - 这条 e2e 纯 CPU，不依赖 GPU，可以进 CI 子集。
 
 ## RAW

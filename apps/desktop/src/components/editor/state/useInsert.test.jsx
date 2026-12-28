@@ -9,9 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fonts = vi.hoisted(() => ({ load: null }));
 vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: () => fonts.load(), fontFamilyAvailable: () => true }));
 
+import { createGroup } from "../../../../shared/editDocument.mjs";
 import { useLayer } from "../../../ui/layers";
 import { photoOf, setNodeFields } from "../doc/commands";
-import { placeIn } from "../doc/nodeTree";
+import { gathered, placeIn } from "../doc/nodeTree";
 import { drawnPath } from "../doc/pictures";
 import { opened } from "../doc/testing/edit";
 import { stubbedDocument } from "../doc/testing/todaysFrame";
@@ -319,6 +320,17 @@ describe("handwriting's dialog", () => {
     does(({ placeHandwriting }) => placeHandwriting(written(made)));
     expect(onPhoto()).toEqual([expect.objectContaining({ type: "image", anchor: { u: 0.2, v: 0.7 }, rotation: 30 })]);
     expect([h.index - index, [...selectedIds], onPhoto()[0].id === id]).toEqual([1, [onPhoto()[0].id], false]);
+  });
+
+  it("is where its text was in the order, and in its group", () => {
+    const id = asked("good morning");
+    does(({ onText }) => onText(TEXT));
+    does(({ onText }) => onText(TEXT));
+    const [, beside, over] = added().map((node) => node.id);
+    h.command((doc) => gathered(doc, [id, beside], createGroup({ id: "g", opacity: 50 })));
+    does(({ placeHandwriting }) => placeHandwriting(written("good morning")));
+    const [group, top, ...more] = onPhoto();
+    expect([group.id, group.opacity, group.children.map(({ type, id: is }) => (type === "image" ? type : is)), top.id, more]).toEqual(["g", 50, ["image", beside], over, []]);
   });
 
   it("is one more, in the middle, with other words than its text's", () => {

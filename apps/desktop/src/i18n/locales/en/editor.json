@@ -273,6 +273,7 @@
     "templateSaved": "Saved as template",
     "templateSkipped": "{{count}} layer(s) exist only as pixels or as a file of yours and were left out",
     "templateOnPhoto": "{{count}} layer(s) on the photo were left out. Detach them from the photo to keep them in the template",
+    "templateUngraded": "{{count}} picture(s) are in the template without their LUT",
     "templateFailed": "Could not save the template",
     "placeLogo": "Put in the frame",
     "dropLogo": "Drop to add as my logo",

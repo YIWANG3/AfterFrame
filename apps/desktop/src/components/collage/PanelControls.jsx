@@ -116,15 +116,15 @@ export function Section({ label, action = null, children }) {
 }
 
 // A remembered ratio that is none of the presets came from the W:H inputs:
-// show it there again (as the smallest whole pair) rather than leave them empty.
+// show it there again (as the smallest whole pair, or its number to 1) rather than leave them empty.
 const presetOf = (ratio) => ASPECT_OPTIONS.find((opt) => Math.abs(ratio - opt.value) < 0.01) ?? null;
-function customRatio(ratio) {
+export function customRatio(ratio) {
   if (presetOf(ratio)) return null;
   for (let h = 1; h <= 50; h++) {
     const w = Math.round(ratio * h);
     if (w > 0 && Math.abs(w / h - ratio) < 0.0005) return { width: w, height: h };
   }
-  return null;
+  return { width: Number(ratio.toFixed(4)), height: 1 };
 }
 
 // Template thumbnail SVG — solid fill style like Meitu

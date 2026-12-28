@@ -8,7 +8,7 @@ import { pressedByKeys } from "../../../ui/layers";
 import { readPref } from "../../../utils/prefs";
 import { deleteNodes } from "../doc/layerCommands";
 import { anchoredAt, attachInMiddle, attachNode, newPicture, newShape, newText, newWash, sizedForPhoto } from "../doc/newNodes";
-import { placeIn } from "../doc/nodeTree";
+import { placeIn, withChildren } from "../doc/nodeTree";
 import { inkFields, pictureRef } from "../doc/pictures";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { TEXT_STYLE_PREF, rememberedTextStyle } from "../text/textStyleMemory";
@@ -18,15 +18,15 @@ import { FONT_OPTIONS, newPictureId, newShapeId, newTextId, newWashId, pickTextS
 const SHAPE_WIDTH = 480;
 
 // Handwriting in the place of the text it was asked for from: on the photo where that is, turned
-// and as far behind the subject as it. One on the artboard leaves it the photo's middle.
+// and as far behind the subject as it, over and under the same layers, in the same group. One on
+// the artboard leaves it the photo's middle.
 function putInPlaceOf(doc, textId, picture, ctx) {
-  const { node, side } = placeIn(doc, textId) ?? {};
+  const { node, side, parent } = placeIn(doc, textId) ?? {};
   if (!node) return attachInMiddle(doc, picture, ctx);
+  if (side !== "photo") return deleteNodes(attachInMiddle(doc, picture, ctx), [textId]);
   const { anchor, occlusion, rotation } = node;
-  const out = side === "photo"
-    ? attachNode(doc, anchoredAt({ ...sizedForPhoto(picture, ctx), rotation, occlusion }, anchor))
-    : attachInMiddle(doc, picture, ctx);
-  return deleteNodes(out, [textId]);
+  const made = anchoredAt({ ...sizedForPhoto(picture, ctx), rotation, occlusion }, anchor);
+  return withChildren(doc, parent.id, parent.children.map((other) => (other.id === textId ? made : other)));
 }
 
 // Once the window has nothing else to do, or 2 s on: one that is covered or drawing all the

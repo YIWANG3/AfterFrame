@@ -42,7 +42,7 @@ function popover({ left = 600, ...props } = {}) {
       effects.length = 0;
       host.render();
       buttonOf().ref.current = button;
-      if (card()) card().ref.current = { querySelector: () => shownOnes()[0], querySelectorAll: () => shownOnes() };
+      if (card()) card().ref.current = { contains: () => false, querySelector: () => shownOnes()[0], querySelectorAll: () => shownOnes() };
       const due = effects.map(({ run, deps }, i) => (deps.some((dep, at) => dep !== ran[i]?.[at]) ? run : null));
       ran = effects.map(({ deps }) => deps);
       due.forEach((run) => run?.());
@@ -81,9 +81,24 @@ describe("a button of the top bar and its card", () => {
     expect(shown.card()).toBeNull();
     shown.press();
     expect(layer.latest.refs.map(({ current }) => current === shown.button)).toEqual([false, true]);
-    layer.latest.onClose();
+    layer.latest.onClose({ type: "pointerdown" });
     shown.settle();
     expect(shown.card()).toBeNull();
+    expect(layer.latest.isOwn).toBe(true);
+  });
+
+  it("has a field that is typed in write what it has before a press elsewhere takes it away, but not Escape", () => {
+    const shown = popover();
+    const field = { blur: vi.fn() };
+    const closedBy = (type, contains) => {
+      shown.press();
+      document.activeElement = field;
+      layer.latest.refs[0].current.contains = () => contains;
+      layer.latest.onClose({ type });
+      shown.settle();
+      return [shown.card(), field.blur.mock.calls.length];
+    };
+    expect([closedBy("keydown", true), closedBy("pointerdown", false), closedBy("pointerdown", true)]).toEqual([[null, 0], [null, 0], [null, 1]]);
   });
 
   it("is under its button, by its right edge or its middle, and inside the window", () => {

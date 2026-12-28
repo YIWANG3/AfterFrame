@@ -12,7 +12,7 @@
 // have an anchor outside [0, 1]. A wash covers the photo.
 
 import {
-  BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer, isShape, isWash,
+  BUILTIN_FRAME_FORMAT, EDITED_PICTURE_PROCESS, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer, isShape, isWash,
 } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_FONTS } from "../frameTemplates";
@@ -415,6 +415,9 @@ function userSticker({
     ...pictureNode(layer, ctx),
     ...pictureFromTemplate({ stickerPath, handwriting }),
     natural: { w: naturalWidth ?? 0, h: naturalHeight ?? 0 },
+    // Cropped and rounded as the one was that it was saved from.
+    ...(look.geometry && { geometry: look.geometry }),
+    ...((look.geometry || look.style) && { process: EDITED_PICTURE_PROCESS }),
     name,
     height,
   };
@@ -435,7 +438,7 @@ function textNode(layer, { text, bind }, ctx) {
 
 function pictureNode(layer, ctx) {
   const { stickerPath: _path, naturalWidth: _w, naturalHeight: _h, sourceLabel: _label, logoRef: _ref, ...style } = styleOf(layer, ctx);
-  return createImageLayer({ ...style, geometry: null }); // a layer of a template is not cropped
+  return createImageLayer({ ...style, geometry: null });
 }
 
 function logoNode(layer, { image, natural, source, tint, name = null }, ctx) {

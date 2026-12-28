@@ -9,6 +9,7 @@
 // force this on with container CSS (index.css §8c / §10b); it lives here now.
 
 import cx from "./cx";
+import { pressedByKeys } from "./layers";
 
 export const FIELD_SIZE = {
   sm: "h-6 rounded-[6px] px-2 text-[11px]",   // the editor's tool panels, popovers
@@ -95,13 +96,18 @@ export function TextInput({ value, onChange, type = "text", placeholder, monospa
   );
 }
 
-// A multi-line field. Grows with `rows`; the radius is the 28 px fields'.
-export function TextArea({ value, onChange, className = "", rows = 3, ...rest }) {
+// A multi-line field. Grows with `rows`; the radius is the 28 px fields'. The keys coming to one
+// bring all of it into sight: the browser scrolls to its caret alone.
+export function TextArea({ value, onChange, onFocus, className = "", rows = 3, ...rest }) {
   return (
     <textarea
       value={value ?? ""}
       rows={rows}
       onChange={(e) => onChange?.(e.target.value)}
+      onFocus={(e) => {
+        if (pressedByKeys(e.currentTarget)) e.currentTarget.scrollIntoView({ block: "nearest" });
+        onFocus?.(e);
+      }}
       className={cx("w-full resize-y rounded-[8px] px-2.5 py-2 text-[12px] leading-relaxed", FIELD_CHROME, className)}
       {...rest}
     />
