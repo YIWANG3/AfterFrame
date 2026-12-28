@@ -11,7 +11,7 @@ from uuid import uuid4
 from ..catalog import CatalogPaths
 from ..db.jobs import create_job, get_job
 from ..db.maintenance import relink_asset
-from ..formats import IMPORTABLE_EXTENSIONS
+from ..formats import IMPORTABLE_HERE
 from ..job_runner import run_import_job
 from .managed import copy_original, digest
 from .projection import Record, folders, project
@@ -90,7 +90,7 @@ def _plan(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, previou
         if prior and not db.execute("SELECT 1 FROM assets WHERE asset_id=?", (prior,)).fetchone():
             stats["skipped"] += 1
             continue
-        if not path or not path.is_file() or path.suffix.lower() not in IMPORTABLE_EXTENSIONS:
+        if not path or not path.is_file() or path.suffix.lower() not in IMPORTABLE_HERE:
             stats["offline"] += 1
             continue
         checksum = old.get("checksum")

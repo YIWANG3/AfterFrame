@@ -1,11 +1,24 @@
-import { useEffect, useEffectEvent, useImperativeHandle, useRef } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import api from "../../api";
 import { openLargeImage } from "./largeImage";
 import { acquireGpu, createPainter } from "./gpuPainter";
+
+// Whether the display the window is on shows more than SDR white.
+const hdrDisplay = typeof matchMedia === "function" ? matchMedia("(dynamic-range: high)") : null;
+function onDisplayChange(changed) {
+  hdrDisplay?.addEventListener("change", changed);
+  return () => hdrDisplay?.removeEventListener("change", changed);
+}
+// How bright the display goes follows its brightness, and only starts to rise
+// once something HDR is on it: until then its 1 is no answer.
+const HEADROOM_EVERY_MS = 250;
+const HEADROOM_RISES_IN_MS = 1500;
 
 // The lightbox's original, drawn on the GPU: sharp at every zoom, also while it
 // moves, where an <img> of the same size has to be rastered again. It covers
 // the whole lightbox, as the photo may (it shows through beside the controls
 // and under the details), and paints when the lightbox says the view changed.
+// On a display that has HDR, a photo that has it is shown in it.
 //
 // layerKey     the photo and its revision; a new one is a new picture
 // getView      () → {scale, tx, ty} in the viewport's CSS pixels, or null
@@ -16,6 +29,10 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
   const painterRef = useRef(null);
   const offsetRef = useRef({ x: 0, y: 0 });
   const dprRef = useRef(0);
+  const showsHdr = useSyncExternalStore(onDisplayChange, () => Boolean(hdrDisplay?.matches));
+  // What was opened: whether the photo has HDR, and whether it was asked for.
+  const openedRef = useRef(null);
+  const [attempt, setAttempt] = useState(0);
 
   function paint() {
     const view = getView(), size = getSize(), canvas = canvasRef.current;
@@ -51,8 +68,10 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
   }
 
   const layoutLatest = useEffectEvent(layout);
+  const paintLatest = useEffectEvent(paint);
   const failed = useEffectEvent(() => onFail?.(layerKey));
   const ready = useEffectEvent(() => onReady?.());
+  const wantsHdr = useEffectEvent(() => showsHdr);
   useImperativeHandle(ref, () => ({ paint }));
 
   useEffect(() => {
@@ -77,11 +96,22 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
     // The canvas belongs to this effect even while prepare() is pending.
     // Release it before the next photo configures the same WebGPU context.
     let painter = null;
-    const request = openLargeImage(path);
+    let headroomTimer = 0;
+    const hdr = wantsHdr();
+    openedRef.current = null;
+    const request = openLargeImage(path, { hdr });
+    async function followHeadroom(since) {
+      const headroom = await api.largeImageHeadroom();
+      if (!alive || painterRef.current !== painter) return;
+      const risen = headroom > 1.05 || performance.now() - since > HEADROOM_RISES_IN_MS;
+      if (risen && painter.setHeadroom(headroom)) paintLatest();
+      headroomTimer = setTimeout(() => followHeadroom(since).catch(() => {}), HEADROOM_EVERY_MS);
+    }
     async function show() {
       const [gpu, image] = await Promise.all([acquireGpu(), request.promise]);
       if (!alive) return;   // the cleanup cancelled the request, which closed the frame
       if (!gpu || !image) { request.cancel(); failed(); return; }
+      openedRef.current = { hdr: image.hdr, asked: hdr };
       painter = createPainter(gpu, canvas, image, () => {
         if (painterRef.current === painter) painterRef.current = null;
         canvas.style.visibility = "hidden";
@@ -97,17 +127,26 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
       painterRef.current = painter;
       layoutLatest();
       canvas.style.visibility = "visible";
+      canvas.dataset.hdr = String(painter.hdr);
       ready();
+      if (painter.hdr) followHeadroom(performance.now()).catch(() => {});
     }
     show().catch(() => { request.cancel(); if (alive) failed(); });
     return () => {
       alive = false;
+      clearTimeout(headroomTimer);
       request.cancel();
       painter?.destroy();
       painterRef.current = null;
       canvas.style.visibility = "hidden";
     };
-  }, [layerKey, path]);
+  }, [layerKey, path, attempt]);
+
+  // The window is on another display now.
+  useEffect(() => {
+    const opened = openedRef.current;
+    if (opened?.hdr && opened.asked !== showsHdr) setAttempt((n) => n + 1);
+  }, [showsHdr]);
 
   return (
     <canvas

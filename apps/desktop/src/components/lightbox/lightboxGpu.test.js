@@ -7,7 +7,7 @@ describe("which photos are drawn on the GPU", () => {
     expect(drawableOnGpu("/a/b.jpg", 6000, 4000)).toBe(true);
     expect(drawableOnGpu("/a/B.JPEG", 4000, 6000)).toBe(true);
     expect(drawableOnGpu("/a/b.jpg", 1200, 800)).toBe(true);
-    for (const name of ["b.heic", "b.HIF", "b.png", "b.tif", "b.tiff", "b.webp", "b.avif", "b.bmp"]) {
+    for (const name of ["b.heic", "b.HIF", "b.png", "b.tif", "b.tiff", "b.webp", "b.avif", "b.bmp", "b.jxl"]) {
       expect(drawableOnGpu(`/a/${name}`, 6000, 4000), name).toBe(true);
     }
     // The decoder finds out what the catalog doesn't know.

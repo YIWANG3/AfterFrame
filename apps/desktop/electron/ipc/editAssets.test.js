@@ -391,7 +391,8 @@ test("a picture chosen for the artboard is the library's from then on, whatever 
   const [options] = picking.asked;
   assert.equal(options.title, "dialog.layerImageTitle");
   assert.deepEqual(options.properties, ["openFile"]);
-  assert.deepEqual(options.filters[0].extensions, ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"]);
+  assert.deepEqual(options.filters[0].extensions, ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif",
+    ...(process.platform === "darwin" ? ["jxl"] : [])]);
   // The dialog opens the next time where it was used last.
   assert.deepEqual([options.defaultPath, picking.asked[1].defaultPath], [undefined, path.join(dir, "private")]);
   picking.filePaths = [];

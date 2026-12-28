@@ -13,6 +13,8 @@
 //                     through to the one below
 //   escapeFromFields  false: Escape typed in a text field is not the layer's
 //                     (the editor and the lightbox leave it to the field)
+//   onZoom(direction) View ▸ Zoom In (1), Zoom Out (-1) and Actual Size (0),
+//                     asked of the topmost layer alone (App.jsx, zoomPictures)
 //   contains(target)  whether a DOM node is inside it (a modal's root, a
 //                     popover's panel and its button)
 //   z                 its z-index (ui/zIndex.js): where it paints

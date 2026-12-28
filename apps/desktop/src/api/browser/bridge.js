@@ -52,6 +52,7 @@ export const browserBridge = {
     depth: false,
     fileSystem: false,   // reveal in Finder, copy path, refresh/delete from disk
     integrations: false, // MCP server etc.
+    jxl: false,          // of the browsers only Safari decodes it
     libraryManagement: false,
     lut: false,          // no LUT library in the browser yet (docs/lut-plan.md)
     people: false,       // CoreML face indexing

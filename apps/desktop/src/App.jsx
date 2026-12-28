@@ -150,6 +150,8 @@ function handleDetailPointerDown(event) {
 // them past a modal (ui/layers.js).
 setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
 
+const ZOOM_ACTIONS = { "view:zoom-in": 1, "view:zoom-out": -1, "view:actual-size": 0 };
+
 export default function App() {
   // Toasts must exist before useWorkspace so menu actions (e.g. Verify Files)
   // can report their result.
@@ -750,13 +752,24 @@ export default function App() {
     });
   };
 
+  // View ▸ Zoom In / Zoom Out / Actual Size (1, -1, 0): the picture in front, the
+  // lightbox's or the editor's, and with nothing open over the grid its thumbnails,
+  // which have no actual size.
+  const zoomPictures = (direction) => {
+    const owner = keyOwner();
+    if (owner) owner.options.onZoom?.(direction);
+    else if (direction && viewMode === "assets" && !featureView) stepThumbSize(direction);
+  };
+
   // Fresh-closure handle so the menu subscription below can stay a one-time
   // effect (mirrors useWorkspace's menuActionRef pattern).
   const editMenuRef = useRef(null);
   editMenuRef.current = (action) => {
     const el = document.activeElement;
     const editable = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
-    if (action === "edit:select-all") {
+    if (action in ZOOM_ACTIONS) {
+      zoomPictures(ZOOM_ACTIONS[action]);
+    } else if (action === "edit:select-all") {
       // In a text field the menu's ⌘A should select text, like role:selectAll.
       if (editable) {
         if (typeof el.select === "function") el.select();

@@ -4,6 +4,7 @@
 // so it stays sharp while the view moves. It looks like the <img> it would
 // otherwise be, in its colours and orientation too; and whatever can't be
 // drawn this way (transparency, an animation) is that <img>.
+// On a display with HDR, a photo that has it is drawn with its highlights.
 //
 // What is on screen is compared with an <img> of the same file laid over the
 // same place, both captured off the window: a surface Chromium can't read draws
@@ -79,6 +80,16 @@ test.beforeAll(async () => {
   // Transparent, and an animation: an <img> shows them as the GPU layer can't.
   await other("transparent", "png", [1600, 1100], "#a0a060", async (image) => sharp(await image.png().toBuffer()).removeAlpha().ensureAlpha(0.6).png());
   await other("gif", "gif", [1600, 1100], "#60a0a0", (image) => image.gif());
+  // HDR: fixtures/hdr/make.swift says what is in them.
+  for (const name of ["gainmap", "pq"]) {
+    photos[name] = path.join(dir, `${name}.heic`);
+    fs.copyFileSync(path.join(__dirname, "fixtures", "hdr", `${name}.heic`), photos[name]);
+  }
+  // A JPEG that says it has a gain map the way Google's first Ultra HDR did.
+  photos.ultrahdr = path.join(dir, "ultrahdr.jpg");
+  const xmp = Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0"/></rdf:RDF></x:xmpmeta>');
+  const plain = await (await chart([1600, 1100], "#80a040")).jpeg().toBuffer();
+  fs.writeFileSync(photos.ultrahdr, Buffer.concat([plain.subarray(0, 2), Buffer.from([0xff, 0xe1, (xmp.length + 2) >> 8, (xmp.length + 2) & 255]), xmp, plain.subarray(2)]));
   ctx = await launchApp({ testName: "lightbox-gpu" });
   await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
   // After the import, so it isn't a photo of the library.
@@ -395,4 +406,132 @@ test("when the GPU goes away the photo becomes an <img>", async () => {
   await open("full");
   await expectOnGpu();
   expect(await differenceFromImg("full")).toBeLessThan(5);
+});
+
+// ── HDR ──
+
+// The display under the window, as far as the page and the app can tell: how
+// many times SDR white it shows. The machines the specs run on have no HDR.
+async function display(headroom) {
+  await ctx.app.evaluate(({ ipcMain }, value) => {
+    ipcMain.removeHandler("app:large-image-headroom");
+    ipcMain.handle("app:large-image-headroom", () => value);
+  }, headroom);
+  await ctx.window.evaluate((high) => {
+    const prototype = MediaQueryList.prototype;
+    if (!window.__display) {
+      const { get } = Object.getOwnPropertyDescriptor(prototype, "matches");
+      window.__display = { listeners: new Set() };
+      Object.defineProperty(prototype, "matches", {
+        configurable: true,
+        get() { return this.media === "(dynamic-range: high)" ? window.__display.high : get.call(this); },
+      });
+      prototype.addEventListener = function (type, listener, ...rest) {
+        if (this.media === "(dynamic-range: high)") window.__display.listeners.add(listener);
+        return EventTarget.prototype.addEventListener.call(this, type, listener, ...rest);
+      };
+    }
+    window.__display.high = high;
+    for (const listener of window.__display.listeners) listener();
+  }, headroom > 1);
+}
+
+// Reads the brightest there is in what the page last drew in HDR, in SDR whites:
+// a screenshot has no more than white.
+async function lightDrawn() {
+  await ctx.window.evaluate(() => {
+    if (window.__light) { window.__light.read = null; return; }
+    const light = window.__light = { read: null };
+    const { configure, getCurrentTexture } = GPUCanvasContext.prototype;
+    const { submit } = GPUQueue.prototype;
+    let device, texture, format;
+    GPUCanvasContext.prototype.configure = function (options) {
+      ({ device, format } = options);
+      texture = null;   // the photo before's
+      return configure.call(this, { ...options, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    };
+    GPUCanvasContext.prototype.getCurrentTexture = function () { texture = getCurrentTexture.call(this); return texture; };
+    GPUQueue.prototype.submit = function (commands) {
+      submit.call(this, commands);
+      if (!texture || format !== "rgba16float") return;
+      const drawn = texture, { width, height } = drawn, bytesPerRow = Math.ceil(width * 8 / 256) * 256;
+      texture = null;
+      const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: drawn }, { buffer, bytesPerRow }, [width, height]);
+      submit.call(this, [encoder.finish()]);
+      buffer.mapAsync(GPUMapMode.READ).then(() => {
+        const values = new Float16Array(buffer.getMappedRange());
+        let brightest = 0;
+        for (let i = 0; i < values.length; i += 4) brightest = Math.max(brightest, values[i], values[i + 1], values[i + 2]);
+        light.read = brightest <= 0.04045 ? brightest / 12.92 : ((brightest + 0.055) / 1.055) ** 2.4;
+        buffer.destroy();
+      });
+    };
+  });
+  return () => ctx.window.evaluate(() => window.__light.read);
+}
+
+test("on an HDR display a photo's highlights are brighter than white, as far as the display goes", async () => {
+  test.skip(!gpu, "no WebGPU here");
+  await display(16);
+  const light = await lightDrawn();
+  await open("gainmap");
+  await expectOnGpu();
+  await expect(layer("gpu")).toHaveAttribute("data-hdr", "true");
+  expect(await layer("gpu").evaluate((canvas) => canvas.getContext("webgpu").getConfiguration().toneMapping.mode)).toBe("extended");
+  await expect.poll(light).toBeGreaterThan(7.5);
+  // Turned upright, and all that isn't a highlight as the SDR picture has it.
+  expect(await differenceFromImg("gainmap")).toBeLessThan(5);
+  // The display is turned up, which leaves less over white.
+  await display(3);
+  await expect.poll(light).toBeLessThan(3.05);
+  expect(await light()).toBeGreaterThan(2.9);
+  expect(await differenceFromImg("gainmap")).toBeLessThan(5);
+  await close();
+
+  await display(16);
+  await open("pq");
+  await expectOnGpu();
+  await expect.poll(light).toBeGreaterThan(3.9);
+  expect(await light()).toBeLessThan(4.1);
+});
+
+test("the photo changes with the display the window is on", async () => {
+  test.skip(!gpu, "no WebGPU here");
+  await display(1);
+  await open("gainmap");
+  await expectOnGpu();
+  await expect(layer("gpu")).toHaveAttribute("data-hdr", "false");
+  await display(8);
+  await expect(layer("gpu")).toHaveAttribute("data-hdr", "true");
+  await expectOnGpu();
+  await display(1);
+  await expect(layer("gpu")).toHaveAttribute("data-hdr", "false");
+  await expectOnGpu();
+  expect(await differenceFromImg("gainmap")).toBeLessThan(5);
+});
+
+test("what has no HDR, or can't be read as HDR, is shown as ever", async () => {
+  test.skip(!gpu, "no WebGPU here");
+  await display(8);
+  await open("small");
+  await expectOnGpu();
+  await expect(layer("gpu")).toHaveAttribute("data-hdr", "false");
+  await close();
+  // Chromium reads this gain map, the decoder doesn't: only for HDR is it an <img>.
+  await display(1);
+  await open("ultrahdr");
+  await expectOnGpu();
+  await display(8);
+  await expect(layer("detail")).toBeVisible({ timeout: 15_000 });
+  await expect(layer("gpu")).toHaveCount(0);
+  await close();
+  await display(1);
+  // No SDR picture in it to draw: Chromium makes one.
+  await open("pq");
+  await expect(layer("detail")).toBeVisible({ timeout: 15_000 });
+  await expect(layer("gpu")).toHaveCount(0);
+  await close();
+  await expect.poll(live, { timeout: 10_000 }).toBe(0);
 });

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from media_workspace import formats
 from media_workspace.derived import SUPPORTED_IMAGE_EXTS
+from media_workspace.platform_tools import macos_version
 from media_workspace.reverse_lookup import MEDIA_EXTENSIONS, is_raw
 from media_workspace.video import is_video
 
@@ -34,18 +35,19 @@ class RegistryTest(unittest.TestCase):
         # §2); P1a then widened it by §3. Widen it further in formats.py, on purpose.
         self.assertEqual(formats.IMAGE_EXTENSIONS, {
             ".avif", ".bmp", ".gif", ".heic", ".heif", ".hif", ".insp", ".jfif", ".jpe", ".jpeg", ".jpg",
-            ".png", ".psd", ".tif", ".tiff", ".webp",
+            ".jxl", ".png", ".psd", ".tif", ".tiff", ".webp",
         })
         self.assertEqual(formats.VIDEO_EXTENSIONS, {".3gp", ".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mts", ".webm"})
         self.assertEqual(formats.AUDIO_EXTENSIONS, {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"})
         self.assertEqual(len(formats.RAW_EXTENSIONS), 38)
-        self.assertEqual(MEDIA_EXTENSIONS, formats.IMPORTABLE_EXTENSIONS)
+        self.assertEqual(MEDIA_EXTENSIONS, formats.IMPORTABLE_HERE)
+        self.assertEqual(formats.IMPORTABLE_EXTENSIONS - formats.IMPORTABLE_HERE, set() if macos_version() >= 14 else {".jxl"})
         self.assertEqual(SUPPORTED_IMAGE_EXTS, {".bmp", ".gif", ".jpg", ".jpeg", ".jfif", ".jpe", ".insp", ".png", ".psd", ".webp", ".tif", ".tiff"})
 
     def test_what_the_browser_shows_and_what_media_transcodes_first(self) -> None:
         shown = {ext for fmt in formats.REGISTRY if fmt.browser_native or fmt.transcode_for_browser for ext in fmt.extensions}
         transcoded = {ext for fmt in formats.REGISTRY if fmt.transcode_for_browser for ext in fmt.extensions}
-        self.assertEqual(transcoded, {".heic", ".heif", ".hif", ".psd", ".tif", ".tiff"})
+        self.assertEqual(transcoded, {".heic", ".heif", ".hif", ".jxl", ".psd", ".tif", ".tiff"})
         self.assertTrue({".jpg", ".gif", ".bmp", ".insp", ".hif", ".psd", ".tif"} <= shown)
         self.assertFalse({".nef", ".mp4"} & shown)
         for fmt in formats.REGISTRY:

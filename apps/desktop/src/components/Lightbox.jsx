@@ -244,6 +244,11 @@ export default function Lightbox({
     z: Z.lightbox,
     escapeFromFields: false,
     onEscape: () => (onEscape ?? motion.close)(),
+    // The zoom row's buttons and its 100 %, where there is that row.
+    onZoom: (direction) => {
+      if (!isPicture || onPassOn || proofMode || !viewRef.current) return;
+      zoomFromCenter(direction ? viewRef.current.scale * WHEEL_ZOOM_STEP ** direction : 1);
+    },
   });
   // The pills show the keys, which the user may have rebound.
   useShortcuts();

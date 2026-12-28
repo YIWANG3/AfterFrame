@@ -116,4 +116,4 @@ function registerMediaProtocol({ protocol, net, allowlist, transcodeToJpeg, note
   });
 }
 
-module.exports = { registerMediaProtocol, createTranscoder, pruneTranscodeCache, TRANSCODE_JPEG_QUALITY };
+module.exports = { registerMediaProtocol, createTranscoder, sipsToJpeg, pruneTranscodeCache, TRANSCODE_JPEG_QUALITY };

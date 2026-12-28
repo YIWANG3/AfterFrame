@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { DEFAULT_GEOMETRY, isWash } from "../../shared/editDocument.mjs";
 import { FRAME_ID } from "../../shared/editRecipe.mjs";
 import { fileName } from "../utils/format";
+import { WHEEL_ZOOM_STEP } from "../utils/wheelZoom";
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import HandwritingModal from "./editor/handwriting/HandwritingModal";
@@ -127,7 +128,7 @@ import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
   showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, viewOnPicture, zoomViewBy,
 } from "./editor/state/editorView";
-import { editOf, minZoomOf, turnedSize } from "./editor/state/cropGestures";
+import { editOf, minZoomOf, turnedSize, wheelZoom } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
@@ -1539,6 +1540,20 @@ export default function EditorOverlay({
     setSelectedIds(new Set([id]));
   }
 
+  // View ▸ Zoom In / Zoom Out by a notch of the wheel, and what that zooms: the view, or the
+  // crop tool's, never the edit. Actual Size is a pixel of the photo to one of the page's, the
+  // lightbox's 100 %. Split stands still.
+  function zoomFromMenu(direction) {
+    if (!transformedPreview || !placement || mode === "split") return;
+    const inCrop = view === "workspace";
+    const shown = inCrop ? imageRect : screenOutputRect;
+    const full = inWindow ? splitBoard?.w : s1 && turnedSize(geometry, { width: s1.w, height: s1.h }).width;
+    const factor = direction ? WHEEL_ZOOM_STEP ** direction : full / shown?.width;
+    if (!(factor > 0)) return;
+    if (inCrop) setCropView({ zoom: wheelZoom(editOf(geometryRef.current, cropViewRef.current), factor, transformedPreview, placement) });
+    else zoomView(factor);
+  }
+
   // A surface layer (ui/layers.js): Escape closes the editor unless a field
   // has the focus or something is open over the editor (a dialog, a picker,
   // Settings), and then the editor's shortcuts stand aside too.
@@ -1549,6 +1564,7 @@ export default function EditorOverlay({
     kind: "surface",
     z: Z.editor,
     escapeFromFields: false,
+    onZoom: zoomFromMenu,
     onEscape: () => {
       if ((page || mode !== "properties") && editBegun) {
         card.back();

@@ -12,6 +12,10 @@
 //                           grey), HEIF, PNG, TIFF, WebP, AVIF, BMP, PSD. The
 //                           same hardware for JPEG and HEVC. RGBX and not BGRX
 //                           because that is how ImageIO decodes: no reordering.
+//   HDR, for a caller       ImageIO and Core Image, to half floats in linear
+//   that can show it        Display P3, 8 bytes a pixel: 1 is the white of an
+//                           SDR picture, what is brighter is more. A gain map
+//                           (ISO 21496-1, Apple's own) applied in full, PQ, HLG.
 //
 // A picture in a colour space a drawer can be told by name (`Profile`) keeps
 // the numbers the file has. One in any other, or grey, or a palette, is
@@ -19,10 +23,13 @@
 // of anything wider as most screens show. Orientation is the caller's: it is
 // told the EXIF value. What can't be shown the way an <img> shows it is
 // refused, for the caller to show some other way: frames of an animation,
-// transparency, CMYK and other colour models, HDR (PQ, HLG), an edge over
-// maxEdge, a file ImageIO can't read.
+// transparency, CMYK and other colour models, an edge over maxEdge, a file
+// ImageIO can't read; for a caller that can't show HDR also PQ and HLG (of a
+// gain map it gets the SDR picture), and for one that can a JPEG whose gain map
+// is in Google's first form alone (`onlyGoogles`).
 
 import CoreGraphics
+import CoreImage
 import CoreMedia
 import Foundation
 import ImageIO
@@ -71,6 +78,8 @@ struct JPEGHeader {
     // Baseline, 8 bits, YCbCr 4:2:0: what VideoToolbox decodes as the file has it.
     var is420 = false
     var hasProfile = false
+    // Ultra HDR before ISO 21496-1: the gain map is described in the XMP.
+    var hasGoogleGainMap = false
 
     // nil for what isn't a JPEG.
     init?(_ data: Data) {
@@ -93,6 +102,8 @@ struct JPEGHeader {
                     header.is420 = marker <= 0xC1 && length >= 17 && b[i + 4] == 8 && b[i + 9] == 3
                         && !(b[i + 10] == 0x52 && b[i + 13] == 0x47 && b[i + 16] == 0x42)
                         && b[i + 11] == 0x22 && b[i + 14] == 0x11 && b[i + 17] == 0x11
+                case 0xE1:
+                    if data.range(of: Data("hdrgm:Version".utf8), in: (data.startIndex + i + 4)..<(data.startIndex + end)) != nil { header.hasGoogleGainMap = true }
                 case 0xE2:
                     let name = Array("ICC_PROFILE\0".utf8)
                     if length > 2 + name.count, b[(i + 4)..<(i + 4 + name.count)].elementsEqual(name) { header.hasProfile = true }
@@ -115,18 +126,23 @@ struct JPEGHeader {
 }
 
 struct LargeImage {
-    enum Layout: Int32 { case nv12 = 0, rgba = 1 }
+    // rgbaHalf is linear Display P3, whatever `profile` says.
+    enum Layout: Int32 { case nv12 = 0, rgba = 1, rgbaHalf = 2 }
     let surface: IOSurface
     let width: Int, height: Int
     let orientation: Int   // EXIF, 1-8
     let layout: Layout
     let profile: Profile
+    // The file has HDR in it, decoded as such (rgbaHalf) or not.
+    var hdr = false
+    // The brightest value in the picture, 1 being SDR white.
+    var peak: Float = 1
 }
 
 // Formats that animate: an <img> shows all their frames.
 private let animating: Set<String> = ["com.compuserve.gif", "public.png", "org.webmproject.webp", "public.avif", "public.avis"]
 
-func decodePhoto(_ path: String, maxEdge: Int) -> LargeImage? {
+func decodePhoto(_ path: String, maxEdge: Int, hdr: Bool) -> LargeImage? {
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
           let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
           let type = CGImageSourceGetType(source) as String? else { return nil }
@@ -146,16 +162,31 @@ func decodePhoto(_ path: String, maxEdge: Int) -> LargeImage? {
         image = retagged
         space = Profile.sRGB.space
     }
-    guard [.rgb, .monochrome, .indexed].contains(space.model), !CGColorSpaceUsesITUR_2100TF(space) else { return nil }
-    let profile = space.model == .rgb ? Profile(matching: space) : nil
+    guard [.rgb, .monochrome, .indexed].contains(space.model) else { return nil }
     let exif = properties[kCGImagePropertyOrientation] as? Int ?? 1
     let orientation = (1...8).contains(exif) ? exif : 1
+    let transferred = CGColorSpaceUsesITUR_2100TF(space), map = gainMap(source, index)
+    // ImageIO doesn't read this one, Chromium does.
+    let onlyGoogles = map == nil && jpeg?.hasGoogleGainMap == true
+    if hdr {
+        if transferred || map != nil {
+            guard let bright = highlighted(source, index, map), bright.extent == CGRect(x: 0, y: 0, width: width, height: height),
+                  let (surface, peak) = drawHDR(bright, alpha: hasAlpha(image)) else { return nil }
+            // Nothing in it over white: the SDR picture is the picture.
+            if transferred || peak > 1.02 {
+                return LargeImage(surface: surface, width: width, height: height, orientation: orientation, layout: .rgbaHalf, profile: .displayP3, hdr: true, peak: peak)
+            }
+        } else if onlyGoogles { return nil }
+    }
+    guard !transferred else { return nil }
+    let inFile = map != nil || onlyGoogles
+    let profile = space.model == .rgb ? Profile(matching: space) : nil
     if let jpeg, jpeg.is420, let profile, jpeg.width == width, jpeg.height == height, let surface = decode420(data, jpeg) {
-        return LargeImage(surface: surface, width: width, height: height, orientation: orientation, layout: .nv12, profile: profile)
+        return LargeImage(surface: surface, width: width, height: height, orientation: orientation, layout: .nv12, profile: profile, hdr: inFile)
     }
     let target = profile ?? .displayP3
     return draw(image, target.space).map {
-        LargeImage(surface: $0, width: width, height: height, orientation: orientation, layout: .rgba, profile: target)
+        LargeImage(surface: $0, width: width, height: height, orientation: orientation, layout: .rgba, profile: target, hdr: inFile)
     }
 }
 
@@ -219,7 +250,7 @@ private func draw(_ image: CGImage, _ space: CGColorSpace) -> IOSurface? {
     let rowBytes = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, image.width * 4)
     guard let surface = IOSurface(properties: [.width: image.width, .height: image.height, .bytesPerElement: 4, .bytesPerRow: rowBytes,
                                                .pixelFormat: kCVPixelFormatType_32RGBA]) else { return nil }
-    let alpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+    let alpha = hasAlpha(image)
     surface.lock(options: [], seed: nil)
     defer { surface.unlock(options: [], seed: nil) }
     guard let context = CGContext(data: surface.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -229,28 +260,78 @@ private func draw(_ image: CGImage, _ space: CGColorSpace) -> IOSurface? {
     context.interpolationQuality = .none
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     // Most pictures that can be transparent aren't, anywhere.
-    return !alpha || opaque(surface) ? surface : nil
+    return !alpha || opaque(surface, UInt8.self, 255) ? surface : nil
 }
 
-private func opaque(_ surface: IOSurface) -> Bool {
-    let base = surface.baseAddress.assumingMemoryBound(to: UInt8.self), width = surface.width
+private func hasAlpha(_ image: CGImage) -> Bool { ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) }
+
+private func opaque<Channel: Equatable>(_ surface: IOSurface, _: Channel.Type, _ full: Channel) -> Bool {
+    let width = surface.width
     for row in 0..<surface.height {
-        let line = base + row * surface.bytesPerRow
-        for x in 0..<width where line[x * 4 + 3] != 255 { return false }
+        let line = (surface.baseAddress + row * surface.bytesPerRow).assumingMemoryBound(to: Channel.self)
+        for x in 0..<width where line[x * 4 + 3] != full { return false }
     }
     return true
 }
 
+// ── HDR ──
+
+private enum GainMap { case apple, iso }
+
+private func gainMap(_ source: CGImageSource, _ index: Int) -> GainMap? {
+    if #available(macOS 15.0, *), CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kCGImageAuxiliaryDataTypeISOGainMap) != nil { return .iso }
+    return CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kCGImageAuxiliaryDataTypeHDRGainMap) != nil ? .apple : nil
+}
+
+private let linearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+// One photo at a time, each a different one: nothing to keep.
+private let coreImage = CIContext(options: [.cacheIntermediates: false])
+
+// The picture with its highlights, not drawn yet. Core Image applies an ISO gain
+// map on the GPU, five times faster than ImageIO does a 48 MP JPEG's (0.2 s, not
+// 1 s, on an M3 Pro) and to the same colours; Apple's own it leaves out, or
+// answers with no numbers at all (macOS 26).
+private func highlighted(_ source: CGImageSource, _ index: Int, _ map: GainMap?) -> CIImage? {
+    if map == .iso { return CIImage(cgImageSource: source, index: index, options: [.expandToHDR: true]) }
+    let options: [CFString: Any] = [kCGImageSourceDecodeRequest: kCGImageSourceDecodeToHDR, kCGImageSourceShouldCache: false]
+    return CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary).map { CIImage(cgImage: $0) }
+}
+
+// The surface, and the brightest value there is in it.
+private func drawHDR(_ image: CIImage, alpha: Bool) -> (IOSurface, Float)? {
+    let bounds = image.extent, width = Int(bounds.width), height = Int(bounds.height)
+    guard let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 8,
+                                               .bytesPerRow: IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 8),
+                                               .pixelFormat: kCVPixelFormatType_64RGBAHalf]) else { return nil }
+    let target = unsafeBitCast(surface, to: IOSurfaceRef.self)
+    coreImage.render(image, to: target, bounds: bounds, colorSpace: linearP3)
+    if alpha {
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        guard opaque(surface, UInt16.self, 0x3C00) else { return nil }   // 1 as a half float
+    }
+    let drawn = CIImage(ioSurface: target, options: [.colorSpace: linearP3])
+    var brightest: [Float] = [0, 0, 0, 0]
+    coreImage.render(drawn.applyingFilter("CIAreaMaximum", parameters: [kCIInputExtentKey: CIVector(cgRect: bounds)]),
+                     toBitmap: &brightest, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: linearP3)
+    let peak = brightest.prefix(3).max() ?? 0
+    return peak.isFinite ? (surface, max(1, peak)) : nil
+}
+
 // ── C interface ──────────────────────────────────────────────────────────────
 
-// nil when this decoder won't do the file. out: stored width and height, EXIF
-// orientation, Layout, Profile, the surface's width and height. The surface is
-// the caller's to give back with af_large_image_release.
+// nil when this decoder won't do the file. hdr: the caller can show rgbaHalf.
+// out: stored width and height, EXIF orientation, Layout, Profile, the
+// surface's width and height, whether the file has HDR. peak: the brightest
+// value, 1 being SDR white. The surface is the caller's to give back with
+// af_large_image_release.
 @_cdecl("af_large_image_decode")
-public func af_large_image_decode(_ path: UnsafePointer<CChar>, _ maxEdge: Int32, _ out: UnsafeMutablePointer<Int32>) -> UnsafeMutableRawPointer? {
+public func af_large_image_decode(_ path: UnsafePointer<CChar>, _ maxEdge: Int32, _ hdr: Bool, _ out: UnsafeMutablePointer<Int32>,
+                                  _ peak: UnsafeMutablePointer<Float>) -> UnsafeMutableRawPointer? {
     autoreleasepool {
-        guard let image = decodePhoto(String(cString: path), maxEdge: Int(maxEdge)) else { return nil }
-        for (i, value) in [image.width, image.height, image.orientation, Int(image.layout.rawValue), Int(image.profile.rawValue), image.surface.width, image.surface.height].enumerated() {
+        guard let image = decodePhoto(String(cString: path), maxEdge: Int(maxEdge), hdr: hdr) else { return nil }
+        peak.pointee = image.peak
+        for (i, value) in [image.width, image.height, image.orientation, Int(image.layout.rawValue), Int(image.profile.rawValue), image.surface.width, image.surface.height, image.hdr ? 1 : 0].enumerated() {
             out[i] = Int32(value)
         }
         return Unmanaged.passRetained(image.surface).toOpaque()
