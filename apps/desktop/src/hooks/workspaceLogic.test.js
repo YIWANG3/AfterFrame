@@ -15,6 +15,7 @@ import {
   rejectedFilters,
   scopeSelectsByFlag,
   stillInCatalog,
+  scopeSelectsByLocation,
   scopeSelectsByTag,
   isNarrowedScope,
   liveRefreshWindow,
@@ -277,12 +278,16 @@ describe("scopeSelectsByFlag / scopeSelectsByTag", () => {
     expect(scopeSelectsByFlag(scope({ filters: { any_of: [{ flag: ["pick", "none"] }] } }))).toBe(true);
     expect(scopeSelectsByFlag(scope({ base: { status: "all", filters: {}, base: { status: "all", filters: { flag: "pick" } } } }))).toBe(true);
     expect(scopeSelectsByTag(scope({ filters: { tag: ["trip"] } }))).toBe(true);
+    for (const filters of [{ location_source: ["none"] }, { city: ["Kyoto"] }, { geo: { mode: "place", placeId: "wd:Q34600" } }]) {
+      expect(scopeSelectsByLocation(scope({ filters }))).toBe(true);
+    }
   });
 
   it("ignores views that don't pick by it", () => {
     expect(scopeSelectsByFlag(DEFAULT_SCOPE)).toBe(false);
     expect(scopeSelectsByFlag(scope({ filters: { flag: [] , tag: "trip" } }))).toBe(false);
     expect(scopeSelectsByTag(scope({ filters: { flag: "pick" } }))).toBe(false);
+    expect(scopeSelectsByLocation(scope({ filters: { tag: "trip" } }))).toBe(false);
   });
 });
 

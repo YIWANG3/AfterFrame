@@ -72,6 +72,8 @@
     "gps": "GPS",
     "locationSource": "Source",
     "gpsJump": "View the capture location on the map",
+    "place": "Location",
+    "placeJump": "View this location on the map",
     "flag": "Flag"
   },
   "missing": {
@@ -136,8 +138,11 @@
     "showMoreFaces_one": "Show more ({{count}} more face)",
     "showMoreFaces_other": "Show more ({{count}} more faces)"
   },
+  "setLocation": "Set Location…",
+  "clearLocation": "Clear location",
   "locationSource": {
-    "exif": "GPS (EXIF)"
+    "exif": "GPS (EXIF)",
+    "manual": "Set by hand"
   },
   "flag": {
     "pick": "Pick",

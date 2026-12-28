@@ -412,6 +412,19 @@ function register({
   ipcMain.handle("workspace:clear-ai-location", guarded(null, (_event, assetId) =>
     (assetId ? commands.clearAiLocation(assetId) : null)));
 
+  // Several photos put at one place by hand, in the catalog only: { placeId } of
+  // a searched one, or { lat, lng }.
+  const idsOf = (assetIds) => [...new Set((assetIds || []).filter(Boolean))];
+  ipcMain.handle("workspace:set-asset-locations", guarded(catalogRequired(), (_event, assetIds, place) => {
+    const ids = idsOf(assetIds);
+    if (!ids.length || !(place?.placeId || (Number.isFinite(place?.lat) && Number.isFinite(place?.lng)))) throw new Error("Invalid location");
+    return commands.setAssetLocations(ids, place);
+  }));
+  ipcMain.handle("workspace:clear-asset-locations", guarded(catalogRequired(), (_event, assetIds) =>
+    commands.clearAssetLocations(idsOf(assetIds))));
+  ipcMain.handle("workspace:undo-asset-locations", guarded(catalogRequired(), (_event, undo) =>
+    commands.undoAssetLocations(undo)));
+
   ipcMain.handle("workspace:get-annotation", guarded(null, (_event, assetId) =>
     (assetId ? commands.getAnnotation(assetId) : null)));
 

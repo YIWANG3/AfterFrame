@@ -1,5 +1,5 @@
 import { formatLabel } from "../../shared/formats.mjs";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
 import { X, Map as MapIcon, Split, CircleMinus, ListChecks, FileX } from "lucide-react";
@@ -23,6 +23,7 @@ import FacetChooser, { FACET_SLOTS } from "./filters/FacetChooser";
 import { barOrder, checkShown, moveShown, shownFromHidden, toggleShown } from "./filters/barLayout";
 import useChipDrag from "./filters/useChipDrag";
 import { adoptLegacyPref, readPref } from "../utils/prefs";
+import { regionName } from "../utils/regionName";
 
 // Collapsible facet filter bar under the Toolbar. Reads options/ranges from
 // `facetValues` and emits a structured `filters` object matching the sidecar's
@@ -31,11 +32,6 @@ import { adoptLegacyPref, readPref } from "../utils/prefs";
 // The words a yes / no facet's value may be stored as (db/facets.py has_raw_value).
 const YES_WORDS = new Set(["true", "yes", "1", "with"]);
 const NO_WORDS = new Set(["false", "no", "0", "without"]);
-
-// How mainland Chinese apps word these three in their own country/region
-// pickers; the platform's names are either formal (中国香港特别行政区) or,
-// for TW, just the island's name.
-const ZH_REGION_LABELS = { TW: "中国台湾", HK: "中国香港", MO: "中国澳门" };
 
 // The facets on the bar, in the user's order (filters/barLayout.js). Until
 // 2026-11 the bar kept the hidden ones instead, everything else on: that
@@ -86,18 +82,12 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   // Places are stored by their canonical value (ISO code, English city name)
   // and shown in the interface language.
   const chinese = String(i18n.language || "").toLowerCase().startsWith("zh");
-  const regionNames = useMemo(() => {
-    try { return new Intl.DisplayNames([chinese ? "zh-CN" : "en"], { type: "region" }); } catch { return null; }
-  }, [chinese]);
-  // The everyday name (中国, 韩国) comes from the platform's region names,
-  // which also settle how territories are worded (中国香港特别行政区); the
-  // gazetteer's formal label (中华人民共和国) is the fallback. The chip is
-  // "Country/Region" for the same reason: ISO 3166 lists both.
+  // The everyday name (中国, 韩国) first; the gazetteer's formal label
+  // (中华人民共和国) is the fallback. The chip is "Country/Region" because ISO
+  // 3166 lists both.
   const countryLabel = (value, option) => {
-    if (chinese && ZH_REGION_LABELS[value]) return ZH_REGION_LABELS[value];
-    let standard;
-    try { standard = regionNames?.of(String(value)); } catch { standard = undefined; }
-    if (standard && standard !== value) return standard;
+    const standard = regionName(value, chinese);
+    if (standard) return standard;
     const known = option || countries.find((c) => c.value === value);
     const fromCatalog = known && (chinese ? known.label_zh : known.label_en);
     return fromCatalog || String(value);

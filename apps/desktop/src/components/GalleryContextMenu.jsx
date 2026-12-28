@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, MapPin, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
 import api from "../api";
 import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { Z } from "../ui";
@@ -115,7 +115,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopySmallImage, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopySmallImage, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, onSetLocation, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const canCopySmall = useSmallImageAvailable(item, onCopySmallImage && (assetIds?.length ?? 1) === 1);
   const menuRef = useRef(null);
@@ -223,6 +223,9 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
             <SubMenuItem icon={Tag} label={t("gallery.menu.removeTags", { count: assetIds.length })} shortcut={shortcutLabel("photo.removeTags")} onClick={() => { onRemoveTags(); onClose(); }} />
           )}
         </MenuItem>
+      )}
+      {onSetLocation && (
+        <MenuItem action="set-location" icon={MapPin} label={t("gallery.menu.setLocation")} onClick={() => { onSetLocation(); onClose(); }} />
       )}
       {onReadText && (
         <MenuItem icon={ScanText} label={t("ocr.read")}

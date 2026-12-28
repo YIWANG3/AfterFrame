@@ -72,6 +72,8 @@
     "gps": "GPS",
     "locationSource": "位置来源",
     "gpsJump": "在地图上查看拍摄位置",
+    "place": "位置",
+    "placeJump": "在地图上查看这个位置",
     "flag": "旗标"
   },
   "missing": {
@@ -131,8 +133,11 @@
     "removedCount_other": "已移出 {{count}} 张脸",
     "showMoreFaces_other": "加载更多（还有 {{count}} 张脸）"
   },
+  "setLocation": "设置位置…",
+  "clearLocation": "清除位置",
   "locationSource": {
-    "exif": "GPS (EXIF)"
+    "exif": "GPS (EXIF)",
+    "manual": "手动设置"
   },
   "flag": {
     "pick": "留用",

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, ScanSearch } from "lucide-react";
+import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, MapPinOff, Pencil, ScanSearch } from "lucide-react";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
+import { coordinatesLabel, placeLabel } from "../utils/place";
 import AudioArtwork from "./AudioArtwork";
 import { AuditionButton } from "./AuditionControl";
 import AnnotationsSection from "./AnnotationsSection";
@@ -184,8 +185,8 @@ function ignoreSelectionClick(event) {
   }
 }
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onRequestAnnotation, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast, editedFrom, onEdit }) {
-  const { t } = useTranslation("inspector");
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onRequestAnnotation, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onSetLocation, onClearLocation, onAudition, pushToast, editedFrom, onEdit }) {
+  const { t, i18n } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
   const [hoveredFaceId, setHoveredFaceId] = useState(null);
@@ -410,6 +411,8 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       imagePath={detail.image_preview_path || detail.image_path || detail.raw_preview_path}
       onJumpToLocation={onJumpToLocation}
       onLocationChanged={onLocationChanged}
+      onSetLocation={onSetLocation}
+      setByHand={detail.location?.source === "manual"}
       onAnnotated={onAnnotated}
       pushToast={pushToast}
     />
@@ -543,21 +546,63 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     </Section>
   );
 
-  const locationSection = gps ? (
+  // Where the photo is: put there by hand, or by its camera's GPS. An AI's guess
+  // is in the analysis' own section, with the actions that go with it.
+  const source = detail.location ? detail.location.source : gps ? "exif" : null;
+  const placed = source === "manual" ? placeLabel(detail.location.place, i18n.language) : null;
+  const canSetLocation = onSetLocation && !isAudio;
+  const jump = (label, title) => (
+    <button
+      type="button"
+      onClick={() => onJumpToLocation?.(detail.asset_id)}
+      title={title}
+      className="cursor-pointer text-right text-accent underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent/60"
+      data-testid="inspector-location"
+    >
+      {label}
+    </button>
+  );
+  const locationAction = (Icon, label, testId, onClick) => (
+    <button
+      type="button"
+      className="shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      <Icon className="h-3 w-3" />
+    </button>
+  );
+  const locationSection = source === "ai" || (!source && !canSetLocation) ? null : (
     <Section title={t("sections.location")}>
-      <DetailRow label={t("rows.gps")}>
-        <button
-          type="button"
-          onClick={() => onJumpToLocation?.(detail.asset_id)}
-          title={t("rows.gpsJump")}
-          className="cursor-pointer text-right text-accent underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent/60"
-        >
-          {gps}
-        </button>
-      </DetailRow>
-      <DetailRow label={t("rows.locationSource")}>{t("locationSource.exif")}</DetailRow>
+      {source ? (
+        <>
+          {placed
+            ? <DetailRow label={t("rows.place")}>{jump([placed.name, ...placed.context].join(" · "), `${coordinatesLabel(detail.location)}\n${t("rows.placeJump")}`)}</DetailRow>
+            : <DetailRow label={t("rows.gps")}>{jump(gps, t("rows.gpsJump"))}</DetailRow>}
+          <DetailRow label={t("rows.locationSource")}>
+            <span className="inline-flex items-center justify-end gap-1" data-testid="inspector-location-source" data-source={source}>
+              {t(`locationSource.${source}`)}
+              {canSetLocation ? locationAction(Pencil, t("setLocation"), "inspector-set-location", () => onSetLocation([detail.asset_id])) : null}
+              {placed && onClearLocation ? locationAction(MapPinOff, t("clearLocation"), "inspector-clear-location", () => onClearLocation([detail.asset_id])) : null}
+            </span>
+          </DetailRow>
+        </>
+      ) : (
+        <DetailRow label={t("rows.place")}>
+          <button
+            type="button"
+            onClick={() => onSetLocation([detail.asset_id])}
+            className="cursor-pointer text-right text-muted2 transition-colors hover:text-text"
+            data-testid="inspector-set-location"
+          >
+            {t("setLocation")}
+          </button>
+        </DetailRow>
+      )}
     </Section>
-  ) : null;
+  );
 
   const duplicatesSection = detail.duplicates?.length > 0 ? (
     <Section title={t("sections.duplicates")}>

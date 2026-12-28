@@ -88,12 +88,17 @@ from .jobs import (
     update_job,
 )
 from .locations import (
+    clear_asset_locations,
     delete_asset_location,
     get_asset_location,
     list_map_points,
+    manual_location_of_file,
     resolve_ai_locations,
+    selection_locations,
     set_asset_location,
+    set_asset_locations,
     set_manual_asset_location,
+    undo_asset_locations,
     upsert_ai_asset_location,
     upsert_asset_location_from_metadata,
 )

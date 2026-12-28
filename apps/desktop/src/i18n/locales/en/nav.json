@@ -840,8 +840,31 @@
       "exportPickList": "Export Selection as CSV…",
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
-      "removeTags_other": "Remove Tags…"
+      "removeTags_other": "Remove Tags…",
+      "setLocation": "Set Location…"
     }
+  },
+  "setLocation": {
+    "title_one": "Set Location of {{count}} Photo",
+    "title_other": "Set Location of {{count}} Photos",
+    "placeholder": "City, landmark or coordinates",
+    "results": "Places",
+    "near": "near {{place}}",
+    "nothing": "No place by that name",
+    "skipGps_one": "Skip the {{count}} with GPS",
+    "skipGps_other": "Skip the {{count}} with GPS",
+    "clear": "Clear Location",
+    "cancel": "Cancel",
+    "apply": "Set",
+    "done_one": "{{count}} photo set to {{place}}",
+    "done_other": "{{count}} photos set to {{place}}",
+    "kept_one": "{{count}} with GPS left as it was",
+    "kept_other": "{{count}} with GPS left as they were",
+    "cleared_one": "Location cleared from {{count}} photo",
+    "cleared_other": "Location cleared from {{count}} photos",
+    "undo": "Undo",
+    "undone": "Location change undone",
+    "failed": "Couldn't change the location"
   },
   "map": {
     "loading": "Loading map…",

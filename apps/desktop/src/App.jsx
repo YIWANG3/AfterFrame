@@ -38,6 +38,7 @@ import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
 import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
+import usePhotoLocation from "./hooks/usePhotoLocation";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
 import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
@@ -79,6 +80,7 @@ import { useCopySmallImage } from "./hooks/useCopySmallImage";
 import CornerCards from "./components/CornerCards";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
+import LocationDialog from "./components/LocationDialog";
 import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
@@ -605,6 +607,8 @@ export default function App() {
 
   const [dropActive, setDropActive] = useState(false);
   const { annotate: runAnnotation, request: labelRequest, dismiss: dismissLabels } = useAnnotationJob(activeCatalogPath);
+  const canSetLocation = api.has("setAssetLocations");
+  const photoLocation = usePhotoLocation({ workspaceRef, pushToast });
   const canReadText = api.has("startLocalOcr") && ["darwin", "win32"].includes(api.platform);
   const textJob = workspace.jobs.find((job) => job.jobType === "local_ocr");
   const pausedTextJob = textJob?.status === "paused" ? textJob.jobId : null;
@@ -2021,6 +2025,8 @@ export default function App() {
     onPeopleChanged: () => workspace.reloadDetail?.(),
     onJumpToLocation: mapDrawer.jumpToAssetLocation,
     onLocationChanged: () => workspace.bumpCatalogRevision(),
+    onSetLocation: canSetLocation ? photoLocation.open : undefined,
+    onClearLocation: canSetLocation ? photoLocation.clear : undefined,
     pushToast,
     onTagFilter: (tag) => {
       if (!tag) return;
@@ -2466,6 +2472,7 @@ export default function App() {
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
                   onFlag={(flag, ids) => applyFlag(flag, { ids })}
                   onAddTags={openTagDialog}
+                  onSetLocation={canSetLocation ? photoLocation.open : undefined}
                   onRemoveTags={(ids) => openTagDialog(ids, "remove")}
                   onFindSimilar={api.has("findSimilar") ? findSimilar : undefined}
                   onShowInAllAssets={workspace.narrowed ? showInAllAssets : undefined}
@@ -2612,6 +2619,14 @@ export default function App() {
           mode={tagDialog.mode}
           onApply={applyBatchTags}
           onClose={() => setTagDialog(null)}
+        />
+      )}
+      {photoLocation.assetIds && (
+        <LocationDialog
+          assetIds={photoLocation.assetIds}
+          onPlace={(place, options) => photoLocation.place(photoLocation.assetIds, place, options)}
+          onClear={() => photoLocation.clear(photoLocation.assetIds)}
+          onClose={photoLocation.close}
         />
       )}
       {jumpCatalog && (
