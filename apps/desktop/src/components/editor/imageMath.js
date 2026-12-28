@@ -28,7 +28,7 @@ export const MAX_IMAGE_ZOOM = 20;
 // What the stage gives up to the layers panel while it is open.
 export const layersInset = (open) => (open ? LAYERS_PANEL_WIDTH + LAYERS_PANEL_EDGE : 0);
 // The least the stage keeps with the panel open: in a window narrower than that leaves
-// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 340.
+// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 350.
 export const LAYERS_MIN_STAGE = 280;
 
 // `viewportSize.left`: what the stage gives up on its left (layersInset), none by default.

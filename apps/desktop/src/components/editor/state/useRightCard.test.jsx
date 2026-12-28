@@ -229,6 +229,24 @@ describe("a page", () => {
     }
   });
 
+  it("of the photo left for a mode or for the stickers has what was selected before it again", () => {
+    for (const before of [["words"], []]) {
+      for (const [leave, is] of [
+        [({ openMode }) => openMode("crop"), { mode: "crop", page: null }],
+        [({ openMode }) => openMode("split"), { mode: "split", page: null }],
+        [({ openPage }) => openPage("stickers"), { mode: "properties", page: "stickers" }],
+      ]) {
+        show();
+        select(before);
+        does(({ openPage }) => openPage("repaint"));
+        does(leave);
+        expect(now()).toEqual({ ...is, selected: before });
+        does(({ back }) => back());
+        expect(now()).toEqual({ mode: "properties", page: null, selected: before });
+      }
+    }
+  });
+
   it("closes with the selection it was opened over, and is not there again with it", () => {
     show();
     does(({ openPage }) => openPage("lut"));

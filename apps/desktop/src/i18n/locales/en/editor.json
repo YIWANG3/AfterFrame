@@ -493,7 +493,7 @@
       "paste": "Paste",
       "delete": "Delete",
       "reason": {
-        "main": "The photo can’t be grouped",
+        "main": "The photo and the artboard can’t be grouped",
         "instance": "Detach the frame first",
         "element": "Detach it from the frame first",
         "wash": "Washes stay on the photo",

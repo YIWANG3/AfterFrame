@@ -8,7 +8,7 @@ import { logoRefOfPicture, pictureRef } from "../doc/pictures";
 import { canTint } from "../render/frameRender";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 
-const DARK = "#141414"; // a logo's that says none
+const DARK = "#141414"; // a logo's that says none, and whose brand has none
 
 /**
  * @param {object} options
@@ -33,7 +33,7 @@ export function useLogoColor({ shownOf, changedOf, frameTool, stickerImageCache,
     const variant = isMine ? null : frameTool.cameraMarkOf(ref)?.variant;
     if (isMine ? !ref.tintable && !ref.color : !canTint(variant) || isAnotherCameras(node, variant)) return null;
     const isChosen = node.element ? changedOf(id).includes("logoColor") : !!node.tint?.own;
-    return { chosen: isChosen ? ref.color : null, color: ref.color ?? DARK, keepsOwn: !!variant?.colorLocked };
+    return { chosen: isChosen ? ref.color : null, color: ref.color ?? variant?.color ?? DARK, keepsOwn: !!variant?.colorLocked };
   }
 
   async function choose(id, color) {

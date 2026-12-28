@@ -839,6 +839,7 @@
   },
   "tags": {
     "title": "标签",
+    "more": "更多",
     "search": "搜索标签",
     "sort": {
       "usage": "按用量",

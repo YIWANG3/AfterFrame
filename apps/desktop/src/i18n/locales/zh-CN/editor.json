@@ -45,7 +45,7 @@
       "pictures_other": "有 {{count}} 张图片找不到了。",
       "lutMissing": "这个 LUT 找不到了。",
       "lutChanged": "这个 LUT 的文件换过。",
-      "depth": "这次编辑的景深算不出来，清除景深以后才能保存。",
+      "depth": "这次编辑的场景深度算不出来，清除以后才能保存。",
       "fonts": "这台电脑没有字体 {{names}}。"
     },
     "version": {

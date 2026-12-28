@@ -315,7 +315,13 @@ export default function EditorOverlay({
   });
   const { mode, page } = card;
   const layersLocked = locksLayers(mode);
-  const panel = panelShown(card, panelOf(edit.doc, selectedIds));
+  // The camera the photo plays back on, when the frame has one, as the layout settled it. In its
+  // display the photo has no panel: its corners, shadow and border are the display's.
+  const camera = cameraOf(editLayout);
+  const mockupAsset = canvasMockupAsset({ mockup: camera });
+  const isInDisplay = !!mockupAsset && mockupHidesPhoto(camera);
+  const ofSelection = panelOf(edit.doc, selectedIds);
+  const panel = panelShown(card, ofSelection === "photo" && isInDisplay ? null : ofSelection);
   const panelNameRef = useRef(panel); // as of the last render, for what lands later
   panelNameRef.current = panel;
   useEditorCorner({ isOpen: open && !compareState, mode }); // a comparison covers the card
@@ -323,6 +329,7 @@ export default function EditorOverlay({
   // there, and is at hand from then until Crop or Split, not read again each time something
   // else is selected.
   const framesShown = panel === "frame";
+  const colorsShown = framesShown || panel === "artboard"; // the photo's, for a background
   const [framesKept, setFramesKept] = useState(null);
   const framesFor = framesShown || (mode === "properties" && framesKept === owner) ? owner : null;
   if (framesFor !== framesKept) setFramesKept(framesFor);
@@ -692,10 +699,6 @@ export default function EditorOverlay({
     () => ({ top: padTop, right: padRight, bottom: padBottom, left: padLeft }),
     [padTop, padRight, padBottom, padLeft],
   );
-  // The camera the photo plays back on, when the frame has one, as the layout settled it.
-  const camera = cameraOf(editLayout);
-  const mockupAsset = canvasMockupAsset({ mockup: camera });
-
   // Viewport geometry (ref, measured size, placement, crop and image rect,
   // composed output view, coord mapping).
   const { viewportRef, viewportSize, viewportCorner, placement, cropRect, imageRect, outputView, pointFromClient } =
@@ -914,13 +917,13 @@ export default function EditorOverlay({
   // are made of. Its colours, for the artboard's swatch of them and a palette background
   // (on the stage, in Split, in the file): of the preview, whatever the sharp raster does
   // (乙 1), so they do not change when it comes; given to what draws them, not read off the
-  // picture drawn (丙 9). Read while a panel of the frame's is shown, or the background is of
+  // picture drawn (丙 9). Read while a panel that sets the background is shown, or it is of
   // them.
   const plain = usePlainLayer({
     open, pictures, geometry: cutGeometry, ...grading,
-    paletteWanted: framesShown || backgroundMode(boardOf(edit.doc).fill) === "palette",
+    paletteWanted: colorsShown || backgroundMode(boardOf(edit.doc).fill) === "palette",
   });
-  const bgPalette = useSettledPalette(framesShown, plain.palette);
+  const bgPalette = useSettledPalette(colorsShown, plain.palette);
   // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
   // the templates' thumbnails are, again for another key; a test counts those drawn.
   const photoThumb = {
@@ -1226,7 +1229,7 @@ export default function EditorOverlay({
 
   // What a picture of the photo is seen with, made for one before it is shown.
   const lookTools = { lutTool, depth, plain };
-  const lookFor = (doc, picture) => lookOf(doc, { picture, pixelPath: pixelPathOf(sourceIdOf(doc), picture.path), wantsColors: framesShown });
+  const lookFor = (doc, picture) => lookOf(doc, { picture, pixelPath: pixelPathOf(sourceIdOf(doc), picture.path), wantsColors: colorsShown });
   const pointerHeld = usePointerHeld(editorRootRef);
   // Whether what comes by itself, when it is ready, can be put into the edit: no slider or
   // number in hand, no drag, no text typed in on the stage, no save, and nothing open over the
@@ -1558,8 +1561,8 @@ export default function EditorOverlay({
   // has the focus or something is open over the editor (a dialog, a picker,
   // Settings), and then the editor's shortcuts stand aside too.
   // A page or a mode is left first (in the middle of a drag, nothing is); then what is selected
-  // is let go of, one level at a time where that is in a group (docs/edit-document.md 8.11). The
-  // photo selected is no panel and no outline: nothing to be let go of first.
+  // is let go of, one level at a time where that is in a group (docs/edit-document.md 8.11),
+  // where it has a panel: without one there is nothing to be seen of it.
   const editorLayer = useLayer(open, {
     kind: "surface",
     z: Z.editor,
@@ -1783,8 +1786,8 @@ export default function EditorOverlay({
     paletteNow: plain.palette.get,
     orientation,
   };
-  // The photo's corners, shadow and border: on a camera's display they are the display's.
-  const photoProps = panel !== "photo" || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
+  // The photo's corners, shadow and border.
+  const photoProps = panel !== "photo" ? null : {
     style: photoOf(edit.doc).style,
     onStyle: applyPhotoStyle,
     onStyleCommit: () => commitCurrent(),
@@ -1857,7 +1860,7 @@ export default function EditorOverlay({
   function openFromRail(key) {
     if (key === "frame") card.pick(new Set([FRAME_ID]));
     else if (PHOTO_PAGES.has(key)) card.openPage(key);
-    else if (card.openMode(key) && panel === "frame") setSelectedIds(new Set());
+    else if (card.openMode(key)) setSelectedIds((ids) => (ids.has(FRAME_ID) ? new Set() : ids));
   }
   // The panel that is open closed: by Done, or its lit button on the rail pressed again.
   function closePanel(button) {
@@ -2052,7 +2055,7 @@ export default function EditorOverlay({
                             height: `${wholeInWindow.height}px`,
                             opacity: 0.7,
                             // On a camera's "screen" the photo is not there to lie over.
-                            visibility: mockupAsset && mockupHidesPhoto(camera) ? "hidden" : undefined,
+                            visibility: isInDisplay ? "hidden" : undefined,
                           }}
                         />
                       )}

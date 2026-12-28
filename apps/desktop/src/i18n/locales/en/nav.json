@@ -877,6 +877,7 @@
   },
   "tags": {
     "title": "Tags",
+    "more": "More",
     "search": "Search tags",
     "sort": {
       "usage": "Most used",

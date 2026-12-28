@@ -1370,7 +1370,7 @@ U1 已做，下面写的是做出来的样子（`src/components/editor/layers/`�
 右边的状态（`state/useRightCard.js`）是一个「模式」和最多一张「页」：
 - 模式是 `properties`（属性，显示选中的那个的面板）、`crop`（裁剪）、`split`（切图）。
 - 页开在属性里：照片的 `lut`、`cutout`（抠出主体）、`repaint`（AI 重绘），插入栏的 `stickers`（贴纸）。照片的三页打开时选中照片；LUT 在选中的是一张加上去的图时留着它，就是它的 LUT（`keeps`）。
-- 页跟着打开它时选中的东西走：选中的一变（点别的行、点画布、粘贴、撤销掉了那个图层），页就关了，不是藏起来；再选中照片，看到的是照片的面板，不会自己又打开 LUT 列表。按「完成」、Esc、再按一次那个按钮离开照片的三页时，打开它以前选中的又选上。
+- 页跟着打开它时选中的东西走：选中的一变（点别的行、点画布、粘贴、撤销掉了那个图层），页就关了，不是藏起来；再选中照片，看到的是照片的面板，不会自己又打开 LUT 列表。离开照片的三页时（「完成」、Esc、再按一次那个按钮，直接去裁剪、切图或者贴纸页），打开它以前选中的又选上。
 - 打开一张照片在裁剪，什么都没选；从原图再次编辑的在属性、选中照片；存的时候在切图的，打开就在切图。
 - 换模式、开页、关页前先把没落下的都落成自己的一步，次序是图层那 350 ms、横向滚动、缩放滑杆、还按着的滑杆，角度尺，LUT 列表里方向键走到的那一个；再放掉对比和悬停（`EditorOverlay` 的 `switchRef.land`）。深度图在打开模式或页时关，换面板不关。
 - 编辑还没开始（第一张能显示的图还没到）、或者正拖着裁剪框、切图区域时，哪里都换不了（`canSwitch`）：编辑没开始时工具条和插入栏灰着；拖动中不变灰，按了没反应。
@@ -1407,7 +1407,7 @@ U1 已做，下面写的是做出来的样子（`src/components/editor/layers/`�
 | 多选 | `multi` | 对齐、分布、共同的透明度 |
 
 - 画板和边框是两个面板：画板的在图层面板的「画板」一行，边框的在工具条和图层面板的边框一行。比例、边距、底色两处都有，是同一个 `ArtboardSection`。
-- 照片的面板：圆角总是有（照片外面什么都没有时，角的后面是画板的底色）；阴影在有圆角或者有边距时才有，内边框在有边距时才有，用不上的不出现，不是灰着（`inspect/PhotoStyleSection.jsx`）。相机的屏幕自己有圆角时（`mockupHidesPhoto`）这几样都没有。边框的「重置」「无」、选一种由照片做的底色，会改这几样。裁剪、LUT、抠出主体、AI 重绘在工具条，版本在头部的文件名里，深度在各个图层自己的面板里（8.7）；没有主图的透明度（今天没人画，不做）。
+- 照片的面板：圆角总是有（照片外面什么都没有时，角的后面是画板的底色）；阴影在有圆角或者有边距时才有，内边框在有边距时才有，用不上的不出现，不是灰着（`inspect/PhotoStyleSection.jsx`）。照片在相机屏幕里显示时（`mockupHidesPhoto`）这几样都是屏幕的，选中照片没有面板。边框的「重置」「无」、选一种由照片做的底色，会改这几样。裁剪、LUT、抠出主体、AI 重绘在工具条，版本在头部的文件名里，深度在各个图层自己的面板里（8.7）；没有主图的透明度（今天没人画，不做）。
 - 加上去的图（贴纸、抠出来的主体、从文件放进来的）选中时，工具条的「裁剪」「LUT」是它的：裁剪的舞台上只有它自己，LUT 列表的预览、强度也是它的（`doc/pictureEdits.js` 的 `pictureOfSelection`）；「完成」以后选中的还是它。抠图、重绘、切图总是照片的。logo 和手写字不能裁剪、套 LUT，选中它们时这两个是照片的。
 - 形状的面板（`text/ShapeLayerInspector.jsx`）：填充（纯色、渐变）、描边、圆角、多边形的边数、星形的角数和内径，不透明度、场景深度、阴影；直线、箭头只有描边，关不掉。蒙层是它自己的那一个（`text/OverlayLayerInspector.jsx`）。
 - 四个数字加一个联动（`components/frame/EdgeInputs.jsx`）是边距和内边框共用的：0 到 100，联动时改一个四个都变。
@@ -1724,7 +1724,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
   - testid 和属性：插入栏 `data-insert-bar`；贴纸页 `sticker-item`、`sticker-star`、`sticker-delete`；文字样式 `text-presets`、`data-text-preset=<名字>`；单项还原 `restore-<组>`；LUT 页的 `lut-strength`、`lut-clear`、`lut-selected-error`、「添加」`lut-add`；照片样式 `data-frame-photo-style`（`frame-photo-radius`、`frame-photo-shadow`）；提示和任务卡片那一摞 `corner-cards`。
   - 后门：`openTool(key)`、`setTool(key)`（key 见下一条）。`getState()` 的 `tool` 换成 `mode`、`page`，`getTool` 删了，`getView()` 同样。新加 `getLutThumbCount()`：LUT 列表手里有几张缩略图。
   - e2e 帮手（`e2e/helpers/app.js`）：`openTool`、`openEditorOn`、`panelOf`，照用户那样点的 `pickTool(window, key)`、`insert(window, what, kind)`、`insertText`。`captureElement` 截图时藏起 `corner-cards`。
-  - e2e：`230-no-rail`。
+  - e2e：`230-editor-layout`（当时叫 `230-no-rail`）。
   - 文案：编辑器 `insert.*`、`instance.restoreField`、`text.weight`、`text.decoration`、`layers.names.image`；主进程 `dialog.layerImageTitle`。提到「贴纸工具」「边框工具」「LUT 工具」的几句改了（`text.noStickers`、`border.templateSkipped`、设置页 logo 和 LUT 的说明、贴纸库的空状态）。
 - 布局重排加的（已做）：
   - 按钮：工具条 `data-photo-rail`，`tool-crop`、`tool-frame`、`tool-lut`、`tool-cutout`、`tool-repaint`、`tool-split`（`aria-pressed` 是开着）；插入栏 `insert-text`、`insert-sticker`、`insert-image`、`insert-shape`（贴纸有 `aria-pressed`，做不到的是 `aria-disabled`），形状的菜单 `data-shape-menu`，`shape-rect`、`shape-ellipse`、`shape-triangle`、`shape-polygon`、`shape-star`、`shape-line`、`shape-arrow`、`shape-wash`；头部 `editor-undo`、`editor-redo`、`versions-menu`、`export-menu`。
@@ -1732,7 +1732,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
   - 边框的面板：模板 `data-frame-templates`、`data-frame-strip`、`data-frame-none`、`data-frame-template=<id>`、`frame-all-templates`；「更多」`frame-more`，存为模板的名字 `data-frame-template-name`；信息的一行 `data-frame-info-row=<id>`、去掉它 `data-frame-info-remove`，还没有的 `data-token=<键>`、`data-frame-text`、`data-frame-my-logos`；相机 logo `data-camera-logo-row`、`data-place-camera-logo`、`data-change-camera-logo`；logo 的颜色 `data-logo-colors`、`data-logo-color="auto|white|black|custom"`；版面 `data-frame-canvas`、`data-frame-aspect`、`data-bg-mode`、`data-bg-color`。
   - 画布：形状的手柄 `data-editor-shape`；编辑器的对比 `compare-preview`（原图解码完之前的小图）、`compare-image`。
   - 后门：`openTool(key)` 收两个模式（`crop`、`split`）、四页（`lut`、`cutout`、`repaint`、`stickers`）和五个面板（`inspect` 是属性、选中的不变，`photo`、`artboard`、`frame` 选中它，`frame` 没套模板时也行，`none` 什么都不选），走的是用户按钮的同一条路，等编辑开始、那个面板在页面上以后给 `{ mode, page, panel }`；`setTool(key)` 同样，但不等。`text`、`frames`、`image`、`sticker`、`ai` 抛错并说用什么；不认识的 key、这个构建没有的页、编辑没开始或正在拖动时也抛错。`getState().panel` 什么都没选时是 null。
-  - e2e：`231-shapes`；`162-artboard-inspector`、`230-no-rail` 按新布局改过。
+  - e2e：`231-shapes`；`162-artboard-inspector`、`230-editor-layout` 按新布局改过。
   - 文案：编辑器 `rail.*`、`shape.*`、`insert.label`（「添加」）、`frame.*`、`layers.mainPhoto`、`layers.mainPhotoHint`、`layers.marks.main`、`layers.selected`、`text.addHandwriting`、`text.depth.*`。
 - R6 加的（已做；后门改成说文档自己的节点）：
   - `getState()`：`photo`（照片节点）和 `board`（画板），都不带 `children`；`frame` 是存着的模板实例，隐藏的也给，没有时是 null；`leaves` 是上一次渲染看得见的图层，最底下的在前，每一项是看见的节点，另带 `kind`（`"element"` 模板的、`"own"` 用户放在画板上的、`"attached"` 附着在照片上的）、`element`、`template`、`picture`（画它的图是 `"data"` 还是 `"path"`，没有是 null）和 `box`（画板的比例）。`data:` URL 不在里面。`displayLayers`、`attachedLayers`、`artboardLayers` 照旧。
@@ -1920,7 +1920,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
 
 通用要求（AGENTS.md）：每个 PR 在前一个合并后从 main 切出，不堆叠，一个分支一件事；在自己的 `.claude/worktrees/<名字>` 里做（不放 scratchpad），先链接 `node_modules`、`native/bin`、`native/exiftool`、深度模型；完成前跑 `npm run check` 和列出的 e2e（渲染端改动后先 `cd apps/desktop && npm run build`），PR 描述写明跑了哪些命令、输出是什么；新的用户可见行为都有 e2e；现有 spec 因有意的行为变化而改时在 PR 里说明，绝不为变绿放宽；改默认值或既有行为要在 PR 里明说；所有新文案进 `src/i18n/locales/en/` 和 `zh-CN/`；改了 Swift 工具要 `npm run build:native`（用 Xcode 工具链），改了主进程或 sidecar 要提醒重启 dev。
 
-新 e2e spec 写成 `NNN-名字.spec.js`，动手时取 main 上下一个空号（main 到 #549 最大的是 160（`160-import-refresh-window`）；U2 加 `161-instance-overrides`、`162-artboard-inspector`（U2 的计划写的 160 被 #549 先占了），它合并以后下一个是 163，#555 又先占了 163（`163-video-share-hover`），R3 加的是 `164-split-artboard`，下一个是 165；R4 动手时 165 到 172 已被 main 占了，加的是 `173-preview-export-parity`，R4 合并 main（770704fc）时 main 最大的是 `178-audio`，再合并 main（ce001412，main 在 b59080e5）时最大的是 `183-editor-steady-animations`（179 到 183 都是 main 加的）；RC1 加的是 218 到 221；U3 加的是 `222-groups-and-reparent`、`223-several-layers-transform`、`224-detach-frame`、`225-groups-recipe`，main 在那期间也加了 `222-catalog-history` 和 `223-catalog-sources`，下一个是 226；U4 加的是 `229-repaint-source-version`、`227-cutout-layer`、`228-save-as-new-version`，下一个是 229；U6 加的是 `230-no-rail`；R6 加的是 `235-hidden-and-waiting`（231 到 234 是 main 在那期间加的），下一个是 236；编号有重的，78、80、103、115、123、139、173、177、184、185、222、223、224、230 都不止一份，取号只看最大的；web 端最大的是 `e2e-web/15-web-picture`，下一个 16）。
+新 e2e spec 写成 `NNN-名字.spec.js`，动手时取 main 上下一个空号（main 到 #549 最大的是 160（`160-import-refresh-window`）；U2 加 `161-instance-overrides`、`162-artboard-inspector`（U2 的计划写的 160 被 #549 先占了），它合并以后下一个是 163，#555 又先占了 163（`163-video-share-hover`），R3 加的是 `164-split-artboard`，下一个是 165；R4 动手时 165 到 172 已被 main 占了，加的是 `173-preview-export-parity`，R4 合并 main（770704fc）时 main 最大的是 `178-audio`，再合并 main（ce001412，main 在 b59080e5）时最大的是 `183-editor-steady-animations`（179 到 183 都是 main 加的）；RC1 加的是 218 到 221；U3 加的是 `222-groups-and-reparent`、`223-several-layers-transform`、`224-detach-frame`、`225-groups-recipe`，main 在那期间也加了 `222-catalog-history` 和 `223-catalog-sources`，下一个是 226；U4 加的是 `229-repaint-source-version`、`227-cutout-layer`、`228-save-as-new-version`，下一个是 229；U6 加的是 `230-no-rail`（布局重排以后叫 `230-editor-layout`）；R6 加的是 `235-hidden-and-waiting`（231 到 234 是 main 在那期间加的），下一个是 236；编号有重的，78、80、103、115、123、139、173、177、184、185、222、223、224、230 都不止一份，取号只看最大的；web 端最大的是 `e2e-web/15-web-picture`，下一个 16）。
 
 做完的步骤（动手前要知道的、文件、测试、和原设计不同的）说的是做那一步时的样子。里面有些模块、测试和后门的字段后来没有了，大多是 R6 去掉的（过渡层、v1 图层的读写、`getState()` 里从 v1 推出来的字段、冻结的旧保存），去处见 R6 一节；现在的样子以第 3 到第 9 节为准。
 
@@ -2848,7 +2848,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 右边 300 宽，舞台比以前宽 84；面板占满高度，不再上下居中。
   - LUT 列表关掉再打开，搜索、展开的组、滚到哪里、缩略图都还在；方向键走过的 LUT 是它自己的一步，以前可能和接着做的事并成一步。等缩略图的格子是静止的灰底，以前会一闪一闪。
 - 测试：
-  - 新 e2e `230-no-rail`：不点工具栏做一遍原来的事，插入栏、Esc 的级数、按住的滑杆、从文件放图、每个面板控件的名字和 Tab；只裁剪、存盘的人编辑器不多载入、不多问。
+  - 新 e2e `230-no-rail`（现在的 `230-editor-layout`，按重排后的布局重写过）：不点工具栏做一遍原来的事，插入栏、Esc 的级数、按住的滑杆、从文件放图、每个面板控件的名字和 Tab；只裁剪、存盘的人编辑器不多载入、不多问。
   - 点工具栏的 spec 都改成经 `openTool`、`pickTool`、`insert` 进（意图不变）；因为行为变了而改的断言列在 PR 里。
   - 网页版的 spec、官网演示的导览（`src/demo/director.js`）和 `scripts/bench-editor` 跟着换入口；官网演示的封面图重做了三个功能的（`docs/assets/demo/*-{tools,ai,handwriting}.webp`）。
 - CI：Mac 那边的整套 e2e 展开着图层面板跑（`quality.yml` 的 `AFTERFRAME_E2E_LAYERS_PANEL: open`，2026-12-15 审查的 MH-4），Windows 照旧收起，两种都有人看着。
@@ -2928,7 +2928,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
   - 抠出来的主体默认没有描边，以前有一圈白的；用过的描边还记着。
   - 蒙层在形状的菜单里。形状以前只有它。
   - AI 手写字从文字的面板进，做好的换掉那一行字；以前在贴纸那一页，是另外加一个。
-- 测试：新 e2e `231-shapes`；`162-artboard-inspector`、`230-no-rail` 和别的 spec 按新的入口改（`e2e/helpers/app.js` 的 `pickTool`、`insert`，8.14）；新单测在各个新模块旁边。
+- 测试：新 e2e `231-shapes`；`162-artboard-inspector`、`230-editor-layout`（原来的 `230-no-rail`）和别的 spec 按新的入口改（`e2e/helpers/app.js` 的 `pickTool`、`insert`，8.14）；新单测在各个新模块旁边。
 
 ## 12. 风险
 

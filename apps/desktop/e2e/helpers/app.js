@@ -372,7 +372,7 @@ function atCiWindow(ctx, check) {
 }
 
 // The stage as wide as it gets, for a test that zooms far into it or counts its px: the open
-// layers panel leaves it 404 css px in CI's window. After the test, layersPanelAsLaunched.
+// layers panel leaves it 350 css px in CI's window. After the test, layersPanelAsLaunched.
 const wideStage = (window) => leaveLayersPanel(window, "collapsed");
 const layersPanelAsLaunched = (window) => leaveLayersPanel(window, DEFAULT_LAYERS_PANEL);
 // As the user left it: at once in an open editor (whose method it is), and for the next photo.

@@ -7,7 +7,7 @@ import HeaderPopover from "./HeaderPopover";
 
 const effects = vi.hoisted(() => []);
 vi.mock("react", async (original) => ({
-  ...(await original()), ...(await import("../../../testing/hookHost")).hooks, useLayoutEffect: (run) => { effects.push(run); },
+  ...(await original()), ...(await import("../../../testing/hookHost")).hooks, useLayoutEffect: (run, deps) => { effects.push({ run, deps }); },
 }));
 vi.mock("react-dom", () => ({ createPortal: (element) => element }));
 const layer = vi.hoisted(() => ({ latest: null, byKeys: false }));
@@ -34,16 +34,19 @@ function popover({ left = 600, ...props } = {}) {
   });
   const buttonOf = () => elementsOf(host.tree).find((el) => el.type === "button").props;
   const card = () => elementsOf(host.tree).find((el) => el.props.role === "dialog")?.props ?? null;
-  // Drawn, its effects run, and drawn again as they leave it.
+  // Drawn, its effects run, and drawn again as they leave it. What is hidden takes no focus.
+  const shownOnes = () => (card().style.visibility === "visible" ? controls : controls.map(() => ({ focus() {} })));
+  let ran = []; // what each effect ran for last
   const settle = () => {
-    for (let i = 0; i < 2; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
+      effects.length = 0;
       host.render();
       buttonOf().ref.current = button;
-      if (card()) card().ref.current = { querySelector: () => controls[0], querySelectorAll: () => controls };
-      effects.splice(0).slice(-1).forEach((run) => run());
+      if (card()) card().ref.current = { querySelector: () => shownOnes()[0], querySelectorAll: () => shownOnes() };
+      const due = effects.map(({ run, deps }, i) => (deps.some((dep, at) => dep !== ran[i]?.[at]) ? run : null));
+      ran = effects.map(({ deps }) => deps);
+      due.forEach((run) => run?.());
     }
-    host.render();
-    effects.length = 0;
   };
   const press = (byKeys = false) => {
     layer.byKeys = byKeys;

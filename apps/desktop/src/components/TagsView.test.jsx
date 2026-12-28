@@ -68,7 +68,7 @@ describe("a tag's row", () => {
 
   it("says how many photos have it in a number, and in words where it is rested on or read out", async () => {
     const { rowOf } = await page();
-    const count = (name) => rowOf(name).filter((el) => el.props["aria-label"]).map(({ props }) => [props.children, props.title, props["aria-label"]]);
+    const count = (name) => rowOf(name).filter((el) => el.type === "span" && el.props["aria-label"]).map(({ props }) => [props.children, props.title, props["aria-label"]]);
     expect([count("fog"), count("Kyoto")]).toEqual([[[1280, "tags.photos 1280", "tags.photos 1280"]], [[1, "tags.photos 1", "tags.photos 1"]]]);
     for (const { tags } of [enNav, zhNav]) expect(Object.entries(tags).filter(([key]) => /^photos(_|$)/.test(key)).every(([, words]) => words.includes("{{count}}"))).toBe(true);
   });

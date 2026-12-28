@@ -19,7 +19,7 @@ const dataUrl = (bytes) => `data:image/png;base64,${bytes.toString("base64")}`;
 const assetOf = (bytes, ext = "png") => ({ kind: "asset", sha1: sha1(bytes), ext });
 
 // A library, a folder of the user's, one that is nobody's business, and what the app has.
-async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {}) {
+async function setup(t, { transcodeToJpeg = async () => null, hasDb = true, platform = process.platform } = {}) {
   t.mock.method(console, "warn", () => {});
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "af-edit-assets-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
@@ -60,7 +60,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg,
     getUserDataPath: () => userData,
-    dialogs, t: () => (key) => key,
+    dialogs, platform, nativeBin: dir, t: () => (key) => key,
   });
   const doc = structuredClone(EXAMPLES.framed);
   doc.sources.s1 = { ...doc.sources.s1, path: photo, fingerprint: null, orientation: 1 };
@@ -413,12 +413,24 @@ test("a picture chosen for the artboard is the library's from then on, whatever 
   const [options] = picking.asked;
   assert.equal(options.title, "dialog.layerImageTitle");
   assert.deepEqual(options.properties, ["openFile"]);
-  assert.deepEqual(options.filters[0].extensions, ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif",
-    ...(process.platform === "darwin" ? ["jxl"] : [])]);
   // The dialog opens the next time where it was used last.
   assert.deepEqual([options.defaultPath, picking.asked[1].defaultPath], [undefined, path.join(dir, "private")]);
   picking.filePaths = [];
   assert.equal(await call("pick-layer-image"), null);
+});
+
+test("a JPEG XL can be chosen where the computer decodes it, on macOS 14 and later", async (t) => {
+  const release = t.mock.method(os, "release", () => "23.0.0");
+  const offered = async (platform, version) => {
+    release.mock.mockImplementation(() => version);
+    const { call, picking } = await setup(t, { platform });
+    await call("pick-layer-image");
+    return picking.asked[0].filters[0].extensions;
+  };
+  const all = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
+  assert.deepEqual(await offered("darwin", "23.0.0"), [...all, "jxl"]);
+  assert.deepEqual(await offered("darwin", "22.6.0"), all);
+  assert.deepEqual(await offered("win32", "10.0.26100"), all);
 });
 
 test("a picture chosen is what media:// shows of a HEIC; one that can't be read has a name and no path", async (t) => {

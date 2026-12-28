@@ -42,7 +42,7 @@
     "noMatch": "没有匹配「{{query}}」的贴纸",
     "noStickers": "暂无贴纸",
     "tryDifferent": "换个搜索词试试。",
-    "emptyHint": "在编辑器里打开照片，点「抠出主体」。",
+    "emptyHint": "在编辑器里打开照片，点「抠图」。",
     "reveal": "在访达中显示",
     "deleteSticker": "删除贴纸",
     "selectSticker": "选择一个贴纸",

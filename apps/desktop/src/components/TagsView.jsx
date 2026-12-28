@@ -253,7 +253,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 <span className="text-[11px] tabular-nums text-muted3">{items.length}</span>
                 {group && !group.ai_fill && <span className="rounded border border-border/60 px-1 text-[9.5px] text-muted2" title={t("tags.aiOff")}>{t("tags.aiOffShort")}</span>}
                 {group ? (
-                  <button type="button" data-tags-group-menu={group.group_id} className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text" onClick={(e) => openMenu("group", group.group_id, e)}>
+                  <button type="button" data-tags-group-menu={group.group_id} aria-label={t("tags.more")} className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text" onClick={(e) => openMenu("group", group.group_id, e)}>
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </button>
                 ) : (
@@ -318,7 +318,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                       {/* The menu's button comes where the count is, so that no room is kept for it. */}
                       <span className="relative -ml-1 min-w-[18px] shrink-0 text-right">
                         <span className="text-[11px] tabular-nums text-muted2 transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0" title={photos} aria-label={photos}>{entry.count}</span>
-                        <button type="button" data-tag-menu={entry.tag} className={cx("absolute right-0 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted3 hover:text-text", ON_ROW)} onClick={(e) => openMenu("tag", entry.tag, e)}>
+                        <button type="button" data-tag-menu={entry.tag} aria-label={t("tags.more")} className={cx("absolute right-0 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted3 hover:text-text", ON_ROW)} onClick={(e) => openMenu("tag", entry.tag, e)}>
                           <MoreHorizontal className="h-3.5 w-3.5" />
                         </button>
                       </span>

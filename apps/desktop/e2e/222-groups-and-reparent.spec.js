@@ -424,7 +424,7 @@ test("the row's menu does the same; greyed, it says why; of one on the photo and
   expect(await undoable(() => choose(group, "ungroup"))).toEqual(["a", "b"]);
 
   await expand("frame");
-  for (const [id, why] of [["photo", "The photo can’t be grouped"], ["frame", "Detach the frame first"], ["frame/model", "Detach it from the frame first"]]) {
+  for (const [id, why] of [["photo", "The photo and the artboard can’t be grouped"], ["frame", "Detach the frame first"], ["frame/model", "Detach it from the frame first"]]) {
     await openMenu(id);
     await expect(menuItem("group")).toBeDisabled();
     await expect(menuItem("group")).toHaveAttribute("title", why);

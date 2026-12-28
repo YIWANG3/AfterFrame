@@ -40,8 +40,12 @@ export default function HeaderPopover({ label, className, title, testId, align =
     const button = buttonRef.current.getBoundingClientRect();
     const left = align === "center" ? (button.left + button.right - width) / 2 : button.right - width;
     setAt({ left: Math.min(Math.max(MARGIN, left), window.innerWidth - width - MARGIN), top: button.bottom + 6 });
-    if (areKeysRef.current) cardRef.current?.querySelector(FOCUSABLE)?.focus();
   }, [isOpen, align, width]);
+  // Once it is shown: what is hidden takes no focus.
+  const isShown = isOpen && at !== null;
+  useLayoutEffect(() => {
+    if (isShown && areKeysRef.current) cardRef.current.querySelector(FOCUSABLE)?.focus();
+  }, [isShown]);
 
   return (
     <>

@@ -47,7 +47,7 @@ const sameIds = (a, b) => a === b || (a.size === b.size && [...a].every((id) => 
  *   usedRepaint: the repaint page has been open in this opening
  *   The rest say whether they switched:
  *   toProperties(): the panel of what is selected
- *   openMode(mode), openPage(key)
+ *   openMode(mode), openPage(key): from a page of the photo's, with what was selected before it
  *   back({ button }): out of a page or a mode; given the button pressed where that goes with
  *     what it closes. What was selected before a page of the photo's is again
  *   pick(ids | (selected) => ids): the layers panel's: selected, and their panel shown
@@ -96,14 +96,16 @@ export function useRightCard({ owner, opensIn, photoId, selectedIds, setSelected
   // The keys' focus stays on the button that opens: it is there still.
   function openMode(mode) {
     if (!lands(mode)) return false;
-    if (cardRef.current.mode !== mode) set({ mode, page: null });
+    const { mode: from, page } = cardRef.current;
+    if (PHOTO_PAGES.has(page?.key)) select(page.before);
+    if (from !== mode) set({ mode, page: null });
     return true;
   }
   function openPage(key) {
     if (!lands(key)) return false;
     const { page } = cardRef.current;
     const before = PHOTO_PAGES.has(page?.key) ? page.before : selectedRef.current;
-    if (PHOTO_PAGES.has(key)) select(keeps(key, before) ? before : new Set([photoId]));
+    select(PHOTO_PAGES.has(key) && !keeps(key, before) ? new Set([photoId]) : before);
     set({
       mode: "properties",
       page: { key, ids: selectedRef.current, before },

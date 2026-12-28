@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("../sharp");
 const { throughTemp } = require("../atomicReplace");
+const { capabilitiesHere } = require("../capabilities");
 const { createRecipeReader, fingerprintOf, isWhole, withLuts } = require("../editRecipes");
 const { withCatalog } = require("./guard");
 const { personalLogosIn } = require("./frameTemplates");
@@ -172,10 +173,8 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
 }
 
 // What the editor can draw and a saved edit can keep: no RAW, which media:// does not show,
-// and no BMP, which sharp can't read.
-const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif",
-  // Only macOS decodes it.
-  ...(process.platform === "darwin" ? ["jxl"] : [])];
+// and no BMP, which sharp can't read. JPEG XL where this computer decodes it (capabilities.js).
+const layerImageExtensions = ({ jxl = true }) => ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif", ...(jxl ? ["jxl"] : [])];
 
 // media:// shows a TIFF as a JPEG, which has no transparency: one that has some is taken as it
 // is. A photo stays the JPEG, as a PNG of it would be many times that.
@@ -191,12 +190,12 @@ async function chosenBytes(file, transcodeToJpeg) {
  * chosen again after it was changed. `name` is that file's; no path: it can't be read, or
  * with `reason` "not_kept", the library can't be written to.
  */
-function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
+function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, extensions, t }) {
   return async function pickLayerImage(event) {
     const { canceled, filePaths: [file] = [] } = await dialogs.showOpenDialogFor(event, {
       title: t()("dialog.layerImageTitle"),
       properties: ["openFile"],
-      filters: [{ name: "Images", extensions: LAYER_IMAGE_EXTENSIONS }],
+      filters: [{ name: "Images", extensions }],
       ...dialogs.pickerStart("layerImage"),
     });
     if (canceled || !file) return null;
@@ -223,7 +222,7 @@ function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
 
 // → { prepareEditRecipe, getEditRecipe } for the agents' tools as well. What the features
 // register is asked for when it is used: they come after this.
-function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath, dialogs, t }) {
+function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath, dialogs, platform, nativeBin, t }) {
   const { versionOf } = heldOriginals;
   const personalLogos = () => personalLogosIn(getUserDataPath());
   const luts = () => services.luts;
@@ -236,7 +235,7 @@ function register({ ipcMain, catalog, commands, services, heldOriginals, media, 
   }));
 
   ipcMain.handle("workspace:pick-layer-image", withCatalog(catalog.state, null, createLayerImagePicker({
-    catalogPath: catalog.path, transcodeToJpeg, dialogs, t,
+    catalogPath: catalog.path, transcodeToJpeg, dialogs, extensions: layerImageExtensions(capabilitiesHere(platform, nativeBin)), t,
   })));
   ipcMain.handle("workspace:prepare-edit-recipe", (_event, request) => prepareEditRecipe(request));
   ipcMain.handle("workspace:get-edit-recipe", (_event, assetId) => getEditRecipe(assetId));

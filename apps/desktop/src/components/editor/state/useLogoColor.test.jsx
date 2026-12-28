@@ -80,11 +80,11 @@ describe("what a logo's colour is", () => {
     expect(["mine", "cat", "nothing"].map(colorOf)).toEqual([null, null, null]);
   });
 
-  it("is a camera's as it is seen, dark where nothing says another, and not chosen", () => {
+  it("is a camera's as it is seen, its brand's where nothing says another, and not chosen", () => {
     open().margins({ bottom: 0.4 }).fill(WHITE).add(ownLogo());
     expect(colorOf("cam")).toEqual({ chosen: null, color: "#141414", keepsOwn: false });
     edit.run((doc) => setLook(doc, "cam", { tint: undefined }, { ctx: edit.board.contextOf(doc) }));
-    expect(colorOf("cam").color).toBe("#141414");
+    expect(colorOf("cam").color).toBe("#cc0011");
   });
 
   it("is none of a mark in colours of its own, but of one that can be drawn in one", () => {
