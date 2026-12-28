@@ -21,8 +21,8 @@ export default function GeneralSettings({ theme = "dark", setTheme }) {
     let alive = true;
     const read = () => Promise.resolve(api.getUiScale?.()).then((v) => { if (alive && v) setUiScaleState(Number(v)); }).catch(() => {});
     read();
-    // ⌘= / ⌘- / ⌘0 change the zoom from the menu while this row is open; a
-    // zoom change resizes the page, so re-read it then.
+    // View ▸ Interface Scale changes the zoom while this row is open; a zoom
+    // change resizes the page, so re-read it then.
     window.addEventListener("resize", read);
     return () => { alive = false; window.removeEventListener("resize", read); };
   }, []);

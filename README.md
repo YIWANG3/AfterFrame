@@ -59,7 +59,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Room on the disk**: imports and background jobs pause when the catalog's drive is nearly full and go on once space is freed, and saves and exports check the destination first. Settings → Library → Cache & storage shows what a catalog takes on disk
 - **Local models**: Settings → Local Models lists the models that run on your computer. Face recognition, scene depth and text recognition come with the app; pet recognition (about 40 MB) and search by description (191 MB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
 - Bilingual interface (English / 简体中文) — switch live in Settings → General
-- **Interface scale** from 80 % to 125 % for the whole window, in Settings → General or with ⌘= / ⌘- / ⌘0 (Ctrl on Windows)
+- **Interface scale** from 80 % to 125 % for the whole window, in Settings → General or View → Interface Scale
 - **Keyboard shortcuts you can rebind** in Settings → Shortcuts, the menu's included
 - Tools open on the settings you used last, after a restart too: text style, collage canvas and export, Split, LUT strength, AI styles, and the gallery's view and sort
 - **Backup & transfer** your settings to another Mac — AI provider configs, API keys and app preferences export to one passphrase-encrypted file (Settings → General), since keychain-encrypted keys do not survive a plain copy of the settings file

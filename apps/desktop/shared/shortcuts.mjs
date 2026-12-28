@@ -73,6 +73,10 @@ export const SHORTCUT_ACTIONS = [
   { id: "view.map", group: "browse", scope: "gallery", defaults: ["KeyM"] },
   { id: "view.thumbLarger", group: "browse", scope: "gallery", defaults: ["Equal"] },
   { id: "view.thumbSmaller", group: "browse", scope: "gallery", defaults: ["Minus"] },
+  // The picture in front: the lightbox's, the editor's, or the grid's thumbnails.
+  { id: "photo.zoomIn", group: "browse", scope: "global", defaults: ["Mod+Equal"], menu: "view:zoom-in", desktop: true, yields: true },
+  { id: "photo.zoomOut", group: "browse", scope: "global", defaults: ["Mod+Minus"], menu: "view:zoom-out", desktop: true, yields: true },
+  { id: "photo.actualSize", group: "browse", scope: "global", defaults: ["Mod+Digit0"], menu: "view:actual-size", desktop: true, yields: true },
 
   { id: "lightbox.info", group: "lightbox", scope: "lightbox", defaults: ["KeyI"] },
   { id: "lightbox.proof", group: "lightbox", scope: "lightbox", defaults: ["Mod+KeyP"] },
@@ -86,9 +90,11 @@ export const SHORTCUT_ACTIONS = [
   { id: "catalog.open", group: "app", scope: "global", defaults: ["Mod+KeyO"], menu: "catalog:open", desktop: true },
   { id: "import.run", group: "app", scope: "global", defaults: ["Mod+KeyI"], menu: "import:start", desktop: true },
   { id: "view.refresh", group: "app", scope: "global", defaults: ["Mod+KeyR"], menu: "view:refresh", desktop: true },
-  { id: "view.zoomIn", group: "app", scope: "global", defaults: ["Mod+Equal"], menu: "view:zoom-in", desktop: true },
-  { id: "view.zoomOut", group: "app", scope: "global", defaults: ["Mod+Minus"], menu: "view:zoom-out", desktop: true },
-  { id: "view.zoomReset", group: "app", scope: "global", defaults: ["Mod+Digit0"], menu: "view:zoom-reset", desktop: true },
+  // The interface's scale (Settings ▸ General). These had ⌘= ⌘- ⌘0 until the photo's zoom took
+  // them (#778); the ids stay, as keys the user gave them are saved by id.
+  { id: "view.zoomIn", group: "app", scope: "global", defaults: [], menu: "view:ui-larger", desktop: true },
+  { id: "view.zoomOut", group: "app", scope: "global", defaults: [], menu: "view:ui-smaller", desktop: true },
+  { id: "view.zoomReset", group: "app", scope: "global", defaults: [], menu: "view:ui-reset", desktop: true },
   {
     id: "view.fullscreen", group: "app", scope: "global", menu: "toggle-fullscreen", desktop: true,
     defaults: { darwin: ["Mod+Ctrl+KeyF"], other: ["F11"] },

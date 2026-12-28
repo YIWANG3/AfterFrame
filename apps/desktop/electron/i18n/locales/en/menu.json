@@ -46,6 +46,10 @@
   "zoomIn": "Zoom In",
   "zoomOut": "Zoom Out",
   "actualSize": "Actual Size",
+  "uiScale": "Interface Scale",
+  "uiLarger": "Larger",
+  "uiSmaller": "Smaller",
+  "uiReset": "Reset to 100%",
   "toggleFullscreen": "Toggle Full Screen",
   "window": "Window"
 }

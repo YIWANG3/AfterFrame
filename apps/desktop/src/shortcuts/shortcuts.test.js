@@ -260,6 +260,21 @@ describe("shortcut bindings", () => {
     expect(sanitizeOverrides(stored, "darwin")).toEqual({ "editor.save": [], "app.settings": ["Mod+Comma"], "photo.addTags": ["Shift+ArrowLeft"] });
   });
 
+  it("⌘= ⌘- ⌘0 zoom the picture in front, and stay the interface scale's for who set them so", () => {
+    const keys = { "photo.zoomIn": ["Mod+Equal", "view:zoom-in", "="], "photo.zoomOut": ["Mod+Minus", "view:zoom-out", "-"], "photo.actualSize": ["Mod+Digit0", "view:actual-size", "0"] };
+    for (const platform of ["darwin", "win32"]) {
+      for (const [id, [binding, menu, key]] of Object.entries(keys)) {
+        expect(matchBinding(binding, ["global"], {}, platform)).toEqual({ id, advance: false });
+        expect(menuAccelerator(menu, {}, platform)).toBe(`CmdOrCtrl+${key}`);
+      }
+      // The interface scale's have none until the user gives them some.
+      for (const menu of ["view:ui-larger", "view:ui-smaller", "view:ui-reset"]) expect(menuAccelerator(menu, {}, platform)).toBeUndefined();
+    }
+    const kept = { "view.zoomIn": ["Mod+Equal", "Mod+Shift+Equal"] };
+    expect(menuAccelerator("view:ui-larger", kept, "darwin")).toBe("CmdOrCtrl+=");
+    expect(bindingsFor("photo.zoomIn", kept, "darwin")).toEqual([]);
+  });
+
   it("keeps only valid overrides, and an empty list means no keys", () => {
     const clean = sanitizeOverrides({
       "flag.pick": ["Shift+Mod+KeyK", "Mod+KeyK", "Mod+KeyC", "nonsense"],
