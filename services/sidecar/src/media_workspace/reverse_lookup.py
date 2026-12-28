@@ -1223,7 +1223,7 @@ def index_clip_file(connection, path: Path, kind: str, commit: bool = True) -> M
 # Image exports, RAWs, videos and audio share the "import an image folder" scan; the
 # batch loop branches by kind (videos skip RAW matching). The registry says
 # what counts.
-MEDIA_EXTENSIONS = formats.IMPORTABLE_EXTENSIONS
+MEDIA_EXTENSIONS = formats.IMPORTABLE_HERE
 
 
 def new_skip_counts() -> dict[str, Counter[str]]:

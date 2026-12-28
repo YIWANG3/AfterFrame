@@ -16,6 +16,9 @@ const { isSpaceError, requireSpace } = require("./diskSpace");
 const { EXPORT_FORMATS, familyOf, kindOf } = require("../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf } = require("../shared/saveQuality.mjs");
 
+// What sharp can't decode and the sidecar can.
+const SIDECAR_DECODES = new Set(["heif", "jxl"]);
+
 // Also notice a replacement with the same length and modification time.
 async function photoVersion(source) {
   const identity = await fileIdentity(source);
@@ -32,7 +35,7 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     const version = await photoVersion(source);
     if (!version) return { problem: "missing" };
     if (kindOf(source) === "raw") return { version, raw: true };
-    const heif = familyOf(source) === "heif";
+    const heif = SIDECAR_DECODES.has(familyOf(source));
     try {
       const meta = await sharp(source, { limitInputPixels: false }).metadata();
       if (meta.pages > 1 || (meta.format === "png" && await isAnimatedPng(source))) return { problem: "multiple" };
@@ -43,7 +46,7 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
         format: meta.format, upright: !meta.orientation || meta.orientation === 1,
       };
     } catch {
-      // A HEIC whose header Sharp cannot read still gets a full decode below.
+      // A HEIC or JPEG XL whose header Sharp cannot read still gets a full decode below.
       return heif ? { version, heif, alpha: true } : { problem: "decode" };
     }
   }
@@ -61,7 +64,8 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     }
     if (!info.heif) return use({ sourcePath: source });
     // Decode the full-size primary image once, including its own EXIF and
-    // profile. The same pillow-heif decoder ships on macOS and Windows.
+    // profile. The same pillow-heif decoder ships on macOS and Windows; JPEG
+    // XL is macOS's to decode (jxl_image.py).
     const home = getUserDataPath();
     await requireSpace(home);
     const dir = await fs.mkdtemp(path.join(home, "photo-export-"));

@@ -168,7 +168,9 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
 
 // What the editor can draw and a saved edit can keep: no RAW, which media:// does not show,
 // and no BMP, which sharp can't read.
-const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
+const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif",
+  // Only macOS decodes it.
+  ...(process.platform === "darwin" ? ["jxl"] : [])];
 
 // media:// shows a TIFF as a JPEG, which has no transparency: one that has some is taken as it
 // is. A photo stays the JPEG, as a PNG of it would be many times that.

@@ -90,7 +90,7 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
           <Button size="xs" variant="icon" aria-label={t("cancel")} onClick={close}><X size={15} /></Button>
         </div>
         <input type="file" hidden ref={picker} data-testid="reference-file"
-          accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heif,.heic,.avif"
+          accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heif,.heic,.avif,.jxl"
           onChange={(event) => {
             if (event.target.files.length) void search(event.target.files);
             event.target.value = "";
