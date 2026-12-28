@@ -219,6 +219,24 @@ test("Crop, the corners and the LUT are of the added picture that is selected, a
   expect(sameRaster(await expectColours(EDITED), made)).toBe(true);
 });
 
+test("View's zoom commands are of the picture that Crop is of, not of the photo's crop", async () => {
+  await open("green.png");
+  const { cropView } = await call("getView"); // the photo's
+  await addPicture();
+  await pickTool(page(), "crop");
+  const zoom = async () => Number(await inPanel("crop").getByRole("slider", { name: "Image scale" }).evaluate((el) => el.value ?? el.getAttribute("aria-valuenow")));
+  const menu = (id) => ctx.app.evaluate(({ Menu, BrowserWindow }, item) => {
+    Menu.getApplicationMenu().getMenuItemById(item).click(undefined, BrowserWindow.getAllWindows()[0]);
+  }, id);
+  const whole = await zoom();
+  await menu("view-zoom-in");
+  await expect.poll(zoom).toBeGreaterThan(whole * 1.2);
+  await menu("view-zoom-out");
+  await expect.poll(zoom).toBeCloseTo(whole, 2);
+  expect((await call("getView")).cropView).toEqual(cropView);
+  await page().getByTestId("crop-done").click();
+});
+
 test("an edited picture is the same in what is saved, in that opened again from the original, and in what that is saved as", async () => {
   test.setTimeout(120_000);
   await open("green.png");

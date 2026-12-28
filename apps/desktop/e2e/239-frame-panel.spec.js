@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, dismissToasts, expectSoundDocument, galleryCards, openEditorOn, panelOf,
+  launchApp, closeApp, closeEditor, dismissToasts, expectSoundDocument, galleryCards, openEditorOn, openTool, panelOf,
 } = require("./helpers/app");
 const { isCameraLogo, leafOf, nodeIn } = require("./helpers/document");
 const { crop, markCentroid, readRaw } = require("./helpers/pixels");
@@ -76,6 +76,52 @@ test.afterEach(async () => {
   }
 });
 test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
+
+// ── What the frame says of the photo ─────────────────────────────────────────
+
+const infoRows = () => panel().locator("[data-frame-info-row]").evaluateAll((rows) => rows.map((row) => row.querySelector("input, textarea")?.value ?? "a logo"));
+
+test("a text of two lines is typed over in one field to its end, and the frame stays", async () => {
+  await open();
+  await step(() => putOn("bar-id"));
+  await step(() => panel().locator("[data-frame-text]").click());
+  const field = panel().locator("[data-frame-info-row] :is(input, textarea):focus");
+  await expect(field).toHaveCount(1);
+  const id = await field.evaluate((el) => el.closest("[data-frame-info-row]").dataset.frameInfoRow);
+  await step(() => call("setLayerFields", [id], { text: "Kyoto\n2" }));
+  const words = panel().locator(`[data-frame-info-row="${id}"] textarea`);
+  await words.click();
+  await words.press("ControlOrMeta+End");
+  for (const left of ["Kyoto\n", "Kyoto", "Kyot"]) {
+    await page().keyboard.press("Backspace");
+    await expect(words).toHaveValue(left);
+    await expect(words).toBeFocused();
+  }
+  expect((await rendered()).leaves.some(({ template }) => template)).toBe(true);
+});
+
+test("a picture put in with the frame's panel open is what is selected: Backspace takes it, not the frame", async () => {
+  await open();
+  await step(() => putOn("bar-id"));
+  const file = path.join(dir, "added.png");
+  await sharp({ create: { width: 60, height: 40, channels: 3, background: INK } }).png().toFile(file);
+  await ctx.app.evaluate(({ dialog }, added) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [added] }); }, file);
+  const { selectedIds, leaves } = await step(() => page().getByTestId("insert-image").click());
+  expect(leaves.filter(({ id }) => selectedIds.includes(id))).toMatchObject([{ type: "image", template: null }]);
+  await step(() => page().keyboard.press("Backspace"));
+  const now = await rendered();
+  expect([now.leaves.some(({ id }) => id === selectedIds[0]), now.leaves.some(({ template }) => template)]).toEqual([false, true]);
+});
+
+test("the photo's info lists the same once the frame is detached, its things in a group", async () => {
+  await open();
+  await step(() => putOn("bar-id"));
+  const rows = await infoRows();
+  expect(rows.length).toBeGreaterThan(1);
+  await step(() => call("detachFrame"));
+  await openTool(page(), "frame");
+  await expect.poll(infoRows).toEqual(rows);
+});
 
 // ── The templates ────────────────────────────────────────────────────────────
 

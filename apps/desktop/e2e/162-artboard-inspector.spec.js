@@ -376,6 +376,18 @@ test("the export size: a long edge, one typed in, none past the photo's own, and
   await expectSizeSaid("1000 × 667");
   const typed = await readSaved(await saveTo("long-edge-1000.jpg"));
   expect([typed.width, typed.height]).toEqual([1000, 667]);
+  // Not entered: a press elsewhere, which closes the card, keeps it as well; Escape does not.
+  await openExport();
+  await step(async () => {
+    await window().getByTestId("export-px").fill("900");
+    await window().locator("[data-editor-viewport]").click({ position: { x: 320, y: 12 } });
+  });
+  await expect(exportCard()).toHaveCount(0);
+  await expectSizeSaid("900 × 600");
+  await openExport();
+  await window().getByTestId("export-px").fill("800");
+  await closeExport();
+  await expectSizeSaid("900 × 600");
 
   // Opened again, the photo is at its own size: a size is the edit's, not the editor's.
   await open();

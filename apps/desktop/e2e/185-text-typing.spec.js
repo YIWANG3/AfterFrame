@@ -1638,8 +1638,9 @@ test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls not
   expect({ ...places, panel: null }, "nothing else moved as it came").toEqual(bare);
   await still();
   // What is read of the stage: the view from the layers panel (where it is open) to the
-  // floating panel, which shows the text's sections while it is typed in.
-  const stage = { x: from - 100, y: view.y, width: places.panel[0] - 8 - (from - 100), height: view.height };
+  // floating panel, which shows the text's sections while it is typed in, short of that one's
+  // shadow (some 26 px): it is there while the text is selected, not before nor after.
+  const stage = { x: from - 100, y: view.y, width: places.panel[0] - 32 - (from - 100), height: view.height };
   const seen = await shot(stage);
   note(`21 before (dpr ${dpr})`, { ...places, white: whiteOf(seen), view, stage, line: zoomed });
   expect(whiteOf(seen), "its words seen").toBeGreaterThan(0);
