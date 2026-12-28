@@ -21,6 +21,7 @@ import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
 import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
+import Tip from "./lightbox/Tip";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
@@ -47,16 +48,17 @@ function OverlayButton({ children, className = "", ...props }) {
   );
 }
 
-function HeaderAction({ icon: Icon, label, shortcut, isBusy = false, ...props }) {
+// `tip`: what a press does now, where the name alone does not say.
+function HeaderAction({ icon: Icon, label, tip = label, shortcut, isBusy = false, ...props }) {
   return (
     <button
       type="button"
       aria-label={label}
-      title={shortcut ? [label, shortcut].join(" ") : label}
       aria-busy={isBusy || undefined}
       {...props}
     >
       {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+      <Tip label={tip} shortcut={shortcut} />
     </button>
   );
 }
@@ -999,7 +1001,7 @@ export default function Lightbox({
               <HeaderAction
                 icon={Contrast}
                 label={t("lightbox.monochrome")}
-                title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
+                tip={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
                 aria-pressed={monochrome}
                 onClick={() => setMonochrome((active) => !active)}
               />
@@ -1018,7 +1020,7 @@ export default function Lightbox({
               <HeaderAction
                 icon={Pin}
                 label={t("lightbox.pinControls")}
-                title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
+                tip={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
                 aria-pressed={controlsPinned}
                 onClick={() => {
                   if (controlsPinned) setControlsRevealed(true);

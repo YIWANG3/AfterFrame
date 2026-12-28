@@ -1022,11 +1022,25 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
    2px padding and its own). The keyboard's focus ring is drawn on the button's edge, so it is
    2px off the highlight, as it was when the highlight was the whole button. */
 .lightbox-tools button {
-  @apply grid h-9 w-9 place-items-center rounded-full bg-clip-content p-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white;
+  @apply relative grid h-9 w-9 place-items-center rounded-full bg-clip-content p-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white;
 }
 .lightbox-tools button:focus-visible { outline-offset: 0; }
 .lightbox-tools button:disabled { @apply cursor-default opacity-40 hover:bg-transparent; }
 .lightbox-tools button[aria-pressed="true"] { @apply bg-white/20 text-white; }
+/* A button's name and key, under it once the pointer has rested on it, and gone as it is
+   pressed. Its button's highlight fades with it; the tip itself takes no pointer. */
+.lightbox-tip {
+  @apply pointer-events-none invisible absolute left-1/2 top-full mt-2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] leading-4 text-white opacity-0;
+  background: rgb(28 28 31 / .96);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), 0 4px 12px rgb(0 0 0 / .4);
+}
+.lightbox-tip kbd { @apply font-sans text-white/55; }
+@media (hover: hover) {
+  html:not([data-touch]) .lightbox-tools button:hover:not(:active) > .lightbox-tip {
+    @apply visible opacity-100;
+    transition: opacity 80ms ease-out 250ms, visibility 0s 250ms;
+  }
+}
 .lightbox-tools [role="group"]::after {
   content: "";
   @apply mx-1 h-4 w-px bg-white/20;

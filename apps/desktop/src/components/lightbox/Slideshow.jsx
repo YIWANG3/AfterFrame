@@ -2,6 +2,7 @@ import { Pause, Play, RotateCcw, Square } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ownsKeys } from "../../ui/layers";
+import Tip from "./Tip";
 
 const DISPLAY_MS = 4000;
 const LOAD_TIMEOUT_MS = 15000;
@@ -49,19 +50,19 @@ export default function Slideshow({ show, onStart, onClose }) {
         <button
           type="button"
           aria-label={t("slideshow.stop")}
-          title={t("slideshow.stop")}
           onClick={onClose}
         >
           <Square className="h-3.5 w-3.5 fill-current" />
+          <Tip label={t("slideshow.stop")} />
         </button>
       )}
       <button
         type="button"
-        title={label}
         aria-label={label}
         onClick={show ? show.toggle : onStart}
       >
         <Icon className={ended ? "h-4 w-4" : "h-4 w-4 fill-current"} />
+        <Tip label={label} />
       </button>
     </div>
   );
