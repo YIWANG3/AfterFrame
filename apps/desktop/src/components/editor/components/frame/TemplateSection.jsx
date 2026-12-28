@@ -24,14 +24,13 @@ const rankOf = (template) => {
 /**
  * @param {object} props
  *   templates: the user's and the built-in ones, in order; thumbs: their pictures, by id
- *   cellAspect: a cell's width over its height
  *   current: the id of the template that is on, or null: none is
  *   isNaming, onNamed(name | null): a name being typed for the look to be saved under, and what
  *     came of it
  *   onApply(template), onClear(), onRename(id, name), onDuplicate(id, name), onDelete(id)
  */
 export default function TemplateSection({
-  templates = [], thumbs, cellAspect, current = null, isNaming = false, onNamed,
+  templates = [], thumbs, current = null, isNaming = false, onNamed,
   onApply, onClear, onRename, onDuplicate, onDelete,
 }) {
   const { t } = useTranslation("editor");
@@ -44,7 +43,6 @@ export default function TemplateSection({
       key={template.id}
       template={template}
       thumb={thumbs?.get?.(template.id)}
-      cellAspect={cellAspect}
       isOn={template.id === current}
       nameField={template.id !== renamed ? null : (
         <InlineEdit
@@ -68,9 +66,8 @@ export default function TemplateSection({
         type="button"
         aria-pressed={current === null}
         onClick={onClear}
-        style={{ aspectRatio: String(cellAspect || 0.8) }}
         className={[
-          "flex w-full items-center justify-center rounded-app bg-[var(--fill)] text-muted2 transition hover:bg-[var(--fill-2)]",
+          "flex aspect-square w-full items-center justify-center rounded-app bg-[var(--fill)] text-muted2 transition hover:bg-[var(--fill-2)]",
           current === null ? "ring-1 ring-inset ring-[rgb(var(--accent-color))]" : "",
         ].join(" ")}
       >

@@ -11,12 +11,12 @@ import MoreMenu from "./MoreMenu";
 
 /**
  * @param {object} props
- *   template; thumb: its picture, or none yet; cellAspect: a cell's width over its height
+ *   template; thumb: its picture, or none yet
  *   isOn: whether it is the one on
  *   nameField: the field its name is typed in, in the name's place, or null
  *   onApply(template), onRename(template), onDuplicate(id, name), onDelete(id)
  */
-export default function TemplateCell({ template, thumb, cellAspect, isOn = false, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
+export default function TemplateCell({ template, thumb, isOn = false, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
   const { t } = useTranslation("editor");
   const { id } = template;
   const isMine = isUserTemplate(template);
@@ -34,11 +34,10 @@ export default function TemplateCell({ template, thumb, cellAspect, isOn = false
         type="button" title={name}
         aria-current={isOn ? "true" : undefined}
         onClick={() => onApply?.(template)}
-        style={{ aspectRatio: String(cellAspect || 0.8) }}
-        // The picture fills the cell's box and is contained in it: a tall
-        // template (9:16, a camera held upright) shows whole, not cut.
+        // Square whatever the photo and the artboard are, so that nothing under the cells moves
+        // as the ratio changes; the picture shows whole in it, wide or tall.
         className={[
-          "relative block w-full shrink-0 overflow-hidden rounded-app bg-[var(--fill)] transition hover:bg-[var(--fill-2)]",
+          "relative block aspect-square w-full shrink-0 overflow-hidden rounded-app bg-[var(--fill)] transition hover:bg-[var(--fill-2)]",
           isOn ? "ring-1 ring-inset ring-[rgb(var(--accent-color))]" : "",
         ].join(" ")}
       >
