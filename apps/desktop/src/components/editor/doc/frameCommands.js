@@ -325,7 +325,7 @@ export function kindOfElement(component, key) {
     const saved = component.def.layers?.[Number(key.slice(1))];
     if (saved?.type === "overlay") return { type: "shape" };
     if (saved?.type === "shape") return { type: "shape", shape: saved.shape };
-    if (saved?.type === "sticker") return { type: "image", source: saved.logoRef ? { kind: "brand-logo" } : null };
+    if (saved?.type === "sticker") return { type: "image", source: saved.logoRef ? { kind: saved.logoRef.source === "personal" ? "personal-logo" : "brand-logo" } : null };
     return { type: "text", text: saved?.text ?? "" };
   }
   return { type: "text" };

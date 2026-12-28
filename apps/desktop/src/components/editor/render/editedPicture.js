@@ -10,7 +10,9 @@
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { lutOf } from "../doc/canvasCommands";
+import { areaOf, isEmpty, meet, wholePx } from "./areas";
 import { releaseCanvasImage } from "./canvasHelpers";
+import { CANVAS_LIMIT, fitFactor } from "./canvasLimit";
 import { photoRadiusPx } from "./frameBackdrop";
 
 const PREFIX = "edited:";
@@ -59,7 +61,8 @@ export const seenSizeOf = (look, size) => (look?.geometry && size?.w > 0 && size
 
 // ── Grades ───────────────────────────────────────────────────────────────────
 
-// The stage's are of a copy this long, px: a file's are of the whole picture.
+// The stage's are of a copy this long, px: a file's are of the whole picture, or of as much of it as
+// a canvas holds (canvasLimit.js).
 const STAGE_EDGE = 2048;
 // So many LUTs are kept of a picture: those the arrow keys go back and forth over. And beside
 // them the stage's of every LUT that a copy of it on the edit has (EditedPicture.hold).
@@ -85,10 +88,14 @@ export function gradePicturesWith(grade, { versionOf: version = () => null } = {
 export const lutVersionOf = (id) => versionOf(id);
 
 const listeners = new Set();
-/** A LUT's file is another version by now: who shows a picture with it asks for its grade again. */
+let replacedCount = 0;
+/** A LUT's file is another version by now, or one that was gone is back: who shows a picture with
+ *  it asks for its grade again, also where it could not be made. */
 export function lutsReplaced() {
+  replacedCount += 1;
   for (const listener of [...listeners]) listener();
 }
+const stateOf = (id) => `${versionOf(id)}|${replacedCount}`;
 export function onLutsReplaced(listener) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -99,10 +106,11 @@ const sizeOf = (picture) => ({ w: picture.naturalWidth, h: picture.naturalHeight
 async function graded(picture, id, full) {
   if (!grader) throw new Error("No LUT can be applied here");
   const { w, h } = sizeOf(picture);
-  const k = full ? 1 : Math.min(1, STAGE_EDGE / Math.max(w, h));
+  const k = full ? fitFactor({ w, h }, CANVAS_LIMIT) : Math.min(1, STAGE_EDGE / Math.max(w, h));
+  const px = full ? Math.floor : Math.round;
   const copy = document.createElement("canvas");
-  copy.width = Math.max(1, Math.round(w * k));
-  copy.height = Math.max(1, Math.round(h * k));
+  copy.width = Math.max(1, px(w * k));
+  copy.height = Math.max(1, px(h * k));
   const ctx = copy.getContext("2d");
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(picture, 0, 0, copy.width, copy.height);
@@ -207,8 +215,9 @@ export class EditedPicture {
   // The grade that was made for it, { version, canvas }: there for as long as this is, whoever
   // else asks for others of the picture.
   #own = null;
-  // The version of its LUT's file that could not be applied; undefined: none.
-  #failed = undefined;
+  // What there was of its LUT (stateOf) when it could not be applied: it is not tried again before
+  // that is another. null: it could be.
+  #failedAt = null;
   #isForFile = false;
 
   constructor(picture, look, load) {
@@ -241,7 +250,7 @@ export class EditedPicture {
   get isPending() {
     const { lut } = this.look;
     if (!lut || !(this.picture.naturalWidth > 0) || this.#grade) return false;
-    return this.#isForFile || this.#failed !== versionOf(lut.id);
+    return this.#isForFile || this.#failedAt !== stateOf(lut.id);
   }
 
   // What it is drawn with; null: without its LUT, which can't be applied.
@@ -262,14 +271,14 @@ export class EditedPicture {
     const { lut } = this.look;
     // All of a file is by one version of it.
     if (!lut || (this.#isForFile && this.#own)) return true;
-    const version = versionOf(lut.id);
+    const asOf = stateOf(lut.id);
     const hasIt = () => this.#own?.version === versionOf(lut.id); // asked for twice, the later one is here
     try {
       const made = await grade(this.picture, lut.id, full || this.#isForFile);
       if (!hasIt()) this.#own = made;
-      this.#failed = undefined;
+      this.#failedAt = null;
     } catch (error) {
-      this.#failed = version;
+      this.#failedAt = asOf;
       if (!hasIt()) this.#own = null;
       if (full || this.#isForFile) throw error;
       console.warn("[editedPicture] its LUT could not be applied:", error?.message || error);
@@ -308,20 +317,26 @@ export class EditedPicture {
       affine.translate(x, y), affine.scale(width / w, height / h),
       geometry ? makeFrames(geometry, { s1 }).M("S1", "S3") : affine.identity(),
     );
-    // Mixed on a canvas of its own: what is under it on ctx is not to be mixed in.
+    // Mixed on a canvas of its own: what is under it on ctx is not to be mixed in. Of what of it is
+    // on ctx's canvas: all of it can be larger than a canvas can be (layerCut.js).
     if (strength > 0 && strength < 1) {
+      const part = meet(wholePx([x, y, x + width, y + height]), wholePx(areaOf(ctx)));
+      if (isEmpty(part)) {
+        ctx.restore();
+        return;
+      }
       const mixed = document.createElement("canvas");
-      mixed.width = Math.max(1, Math.ceil(width));
-      mixed.height = Math.max(1, Math.ceil(height));
+      mixed.width = part[2] - part[0];
+      mixed.height = part[3] - part[1];
       const own = mixed.getContext("2d");
       own.imageSmoothingQuality = "high";
-      own.setTransform(...affine.toCanvas(affine.mul(affine.scale(mixed.width / width, mixed.height / height), affine.translate(-x, -y), toBox)));
+      own.setTransform(...affine.toCanvas(affine.mul(affine.translate(-part[0], -part[1]), toBox)));
       own.globalAlpha = 1 - strength;
       own.drawImage(picture, 0, 0, s1.w, s1.h);
       own.globalCompositeOperation = "lighter";
       own.globalAlpha = strength;
       own.drawImage(graded, 0, 0, s1.w, s1.h);
-      ctx.drawImage(mixed, x, y, width, height);
+      ctx.drawImage(mixed, part[0], part[1]);
       releaseCanvasImage(mixed);
     } else {
       ctx.transform(...affine.toCanvas(toBox));

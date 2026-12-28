@@ -156,6 +156,7 @@ export function useLutTool({
       try {
         const listed = await api.listLuts();
         const before = cachedLibrary?.revisions;
+        const had = new Set(cachedLibrary?.luts.map(({ id }) => id));
         const next = { ...listed, revisions: revisionsOf(listed.luts) };
         cachedLibrary = next;
         // A file replaced in place: its thumbnail is made again. A cell that had it asks
@@ -168,7 +169,8 @@ export function useLutTool({
         }
         pumpRef.current();
         setLibrary(next);
-        if ([...next.revisions].some(([id, revision]) => before?.get(id) !== revision)) lutsReplaced();
+        // Another version of one, or one that is back as it was (a drive plugged in again).
+        if (next.luts.some(({ id }) => !had.has(id) || before?.get(id) !== next.revisions.get(id))) lutsReplaced();
         return next;
       } catch (error) {
         console.warn("[lut] listing failed:", error?.message || error);
@@ -320,9 +322,10 @@ export function useLutTool({
 
   // ── graded preview ──────────────────────────────────────────────────────
   // Again for another version of the LUT's file, too: until that grade is there, the old
-  // one's stands in, as another LUT's does.
+  // one's stands in, as another LUT's does. And tried again once a LUT that was gone is back.
   const gradeKey = open && lutId && previewSource ? lutId : null;
   const gradeRevision = (gradeKey && library?.revisions?.get(gradeKey)) ?? null;
+  const isListed = !!library?.luts?.some(({ id }) => id === gradeKey);
   const made = gradeKey ? grades.get(previewSource, { id: gradeKey, revision: gradeRevision }) : null;
   const isFailed = failed?.key === gradeKey && failed?.revision === gradeRevision && failed?.source === previewSource;
   useEffect(() => {
@@ -346,7 +349,7 @@ export function useLutTool({
         setError(gradeKey, errorCode(error));
       });
     return () => { cancelled = true; };
-  }, [grades, gradeKey, gradeRevision, previewSource, setError]);
+  }, [grades, gradeKey, gradeRevision, isListed, previewSource, setError]);
   const grading = !!gradeKey && !made && !isFailed;
   // Switching from one LUT to another keeps showing the previous grade until
   // the new one is ready (~0.1 s), rather than flashing the ungraded photo in

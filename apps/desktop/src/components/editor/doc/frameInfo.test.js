@@ -3,9 +3,9 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
-import { componentFromBuiltin } from "./components";
+import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { applyTemplate, detachFrame } from "./frameCommands";
-import { frameInfoOf } from "./frameInfo";
+import { frameInfoOf, withKinds } from "./frameInfo";
 import { resolveArtboard } from "./layout";
 import { gathered } from "./nodeTree";
 import { blankDoc } from "./photoDoc";
@@ -27,5 +27,15 @@ describe("the frame's info", () => {
     expect(rows.length).toBeGreaterThan(1);
     expect(said(detached)).toEqual(rows);
     expect(said(gathered(detached, ["g"], createGroup({ id: "outer" })))).toEqual(rows);
+  });
+
+  it("says of a template's deleted elements which is a camera's logo: not one of the user's own", () => {
+    const logo = (logoRef) => ({ type: "sticker", logoRef, scale: 0.1, x: 0.5, y: 0.5 });
+    const template = {
+      id: "mine", name: "Mine", kind: "layers", version: 1, canvas: { pad: { top: 0, right: 0, bottom: 0.2, left: 0 } },
+      layers: [logo({ source: "personal", id: "sig" }), logo({ source: "brand", make: "Canon" }), { type: "text", text: "Shot on film" }],
+    };
+    const doc = applyTemplate(blankDoc({ s1: { w: 6000, h: 4000 } }), componentFromUserTemplate(template), { exif });
+    expect(withKinds(doc, ["l0", "l1", "l2"].map((key) => ({ key }))).map(({ isLogo }) => isLogo)).toEqual([false, true, false]);
   });
 });

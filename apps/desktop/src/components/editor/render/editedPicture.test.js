@@ -123,6 +123,7 @@ function canvas(name = "copy") {
     rect: (x, y, w, h) => { path = [x, y, w, h, 0]; },
     roundRect: (x, y, w, h, r) => { path = [x, y, w, h, r]; },
     clip: () => { now = { ...now, clip: path }; },
+    getTransform: () => { const [a, b, c, d, e, f] = affine.toCanvas(now.matrix); return { a, b, c, d, e, f }; },
     transform: (...m) => multiply(fromCanvas(m)),
     setTransform: (...m) => { now = { ...now, matrix: fromCanvas(m) }; },
     drawImage: (of, x, y, w = of.width, h = of.height) => {
@@ -133,6 +134,7 @@ function canvas(name = "copy") {
     set globalCompositeOperation(mode) { now = { ...now, mode }; },
   };
   const el = { name, width: 300, height: 150, drawn, getContext: () => ctx, isLevel: () => saved.length === 0 };
+  ctx.canvas = el;
   return el;
 }
 const pictureOf = (width = 900, height = 300) => ({ name: "picture", complete: true, naturalWidth: width, naturalHeight: height, width, height });
@@ -241,12 +243,30 @@ describe("a picture with its edits", () => {
     expect([canvases.length - before, more]).toEqual([1, []]);
     const mixed = canvases.at(-1);
     expect(whole).toMatchObject({ of: "copy", alpha: 1, mode: "source-over", clip: [40, 20, 200.4, 100, expect.any(Number)] });
-    near(whole.corners, [[40, 20], [240.4, 20], [40, 120]]);
+    near(whole.corners, [[40, 20], [241, 20], [40, 120]]); // whole px, cut to the box by the clip
     expect(mixed.drawn.map(({ of, alpha, mode, on }) => [of, alpha, mode, on])).toEqual([
       ["picture", 0.7, "source-over", [201, 100]], ["by a", 0.3, "lighter", [201, 100]],
     ]);
     expect(mixed.drawn[1].corners).toEqual(mixed.drawn[0].corners);
     expect([mixed.width, mixed.height]).toEqual([0, 0]); // and let go of
+  });
+
+  it("mixed so takes a canvas of what of it is on the one it is drawn on, however large it is", async () => {
+    const it = graded(pictureOf(), "a", 0.6);
+    await made(it.ready());
+    const target = canvas("target"); // 300 × 150, and moved, as one that is cut out of a layer's
+    const ctx = target.getContext();
+    ctx.setTransform(1, 0, 0, 1, -5000, -2000);
+    const box = { x: 100, y: 0, width: 30000, height: 10000 };
+    it.draw(ctx, box);
+    const [[part], mixed] = [target.drawn, canvases.at(-1).drawn];
+    near(part.corners, [[0, 0], [300, 0], [0, 150]]);
+    expect(mixed.map(({ of, alpha, on }) => [of, alpha, on])).toEqual([["picture", 0.4, [300, 150]], ["by a", 0.6, [300, 150]]]);
+    near(mixed[0].corners, [[-4900, -2000], [25100, -2000], [-4900, 8000]]);
+    // None of it is on the canvas: none is made.
+    const before = canvases.length;
+    it.draw(ctx, { ...box, x: 5300 });
+    expect([target.drawn.length, canvases.length, target.isLevel()]).toEqual([1, before, true]);
   });
 
   it("has its shape asked for alone without its LUT, in its crop and its corners", async () => {
@@ -438,6 +458,33 @@ describe("a picture's grades", () => {
     expect(it.isPending).toBe(true);
     await made(it.ready());
     expect(shownOf(it)).toEqual(["by a3"]);
+  });
+
+  it("that could not be made are asked for again once the LUT is back, its file as it was", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const it = graded(pictureOf(), "a");
+    const asked = it.ready();
+    await Promise.resolve();
+    gradings.shift().fail();
+    await asked;
+    expect([it.isPending, shownOf(it)]).toEqual([false, ["picture"]]);
+    lutsReplaced();
+    expect(it.isPending).toBe(true);
+    await made(it.ready());
+    expect(shownOf(it)).toEqual(["by a"]);
+  });
+
+  it("for a file are of all of a picture that a canvas holds, and of as much of a larger one as it does", async () => {
+    const [w, h] = [21200, 14200]; // past 268,435,456 px
+    const it = graded(pictureOf(w, h), "a").forFile();
+    const asked = it.ready({ full: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    const [{ size: [width, height] }] = gradings;
+    expect(width * height).toBeLessThanOrEqual(16384 * 16384);
+    expect(width * height).toBeGreaterThan(16384 * 16384 * 0.999);
+    expect(width / height).toBeCloseTo(w / h, 3);
+    await made(asked);
   });
 
   it("are asked for by who listens for a LUT's file to be replaced, until they no longer do", () => {

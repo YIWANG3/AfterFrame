@@ -13,6 +13,7 @@ import { isLine } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { cornerRadii, cornersOf, lineStrokes, shapeSize, strokeOf } from "../shapes";
 import { GRADIENT_ANGLE } from "../textState";
+import { areaOf, grown, isEmpty, meet, wholePx } from "./areas";
 import { angledGradientAbout, hexToRgba, releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
 import { shadowReach, stickerShadows } from "./layerShadows";
 import { textFill } from "./layerRaster";
@@ -118,17 +119,6 @@ function paint(ctx, layer, W, px, py) {
   }
   ctx.restore();
 }
-
-// What of the context's own px there are, in the px it is drawn in now: a group's canvas is
-// drawn on in the stage's (moved, and nothing else).
-function areaOf(ctx) {
-  const { e = 0, f = 0 } = ctx.getTransform?.() ?? {};
-  return [-e, -f, ctx.canvas.width - e, ctx.canvas.height - f];
-}
-const grown = ([x0, y0, x1, y1], by) => [x0 - by, y0 - by, x1 + by, y1 + by];
-const wholePx = ([x0, y0, x1, y1]) => [Math.floor(x0), Math.floor(y0), Math.ceil(x1), Math.ceil(y1)];
-const meet = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
-const isEmpty = ([x0, y0, x1, y1]) => !(x1 > x0 && y1 > y0);
 
 // `draw(c, x, y)` on a canvas of its own as large as `cut` (whole px of ctx), its corner at x, y.
 function apart(ctx, cut, draw) {

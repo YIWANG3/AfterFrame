@@ -61,7 +61,7 @@ export function frameInfoOf(doc, layout) {
 }
 
 /** The template's deleted elements (frameCommands.deletedElementsOf's), each with what it is:
- *  { key, label, token, isLogo }. */
+ *  { key, label, token, isLogo }, `isLogo`: a camera's, not one of the user's own. */
 export function withKinds(doc, removed) {
   const component = componentOf(doc);
   return removed.map((element) => ({

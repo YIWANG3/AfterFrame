@@ -917,6 +917,23 @@ describe("the grade that is asked for", () => {
     expect([tool.gradeCurrent, tool.shown, tool.errors.m]).toEqual([true, true, undefined]);
   });
 
+  it("one that could not be made, its LUT being gone, is made once that is back as it was, on the photo and on an added picture", async () => {
+    await listed(["d", "v1"]);
+    await listed(); // its drive is unplugged
+    await use("d");
+    await fail("d");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const picture = new EditedPicture({ complete: true, naturalWidth: 9, naturalHeight: 6, width: 9, height: 6 }, lookOfPicture(added("p", { id: "d", name: "D", strength: 1 })), async () => true);
+    vi.stubGlobal("document", { ...document, createElement: () => ({ getContext: () => ({ drawImage() {}, setTransform() {} }) }) });
+    pool.gradeCanvas.mockImplementationOnce(async () => { throw new Error("no such file"); });
+    await act(async () => { await picture.ready(); });
+    expect([tool.shown, tool.errors.d, picture.isPending]).toEqual([false, "failed", false]);
+    await listed(["d", "v1"]);
+    expect(picture.isPending).toBe(true);
+    await done("d");
+    expect([tool.gradeCurrent, tool.shown, tool.errors.d]).toEqual([true, true, undefined]);
+  });
+
   it("the library is read again where a grade read another version of a file than it has, while the editor is open", async () => {
     await listed(["s", "v1"]);
     await use("s");
