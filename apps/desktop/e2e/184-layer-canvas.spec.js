@@ -39,7 +39,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, insertText, openEditorOn, openTool, expectSoundDocument, sizeWindow, wideStage, layersPanelAsLaunched,
+  launchApp, closeApp, closeEditor, insertText, openEditorOn, openTool, expectSoundDocument, sizeWindow, atWindowSize, wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
 const { atPhoto, clearLayers, leafOf, putLayers: putNodes } = require("./helpers/document");
 const { captureElement } = require("./helpers/screenshot");
@@ -769,42 +769,54 @@ function inkOf(raw, area, is) {
 // file had a left-aligned block a whole block to the right of the stage's and a right-
 // aligned one to the left (alignOffsetX's sign, since c2fa1caa), and every line 0.06 to
 // 0.13 em higher. Each block's ink in its half of the output, in css px of the stage.
-// Across, this bites by about 142 css px. Up and down it bites in the default window only:
-// the lines drawn 0.068 em higher, about where C0 drew them, read 2.6 css px up there but
-// under 1.2 in CI's (DPR 1), inside the limit, where C1 itself reads up to 1.67. 28's
-// capitals hold the baseline.
-test("7: two lines aligned left and two aligned right: the stage's ink box against the file's within 2 css px", async () => {
+// Across, this bites by about 142 css px. Up and down the lines drawn 0.068 em higher, about
+// where C0 drew them, read 2.6 css px in the default window. 28's capitals hold the baseline.
+// The mean of the stage at five widths: the stage and the file each round the font's height and
+// each baseline to a whole px, and at DPR 1 what that comes to goes back and forth with the
+// width of the stage: over 34 windows 6 px apart, on Windows, between -1.24 and 2.31 css px at
+// one, between -0.14 and 1.52 in the mean of five.
+const WIDTHS = [0, 6, 12, 18, 24]; // px narrower than the window is
+test("7: two lines aligned left and two aligned right: the stage's ink box against the file's within 2 css px, over five widths of it", async () => {
   await open(photos.paper);
   await putLayers([
     text("left", { text: "Left\nside words", align: "left", fontWeight: 700, fillColor: MAGENTA, x: 0.3, y: 0.35 }),
     text("right", { text: "Right\nside words", align: "right", fontWeight: 700, fillColor: MAGENTA, x: 0.7, y: 0.7 }),
   ]);
-  const view = ctx.window.locator("[data-editor-viewport]");
-  const box = await view.boundingBox();
-  const shot = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const raw = { data: shot.data, width: shot.info.width, height: shot.info.height };
-  const k = raw.width / box.width;
-  const o = (await state()).outputRect;
   const file = path.join(tmp, "aligned.png");
   await backdoor("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
   const saved = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const fileRaw = { data: saved.data, width: saved.info.width, height: saved.info.height };
-  const f = o.width / fileRaw.width; // css px a file px
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const halves = { left: [0, 0.5], right: [0.5, 1] }; // each in its half of the output, across
+  const read = { left: [], right: [] };
+  const [width, height] = await (await ctx.app.browserWindow(ctx.window)).evaluate((win) => win.getSize());
+  for (const less of WIDTHS) {
+    await atWindowSize(ctx, [width - less, height], async () => {
+      await stageSettled();
+      const box = await view.boundingBox();
+      const shot = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const raw = { data: shot.data, width: shot.info.width, height: shot.info.height };
+      const k = raw.width / box.width;
+      const o = (await state()).outputRect;
+      const f = o.width / fileRaw.width; // css px a file px
+      for (const [id, half] of Object.entries(halves)) {
+        const stage = inkOf(raw, { x: Math.round((o.x + half[0] * o.width) * k), y: Math.round(o.y * k), w: Math.round(0.5 * o.width * k), h: Math.round(o.height * k) }, isMagenta);
+        const inFile = inkOf(fileRaw, { x: Math.round(half[0] * fileRaw.width), y: 0, w: Math.round(0.5 * fileRaw.width), h: fileRaw.height }, isMagenta);
+        expect(stage, `${id}: ink on the stage`).not.toBe(null);
+        expect(inFile, `${id}: ink in the file`).not.toBe(null);
+        read[id].push(Object.fromEntries(Object.keys(stage).map((s) => (
+          [s, inFile[s] * f - (stage[s] / k - (s === "left" || s === "right" ? o.x : o.y))]))));
+      }
+    });
+  }
   const problems = [];
-  for (const [id, half] of [["left", [0, 0.5]], ["right", [0.5, 1]]]) {
-    // Each in its half of the output, across.
-    const stage = inkOf(raw, { x: Math.round((o.x + half[0] * o.width) * k), y: Math.round(o.y * k), w: Math.round(0.5 * o.width * k), h: Math.round(o.height * k) }, isMagenta);
-    const inFile = inkOf(fileRaw, { x: Math.round(half[0] * fileRaw.width), y: 0, w: Math.round(0.5 * fileRaw.width), h: fileRaw.height }, isMagenta);
-    expect(stage, `${id}: ink on the stage`).not.toBe(null);
-    expect(inFile, `${id}: ink in the file`).not.toBe(null);
-    const css = {
-      stage: Object.fromEntries(Object.entries(stage).map(([s, v]) => [s, v / k - (s === "left" || s === "right" ? o.x : o.y)])),
-      file: Object.fromEntries(Object.entries(inFile).map(([s, v]) => [s, v * f])),
-    };
-    const apart = Object.fromEntries(Object.keys(css.stage).map((s) => [s, round(css.file[s] - css.stage[s])]));
-    note(`7 ${id}: the file's ink box from the stage's (css px)`, apart);
-    for (const [s, d] of Object.entries(apart)) if (Math.abs(d) > 2) problems.push(`${id}: ${s} ${d} css px apart`);
+  for (const [id, each] of Object.entries(read)) {
+    note(`7 ${id}: the file's ink box from the stage's at each width (css px)`, each.map((apart) => Object.values(apart).map((v) => round(v))));
+    for (const s of Object.keys(each[0])) {
+      const mean = round(each.reduce((sum, apart) => sum + apart[s], 0) / each.length);
+      if (Math.abs(mean) > 2) problems.push(`${id}: ${s} ${mean} css px apart`);
+    }
   }
   expect(problems).toEqual([]);
 });
