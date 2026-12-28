@@ -19,9 +19,9 @@ const NAME = "mt-1 truncate text-center text-[10px] leading-4";
 
 // The pair of compare buttons: side by side, one above the other. The one
 // whose layout is showing is lit and closes the compare; the other opens it
-// (or switches the layout). `name`: the version's. `disabled`: a file of the two
+// (or switches the layout). `name`: the version's; `afterPreview`: its small picture. `disabled`: a file of the two
 // is not there to show.
-function CompareButtons({ name, afterPath, disabled, compareState, onCompareChange }) {
+function CompareButtons({ name, afterPath, afterPreview, disabled, compareState, onCompareChange }) {
   const { t } = useTranslation("repaint");
   const comparing = compareState?.afterPath === afterPath;
   const layouts = [
@@ -40,7 +40,7 @@ function CompareButtons({ name, afterPath, disabled, compareState, onCompareChan
           )}
           aria-disabled={disabled || undefined}
           onClick={() => {
-            if (!disabled) onCompareChange(on ? null : { afterPath, layout, name });
+            if (!disabled) onCompareChange(on ? null : { afterPath, afterPreview, layout, name });
           }}
           aria-label={on ? t("exitCompare") : label}
           title={on ? t("exitCompare") : title}
@@ -122,7 +122,7 @@ function VersionCell({ row, name, said, isComing, title, onPress }) {
  *     use, or a repaint only the library has; its promise resolves when that is
  *     done, or given up. The one in use too: pressed while another is on its
  *     way, it is to be kept
- *   compareState, onCompareChange: the comparison that is showing: { afterPath,
+ *   compareState, onCompareChange: the comparison that is showing: { afterPath, afterPreview,
  *     layout: "side" | "stack", name }, what the version is called as it is asked
  *     for, or null
  */
@@ -182,6 +182,7 @@ export default function RepaintVersions({ rows, isMaking = false, onUse, compare
             <CompareButtons
               name={name}
               afterPath={path}
+              afterPreview={current.previewPath}
               disabled={!canCompare(current, rows[0])}
               compareState={compareState}
               onCompareChange={onCompareChange}

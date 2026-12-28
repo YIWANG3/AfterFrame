@@ -297,7 +297,7 @@ export default function EditorOverlay({
   // there is of it: a RAW can have another by and by, and any photo one that was made of it.
   const openingKey = openingOf({ output, source });
   const owner = open ? openingKey : null;
-  const [compareState, setCompareState] = useState(null); // { afterPath, layout: "side"|"stack", name? }
+  const [compareState, setCompareState] = useState(null); // { afterPath, afterPreview?, layout: "side"|"stack", name? }
   // What is selected, of the whole document, whatever picks it.
   const { selectedIds, setSelectedIds, selectLayers } = useLayerSelection({ doc: edit.doc, layout: editLayout });
   // What a group and several of them have in the right card.
@@ -2456,6 +2456,7 @@ export default function EditorOverlay({
         <BeforeAfterCompare
           beforePath={comparedWith}
           afterPath={compareState.afterPath}
+          previews={[source?.preview_path ?? source?.image_preview_path, compareState.afterPreview]}
           layout={compareState.layout}
           labels={[versionNameOf({ via: null }, t), compared ? versionNameOf(compared, t) : compareState.name]}
           onClose={() => setCompareState(null)}
