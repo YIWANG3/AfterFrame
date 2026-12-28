@@ -1779,7 +1779,6 @@ export default function EditorOverlay({
     templates: {
       list: frameTool.templates,
       thumbs: frameTool.thumbs,
-      cellAspect: frameTool.cellAspect,
       current: componentOf(edit.doc)?.id ?? null,
       onApply: applyFramePreset,
       onClear: clearFramePreset,

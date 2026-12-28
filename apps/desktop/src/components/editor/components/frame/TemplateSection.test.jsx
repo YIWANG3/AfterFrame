@@ -24,7 +24,7 @@ function section(props = {}) {
   const calls = [];
   const record = (name) => (...args) => { calls.push([name, ...args]); };
   const host = hookHost(TemplateSection, {
-    templates: TEMPLATES, thumbs: new Map(), cellAspect: 1,
+    templates: TEMPLATES, thumbs: new Map(),
     onApplyPreset: record("apply"), onClearPreset: record("clear"), onSaveTemplate: record("save"),
     onRenameTemplate: record("rename"), onDuplicateTemplate: record("duplicate"), onDeleteTemplate: record("delete"),
     onRestoreAll: record("restoreAll"), onRestoreRemoved: record("restoreRemoved"),

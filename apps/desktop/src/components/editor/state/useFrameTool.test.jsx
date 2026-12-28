@@ -42,7 +42,7 @@ vi.mock("./frameThumbnails", () => ({
   drawThumbnails: async (given) => {
     drawn.thumbs.push(given.small);
     drawn.sets.push(given);
-    return { thumbs: new Map(given.templates.map(({ id }) => [id, `thumb ${drawn.sets.length}`])), aspect: 0.8 };
+    return { thumbs: new Map(given.templates.map(({ id }) => [id, `thumb ${drawn.sets.length}`])) };
   },
 }));
 

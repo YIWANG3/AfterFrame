@@ -45,7 +45,6 @@ export function useFrameTool({
   const { exif, exifKey, profile, userTemplates, logos, loadLogos, frame } = resources;
 
   const [thumbs, setThumbs] = useState(new Map()); // templateId -> dataURL
-  const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
   const logoCacheRef = useRef(new Map());
   const thumbsKeyRef = useRef(null);
   // A set of thumbnails made is counted once React has put it in the panel (a test's
@@ -206,9 +205,6 @@ export function useFrameTool({
       thumbsKeyRef.current = { key: thumbsKey, logos, depth: thumbsDepth };
       setThumbs(made.thumbs);
       performance.mark("frame-thumbs:done");
-      // Cells as the first (dominant "bar") template comes out, so they adapt to the
-      // photo orientation and waste little space.
-      setCellAspect(made.aspect ?? small.width / small.height);
     })();
     }, 200);
     return () => { alive = false; clearTimeout(timer); };
@@ -251,7 +247,7 @@ export function useFrameTool({
 
   return {
     templates,
-    thumbs, cellAspect,
+    thumbs,
     saveTemplate, renameTemplate, duplicateTemplate, deleteTemplate,
     // A token source ({camera_model}, an EXIF row, {author}) for this photo.
     resolveSource: (source) => resolveSource(source, labelledExif(exif, logos), profile),

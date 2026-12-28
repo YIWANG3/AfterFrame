@@ -19,7 +19,7 @@ import { Section } from "../text/controls";
 
 /**
  * @param {object} props
- *   templates: { list, thumbs, cellAspect, current, onApply, onClear, onSave(name), onRename,
+ *   templates: { list, thumbs, current, onApply, onClear, onSave(name), onRename,
  *     onDuplicate, onDelete }, TemplateSection's
  *   info: FrameInfo's props
  *   isChanged: whether anything of the template that is on is changed or deleted; onRestoreAll()
@@ -59,7 +59,6 @@ export default function FramePanel({ templates, info, isChanged, onRestoreAll, d
         <TemplateSection
           templates={templates.list}
           thumbs={templates.thumbs}
-          cellAspect={templates.cellAspect}
           current={templates.current}
           isNaming={isNaming}
           onNamed={(name) => {
