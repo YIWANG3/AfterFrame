@@ -638,11 +638,17 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 [data-testid="workspace-split"]:has(> [data-filter-bar]) { --tools-bottom: 86px; }
 .gallery-toolbar ~ [data-testid="workspace-split"]::before,
 [data-testid="workspace-split"]:has(> [data-filter-bar])::before {
-  /* Let the tint fall off sooner than the blur so the first visible
-     caption fades smoothly into the gallery below the buttons. */
-  height: min(150px, calc(var(--tools-bottom) + 72px));
-  background: linear-gradient(rgb(var(--chrome-bg) / .88) var(--tools-bottom), transparent calc(var(--tools-bottom) + 40px));
-  --tools-mask: linear-gradient(#000 var(--tools-bottom), transparent);
+  /* The tint falls off sooner than the blur so the first visible caption fades smoothly into the
+     gallery below the buttons. Both ease in and out (smoothstep), the tint from behind the controls
+     on: flat to the controls' end and then straight down, that end showed as a dark edge. */
+  height: calc(var(--tools-bottom) + 72px);
+  background: linear-gradient(
+    rgb(var(--chrome-bg) / .88) calc(var(--tools-bottom) - 24px), rgb(var(--chrome-bg) / .79) calc(var(--tools-bottom) - 7px),
+    rgb(var(--chrome-bg) / .57) calc(var(--tools-bottom) + 10px), rgb(var(--chrome-bg) / .31) calc(var(--tools-bottom) + 26px),
+    rgb(var(--chrome-bg) / .09) calc(var(--tools-bottom) + 43px), rgb(var(--chrome-bg) / 0) calc(var(--tools-bottom) + 60px));
+  --tools-mask: linear-gradient(
+    #000 var(--tools-bottom), rgb(0 0 0 / .9) calc(var(--tools-bottom) + 14px), rgb(0 0 0 / .65) calc(var(--tools-bottom) + 29px),
+    rgb(0 0 0 / .35) calc(var(--tools-bottom) + 43px), rgb(0 0 0 / .1) calc(var(--tools-bottom) + 58px), transparent calc(var(--tools-bottom) + 72px));
   -webkit-mask-image: var(--tools-mask); mask-image: var(--tools-mask);
   animation-range: 0 16px;
 }
