@@ -182,7 +182,7 @@ class BatchLocationTests(unittest.TestCase):
         self.guess(ai)
 
         def of(asset_id):
-            return manual_location_of_file(self.connection, f"/photos/{asset_id}.jpg")
+            return manual_location_of_file(self.connection, str(Path(f"/photos/{asset_id}.jpg")))  # as the catalog stores it
         self.assertEqual([of(asset_id) for asset_id in (photo, gps, ai, "nobody")], [None] * 4)
         set_asset_locations(self.connection, [photo], latitude=1.5, longitude=2.5)
         self.assertEqual(of(photo), {"latitude": 1.5, "longitude": 2.5})
