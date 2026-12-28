@@ -3,6 +3,7 @@ import { DEFAULT_GEOMETRY, createGroup } from "../../../../shared/editDocument.m
 import { d4FromLegacy, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { setExportScale } from "../doc/artboardCommands";
 import { createBoardLayout } from "../doc/boardLayout";
+import { setLut } from "../doc/canvasCommands";
 import { DEPTH_MASK_ID, boardOf, photoOf, setBoardChildren, setNodeFields } from "../doc/commands";
 import { detachFrame, setHidden } from "../doc/frameCommands";
 import { anchoredAt, attachNode, newPicture, newText, newWash } from "../doc/newNodes";
@@ -156,11 +157,11 @@ describe("what a save of a document puts in the file", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
   const boardLayoutOf = (edit) => createBoardLayout({ s1, blobs: edit.blobs, env: () => env });
-  const savedOf = ({ doc }, board, { isAgain = false } = {}) => {
+  const savedOf = ({ doc }, board, { isAgain = false, versionOf } = {}) => {
     const offBoard = board.offBoardOf(doc);
-    return savedEdit({ ...board.contextOf(doc), doc, offBoard, groups: savedGroups(doc, { offBoard, isAgain }), depthFeather: 0.3 });
+    return savedEdit({ ...board.contextOf(doc), doc, offBoard, groups: savedGroups(doc, { offBoard, isAgain }), depthFeather: 0.3, versionOf });
   };
-  const outputOfDoc = (edit, board = boardLayoutOf(edit)) => outputOf(savedOf(edit, board));
+  const outputOfDoc = (edit, board = boardLayoutOf(edit), options) => outputOf(savedOf(edit, board, options));
 
   it("is the photo's own picture once every element of a template over the photo is deleted", () => {
     const edit = framed("overlay-exif");
@@ -230,6 +231,22 @@ describe("what a save of a document puts in the file", () => {
     const [was] = before.leaves;
     expect({ ...back, x: 0, y: 0 }).toEqual({ ...was, x: 0, y: 0, scale: expect.closeTo(was.scale, 12) });
     expect([back.x, back.y]).toEqual([expect.closeTo(was.x, 12), expect.closeTo(was.y, 12)]);
+  });
+
+  // The file has the LUTs as they were: one replaced since is another picture to write over it with.
+  it("counts which version of their LUT's file the added pictures are graded by, while they are, and the photo's", () => {
+    const edit = openBoard().attach(ownSticker({ y: 0.5 }));
+    edit.run((doc) => setPictureLut(doc, "cat", { id: "warm", name: "Warm", strength: 0.5 }));
+    const board = boardLayoutOf(edit);
+    const by = (versions) => outputOfDoc(edit, board, { versionOf: (id) => versions[id] ?? null });
+    const is = (a, b) => sameOutput(by(a), by(b));
+    expect(is({ warm: "1", cold: "1" }, { warm: "1", cold: "2" })).toBe(true);
+    expect(is({ warm: "1" }, { warm: "2" })).toBe(false);
+    edit.run((doc) => setLut(doc, { id: "cold", name: "Cold", strength: 1 }));
+    expect(is({ warm: "1", cold: "1" }, { warm: "1", cold: "2" })).toBe(false);
+    expect(is({ warm: "1", cold: "1" }, { warm: "1", cold: "1" })).toBe(true);
+    edit.run((doc) => setPictureLut(doc, "cat", { id: "warm", name: "Warm", strength: 0 }));
+    expect(is({ warm: "1" }, { warm: "2" })).toBe(true);
   });
 
   // As the saves before had it: a depth of 1 is what a text without one has, and a wash's own;

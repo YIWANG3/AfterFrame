@@ -5,7 +5,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
-import { lutOf } from "../doc/canvasCommands";
 import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
@@ -47,7 +46,7 @@ function Host() {
   const { depthFeather, depthFeatherRef, layout, layoutRef, offBoard, offBoardRef, ...edits } = useEditDocument(view, hostRefs);
   const savedOf = (doc, parts) => savedEdit({
     ...edits.contextOf(doc), ...parts, doc, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: false }),
-    lutRevision: lutOf(photoOf(doc).adjustments) && "v2",
+    versionOf: () => "v2",
   });
   editor = {
     ...edits,
@@ -146,7 +145,7 @@ describe("a save asked for in the tick of an edit", () => {
     expect(save.env.layout).toBe(layout);
     expect(layout).toEqual(editor.layoutOf(doc));
     const { depthField, ...drawn } = edit;
-    expect(savedEdit({ ...editor.contextOf(doc), doc, offBoard: [], depthFeather: featherOf(doc), lutRevision: "v2" })).toEqual(drawn);
+    expect(savedEdit({ ...editor.contextOf(doc), doc, offBoard: [], depthFeather: featherOf(doc), versionOf: () => "v2" })).toEqual(drawn);
     expect(depthField).toBe(FIELD);
     expect(featherOf(doc)).toBe(0.2);
   });

@@ -4,7 +4,7 @@
 // they are made with (the EXIF, the profile, the logo registry …) is read by
 // useFrameResources.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import api from "../../../api";
 import { testHooks } from "../../../testHooks";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -14,11 +14,13 @@ import { collectLogoNeeds } from "../render/frameRender";
 import { USER_TEMPLATE_PREFIX, logoElementOf, resolveSource } from "../frameUserTemplates";
 import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
+import { EditedPicture, lutVersionOf, onLutsReplaced } from "../render/editedPicture";
 import { createStickerPictures } from "../render/stickerPictures";
 import { thumbPhoto } from "../render/thumbPhoto";
 import { mockupMatchFor } from "../mockups";
 import { createFrameResources } from "../doc/frameResources";
 import { leavesOn } from "../doc/nodeTree";
+import { lutsOfPictures } from "../doc/pictureEdits";
 import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { stableHash } from "../../../../shared/editGeometry.mjs";
@@ -150,10 +152,13 @@ export function useFrameTool({
 
   // What a set of thumbnails is of, besides the photo as it is seen (plainKey): the edit
   // but for the template on it (thumbnailKey), the EXIF, the profile and the user's
-  // templates, by what they are; the logos by which read of them it is.
+  // templates, by what they are; the logos by which read of them it is; and which version of its
+  // file each LUT of the pictures added to it is.
   const docKey = useMemo(() => (doc ? thumbnailKey(doc) : null), [doc]);
+  const pictureLuts = useMemo(() => (doc ? lutsOfPictures(doc) : []), [doc]);
+  const lutsKey = useSyncExternalStore(onLutsReplaced, useCallback(() => pictureLuts.map((id) => `${id}:${lutVersionOf(id)}`).join("|"), [pictureLuts]));
   const dataKey = useMemo(() => stableHash({ profile, userTemplates }), [profile, userTemplates]);
-  const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}`;
+  const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}|${lutsKey}`;
   // The depth, by which field it is, where something on the photo is behind the subject:
   // without one, another field draws them the same.
   const behind = useMemo(() => !!doc && leavesOn(doc, "photo").some(({ occlusion }) => occlusion && occlusion.z < 1), [doc]);
@@ -196,6 +201,8 @@ export function useFrameTool({
         pictures.clear();
         loaded.forget("stickers");
       }
+      // One that is edited is another with every change of that, and has pixels of its own.
+      for (const [src, image] of pictures) if (image instanceof EditedPicture && !stickerImageCache?.has(src)) pictures.delete(src);
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
       const made = await drawThumbnails({
         doc, small, photoKey: plainKey, templates: [...FRAME_TEMPLATES, ...userTemplates],

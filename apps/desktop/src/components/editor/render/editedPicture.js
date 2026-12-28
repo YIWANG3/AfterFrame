@@ -5,7 +5,8 @@
 // its glow are of what is seen of it, on the stage and in the file alike.
 //
 // The picture itself is loaded once, whatever is done to it, and its grade is made once for each
-// LUT, at full strength: a crop, the corners and the strength are only drawn.
+// LUT, at full strength: a crop, the corners and the strength are only drawn. A LUT whose file is
+// replaced makes another: on the stage the one there was is shown until that has come.
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { lutOf } from "../doc/canvasCommands";
@@ -60,15 +61,37 @@ export const seenSizeOf = (look, size) => (look?.geometry && size?.w > 0 && size
 
 // The stage's are of a copy this long, px: a file's are of the whole picture.
 const STAGE_EDGE = 2048;
-// So many LUTs are kept of a picture: those the arrow keys go back and forth over.
+// So many LUTs are kept of a picture: those the arrow keys go back and forth over. And beside
+// them the stage's of every LUT that a copy of it on the edit has (EditedPicture.hold).
 const KEPT = 3;
 
-let grader = null; // (canvas, id) → Promise of a canvas of its own, graded in full
-const grades = new WeakMap(); // the picture → Map: a LUT's id → { stage, file }, each { canvas, made }
+let grader = null; // (canvas, id, { full }) → Promise of a canvas of its own, graded in full
+let versionOf = () => null;
+// The picture → { luts, holders }. luts: a Map, a LUT's id → { version, stage, file, last }, the
+// last asked for last: its grades by that version of the LUT's file, each { version, canvas, made },
+// and the canvas of the version before until one of them is there. holders: the EditedPictures of it
+// that are held.
+const grades = new WeakMap();
 
-/** What grades the pictures (the LUT tool's): (canvas, id, { full }) → Promise of the graded copy. */
-export function gradePicturesWith(grade) {
+/** What grades the pictures (the LUT tool's): (canvas, id, { full }) → Promise of the graded copy,
+ *  by the LUT's file as it is. `versionOf(id)`: which version of it that is, whatever says so: a
+ *  grade by another is made again. */
+export function gradePicturesWith(grade, { versionOf: version = () => null } = {}) {
   grader = grade;
+  versionOf = version;
+}
+
+/** Which version of its file a picture is graded by with this LUT. */
+export const lutVersionOf = (id) => versionOf(id);
+
+const listeners = new Set();
+/** A LUT's file is another version by now: who shows a picture with it asks for its grade again. */
+export function lutsReplaced() {
+  for (const listener of [...listeners]) listener();
+}
+export function onLutsReplaced(listener) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 const sizeOf = (picture) => ({ w: picture.naturalWidth, h: picture.naturalHeight });
@@ -96,25 +119,44 @@ async function graded(picture, id, full) {
   }
 }
 
-function gradesOf(picture, id) {
-  if (!grades.has(picture)) grades.set(picture, new Map());
-  const kept = grades.get(picture);
-  const of = kept.get(id) ?? {};
-  kept.delete(id);
-  kept.set(id, of); // the last asked for, last
-  if (kept.size > KEPT) kept.delete(kept.keys().next().value);
-  return of;
+function gradesOf(picture) {
+  if (!grades.has(picture)) grades.set(picture, { luts: new Map(), holders: new Set() });
+  return grades.get(picture);
 }
 
-// Made once, for all who wait; one that failed is tried again by the next who asks.
+// Those past the last KEPT are let go of: all of them, or a file's where one that is held has the
+// LUT. A file has its own for as long as it is being made (forFile).
+function letGoOfOld({ luts, holders }) {
+  const held = new Set([...holders].map(({ look }) => look.lut.id));
+  for (const id of [...luts.keys()].slice(0, -KEPT)) {
+    if (held.has(id)) luts.get(id).file = null;
+    else luts.delete(id);
+  }
+}
+
+const canvasOf = (of) => of?.file?.canvas ?? of?.stage?.canvas ?? null;
+
+// Made once, for all who wait → Promise of { version, canvas }. One that failed is tried again by
+// the next who asks.
 function grade(picture, id, full) {
+  const version = versionOf(id);
+  const all = gradesOf(picture);
+  let of = all.luts.get(id);
+  if (!of || of.version !== version) of = { version, stage: null, file: null, last: of?.stage?.canvas ?? of?.file?.canvas ?? of?.last ?? null };
+  all.luts.delete(id);
+  all.luts.set(id, of); // the last asked for, last
+  letGoOfOld(all);
   const { w, h } = sizeOf(picture);
-  const of = gradesOf(picture, id);
   const which = full && Math.max(w, h) > STAGE_EDGE ? "file" : "stage";
   if (!of[which]) {
-    const one = { canvas: null };
-    one.made = graded(picture, id, which === "file").then((canvas) => { one.canvas = canvas; }, (error) => {
-      if (of[which] === one) delete of[which];
+    const one = { version, canvas: null };
+    one.made = graded(picture, id, which === "file").then((canvas) => {
+      one.canvas = canvas;
+      of.last = null;
+      return one;
+    }, (error) => {
+      if (of[which] === one) of[which] = null;
+      of.last = null;
       throw error;
     });
     of[which] = one;
@@ -122,15 +164,18 @@ function grade(picture, id, full) {
   return of[which].made;
 }
 
-// All of the picture where a file has asked for that, else the stage's.
-const shownGradeOf = (picture, id) => {
-  const of = grades.get(picture)?.get(id);
-  return of?.file?.canvas ?? of?.stage?.canvas ?? null;
-};
-// The one that was made last, while another's is on its way: not the picture without any.
-function standInOf(picture) {
-  const all = [...grades.get(picture)?.values() ?? []].map(({ file, stage }) => file?.canvas ?? stage?.canvas).filter(Boolean);
-  return all.at(-1) ?? null;
+// What there is of this LUT: of its file as it is, all of the picture where a file has asked for
+// that, else the stage's.
+function gradeThereIs(picture, id) {
+  const of = grades.get(picture)?.luts.get(id);
+  return of && of.version === versionOf(id) ? canvasOf(of) : null;
+}
+// While that is on its way: the one by its file as it was, else the one that was made last, by
+// another LUT. Not the picture without any.
+function standInOf(picture, id) {
+  const luts = grades.get(picture)?.luts ?? new Map();
+  const there = (of) => canvasOf(of) ?? of?.last ?? null;
+  return there(luts.get(id)) ?? [...luts.values()].map(there).filter(Boolean).at(-1) ?? null;
 }
 
 // ── The picture ──────────────────────────────────────────────────────────────
@@ -146,15 +191,25 @@ function roundedRect(ctx, x, y, w, h, radius) {
  * `naturalHeight`, `decode()`; and
  *   draw(ctx, box, { silhouette }): it in the box { x, y, width, height }; silhouette: only its
  *     shape is wanted
- *   isPending: whether its grade is still on its way. It is drawn with the last one meanwhile
+ *   isPending: whether its grade, by its LUT's file as it is, is still on its way. It is drawn
+ *     with the last one meanwhile
  *   ready({ full }) → Promise of whether it can be drawn. `full`: for a file, its grade of all
  *     its pixels. Rejects for a file whose LUT can't be applied
+ *   hold(), letGo(): it is on the edit, or no longer: its LUT's grade is kept for as long,
+ *     however many others there are of the picture
+ *   forFile(): the same for a file, which has what is made for it for itself, for as long as the
+ *     file has this. It is drawn by its own LUT, or not at all: draw throws
  * @param {HTMLImageElement} picture  as it was put there, loading or loaded
  * @param {object} look  lookOfPicture's
  * @param {(picture) => Promise<boolean>} load  waits until that can be drawn
  */
 export class EditedPicture {
-  #failed = false;
+  // The grade that was made for it, { version, canvas }: there for as long as this is, whoever
+  // else asks for others of the picture.
+  #own = null;
+  // The version of its LUT's file that could not be applied; undefined: none.
+  #failed = undefined;
+  #isForFile = false;
 
   constructor(picture, look, load) {
     Object.assign(this, { picture, look, load });
@@ -176,9 +231,26 @@ export class EditedPicture {
     return this.#size.h;
   }
 
+  // Its grade, or null: it is still to be made.
+  get #grade() {
+    const { id } = this.look.lut;
+    if (this.#isForFile) return this.#own?.canvas ?? null;
+    return gradeThereIs(this.picture, id) ?? (this.#own?.version === versionOf(id) ? this.#own.canvas : null);
+  }
+
   get isPending() {
     const { lut } = this.look;
-    return !!lut && !this.#failed && this.picture.naturalWidth > 0 && !shownGradeOf(this.picture, lut.id);
+    if (!lut || !(this.picture.naturalWidth > 0) || this.#grade) return false;
+    return this.#isForFile || this.#failed !== versionOf(lut.id);
+  }
+
+  // What it is drawn with; null: without its LUT, which can't be applied.
+  #drawnWith() {
+    const { picture, look: { lut } } = this;
+    const own = this.#grade;
+    if (own) return own;
+    if (this.#isForFile) throw new Error("A picture's LUT has not been applied");
+    return this.isPending ? this.#own?.canvas ?? standInOf(picture, lut.id) : null;
   }
 
   decode() {
@@ -188,23 +260,43 @@ export class EditedPicture {
   async ready({ full = false } = {}) {
     if (!(await this.load(this.picture))) return false;
     const { lut } = this.look;
-    if (!lut) return true;
+    // All of a file is by one version of it.
+    if (!lut || (this.#isForFile && this.#own)) return true;
+    const version = versionOf(lut.id);
+    const hasIt = () => this.#own?.version === versionOf(lut.id); // asked for twice, the later one is here
     try {
-      await grade(this.picture, lut.id, full);
-      this.#failed = false;
+      const made = await grade(this.picture, lut.id, full || this.#isForFile);
+      if (!hasIt()) this.#own = made;
+      this.#failed = undefined;
     } catch (error) {
-      this.#failed = true;
-      if (full) throw error;
+      this.#failed = version;
+      if (!hasIt()) this.#own = null;
+      if (full || this.#isForFile) throw error;
       console.warn("[editedPicture] its LUT could not be applied:", error?.message || error);
     }
     return true;
+  }
+
+  hold() {
+    if (this.look.lut) gradesOf(this.picture).holders.add(this);
+  }
+
+  letGo() {
+    const all = grades.get(this.picture);
+    if (all?.holders.delete(this)) letGoOfOld(all);
+  }
+
+  forFile() {
+    const same = new EditedPicture(this.picture, this.look, this.load);
+    same.#isForFile = true;
+    return same;
   }
 
   draw(ctx, { x, y, width, height }, { silhouette = false } = {}) {
     const { picture, look: { geometry, lut, radius } } = this;
     const { w, h } = this.#size;
     const s1 = sizeOf(picture);
-    const graded = lut && !silhouette && !this.#failed ? shownGradeOf(picture, lut.id) ?? standInOf(picture) : null;
+    const graded = lut && !silhouette ? this.#drawnWith() : null;
     const strength = graded ? lut.strength : 0;
     ctx.save();
     ctx.imageSmoothingQuality = "high";

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isMinted } from "../render/editedPicture";
 import { createStickerPictures, loadSticker } from "../render/stickerPictures";
 
@@ -13,6 +13,7 @@ import { createStickerPictures, loadSticker } from "../render/stickerPictures";
 // hook's setup.
 export function useStickerImageCache(layers) {
   const [cache] = useState(createStickerPictures);
+  const heldRef = useRef(new Set());
   useEffect(() => {
     const referenced = new Set();
     for (const layer of layers) {
@@ -28,6 +29,12 @@ export function useStickerImageCache(layers) {
     for (const key of cache.keys()) {
       if (isMinted(key) && !referenced.has(key)) cache.delete(key);
     }
+    // The LUT of each that a layer has is kept applied (editedPicture.js). The new ones are held
+    // before those they come after are let go of: another strength of a LUT is another picture.
+    const held = new Set([...referenced].map((src) => cache.get(src)).filter((picture) => picture.hold));
+    for (const picture of held) picture.hold();
+    for (const picture of heldRef.current) if (!held.has(picture)) picture.letGo();
+    heldRef.current = held;
   }, [layers, cache]);
   return cache;
 }

@@ -2,6 +2,7 @@
 // and moved as the photo is.
 
 import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { onLutsReplaced } from "../render/editedPicture";
 import { useDevicePixelRatio } from "../state/useDevicePixelRatio";
 
 // Zoomed in it is drawn no larger than this, px: the browser makes it as large as it is seen.
@@ -16,6 +17,9 @@ const MAX_EDGE = 4096;
 export default function CropPicture({ picture, rect, hit }) {
   const canvasRef = useRef(null);
   const [came, comes] = useReducer((n) => n + 1, 0);
+  // Its LUT's file replaced: it is asked for again, and drawn as it is until that has come.
+  const [replaced, isReplaced] = useReducer((n) => n + 1, 0);
+  useEffect(() => onLutsReplaced(isReplaced), []);
   const dpr = useDevicePixelRatio();
   const k = Math.min(dpr, MAX_EDGE / Math.max(rect.width, rect.height));
   const width = Math.max(1, Math.round(rect.width * k));
@@ -26,7 +30,7 @@ export default function CropPicture({ picture, rect, hit }) {
     let isLive = true;
     picture.decode().then(() => { if (isLive) comes(); }, () => {});
     return () => { isLive = false; };
-  }, [picture]);
+  }, [picture, replaced]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;

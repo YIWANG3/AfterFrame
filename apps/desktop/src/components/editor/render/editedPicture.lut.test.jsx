@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useLutTool } from "../../../../features/lut/renderer/useLutTool";
 import { adjustmentsOf } from "../doc/canvasCommands";
 import { blankDoc } from "../doc/photoDoc";
-import { EditedPicture, lookOfPicture } from "./editedPicture";
+import { EditedPicture, lookOfPicture, onLutsReplaced } from "./editedPicture";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 const library = vi.hoisted(() => ({ luts: [] }));
@@ -75,13 +75,25 @@ it("a picture is graded in full, by its LUT's file as it is, and for a file by a
   ]);
 });
 
-// A grade is kept by its LUT's id, which one replaced in place keeps: the photo has the new
-// grade, and the picture the old one, on the stage and in the file.
-it.fails("a picture is graded again once the file of its LUT is replaced", async () => {
+// A grade is kept by its LUT's id, which one replaced in place keeps.
+it("a picture is graded again once the file of its LUT is replaced", async () => {
   await listed("v1");
   const it = picture(900, 300);
   await it.ready();
   await listed("v2");
   await it.ready({ full: true });
   expect(gradedBy().map(({ revision }) => revision)).toEqual(["v1", "v2"]);
+});
+
+it("who shows a picture is told of a replaced file as the library has been read again, and of no other reading of it", async () => {
+  await listed("v1");
+  const it = picture(900, 300);
+  await it.ready();
+  const pending = [];
+  const stop = onLutsReplaced(() => { pending.push(it.isPending); });
+  await listed("v1");
+  expect(pending).toEqual([]);
+  await listed("v2");
+  expect(pending).toEqual([true]);
+  stop();
 });

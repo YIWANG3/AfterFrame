@@ -225,5 +225,9 @@ describe("the pictures that are edited", () => {
     await stage;
     await expect(loadStickers(layers, pictures, { full: true })).rejects.toThrow("its file is gone");
     expect(asked).toHaveLength(2);
+    // One that is loaded for the file is the file's: without its LUT it is never drawn.
+    const ofFile = new Map();
+    await expect(loadStickers(layers.slice(0, 1), ofFile, { full: true })).rejects.toThrow("its file is gone");
+    expect([pictures, ofFile].map((of) => of.get(layers[0].src).isPending)).toEqual([false, true]);
   });
 });

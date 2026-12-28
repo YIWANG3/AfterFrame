@@ -1125,7 +1125,7 @@ export default function EditorOverlay({
   const savedOf = ({ doc, ...parts }) => ({
     ...savedEdit({
       ...contextOf(doc), ...parts, doc, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: !!recipe }),
-      exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), lutRevision: lutTool.versionOf(lutOf(photoOf(doc).adjustments)?.id),
+      exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), versionOf: lutTool.versionOf,
     }),
     depthField, rendition: savedPictureOf(doc),
   });
@@ -1151,7 +1151,7 @@ export default function EditorOverlay({
     shownEdit: {
       ...savedEdit({
         ...contextOf(edit.doc), doc: edit.doc, layout: editLayout, offBoard, depthFeather, groups: savedGroups(edit.doc, { offBoard, isAgain: !!recipe }),
-        exportScale: savedScale, lutRevision: lutTool.versionOf(lut?.id),
+        exportScale: savedScale, versionOf: lutTool.versionOf,
       }),
       depthField, rendition: savedPictureOf(edit.doc),
     },

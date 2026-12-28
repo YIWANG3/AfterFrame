@@ -7,11 +7,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
+import { createImageLayer } from "../../../shared/editDocument.mjs";
+import { adjustmentsOf, lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf, setNodeFields } from "../../../src/components/editor/doc/commands";
-import { newText } from "../../../src/components/editor/doc/newNodes";
+import { attachNode, newText } from "../../../src/components/editor/doc/newNodes";
 import { UPRIGHT, blankDoc } from "../../../src/components/editor/doc/photoDoc";
+import { lutOfPicture } from "../../../src/components/editor/doc/pictureEdits";
 import { put } from "../../../src/components/editor/doc/testing/edit";
+import { EditedPicture, lookOfPicture } from "../../../src/components/editor/render/editedPicture";
 import { createRoiStore } from "../../../src/components/editor/render/roiRaster";
 import { useEditDocument } from "../../../src/components/editor/state/useEditDocument";
 import { useEditorView } from "../../../src/components/editor/state/useEditorView";
@@ -97,6 +100,10 @@ function stubDocument() {
 }
 
 const photo = (mark) => ({ mark, width: 3, height: 2 });
+// A picture put on the photo, with this LUT.
+const added = (id, lut) => createImageLayer({
+  id, source: { kind: "file", path: `/${id}.png` }, natural: { w: 9, h: 6 }, anchor: { u: 0.5, v: 0.5 }, scale: 0.4, adjustments: adjustmentsOf(lut),
+});
 
 let root;
 let tool; // what the hook returned last
@@ -922,17 +929,25 @@ describe("the grade that is asked for", () => {
     expect(pool.replaced.size).toBe(0);
   });
 
-  it("the library is read again as the window comes back, in any tool, with a LUT on the photo", async () => {
+  it("the library is read again as the window comes back, in any tool, with a LUT on the photo or on a picture added to it", async () => {
     let focus = null;
     window.addEventListener = (name, listener) => { if (name === "focus") focus = listener; };
     window.removeEventListener = (name, listener) => { if (focus === listener) focus = null; };
     await listed(["f", "v1"]);
+    const comesBack = async (revision) => {
+      library.luts = [{ ...library.luts[0], revision }];
+      await act(async () => focus?.());
+      return tool.versionOf("f");
+    };
     await use(null, {}, { active: false });
-    expect(focus).toBe(null);
+    expect(await comesBack("v2")).toBe("v1");
     await use("f", {}, { active: false });
-    library.luts = [{ ...library.luts[0], revision: "v2" }];
-    await act(async () => focus());
-    expect(tool.versionOf("f")).toBe("v2");
+    expect(await comesBack("v2")).toBe("v2");
+    const doc = attachNode(blankDoc({ s1: { w: 600, h: 400 } }), added("cat", { id: "f", name: "f", strength: 1 }));
+    await use(null, {}, { active: false, editRef: { current: { doc } } });
+    expect(await comesBack("v3")).toBe("v3");
+    await use(null, {}, { active: false, editRef: { current: { doc } }, open: false });
+    expect(focus).toBe(null);
   });
 });
 
@@ -1326,6 +1341,38 @@ describe("the LUT in the editor's history", () => {
     await run(() => put(editor, [{ ...newText({ text: TEXT }, { id: "t" }), anchor: { u: 0.5, v: 0.5 } }]));
   });
   afterEach(() => vi.useRealTimers());
+
+  // Its file is gone: a picture left with it could not be saved, whichever the list was of.
+  it.each([["the photo", null], ["a picture", "other"]])("one moved to the Trash from the list of %s is taken off all of the edit, in one step", async (_what, listOf) => {
+    await listed(["gone", "1"], ["there", "1"]);
+    const [gone, there] = ["gone", "there"].map((id) => ({ id, name: id, strength: 0.5 }));
+    await run(() => put(editor, [added("one", gone), { ...added("hidden", gone), visible: false }, added("other", there)]));
+    await run(() => editor.record((doc) => setLut(doc, gone)));
+    const lutsNow = () => [on(), ...["one", "hidden", "other"].map((id) => lutOfPicture(photo().children.find((node) => node.id === id))?.id ?? null)];
+    expect(lutsNow()).toEqual(["gone", "gone", "gone", "there"]);
+    if (listOf) await showEditor({ picture: { id: listOf, lut: there, geometry: UPRIGHT, source: null } });
+    const [index, steps] = at();
+    await run(() => tool.trash(entry("gone")));
+    expect([lutsNow(), at()]).toEqual([[null, null, null, "there"], [index + 1, steps + 1]]);
+    await run(() => editor.undo());
+    expect([lutsNow(), at()]).toEqual([["gone", "gone", "gone", "there"], [index, steps + 1]]);
+    await run(() => editor.redo());
+    // One nothing has makes no step.
+    await listed(["unused", "1"]);
+    await run(() => tool.trash(entry("unused")));
+    expect(at()).toEqual([index + 1, steps + 1]);
+  });
+
+  it("a picture that is back under one moved to the Trash is not drawn with what was made of it before", async () => {
+    await listed(["gone", "1"]);
+    pool.gradeCanvas = vi.fn(async (canvas) => canvas);
+    const picture = { mark: 1, complete: true, naturalWidth: 9, naturalHeight: 6 };
+    const back = () => new EditedPicture(picture, lookOfPicture(added("cat", { id: "gone", name: "gone", strength: 1 })), async () => true);
+    await back().ready();
+    expect(back().isPending).toBe(false);
+    await run(() => tool.trash(entry("gone")));
+    expect(back().isPending).toBe(true);
+  });
 
   it("the one the arrow keys stop on is a step after 0.7 s, and a recent one", async () => {
     await press("a", "b");

@@ -6,7 +6,11 @@ import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { quadOfNode } from "./boardLayers";
 import { setLook } from "./fieldCommands";
 import { placeIn } from "./nodeTree";
-import { cornersOf, geometryOfPicture, lutOfPicture, pictureOfSelection, setPictureCrop, setPictureLut } from "./pictureEdits";
+import { lutOf, setLut } from "./canvasCommands";
+import { photoOf, setNodeFields } from "./commands";
+import {
+  cornersOf, geometryOfPicture, lutOfPicture, lutsOfPictures, pictureOfSelection, setPictureCrop, setPictureLut, withoutLut,
+} from "./pictureEdits";
 import { framed, openBoard, ownLogo, ownSticker } from "./testing/boardEdit";
 import { stubbedDocument } from "./testing/todaysFrame";
 
@@ -69,4 +73,25 @@ it("Crop and the LUT are of one selected picture, and of the photo with a logo, 
   const { doc } = openBoard().attach(ownSticker({ y: 0.4 })).attach(ownSticker({ id: "dog", y: 0.6 })).attach(ownLogo({ y: 0.5 }));
   expect(pictureOfSelection(doc, new Set(["cat"]))?.id).toBe("cat");
   for (const ids of [[], ["cam"], ["cat", "dog"], ["photo"], ["gone"]]) expect(pictureOfSelection(doc, new Set(ids)), ids.join()).toBeNull();
+});
+
+it("a LUT is taken off the photo and every picture that has it, hidden ones too, and no other LUT", () => {
+  const OTHER = { ...LUT, id: "other" };
+  const edit = framed("bar-full").add(ownSticker({ id: "board" })).attach(ownSticker({ id: "kept" })).attach(ownSticker({ id: "hidden" }));
+  edit.run((doc) => setPictureLut(setPictureLut(setPictureLut(setLut(doc, LUT), "board", LUT), "kept", OTHER), "hidden", LUT));
+  edit.run((doc) => setNodeFields(doc, "hidden", { visible: false }));
+  const lutsOf = (doc) => [lutOf(photoOf(doc).adjustments), ...["board", "kept", "hidden"].map((id) => lutOfPicture(placeIn(doc, id).node))].map((lut) => lut?.id ?? null);
+  expect(lutsOf(edit.doc)).toEqual(["swap", "swap", "other", "swap"]);
+  const doc = withoutLut(edit.doc, "swap");
+  expect(lutsOf(doc)).toEqual([null, null, "other", null]);
+  expect(placeIn(doc, "board").node.process).toBe(PROCESS_VERSION);
+  expect(withoutLut(doc, "swap")).toBe(doc);
+});
+
+it("the pictures' LUTs are those they are drawn with, each once, without the photo's", () => {
+  const edit = openBoard().attach(ownSticker({ id: "a" })).attach(ownSticker({ id: "b" })).attach(ownSticker({ id: "c" }));
+  edit.run((doc) => setLut(doc, { ...LUT, id: "photo" }));
+  expect(lutsOfPictures(edit.doc)).toEqual([]);
+  edit.run((doc) => setPictureLut(setPictureLut(setPictureLut(doc, "a", LUT), "b", { ...LUT, strength: 1 }), "c", { ...LUT, id: "none", strength: 0 }));
+  expect(lutsOfPictures(edit.doc)).toEqual(["swap"]);
 });

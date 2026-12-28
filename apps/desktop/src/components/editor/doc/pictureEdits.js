@@ -6,10 +6,11 @@
 
 import { DEFAULT_GEOMETRY, EDITED_PICTURE_PROCESS, PROCESS_VERSION, isAddedPicture, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { lutsIn } from "../../../../shared/editRecipe.mjs";
 import { patchPhotoStyle } from "../photoStyle";
 import { lookOfPicture } from "../render/editedPicture";
 import { pinsAfter } from "./transformNodes";
-import { adjustmentsOf, lutOf } from "./canvasCommands";
+import { adjustmentsOf, lutOf, setLut } from "./canvasCommands";
 import { setNodeFields } from "./commands";
 import { pictureShapeOf } from "./layout";
 import { placeIn } from "./nodeTree";
@@ -40,6 +41,19 @@ export function setPictureLut(doc, id, lut, head = null) {
   const own = head && pictureIn(head, id);
   return put(doc, node, { adjustments: own && sameLut(lutOfPicture(own), lut) ? own.adjustments ?? [] : adjustmentsOf(lut) });
 }
+
+/** The edit with this LUT, by its id, on none of its pictures: the photo and those added to it,
+ *  seen or not. */
+export function withoutLut(doc, lutId, head = null) {
+  return lutsIn(doc).filter(({ lut }) => lut.id === lutId).reduce((next, { node }) => (
+    isAddedPicture(node) ? setPictureLut(next, node.id, null, head) : setLut(next, null, head)
+  ), doc);
+}
+
+/** The LUTs the added pictures are drawn with, by their ids, each once. */
+export const lutsOfPictures = (doc) => [...new Set(
+  lutsIn(doc).filter(({ node }) => isAddedPicture(node) && lookOfPicture(node)?.lut).map(({ lut }) => lut.id),
+)];
 
 /** The style with these round corners, 0 to 100: what the panel writes of a picture's, and the
  *  version it is of. */

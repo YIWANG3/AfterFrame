@@ -5,7 +5,8 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
-import { editedSrc } from "../render/editedPicture";
+import { editedSrc, gradePicturesWith } from "../render/editedPicture";
+import { loadSticker } from "../render/stickerPictures";
 import { useStickerImageCache } from "./useStickerImageCache";
 
 class Picture {
@@ -73,4 +74,37 @@ it("lets go of a picture's edits none has any more, and loads the picture once f
   await show(cut(0.4));
   expect([...pictures.keys()]).toEqual([cut(0.4)]);
   expect(pictures.get(cut(0.4)).picture).toBe(first.picture);
+});
+
+// More than are kept of a picture (editedPicture.js): a layer whose LUT were let go of would be
+// drawn by another's until it is applied again, with each step of its strength.
+it("keeps the LUT applied of each that a layer has, at whichever strength, and lets go of the others'", async () => {
+  vi.stubGlobal("Image", class { complete = true; naturalWidth = 800; naturalHeight = 600; });
+  const create = () => ({ getContext: () => ({ drawImage: () => {} }) });
+  Object.assign(globalThis.document, { createElement: create });
+  const asked = [];
+  gradePicturesWith(async (_canvas, id) => {
+    asked.push(id);
+    return {};
+  });
+  try {
+    const by = (id, strength = 1) => editedSrc("/stickers/graded cat.png", { geometry: null, lut: { id, strength }, radius: 0 });
+    const ids = ["a", "b", "c", "d", "e"];
+    await show(...ids.map((id) => by(id)));
+    await Promise.all(ids.map((id) => pictures.get(by(id)).ready()));
+    expect(asked).toEqual(ids);
+    const others = ["b", "c", "d", "e"].map((id) => by(id));
+    for (const strength of [0.8, 0.6]) {
+      await show(by("a", strength), ...others);
+      expect(pictures.get(by("a", strength)).isPending).toBe(false);
+    }
+    await show(by("b"), by("c"), by("d"));
+    expect(ids.map((id) => loadSticker(by(id, 0.5)).isPending)).toEqual([true, false, false, false, false]);
+    await show(by("a", 0.5));
+    await pictures.get(by("a", 0.5)).ready();
+    expect(ids.map((id) => loadSticker(by(id, 0.5)).isPending)).toEqual([false, true, true, false, false]);
+    expect(asked).toEqual([...ids, "a"]);
+  } finally {
+    gradePicturesWith(null);
+  }
 });

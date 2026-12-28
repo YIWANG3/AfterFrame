@@ -53,7 +53,7 @@ export function outputOf({
     angle,
     crop: crop || FULL_CROP,
     frame: framed ? { pad, fill: drawnFill(fill), aspect: aspectWords(aspect), style, camera } : null,
-    // A LUT's file replaced since is another grade.
+    // A LUT's file replaced since is another grade: an added picture's too, whose leaf says it.
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength, revision: lutRevision } : null,
     leaves,
     // One at full opacity draws what is in it as it would be by itself (saveArgs.savedGroups).

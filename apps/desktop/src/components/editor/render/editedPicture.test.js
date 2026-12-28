@@ -7,7 +7,7 @@ import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { adjustmentsOf } from "../doc/canvasCommands";
 import {
-  EditedPicture, editedSrc, gradePicturesWith, isMinted, lookOfPicture, readEditedSrc, seenSizeOf, ungradedSrc,
+  EditedPicture, editedSrc, gradePicturesWith, isMinted, lookOfPicture, lutsReplaced, onLutsReplaced, readEditedSrc, seenSizeOf, ungradedSrc,
 } from "./editedPicture";
 import { photoRadiusPx } from "./frameBackdrop";
 
@@ -107,6 +107,7 @@ describe("what it is asked for by", () => {
 
 let canvases; // every one made, in order
 let gradings; // { id, full, size, done(), fail() }: asked of the LUT tool
+let versions; // a LUT's id → which version of its file there is
 // A canvas that writes down what is drawn on it, and by which matrix, clip and mixing.
 function canvas(name = "copy") {
   let now = { matrix: affine.identity(), clip: null, alpha: 1, mode: "source-over" };
@@ -158,6 +159,7 @@ async function made(...asked) {
 beforeEach(() => {
   canvases = [];
   gradings = [];
+  versions = {};
   vi.stubGlobal("document", {
     createElement: () => {
       canvases.push(canvas());
@@ -165,15 +167,16 @@ beforeEach(() => {
     },
   });
   gradePicturesWith((copy, id, { full }) => new Promise((resolve, reject) => {
+    const name = `by ${id}${versions[id] ?? ""}${full ? ", all of it" : ""}`;
     gradings.push({
       id, full, size: [copy.width, copy.height],
       done: () => {
-        copy.name = `by ${id}${full ? ", all of it" : ""}`;
+        copy.name = name;
         resolve(Object.assign(canvas("in memory"), { width: copy.width, height: copy.height }));
       },
       fail: () => reject(new Error("no such file")),
     });
-  }));
+  }), { versionOf: (id) => versions[id] ?? null });
 });
 afterEach(() => {
   gradePicturesWith(null);
@@ -320,13 +323,130 @@ describe("a picture's grades", () => {
     expect(canvases).toHaveLength(5);
   });
 
-  // A picture duplicated three times, a LUT for each. Three are kept, so the first has none by
-  // the time it is drawn: another's in the file, and on the stage it is asked for without end.
-  it.fails("are each their own LUT's, of as many as there are of the picture", async () => {
+  // A picture duplicated three times, a LUT for each: more than are kept.
+  it("are each their own LUT's, of as many as there are of the picture", async () => {
     const picture = pictureOf();
     const four = ["a", "b", "c", "d"].map((id) => graded(picture, id));
     await made(...four.map((one) => one.ready({ full: true })));
     expect(four.map((one) => [one.isPending, ...shownOf(one)])).toEqual(["a", "b", "c", "d"].map((id) => [false, `by ${id}`]));
+  });
+
+  it("are kept of every LUT that one on the edit has, for its next strength too, until it is let go of", async () => {
+    const picture = pictureOf();
+    const ids = ["a", "b", "c", "d", "e"];
+    const all = ids.map((id) => graded(picture, id));
+    all.forEach((one) => one.hold());
+    await made(...all.map((one) => one.ready()));
+    const next = graded(picture, "a", 0.4);
+    expect(next.isPending).toBe(false);
+    next.hold();
+    all[0].letGo();
+    all[1].letGo();
+    all[1].letGo(); // said twice is said once
+    // b's was asked for longest ago but a's, and nobody has it now.
+    expect(ids.map((id) => graded(picture, id).isPending)).toEqual([false, true, false, false, false]);
+    next.letGo();
+    expect(ids.map((id) => graded(picture, id).isPending)).toEqual([true, true, false, false, false]);
+    expect(canvases).toHaveLength(5);
+  });
+
+  // 100 MP of them each: those past the last three go, whoever is on the edit.
+  it("of all of a large picture are kept of the last three LUTs only, and the stage's beside them", async () => {
+    const picture = pictureOf(6000, 3000);
+    const ids = ["a", "b", "c", "d"];
+    const all = ids.map((id) => graded(picture, id));
+    all.forEach((one) => one.hold());
+    await made(...all.map((one) => one.ready()));
+    const files = all.map((one) => one.forFile());
+    await made(...files.map((one) => one.ready({ full: true })));
+    expect(files.flatMap(shownOf)).toEqual(ids.map((id) => `by ${id}, all of it`));
+    expect(all.flatMap(shownOf)).toEqual(["by a", "by b, all of it", "by c, all of it", "by d, all of it"]);
+  });
+
+  it("are, in a file, its own: made whole, whatever becomes of the stage's; without one nothing is drawn", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    versions.a = 1;
+    const picture = pictureOf(6000, 3000);
+    const stage = graded(picture, "a", 0.5);
+    const file = stage.forFile();
+    expect(file).toMatchObject({ naturalWidth: 6000, naturalHeight: 3000, isPending: true });
+    await made(stage.ready());
+    expect(() => drawnOf(file)).toThrow("not been applied");
+    // Its shape has nothing of the LUT.
+    expect(drawnOf(file, BOX, { silhouette: true }).map(({ of }) => of)).toEqual(["picture"]);
+    const asked = file.ready({ full: true });
+    await Promise.resolve();
+    expect(gradings).toMatchObject([{ full: true, size: [6000, 3000] }]);
+    await made(asked);
+    // Replaced between two strips of the same file: all of it is by one.
+    versions.a = 2;
+    await file.ready({ full: true });
+    expect(gradings).toEqual([]);
+    const before = canvases.length;
+    expect([file.isPending, drawnOf(file).length]).toEqual([false, 1]);
+    expect(canvases[before].drawn.map(({ of }) => of)).toEqual(["picture", "by a1, all of it"]);
+    expect(stage.isPending).toBe(true);
+  });
+
+  it("are made again for a LUT whose file was replaced: drawn with the one before until then, at another strength too", async () => {
+    versions.a = 1;
+    const picture = pictureOf();
+    await made(graded(picture, "b").ready());
+    const it = graded(picture, "a");
+    await made(it.ready());
+    await made(graded(picture, "c").ready()); // the last that was asked for
+    versions.a = 2;
+    expect([it.isPending, shownOf(it)]).toEqual([true, ["by a1"]]);
+    const next = graded(picture, "a", 1, { style: { radius: 9 } });
+    expect([next.isPending, shownOf(next)]).toEqual([true, ["by a1"]]);
+    const asked = it.ready();
+    await Promise.resolve();
+    expect([gradings.length, next.isPending, shownOf(next)]).toEqual([1, true, ["by a1"]]);
+    await made(asked);
+    expect([it.isPending, shownOf(it), next.isPending, shownOf(next)]).toEqual([false, ["by a2"], false, ["by a2"]]);
+    expect(canvases).toHaveLength(4);
+  });
+
+  it("by a file that is replaced as they are made are drawn until those by the one after are there", async () => {
+    versions.a = 1;
+    const it = graded(pictureOf(), "a");
+    const first = it.ready();
+    await Promise.resolve();
+    versions.a = 2;
+    const second = it.ready();
+    await Promise.resolve();
+    gradings.shift().done();
+    await first;
+    expect([it.isPending, shownOf(it)]).toEqual([true, ["by a1"]]);
+    gradings.shift().done();
+    await second;
+    expect([it.isPending, shownOf(it)]).toEqual([false, ["by a2"]]);
+  });
+
+  it("that could not be made are asked for again once the LUT's file is another", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    versions.a = 1;
+    const it = graded(pictureOf(), "a");
+    await made(it.ready());
+    versions.a = 2;
+    const asked = it.ready();
+    await Promise.resolve();
+    gradings.shift().fail();
+    await asked;
+    expect([it.isPending, shownOf(it)]).toEqual([false, ["picture"]]);
+    versions.a = 3;
+    expect(it.isPending).toBe(true);
+    await made(it.ready());
+    expect(shownOf(it)).toEqual(["by a3"]);
+  });
+
+  it("are asked for by who listens for a LUT's file to be replaced, until they no longer do", () => {
+    const heard = vi.fn();
+    const stop = onLutsReplaced(heard);
+    lutsReplaced();
+    stop();
+    lutsReplaced();
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 
   it("hold no pixels of what they were worked on: the copy in memory is let go of, and one that failed", async () => {

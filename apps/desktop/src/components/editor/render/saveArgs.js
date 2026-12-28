@@ -11,6 +11,7 @@ import { shownLeaves } from "../doc/nodeTree";
 import { handwritingOf, logoRefOfPicture } from "../doc/pictures";
 import { saidOf, seenLeaves } from "../doc/seenNodes";
 import { drawnNode } from "./drawables";
+import { lookOfPicture } from "./editedPicture";
 import { editOf } from "./editOf";
 
 const shownGroupsIn = (nodes) => nodes.filter(({ visible }) => visible).flatMap((node) => [
@@ -42,8 +43,9 @@ const WHOLE = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
 // count by themselves. So one that stays where it is on the photo is the same one under a crop
 // that is, and a wash is on all of the photo. Beside it what an edit is changed by though it is
 // drawn the same: what its words are bound to, the look it is of, which logo it is and how
-// its handwriting was made.
-function savedLeaf(node, { frames, layout, blobs }) {
+// its handwriting was made. And of a picture that is graded, which version of its LUT's file by
+// (`lutRevision`), which none of its fields say.
+function savedLeaf(node, { frames, layout, blobs, lutRevision }) {
   const { type } = node;
   const { bind, preset } = saidOf(node);
   const leaf = drawnNode(node, {
@@ -57,20 +59,23 @@ function savedLeaf(node, { frames, layout, blobs }) {
   if (type === "image") {
     leaf.logo = logoRefOfPicture(node);
     if (node.generation) leaf.handwriting = handwritingOf(node);
+    if (lutRevision) leaf.lutRevision = lutRevision;
   }
   return leaf;
 }
 
-// This is asked for in every render, and a leaf is of its node, the photo's geometry and, on the
-// artboard, the layout: it is worked out again for those, and not for a pan, a zoom or
+// This is asked for in every render, and a leaf is of its node, the photo's geometry, its LUT's file
+// and, on the artboard, the layout: it is worked out again for those, and not for a pan, a zoom or
 // another leaf's drag. A node as it is seen is the same object while it says the same.
 const leavesLast = new WeakMap(); // node as it is seen → { of, leaf }
 
-function leafOf(node, geometry, { frames, layout, blobs }) {
-  const of = [geometry, frames.s1.w, frames.s1.h, blobs, node.place ? layout : null];
+function leafOf(node, geometry, { frames, layout, blobs, versionOf }) {
+  const lut = node.type === "image" ? lookOfPicture(node)?.lut : null;
+  const lutRevision = lut ? versionOf(lut.id) : null;
+  const of = [geometry, frames.s1.w, frames.s1.h, blobs, node.place ? layout : null, lutRevision];
   const last = leavesLast.get(node);
   if (last && last.of.every((one, i) => one === of[i])) return last.leaf;
-  const leaf = savedLeaf(node, { frames, layout, blobs });
+  const leaf = savedLeaf(node, { frames, layout, blobs, lutRevision });
   leavesLast.set(node, { of, leaf });
   return leaf;
 }
@@ -81,11 +86,12 @@ function leafOf(node, geometry, { frames, layout, blobs }) {
  *  the artboard (the history's offBoardOf), which is not seen, what is attached to the photo
  *  with them. `groups`: savedGroups's. `exportScale`: the artboard's export scale as it is
  *  saved (renderPlan.savedScaleOf), not as it is stored: one asked past the photo's own size is
- *  that size, and no change. `lutRevision`: which version of its LUT's file it is graded by
- *  (useLutTool.versionOf). */
-export function savedEdit({ doc, layout, frames, blobs, offBoard, groups = [], depthFeather, exportScale = null, lutRevision = null }) {
+ *  that size, and no change. `versionOf(id)`: which version of its file a LUT is
+ *  (useLutTool.versionOf): that of the photo's, and of each added picture's, it is graded by. */
+export function savedEdit({ doc, layout, frames, blobs, offBoard, groups = [], depthFeather, exportScale = null, versionOf = () => null }) {
   const { size: { pad, aspect }, fill } = boardOf(doc);
   const { geometry, adjustments, style } = photoOf(doc);
+  const lut = lutOf(adjustments);
   return {
     orient: geometry.orient,
     angle: geometry.angle,
@@ -95,11 +101,11 @@ export function savedEdit({ doc, layout, frames, blobs, offBoard, groups = [], d
     fill,
     style,
     camera: cameraOf(layout),
-    leaves: seenLeaves(doc, layout).filter(({ id }) => !offBoard.includes(id)).map((node) => leafOf(node, geometry, { frames, layout, blobs })),
+    leaves: seenLeaves(doc, layout).filter(({ id }) => !offBoard.includes(id)).map((node) => leafOf(node, geometry, { frames, layout, blobs, versionOf })),
     groups,
     depthFeather,
-    lut: lutOf(adjustments),
-    lutRevision,
+    lut,
+    lutRevision: lut ? versionOf(lut.id) : null,
     exportScale,
   };
 }

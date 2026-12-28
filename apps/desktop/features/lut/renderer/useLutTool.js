@@ -14,8 +14,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
-import { lutOfPicture, pictureIn, setPictureLut } from "../../../src/components/editor/doc/pictureEdits";
-import { gradePicturesWith } from "../../../src/components/editor/render/editedPicture";
+import { lutsIn } from "../../../shared/editRecipe.mjs";
+import { lutOfPicture, pictureIn, setPictureLut, withoutLut } from "../../../src/components/editor/doc/pictureEdits";
+import { gradePicturesWith, lutsReplaced } from "../../../src/components/editor/render/editedPicture";
 import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf } from "../../../src/components/editor/doc/commands";
 import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
@@ -66,10 +67,13 @@ const lutOn = (doc, pictureId) => {
 const chosen = ({ id, name }, current) => ({ id, name, strength: startStrength(current) });
 
 // The pictures added to the photo are graded where they are drawn (editedPicture.js): a file's
-// with as many workers as the photo's.
+// with as many workers as the photo's. By the versions the library has, and none that was made
+// before the LUT was moved to the Trash from here, as with the photo's (gradedPreviews.js): one
+// that is back with an undo is under it no more.
+const trashed = new Map(); // id → how often it was
 gradePicturesWith((canvas, id, { full }) => gradeCanvas(canvas, id, 1, {
   ...(full && { parallel: fullSizeParallelism(), save: true }), revision: revisionOf(id),
-}));
+}), { versionOf: (id) => `${trashed.get(id) ?? 0}|${revisionOf(id)}` });
 
 // A copy of a canvas whose pixels were worked on in memory (gradeCanvas), where a
 // canvas is drawn from: the raster is drawn again with every step of the strength
@@ -164,6 +168,7 @@ export function useLutTool({
         }
         pumpRef.current();
         setLibrary(next);
+        if ([...next.revisions].some(([id, revision]) => before?.get(id) !== revision)) lutsReplaced();
         return next;
       } catch (error) {
         console.warn("[lut] listing failed:", error?.message || error);
@@ -185,9 +190,9 @@ export function useLutTool({
   // Scan when the tool is first shown in a session, and again whenever the
   // window comes back to the front while it's open: LUTs dropped into (or
   // taken out of) the library folder or an added folder in Finder show up
-  // without a button to press. Also with a LUT on the photo, whatever the
-  // tool: its file may have been replaced. Imports, deletions and folder
-  // changes rescan on their own.
+  // without a button to press. Also with a LUT on the photo, or on a picture
+  // added to it, whatever the tool: its file may have been replaced. Imports,
+  // deletions and folder changes rescan on their own.
   const scannedRef = useRef(false);
   useEffect(() => {
     if (!open) {
@@ -203,13 +208,15 @@ export function useLutTool({
     }
   }, [open, active, refresh, grades]);
   const lutId = lut?.id || null;
-  const follows = open && (active || !!lutId);
+  const follows = active || !!lutId;
   useEffect(() => {
-    if (!follows) return undefined;
-    const onFocus = () => { void refresh(); };
+    if (!open) return undefined;
+    const onFocus = () => {
+      if (follows || lutsIn(latestRef.current.editRef.current.doc).length) void refresh();
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [follows, refresh]);
+  }, [open, follows, refresh]);
   // A grade read another version of a file than the library has: it is out of date.
   useEffect(() => (open ? onLutReplaced(() => { void refresh(); }) : undefined), [open, refresh]);
 
@@ -710,9 +717,14 @@ export function useLutTool({
     }
     forgetLut(entry.id);
     grades.forgetLut(entry.id);
-    if (lutNow()?.id === entry.id) select(null);
+    trashed.set(entry.id, (trashed.get(entry.id) ?? 0) + 1);
+    // Its file is gone, and nothing with it can be saved: it is taken off the photo and every
+    // picture that has it, whichever the list is of, in one step.
+    flushBrowse();
+    const { editRef: { current: { doc: edited } }, record: asStep } = latestRef.current;
+    if (lutsIn(edited).some(({ lut: { id } }) => id === entry.id)) asStep((doc, { head }) => withoutLut(doc, entry.id, head));
     await rescan();
-  }, [lutNow, grades, rescan, select, pushToast, t]);
+  }, [grades, rescan, flushBrowse, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);
