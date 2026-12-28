@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Images, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Contrast, FileImage, Flag, FlagOff, ImageOff, Images, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, X } from "lucide-react";
 import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -988,7 +988,7 @@ export default function Lightbox({
             )}
             {onToggleProof && isPicture && !touch && (
               <HeaderAction
-                icon={SwatchBook}
+                icon={FileImage}
                 label={t("lightbox.proof")}
                 shortcut={shortcutLabel("lightbox.proof")}
                 aria-pressed={proofMode}
