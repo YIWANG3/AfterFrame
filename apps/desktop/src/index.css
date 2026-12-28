@@ -605,7 +605,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"] { paddi
 section.bg-app:has(> .gallery-toolbar) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 52px; }
 section.bg-app:has(> [data-filter-bar]) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 94px; }
 /* 地图展开时网格移到地图下方,留 8px 与地图分隔。 */
-section.bg-app:has([data-testid="map-drawer"][data-expanded="true"]) [data-testid="gallery-scroll"] { padding-top: 8px !important; }
+section.bg-app:has([data-testid="map-drawer"][data-expanded="true"]) [data-testid="gallery-scroll"] { padding-top: 8px !important; border-radius: 0; }
 [data-testid="workspace-split"]:has(> [data-testid="map-drawer"][data-expanded="true"])::before { display: none; }
 /* 滚动条轨道从工具栏(及筛选行)下方开始,不从窗口顶部起(WebKit 支持给 track 设 margin 缩短轨道两端) */
 section.bg-app [data-testid="gallery-scroll"]::-webkit-scrollbar-track { margin-top: 56px; margin-bottom: 6px; }
@@ -618,8 +618,10 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 [data-testid="gallery-scroll"] { scroll-timeline-name: --grid; scroll-timeline-axis: block; }
 .noise-overlay > .grid > section.bg-app { timeline-scope: --grid; }
 /* 圆角:照片由 split 的 overflow + 圆角裁(split 与面板同框,四角重合)。模糊带是合成层,祖先的圆角裁切它吃不到,
-   所以自己带同样的 18px 顶角(backdrop-filter 认元素自身的圆角);两条弧线几何一致,深 / 浅主题放大看都没有缝 */
+   所以自己带同样的 18px 顶角(backdrop-filter 认元素自身的圆角) */
 [data-testid="workspace-split"] { position: relative; border-radius: 18px; }
+/* 照片的顶角比模糊带多圆 4px:同一条弧线裁两次,边缘的半透明像素盖不严,滚到顶的亮照片会沿圆角漏出一道亮边 */
+[data-testid="gallery-scroll"] { border-radius: 22px 22px 0 0; }
 @keyframes app-edge-in { from { opacity: 0; } to { opacity: 1; } }
 [data-testid="workspace-split"]::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 150px; z-index: 45; pointer-events: none; opacity: 0;
   border-radius: 18px 18px 0 0;
@@ -1238,7 +1240,7 @@ html[data-compact] .noise-overlay > .grid > aside.border-r > nav { overflow-y: a
   html[data-compact] .noise-overlay > .grid > aside.border-r, .compact-scrim { transition: none; }
 }
 html[data-compact] .noise-overlay > .grid > section.bg-app { margin: 0; border-radius: 0; }
-html[data-compact] [data-testid="workspace-split"], html[data-compact] [data-testid="workspace-split"]::before { border-radius: 0; }
+html[data-compact] :is([data-testid="workspace-split"], [data-testid="gallery-scroll"]), html[data-compact] [data-testid="workspace-split"]::before { border-radius: 0; }
 /* 打开抽屉的按钮浮在每一页的左上角,工具栏给它让位 */
 .compact-menu {
   position: absolute; left: 10px; top: 8px; z-index: 60; width: 36px; height: 36px; border-radius: 999px;
