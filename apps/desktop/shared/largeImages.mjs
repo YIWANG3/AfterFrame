@@ -1,7 +1,7 @@
 // Which photos the lightbox draws on the GPU (Mac, Apple silicon) instead of in
 // an <img>: the page asks for these, electron/ipc/largeImage.js decodes them,
 // and what the decoder turns down (native/large-image.swift: an animation,
-// transparency, CMYK, HDR) is the <img> after all.
+// transparency, CMYK, HDR where it can't be shown) is the <img> after all.
 
 import { familyOf } from "./formats.mjs";
 

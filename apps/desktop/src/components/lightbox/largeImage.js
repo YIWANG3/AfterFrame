@@ -31,10 +31,14 @@ export function drawsOnGpu(item, filePath, { renderedRaw = false } = {}) {
     && drawableOnGpu(filePath, item?.image_metadata?.width, item?.image_metadata?.height);
 }
 
-// promise: {frame, width, height, orientation} as the file stores the picture,
-// or null when it has to be shown some other way. The frame is the caller's to
+// hdr: with the highlights of a photo that has them, for a display that shows
+// them.
+// promise: {frame, width, height, orientation, hdr, peak} as the file stores the
+// picture (hdr: it has highlights, asked for or not; peak: the brightest value
+// in the frame, 1 being SDR white, and more only when they were asked for), or
+// null when it has to be shown some other way. The frame is the caller's to
 // close; after cancel() nothing is left to close.
-export function openLargeImage(filePath) {
+export function openLargeImage(filePath, { hdr = false } = {}) {
   listen();
   const token = crypto.randomUUID();
   let cancelled = false, frame = null, arrived;
@@ -50,7 +54,7 @@ export function openLargeImage(filePath) {
     frame = null;
   };
   async function open() {
-    const info = await api.largeImageOpen({ token, path: filePath });
+    const info = await api.largeImageOpen({ token, path: filePath, hdr });
     if (info && !frame) await Promise.race([arrival, new Promise((resolve) => { setTimeout(resolve, FRAME_TIMEOUT_MS); })]);
     if (!info || !frame || cancelled) { drop(); return null; }
     return { frame, ...info };
