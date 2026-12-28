@@ -1662,9 +1662,9 @@ test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls not
     await settled();
     const typed = await shot(stage);
     const drawn = difference(seen, typed);
-    note("21 typed and taken back, against before (RGB)", { ...(await placesOf()), white: whiteOf(typed), mean: round(drawn.mean, 4), max: drawn.max, drafts: (await layerCanvas()).drafts });
+    note("21 typed and taken back, against before (RGB)", { ...(await placesOf()), white: whiteOf(typed), mean: round(drawn.mean, 4), max: drawn.max, within: drawn.within, drafts: (await layerCanvas()).drafts });
     expect(await placesOf(), "taken back: nothing scrolled, nothing moved").toEqual(places);
-    expect(drawn.max, "its words drawn while typed in, as before").toBe(0);
+    expect([drawn.max, drawn.within], "its words drawn while typed in, as before").toEqual([0, null]);
     await ctx.window.keyboard.press("Escape");
     await expect(editorOf("t")).toHaveCount(0);
     await settled();

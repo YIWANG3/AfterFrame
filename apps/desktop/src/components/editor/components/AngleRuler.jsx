@@ -118,6 +118,7 @@ export default function AngleRuler({ value, viewportWidth, viewportHeight, cente
 
   return (
     <div
+      data-crop-ruler="true"
       className={`absolute select-none ${disabled ? "pointer-events-none opacity-35" : "pointer-events-auto"}`}
       // Over the photo and the crop's box (10), under the cards on either side (20): in a
       // narrow stage its ends go under them, its middle is what is dragged.

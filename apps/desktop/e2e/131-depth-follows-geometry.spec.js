@@ -229,7 +229,9 @@ async function check(name) {
 
 // ── Edits, as a user makes them ──────────────────────────────────────────────
 
+// The photo's: with a picture selected, Crop is of that.
 async function inCrop(edit) {
+  await hook("selectLayers", []);
   await openTool(window, "crop");
   await edit();
   await openTool(window, "none");

@@ -569,7 +569,7 @@ test("Escape held down is one press: it closes the page or the mode, not the edi
 });
 
 test("Escape with the handwriting's dialog open closes that, also from the field behind it; its own focus goes back to where it was opened", async () => {
-  await openWithText();
+  await openWithText("inspect");
   const { selectedIds } = await state();
   const dialog = button("handwriting-text-input");
   const field = card("layer").locator("textarea");
@@ -792,7 +792,7 @@ test.describe("each panel", () => {
           // At its left end: a strip of cells may show the one at its right in part.
           const { left, bottom } = control.getBoundingClientRect();
           const over = document.elementFromPoint(left + 4, bottom - 1);
-          return { name: control.getAttribute("aria-label") ?? control.title ?? control.textContent, isCovered: !!list && !!over && !list.contains(over) };
+          return { name: control.getAttribute("aria-label") || control.title || control.textContent || control.outerHTML.slice(0, 160), isCovered: !!list && !!over && !list.contains(over) };
         });
         expect(at || i, `${key}: the panel is next for the keys`).toBeTruthy();
         isOver = !at;

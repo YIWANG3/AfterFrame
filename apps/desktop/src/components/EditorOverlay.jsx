@@ -143,7 +143,7 @@ import { useAddToFolder } from "../hooks/useAddToFolder";
 import { useEditorCorner } from "./CornerCards";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { Z } from "../ui";
-import { LayerScope, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
+import { LayerScope, goesOn, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
 import { matchShortcut } from "../shortcuts/store";
 import { d4SwapsAxes, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { PHOTO_ID } from "../../shared/editRecipe.mjs";
@@ -1233,9 +1233,9 @@ export default function EditorOverlay({
   const pointerHeld = usePointerHeld(editorRootRef);
   // Whether what comes by itself, when it is ready, can be put into the edit: no slider or
   // number in hand, no drag, no text typed in on the stage, no save, and nothing open over the
-  // editor (the question before an overwrite, a menu, Settings).
+  // editor (the question before an overwrite, a menu, Settings) but its own cards.
   const isNothingInHand = () => !onItsWay && !zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
-    && !typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && ownsKeys(editorLayer);
+    && !typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && goesOn(editorLayer);
   // The pictures the photo can be drawn from, and the ways to another.
   const photoSources = usePhotoSources({
     stay: original.stay, isOpen: original.isOpen, begun: isInHistory, doc: edit.doc, path: sourcePath, loadState,
@@ -1878,7 +1878,7 @@ export default function EditorOverlay({
   // there moves the photo, and near the box's edge it is its handles that are meant.
   function pressInCrop(event) {
     const { currentTarget, target, clientX, clientY } = event;
-    if (event.button || !currentTarget.contains(target) || target.closest("[data-editor-wheel-scope], [data-crop-handle], button")) return;
+    if (event.button || !currentTarget.contains(target) || target.closest("[data-editor-wheel-scope], [data-crop-handle], [data-crop-ruler], button")) return;
     if (!cropRect || isInRect(pointFromClient(clientX, clientY), cropRect, CROP_SLACK)) return;
     const end = () => {
       for (const [name, listener] of listeners) window.removeEventListener(name, listener, true);

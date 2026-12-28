@@ -1,7 +1,8 @@
 // A button of the editor's top bar and the card it opens under itself: the photo's versions
 // under its name, the export size (ExportMenu). The card is portaled to the body
 // and is a layer while it is open (useDismiss): the editor's keys stand aside, Escape, a press
-// elsewhere and Tab past its end close it. Opened from the keys, its first control has the
+// elsewhere and Tab past its end close it. It is the editor's own: the version pressed in it is
+// put in use while it is open. Opened from the keys, its first control has the
 // focus, and closed, the button again where nothing else took it (docs/focus-design.md, rule 1).
 
 import { useLayoutEffect, useRef, useState } from "react";
@@ -27,7 +28,7 @@ export default function HeaderPopover({ label, className, title, testId, align =
   const cardRef = useRef(null);
   const areKeysRef = useRef(false);
   const close = () => setOpen(false);
-  useDismiss([cardRef, buttonRef], close, { enabled: isOpen });
+  useDismiss([cardRef, buttonRef], close, { enabled: isOpen, isOwn: true });
 
   useLayoutEffect(() => {
     if (!isOpen) {

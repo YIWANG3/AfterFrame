@@ -219,12 +219,12 @@ test.describe("Frame backgrounds made from the photo", () => {
 
   test("the photo's corners and shadow sliders change the state as one step each", async () => {
     await openTool(window, "photo");
-    const before = (await state()).historyLength;
+    const before = (await state()).historyIndex;
     const radius = window.getByTestId("frame-photo-radius");
     await radius.fill("0");
     await radius.dispatchEvent("pointerup");
     await expect.poll(async () => (await state()).photo.style?.radius).toBe(0);
-    expect((await state()).historyLength).toBe(before + 1);
+    expect((await state()).historyIndex).toBe(before + 1);
     await window.evaluate(() => window.__afterframeTest.undo());
     await expect.poll(async () => (await state()).photo.style?.radius).toBe(15);
   });
