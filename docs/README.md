@@ -27,7 +27,7 @@
 |---|---|
 | [catalog-history-sync.md](catalog-history-sync.md) | 历史图库切换，Lightroom Classic 和 Capture One 导入与单向同步 |
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
-| [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；Phase 3 未开始 |
+| [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；有网时的街道底图（第 14 节）已实现；Phase 3 未开始 |
 | [mcp-parity-plan.md](mcp-parity-plan.md) | Phase 1–2 已实现（17→34 tools）；Phase 3–4 未开始 |
 | [liquid-glass-redesign.md](liquid-glass-redesign.md) | 视觉重构的调研、原型与定调；材质规则是现行约束 |
 | [local-models-plan.md](local-models-plan.md) | 本地小模型与开源库的扩展规划（不做修图、不碰 1 GB 以上）：A 近似重复/相似照片第一步已实现（feat/similar-images），挑片、OCR、视频场景、语义搜索、离线标签待做 |

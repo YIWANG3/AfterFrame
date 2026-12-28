@@ -42,6 +42,7 @@ const systemFontsIpc = require("./ipc/systemFonts");
 const videoIpc = require("./ipc/video");
 const nativeDragIpc = require("./ipc/nativeDrag");
 const nativeVideoIpc = require("./ipc/nativeVideo");
+const nativeMapIpc = require("./ipc/nativeMap");
 const largeImageIpc = require("./ipc/largeImage");
 const { importableRoots } = require("./importRoots");
 const { createAgentBridge } = require("./agentBridge");
@@ -455,6 +456,8 @@ settingsTransferIpc.register(host);
 appSettingsIpc.register(host);
 // macOS plays originals with AVPlayer — see ./ipc/nativeVideo.js.
 nativeVideoIpc.register(host);
+// macOS shows Apple's map behind the photo map — see ./ipc/nativeMap.js.
+nativeMapIpc.register(host);
 // Photos straight to the GPU in the lightbox — see ./ipc/largeImage.js.
 const largeImage = largeImageIpc.register(host);
 // Playback proxy + keyframe filmstrip — see ./ipc/video.js.

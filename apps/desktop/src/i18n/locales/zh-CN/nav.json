@@ -815,6 +815,8 @@
       "region": "地区",
       "city": "城市"
     },
+    "satellite": "卫星",
+    "legal": "Apple 地图法律声明",
     "noLocation": "这张照片没有可定位的坐标"
   },
   "flag": {

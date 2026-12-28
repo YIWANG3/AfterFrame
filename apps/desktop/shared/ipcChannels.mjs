@@ -295,6 +295,11 @@ export const CORE_IPC_METHODS = [
   ["nativeVideoState", "app:native-video-state", 1],
   ["nativeVideoCommand", "app:native-video-command", 3],
   ["nativeVideoClose", "app:native-video-close", 1],
+  // Apple's map behind the photo map (electron/ipc/nativeMap.js); its events
+  // arrive on onNativeMap.
+  ["nativeMapOpen", "app:native-map-open", 1],
+  ["nativeMapCamera", "app:native-map-camera", 1],
+  ["nativeMapClose", "app:native-map-close", 0],
   ["largeImageOpen", "app:large-image-open", 1],
   ["largeImageCancel", "app:large-image-cancel", 1],
   ["largeImageHeadroom", "app:large-image-headroom", 0],

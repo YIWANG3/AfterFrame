@@ -257,6 +257,9 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     AFTERFRAME_AGENT_HOME: path.join(userDataDir, "agent-home"),
     // ...and never runs the real `claude` command (e2e/122 brings a fake one).
     AFTERFRAME_CLAUDE_CLI: "none",
+    // The map keeps to its offline base, whatever the network: only the spec
+    // about the online ones (e2e/240-online-map.spec.js) lets it ask for theirs.
+    AFTERFRAME_ONLINE_MAP: "off",
     AFTERFRAME_SIDECAR_TRACE: "1",
     NODE_ENV: "test",
     ...coverageEnv(),

@@ -1,5 +1,5 @@
-Offline map — third-party licenses
-==================================
+Map — third-party licenses
+==========================
 
 MapLibre GL JS (npm: maplibre-gl)
   License: BSD 3-Clause
@@ -26,3 +26,10 @@ Wikidata
   photo locations) is derived from Wikidata. Wikidata's data is released
   under CC0 1.0 (public domain dedication).
   https://www.wikidata.org/wiki/Wikidata:Licensing
+
+OpenFreeMap (not bundled: fetched while there is a network, on Windows and Linux)
+  Styles and vector tiles by OpenFreeMap, in the OpenMapTiles schema, from
+  OpenStreetMap data. Credited on the map.
+  https://openfreemap.org
+  OpenMapTiles: CC-BY 4.0  https://www.openmaptiles.org/
+  OpenStreetMap: ODbL 1.0  https://www.openstreetmap.org/copyright
