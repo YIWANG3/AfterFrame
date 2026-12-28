@@ -45,7 +45,8 @@ export const RESTORE_GROUPS = Object.freeze({
   glow: /^glow/,
   height: /^height$/,
   outline: /^outline/,
-  logo: /^(source|tint|pixels|natural)$/,
+  logo: /^(source|pixels|natural)$/,
+  logoColor: /^tint$/,
 });
 
 /** The fields of a group that are changed of an element. */

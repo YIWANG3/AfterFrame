@@ -4,62 +4,20 @@
 // (`ready`): without one nothing of it does anything but Done, the way out,
 // which is there once the edit has begun (`canDone`), whatever became of the picture.
 
-import { useTranslation } from "react-i18next";
 import {
   RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2,
 } from "lucide-react";
-import { ASPECT_PRESETS, getAspectRatio } from "../cropMath";
+import AspectChoice, { inOrder } from "../../AspectChoice";
+import { ASPECT_PRESETS } from "../cropMath";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
 import PanelFooter from "./PanelFooter";
 import { SliderRow } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
 
+const RATIOS = inOrder(ASPECT_PRESETS.map(({ key }) => key).filter((key) => key.includes(":")));
+
 // The turns and the mirrors: each press does it once more, so none of them is "on".
 const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
-
-function getAspectPreviewBox(aspectKey) {
-  const aspect = getAspectRatio(aspectKey, 1);
-  if (!aspect) {
-    return { width: 14, height: 10, dashed: true };
-  }
-  const max = 14;
-  if (aspect >= 1) {
-    return { width: max, height: Math.max(6, Math.round(max / aspect)), dashed: false };
-  }
-  return { width: Math.max(6, Math.round(max * aspect)), height: max, dashed: false };
-}
-
-export function AspectButton({ preset, active, onClick }) {
-  const { t } = useTranslation("editor");
-  const preview = getAspectPreviewBox(preset.key);
-  // Ratios read the same in every language; the two named presets don't.
-  const label = { free: t("overlay.aspectFree"), original: t("overlay.aspectOriginal") }[preset.key] ?? preset.label;
-
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      className={[
-        "flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-[11px] transition-colors",
-        active ? "bg-selected text-accent" : "text-muted hover:bg-hover hover:text-text",
-      ].join(" ")}
-      onClick={onClick}
-    >
-      <span className="flex h-4 w-4 items-center justify-center shrink-0">
-        <span
-          className="block border border-current opacity-70"
-          style={{
-            width: `${preview.width}px`,
-            height: `${preview.height}px`,
-            borderStyle: preview.dashed ? "dashed" : "solid",
-            borderRadius: "1.5px",
-          }}
-        />
-      </span>
-      <span>{label}</span>
-    </button>
-  );
-}
 
 export default function CropPanel({
   t,
@@ -76,15 +34,18 @@ export default function CropPanel({
         <fieldset disabled={!ready} className="min-w-0 disabled:pointer-events-none disabled:opacity-35">
           <div className="border-b border-border/60 px-4 py-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.aspectRatio")}</div>
-            <div className="mt-3 grid grid-cols-2 gap-1.5">
-              {ASPECT_PRESETS.map((preset) => (
-                <AspectButton
-                  key={preset.key}
-                  preset={preset}
-                  active={aspectKey === preset.key}
-                  onClick={() => onCommitAspect(preset.key)}
-                />
-              ))}
+            <div className="mt-3">
+              <AspectChoice
+                label={t("overlay.aspectRatio")}
+                // Ratios read the same in every language; the two named ones don't.
+                options={[
+                  { key: "free", label: t("overlay.aspectFree") },
+                  { key: "original", label: t("overlay.aspectOriginal") },
+                  ...RATIOS.map((key) => ({ key })),
+                ]}
+                value={aspectKey}
+                onPick={onCommitAspect}
+              />
             </div>
           </div>
 

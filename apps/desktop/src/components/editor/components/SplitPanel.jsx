@@ -4,83 +4,25 @@
 // commit handlers (mirrors CropPanel). The readouts are of the panels' whole
 // pixels the files are cut on (`windows`), the previews of the stage picture.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Minus, Plus, RotateCcw, FolderOpen } from "lucide-react";
-import { ASPECT_PRESETS } from "../cropMath";
+import AspectChoice, { RatioInputs, inOrder } from "../../AspectChoice";
 import FooterButton from "./FooterButton";
 import {
   SPLIT_ASPECT_KEYS, CUSTOM_SPLIT_ASPECT_KEY, MIN_SPLIT_COUNT, MAX_SPLIT_COUNT,
   MIN_CUSTOM_ASPECT_SIDE, MAX_CUSTOM_ASPECT_SIDE, isValidCustomAspect, panelSizeLabel,
 } from "../splitMath";
-import { AspectButton } from "./CropPanel";
 import api from "../../../api";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
 
+const RATIOS = inOrder(SPLIT_ASPECT_KEYS);
+
 // The characters at the end of a path that are always shown (the folder name is what
 // matters): in a line too narrow for the whole of it, what is before them is cut. A
 // character is one with its marks (macOS may write an accent as one), or an emoji.
 const PATH_END = /(?:\P{M}\p{M}*){1,16}$/u;
-
-// "Custom" tile — the sixth cell of the ratio grid: dashed preview box (like
-// the crop tool's Free) plus two inline W:H inputs, styled like the collage
-// panel's ratio inputs. Typing applies immediately once both sides are valid;
-// focusing an input selects the tile.
-function CustomAspectTile({ t, active, custom, onCommit }) {
-  const [draft, setDraft] = useState({ width: String(custom.width), height: String(custom.height) });
-  useEffect(() => { setDraft({ width: String(custom.width), height: String(custom.height) }); }, [custom.width, custom.height]);
-  const aspect = isValidCustomAspect(custom) ? custom.width / custom.height : 3 / 4;
-  const max = 14;
-  const box = aspect >= 1
-    ? { width: max, height: Math.max(6, Math.round(max / aspect)) }
-    : { width: Math.max(6, Math.round(max * aspect)), height: max };
-  const change = (key, raw) => {
-    const nextDraft = { ...draft, [key]: raw };
-    setDraft(nextDraft);
-    const next = { width: Number(nextDraft.width), height: Number(nextDraft.height) };
-    if (isValidCustomAspect(next)) onCommit(next);
-  };
-  const field = (key, label) => (
-    <input
-      type="number"
-      min={MIN_CUSTOM_ASPECT_SIDE}
-      max={MAX_CUSTOM_ASPECT_SIDE}
-      step="any"
-      value={draft[key]}
-      aria-label={label}
-      data-testid={`split-custom-${key}`}
-      onFocus={() => { if (!active) onCommit(isValidCustomAspect(custom) ? custom : { width: 3, height: 4 }); }}
-      onChange={(e) => change(key, e.target.value)}
-      onBlur={() => setDraft({ width: String(custom.width), height: String(custom.height) })}
-      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-      // Plain grey pill; the chrome lives in .split-ratio-input (index.css).
-      className="split-ratio-input h-6 w-8 px-0 text-center text-[11px] tabular-nums text-text"
-    />
-  );
-  return (
-    <div
-      className={cx(
-        "flex items-center gap-2 rounded-md px-2.5 py-1 text-[11px] transition-colors",
-        active ? "bg-selected text-accent" : "text-muted hover:bg-hover hover:text-text",
-      )}
-      data-testid="split-aspect-custom"
-      title={t("split.custom")}
-    >
-      <span className="flex h-4 w-4 items-center justify-center shrink-0">
-        <span
-          className="block border border-current opacity-70"
-          style={{ width: `${box.width}px`, height: `${box.height}px`, borderStyle: "dashed", borderRadius: "1.5px" }}
-        />
-      </span>
-      <span className="flex items-center gap-1">
-        {field("width", t("split.customWidth"))}
-        <span className="text-muted2">:</span>
-        {field("height", t("split.customHeight"))}
-      </span>
-    </div>
-  );
-}
 
 // One panel of the carousel preview, drawn from the stage picture (useSplitPicture):
 // `panel` is its window there. Empty while there is none.
@@ -124,7 +66,7 @@ export default function SplitPanel({
 }) {
   useShortcuts();
   const exportKey = shortcutLabel("app.export");
-  const presets = SPLIT_ASPECT_KEYS.map((key) => ASPECT_PRESETS.find((p) => p.key === key)).filter(Boolean);
+  const isCustom = aspectKey === CUSTOM_SPLIT_ASPECT_KEY;
   // Each panel's window on the stage picture, which is the artboard drawn smaller.
   const scaled = picture?.size && board?.w ? { x: picture.size.w / board.w, y: picture.size.h / board.h } : null;
   const previewPanels = (windows ?? []).map(({ left, top, width, height }) => (scaled
@@ -141,23 +83,19 @@ export default function SplitPanel({
     <>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-border/60 px-4 py-3">
-          {/* Same heading and tile style as the crop tool's Aspect Ratio; the
-              ratios here are PER PANEL and vertical-only, plus a Custom tile. */}
+          {/* The ratios here are of each panel, and upright only. */}
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.aspectRatio")}</div>
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
-            {presets.map((preset) => (
-              <AspectButton
-                key={preset.key}
-                preset={preset}
-                active={aspectKey === preset.key}
-                onClick={() => onCommitAspect(preset.key)}
-              />
-            ))}
-            <CustomAspectTile
-              t={t}
-              active={aspectKey === CUSTOM_SPLIT_ASPECT_KEY}
-              custom={customAspect}
+          <div className="mt-3">
+            <AspectChoice label={t("overlay.aspectRatio")} options={RATIOS.map((key) => ({ key }))} value={aspectKey} onPick={(key) => onCommitAspect(key)} />
+            <RatioInputs
+              value={isCustom ? customAspect : null}
+              isOn={isCustom}
+              isValid={isValidCustomAspect}
               onCommit={(next) => onCommitAspect(CUSTOM_SPLIT_ASPECT_KEY, next)}
+              labels={{ width: t("split.customWidth"), height: t("split.customHeight") }}
+              min={MIN_CUSTOM_ASPECT_SIDE}
+              max={MAX_CUSTOM_ASPECT_SIDE}
+              testId="split-custom"
             />
           </div>
         </div>

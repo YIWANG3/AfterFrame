@@ -21,6 +21,7 @@ import {
 import RepaintVersions from "./RepaintVersions";
 import { useRepaintJob } from "./useRepaintJob";
 import { versionRows } from "./versionRows";
+import AspectChoice from "../../../src/components/AspectChoice";
 import { Button, Checkbox, Modal, Select, SliderRow, TextArea, TextInput } from "../../../src/ui";
 import cx from "../../../src/ui/cx";
 import { fileName, localFileUrl } from "../../../src/utils/format";
@@ -41,10 +42,10 @@ const REFERENCE_PROMPT =
 const ASPECT_OPTIONS = [
   { value: "auto", label: "Auto" },
   { value: "1:1", label: "1:1" },
-  { value: "4:3", label: "4:3" },
   { value: "3:4", label: "3:4" },
-  { value: "16:9", label: "16:9" },
+  { value: "4:3", label: "4:3" },
   { value: "9:16", label: "9:16" },
+  { value: "16:9", label: "16:9" },
 ];
 
 const RESOLUTION_OPTIONS = [
@@ -529,20 +530,15 @@ export default function AiRepaintPanel({
 
           <div className={cx("mt-4", isUpscaleModel && "opacity-40 pointer-events-none")}>
             <div className="text-[12px] text-text">{t("aspectRatio")}</div>
-            <Select
-              size="lg"
-              value={aspectRatio}
-              disabled={isUpscaleModel}
-              onChange={setAspectRatio}
-              className="mt-2 w-full"
-              aria-label={t("aspectRatio")}
-            >
-              {ASPECT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
+            <div className="mt-2">
+              <AspectChoice
+                label={t("aspectRatio")}
+                options={ASPECT_OPTIONS.map(({ value: key, label }) => ({ key, label: key === "auto" ? t("editor:split.auto") : label }))}
+                value={aspectRatio}
+                disabled={isUpscaleModel}
+                onPick={setAspectRatio}
+              />
+            </div>
           </div>
 
           <div className="mt-4">

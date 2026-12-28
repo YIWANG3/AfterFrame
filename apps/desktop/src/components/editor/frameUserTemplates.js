@@ -61,6 +61,8 @@ export function logoRefOf(el) {
 export function logoElementOf(ref) {
   return {
     type: "logo", variant: ref.variant ?? undefined, kind: ref.kind ?? undefined, strict: !!ref.strict, color: ref.color ?? undefined,
+    // The colour is one the user chose, not the template's.
+    own: !!ref.own,
     // scope "brand": one of the brand's marks, placed from the brand row, not
     // the model's own logo (templates give the model's when it has one).
     brandOnly: ref.scope === "brand",

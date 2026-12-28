@@ -7,7 +7,10 @@ const HANDLE_SIZE = 7;
 const ROT_HANDLE_DIST = 28;
 const ROT_HANDLE_RADIUS = 5;
 const ACCENT = "rgb(210, 160, 90)";
-const PAD = 8;
+// The box is on the very edges of what is selected, and never so small that its handles are all there is of it.
+const LEAST = 16;
+const START = `min(0px, calc((100% - ${LEAST}px) / 2))`;
+const END = `max(100%, calc((100% + ${LEAST}px) / 2))`;
 
 // [name, x, y, cursor]
 const ALL_ROUND = [
@@ -16,13 +19,7 @@ const ALL_ROUND = [
   ["resize", "0%", "100%", "nesw"], ["resize", "50%", "100%", "ns"], ["resize", "100%", "100%", "nwse"],
 ];
 
-// Map percentage positions to account for the pad offset so handles sit on the dashed border
-const mapPos = (pct) => {
-  if (pct === "0%") return `-${PAD}px`;
-  if (pct === "50%") return `calc(50% - 0px)`;
-  if (pct === "100%") return `calc(100% + ${PAD}px)`;
-  return pct;
-};
+const mapPos = (pct) => ({ "0%": START, "100%": END }[pct] ?? pct);
 const handleStyle = (x, y, cursor) => ({
   position: "absolute",
   left: `calc(${mapPos(x)} - ${HANDLE_SIZE / 2}px)`,
@@ -53,14 +50,14 @@ export function EndHandles({ onHandle, attribute = "data-selection-handle" }) {
 export default function SelectionHandles({ onHandle, places = ALL_ROUND, attribute = "data-selection-handle" }) {
   return (
     <>
-      <div style={{ position: "absolute", inset: `-${PAD}px`, border: `1.5px dashed ${ACCENT}`, pointerEvents: "none" }} />
+      <div style={{ position: "absolute", inset: START, border: `1.5px dashed ${ACCENT}`, pointerEvents: "none" }} />
       {places.map(([name, x, y, cursor]) => (
         <div key={`${x} ${y}`} {...{ [attribute]: name }} style={handleStyle(x, y, cursor)} onPointerDown={(e) => onHandle(e, name)} />
       ))}
-      <div style={{ position: "absolute", left: "50%", top: `-${PAD}px`, width: 1.5, height: ROT_HANDLE_DIST, backgroundColor: ACCENT, opacity: 0.5, transform: "translate(-50%, -100%)", pointerEvents: "none" }} />
+      <div style={{ position: "absolute", left: "50%", top: START, width: 1.5, height: ROT_HANDLE_DIST, backgroundColor: ACCENT, opacity: 0.5, transform: "translate(-50%, -100%)", pointerEvents: "none" }} />
       <div
         {...{ [attribute]: "rotate" }}
-        style={{ position: "absolute", left: "50%", top: `-${PAD + ROT_HANDLE_DIST}px`, width: ROT_HANDLE_RADIUS * 2, height: ROT_HANDLE_RADIUS * 2, borderRadius: "50%", backgroundColor: ACCENT, border: "1.5px solid #fff", transform: "translate(-50%, -50%)", cursor: "grab", pointerEvents: "auto" }}
+        style={{ position: "absolute", left: "50%", top: `calc(${START} - ${ROT_HANDLE_DIST}px)`, width: ROT_HANDLE_RADIUS * 2, height: ROT_HANDLE_RADIUS * 2, borderRadius: "50%", backgroundColor: ACCENT, border: "1.5px solid #fff", transform: "translate(-50%, -50%)", cursor: "grab", pointerEvents: "auto" }}
         onPointerDown={(e) => onHandle(e, "rotate")}
       />
     </>

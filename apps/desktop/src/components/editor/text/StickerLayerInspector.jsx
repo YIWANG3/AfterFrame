@@ -4,6 +4,7 @@
 import { useTranslation } from "react-i18next";
 import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
+import LogoColors from "../components/frame/LogoColors";
 import { cornersOf } from "../doc/pictureEdits";
 import { handwritingOf, inkFields, isHandwriting, logoRefOfPicture } from "../doc/pictures";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
@@ -65,8 +66,9 @@ function inkIn(handwriting, alpha, patch) {
 }
 
 // `dotOf(group, field)`: LayerInspector's, a template's logo's dots. Its picture has no control
-// here: the dot of it is the section's, over its size.
-export default function StickerLayerInspector({ layer, update, depth = null, dotOf = () => null }) {
+// here: the dot of it is the section's, over its size. `logoColor`: { colorOf(id), onColor(id, color) }
+// (state/useLogoColor.js), of a logo that can be in another colour.
+export default function StickerLayerInspector({ layer, update, depth = null, dotOf = () => null, logoColor = null }) {
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const { rawPath, fill: hwFill } = isHandwriting(layer) ? handwritingOf(layer) : {};
@@ -75,8 +77,14 @@ export default function StickerLayerInspector({ layer, update, depth = null, dot
   // Against the output's width, so a crop with margins can show a sticker past
   // the usual 2..200: the range reaches as far as it is.
   const sizePct = Math.round(layer.width * 100);
+  const color = logoColor?.colorOf(layer.id) ?? null;
   return (
     <>
+      {color && (
+        <Section label={t("text.color")}>
+          <LogoColors key={layer.id} value={color} onPick={(picked) => logoColor.onColor(layer.id, picked)} />
+        </Section>
+      )}
       <Section label={t("text.transform")} dot={dotOf("logo", t("layers.names.logo"))}>
         {dottedRow(
           <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { width: v / 100 })} suffix="%" />,

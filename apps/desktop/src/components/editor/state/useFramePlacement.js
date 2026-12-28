@@ -24,12 +24,13 @@ import { marginLightness } from "../render/sampleBase";
 import { withLaidOutWords } from "../doc/bindings";
 import { backgroundMode, isOfPhoto } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
-import { setFields } from "../doc/fieldCommands";
 import { frameOf, hasCameraLogo, setHidden } from "../doc/frameCommands";
+import { cameraLogoAs } from "../doc/logoCommands";
 import { exportScaleOf } from "../doc/layout";
 import { anchorFrames, newPicture, newText, placeNew, placedAt, seenAttached } from "../doc/newNodes";
 import { scaledNodeSizes } from "../doc/nodeSizes";
-import { isShownIn, leavesOn, placeIn } from "../doc/nodeTree";
+import { isShownIn, leavesOn } from "../doc/nodeTree";
+import { lockupGrowth } from "../render/frameLogos";
 import { logoPicture, pictureRef } from "../doc/pictures";
 import { until } from "./until";
 
@@ -150,18 +151,18 @@ export function useFramePlacement({
 
   // Where a logo goes (placeLogo), with the geometry it was worked out in; null
   // without a picture.
-  function spotForLogo(aspect) {
+  function spotForLogo(aspect, growth = 1) {
     const g = currentGeometry();
     if (!g) return null;
-    return { g, spot: placeLogo({ geom: g.around, pad: g.bands, aspect, occupied: g.occupied }) };
+    return { g, spot: placeLogo({ geom: g.around, pad: g.bands, aspect, growth, occupied: g.occupied }) };
   }
   // The same, and whether what is behind it there is dark; null when dropped, too.
   // Only where that is the photo, or made of it, is there a LUT to wait for.
-  async function spotForTintedLogo(aspect, dropped) {
-    let placed = spotForLogo(aspect);
+  async function spotForTintedLogo(aspect, dropped, growth = 1) {
+    let placed = spotForLogo(aspect, growth);
     if (placed && (placed.spot.region === "photo" || isOfPhoto(boardOf(editRef.current.doc).fill))) {
       await whenGraded();
-      placed = dropped() ? null : spotForLogo(aspect);
+      placed = dropped() ? null : spotForLogo(aspect, growth);
     }
     if (!placed) return null;
     const { g, spot } = placed;
@@ -204,7 +205,8 @@ export function useFramePlacement({
     const ref = { ...cameraLogoRef(mark), color: "#141414" };
     const probe = await tool.brandLogoFor(ref);
     if (!probe) return;
-    const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped);
+    const growth = lockupGrowth(tool.cameraMarkOf(ref)?.variant);
+    const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped, growth);
     if (!placed) return;
     if (placed.dark) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
@@ -217,12 +219,13 @@ export function useFramePlacement({
   // colour it has; `gone`: the key of one deleted of the template, back as that. Neither: a new one.
   const placeCameraLogo = (mark, { gone = null, id = gone && `${FRAME_ID}/${gone}` } = {}) => inTurn(async (dropped) => {
     if (!id) return addCameraLogo(mark, dropped);
+    const tool = frameToolRef.current;
     const ref = cameraLogoRef(mark);
-    if (!(await frameToolRef.current?.brandLogoFor(ref)) || dropped()) return undefined;
+    const image = await tool?.brandLogoFor(ref);
+    if (!image || dropped()) return undefined;
     return command((doc, { head }) => {
       const there = gone === null ? doc : setHidden(doc, gone, false);
-      const own = placeIn(there, id)?.node ?? frameOf(there)?.overrides[id.slice(FRAME_ID.length + 1)];
-      return setFields(there, id, { ...logoPicture(ref), tint: own?.tint }, { ctx: contextOf(there), head });
+      return cameraLogoAs(there, id, ref, { contextOf, head, image, markOf: tool.cameraMarkOf });
     });
   });
 

@@ -67,7 +67,7 @@ export function hasPad(pad) {
 }
 
 // Canvas ratios the frame can be set to (null = the photo's own shape).
-export const CANVAS_ASPECTS = ["1:1", "4:5", "3:4", "9:16"];
+export const CANVAS_ASPECTS = ["1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9"];
 
 // An artboard's ratio is words ("4:5") or, turned the other way round, numbers ({ w, h },
 // doc/artboardCommands.js): both are read here, and two ratios are the same by their words.

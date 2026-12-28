@@ -53,6 +53,7 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *     the same signature
  *   depth: DepthSection's props but the layer, of a text, a sticker or a shape on the photo, which can be
  *     set behind something in it; null of any other
+ *   logoColor: a logo's colour (StickerLayerInspector)
  *   elementOf(id): of a template's element, { restorable, changed, detach: { ok, reason } },
  *     `changed` the groups of its fields that are (doc/overrides.js); null of any other layer
  *   onRestoreElement(id), onDetachElement(id): each one step; the latter says whether it was
@@ -61,7 +62,7 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *     the controls have no dots
  */
 export default function LayerInspector({
-  layer, onPatchCoalesced, depth = null,
+  layer, onPatchCoalesced, depth = null, logoColor = null,
   elementOf = () => null, onRestoreElement, onDetachElement, onRestoreField,
 }) {
   const { t } = useTranslation("editor");
@@ -308,7 +309,7 @@ export default function LayerInspector({
         </div>
       )}
       {layer.type === "image" ? (
-        <StickerLayerInspector layer={layer} update={update} depth={depth} dotOf={dotOf} />
+        <StickerLayerInspector layer={layer} update={update} depth={depth} dotOf={dotOf} logoColor={logoColor} />
       )
         : isWash(layer) ? <OverlayLayerInspector layer={layer} update={update} />
           : layer.type === "shape" ? <ShapeLayerInspector layer={layer} update={update} depth={depth} dotOf={dotOf} />

@@ -27,7 +27,7 @@ import { createLayerCompositor } from "./editor/render/layerCompositor";
 import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
-import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
+import { orientationOf, setExportScale } from "./editor/doc/artboardCommands";
 import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
 import {
@@ -135,6 +135,7 @@ import { ungradedSrc } from "./editor/render/editedPicture";
 import { loadSticker } from "./editor/render/stickerPictures";
 import { canDecodeBlocks, decodeBlock } from "./editor/render/blockDecode";
 import { useLayoutEnv } from "./editor/state/useLayoutEnv";
+import { useLogoColor } from "./editor/state/useLogoColor";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { depthAvailable, useSceneDepth } from "./editor/state/useSceneDepth";
 import { useAddToFolder } from "../hooks/useAddToFolder";
@@ -405,7 +406,6 @@ export default function EditorOverlay({
     field: depthField,
     generating: depthGenerating,
     error: depthError,
-    setError: setDepthError,
     mapVisible: depthMapVisible,
     setMapVisible: setDepthMapVisible,
     compute: handleComputeDepth,
@@ -459,12 +459,10 @@ export default function EditorOverlay({
     layerCanvasRef.current?.draft(id, text, shift ? { dx: shift / layout.size.w } : null);
   }, [editRef, layoutRef]);
 
-  const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
-    useDepthModel({
-      onComputeDepth: handleComputeDepth,
-      onError: setDepthError,
-      onExternalChange: () => { if (open && (depthField || depthGenerating)) void handleComputeDepth({ force: true }); },
-    });
+  // The model is chosen in Settings, which opens over the editor: the photo's depth is made again by it.
+  const { depthModel } = useDepthModel({
+    onExternalChange: () => { if (open && (depthField || depthGenerating)) void handleComputeDepth({ force: true }); },
+  });
 
   // The title names the output, a sticker cut out of the photo the source: by the file
   // itself, not by the picture a RAW is edited from (its HD preview, a render in a cache).
@@ -1307,13 +1305,6 @@ export default function EditorOverlay({
     setHover(null);
   }
 
-  // The artboard turned the other way round (artboardCommands.rotateArtboard), one step: in
-  // turn with the frame's changes that wait, which would otherwise land on it, and the view
-  // fitted to its new shape.
-  function rotateBoard() {
-    return frameTurns.take(() => changeFrame(() => documentCommand((doc) => rotateArtboard(doc, layoutOf(doc)))));
-  }
-
   // The size the artboard is exported at, as asked (artboardCommands.setExportScale): one step.
   function chooseExportScale(scale) {
     documentCommand((doc) => setExportScale(doc, scale));
@@ -1331,6 +1322,10 @@ export default function EditorOverlay({
     onRestoreField: (id, group) => instanceEdits.restoreField(keyOfElement(id), group),
     onDetachElement: (id) => instanceEdits.detach(keyOfElement(id)),
   };
+  const logoColor = useLogoColor({
+    shownOf: layerFields.shownOf, changedOf: (id) => instanceEdits.elementOf(id)?.changed ?? [], frameTool, stickerImageCache,
+    onPatchCoalesced: layerFields.onPatchCoalesced,
+  });
   // Where a layer on the photo is in its depth, from its inspector (doc/commands.setOcclusion):
   // a drag of the slider is one step, which its release ends.
   const depthPosition = {
@@ -1703,8 +1698,7 @@ export default function EditorOverlay({
   const exportLimit = exportLimitOf(edit.doc, editLayout, s1);
   // The photo as Crop turns it.
   const turnedPhoto = s1 && turnedSize(geometry, { width: s1.w, height: s1.h });
-  // Which ratio cell the artboard is, the other way round or not; none where it does not
-  // hug the photo, and has no ratio to turn.
+  // Which of the ratios the artboard is; none where it does not hug the photo.
   const orientation = boardOf(edit.doc).size.mode === "hug" && editLayout?.photo ? orientationOf(edit.doc, editLayout) : null;
   // The whole photo, and its depth map, in the photo's window: by the window's corner.
   const wholeInWindow = photoBox && { ...wholeBox, x: wholeBox.x - photoBox.x, y: wholeBox.y - photoBox.y };
@@ -1772,10 +1766,6 @@ export default function EditorOverlay({
     palette: bgPalette,
     paletteNow: plain.palette.get,
     orientation,
-    landscape: editLayout.size.w > editLayout.size.h,
-    onRotate: orientation ? rotateBoard : undefined,
-    // A camera's picture is turned by how it is held (MockupControls).
-    rotateLocked: !!camera,
   };
   // The photo's corners, shadow and border: on a camera's display they are the display's.
   const photoProps = panel !== "photo" || (mockupAsset && mockupHidesPhoto(camera)) ? null : {
@@ -1815,6 +1805,8 @@ export default function EditorOverlay({
       markOf: ({ logoRef }) => frameTool.cameraMarkOf(logoRef),
       onPlaceCameraLogo: (mark, at) => placeCameraLogo(mark, at),
       onChooseCameraLogo: (logo, scope) => chooseCameraLogo(logo, scope),
+      colorOf: logoColor.colorOf,
+      onColor: logoColor.choose,
       onPlaceLogo: (logo) => placePersonalLogo(logo),
       isReady: loadState === "ready",
     },
@@ -2357,6 +2349,8 @@ export default function EditorOverlay({
                       lut={lut}
                       grader={lutTool.grader}
                       onPlace={placeCutout}
+                      onPick={insert.placeSticker}
+                      onBack={() => card.back()}
                     />
                   </Suspense>
                 ) : page === "stickers" ? (
@@ -2379,6 +2373,7 @@ export default function EditorOverlay({
                     layer={inspectedLayer}
                     inspector={{
                       onPatchCoalesced: layerFields.onPatchCoalesced,
+                      logoColor: { colorOf: logoColor.colorOf, onColor: logoColor.choose },
                       depth: isInDepth ? {
                         ...depthPosition,
                         hasSceneDepth: !!depthField,
@@ -2393,8 +2388,6 @@ export default function EditorOverlay({
                         depthMapVisible,
                         onToggleDepthMap: setDepthMapVisible,
                         depthModel,
-                        onPickDepthModel: handlePickDepthModel,
-                        onResetDepthModel: handleResetDepthModel,
                       } : null,
                       ...elementEdits,
                     }}

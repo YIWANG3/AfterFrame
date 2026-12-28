@@ -93,10 +93,11 @@ function slide({ from, left, right, cy, width, height, occupied, gap }) {
  * @param {object} args.geom      outputGeometry() of the photo being edited
  * @param {object} args.pad       canvas margins (short-edge fractions)
  * @param {number} args.aspect    the logo's width / height
+ * @param {number} [args.growth]  how much taller than others it is (frameLogos.lockupGrowth)
  * @param {Array}  [args.occupied] layerBoxes() of what is already there
  * @returns {{ cx: number, cy: number, width: number, height: number, region: "bottom"|"top"|"photo" }}
  */
-export function placeLogo({ geom, pad, aspect, occupied = [] }) {
+export function placeLogo({ geom, pad, aspect, growth = 1, occupied = [] }) {
   const g = geom;
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
   const inset = INSET * g.short;
@@ -107,7 +108,7 @@ export function placeLogo({ geom, pad, aspect, occupied = [] }) {
     const band = edge === "bottom"
       ? { y: g.top + g.contentH, h: p.bottom * g.short }
       : { y: 0, h: p.top * g.short };
-    let height = band.h * IN_BAND;
+    let height = band.h * Math.min(0.8, IN_BAND * growth);
     let width = height * aspect;
     if (width > g.outW * MAX_BAND_WIDTH) {
       width = g.outW * MAX_BAND_WIDTH;
@@ -119,7 +120,7 @@ export function placeLogo({ geom, pad, aspect, occupied = [] }) {
     return { ...spot, width, height, region: edge };
   }
 
-  let height = CORNER * g.short;
+  let height = CORNER * growth * g.short;
   let width = height * aspect;
   if (width > g.contentW * MAX_CORNER_WIDTH) {
     width = g.contentW * MAX_CORNER_WIDTH;

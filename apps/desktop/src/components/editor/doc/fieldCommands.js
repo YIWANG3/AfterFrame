@@ -33,11 +33,14 @@ import { pinsAfter } from "./transformNodes";
  *   head: the document of its current step, if there is one
  *   keepsPins: a text given another size grows from the edges it is pinned to, as it does when
  *     its words get longer, and not about its middle
+ *   keepsEdge: a picture of another shape is where the one before it was: from the edge it is
+ *     pinned to along the artboard, and about its middle up and down, but no nearer to an edge
+ *     there than that one, where there is the room
  * @returns {object} the next document; the same one where nothing of it is another
  */
-export function setFields(doc, id, fields, { ctx, head = null, keepsPins = false }) {
+export function setFields(doc, id, fields, { ctx, head = null, keepsPins = false, keepsEdge = false }) {
   const side = placeIn(doc, id)?.side ?? "element";
-  return WRITERS[side](doc, id, fields, { ctx, head, keepsPins });
+  return WRITERS[side](doc, id, fields, { ctx, head, keepsPins, keepsEdge });
 }
 
 /** The words of a text, as they are typed: the user's from then on, and bound to nothing. */
@@ -131,7 +134,7 @@ function writeAttached(doc, id, given, { ctx, head }) {
 
 // ── Of what the user put on the artboard ─────────────────────────────────────
 
-function writePlaced(doc, id, given, { ctx, head, keepsPins }) {
+function writePlaced(doc, id, given, { ctx, head, keepsPins, keepsEdge }) {
   const seen = seenNode(doc, id, ctx.layout);
   if (!seen) return doc;
   const { node } = placeIn(doc, id);
@@ -157,7 +160,9 @@ function writePlaced(doc, id, given, { ctx, head, keepsPins }) {
   }
   if (isResized) {
     const now = { ...was, ...fields };
-    const pins = aboutItsMiddle(node.place, now, sizeAfter(now, fields, at, ctx), at.middle, ctx.layout);
+    const size = sizeAfter(now, fields, at, ctx);
+    const middle = keepsEdge ? clearOfEdges(at, size, ctx.layout) : at.middle;
+    const pins = alongKept(aboutItsMiddle(node.place, now, size, middle, ctx.layout), keepsEdge);
     if (!isNone(pins)) fields.place = { ...node.place, ...pins, of: "parent" };
   }
   const own = head && leafOf(head, id, "board");
@@ -174,7 +179,7 @@ const defined = (object) => Object.fromEntries(Object.entries(object).filter(([,
 // it is not here.
 const SAID_BY = { text: ["text", "bind"], bind: ["text", "bind"], source: ["source", "tint"], tint: ["source", "tint"] };
 
-function writeElement(doc, id, given, { ctx, head, keepsPins }) {
+function writeElement(doc, id, given, { ctx, head, keepsPins, keepsEdge }) {
   const part = partOnBoard(doc, id, ctx);
   if (!part) return doc;
   const layout = layoutShowing(doc, id, ctx);
@@ -183,9 +188,12 @@ function writeElement(doc, id, given, { ctx, head, keepsPins }) {
   const changed = changedIn(was, given);
   const now = { ...was, ...changed };
   const { source: _source, natural: _natural, tint: _tint, matte: _matte, generation: _generation, pixels: _pixels, ...fields } = changed;
-  // Which picture it has is the template's to say, and which logo the user's.
+  // Which picture it has is the template's to say, and which logo and in what colour the user's.
   const ref = logoRefOfPicture(now);
-  if (ref && !valueEquals(ref, logoRefOfPicture(was))) Object.assign(fields, { tint: undefined, ...logoPicture(ref) });
+  if (ref && !valueEquals(ref, logoRefOfPicture(was))) {
+    const { source, tint } = logoPicture(ref);
+    Object.assign(fields, { tint }, valueEquals(source, was.source) ? null : { source });
+  }
   // Words of its own are in place of any it is bound to, so it has the one or the other.
   if (has(fields, "text")) {
     Object.assign(now, wordsOf(fields));
@@ -200,7 +208,7 @@ function writeElement(doc, id, given, { ctx, head, keepsPins }) {
   if (part.place && isGrown(part, fields, keepsPins)) {
     // One on the photo is pinned nowhere yet: to both its edges, where it is.
     const isPinned = !!seenNode(doc, id, layout).place;
-    const pins = aboutItsMiddle(isPinned ? part.place : null, now, sizeAfter(now, fields, at, ctx), at.middle, layout);
+    const pins = alongKept(aboutItsMiddle(isPinned ? part.place : null, now, sizeAfter(now, fields, at, ctx), at.middle, layout), keepsEdge && isPinned);
     if (!isNone(pins)) override.place = { ...before?.place, ...pins, of: "parent" };
   }
 
@@ -226,7 +234,7 @@ const isGrown = (node, fields, keepsPins) => has(fields, "rotation", "height") |
   || (isShape(node) && has(fields, "width")) || (isLine(node) && has(fields, "strokeWidth"));
 
 // Where the layout has a thing: its middle, and its size before it is turned.
-function boxOf(id, layout) {
+export function boxOf(id, layout) {
   const { matrix } = layout.boxes[id];
   const [x, y] = affine.apply(matrix, [0.5, 0.5]);
   const [a, b, , c, d] = matrix;
@@ -253,6 +261,23 @@ function aboutItsMiddle(place, { rotation }, size, middle, { size: artboard }) {
   if (!place) return pinsAt(middle, size, rotation, { x: 0, y: 0, ...artboard });
   return pinsAfter(place, middle, size, rotation, { artboard, moved: { h: false, v: false }, isResized: true });
 }
+
+/** What a thing is up and down in: the bar of the frame its middle is in, else the whole artboard. */
+export function rowAround({ y }, { size, bands }) {
+  if (y < bands.top) return { top: 0, bottom: bands.top };
+  return y > size.h - bands.bottom ? { top: size.h - bands.bottom, bottom: size.h } : { top: 0, bottom: size.h };
+}
+
+function clearOfEdges({ middle, size: was }, { h }, layout) {
+  const row = rowAround(middle, layout);
+  const half = Math.max(0, row.bottom - row.top - h) / 2;
+  const top = row.top + Math.min(middle.y - was.h / 2 - row.top, half) + h / 2;
+  const bottom = row.bottom - Math.min(row.bottom - middle.y - was.h / 2, half) - h / 2;
+  return { x: middle.x, y: Math.max(top, Math.min(bottom, middle.y)) };
+}
+
+// Of those, what is of the axis across it alone: it is `kept` at its edge along the artboard.
+const alongKept = ({ h, ...pins }, kept) => (kept || !h ? pins : { h, ...pins });
 
 // ── The head's own again ─────────────────────────────────────────────────────
 

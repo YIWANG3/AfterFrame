@@ -2,14 +2,15 @@
 // 8.7), in its own inspector. The photo's scene depth, made once per photo by a model (Depth
 // Anything V2 unless the user picks one of theirs), is made from here, and with it where this
 // layer is in it. The rest is the photo's, the same for every layer in it: how softly what is
-// behind goes behind, the depth map shown over the photo, and the model. Without a depth engine
+// behind goes behind, and the depth map shown over the photo; its model is chosen in Settings,
+// which the last row opens. Without a depth engine
 // (the web build; Windows for now, api.can("depth")) the button is greyed and says what it takes.
 
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Layers, Sparkles } from "lucide-react";
+import { ChevronRight, Layers, Sparkles } from "lucide-react";
 import api from "../../../api";
-import { AdvancedOptions, Chip, SliderRow } from "../../../ui";
+import { SliderRow } from "../../../ui";
 import { pressedByKeys } from "../../../ui/layers";
 import { LOCKED_HINT_KEY } from "../../DesktopOnly";
 import { Section } from "./controls";
@@ -28,8 +29,7 @@ const canMakeDepth = () => api.has("computeDepth") && api.can("depth");
  *   depthFeather (0–0.3), onDepthFeatherChange(feather), onDepthFeatherCommit(): its softness,
  *     a drag of it one step its release ends
  *   depthMapVisible, onToggleDepthMap(visible)
- *   depthModel: { name, path, isCustom } or null; onPickDepthModel(): a file of the user's,
- *     from a dialog; onResetDepthModel(): the one the app comes with
+ *   depthModel: { path, isCustom } or null
  */
 export default function DepthSection({
   layer,
@@ -47,8 +47,6 @@ export default function DepthSection({
   depthMapVisible = false,
   onToggleDepthMap,
   depthModel = null,
-  onPickDepthModel,
-  onResetDepthModel,
 }) {
   const { t } = useTranslation("editor");
   const makeRef = useRef(null);
@@ -138,33 +136,17 @@ export default function DepthSection({
         </>
       )}
       {canMake && (hasSceneDepth || depthError || isCustom) && (
-        <AdvancedOptions
-          label={t("text.depth.model")}
-          status={depthModel && t(isCustom ? "text.depth.customModel" : "text.depth.modelBundled")}
+        <button
+          type="button"
+          data-testid="depth-model-settings"
+          title={isCustom ? depthModel.path : undefined}
+          onClick={() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "models" } }))}
+          className="mt-1 flex h-7 w-full items-center gap-1 rounded-md text-[11px] text-muted transition-colors hover:text-text"
         >
-          <div className="flex min-w-0 gap-1.5">
-            <Chip
-              variant="option"
-              on={!isCustom}
-              aria-pressed={!isCustom}
-              data-depth-model="bundled"
-              onClick={() => { if (isCustom) onResetDepthModel?.(); }}
-            >
-              {t("text.depth.modelBundled")}
-            </Chip>
-            <Chip
-              variant="option"
-              on={isCustom}
-              aria-pressed={isCustom}
-              data-depth-model="custom"
-              title={isCustom ? depthModel.path : t("text.depth.selectModel")}
-              onClick={() => onPickDepthModel?.()}
-              style={{ minWidth: 0 }}
-            >
-              <span className="block truncate">{isCustom ? depthModel.name : t("text.depth.modelCustom")}</span>
-            </Chip>
-          </div>
-        </AdvancedOptions>
+          {t("settings:models.manage")}
+          <span className="ml-auto text-[10px] text-muted2">{t(isCustom ? "text.depth.customModel" : "text.depth.modelBundled")}</span>
+          <ChevronRight className="h-3 w-3 flex-none text-muted2" />
+        </button>
       )}
     </Section>
   );

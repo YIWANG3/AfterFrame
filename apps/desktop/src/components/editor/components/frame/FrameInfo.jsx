@@ -14,6 +14,7 @@ import { TOKEN_SOURCES } from "../../doc/frameInfo";
 import RestoreDot from "../../text/RestoreDot";
 import CameraLogosBlock from "../CameraLogosBlock";
 import MyLogosRow from "../MyLogosRow";
+import LogoColors from "./LogoColors";
 
 const CHIP = "flex h-6 items-center gap-1 rounded-md bg-[var(--fill)] pl-1.5 pr-2 text-[11px] transition-colors hover:bg-[var(--fill-2)] hover:text-text";
 const NAME = "w-[48px] flex-none truncate rounded text-left text-[10px] text-muted2 transition-colors hover:text-text";
@@ -30,12 +31,15 @@ const NAME = "w-[48px] flex-none truncate rounded text-left text-[10px] text-mut
  *     of them a row's is; onPlaceCameraLogo(mark, { id, gone }) makes the row's that one, or the
  *     deleted element of that key, or with neither puts one in; onChooseCameraLogo gives the
  *     brand one of my logos (null: its own back)
+ *   colorOf(id): a logo's colour (state/useLogoColor.js), null where it has only its own;
+ *     onColor(id, color): that one chosen for it, null: by itself
  *   onPlaceLogo(logo): one of my logos put in
  *   isReady: there is a picture to place them on
  */
 export default function FrameInfo({
   rows, removed, onText, onOpen, onRemove, changedOf, onRestoreWords, onRestoreRemoved,
-  onAddInfo, onAddText, cameraLogo = null, markOf, onPlaceCameraLogo, onChooseCameraLogo, onPlaceLogo, isReady,
+  onAddInfo, onAddText, cameraLogo = null, markOf, onPlaceCameraLogo, onChooseCameraLogo,
+  colorOf = () => null, onColor, onPlaceLogo, isReady,
 }) {
   const { t } = useTranslation("editor");
   const [missing, setMissing] = useState(null); // the token the photo has nothing of
@@ -85,19 +89,31 @@ export default function FrameInfo({
       <X className="h-3 w-3" />
     </button>
   );
+  const colorLine = (row) => {
+    const value = colorOf(row.id);
+    return value && (
+      <div className="flex h-6 items-center gap-1.5">
+        <span className="w-[48px] flex-none text-[10px] text-muted2">{t("text.color")}</span>
+        <LogoColors value={value} onPick={(color) => onColor(row.id, color)} />
+      </div>
+    );
+  };
   const logosName = t("frame.cameraLogos");
   const logoLine = (row) => (
-    <div key={row?.id ?? "none"} className="flex items-start gap-1.5" data-frame-info-row={row?.id} data-camera-logo-row="true">
-      {row
-        ? <button type="button" title={t("frame.style", { name: logosName })} onClick={() => onOpen(row.id)} className={`${NAME} h-8`}>{logosName}</button>
-        : <span className="flex h-8 w-[48px] flex-none items-center truncate text-[10px] text-muted2">{logosName}</span>}
-      <CameraLogosBlock
-        cameraLogo={cameraLogo}
-        current={row ? markOf(row) : null}
-        onPick={(mark) => onPlaceCameraLogo(mark, row ? { id: row.id } : { gone: goneLogo?.key })}
-        onChoose={onChooseCameraLogo}
-      />
-      <span className="flex h-8 w-4 flex-none items-center">{row && cross(row, logosName)}</span>
+    <div key={row?.id ?? "none"} className="flex flex-col gap-1" data-frame-info-row={row?.id} data-camera-logo-row="true">
+      <div className="flex items-start gap-1.5">
+        {row
+          ? <button type="button" title={t("frame.style", { name: logosName })} onClick={() => onOpen(row.id)} className={`${NAME} h-8`}>{logosName}</button>
+          : <span className="flex h-8 w-[48px] flex-none items-center truncate text-[10px] text-muted2">{logosName}</span>}
+        <CameraLogosBlock
+          cameraLogo={cameraLogo}
+          current={row ? markOf(row) : null}
+          onPick={(mark) => onPlaceCameraLogo(mark, row ? { id: row.id } : { gone: goneLogo?.key })}
+          onChoose={onChooseCameraLogo}
+        />
+        <span className="flex h-8 w-4 flex-none items-center">{row && cross(row, logosName)}</span>
+      </div>
+      {row && colorLine(row)}
     </div>
   );
 
@@ -118,27 +134,30 @@ export default function FrameInfo({
             const name = nameOf(row);
             const Field = row.text.includes("\n") ? TextArea : TextInput;
             return (
-              <div key={row.id} className="flex items-center gap-1.5" data-frame-info-row={row.id} data-token-row={row.token ?? undefined}>
-                <button type="button" title={t("frame.style", { name })} onClick={() => onOpen(row.id)} className={NAME}>{name}</button>
-                {row.kind === "text" ? (
-                  <Field
-                    {...(row.text.includes("\n") ? { rows: 2 } : null)}
-                    className="min-w-0 flex-1"
-                    aria-label={name}
-                    value={row.text}
-                    onChange={(text) => onText(row.id, text)}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onOpen(row.id)}
-                    className="h-6 min-w-0 flex-1 truncate rounded-[6px] bg-[var(--fill-2)] px-2 text-left text-[11px] text-muted transition-colors hover:bg-[var(--fill-3)] hover:text-text"
-                  >
-                    {t(row.isMine ? "frame.customLogos" : "layers.names.logo")}
-                  </button>
-                )}
-                {changedOf(row.id) && <span className="flex w-3 flex-none"><RestoreDot group="words" field={name} isShown onRestore={() => onRestoreWords(row.id)} /></span>}
-                {cross(row, name)}
+              <div key={row.id} className="flex flex-col gap-1" data-frame-info-row={row.id} data-token-row={row.token ?? undefined}>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" title={t("frame.style", { name })} onClick={() => onOpen(row.id)} className={NAME}>{name}</button>
+                  {row.kind === "text" ? (
+                    <Field
+                      {...(row.text.includes("\n") ? { rows: 2 } : null)}
+                      className="min-w-0 flex-1"
+                      aria-label={name}
+                      value={row.text}
+                      onChange={(text) => onText(row.id, text)}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpen(row.id)}
+                      className="h-6 min-w-0 flex-1 truncate rounded-[6px] bg-[var(--fill-2)] px-2 text-left text-[11px] text-muted transition-colors hover:bg-[var(--fill-3)] hover:text-text"
+                    >
+                      {t(row.isMine ? "frame.customLogos" : "layers.names.logo")}
+                    </button>
+                  )}
+                  {changedOf(row.id) && <span className="flex w-3 flex-none"><RestoreDot group="words" field={name} isShown onRestore={() => onRestoreWords(row.id)} /></span>}
+                  {cross(row, name)}
+                </div>
+                {row.kind === "logo" && colorLine(row)}
               </div>
             );
           })}

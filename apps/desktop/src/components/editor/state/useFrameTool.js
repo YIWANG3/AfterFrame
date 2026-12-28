@@ -121,7 +121,7 @@ export function useFrameTool({
    *  my logos' (`mine`); null when the camera has none, or they are not read yet. */
   function cameraMarkOf(ref) {
     const need = logos && collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, logos.registry, { outH: 1600 })[0];
-    return need ? { id: need.personal ? null : need.variant.id, mine: need.personal } : null;
+    return need ? { id: need.personal ? null : need.variant.id, mine: need.personal, variant: need.variant } : null;
   }
 
   /** The layer-list name of this camera's logo as it stands now (`level`

@@ -805,15 +805,6 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 /* 圆角不再在这里按高度 class 补:tailwind.config.js 的圆角表就是这套(rounded 6 / rounded-md 8 / rounded-app 10),
    字段的圆角与底色由 src/ui/fields.jsx 自带,Button 原语的胶囊变体自己写 rounded-full */
 [data-editor-wheel-scope="panel"] .h-6.overflow-hidden > .rounded-md { border-radius: 0; }   /* 分段组内的项不各自圆角 */
-/* Split tool custom-ratio inputs: bare numbers inside the grey tile — no own
-   background, border, ring or shadow in any state (overrides the generic
-   editor-panel input chrome above). */
-[data-editor-wheel-scope="panel"] input.split-ratio-input,
-[data-editor-wheel-scope="panel"] input.split-ratio-input:hover,
-[data-editor-wheel-scope="panel"] input.split-ratio-input:focus,
-[data-editor-wheel-scope="panel"] input.split-ratio-input:focus-visible {
-  border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none;
-}
 /* 色板圆点:黑点在深底、白点在浅底都要靠一圈可见边;用正文色 18% 两套主题通吃。手写弹窗不在面板里,同样要 */
 [data-editor-wheel-scope="panel"] .rounded-full[class*="border-border"],
 [data-layer="editor"] .shadow-overlay.bg-chrome .rounded-full[class*="border-border"] { border-color: rgb(var(--text-color) / 0.18); }
@@ -1136,9 +1127,9 @@ section.bg-app .discover-view [data-testid="gallery-scroll"] { padding-top: 72px
 .discover-drag-region { position: absolute; inset: 0 0 auto; height: 48px; z-index: 40; pointer-events: none; }
 html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: drag; }
 
-.collage-ratio-input { height: 24px; border: 0; border-radius: 999px; background: var(--fill); outline: none; box-shadow: none; transition: background .15s; }
-.collage-ratio-input:hover { background: var(--fill-2); }
-.collage-ratio-input:focus-visible { background: var(--fill-2); outline: 2px solid rgb(var(--text-color) / .35); outline-offset: 2px; }
+.ratio-input { height: 24px; border: 0; border-radius: 999px; background: var(--fill); outline: none; box-shadow: none; transition: background .15s; }
+.ratio-input:hover { background: var(--fill-2); }
+.ratio-input:focus-visible { background: var(--fill-2); outline: 2px solid rgb(var(--text-color) / .35); outline-offset: 2px; }
 
 /* Inset insertion markers remain visible inside the folder scroll viewport. */
 .sidebar-folder-row[data-folder-insertion]::after {

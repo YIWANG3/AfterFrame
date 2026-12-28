@@ -1,21 +1,20 @@
 // How the photo lies in its frame, in the frame's panel: the ratio of the whole (null: the
-// photo's) and a button that turns it the other way round, the margins around the photo
-// (EdgeInputs.jsx), and the background (a colour, a gradient, or made from the photo: its colours
-// or a blur of it). Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
+// photo's), the margins around the photo (EdgeInputs.jsx), and the background (a colour, a
+// gradient, or made from the photo: its colours or a blur of it). Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
 // and one step when it is let go of.
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RectangleHorizontal, RectangleVertical } from "lucide-react";
+import AspectChoice from "../../../AspectChoice";
 import { SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { backgroundMode, isOfPhoto } from "../../doc/canvasCommands";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
-import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
-import { SegGroup } from "../../text/controls";
+import { CANVAS_ASPECTS, aspectRatioOf } from "../../imageMath";
 import EdgeInputs from "./EdgeInputs";
+import Swatch from "./Swatch";
 import { EDGES } from "./edges";
 
 const toPct = (v) => Math.round((v || 0) * 100);
@@ -23,15 +22,14 @@ const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity
 const SWATCHES = [["white", "#ffffff"], ["black", "#000000"], ["lightGray", "#f2f2f2"]];
 // Backgrounds made from the photo itself, in the order the row shows them.
 const PHOTO_BGS = ["palette", "blur"];
+const named = (aspect) => CANVAS_ASPECTS.find((key) => Math.abs(aspectRatioOf(key) / aspectRatioOf(aspect) - 1) < 0.002) ?? null;
 
 export default function ArtboardSection({
   // The artboard's own (doc/commands.js boardOf): its size, of which the margins and the ratio
   // are here, and its background.
   size, onPad, onPadCommit, onAspect, fill = null, onFill, onFillCommit, palette = null, paletteNow,
-  // Which ratio cell the artboard is, and whether the other way round (orientationOf); null:
-  // by its ratio alone. `landscape`: wider than tall, which the button turns upright.
-  // `rotateLocked`: a camera is around the photo, which its own Holding turns.
-  orientation = null, landscape = false, onRotate, rotateLocked = false,
+  // Which of the ratios it is (artboardCommands.orientationOf); null: by its words alone.
+  orientation = null,
 }) {
   const { t } = useTranslation("editor");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -45,45 +43,21 @@ export default function ArtboardSection({
   const { kind: _kind, from: _from, mode: _mode, ...kept } = fill ?? {};
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(fill && !photoBg ? fill : { kind: "solid", color: bgColor });
-  // A ratio the other way round lights the cell it is the other way of.
-  const lit = (key) => (orientation ? orientation.cell === (key || "photo") : aspectWords(aspect) === key);
-  const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
+  // The photo's own the other way round, in numbers, is an older edit's: that ratio's then, if it has one.
+  const isTurned = !orientation || orientation.inverted;
+  const lit = !isTurned ? orientation.cell : aspect == null ? "photo" : named(aspect);
 
   return (
     <div className="flex flex-col gap-3.5" data-frame-canvas="true">
       {onAspect && (
-        <div className="flex items-center gap-2" data-frame-aspect="true">
-          <span className="min-w-[48px] text-[10px] text-muted2">{t("border.aspect")}</span>
-          <SegGroup
-            // The cells are as wide as their words need, and share what is left: of one
-            // width, "Photo" had no room beside it.
-            className="min-w-0 flex-1 [&>button]:flex-auto [&>button]:px-1"
-            options={[null, ...CANVAS_ASPECTS].map((key) => ({
-              key: key || "photo",
-              label: key || t("border.aspectPhoto"),
-              active: lit(key),
-              onClick: () => onAspect(key),
-            }))}
+        <div data-frame-aspect="true">
+          <div className="mb-1.5 text-[10px] text-muted2">{t("overlay.aspectRatio")}</div>
+          <AspectChoice
+            label={t("overlay.aspectRatio")}
+            options={[{ key: "photo", label: t("border.aspectPhoto") }, ...CANVAS_ASPECTS.map((key) => ({ key }))]}
+            value={lit}
+            onPick={(key) => onAspect(key === "photo" ? null : key)}
           />
-          {onRotate && (
-            // Not dimmed past taking the pointer: its title says why it can't be pressed.
-            <button
-              type="button"
-              data-testid="artboard-rotate"
-              aria-label={t("artboard.rotate")}
-              title={rotateLocked ? t("artboard.rotateCamera") : t("artboard.rotate")}
-              aria-pressed={!!orientation?.inverted}
-              disabled={rotateLocked}
-              onClick={onRotate}
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors disabled:cursor-default disabled:opacity-40 ${
-                orientation?.inverted
-                  ? "border-[rgb(var(--accent-color)/0.5)] bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]"
-                  : "border-border/60 text-muted enabled:hover:bg-hover enabled:hover:text-text"
-              }`}
-            >
-              <TurnIcon className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       )}
       <EdgeInputs
@@ -99,18 +73,7 @@ export default function ArtboardSection({
           <div className="flex items-center gap-1.5">
             {SWATCHES.map(([name, c]) => {
               const isOn = !photoBg && bgMode === "solid" && bgColor.toLowerCase() === c;
-              return (
-                <button
-                  key={c} type="button" data-bg-color={c}
-                  aria-label={t(`border.bg.${name}`)}
-                  aria-pressed={isOn}
-                  onClick={() => onFill({ kind: "solid", color: c })}
-                  className={`h-[18px] w-[18px] rounded-full border transition ${
-                    isOn ? "border-[rgb(var(--accent-color))] ring-1 ring-[rgb(var(--accent-color))]" : "border-border/70 hover:border-muted"
-                  }`}
-                  style={{ background: c }}
-                />
-              );
+              return <Swatch key={c} color={c} isOn={isOn} label={t(`border.bg.${name}`)} data-bg-color={c} onClick={() => onFill({ kind: "solid", color: c })} />;
             })}
             <button
               ref={swatchRef} type="button" title={t("text.editColor")}

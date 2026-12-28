@@ -255,13 +255,22 @@ export function logoHeightFactor(aspect) {
   return h * LOGO_SCALE;
 }
 
-/** The height factor a template's logo element gives `variant`. */
-export function logoHeightFor(variant, el) {
+/** The height factor a template's logo element gives `variant`. `isPicked`: the user picked it
+ *  in place of the mark the slot was made for (`picked` in logos.json). */
+export function logoHeightFor(variant, el, { isPicked = false } = {}) {
+  if (isPicked && variant?.picked) return variant.picked;
   const h = variant?.h ?? 1;
   const wantsWordmark = el?.variant === "wordmark" || el?.kind === "wordmark";
   const compact = variant?.kind === "symbol" || variant?.kind === "mine";
   return compact && wantsWordmark ? Math.min(h, SYMBOL_IN_WORDMARK_SLOT) : h;
 }
+
+/** How tall a mark is beside the others of its camera that could be in its place. */
+export const markHeight = (variant) => variant?.picked ?? variant?.h ?? logoHeightFactor(variant?.aspect);
+
+/** How much taller than a compact mark one of several lines is, 1 of any other: put in by itself
+ *  it is that much taller, for its name to be read. */
+export const lockupGrowth = (variant) => (variant?.kind === "lockup" ? Math.max(1, markHeight(variant) / (SQUARE_MARK * LOGO_SCALE)) : 1);
 
 function myLogoVariant(logo, model) {
   const aspect = logo.width && logo.height ? logo.width / logo.height : 1;
