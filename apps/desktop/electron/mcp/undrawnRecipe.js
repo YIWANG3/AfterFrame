@@ -3,7 +3,7 @@
 // may have what this app has no use for. A recipe of the app's own has none of it. What the
 // page alone can tell, a colour and a camera, src/agent/checkDocument.js has.
 
-const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, isLine, isShape, isWash, walkNodes } = require("../../shared/editDocument.mjs");
+const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, isAddedPicture, isLine, isShape, isWash, walkNodes } = require("../../shared/editDocument.mjs");
 const { PHOTO_ID } = require("../../shared/editRecipe.mjs");
 const { FILL, NESTED } = require("./recipeWords");
 
@@ -22,6 +22,7 @@ const SWITCHES = {
   shadow: "a shadow is shadow: true, with shadowColor, shadowX, shadowY, shadowBlur and shadowOpacity",
 };
 const LOGOS = ["brand-logo", "personal-logo"];
+const LUT_OF = "a LUT is of the photo or of a picture added to it";
 // Where all is that is on the photo, in a group too: the photo is the first on the artboard.
 const ON_PHOTO = "artboards[0].children[0].children";
 // All a group has. Where it is, how large and how it looks is what is in it.
@@ -46,14 +47,25 @@ function fieldUndrawn(holder, { isWash = false } = {}) {
 // Between 0 and 1 it is a fraction, as edit_asset's `layers` have them.
 const isPercent = (value) => typeof value === "number" && (value === 0 || value >= 1) && value <= 100;
 
-// A photo has one LUT, over all of it; nothing else is graded. A logo on the photo is drawn
-// of its pixels alone: only on the artboard is one found for it. On the photo a picture's
-// width and height are not looked at, and one that says no size has none.
-function pictureUndrawn(node, isOnPhoto) {
+// The photo has one LUT, over all of it, and so has a picture added to it: a logo and
+// handwriting have none.
+function lutUndrawn(node) {
   const isPhoto = node.id === PHOTO_ID;
-  const extra = node.adjustments.findIndex((item, i) => !isPhoto || i > 0 || item.mask);
-  if (extra >= 0) return { field: `adjustments[${extra}]`, why: "a photo has one LUT, over all of it, and nothing else has any" };
-  if (isPhoto) {
+  const mayHave = isPhoto || isAddedPicture(node);
+  const extra = node.adjustments.findIndex((item, i) => !mayHave || i > 0 || item.mask);
+  if (extra < 0) return null;
+  return {
+    field: `adjustments[${extra}]`,
+    why: mayHave ? `a ${isPhoto ? "photo" : "picture"} has one LUT, over all of it` : `${LUT_OF}: a logo and handwriting have none`,
+  };
+}
+
+// A logo on the photo is drawn of its pixels alone: only on the artboard is one found for it.
+// On the photo a picture's width and height are not looked at, and one that says no size has none.
+function pictureUndrawn(node, isOnPhoto) {
+  const lut = lutUndrawn(node);
+  if (lut) return lut;
+  if (node.id === PHOTO_ID) {
     if (node.visible && node.opacity === 100) return null;
     return { field: node.visible ? "opacity" : "visible", why: "the photo itself is always there, and drawn full" };
   }
@@ -89,7 +101,8 @@ function overrideUndrawn({ overrides }, component) {
   for (const [key, override] of Object.entries(overrides)) {
     const field = `overrides["${key}"]`;
     if (!Object.hasOwn(elements, key)) return { field, why: `the frame has no such element: it has ${Object.keys(elements).join(", ") || "none"}` };
-    const undrawn = override && fieldUndrawn(override, { isWash: elements[key] });
+    const undrawn = override && (override.adjustments?.length ? { field: "adjustments", why: `${LUT_OF}: nothing in a frame has one` }
+      : fieldUndrawn(override, { isWash: elements[key] }));
     if (undrawn) return { field: `${field}.${undrawn.field}`, why: undrawn.why };
   }
   return null;

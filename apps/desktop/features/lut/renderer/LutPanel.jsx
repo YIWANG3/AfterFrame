@@ -1,8 +1,8 @@
-// The list of LUTs (docs/lut-plan.md §4), a page over the photo's panel: the current photo
-// through each LUT in the library, grouped by folder; the chosen one's strength; import and
-// "add a folder" (read in place, no copy). Its title and AddLuts stand in the row over it
-// (PanelHeader), Done at its foot. Presentational: useLutTool owns
-// the state, EditorOverlay draws the graded photo.
+// The list of LUTs (docs/lut-plan.md §4), which the rail's LUT opens: the current photo, or the
+// added picture that is selected, through each LUT in the library, grouped by folder; the
+// chosen one's strength; import and "add a folder" (read in place, no copy). Its title and
+// AddLuts stand in the row over it (PanelHeader), Done at its foot. Presentational: useLutTool
+// owns the state, EditorOverlay draws the graded picture.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

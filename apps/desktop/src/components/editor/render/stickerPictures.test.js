@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STICKER_DEADLINE_MS, createStickerPictures, loadStickers } from "./stickerPictures";
+import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
+import { editedSrc, gradePicturesWith } from "./editedPicture";
+import { STICKER_DEADLINE_MS, createStickerPictures, loadStickers, originalAt } from "./stickerPictures";
 
 // An image that has loaded, or that decode() waits for.
 class Picture {
@@ -7,7 +9,7 @@ class Picture {
   naturalWidth = 0;
   decode = vi.fn(() => new Promise((resolve, reject) => {
     this.arrive = () => {
-      Object.assign(this, { complete: true, naturalWidth: 8 });
+      Object.assign(this, { complete: true, naturalWidth: 8, naturalHeight: 6 });
       resolve();
     };
     this.fail = () => {
@@ -168,5 +170,60 @@ describe("the pictures of an edit", () => {
     picture.arrive();
     await vi.advanceTimersByTimeAsync(0);
     expect(second.picture).toBe(picture);
+  });
+});
+
+describe("the pictures that are edited", () => {
+  const cut = (path, w) => editedSrc(path, { geometry: { ...DEFAULT_GEOMETRY, crop: { cx: 0.5, cy: 0.5, w, h: 1 } }, lut: null, radius: 0 });
+  const graded = (path) => editedSrc(path, { geometry: null, lut: { id: "a", strength: 1 }, radius: 0 });
+  afterEach(() => gradePicturesWith(null));
+
+  it("are of one picture, loaded and waited for once for all of its edits, and for the panel that shows it whole", async () => {
+    const pictures = new Map();
+    const paths = [cut("/stickers/one.png", 0.5), cut("/stickers/one.png", 0.25)];
+    const wait = waiting(paths.map(sticker), pictures);
+    const [half, quarter] = paths.map((path) => pictures.get(path));
+    const { picture } = half;
+    expect(picture.src).toBe("media:///stickers/one.png");
+    expect([quarter.picture, originalAt("/stickers/one.png")]).toEqual([picture, picture]);
+    expect(pictures.size).toBe(2); // the picture itself is no layer's
+    await settled();
+    expect(wait.over).toBe(false);
+    picture.arrive();
+    await settled();
+    expect([wait.over, picture.decode.mock.calls.length]).toEqual([true, 1]);
+    expect([half.naturalWidth, quarter.naturalWidth]).toEqual([4, 2]);
+  });
+
+  it("are none where the picture can't be read, and are loaded again with it the next time", async () => {
+    const pictures = createStickerPictures();
+    const path = cut("/stickers/away.png", 0.5);
+    const first = pictures.ready(path);
+    const broken = pictures.get(path).picture;
+    broken.fail();
+    expect(await first).toBeNull();
+    const second = pictures.ready(path);
+    const { picture } = pictures.get(path);
+    expect(picture).not.toBe(broken);
+    picture.arrive();
+    expect(await second).toBe(pictures.get(path));
+  });
+
+  it("whose LUT can't be applied hold the stage up in nothing, and keep a file from being made", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage: () => {} }) }) });
+    const asked = [];
+    gradePicturesWith(async (_canvas, id, { full }) => {
+      asked.push([id, full]);
+      throw new Error("its file is gone");
+    });
+    const pictures = new Map();
+    const layers = [sticker(graded("/stickers/graded.png")), sticker("data:b")];
+    const stage = loadStickers(layers, pictures);
+    pictures.get(layers[0].src).picture.arrive();
+    pictures.get("data:b").arrive();
+    await stage;
+    await expect(loadStickers(layers, pictures, { full: true })).rejects.toThrow("its file is gone");
+    expect(asked).toHaveLength(2);
   });
 });

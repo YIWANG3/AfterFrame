@@ -2,10 +2,10 @@
 // as wide, stacked in the same order, turned with a turned layer, under the
 // layer's opacity. Each of the six layers is compared on screen and in the
 // file, over its own part of the photo.
-// Beside no layers panel: open, it leaves the stage 404 css px of CI's window, on which, at a
+// Beside no layers panel: open, it leaves the stage 350 css px of CI's window, on which, at a
 // density of 1, the edges are so much of what is drawn that they alone can be past the bounds,
-// by where they fall on the px: over windows 1024 to 1080 px wide outline-40-natural-off reads
-// 1.5 to 8.5 with the tool rail there was and 3.8 to 9.2 without it (2026-12-24, #755).
+// by where they fall on the px: on a stage 54 px wider than that, outline-40-natural-off read
+// 3.8 to 9.2 over windows 1024 to 1080 px wide (2026-12-24, #755).
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
@@ -51,7 +51,7 @@ test.describe("Glow and shadow, on screen and in the file", () => {
     ({ app, window, userDataDir } = await launchApp({ testName: "layer-glow-parity", layersPanel: "collapsed" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
     const square = "data:image/png;base64," + (await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64");
     await window.evaluate(({ layers, square }) => {
       window.__afterframeTest.putLayers(layers.map((l) => (l.type === "image" ? { ...l, src: square } : l)));
@@ -179,7 +179,7 @@ test.describe("Sticker outlines, on screen and in the file", () => {
     ({ app, window, userDataDir } = await launchApp({ testName: "layer-outline-parity", layersPanel: "collapsed" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), OUTLINE_FIX);
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
     const layers = [];
     for (const l of OUTLINED) {
       const [w, h] = l.picture;

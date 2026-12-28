@@ -60,8 +60,7 @@ export default function StickerLibrary({ version = 0, onPick, onEscape }) {
           leading={<Search className="h-3.5 w-3.5" />}
           value={query}
           onChange={setQuery}
-          // Not one held down from before, nor one of a dialog over the editor: the handwriting's
-          // leaves the focus here.
+          // Not one held down from before, nor one of a dialog over the editor.
           onKeyDown={(event) => {
             if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !ownsKeys()) return;
             event.preventDefault();

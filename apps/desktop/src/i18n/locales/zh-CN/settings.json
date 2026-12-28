@@ -290,7 +290,6 @@
     "renders": "原图渲染",
     "rendersHint": "打开 HEIF、PSD、TIFF 原图时生成的全尺寸 JPEG，只保留最近的 1 GB。可放心删除，需要时会重新生成。",
     "openFolder": "在访达中打开",
-    "cancel": "取消",
     "analysisTitle": "分析",
     "colorsAuto": "自动分析色彩",
     "colorsAutoHint": "生成预览时提取主色，打开图库时补齐。关闭后可手动分析。",

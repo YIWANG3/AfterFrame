@@ -1,9 +1,9 @@
 // The sticker LIBRARY end to end (coverage report B6). 04-sticker proves
 // detection and that cutouts decode; nothing had ever saved one. This spec
 // runs the whole loop: detect → outline + name → Save sticker (PNG, 512 px
-// thumbnail and library.json under userData/stickers) → the insert bar's Sticker
-// has it in its page: star it, delete one, put one on the photo, as large as
-// its file → the Stickers view lists it, its inspector toggles the star,
+// thumbnail and library.json under userData/stickers) → it is in the library under
+// the cut-out and on the insert bar's Sticker page: star it, delete one, put one
+// on the photo from either, as large as its file → the Stickers view lists it, its inspector toggles the star,
 // and the context menu's Delete removes the files. Gated on macOS 14+
 // (Vision's subject lifting) like 04.
 
@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, onMacOS14, insert } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, onMacOS14, insert, pickTool } = require("./helpers/app");
 
 let ctx;
 let dir;
@@ -24,7 +24,7 @@ const manifest = () => {
 };
 const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
 const panel = (key) => ctx.window.locator(`[data-editor-panel="${key}"]`);
-const libraryItem = (name) => panel("stickers").getByTestId("sticker-item").and(ctx.window.getByRole("button", { name, exact: true }));
+const libraryItem = (name, page = "stickers") => panel(page).getByTestId("sticker-item").and(ctx.window.getByRole("button", { name, exact: true }));
 
 test.beforeAll(async () => {
   // The extract-sticker tool itself comes from `npm run build:native`; a
@@ -49,16 +49,19 @@ test.afterAll(async () => {
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("Save sticker writes the PNG, its thumbnail and the manifest; the insert bar's Sticker lists it", async () => {
+test("Save sticker writes the PNG, its thumbnail and the manifest; the library under the cut-out lists it, and the insert bar's Sticker", async () => {
   test.setTimeout(150_000);
   await ctx.window.getByRole("button", { name: /Detect subjects/i }).click();
   await expect(ctx.window.getByText(/Detected \(\d+\)/i)).toBeVisible({ timeout: 90_000 });
   const count = Number((await ctx.window.getByText(/Detected \(\d+\)/i).textContent()).match(/\((\d+)\)/)[1]);
   test.skip(count === 0, "VisionKit found no subject in the synthetic image");
 
-  // Outline width: the SliderRow's number field next to the range input
+  await expect(panel("cutout").getByText("0 stickers")).toBeVisible();
+
+  // Outline width, none at first: the SliderRow's number field next to the range input
   // (Playwright cannot fill a range input directly).
-  const outline = ctx.window.locator('input[type="range"]').first().locator('xpath=following::input[@type="number"][1]');
+  const outline = panel("cutout").locator('input[type="range"]').first().locator('xpath=following::input[@type="number"][1]');
+  await expect(outline).toHaveValue("0");
   await outline.fill("12");
   await outline.press("Enter");
   await ctx.window.getByTitle("Pick custom color", { exact: true }).click();
@@ -79,6 +82,8 @@ test("Save sticker writes the PNG, its thumbnail and the manifest; the insert ba
   expect(Math.max(thumb.width, thumb.height)).toBeLessThanOrEqual(512);
   expect(thumb.hasAlpha).toBe(true);
 
+  await expect(panel("cutout").getByText("1 stickers")).toBeVisible();
+  await expect(libraryItem("Red disc", "cutout")).toBeVisible();
   await insert(ctx.window, "sticker");
   await expect(panel("stickers").getByText("1 stickers")).toBeVisible();
   await expect(libraryItem("Red disc")).toBeVisible();
@@ -111,7 +116,7 @@ test("a sticker's star and delete are under it, seen without the pointer over it
   expect(fs.existsSync(file)).toBe(false);
 });
 
-test("a click on one of the library's puts that one on the photo, selected, with its panel in place of the page", async () => {
+test("a click on one of the library's puts that one on the photo, selected, with its panel in place of the page; so it does under the cut-out", async () => {
   const search = panel("stickers").getByPlaceholder("Search stickers…");
   await search.fill("blue");
   await expect(panel("stickers").getByTestId("sticker-item")).toHaveCount(0);
@@ -126,6 +131,13 @@ test("a click on one of the library's puts that one on the photo, selected, with
   expect(selectedIds).toEqual([layer.id]);
   expect(shown).toBe("layer");
   await expect(panel("stickers")).toHaveCount(0);
+
+  await pickTool(ctx.window, "cutout");
+  await libraryItem("Red disc", "cutout").click();
+  await expect.poll(async () => (await state()).leaves.map(({ natural }) => natural)).toEqual([layer.natural, layer.natural]);
+  expect(await state()).toMatchObject({ page: null, panel: "layer" });
+  await ctx.window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(async () => (await state()).leaves.map(({ id }) => id)).toEqual([layer.id]);
 });
 
 // A layer of it is drawn at the size of the file, outline and all: the entry says that

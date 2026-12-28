@@ -410,7 +410,7 @@ const peopleOpen = {
 async function inHandwriting() {
   await inLibrary();
   await inEditor(handwritingDemo().photo);
-  await click(insertButton("text"));
+  await putText();
   await click(byTestId("text-handwriting"));
   await waitFor(byTestId("handwriting-text-input"));
 }
@@ -553,14 +553,19 @@ async function inEditor(stem) {
   await waitFor(insertButton("text"));
 }
 
-// A text put on the photo and selected, its looks in its panel, not yet the title.
+// A text put on the photo and selected, its panel open. Its words can be typed at once, once
+// they have the focus: left as they are. By the event itself, which the browser doesn't send
+// while its window is not the one in front.
+async function putText() {
+  await click(insertButton("text"));
+  fire(await waitFor(() => document.activeElement?.closest("[data-text-editor]")), FocusEvent, "focusout");
+}
+
+// A text, its looks in its panel, not yet the title.
 async function inText() {
   await inLibrary();
   await inEditor("sample-05");
-  await click(insertButton("text"));
-  // Its words can be typed at once, once they have the focus: left as they are. By the event
-  // itself, which the browser doesn't send while its window is not the one in front.
-  fire(await waitFor(() => document.activeElement?.closest("[data-text-editor]")), FocusEvent, "focusout");
+  await putText();
   await waitFor(textPreset("Dune"));
 }
 
@@ -791,7 +796,7 @@ const LENGTHS = {
   tags: [10900, 11260],
   "find-by-list": [12360, 14280],
   collage: [19080, 19080],
-  tools: [25642, 25642],
+  tools: [24402, 24402],
   ai: [11320, 11320],
   people: [19740, 21540],
   handwriting: [13990, 15250],

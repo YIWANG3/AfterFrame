@@ -1,5 +1,5 @@
 // A button of the editor's top bar and the card it opens under itself: the photo's versions
-// under its name (VersionsMenu), the export size (ExportMenu). The card is portaled to the body
+// under its name, the export size (ExportMenu). The card is portaled to the body
 // and is a layer while it is open (useDismiss): the editor's keys stand aside, Escape, a press
 // elsewhere and Tab past its end close it. Opened from the keys, its first control has the
 // focus, and closed, the button again where nothing else took it (docs/focus-design.md, rule 1).

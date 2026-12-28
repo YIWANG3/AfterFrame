@@ -223,7 +223,35 @@ test("the LUT is found by its id, else by what is in it; without one nothing is 
   assert.deepEqual((await read(withHash("a".repeat(40)))).lut, { isStored: true });
 });
 
-test("what the save would leave out is refused: a second LUT, one of a sticker, a logo without its pixels, a picture of no size", async (t) => {
+test("a picture added to the photo has a LUT of its own, looked up as the photo's is", async (t) => {
+  const { read, star } = computer(t, { luts: { k2383: "a".repeat(40), look: "b".repeat(40) } });
+  const [item] = photoIn(example()).adjustments;
+  const graded = (lut, more = {}) => [{ ...item, lut, ...more }];
+  const both = (adjustments) => {
+    const doc = withSticker({ source: { kind: "file", path: star }, adjustments });
+    doc.artboards[0].children.push(createImageLayer({ id: "beside", place: PLACE, height: 0.1, source: { kind: "file", path: star }, adjustments: graded({ id: "look" }) }));
+    return doc;
+  };
+  const { doc, lut, note } = await read(both(graded({ id: "gone", name: "Look", hash: "b".repeat(40) })));
+  assert.deepEqual(node(doc, "star").adjustments[0].lut, { id: "look", name: "Look", hash: "b".repeat(40) });
+  assert.deepEqual(node(doc, "beside").adjustments[0].lut, { id: "look", name: "look", hash: "b".repeat(40) });
+  assert.equal(photoIn(doc).adjustments[0].lut.hash, "a".repeat(40));
+  // Whether the photo is to be the neutral render of a RAW goes by its own LUT alone.
+  assert.deepEqual([lut, note], [{ isStored: false }, null]);
+  const only = both(graded({ id: "look", name: "Look" }));
+  photoIn(only).adjustments = [];
+  assert.equal((await read(only)).lut, null);
+  // Another file by now, or none, and what is no strength: said with the picture it is of.
+  assert.equal((await read(both(graded({ id: "look", name: "Look", hash: "c".repeat(40) })))).note,
+    "The file of the LUT of \"star\" is another one than when the recipe was stored: it is drawn with today's.");
+  const at = "recipe.artboards[0].children[0].children[1].adjustments[0]";
+  assert.equal(await why(read(both(graded({ id: "gone", name: "Look" })))), `${at}.lut: the user has no such LUT: Look`);
+  assert.equal(await why(read(both(graded({ name: "Look" })))), `${at}.lut.id: a LUT is named by its id`);
+  assert.equal(await why(read(both(graded({ id: "look" }, { strength: 70 })))), `${at}.strength: a LUT's strength is from 0 to 1`);
+  assert.equal(await why(read(both(graded({ id: "gone" }, { enabled: false })))), null);
+});
+
+test("what the save would leave out is refused: a second LUT, one of a logo or of an element of the frame, a logo without its pixels, a picture of no size", async (t) => {
   const { read, star } = computer(t);
   const [lut] = photoIn(example()).adjustments;
   const second = example();
@@ -232,8 +260,18 @@ test("what the save would leave out is refused: a second LUT, one of a sticker, 
   const masked = example();
   photoIn(masked).adjustments[0].mask = { mask: "depth", z: 0.4 };
   assert.match(await why(read(masked)), /^recipe\.artboards\[0\]\.children\[0\]\.adjustments\[0\]: a photo has one LUT/);
-  assert.match(await why(read(withSticker({ source: { kind: "file", path: star }, adjustments: [lut] }))),
-    /^recipe\.artboards\[0\]\.children\[0\]\.children\[1\]\.adjustments\[0\]: a photo has one LUT/);
+  const onSticker = "recipe.artboards[0].children[0].children[1]";
+  const ofSticker = (patch) => why(read(withSticker({ source: { kind: "file", path: star }, ...patch })));
+  assert.equal(await ofSticker({ adjustments: [lut, { ...lut, id: "lut-2" }] }), `${onSticker}.adjustments[1]: a picture has one LUT, over all of it`);
+  assert.equal(await ofSticker({ adjustments: [{ ...lut, mask: { mask: "depth", z: 0.4 } }], masks: photoIn(example()).masks }), `${onSticker}.adjustments[0]: a picture has one LUT, over all of it`);
+  const none = "a LUT is of the photo or of a picture added to it: a logo and handwriting have none";
+  assert.equal(await ofSticker({ adjustments: [lut], generation: { kind: "handwriting", prompt: "hello" } }), `${onSticker}.adjustments[0]: ${none}`);
+  for (const source of [{ kind: "brand-logo", logoRef: { variant: "symbol" }, bind: "driver" }, { kind: "personal-logo", key: "mine" }]) {
+    assert.equal(await ofSticker({ source, adjustments: [lut] }), `${onSticker}.adjustments[0]: ${none}`);
+  }
+  const inFrame = example();
+  inFrame.artboards[0].children.find(({ type }) => type === "instance").overrides = { logo: { adjustments: [lut] } };
+  assert.match(await why(read(inFrame)), /\.overrides\["logo"\]\.adjustments: a LUT is of the photo or of a picture added to it: nothing in a frame has one$/);
   assert.equal(await why(read(withSticker({ source: { kind: "brand-logo", logoRef: { variant: "symbol" }, bind: "driver" } }))),
     "recipe.artboards[0].children[0].children[1].pixels: a logo on the photo is drawn of its pixels");
   assert.match(await why(read(withSticker({ source: { kind: "file", path: star }, scale: undefined }))),

@@ -4,11 +4,14 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
+import { editedSrc } from "../render/editedPicture";
 import { useStickerImageCache } from "./useStickerImageCache";
 
 class Picture {
   complete = true;
   naturalWidth = 8;
+  naturalHeight = 6;
 }
 
 function stubDocument() {
@@ -58,4 +61,16 @@ it("lets go of pixels no layer has any more, and keeps a file's", async () => {
   await show("/stickers/cat.png", "data:a", "data:b");
   await show("data:b");
   expect([...pictures.keys()]).toEqual(["/stickers/cat.png", "data:b"]);
+});
+
+// Every step of a crop's drag is another to draw by.
+it("lets go of a picture's edits none has any more, and loads the picture once for all of them", async () => {
+  const cut = (w) => editedSrc("/stickers/edited cat.png", { geometry: { ...DEFAULT_GEOMETRY, crop: { cx: 0.5, cy: 0.5, w, h: 1 } }, lut: null, radius: 0 });
+  await show(cut(0.9), cut(0.5));
+  const [first, second] = [cut(0.9), cut(0.5)].map((src) => pictures.get(src));
+  expect(second.picture).toBe(first.picture);
+  expect([first.naturalWidth, second.naturalWidth]).toEqual([7.2, 4]);
+  await show(cut(0.4));
+  expect([...pictures.keys()]).toEqual([cut(0.4)]);
+  expect(pictures.get(cut(0.4)).picture).toBe(first.picture);
 });

@@ -82,7 +82,7 @@ const nodeNow = async (id) => nodeIn(await call("getDocument"), id);
 
 async function open(name = "grey.png") {
   if (await call("getEditorOpen")) await closeEditor(page());
-  await openEditorOn(page(), inDir(name), "artboard");
+  await openEditorOn(page(), inDir(name), "none");
   return rendered();
 }
 
@@ -148,6 +148,7 @@ test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
 
 test("the insert bar's Shape asks which: each is put in the middle, a quarter as wide as the photo, one step, selected and called what it is", async () => {
   await open();
+  await call("setLayersPanel", true); // its rows say what each is called
   await inBar().click();
   await expect(menu().getByRole("menuitem")).toHaveText(["Rectangle", "Ellipse", "Triangle", "Polygon", "Star", "Line", "Arrow", "Overlay"]);
   await expect(menu().getByRole("separator")).toHaveCount(2);
@@ -161,7 +162,7 @@ test("the insert bar's Shape asks which: each is put in the middle, a quarter as
   }
   await press("Escape");
   await expect(menu()).toHaveCount(0);
-  expect(await state()).toMatchObject({ historyIndex, leaves: [], panel: "artboard" });
+  expect(await state()).toMatchObject({ historyIndex, leaves: [], panel: null });
 
   const names = { rect: "Rectangle", ellipse: "Ellipse", triangle: "Triangle", polygon: "Polygon", star: "Star", line: "Line", arrow: "Arrow" };
   for (const kind of [...AREAS, ...LINES]) {

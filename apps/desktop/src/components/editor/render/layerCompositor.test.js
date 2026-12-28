@@ -325,6 +325,22 @@ describe("layerCompositor", () => {
       expect(got).toEqual({ draws: 0, rasters: 0, settled: false });
       expect(comp.stats().waiting).toEqual(["/later.png"]);
     });
+
+    it("draws a picture whose LUT is on its way with what there is of it, says it waits for it, and makes it again once it has come", () => {
+      const { r, ctx, comp, pictures, view } = setup();
+      const src = "edited:its look\n/s.png";
+      const picture = { complete: true, naturalWidth: 64, naturalHeight: 48, isPending: true, draw: vi.fn() };
+      pictures.set(src, picture);
+      const nodes = [node(sticker({ src }))];
+      const from = r.log.length;
+      expect(comp.compose(ctx, nodes, view)).toMatchObject({ draws: 1, rasters: 1 });
+      expect(drawnOnTarget(since(r, from))).toHaveLength(1);
+      expect(comp.stats().waiting).toEqual([src]);
+      picture.isPending = false;
+      comp.pictureLoaded(src);
+      expect(comp.compose(ctx, nodes, view)).toMatchObject({ rasters: 2, settled: true });
+      expect([comp.stats().waiting, picture.draw.mock.calls.length]).toEqual([[], 2]);
+    });
   });
 
   describe("memory (4.2)", () => {

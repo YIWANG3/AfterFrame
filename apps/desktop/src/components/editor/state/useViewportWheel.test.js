@@ -19,6 +19,7 @@ import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../../../utils/wheelZoom";
 import { createCenteredCrop } from "../cropMath";
 import { createBlobStore } from "../doc/blobStore";
 import { createBoardLayout } from "../doc/boardLayout";
+import { setCrop } from "../doc/canvasCommands";
 import { photoOf, setGeometry } from "../doc/commands";
 import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { BASE_STATE, docFromLegacy } from "../doc/testing/v1Edit";
@@ -100,7 +101,7 @@ describe("the wheel on the editor", () => {
     cropViewRef = { current: { zoom } };
     host = hookHost(useViewportWheel, {
       viewportRef: { current: { clientHeight: HEIGHT, addEventListener: (_, run) => { listener = run; }, removeEventListener: () => {} } },
-      open, transformedPreview, placement, geometryRef, cropViewRef, view,
+      crops: { crop: setCrop }, open, transformedPreview, placement, geometryRef, cropViewRef, view,
       setCropView: (next) => { cropViewRef.current = next; },
       apply(make, { zoom } = {}) {
         doc = make(doc, { head });
@@ -238,6 +239,37 @@ describe("the wheel on the editor", () => {
     turn({ deltaX: 40 });
     expect(now.pan.mock.calls.map((by) => by.map((v) => v + 0))).toEqual([[-40, 0]]);
     expect([first.pan.mock.calls, applied]).toEqual([[], []]);
+  });
+
+  // Crop's of an added picture, picked while it is open: its geometry, its zoom, its size on
+  // the stage and its own way of being written (useCropSubject).
+  it("goes by what is cropped when it is turned, the photo or a picture added to it", () => {
+    openOn("workspace", cropped(300, 200));
+    const before = { doc, cropView: cropViewRef.current };
+    const head = { is: "the step before" };
+    const its = { width: 900, height: 300 };
+    const placed = getBasePlacement({ width: 1440, height: 860 }, its);
+    const picture = {
+      geometry: { ...UPRIGHT, crop: { cx: 0.5, cy: 0.5, w: 0.4, h: 0.5 } }, view: { zoom: 2 }, written: [],
+    };
+    const crop = vi.fn((of, geometry) => ({ of, geometry }));
+    host.render({
+      crops: { crop }, transformedPreview: its, placement: placed,
+      geometryRef: { get current() { return picture.geometry; } },
+      cropViewRef: { get current() { return picture.view; } },
+      setCropView: (next) => { picture.view = next; },
+      apply: (make) => picture.written.push(make("its document", { head })),
+    });
+    turn({ deltaY: -NOTCH });
+    expect(picture.view.zoom).toBeCloseTo(2 * WHEEL_ZOOM_STEP, 12);
+    turn({ deltaX: 40 });
+    const [{ of, geometry }] = picture.written;
+    expect([of, picture.written.length]).toEqual(["its document", 1]);
+    expect(crop).toHaveBeenCalledWith("its document", geometry, { head });
+    const { cx, ...crossed } = geometry.crop;
+    expect(cx - 0.5).toBeCloseTo(40 / (its.width * placed.fitScale * 2 * WHEEL_ZOOM_STEP), 12);
+    expect({ ...geometry, crop: { cx: 0.5, ...crossed } }).toEqual(picture.geometry);
+    expect([doc, cropViewRef.current, applied]).toEqual([before.doc, before.cropView, []]);
   });
 
   it("by pages it goes by how high the stage is", () => {

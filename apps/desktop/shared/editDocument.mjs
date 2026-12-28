@@ -151,6 +151,11 @@ export const isShape = (node) => node?.type === "shape" && node.shape !== WASH &
 /** Whether a node is a line, with an arrow's head or without. */
 export const isLine = (node) => node?.type === "shape" && LINE_KINDS.includes(node.shape);
 
+/** Whether a node is a picture put on the photo or on the artboard, which can be cropped, graded
+ *  and rounded as the photo is: no photo, no logo and no handwriting. */
+export const isAddedPicture = (node) => node?.type === "image" && !!node.source
+  && !["source", "brand-logo", "personal-logo"].includes(node.source.kind) && node.generation?.kind !== "handwriting";
+
 /** The sizes a node has (LAYER_SIZE_FIELDS): none for a wash, a group or a frame. */
 export function sizeFieldsOf(node) {
   if (node?.type !== "shape") return own(LAYER_SIZE_FIELDS, node?.type) ?? [];

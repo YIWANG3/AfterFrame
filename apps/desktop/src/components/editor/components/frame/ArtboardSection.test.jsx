@@ -1,42 +1,30 @@
-// The artboard section's ratio row, with the button that turns the artboard the other way
-// round, and its export size: the photo's own, a long edge of 2048 or 4096, or one typed in,
-// never past the photo's own size.
+// How the photo lies on the artboard: the ratio of the whole, the margins, and the background.
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
-import { Chip, NumberInput, SliderRow } from "../../../../ui";
+import { Chip, SliderRow } from "../../../../ui";
+import AspectChoice, { ASPECTS } from "../../../AspectChoice";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
-import { SegGroup } from "../../text/controls";
-import ToolRow from "../../inspect/ToolRow";
-import ArtboardSection, { exportChoiceOf } from "./ArtboardSection";
+import ArtboardSection from "./ArtboardSection";
+import EdgeInputs from "./EdgeInputs";
+import Swatch from "./Swatch";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => (options?.px ? `${key} ${options.px}` : key) }) }));
-
-const LONG = (px) => ({ mode: "long-edge", px });
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 
-function section({ aspect = null, ...props } = {}) {
+function section({ aspect = null, pad = NO_PAD, ...props } = {}) {
   const calls = [];
   const host = hookHost(ArtboardSection, {
-    size: { mode: "hug", pad: NO_PAD, aspect, target: "photo" }, onPad() {}, fill: null, onFill() {}, onAspect: (key) => calls.push(["aspect", key]),
-    onRotate: () => calls.push(["rotate"]), onExportScale: (scale) => calls.push(["scale", scale]),
-    exportSize: "3000 × 2000", exportEdge: 3000, exportLimit: 3000,
+    size: { mode: "hug", pad, aspect, target: "photo" }, onPad: (patch) => calls.push(["pad", patch]), onPadCommit: () => calls.push(["padCommit"]),
+    fill: null, onFill: (fill) => calls.push(["fill", fill]), onAspect: (key) => calls.push(["aspect", key]),
     ...props,
   });
   const elements = () => elementsOf(host.tree);
-  // In the row's order (an object would put "2048" first).
-  const chipList = () => elements().filter((el) => el.type === Chip).map((el) => [String(el.props["data-export-size"]), el.props]);
-  const chips = () => Object.fromEntries(chipList());
-  const cells = () => elements().find((el) => el.type === SegGroup).props.options;
-  const rotate = () => elements().find((el) => el.props?.["data-testid"] === "artboard-rotate")?.props ?? null;
-  const box = () => elements().find((el) => el.type === NumberInput && el.props.testId === "export-px")?.props ?? null;
-  const pixels = () => elements().find((el) => el.props?.["data-export-pixels"])?.props.children ?? null;
-  return { host, calls, chipList, chips, cells, rotate, box, pixels };
+  const ratios = () => elements().find((el) => el.type === AspectChoice)?.props ?? null;
+  return { host, calls, elements, ratios };
 }
-const litChips = (chips) => Object.entries(chips).filter(([, props]) => props.on).map(([key]) => key);
-const litCells = (cells) => cells.filter(({ active }) => active).map(({ key }) => key);
 
 // The artboard as it is drawn, but of one made from the photo: its own colour, which is what
 // the picker behind it is of.
@@ -54,45 +42,83 @@ describe("the background's swatch", () => {
 });
 
 describe("the artboard's ratio", () => {
-  it("lights the cell the artboard is, and that cell the other way round with the button pressed", () => {
-    const upright = section({ aspect: "4:5", orientation: { cell: "4:5", inverted: false } });
-    expect([litCells(upright.cells()), upright.rotate()["aria-pressed"]]).toEqual([["4:5"], false]);
-    const turned = section({ aspect: "5:4", orientation: { cell: "4:5", inverted: true } });
-    expect([litCells(turned.cells()), turned.rotate()["aria-pressed"]]).toEqual([["4:5"], true]);
-    const photo = section({ aspect: "1:1.5", orientation: { cell: "photo", inverted: true } });
-    expect(litCells(photo.cells())).toEqual(["photo"]);
-    expect(litCells(section({ aspect: "7:3", orientation: { cell: null, inverted: false } }).cells())).toEqual([]);
+  const litOf = (aspect, orientation) => section({ aspect, orientation }).ratios().value;
+
+  it("is the photo's own or one of the ratios, in the order they always have, and nothing turns it", () => {
+    const { elements, ratios } = section();
+    expect(ratios().options).toEqual([{ key: "photo", label: "border.aspectPhoto" }, ...ASPECTS.map((key) => ({ key }))]);
+    expect(ratios().label).toBe("overlay.aspectRatio");
+    // Upright and lying are each a ratio of their own: no other button is by them.
+    const aspect = elements().find((el) => el.props["data-frame-aspect"]);
+    expect(elementsOf(aspect).some((el) => el.type === "button" || el.type === Chip)).toBe(false);
   });
 
-  it("goes by the ratio alone where the artboard has none to turn", () => {
-    const { cells, rotate } = section({ aspect: "9:16", onRotate: undefined });
-    expect(litCells(cells())).toEqual(["9:16"]);
-    expect(rotate()).toBeNull();
-    expect(litCells(section({ aspect: { w: 4, h: 5 }, onRotate: undefined }).cells())).toEqual(["4:5"]);
-    expect(litCells(section({ aspect: null, onRotate: undefined }).cells())).toEqual(["photo"]);
+  it("lights the one the artboard is, one made the other way round as the ratio that is", () => {
+    expect(litOf("4:5", { cell: "4:5", inverted: false })).toBe("4:5");
+    expect(litOf("5:4", { cell: "4:5", inverted: true })).toBe("5:4");
+    expect(litOf(null, { cell: "photo", inverted: false })).toBe("photo");
+    // The photo's own is told from the ratio it happens to have.
+    expect(litOf("3:2", { cell: "photo", inverted: false })).toBe("photo");
+    expect(litOf("7:3", { cell: null, inverted: false })).toBeNull();
   });
 
-  it("is a cell's own when that cell is clicked, turned or not", () => {
-    const { calls, cells } = section({ aspect: "5:4", orientation: { cell: "4:5", inverted: true } });
-    cells().find(({ key }) => key === "4:5").onClick();
-    cells().find(({ key }) => key === "photo").onClick();
+  it("the photo's own the other way round, in numbers in an older edit, lights the ratio that is, or none", () => {
+    expect(litOf("1:1.5", { cell: "photo", inverted: true })).toBe("2:3");
+    expect(litOf("4000:6001", { cell: "photo", inverted: true })).toBe("2:3");
+    expect(litOf("4000:7003", { cell: "photo", inverted: true })).toBeNull();
+  });
+
+  it("goes by the ratio alone where that is all there is to go by", () => {
+    expect([litOf("9:16"), litOf({ w: 4, h: 5 }), litOf(null), litOf("7:3")]).toEqual(["9:16", "4:5", "photo", null]);
+  });
+
+  it("is the one pressed, the photo's own as none; and is not there where it can't be changed", () => {
+    const { calls, ratios } = section({ aspect: "5:4", orientation: { cell: "4:5", inverted: true } });
+    for (const key of ["4:5", "photo"]) ratios().onPick(key);
     expect(calls).toEqual([["aspect", "4:5"], ["aspect", null]]);
+    expect(section({ onAspect: null }).ratios()).toBeNull();
+  });
+});
+
+describe("the margins", () => {
+  it("are of the photo's short edge, shown and typed in percent, those that change alone, and a step once let go of", () => {
+    const { calls, elements } = section({ pad: { top: 0.05, right: 0.052, bottom: 0.2, left: 0 } });
+    const edges = elements().find((el) => el.type === EdgeInputs).props;
+    expect([edges.label, edges.values]).toEqual(["border.margin", { top: 5, right: 5, bottom: 20, left: 0 }]);
+    edges.onChange({ bottom: 25 });
+    edges.onChange({ top: 7, right: 7, bottom: 7, left: 7 });
+    edges.onCommit();
+    expect(calls).toEqual([["pad", { bottom: 0.25 }], ["pad", { top: 0.07, right: 0.07, bottom: 0.07, left: 0.07 }], ["padCommit"]]);
+  });
+});
+
+describe("the background to press", () => {
+  const swatches = (props) => section(props).elements().filter((el) => el.type === Swatch).map((el) => el.props);
+  const ofPhoto = (props) => section(props).elements().filter((el) => el.props["data-bg-mode"]).map((el) => el.props);
+
+  it("is a plain colour, named, the one there is lit", () => {
+    expect(swatches().map(({ label, color }) => [label, color])).toEqual([["border.bg.white", "#ffffff"], ["border.bg.black", "#000000"], ["border.bg.lightGray", "#f2f2f2"]]);
+    const lit = (fill) => swatches({ fill }).filter(({ isOn }) => isOn).map(({ color }) => color);
+    expect([lit({ kind: "solid", color: "#F2F2F2" }), lit({ kind: "solid", color: "#123456" })]).toEqual([["#f2f2f2"], []]);
+    // A gradient, or the photo's own colours, keep the colour there was before them.
+    for (const fill of [{ kind: "gradient", color: "#000000", gradient: {} }, { kind: "derived", mode: "blur", color: "#000000" }]) expect(lit(fill), fill.kind).toEqual([]);
+    const onFill = vi.fn();
+    swatches({ onFill })[1].onClick();
+    expect(onFill.mock.calls).toEqual([[{ kind: "solid", color: "#000000" }]]);
   });
 
-  it("is turned by its button, which shows the way it turns to", async () => {
-    const { calls, rotate } = section({ orientation: { cell: "photo", inverted: false }, landscape: true });
-    expect(rotate()).toMatchObject({ title: "artboard.rotate", "aria-label": "artboard.rotate", disabled: false });
-    expect(rotate().children.type.displayName ?? rotate().children.type.render?.displayName).toMatch(/RectangleVertical/);
-    rotate().onClick();
-    expect(calls).toEqual([["rotate"]]);
-    const upright = section({ orientation: { cell: "4:5", inverted: false }, landscape: false });
-    expect(upright.rotate().children.type.displayName ?? upright.rotate().children.type.render?.displayName).toMatch(/RectangleHorizontal/);
-  });
-
-  it("is not turned by its button around a camera, which says why and still takes the pointer", () => {
-    const { rotate } = section({ orientation: { cell: "photo", inverted: false }, rotateLocked: true });
-    expect(rotate()).toMatchObject({ disabled: true, title: "artboard.rotateCamera", "aria-label": "artboard.rotate" });
-    expect(rotate().className).not.toContain("pointer-events-none");
+  it("is the photo's colours, or the photo blurred as much as it was; pressed again, as it is", () => {
+    const pressedOf = (fill) => ofPhoto({ fill }).map((button) => [button["data-bg-mode"], button["aria-pressed"]]);
+    const BLUR = { kind: "derived", from: "photo", mode: "blur", blur: 30 };
+    expect(pressedOf(null)).toEqual([["palette", false], ["blur", false]]);
+    expect(pressedOf(BLUR)).toEqual([["palette", false], ["blur", true]]);
+    const pressed = (fill) => {
+      const onFill = vi.fn();
+      for (const { onClick } of ofPhoto({ fill, onFill })) onClick();
+      return onFill.mock.calls.map(([next]) => next);
+    };
+    expect(pressed({ kind: "solid", color: "#000000", blur: 30 })).toEqual([{ kind: "derived", mode: "palette" }, { kind: "derived", mode: "blur", blur: 30 }]);
+    expect(pressed(BLUR)[1]).toBe(BLUR);
   });
 });
 
@@ -155,101 +181,5 @@ describe("the background's blur", () => {
     blur.onChange(40);
     blur.onCommit(45);
     expect(onFill.mock.calls).toEqual([[{ ...BLUR, blur: 40 }, { live: true }], [{ ...BLUR, blur: 45 }]]);
-  });
-});
-
-describe("the export size", () => {
-  it("is four chips, the photo's own lit for a photo as it is opened, and the size it is saved at beside them", () => {
-    const { chipList, chips, pixels, box } = section();
-    expect(chipList().map(([key]) => key)).toEqual(["native", "2048", "4096", "custom"]);
-    expect(chipList().map(([, { children }]) => children)).toEqual([
-      "artboard.exportNative", "artboard.exportLongEdge 2048", "artboard.exportLongEdge 4096", "artboard.exportCustom",
-    ]);
-    expect(litChips(chips())).toEqual(["native"]);
-    expect(pixels()).toBe("3000 × 2000");
-    expect(box()).toBeNull();
-  });
-
-  it("chooses a long edge, or the photo's own, each a scale of its own", () => {
-    const { calls, chips } = section({ exportScale: LONG(2048), exportLimit: 6000 });
-    expect(litChips(chips())).toEqual(["2048"]);
-    chips().native.onClick();
-    chips()["2048"].onClick();
-    chips()["4096"].onClick();
-    expect(calls).toEqual([["scale", { mode: "native" }], ["scale", LONG(2048)], ["scale", LONG(4096)]]);
-  });
-
-  it("offers none past the photo's own size: on a camera of a 6000 px photo, 2048 and not 4096", () => {
-    const { chips } = section({ exportLimit: 2545, exportEdge: 2545, exportSize: "2545 × 2156" });
-    expect(chips()["4096"]).toMatchObject({ disabled: true, title: "artboard.exportLarger" });
-    expect(chips()["2048"]).toMatchObject({ disabled: false, title: undefined });
-    expect([chips().native.disabled, chips().custom.disabled]).toEqual([undefined, undefined]);
-  });
-
-  it("keeps the one chosen past the photo's own size lit and to be pressed, the size it comes to beside it", () => {
-    const { chips, pixels } = section({ exportScale: LONG(2048), exportLimit: 2000, exportEdge: 2000, exportSize: "1500 × 2000" });
-    expect(litChips(chips())).toEqual(["2048"]);
-    expect(chips()["2048"]).toMatchObject({ on: true, disabled: false });
-    expect(chips()["4096"].disabled).toBe(true);
-    expect(pixels()).toBe("1500 × 2000");
-  });
-
-  it("is typed in once Custom is chosen, up to the photo's own size: 7000 of 7600 on margins of 0.2", () => {
-    const { host, calls, chips, box } = section({ exportLimit: 7600, exportEdge: 7600, exportSize: "7600 × 5600" });
-    chips().custom.onClick();
-    host.render();
-    expect(litChips(chips())).toEqual(["custom"]);
-    expect(box()).toMatchObject({ testId: "export-px", value: 7600, max: 7600, min: 256, autoFocus: true });
-    expect(calls).toEqual([]);
-    box().onCommit(7000.4);
-    expect(calls).toEqual([["scale", LONG(7000)]]);
-    host.render({ exportScale: LONG(7000), exportEdge: 7000, exportSize: "7000 × 5158" });
-    expect(litChips(chips())).toEqual(["custom"]);
-    expect(box()).toMatchObject({ value: 7000, autoFocus: false });
-  });
-
-  it("closes the box Custom opened once another size is chosen, or the scale is another", () => {
-    const { host, chips, box } = section();
-    chips().custom.onClick();
-    host.render();
-    chips().native.onClick();
-    host.render();
-    expect([litChips(chips()), box()]).toEqual([["native"], null]);
-    chips().custom.onClick();
-    host.render({ exportScale: LONG(2048) });
-    expect([litChips(chips()), box()]).toEqual([["2048"], null]);
-  });
-
-  it("lights Custom for a size no other chip is, an agent's width or factor too, its long edge in the box", () => {
-    for (const scale of [LONG(1000), { mode: "width", px: 1080 }, { mode: "factor", k: 0.5 }]) {
-      const { chips, box } = section({ exportScale: scale, exportEdge: 1080 });
-      expect(litChips(chips()), scale.mode).toEqual(["custom"]);
-      expect(box().value).toBe(1080);
-    }
-  });
-
-  it("goes no further than the photo's own size where that is not known", () => {
-    const { chips } = section({ exportLimit: null, exportEdge: null, exportSize: null });
-    expect(Object.values(chips()).some(({ disabled }) => disabled)).toBe(false);
-  });
-});
-
-describe("Split from the artboard", () => {
-  it("is the section's last row, which opens it", () => {
-    const onSplit = () => {};
-    const last = (props) => elementsOf(section(props).host.tree).filter((el) => el.type === ToolRow).map((el) => el.props);
-    const row = { testId: "artboard-split", label: "overlay.tools.split", onOpen: onSplit, locked: false };
-    expect(last({ onSplit, canOpen: true })).toEqual([row]);
-    // Till the edit has begun there is nothing to split.
-    expect(last({ onSplit, canOpen: false })).toEqual([{ ...row, locked: true }]);
-    const children = section({ onSplit }).host.tree.props.children.filter(Boolean);
-    expect(children.at(-1).type).toBe(ToolRow);
-  });
-});
-
-describe("exportChoiceOf", () => {
-  it("is a scale's chip", () => {
-    expect([null, { mode: "native" }, LONG(2048), LONG(4096), LONG(2047), { mode: "width", px: 2048 }, { mode: "factor", k: 1 }].map(exportChoiceOf))
-      .toEqual(["native", "native", "2048", "4096", "custom", "custom", "custom"]);
   });
 });

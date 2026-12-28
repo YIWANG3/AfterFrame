@@ -3,13 +3,13 @@
 // → colorize → sticker layer on the canvas. No network, no API keys. Then its colour
 // picked again, which waits for the generation to be read: what is done to the layers
 // meanwhile stays. And where it lands, with margins, and how large it is in one.
-// It is made from the insert bar's Sticker, whose page has it over the library.
+// It is asked for in the panel of a text, whose place it takes.
 
 const path = require("node:path");
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool, insert, insertText } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument, openTool, insertText } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { leafOf } = require("./helpers/document");
 const { ensureFixture } = require("./fixtures/make-fixture");
@@ -21,23 +21,25 @@ const rendered = (window) => window.evaluate(() => window.__afterframeTest.waitF
 
 const INK = "#f55b5b"; // one of the picker's presets; a sticker starts white
 
+// Of a text just put in, whose own words are nobody's yet: none are in the modal.
 async function openHandwriting(window) {
-  await insert(window, "sticker");
-  await window.getByTestId("sticker-handwriting").click();
+  await insertText(window);
+  await window.getByTestId("text-handwriting").click();
+  await expect(window.getByTestId("handwriting-text-input")).toHaveValue("");
 }
 
-// Through the modal, as a sticker of its own. A generation is read once and kept, so a
-// test that holds the reading needs a text no other test has. Returns the layer's id.
+// Through the modal, as a sticker in that text's place. A generation is read once and kept, so
+// a test that holds the reading needs a text no other test has. Returns the layer's id.
 async function addHandwriting(window, text) {
   const before = (await state(window)).leaves.map((l) => l.id);
+  const added = async () => (await state(window)).leaves.filter((l) => !before.includes(l.id));
   await openHandwriting(window);
   await window.getByTestId("handwriting-text-input").fill(text);
   await window.getByTestId("handwriting-generate").click();
   await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
   await window.getByTestId("handwriting-add").click();
-  await expect.poll(() => layerCount(window)).toBe(before.length + 1);
-  const { leaves: layers } = await state(window);
-  const { id } = layers.find((l) => !before.includes(l.id));
+  await expect.poll(async () => (await added()).map(({ type }) => type)).toEqual(["image"]);
+  const [{ id }] = await added();
   await expect.poll(async () => (await state(window)).selectedIds).toEqual([id]);
   return id;
 }
@@ -184,7 +186,7 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
   });
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
@@ -204,45 +206,50 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     // finishes (local PIL render — seconds, not minutes).
     await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
 
+    // In the place of the text: that is gone, in the same step.
+    const step = (await state(window)).historyIndex;
     await window.getByTestId("handwriting-add").click();
-    await expect.poll(() => layerCount(window), { timeout: 5_000 }).toBe(1);
+    await expect.poll(async () => (await state(window)).leaves.map(({ type }) => type), { timeout: 5_000 }).toEqual(["image"]);
 
     const s = await state(window);
+    expect(s.historyIndex).toBe(step + 1);
     const layer = s.leaves[0];
-    expect(layer.type).toBe("image");
     expect(layer.picture).toBe("data");
     expect(layer.generation).toMatchObject({ kind: "handwriting", text: "让子弹飞", provider: "mock" });
     expect(layer.natural.w).toBeGreaterThan(0);
     expect(layer.natural.h).toBeGreaterThan(0);
   });
 
-  test("by the keys: closed once it has made something, the focus is on its row again; added, in the sticker's panel", async () => {
+  test("by the keys: closed once it has made something, the focus is on its row again; added, in the sticker's panel; undone, the text is back", async () => {
     const pressOn = async (testId) => {
       await window.getByTestId(testId).focus();
       await window.keyboard.press("Enter");
     };
     const make = async () => {
-      await pressOn("sticker-handwriting");
+      await pressOn("text-handwriting");
       await window.getByTestId("handwriting-text-input").focus();
       await window.keyboard.type("by key");
       await pressOn("handwriting-generate");
       await expect(window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
     };
-    const before = await layerCount(window);
-    await pressOn("insert-sticker");
+    const types = async () => (await state(window)).leaves.map(({ type }) => type);
+    const before = await types();
+    await insertText(window);
     await make();
     // Generate was off meanwhile, and has given the focus up.
     expect(await window.evaluate(() => document.activeElement === document.body)).toBe(true);
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("handwriting-text-input")).toHaveCount(0);
-    await expect(window.getByTestId("sticker-handwriting")).toBeFocused();
+    await expect(window.getByTestId("text-handwriting")).toBeFocused();
 
     await make();
     await pressOn("handwriting-add");
-    await expect.poll(() => layerCount(window)).toBe(before + 1);
+    await expect.poll(types).toEqual([...before, "image"]);
     await expect(window.locator('[data-editor-panel="layer"] :focus')).toHaveCount(1);
     await undo(window);
-    await expect.poll(() => layerCount(window)).toBe(before);
+    await expect.poll(types).toEqual([...before, "text"]);
+    await undo(window);
+    await expect.poll(types).toEqual(before);
   });
 
   test("a layer moved while a new colour waits for the generation stays where it was put", async () => {

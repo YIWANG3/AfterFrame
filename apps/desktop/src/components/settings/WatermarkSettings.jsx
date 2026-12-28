@@ -1,7 +1,7 @@
 // Settings › Watermark: the name frame text uses for {author}, my custom
 // logos (a signature, a studio mark), each camera's logos and names, and the
-// frame templates saved from the editor (Templates › Save as template, in the
-// artboard's panel).
+// frame templates saved from the editor (Save as template, in the "⋯" of the
+// frame's panel).
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";

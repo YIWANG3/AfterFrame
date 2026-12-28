@@ -138,7 +138,6 @@
     "failed": "Split export failed",
     "notReady": "Not exported: something the photo is shown with hasn’t loaded yet. Try again in a moment.",
     "reveal": "Show in Finder",
-    "custom": "Custom",
     "customWidth": "Custom ratio width",
     "customHeight": "Custom ratio height",
     "subfolder": "Create a subfolder for the panels",
@@ -182,7 +181,6 @@
     "size": "Size",
     "transform": "Transform",
     "depthPosition": "Depth Position",
-    "reset": "Reset",
     "clear": "Clear",
     "noStickers": "No stickers yet. Make one with Cut Out on the right.",
     "linkTopBottom": "Link top/bottom",
@@ -207,11 +205,8 @@
       "inferring": "Inferring depth…",
       "photoChanged": "The photo changed on disk. Close the editor and open it again to make its depth.",
       "showMap": "Show depth map",
-      "model": "Advanced depth settings",
       "customModel": "Custom",
-      "selectModel": "Select a CoreML depth model",
-      "modelBundled": "Built-in",
-      "modelCustom": "Custom file…"
+      "modelBundled": "Built-in"
     },
     "underline": "Underline",
     "strikethrough": "Strikethrough",
@@ -243,11 +238,9 @@
     "hint": "Scroll to zoom · Drag to pan · Esc to close"
   },
   "border": {
-    "title": "Border",
     "margin": "Margin",
     "linked": "Edges linked — drag any to move all",
     "unlinked": "Edges independent",
-    "aspect": "Ratio",
     "aspectPhoto": "Photo",
     "background": "Background",
     "bg": {
@@ -262,8 +255,6 @@
     "shadow": "Shadow",
     "innerBorder": "Border",
     "innerBorderColor": "Border color",
-    "presets": "Presets",
-    "clear": "Clear",
     "collapse": "Collapse",
     "expand": "Expand",
     "top": "Top",
@@ -393,8 +384,6 @@
     "logoNone": "None",
     "cameraLogos": "Camera logo",
     "customLogos": "Custom",
-    "levelBrand": "Brand",
-    "levelModel": "Model",
     "brandLogoFor": "{{name}} logo, for every model",
     "modelLogoFor": "{{name}} logo, for this model only",
     "followBrand": "Brand's",
@@ -402,7 +391,6 @@
     "uploadCustomHint": "Upload a signature, a studio mark… (SVG or PNG, several at once) to use on every photo",
     "uploadCamera": "Upload",
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo",
-    "yours": "Yours",
     "title": "Frame",
     "back": "Back to Frame",
     "none": "None",
@@ -413,8 +401,6 @@
     "templateName": "Template name"
   },
   "artboard": {
-    "rotate": "Swap orientation",
-    "rotateCamera": "Turn the camera with Holding",
     "export": "Export size",
     "exportNative": "Original",
     "exportLongEdge": "Long edge {{px}}",

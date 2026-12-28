@@ -136,7 +136,6 @@
     "failed": "切图导出失败",
     "notReady": "还有资源没加载完，没有导出。请稍后再试。",
     "reveal": "在 Finder 中显示",
-    "custom": "自定义",
     "customWidth": "自定义比例宽",
     "customHeight": "自定义比例高",
     "subfolder": "创建子目录",
@@ -180,7 +179,6 @@
     "size": "大小",
     "transform": "变换",
     "depthPosition": "深度位置",
-    "reset": "重置",
     "clear": "清除",
     "noStickers": "还没有贴纸。用右边的「抠图」抠一个。",
     "linkTopBottom": "链接上/下",
@@ -205,11 +203,8 @@
       "inferring": "正在推断深度…",
       "photoChanged": "照片文件在磁盘上变了，请关闭编辑器重新打开再生成深度。",
       "showMap": "显示深度图",
-      "model": "深度模型高级设置",
       "customModel": "自定义",
-      "selectModel": "选择 CoreML 深度模型",
-      "modelBundled": "内置",
-      "modelCustom": "自定义文件…"
+      "modelBundled": "内置"
     },
     "underline": "下划线",
     "strikethrough": "删除线",
@@ -241,11 +236,9 @@
     "hint": "滚动缩放 · 拖动平移 · Esc 关闭"
   },
   "border": {
-    "title": "边框",
     "margin": "边距",
     "linked": "四边联动，拖任意一边全部变",
     "unlinked": "四边单独调整",
-    "aspect": "比例",
     "aspectPhoto": "原图",
     "background": "底色",
     "bg": {
@@ -260,8 +253,6 @@
     "shadow": "阴影",
     "innerBorder": "内边框",
     "innerBorderColor": "内边框颜色",
-    "presets": "预设",
-    "clear": "清除",
     "collapse": "收起",
     "expand": "展开",
     "top": "上",
@@ -391,8 +382,6 @@
     "logoNone": "无",
     "cameraLogos": "相机 logo",
     "customLogos": "自定义",
-    "levelBrand": "品牌",
-    "levelModel": "机型",
     "brandLogoFor": "{{name}} 的品牌 logo，所有机型都用",
     "modelLogoFor": "{{name}} 的机型 logo，只这个机型用",
     "followBrand": "跟随品牌",
@@ -400,7 +389,6 @@
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo",
-    "yours": "我的模板",
     "title": "边框",
     "back": "回到边框",
     "none": "无",
@@ -411,8 +399,6 @@
     "templateName": "模板名"
   },
   "artboard": {
-    "rotate": "转横竖",
-    "rotateCamera": "机模用「方向」转",
     "export": "导出尺寸",
     "exportNative": "原尺寸",
     "exportLongEdge": "长边 {{px}}",

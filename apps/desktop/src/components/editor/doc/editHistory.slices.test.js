@@ -4,7 +4,6 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
-import { rotateArtboard } from "./artboardCommands";
 import { setFill, setLut, setMargins, setPhotoStyle, setRatio } from "./canvasCommands";
 import { boardOf, photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
@@ -197,7 +196,7 @@ describe("what changes the artboard and not the slices passes the same slices on
   const CHANGES = [
     ["margins", () => h.record((doc, { head }) => setMargins(doc, { top: 0.1, right: 0, bottom: 0.1, left: 0 }, head))],
     ["a template", () => h.applyTemplate(componentFromBuiltin({ id: "bar-full" }), { exif: EXIF["Canon R5"] })],
-    ["the artboard turned", () => h.command((doc) => rotateArtboard(doc, layoutOf(doc)))],
+    ["a ratio", () => h.record((doc, { head }) => setRatio(doc, "2:3", head))],
   ];
   it.each(CHANGES)("%s", (_what, change) => {
     const before = slicesNow();

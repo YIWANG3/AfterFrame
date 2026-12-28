@@ -43,7 +43,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "frame");
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
@@ -86,7 +86,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-    await openEditorOn(window, row, "artboard");
+    await openEditorOn(window, row, "frame");
     const elements = () => window.evaluate(() => window.__afterframeTest.getState().leaves
       .filter((l) => l.kind !== "attached").map((l) => [l.type, l.template, l.element]));
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
@@ -105,7 +105,7 @@ test.describe("Frame preset save (unified canvas)", () => {
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-    await openEditorOn(window, row, "artboard");
+    await openEditorOn(window, row, "frame");
     const logo = () => window.evaluate(() => window.__afterframeTest.getState().leaves.find((l) => l.element === "logo") ?? null);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await expect.poll(async () => (await logo())?.template).toBe("bar-id");

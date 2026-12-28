@@ -180,7 +180,7 @@ export function placedAt({ scale: _scale, ...node }, centre, { w, h }, { width, 
   return MAKE[node.type]({ ...node, place, ...(node.type === "image" ? { height: size.h } : null) });
 }
 
-/** What the artboard's panel puts on it, over the others: a node of placedAt's. A text takes its
+/** What the frame's panel puts on the artboard, over the others: a node of placedAt's. A text takes its
  *  colour from what is behind it from then on. */
 export const placeNew = (doc, node) => addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node);
 

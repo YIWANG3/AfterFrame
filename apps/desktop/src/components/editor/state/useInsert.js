@@ -1,7 +1,7 @@
-// What the insert bar, the stickers page and a text's handwriting put into the edit. A node lands in the middle of
-// what the crop keeps, as large as it says on the output, selected, and so its panel shows; from
-// Crop, that is left first, what it had waiting a step of its own before the node's. A new
-// text's words are typed at once.
+// What the insert bar, the stickers page and a text's handwriting put into the edit. A node
+// lands in the middle of what the crop keeps, as large as it says on the output, selected, and
+// so its panel shows; from Crop, that is left first, what it had waiting a step of its own
+// before the node's. A new text's words are typed at once.
 
 import { useEffect, useRef, useState } from "react";
 import { pressedByKeys } from "../../../ui/layers";

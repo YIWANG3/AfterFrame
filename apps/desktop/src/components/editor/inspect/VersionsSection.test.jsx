@@ -35,8 +35,7 @@ const opened = (props) => {
 const reads = ({ children }) => elementsOf(children).map((el) => el.props.children);
 
 describe("the photo's versions", () => {
-  it("are listed once there are two, each with its name and size, the one in use pressed", () => {
-    expect(opened({ rows: [{ ...ORIGINAL, inUse: true }] }).rows).toEqual([]);
+  it("are listed, each with its name and size, the one in use pressed", () => {
     const { title, rows, use } = opened();
     expect(title).toBe("image.versions.title");
     expect(rows.map((row) => row.key)).toEqual(["s1", "s2", "s3"]);
@@ -47,6 +46,13 @@ describe("the photo's versions", () => {
     ]);
     // One saved with the edit whose size nobody has read yet.
     expect(reads(opened({ rows: [ORIGINAL, { ...REPAINT, size: null }] }).use("s2"))).toEqual(["image.versions.repaint 1", null]);
+  });
+
+  it("are the original alone until there is another, in use, with nothing to compare; none before they are read", () => {
+    const { rows, use, compare } = opened({ rows: [{ ...ORIGINAL, inUse: true }] });
+    expect(rows.map((row) => row.key)).toEqual(["s1"]);
+    expect([...reads(use("s1")), use("s1")["aria-pressed"], compare("s1")]).toEqual(["image.versions.original", "6000 × 4000", true, undefined]);
+    expect(opened({ rows: [] }).rows).toEqual([]);
   });
 
   it("the one pressed is put in use, and the one in use is kept: pressed while another is on its way, it is the last word", () => {

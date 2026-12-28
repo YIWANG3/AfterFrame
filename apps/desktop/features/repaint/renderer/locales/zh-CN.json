@@ -35,9 +35,6 @@
   "compactView": "紧凑视图",
   "versions": "版本",
   "useVersion": "用这一版",
-  "versionState": {
-    "inUse": "使用中"
-  },
   "versionDetails": "详情",
   "fileColon": "文件:",
   "createdColon": "创建于:",

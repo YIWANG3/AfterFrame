@@ -21,18 +21,20 @@ import api from "../../../api";
 import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { photoOf, setNodeFields } from "../doc/commands";
-import { patchOverride, setHidden } from "../doc/frameCommands";
+import { frameOf, patchOverride, setHidden } from "../doc/frameCommands";
 import { setFill, setLut } from "../doc/canvasCommands";
+import { logoNeed } from "../doc/bindings";
 import { exportScaleOf } from "../doc/layout";
 import { attachInMiddle, newText } from "../doc/newNodes";
 import { gathered } from "../doc/nodeTree";
-import { drawnPath } from "../doc/pictures";
+import { drawnPath, logoRefOfPicture } from "../doc/pictures";
 import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, textAt } from "../doc/testing/boardEdit";
 import { margins, opened, placedOf } from "../doc/testing/edit";
-import { measure } from "../doc/testing/todaysFrame";
+import { EXIF, logoOfNeed, measure } from "../doc/testing/todaysFrame";
 import { FRAME_FONTS } from "../frameTemplates";
 import { outputGeometry } from "../frameUserTemplates";
 import { placeLogo, placeText } from "../logoPlacement";
+import { LOGO_SCALE, markHeight } from "../render/frameLogos";
 import { photoLightness } from "../render/sampleBase";
 import { createTurns } from "./useTurns";
 import { occupiedOn, useFramePlacement } from "./useFramePlacement";
@@ -102,8 +104,8 @@ const graded = () => act(async () => waiting.splice(0).forEach((go) => go()));
 const flush = () => act(async () => {});
 
 // The edit of a photo cut as CROP, with these margins (or this template) and this background.
-function open({ pad = PAD, fill = BLUR, template = null } = {}) {
-  edit = openBoard();
+function open({ pad = PAD, fill = BLUR, template = null, ...of } = {}) {
+  edit = openBoard(of);
   edit.geometry(cutTo(AS_CROPPED));
   if (template) edit.template(builtin(template));
   else edit.margins(pad);
@@ -166,6 +168,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+// The marks this photo's camera has, by what a logoRef calls each.
+const MARKS = {
+  wordmark: { id: "wordmark", kind: "wordmark", h: 0.4 },
+  symbol: { id: "symbol", kind: "symbol", h: 0.6 },
+  lockup: { id: "lockup", kind: "lockup", h: 0.8, picked: 1 },
+};
 // The camera's logo (useFrameTool), and the colours it was asked for in.
 function cameraLogo() {
   const asked = [];
@@ -176,6 +184,7 @@ function cameraLogo() {
       logos.meanwhile?.();
       return { src: `data:${ref.color}`, naturalWidth: 100, naturalHeight: 100 };
     },
+    cameraMarkOf: (ref) => ({ id: ref.variant, mine: null, variant: MARKS[ref.variant] }),
     cameraLogoLabel: async () => "Canon",
     setCameraLogo: vi.fn(async () => {
       await null;
@@ -521,6 +530,100 @@ it("a logo of the camera's is coloured by the photo under its LUT", async () => 
   expect(asked.at(-1)).toBe("#ffffff");
   expect(own().map(({ source, tint, name }) => [source.kind, source.logoRef.scope, tint.color, name])).toEqual([["brand-logo", "brand", "#ffffff", "Canon"]]);
   expect(cuts.map((read) => read.grey)).toEqual([20]);
+});
+
+// A brand's name in several lines is read by its lines: it is as much taller than a compact mark.
+it("a mark of several lines is put in taller, in a bar and on the photo", async () => {
+  cameraLogo();
+  await show({ whenGraded: async () => {} });
+  for (const pad of [{ ...PAD, bottom: 0.4 }, NO_MARGINS]) {
+    const heights = {};
+    for (const variant of ["wordmark", "symbol", "lockup"]) {
+      await open({ pad, fill: WHITE });
+      await act(() => hook.placeCameraLogo({ level: "brand", variant }));
+      expect(own().map(({ source }) => source.logoRef.variant)).toEqual([variant]);
+      heights[variant] = boxOf(own()[0].id).h;
+    }
+    near(heights.symbol, heights.wordmark);
+    near(heights.lockup / heights.wordmark, markHeight(MARKS.lockup) / markHeight({ h: 0.68 * LOGO_SCALE }));
+  }
+});
+
+// Pressed in the frame's panel with one of the camera's in the frame, a mark takes its place:
+// Sony's α where SONY is, as the logos there are have them.
+describe("another of the camera's marks in the place of the one there", () => {
+  const [ALPHA, SONY] = ["symbol", "wordmark"].map((variant) => ({ level: "brand", variant }));
+  const place = (at, mark = ALPHA) => act(() => hook.placeCameraLogo(mark, at));
+  const elementOf = (key) => layout().resolved.frame.find(({ id }) => id === `frame/${key}`);
+  const needOf = (ref) => logoNeed(ref, edit.env, "s1");
+  const openSony = async (how) => {
+    await open({ fill: WHITE, ...how, exif: EXIF["Sony α7C II"], env: { hasGlyph: () => true } });
+    cameraLogo();
+    Object.assign(props.frameToolRef.current, {
+      brandLogoFor: async (ref) => {
+        logos.meanwhile?.();
+        return logoOfNeed(needOf(ref));
+      },
+      cameraMarkOf: (ref) => ({ id: needOf(ref).variant.id, mine: null, variant: needOf(ref).variant }),
+    });
+    await show({ whenGraded: async () => { throw new Error("there is nothing to wait for"); } });
+  };
+  const markOf = (node) => needOf(logoRefOfPicture(node)).variant;
+
+  it("is where that is, at the edge it is pinned to, in the colour it has, and as large as it is beside the other", async () => {
+    await openSony();
+    const tint = { color: "#b08d57", own: true };
+    // In the middle of the bar: it grows to either side of that.
+    edit.add(ownLogo({ y: 1.075 })).run((doc) => setNodeFields(doc, "cam", { tint }));
+    const [box, { steps }] = [boxOf("cam"), edit];
+    await place({ id: "cam" });
+    expect([edit.steps - steps, own().map(({ id }) => id), cuts]).toEqual([1, ["cam"], []]);
+    const [logo] = own();
+    expect(logo).toMatchObject({ tint, source: { kind: "brand-logo", logoRef: { variant: "symbol", scope: "brand" } } });
+    const [now, h] = [boxOf("cam"), markOf(logo).h / needOf(SONY).variant.h];
+    expect(h).toBeGreaterThan(2);
+    near(now.h / box.h, h);
+    expect(logo.place.h.edge).toBe("right");
+    near(now.x + now.w, box.x + box.w);
+    near(now.y + now.h / 2, box.y + box.h / 2);
+  });
+
+  it("is the template's own element, changed, and that as it was once its own mark is picked again", async () => {
+    await openSony({ template: "bar-id" });
+    const before = edit.doc;
+    expect(markOf(elementOf("logo")).id).toBe("symbol");
+    await place({ id: "frame/logo" }, SONY);
+    expect(own()).toEqual([]);
+    expect(markOf(elementOf("logo")).id).toBe("wordmark");
+    // Its colour is the template's still.
+    expect(Object.keys(frameOf(edit.doc).overrides.logo)).not.toContain("tint");
+    await place({ id: "frame/logo" }, ALPHA);
+    expect(edit.doc).toEqual(before);
+  });
+
+  it("brings back the template's that was deleted, as that mark, in one step", async () => {
+    await openSony({ template: "bar-id" });
+    edit.run((doc) => setHidden(doc, "logo", true));
+    expect(elementOf("logo")).toBeUndefined();
+    const { steps } = edit;
+    await place({ gone: "logo" }, SONY);
+    expect(markOf(elementOf("logo")).id).toBe("wordmark");
+    expect([own(), edit.steps - steps]).toEqual([[], 1]);
+  });
+
+  it("changes nothing where that mark can't be read, or it was dropped meanwhile", async () => {
+    await openSony();
+    edit.add(ownLogo());
+    const before = edit.doc;
+    let isDropped = false;
+    await show({ inTurn: (task) => task(() => isDropped) });
+    logos.meanwhile = () => { isDropped = true; };
+    await place({ id: "cam" });
+    isDropped = false;
+    props.frameToolRef.current.brandLogoFor = async () => null;
+    await place({ id: "cam" });
+    expect([edit.doc === before, log]).toEqual([true, []]);
+  });
 });
 
 it.each([[20, "#f4f4f4"], [235, "#1a1a1a"]])("added text does not wait, and is coloured by what is seen, %i: %s", async (seen, color) => {

@@ -166,6 +166,12 @@ describe("a row", () => {
     expect(z.props.children).toEqual([40, "%"]);
   });
 
+  it("says which one is the main photo, and of an added picture no such thing", () => {
+    const main = (tree) => elementsOf(tree).find((el) => el.props["data-testid"] === "layer-main");
+    expect(main(shown({ row: PHOTO })).props).toMatchObject({ children: "layers.marks.main", title: "layers.mainPhotoHint" });
+    for (const r of [row(), row({ icon: "image" }), ARTBOARD, ELEMENT]) expect(main(shown({ row: r }))).toBeUndefined();
+  });
+
   // 8.2: the photo's row has a picture of it. Each row keeps 20 px for what it is, so the
   // names line up.
   it("has 20 px for what it is: the photo's picture where it is given, its icon until then; an icon in the middle elsewhere", () => {

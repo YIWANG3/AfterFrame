@@ -13,7 +13,7 @@ import { MOCKUPS } from "../../mockups";
 import { lookOfKind } from "../../shapes";
 import { carriedNodes, carryCrop, settle } from "../../state/cropGestures";
 import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK } from "../../textState";
-import { rotateArtboard, setExportScale } from "../artboardCommands";
+import { setExportScale } from "../artboardCommands";
 import { blobKeysOf } from "../blobStore";
 import { quadOfNode } from "../boardLayers";
 import { layOutColoured } from "../boardLayout";
@@ -40,6 +40,7 @@ import { layoutShowing, seenLeaves, seenNode, shownNode } from "../seenNodes";
 import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { startGesture, transformed } from "../transformNodes";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
+import { turnedBoard } from "./turnedBoard";
 
 // What the artboard is laid out with, which changes while there is an edit: a font, a logo or
 // the photo's EXIF comes late, a logo or a name in the settings is another. `version` with it.
@@ -1350,11 +1351,11 @@ function operations(chance, sides, expectMoves) {
 
   const rare = {
     carried: () => carryTo(),
-    // The artboard section's landscape and portrait, of an artboard that hugs its photo.
+    // The photo's own ratio the other way round, as an older edit has it: it follows the photo.
     turnedArtboard() {
       const doc = docNow();
       if (boardOf(doc).size.mode !== "hug" || !resolveArtboard(doc, env).photo) return;
-      history.command((now) => rotateArtboard(now, resolveArtboard(now, env)));
+      history.command((now) => turnedBoard(now, (of) => resolveArtboard(of, env)));
     },
     // An element made one's own, where it is (detachElement); one of no picture or a wash is not.
     detached() {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGroup } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, createGroup } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { setExportScale } from "../doc/artboardCommands";
 import { createBoardLayout } from "../doc/boardLayout";
@@ -7,6 +7,7 @@ import { DEPTH_MASK_ID, boardOf, photoOf, setBoardChildren, setNodeFields } from
 import { detachFrame, setHidden } from "../doc/frameCommands";
 import { anchoredAt, attachNode, newPicture, newText, newWash } from "../doc/newNodes";
 import { gathered } from "../doc/nodeTree";
+import { setPictureCrop, setPictureLut } from "../doc/pictureEdits";
 import { attachToImage, detachFromImage } from "../doc/reparent";
 import { setSliceCount } from "../doc/slices";
 import { savedScaleOf } from "../render/renderPlan";
@@ -48,6 +49,7 @@ describe("what a save puts in the file", () => {
     ["a camera, its margins its own", { camera: CAMERA }],
     ["a canvas ratio", { aspect: "1:1" }],
     ["an artboard turned, its ratio in numbers", { aspect: { w: 1, h: 1.5 } }],
+    ["round corners, without a margin", { style: { radius: 1, shadow: 0 } }],
     // A template's scrim is a wash on the photo.
     ["a scrim", { leaves: [{ id: "scrim", type: "shape", mode: "gradient", edge: "bottom", coverage: 0.4, opacity: 60 }] }],
     ["a leaf", { leaves: [text()] }],
@@ -62,6 +64,7 @@ describe("what a save puts in the file", () => {
     ["a half turn and both mirrors", turned({ quarterTurns: 2, flipX: true, flipY: true })],
     ["a crop laid out again", { crop: { x: 1e-7, y: 0, width: 1 - 2e-7, height: 1 } }],
     ["a background with no margin", { fill: { color: "#000000", kind: "derived", from: "photo", mode: "blur" } }],
+    ["a shadow and an inner border with no margin", { style: { radius: 0, shadow: 40, innerBorderWidth: 20 } }],
     ["a LUT at zero", { lut: { id: "warm", strength: 0 } }],
     ["a depth map nothing uses", { depthField: field(), leaves: [] }],
   ]) {
@@ -89,10 +92,16 @@ describe("what a save puts in the file", () => {
     expect(same({ leaves: [leaf] }, { leaves: [{ ...leaf, x: NaN }] })).toBe(false);
   });
 
-  it("counts the background and the photo's corners once there is a margin", () => {
-    expect(same({ pad: PAD }, { pad: PAD, fill: { color: "#000000", kind: "solid" } })).toBe(false);
-    expect(same({ pad: PAD, style: { radius: 0.02 } }, { pad: PAD, style: { radius: 0.04 } })).toBe(false);
-    expect(same({ style: { radius: 0.02 } }, { style: { radius: 0.04 } })).toBe(true);
+  it("counts the background and all of the photo's style once there is a margin, or round corners", () => {
+    const black = { fill: { color: "#000000", kind: "solid" } };
+    for (const framed of [{ pad: PAD }, { style: { radius: 2, shadow: 0 } }]) expect(same(framed, { ...framed, ...black })).toBe(false);
+    for (const around of [{ pad: PAD }, {}]) {
+      expect(same({ ...around, style: { radius: 2 } }, { ...around, style: { radius: 4 } })).toBe(false);
+      expect(same({ ...around, style: { radius: 2 } }, { ...around, style: { radius: 0 } })).toBe(false);
+    }
+    expect(same({ pad: PAD, style: { shadow: 2 } }, { pad: PAD, style: { shadow: 4 } })).toBe(false);
+    expect(same({ style: { shadow: 2 } }, { style: { shadow: 4 } })).toBe(true);
+    expect(same({}, black)).toBe(true);
   });
 
   it("goes by what a background is, not by whose photo it says it is made of", () => {
@@ -195,10 +204,32 @@ describe("what a save of a document puts in the file", () => {
     expect(says(logo, { source: drawn.pixels })).toBe(false);
     expect(says(logo, { tint: { color: "#ffffff" } })).toBe(false);
     expect(says(logo, { tint: { color: null } })).toBe(true);
+    // In the colour the user chose, it is over the mark's own.
+    const white = { color: "#ffffff" };
+    expect(says({ ...logo, tint: white }, { tint: { ...white, own: true } })).toBe(false);
     const ink = picture({ source: { kind: "file", path: "/raw.png" }, tint: { fill: { mode: "solid", color: "#ffffff" } }, generation: { kind: "handwriting", rawPath: "/raw.png", text: "hello" } });
     expect(says(ink, { tint: structuredClone(ink.tint), generation: { ...ink.generation } })).toBe(true);
     expect(says(ink, { tint: { fill: { mode: "solid", color: "#000000" } } })).toBe(false);
     expect(says(ink, { generation: { ...ink.generation, text: "hullo" } })).toBe(false);
+  });
+
+  it("counts an added picture's crop, its LUT by the strength it has, and its corners, until each is taken back", () => {
+    const edit = openBoard().attach(ownSticker({ y: 0.5 }));
+    const before = outputOfDoc(edit);
+    const cut = { ...DEFAULT_GEOMETRY, crop: { cx: 0.6, cy: 0.5, w: 0.5, h: 1 } };
+    const grade = (strength) => (doc) => setPictureLut(doc, "cat", strength === null ? null : { id: "warm", name: "Warm", strength });
+    const cropTo = (geometry) => (doc) => setPictureCrop(doc, "cat", geometry, { ctx: { ...boardLayoutOf(edit).contextOf(doc), env } });
+    const outputs = [before];
+    for (const change of [cropTo(cut), grade(0.5), grade(0.6), (doc) => setNodeFields(doc, "cat", { style: { radius: 20 } })]) {
+      const output = outputOfDoc(edit.run(change));
+      expect(outputs.filter((other) => sameOutput(output, other))).toEqual([]);
+      outputs.push(output);
+    }
+    for (const change of [grade(0), (doc) => setNodeFields(doc, "cat", { style: { radius: 0 } }), cropTo(DEFAULT_GEOMETRY)]) edit.run(change);
+    const [back] = outputOfDoc(edit).leaves;
+    const [was] = before.leaves;
+    expect({ ...back, x: 0, y: 0 }).toEqual({ ...was, x: 0, y: 0, scale: expect.closeTo(was.scale, 12) });
+    expect([back.x, back.y]).toEqual([expect.closeTo(was.x, 12), expect.closeTo(was.y, 12)]);
   });
 
   // As the saves before had it: a depth of 1 is what a text without one has, and a wash's own;

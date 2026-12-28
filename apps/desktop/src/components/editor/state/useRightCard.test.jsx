@@ -1,15 +1,17 @@
 // The right card's mode and page: every way in and out of them, what is landed before it, what
-// is selected after it, and that a page is of the selection it was opened over and of one photo.
+// is selected after it and where the keys' focus goes, and that a page is of the selection it was
+// opened over and of one photo.
 
 import { act, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PHOTO_PAGES, locksLayers, panelShown, useRightCard } from "./useRightCard";
+import { PHOTO_PAGES, locksLayers, panelShown, railKeyOf, useRightCard } from "./useRightCard";
 
 const PHOTO = "photo";
 const CROP = { mode: "crop", selected: new Set() };
 const SPLIT = { mode: "split", selected: new Set() };
 const PROPERTIES = { mode: "properties", selected: new Set([PHOTO]) };
+const NOTHING = { mode: "properties", selected: new Set() };
 const button = (testid) => ({ dataset: { testid } });
 
 function stubDocument() {
@@ -28,12 +30,14 @@ let selectedIds;
 let select; // the editor's own way to select: the canvas, a layer put in, Escape
 let log; // in order: ["land", to], ["hand", target, press]
 let canSwitch;
+// Whether a page of the photo's is of what is selected: the LUT's is of an added picture.
+const keeps = (key, ids) => key === "lut" && ids.size === 1 && ids.has("cat");
 function Host({ owner, opensIn }) {
   const [ids, setIds] = useState(new Set());
   selectedIds = ids;
   select = (next) => act(() => setIds(new Set(next)));
   card = useRightCard({
-    owner, opensIn, photoId: PHOTO, selectedIds: ids, setSelectedIds: setIds,
+    owner, opensIn, photoId: PHOTO, selectedIds: ids, setSelectedIds: setIds, keeps,
     switchRef: { current: { canSwitch, land: ({ to }) => log.push(["land", to]) } },
     hand: (...given) => log.push(["hand", ...given]),
   });
@@ -48,7 +52,7 @@ const does = (action) => {
   act(() => { answer = action(card); });
   return answer;
 };
-const now = () => ({ mode: card.mode, page: card.page, isEntered: card.isEntered, selected: [...selectedIds] });
+const now = () => ({ mode: card.mode, page: card.page, selected: [...selectedIds] });
 const landed = () => log.filter(([what]) => what === "land").map(([, to]) => to);
 const handed = () => log.filter(([what]) => what === "hand").map(([, ...given]) => given);
 
@@ -70,7 +74,7 @@ describe("a photo opened", () => {
     ["in the Split it was saved from", SPLIT, []],
   ])("%s", (_name, opensIn, selected) => {
     show({ opensIn });
-    expect(now()).toEqual({ mode: opensIn.mode, page: null, isEntered: false, selected });
+    expect(now()).toEqual({ mode: opensIn.mode, page: null, selected });
     expect(log).toEqual([]);
   });
 
@@ -80,8 +84,7 @@ describe("a photo opened", () => {
     expect(card.usedRepaint).toBe(true);
     log = [];
     show({ owner: "photo 2", opensIn: CROP });
-    expect([now(), card.usedRepaint, card.pageRef.current, log])
-      .toEqual([{ mode: "crop", page: null, isEntered: false, selected: [] }, false, null, []]);
+    expect([now(), card.usedRepaint, log]).toEqual([{ mode: "crop", page: null, selected: [] }, false, []]);
   });
 
   it("again, after the editor was closed, begins anew; the same one asked for again changes nothing", () => {
@@ -98,24 +101,26 @@ describe("a photo opened", () => {
     show({ opensIn: CROP });
     select(["words"]);
     does(({ begin }) => begin());
-    expect(now()).toEqual({ mode: "crop", page: null, isEntered: false, selected: [] });
+    expect(now()).toEqual({ mode: "crop", page: null, selected: [] });
     expect(log).toEqual([]);
   });
 });
 
 describe("each switch", () => {
-  const FROM_PAGE = (key) => ({ openPage }) => openPage(key, { button: button(`image-${key}`) });
+  const FROM = (key) => ({ openPage }) => openPage(key);
   it.each([
     ["Crop's Done", CROP, null, ({ back }) => back(), null],
-    ["Split's way back", SPLIT, null, ({ back }) => back(), null],
-    ["the LUT page's way back", PROPERTIES, FROM_PAGE("lut"), ({ back }) => back(), null],
+    ["Split's Done", SPLIT, null, ({ back }) => back(), null],
+    ["the LUT page's Done", PROPERTIES, FROM("lut"), ({ back }) => back(), null],
     ["Crop opened", PROPERTIES, null, ({ openMode }) => openMode("crop"), "crop"],
-    ["Split opened over the LUT page", PROPERTIES, FROM_PAGE("lut"), ({ openMode }) => openMode("split"), "split"],
+    ["Split opened over the LUT page", PROPERTIES, FROM("lut"), ({ openMode }) => openMode("split"), "split"],
+    ["Split opened from Crop", CROP, null, ({ openMode }) => openMode("split"), "split"],
     ["a page opened", PROPERTIES, null, ({ openPage }) => openPage("lut"), "lut"],
-    ["a page opened over another", PROPERTIES, FROM_PAGE("lut"), ({ openPage }) => openPage("frames"), "frames"],
+    ["a page opened over another", PROPERTIES, FROM("lut"), ({ openPage }) => openPage("stickers"), "stickers"],
+    ["a page opened from Crop", CROP, null, ({ openPage }) => openPage("cutout"), "cutout"],
     ["what the insert bar does out of Crop", CROP, null, ({ toProperties }) => toProperties(), null],
-    ["a row picked over a page", PROPERTIES, FROM_PAGE("lut"), ({ pick }) => pick(new Set(["words"])), null],
-    ["a page closed by what it was open for", PROPERTIES, FROM_PAGE("frames"), ({ closePage, pageRef }) => closePage(pageRef.current), null],
+    ["a row picked over a page", PROPERTIES, FROM("lut"), ({ pick }) => pick(new Set(["words"])), null],
+    ["a row picked in Crop", CROP, null, ({ pick }) => pick(new Set(["words"])), null],
   ])("%s lands what waits, once and before it; with a drag on or before the edit begins it does nothing", (_name, opensIn, first, action, to) => {
     show({ opensIn });
     if (first) does(first);
@@ -137,41 +142,39 @@ describe("each switch", () => {
 });
 
 describe("Crop and Split", () => {
-  it("left with nothing selected select the photo: Crop", () => {
-    show({ opensIn: CROP });
-    does(({ back }) => back());
-    expect(now()).toEqual({ mode: "properties", page: null, isEntered: false, selected: [PHOTO] });
+  it.each([["Crop", CROP], ["Split", SPLIT]])("left with nothing selected leave it so: %s", (_name, opensIn) => {
+    for (const leave of [({ back }) => back(), ({ toProperties }) => toProperties()]) {
+      show({ owner: `${leave}`, opensIn });
+      does(leave);
+      expect(now()).toEqual({ mode: "properties", page: null, selected: [] });
+    }
   });
 
-  it("left with a layer selected keep it", () => {
-    show({ opensIn: CROP });
-    does(({ pick }) => pick(new Set(["words"])));
-    expect(now()).toEqual({ mode: "crop", page: null, isEntered: false, selected: ["words"] });
-    does(({ back }) => back());
-    expect(now().selected).toEqual(["words"]);
-  });
-
-  it("left with nothing selected leave it so: Split, and what the insert bar does", () => {
-    show({ opensIn: SPLIT });
-    does(({ back }) => back());
-    expect(now()).toEqual({ mode: "properties", page: null, isEntered: false, selected: [] });
+  it("opened over a layer keep it selected, and leave it so", () => {
+    show();
+    select(["words"]);
     does(({ openMode }) => openMode("crop"));
-    does(({ toProperties }) => toProperties());
-    expect(now()).toEqual({ mode: "properties", page: null, isEntered: false, selected: [] });
+    expect(now()).toEqual({ mode: "crop", page: null, selected: ["words"] });
+    does(({ openMode }) => openMode("split"));
+    does(({ back }) => back());
+    expect(now()).toEqual({ mode: "properties", page: null, selected: ["words"] });
   });
 
-  it("are entered from a panel, not where the photo was opened in them", () => {
+  it("are left for the panel of a row that is picked", () => {
+    for (const opensIn of [CROP, SPLIT]) {
+      show({ owner: opensIn.mode, opensIn });
+      does(({ pick }) => pick(new Set(["words"])));
+      expect(now()).toEqual({ mode: "properties", page: null, selected: ["words"] });
+    }
+  });
+
+  it("opened again are as they are", () => {
     show({ opensIn: CROP });
-    does(({ openMode }) => openMode("crop"));
-    expect(card.isEntered).toBe(false);
-    does(({ back }) => back());
-    does(({ openMode }) => openMode("crop"));
-    expect(card.isEntered).toBe(true);
-    does(({ back }) => back());
-    expect(card.isEntered).toBe(false);
+    expect(does(({ openMode }) => openMode("crop"))).toBe(true);
+    expect(now()).toEqual({ mode: "crop", page: null, selected: [] });
   });
 
-  it("have no way back from the panel under everything", () => {
+  it("have nothing to go back to in the panel of what is selected", () => {
     show();
     expect(does(({ back }) => back())).toBe(false);
     expect(log).toEqual([]);
@@ -179,18 +182,51 @@ describe("Crop and Split", () => {
 });
 
 describe("a page", () => {
-  it.each([...PHOTO_PAGES])("of the photo selects it: %s", (key) => {
-    show();
-    select(["words"]);
-    does(({ openPage }) => openPage(key));
-    expect(now()).toEqual({ mode: "properties", page: key, isEntered: false, selected: [PHOTO] });
+  it.each([...PHOTO_PAGES])("of the photo selects it while it is open, and then what was selected before: %s", (key) => {
+    for (const before of [["words"], ["words", "leaf"], []]) {
+      show();
+      select(before);
+      does(({ openPage }) => openPage(key));
+      expect(now()).toEqual({ mode: "properties", page: key, selected: [PHOTO] });
+      does(({ back }) => back());
+      expect(now()).toEqual({ mode: "properties", page: null, selected: before });
+    }
   });
 
-  it.each(["frames", "stickers"])("of the insert bar keeps what is selected: %s", (key) => {
+  it("of the photo opened from another of its pages goes back to what was selected before the first", () => {
     show();
     select(["words"]);
-    does(({ openPage }) => openPage(key));
-    expect([card.page, [...selectedIds]]).toEqual([key, ["words"]]);
+    for (const key of ["cutout", "lut", "repaint"]) {
+      does(({ openPage }) => openPage(key));
+      expect(now()).toEqual({ mode: "properties", page: key, selected: [PHOTO] });
+    }
+    does(({ back }) => back());
+    expect(now().selected).toEqual(["words"]);
+  });
+
+  // The LUT's (keeps): the others are of the photo whatever is selected.
+  it("that is of the added picture selected keeps it; the next of the photo alone selects that", () => {
+    show();
+    select(["cat"]);
+    does(({ openPage }) => openPage("lut"));
+    expect(now()).toEqual({ mode: "properties", page: "lut", selected: ["cat"] });
+    does(({ openPage }) => openPage("cutout"));
+    expect(now()).toEqual({ mode: "properties", page: "cutout", selected: [PHOTO] });
+    does(({ openPage }) => openPage("lut")); // back to the picture it was of
+    expect(now()).toEqual({ mode: "properties", page: "lut", selected: ["cat"] });
+    does(({ back }) => back());
+    expect(now()).toEqual({ mode: "properties", page: null, selected: ["cat"] });
+  });
+
+  it("of the stickers keeps what is selected, open and closed", () => {
+    for (const before of [["words"], []]) {
+      show();
+      select(before);
+      does(({ openPage }) => openPage("stickers"));
+      expect(now()).toEqual({ mode: "properties", page: "stickers", selected: before });
+      does(({ back }) => back());
+      expect(now()).toEqual({ mode: "properties", page: null, selected: before });
+    }
   });
 
   it("closes with the selection it was opened over, and is not there again with it", () => {
@@ -199,18 +235,30 @@ describe("a page", () => {
     select([PHOTO]); // another set of the same
     expect(card.page).toBe("lut");
     select(["words"]);
-    expect([card.page, card.pageRef.current]).toEqual([null, null]);
+    expect(card.page).toBe(null);
     select([PHOTO]);
     expect(card.page).toBe(null);
   });
 
-  it("stays over the photo's own row picked again, and closes over another", () => {
+  it("closes over any row picked, the photo's own too: that shows its panel", () => {
     show();
     does(({ openPage }) => openPage("cutout"));
     does(({ pick }) => pick(new Set([PHOTO])));
-    expect(card.page).toBe("cutout");
+    expect(now()).toEqual({ mode: "properties", page: null, selected: [PHOTO] });
+    does(({ openPage }) => openPage("cutout"));
     does(({ pick }) => pick((ids) => new Set([...ids, "words"])));
-    expect([card.page, [...selectedIds]]).toEqual([null, [PHOTO, "words"]]);
+    expect(now()).toEqual({ mode: "properties", page: null, selected: [PHOTO, "words"] });
+  });
+
+  it("gives way to Crop and Split, and is not there after them", () => {
+    show();
+    for (const mode of ["crop", "split"]) {
+      does(({ openPage }) => openPage("lut"));
+      does(({ openMode }) => openMode(mode));
+      expect([card.mode, card.page]).toEqual([mode, null]);
+      does(({ back }) => back());
+      expect([card.mode, card.page]).toEqual(["properties", null]);
+    }
   });
 
   it("of the repaint was used from then on, whatever closes it", () => {
@@ -222,50 +270,30 @@ describe("a page", () => {
     does(({ openPage }) => openPage("lut")); // whose state is kept under another page too
     expect([card.page, card.usedRepaint]).toEqual(["lut", true]);
   });
-
-  it("is closed by what it was open for only while it is the one open", () => {
-    show();
-    select([]);
-    does(({ openPage }) => openPage("frames"));
-    const first = card.pageRef.current;
-    does(({ back }) => back());
-    expect(does(({ closePage }) => closePage(first, new Set()))).toBe(false);
-    does(({ openPage }) => openPage("frames"));
-    expect(does(({ closePage }) => closePage(first, new Set()))).toBe(false);
-    expect(card.page).toBe("frames");
-    expect(does(({ closePage }) => closePage(null))).toBe(false);
-  });
-
-  it("closed so selects what is given, and else leaves the selection", () => {
-    show();
-    select(["words"]);
-    does(({ openPage }) => openPage("frames"));
-    does(({ closePage, pageRef }) => closePage(pageRef.current));
-    expect([card.page, [...selectedIds]]).toEqual([null, ["words"]]);
-    does(({ openPage }) => openPage("frames"));
-    does(({ closePage, pageRef }) => closePage(pageRef.current, new Set()));
-    expect([card.page, [...selectedIds]]).toEqual([null, []]);
-  });
 });
 
 describe("two calls in one event", () => {
-  it("see each other: out of Crop and onto a page, over the photo Crop selected", () => {
+  it("see each other: out of Crop and onto a page", () => {
     show({ opensIn: CROP });
     does(({ back, openPage }) => {
       back();
-      openPage("frames");
+      openPage("cutout");
     });
-    expect(now()).toEqual({ mode: "properties", page: "frames", isEntered: false, selected: [PHOTO] });
-    expect(card.pageRef.current.ids).toEqual(new Set([PHOTO]));
+    expect(now()).toEqual({ mode: "properties", page: "cutout", selected: [PHOTO] });
+    does(({ back }) => back());
+    expect(now()).toEqual({ mode: "properties", page: null, selected: [] });
   });
 
-  it("see each other: a page opened and closed again by what it was open for", () => {
-    show();
-    expect(does(({ openPage, closePage, pageRef }) => [openPage("frames"), closePage(pageRef.current), closePage(pageRef.current)])).toEqual([true, true, false]);
-    expect(card.page).toBe(null);
+  it("see each other: a row picked, by what the one before it picked", () => {
+    show({ opensIn: NOTHING });
+    does(({ pick }) => {
+      pick(new Set(["words"]));
+      pick((ids) => new Set([...ids, "leaf"]));
+    });
+    expect(now().selected).toEqual(["words", "leaf"]);
   });
 
-  it("see each other: a second press of the way back is none", () => {
+  it("see each other: a second press of Done is none", () => {
     show({ opensIn: CROP });
     expect(does(({ back }) => [back(), back()])).toEqual([true, false]);
     expect(landed()).toEqual([null]);
@@ -273,48 +301,57 @@ describe("two calls in one event", () => {
 });
 
 describe("the keys' focus", () => {
-  const row = button("image-lut");
-  const backButton = button("panel-back");
-  it("goes to a page's way back, and from it to the row the page was opened from", () => {
+  const DONE = button("panel-done");
+
+  it("stays on the button that opens a mode or a page: it is there still", () => {
     show();
-    does(({ openPage }) => openPage("lut", { button: row }));
-    does(({ back }) => back({ button: backButton }));
-    expect(handed()).toEqual([
-      [{ panel: "lut", testId: "panel-back" }, { button: row }],
-      [{ testId: "image-lut" }, { button: backButton }],
-    ]);
+    for (const mode of ["crop", "split"]) does(({ openMode }) => openMode(mode));
+    for (const page of [...PHOTO_PAGES, "stickers"]) does(({ openPage }) => openPage(page));
+    expect(handed()).toEqual([]);
   });
 
-  it("goes to Crop's first control and Split's way back, and to the row again", () => {
+  it.each([
+    ...["crop", "split"].map((mode) => [mode, ({ openMode }) => openMode(mode), `tool-${mode}`]),
+    ...[...PHOTO_PAGES].map((page) => [page, ({ openPage }) => openPage(page), `tool-${page}`]),
+    ["stickers", ({ openPage }) => openPage("stickers"), "insert-sticker"],
+  ])("goes from Done to the button that opens it: %s", (_name, open, testId) => {
     show();
-    for (const [mode, testid] of [["crop", "image-crop"], ["split", "artboard-split"]]) {
-      does(({ openMode }) => openMode(mode, { button: button(testid) }));
-      does(({ back }) => back());
-    }
-    expect(handed()).toEqual([
-      [{ panel: "crop", testId: null }, { button: button("image-crop") }],
-      [{ testId: "image-crop" }, { button: undefined }],
-      [{ panel: "split", testId: "panel-back" }, { button: button("artboard-split") }],
-      [{ testId: "artboard-split" }, { button: undefined }],
-    ]);
+    does(open);
+    does(({ back }) => back({ button: DONE }));
+    expect(handed()).toEqual([[{ testId }, { button: DONE }]]);
   });
 
-  it("out of what the photo was opened in is the panel's to place, and so where a page closes by itself", () => {
+  it("out of what the photo was opened in goes to its button too", () => {
     show({ opensIn: CROP });
     does(({ back }) => back());
-    expect(handed()).toEqual([[{ testId: null }, { button: undefined }]]);
-    log = [];
-    does(({ openPage }) => openPage("lut"));
-    log = [];
-    does(({ pick }) => pick(new Set(["words"])));
+    expect(handed()).toEqual([[{ testId: "tool-crop" }, { button: undefined }]]);
+  });
+
+  it("is where it is as a page or a mode closes for a row picked, or for something put in", () => {
+    for (const close of [({ pick }) => pick(new Set(["words"])), ({ toProperties }) => toProperties()]) {
+      for (const open of [({ openPage }) => openPage("lut"), ({ openMode }) => openMode("crop")]) {
+        show();
+        does(open);
+        does(close);
+      }
+    }
     expect(handed()).toEqual([]);
   });
 });
 
-it("the panel shown is the mode's, or the page's, or that of what is selected", () => {
-  expect(panelShown({ mode: "crop", page: null }, "image")).toBe("crop");
-  expect(panelShown({ mode: "properties", page: "lut" }, "image")).toBe("lut");
-  expect(panelShown({ mode: "properties", page: null }, "image")).toBe("image");
+it("the panel shown is the mode's, or the page's, or that of what is selected, or none", () => {
+  expect(panelShown({ mode: "crop", page: null }, "photo")).toBe("crop");
+  expect(panelShown({ mode: "crop", page: null }, null)).toBe("crop");
+  expect(panelShown({ mode: "properties", page: "lut" }, "photo")).toBe("lut");
+  expect(panelShown({ mode: "properties", page: "stickers" }, null)).toBe("stickers");
+  expect(panelShown({ mode: "properties", page: null }, "photo")).toBe("photo");
+  expect(panelShown({ mode: "properties", page: null }, null)).toBe(null);
+});
+
+it("the rail's button that is on is the one of the panel shown, and none with a layer's, the photo's, the artboard's or the stickers'", () => {
+  const ON = ["crop", "frame", "lut", "cutout", "repaint", "split"];
+  expect(ON.map(railKeyOf)).toEqual(ON);
+  for (const panel of ["photo", "artboard", "layer", "group", "multi", "stickers", null]) expect(railKeyOf(panel), panel).toBe(null);
 });
 
 it("the layers are locked in Split alone", () => {

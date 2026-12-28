@@ -1,5 +1,5 @@
 // What the insert bar and the stickers page put in, with the right card's own hook and the
-// edit's own history: out of Crop first, one layer, selected; the two pages; and what belongs
+// edit's own history: out of Crop first, one layer, selected; the stickers page; and what belongs
 // to one opening. Where a layer goes, and how large it is there, is doc/newNodes.test.js's.
 
 import { act, StrictMode, useState } from "react";
@@ -28,7 +28,7 @@ class Button {
   closest(selector) { return selector === "[data-editor-panel]" && this.isInPanel ? this : null; }
 }
 const TEXT = new Button("insert-text");
-const FRAME = new Button("insert-frame");
+const STICKER = new Button("insert-sticker");
 const ROW = new Button("text-handwriting", true);
 const LEAF = { path: "/stickers/leaf.png", width: 300, height: 200, name: "Leaf" };
 const INK = "data:image/png;base64,AA";
@@ -61,6 +61,7 @@ let isDragging;
 let idle;
 let prefs;
 let presses; // what the document listens to
+let handed; // where the right card handed the focus
 // The last thing pressed: "pointerdown", or "keydown".
 const pressed = (type) => presses.filter(([what]) => what === type).forEach(([, listener]) => listener({ key: "Tab" }));
 function Host({ owner, opensIn, canInsert }) {
@@ -69,7 +70,7 @@ function Host({ owner, opensIn, canInsert }) {
   selectedIds = ids;
   const hand = (target, press) => log.push(["hand", target.testId ?? target.panel, press]);
   card = useRightCard({
-    owner, opensIn, photoId: "photo", selectedIds: ids, setSelectedIds: setIds, hand: () => {},
+    owner, opensIn, photoId: "photo", selectedIds: ids, setSelectedIds: setIds, hand: (...given) => handed.push(given),
     switchRef: { current: { canSwitch: !isDragging, land: () => log.push("landed") } },
   });
   insert = useInsert({
@@ -99,6 +100,7 @@ beforeEach(() => {
   props = { owner: "photo 1", opensIn: PROPERTIES, canInsert: true };
   h = opened();
   log = [];
+  handed = [];
   isDragging = false;
 });
 afterEach(() => {
@@ -222,31 +224,42 @@ describe("a new text", () => {
   });
 });
 
-describe("the bar's pages", () => {
-  it.each([["frames", ({ onFrame }) => onFrame(FRAME)], ["stickers", ({ onSticker }) => onSticker(FRAME)]])("%s: opened over what is selected, closed by a second press", (page, press) => {
+describe("the stickers page", () => {
+  const press = ({ onSticker }) => onSticker(STICKER);
+
+  it("opens over what is selected, and closes with a second press, the keys' focus with its button", () => {
     show();
     act(() => { card.pick(new Set(["words"])); });
     does(press);
-    expect([card.page, card.pageRef.current.from, [...selectedIds]]).toEqual([page, "insert-frame", ["words"]]);
+    expect([card.page, [...selectedIds], handed]).toEqual(["stickers", ["words"], []]);
     does(press);
     expect([card.page, [...selectedIds]]).toEqual([null, ["words"]]);
+    expect(handed).toEqual([[{ testId: "insert-sticker" }, { button: STICKER }]]);
   });
 
-  it("are opened over the photo from Crop, as from its panel", () => {
+  it("opens with nothing selected, out of Crop too, and selects nothing", () => {
     show({ opensIn: CROP });
-    does(({ onFrame }) => onFrame(FRAME));
-    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", "frames", ["photo"]]);
+    does(press);
+    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", "stickers", []]);
+    does(press);
+    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", null, []]);
   });
 
-  it("open neither during a drag on the crop, nor where the edit takes nothing", () => {
+  it("takes the place of another page", () => {
+    show();
+    act(() => { card.openPage("cutout"); });
+    does(press);
+    expect([card.mode, card.page]).toEqual(["properties", "stickers"]);
+  });
+
+  it("opens neither during a drag on the crop, nor where the edit takes nothing", () => {
     isDragging = true;
     show({ opensIn: CROP });
-    does(({ onFrame }) => onFrame(FRAME));
-    expect([card.mode, card.page]).toEqual(["crop", null]);
+    does(press);
     isDragging = false;
     show({ canInsert: false });
-    does(({ onFrame }) => onFrame(FRAME));
-    expect([card.mode, card.page]).toEqual(["crop", null]);
+    does(press);
+    expect([card.mode, card.page, log]).toEqual(["crop", null, []]);
   });
 });
 

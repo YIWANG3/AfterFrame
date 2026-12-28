@@ -241,6 +241,37 @@ export function mapPictures(doc, change) {
   });
 }
 
+/**
+ * Every LUT in a document, each through `change`, as mapPictures has the pictures: the photo's
+ * first, then those of the pictures added to it.
+ * @param {function} change  ({ lut, strength, enabled, node, at }) → the LUT to have there,
+ *   undefined to leave it
+ *   lut: { id, name, hash, … }, or whatever an agent has there; strength, enabled: its
+ *     adjustment's; node: the picture it grades; at: where its adjustment is
+ */
+export function mapLuts(doc, change) {
+  const ofItem = (node) => (item, at) => {
+    if (item.kind !== "lut") return item;
+    const { lut, strength, enabled } = item;
+    const now = change({ lut, strength, enabled, node, at });
+    return now === undefined ? item : patched(item, { lut: now });
+  };
+  const ofNode = (node, at) => patched(node, {
+    adjustments: mapped(node.adjustments, `${at}.adjustments`, ofItem(node)),
+    children: mapped(node.children, `${at}.children`, ofNode),
+  });
+  return patched(doc, {
+    artboards: mapped(doc.artboards, "artboards", (board, at) => patched(board, { children: mapped(board.children, `${at}.children`, ofNode) })),
+  });
+}
+
+/** The LUTs in a document as mapLuts has them, without an adjustment that names none. */
+export function lutsIn(doc) {
+  const found = [];
+  mapLuts(doc, (one) => { if (one.lut) found.push(one); });
+  return found;
+}
+
 const KEPT_KINDS = ["blob", "library", "file", "personal-logo", "asset"]; // as a file in edit-assets
 
 // An asset as it is stored: what its session had of it, its path above all, is taken off.

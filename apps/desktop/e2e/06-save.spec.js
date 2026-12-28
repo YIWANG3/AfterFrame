@@ -59,7 +59,7 @@ test.describe("Save pipeline", () => {
   test("canvas fallback save: add a text layer then save", async () => {
     // Out of Crop, and a layer added (addTextLayer returns post-add count)
     await waitForEditor(window);
-    await openTool(window, "inspect");
+    await openTool(window, "none");
     const result = await window.evaluate(() => window.__afterframeTest.addTextLayer("Hello E2E"));
     expect(result.id).toBeTruthy();
     expect(result.count).toBeGreaterThan(0);

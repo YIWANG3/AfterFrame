@@ -194,7 +194,6 @@
     },
     "filters": "筛选",
     "status": "状态",
-    "statusAll": "全部",
     "statusEmpty": "空的",
     "statusRecent": "30 天内有变化",
     "count": "张数",
@@ -1033,7 +1032,6 @@
     "tooLarge": "请选择不超过 32 MB、6400 万像素的图片。",
     "emptyClipboard": "请先将图片复制到剪贴板。",
     "invalid": "无法读取这张图片，请尝试 JPEG 或 PNG 图片。",
-    "noIndex": "还没有能比对的照片，请等图库的相似照片索引建立后重试。",
     "failed": "未能完成比对，请重试。"
   },
   "findList": {

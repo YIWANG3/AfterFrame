@@ -56,31 +56,26 @@ test.describe("Demo (slow walkthrough)", () => {
     await window.waitForTimeout(BEAT);
   });
 
-  test("05 — tour the right card: Crop, the photo's panel and its pages, the templates", async () => {
+  test("05 — tour the right card: Crop, the photo's tools on the rail, the templates", async () => {
     // Crop is the default; just dwell
     await expect(window.getByText(/Aspect Ratio/i).first()).toBeVisible();
     await window.waitForTimeout(BEAT);
 
     const panel = (name) => window.locator(`[data-editor-panel="${name}"]`);
     await window.getByTestId("crop-done").click();
-    await expect(panel("image")).toBeVisible();
+    await expect(window.locator("[data-editor-panel]")).toHaveCount(0); // nothing is selected
     await window.waitForTimeout(BEAT);
 
-    for (const page of ["cutout", "repaint"]) {
-      await window.getByTestId(`image-${page}`).click();
+    for (const page of ["cutout", "repaint", "frame"]) {
+      await window.getByTestId(`tool-${page}`).click();
       await expect(panel(page)).toBeVisible();
       await window.waitForTimeout(BEAT);
-      await window.getByTestId("panel-back").click();
-      await expect(panel("image")).toBeVisible();
+      await panel(page).getByTestId("panel-done").click();
+      await expect(panel(page)).toHaveCount(0);
     }
-
-    await window.getByTestId("insert-frame").click();
-    await expect(panel("frames")).toBeVisible();
-    await window.waitForTimeout(BEAT);
-    await window.getByTestId("panel-back").click();
   });
 
-  test("06 — add a text from the insert bar, typed at once", async () => {
+  test("06 — add a text from the Add bar, typed at once", async () => {
     await window.getByTestId("insert-text").click();
     await expect(window.locator('[data-editor-panel="layer"]')).toBeVisible();
     await window.waitForTimeout(BEAT);

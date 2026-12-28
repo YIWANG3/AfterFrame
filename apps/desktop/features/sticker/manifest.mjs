@@ -15,7 +15,7 @@ export default {
   helper: "extract-sticker",
   web: false,
   contributes: {
-    // Cut Out Subject, a page of the photo's panel in the editor, its row locked (not
+    // Cut Out Subject, a page of the photo in the editor, its button on the rail locked (not
     // hidden) where the flag is false, and a canvas overlay while it is open: the
     // drag-to-draw rect that limits detection (renderer/index.js `Overlay`).
     editorTool: { key: "cutout", unavailable: "locked", overlay: true },

@@ -291,7 +291,6 @@
     "renders": "Rendered originals",
     "rendersHint": "Full-size JPEGs of HEIF, PSD and TIFF originals, made when one is opened. Keeps the most recent 1 GB. Safe to delete — regenerated when needed.",
     "openFolder": "Open in Finder",
-    "cancel": "Cancel",
     "analysisTitle": "Analysis",
     "colorsAuto": "Analyse colours automatically",
     "colorsAutoHint": "Extract colors with previews and fill gaps when the catalog opens. Turn off for manual analysis.",

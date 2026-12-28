@@ -1,4 +1,5 @@
-// The row over a page: its name, the way back, given its button, and what the page has of its own.
+// The row over a panel: its name, the way to what it is a part of, what the panel has of its own,
+// and Done where the panel's foot has none.
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
@@ -6,22 +7,33 @@ import PanelHeader from "./PanelHeader";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
-const shown = (props) => elementsOf(hookHost(PanelHeader, props).tree);
-const backOf = (elements) => elements.find((el) => el.props["data-testid"] === "panel-back").props;
+const shown = (props) => elementsOf(hookHost(PanelHeader, { title: "LUT", ...props }).tree);
+const byId = (elements, id) => elements.find((el) => el.props["data-testid"] === id)?.props;
 
-describe("a page's header", () => {
-  it("names the page and goes back, given the button pressed", () => {
-    const onBack = vi.fn();
-    const elements = shown({ title: "LUT", onBack });
+describe("a panel's header", () => {
+  it("names the panel, and has no button of its own: the rail and the panel's foot close it", () => {
+    const elements = shown();
     expect(elements.filter((el) => el.type === "h3").map((el) => el.props.children)).toEqual(["LUT"]);
-    expect(backOf(elements)).toMatchObject({ title: "panel.back", "aria-label": "panel.back" });
-    backOf(elements).onClick({ currentTarget: "button" });
-    expect(onBack.mock.calls).toEqual([["button"]]);
+    expect(elements.some((el) => el.type === "button")).toBe(false);
   });
 
-  it("has the page's own actions after the name", () => {
-    const elements = shown({ title: "LUT", onBack() {}, children: <button type="button" data-testid="own" /> });
-    expect(elements.at(-1).props["data-testid"]).toBe("own");
-    expect(elements.at(-2).type).toBe("h3");
+  it("leads back to what it is a part of, before the name, by a button that says where to", () => {
+    const onOpen = vi.fn();
+    const elements = shown({ parent: { label: "Back to Frame", onOpen } });
+    const back = byId(elements, "panel-parent");
+    expect(back).toMatchObject({ title: "Back to Frame", "aria-label": "Back to Frame" });
+    expect(elements.findIndex((el) => el.type === "button")).toBeLessThan(elements.findIndex((el) => el.type === "h3"));
+    back.onClick({});
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("has the panel's own actions after the name, and Done after those, given the button pressed", () => {
+    const onDone = vi.fn();
+    const elements = shown({ onDone, children: <button type="button" data-testid="own" /> });
+    expect(elements.slice(1).map((el) => el.props["data-testid"] ?? el.type)).toEqual(["h3", "own", "panel-done"]);
+    const done = byId(elements, "panel-done");
+    expect(done.children).toBe("overlay.done");
+    done.onClick({ currentTarget: "button" });
+    expect(onDone.mock.calls).toEqual([["button"]]);
   });
 });

@@ -2,16 +2,16 @@ import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, aspectWords, CANVAS_ASPECTS, canvasActive, fitViewTransformToStage,
-  CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM, isFramed,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, padEquals,
-  PANEL_WIDTH, resolveCanvasPad, stageCenterX,
+  PANEL_WIDTH, RAIL_WIDTH, resolveCanvasPad, RIGHT_CARDS_WIDTH, stageCenterX,
   transformOutputView,
 } from "./imageMath";
 import { getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
 import { panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { placeEdit } from "./state/editorView";
 
-// Turned, an artboard has its ratio in numbers (doc/artboardCommands.js rotateArtboard).
+// One turned the other way round has its ratio in numbers (doc/artboardCommands.js followTurn).
 describe("a ratio in words and in numbers", () => {
   const PAIRS = [["4:5", { w: 4, h: 5 }], ["1:1.5", { w: 1, h: 1.5 }], [`${4004 / 4000}:1`, { w: 4004 / 4000, h: 1 }]];
 
@@ -227,14 +227,31 @@ it("a margin that is not said is none", () => {
   for (const side of ["top", "right", "bottom", "left"]) expect(padEquals({ [side]: 0.1 }, {}), side).toBe(false);
 });
 
-// The stage is between the two cards: the panel on the right, and the layers panel on the
-// left while that is open.
+// Its corners show the background behind them; its shadow and its inner border are drawn in the
+// margins, and there are none.
+describe("whether anything is drawn but the photo", () => {
+  const NONE = { pad: { top: 0, right: 0, bottom: 0, left: 0 } };
+  const inner = { innerBorderWidth: 40, innerBorderColor: "#ff0000" };
+
+  it("is so with what is around it, whatever its style, and with round corners alone", () => {
+    for (const canvas of [{ pad: { bottom: 0.1 } }, { ...NONE, aspect: "4:5" }, { ...NONE, mockup: { id: "sony-a7-iv" } }]) {
+      for (const style of [null, undefined, {}, { radius: 0, shadow: 40 }, { radius: 1, shadow: 0 }]) expect(isFramed(canvas, style)).toBe(true);
+    }
+    for (const canvas of [NONE, null, undefined]) {
+      for (const radius of [1, 12, 100]) expect(isFramed(canvas, { radius, shadow: 0 })).toBe(true);
+      for (const style of [null, undefined, {}, { radius: 0, shadow: 40 }, inner]) expect(isFramed(canvas, style)).toBe(false);
+    }
+  });
+});
+
+// The stage is between the cards: the rail on the right with the panel beside it, and the layers
+// panel on the left while that is open.
 describe("the stage, with what it gives up on its left", () => {
   const WINDOWS = [{ width: 1440, height: 889 }, { width: 1024, height: 684 }, { width: 1080, height: 720 }, { width: 1440.5, height: 900.25 }];
   const preview = { width: 2200, height: 1467 };
 
   // Where the cards end, as they are put on the window (EditorOverlay's, LayersPanel's).
-  const panelLeft = (size) => size.width - LAYERS_PANEL_EDGE - PANEL_WIDTH;
+  const panelLeft = (size) => size.width - LAYERS_PANEL_EDGE - RAIL_WIDTH - LAYERS_PANEL_EDGE - PANEL_WIDTH;
   const layersRight = LAYERS_PANEL_EDGE + LAYERS_PANEL_WIDTH;
 
   it("gives up 264 px to the layers panel while it is open, none while it is closed", () => {
@@ -242,9 +259,14 @@ describe("the stage, with what it gives up on its left", () => {
     expect(layersInset(true)).toBe(layersRight);
   });
 
+  it("gives up 354 px to the rail and the panel, as far from each other as from the window's edge", () => {
+    expect(RIGHT_CARDS_WIDTH).toBe(354);
+    expect(RIGHT_CARDS_WIDTH).toBe(PANEL_WIDTH + LAYERS_PANEL_EDGE + RAIL_WIDTH);
+  });
+
   it("is as wide in the window sizes there are, the layers panel closed and open", () => {
     const widths = (width) => [false, true].map((open) => getStageBounds({ width, height: 800, left: layersInset(open) }).width);
-    expect([1440, 1280, 1080, 1024].map(widths)).toEqual([[1084, 820], [924, 660], [724, 460], [668, 404]]);
+    expect([1440, 1280, 1080, 1024].map(widths)).toEqual([[1030, 766], [870, 606], [670, 406], [614, 350]]);
   });
 
   it("is in the middle of what the cards leave, with the same padding on either side", () => {
@@ -279,17 +301,17 @@ describe("the stage, with what it gives up on its left", () => {
 
   it("is no narrower than 200 px however much it gives up, and begins where it is given up", () => {
     const narrow = { width: 700, height: 500 };
-    expect(getStageBounds({ ...narrow, left: 0 }).width).toBe(344);
+    expect(getStageBounds({ ...narrow, left: 0 }).width).toBe(290);
     expect(getStageBounds({ ...narrow, left: 264 }).width).toBe(200);
     expect(stageCenterX({ ...narrow, left: 264 })).toBe(264 + CANVAS_SIDE_PADDING + 100);
   });
 
   it("gives the panel its room where that leaves the stage 280 px, and none in a narrower window unless forced", () => {
-    // CI's window keeps 404; 1080 pt at a UI scale of 1.25 is 864 px, which would keep 244.
+    // CI's window keeps 350; 1080 pt at a UI scale of 1.25 is 864 px, which would keep 190.
     expect(LAYERS_MIN_STAGE).toBe(280);
     expect(layersInsetFor({ width: 1024, height: 684 }, { open: true })).toBe(264);
-    expect(layersInsetFor({ width: 900, height: 684 }, { open: true })).toBe(264);
-    expect(layersInsetFor({ width: 899.5, height: 684 }, { open: true })).toBe(0);
+    expect(layersInsetFor({ width: 954, height: 684 }, { open: true })).toBe(264);
+    expect(layersInsetFor({ width: 953.5, height: 684 }, { open: true })).toBe(0);
     expect(layersInsetFor({ width: 864, height: 576 }, { open: true })).toBe(0);
     expect(layersInsetFor({ width: 864, height: 576 }, { open: true, forced: true })).toBe(264);
     // Collapsed is collapsed in any window; before it is measured, open is open.

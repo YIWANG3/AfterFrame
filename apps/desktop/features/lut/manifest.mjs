@@ -14,8 +14,8 @@ export default {
   helper: null,
   web: false,
   contributes: {
-    // A page of the photo's panel in the editor (src/components/editor/state/useRightCard.js
-    // names them). Its row is hidden rather than locked where the flag is false.
+    // A page of the photo in the editor (src/components/editor/state/useRightCard.js names
+    // them). Its button on the rail is hidden rather than locked where the flag is false.
     editorTool: { key: "lut", unavailable: "hidden" },
     // A group on a Settings tab, gated by the capability.
     settingsGroup: { tab: "library" },

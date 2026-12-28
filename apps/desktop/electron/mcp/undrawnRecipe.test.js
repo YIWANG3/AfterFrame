@@ -96,7 +96,13 @@ test("what is in a group is looked at as what is in none", () => {
   assert.deepEqual(saidOf("t2", { content: "Hi" }), { at: `${pathOf("t2")}.content`, why: "the words are its text" });
   assert.deepEqual(saidOf("sig", { fillOpacity: 0.5 }), { at: `${pathOf("sig")}.fillOpacity`, why: "an opacity is a number from 0 to 100, and this is 0.5" });
   const lut = { id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: { id: "k", name: "K", hash: null, input: "display" } };
-  assert.match(saidOf("k2", { adjustments: [lut] }).at, /children\[1\]\.children\[1\]\.adjustments\[0\]$/);
+  for (const id of ["k1", "k2"]) {
+    assert.equal(saidOf(id, { adjustments: [lut] }), null, "a picture has a LUT of its own, in a group too");
+    assert.deepEqual(saidOf(id, { adjustments: [lut, { ...lut, id: "again" }] }), { at: `${pathOf(id)}.adjustments[1]`, why: "a picture has one LUT, over all of it" });
+    assert.deepEqual(saidOf(id, { adjustments: [lut], source: LOGO, pixels: { kind: "blob", sha1: "ink" } }), {
+      at: `${pathOf(id)}.adjustments[0]`, why: "a LUT is of the photo or of a picture added to it: a logo and handwriting have none",
+    });
+  }
 });
 
 test("a picture beside the photo has no layers in it: they would be left out", () => {

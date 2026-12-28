@@ -39,7 +39,7 @@ const at = ([clientX, clientY], more) => ({
 
 function canvasWith(layers, more) {
   const canvas = hookHost(TextCanvas, {
-    layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onOpen: vi.fn(() => true),
+    layers, selection: selectionOf(), imageRect, onPick: vi.fn((id) => pressed(id)), onSelect: vi.fn(), onPressBeside: vi.fn(), onOpen: vi.fn(() => true),
     onWords: vi.fn(), onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
   });
   if (canvas.tree) underHeader(canvas, 0);
@@ -361,10 +361,23 @@ describe("a layer locked, pressed, hovered, or selected", () => {
     for (const id of ["t", "s"]) expect([outline(canvas, id), handles(canvas, id)]).toEqual(["1px solid rgb(210, 160, 90)", false]);
   });
 
-  it("an empty place pressed lets go of all of it", () => {
+  it("an empty place pressed is the editor's to say what of, and no text is typed in any more", () => {
     const canvas = canvasOf();
-    canvas.tree.props.onPointerDown({ target: canvas, currentTarget: canvas });
-    expect(canvas.props.onSelect.mock.calls).toEqual([[new Set()]]);
+    layerEl(canvas, "t").props.onDoubleClick();
+    canvas.render();
+    expect(layerEl(canvas, "t").props.isEditing).toBe(true);
+    const press = at([5, 5], { target: canvas, currentTarget: canvas });
+    canvas.tree.props.onPointerDown(press);
+    canvas.render();
+    expect(canvas.props.onPressBeside.mock.calls).toEqual([[press]]);
+    expect(canvas.props.onSelect).not.toHaveBeenCalled();
+    expect(layerEl(canvas, "t").props.isEditing).toBe(false);
+  });
+
+  it("a press that comes up from a layer is not one beside them", () => {
+    const canvas = canvasOf();
+    canvas.tree.props.onPointerDown(at([5, 5], { target: {}, currentTarget: canvas }));
+    expect(canvas.props.onPressBeside).not.toHaveBeenCalled();
   });
 
   // Of any press here, before it gets to what it is on: a field's number is written as it loses

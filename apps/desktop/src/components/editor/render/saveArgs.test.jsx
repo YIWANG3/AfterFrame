@@ -346,6 +346,7 @@ describe("what goes into the file", () => {
     }],
     ["a margin", canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })],
     ["the canvas's ratio", canvasWith({ aspect: "4:5" })],
+    ["the photo's corners without a margin", canvasWith({ style: { radius: 12, shadow: 0 } })],
     // Without the template's margins and background: the camera alone.
     ["a camera around it", () => {
       editor.applyTemplate(CAMERA);
@@ -392,7 +393,8 @@ describe("what goes into the file", () => {
     ["the crop's ratio, with the crop it was", () => editor.record(having({ geometry: { aspect: "1:1" } }))],
     ["a LUT of no strength", () => editor.record(having({ lut: { ...LUT, strength: 0 } }))],
     ["a background without a margin", canvasWith({ fill: { kind: "solid", color: "#ffffff" } })],
-    ["the photo's corners without a margin", canvasWith({ style: { radius: 12, shadow: 0 } })],
+    ["the photo's shadow without a margin", canvasWith({ style: { radius: 0, shadow: 12 } })],
+    ["the photo's inner border without a margin", canvasWith({ style: { innerBorderWidth: 12 } })],
     ["the split tool's panels", sliced((doc, layout) => setSliceCount(doc, 2, layout))],
     ["the split tool's region", sliced((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ];

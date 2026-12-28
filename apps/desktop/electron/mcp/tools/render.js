@@ -408,8 +408,9 @@ module.exports = (ctx) => {
             description: "The whole edit, in place of geometry, canvas and layers: get_edit_recipe's `recipe` as you got it but for " +
               "what you changed, or the `doc` in it alone. Start from one that was read; don't write one from nothing. New " +
               "layers need an id of their own. A picture is { kind: 'file', path } with an absolute path in the library's " +
-              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has. Its names are not " +
-              "those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
+              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has, { id, kind: 'lut', " +
+              "v: 1, strength: 0-1, lut: { id, name } }: one on the photo, and one on a picture put on it or beside it that is no " +
+              "logo and no handwriting. A recipe's names are not those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
               "picture's scale is of the photo's width, beside it a layer is at place, and none is at both. A shape, { id, type: " +
               "'shape', shape: 'rect', 'ellipse', 'triangle', 'polygon', 'star', 'line' or 'arrow', width, height, fillColor }, " +
               "is as large as it says in the unit of a fontSize; a line has a width, its length, and a strokeColor. Texts, " +

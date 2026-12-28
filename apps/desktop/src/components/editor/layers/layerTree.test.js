@@ -6,6 +6,7 @@ import { componentFromBuiltin } from "../doc/components";
 import { patchOverride, setHidden } from "../doc/frameCommands";
 import { moveSiblings, renameNode, setLocked, setShown } from "../doc/layerCommands";
 import { newShape, newText, newWash } from "../doc/newNodes";
+import { setPictureLut } from "../doc/pictureEdits";
 import { opened as openedPhoto, put } from "../doc/testing/edit";
 import { attach, pictureOf, place } from "../doc/testing/overPhoto";
 import { EXIF } from "../doc/testing/todaysFrame";
@@ -206,6 +207,17 @@ describe("layerTreeOf", () => {
     h.record((doc, { head }) => setLut(doc, { id: "warm", name: "Warm", strength: 0.8 }, head));
     const [graded, gradedLayout] = laidOut(h);
     expect(rowOf(layerTreeOf(graded, gradedLayout), "photo").marks.lut).toBe(true);
+  });
+
+  it("marks the LUT of a picture that is added, and how deep it goes beside that", () => {
+    const h = opened();
+    const marksOf = (id) => rowOf(layerTreeOf(...laidOut(h)), id).marks;
+    const { z } = marksOf("s");
+    h.command((doc) => setPictureLut(doc, "s", { id: "warm", name: "Warm", strength: 0.8 }));
+    expect(marksOf("s")).toEqual({ lut: true, depth: false, z, changed: false });
+    expect(marksOf("photo").lut).toBe(false);
+    h.command((doc) => setPictureLut(doc, "s", null));
+    expect(marksOf("s").lut).toBe(false);
   });
 
   it("says what each row shows by its icon: the photo, a text, a picture, a wash, the frame and its words and logos", () => {

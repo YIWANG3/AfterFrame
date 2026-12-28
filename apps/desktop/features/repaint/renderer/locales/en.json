@@ -35,9 +35,6 @@
   "compactView": "Compact view",
   "versions": "Versions",
   "useVersion": "Use this version",
-  "versionState": {
-    "inUse": "In use"
-  },
   "versionDetails": "Details",
   "fileColon": "File:",
   "createdColon": "Created:",

@@ -11,7 +11,6 @@ import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { createBoardLayout } from "../doc/boardLayout";
 import { componentFromBuiltin } from "../doc/components";
-import { rotateArtboard } from "../doc/artboardCommands";
 import { boardOf, featherOf, mapAttached, patchBoard, patchPhoto, photoOf, setBoardChildren } from "../doc/commands";
 import { applyTemplate } from "../doc/frameCommands";
 import { cameraOf, exportPxPerR, isNativeScale, resolveArtboard } from "../doc/layout";
@@ -20,6 +19,7 @@ import { photoDoc } from "../doc/photoDoc";
 import { seenLeaves } from "../doc/seenNodes";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
+import { turnedBoard } from "../doc/testing/turnedBoard";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { mockupOutputScale } from "./mockupLayout";
@@ -583,9 +583,15 @@ describe("a document's render plan", () => {
   it("draws the background of an artboard turned the other way round, which has no margins but its ratio's", () => {
     const entry = named("edge/4032x3024/crop");
     expect(planOf(entry).fill.drawn).toBe(false);
-    const turned = rotateArtboard(entry.doc, layoutsOf(entry).layoutOf(entry.doc));
+    const turned = turnedBoard(entry.doc, layoutsOf(entry).layoutOf);
     expect(boardOf(turned).size.aspect).toEqual({ w: expect.any(Number), h: expect.any(Number) });
     expect(planOf(entry, { doc: turned }).fill.drawn).toBe(true);
+  });
+
+  it("draws the background in the photo's round corners, with nothing around it", () => {
+    const entry = named("edge/4032x3024/crop");
+    const styled = (style) => planOf(entry, { doc: patchPhoto(entry.doc, { style }) }).fill.drawn;
+    expect([styled({ radius: 30, shadow: 0 }), styled({ radius: 0, shadow: 30 })]).toEqual([true, false]);
   });
 
   it("draws the artboard in the order of the tree, the photo where it is", () => {

@@ -4,7 +4,7 @@
 // Each is a command as canvasCommands.js has them, of the one node: one that says what there is
 // changes nothing, and one that says what the history's current step has is that step's own.
 
-import { DEFAULT_GEOMETRY, EDITED_PICTURE_PROCESS, PROCESS_VERSION, valueEquals } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, EDITED_PICTURE_PROCESS, PROCESS_VERSION, isAddedPicture, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { patchPhotoStyle } from "../photoStyle";
 import { lookOfPicture } from "../render/editedPicture";
@@ -13,14 +13,13 @@ import { adjustmentsOf, lutOf } from "./canvasCommands";
 import { setNodeFields } from "./commands";
 import { pictureShapeOf } from "./layout";
 import { placeIn } from "./nodeTree";
-import { isHandwriting, logoRefOfPicture } from "./pictures";
 import { sameLut } from "./same";
 
 /** The picture of this id that can be cropped, graded and rounded as the photo is: one the user
  *  put there, no logo and no handwriting. Else null. */
 export function pictureIn(doc, id) {
   const node = placeIn(doc, id)?.node;
-  return node?.type === "image" && node.source?.kind !== "source" && !logoRefOfPicture(node) && !isHandwriting(node) ? node : null;
+  return isAddedPicture(node) ? node : null;
 }
 
 /** The one picture selected, of those: what Crop and LUT are of instead of the photo. Or null. */
@@ -29,11 +28,10 @@ export const pictureOfSelection = (doc, ids) => (ids.size === 1 ? pictureIn(doc,
 export const geometryOfPicture = (node) => node.geometry ?? DEFAULT_GEOMETRY;
 export const lutOfPicture = (node) => (node.adjustments?.length ? lutOf(node.adjustments) : null);
 
-// With what an app that does not draw it goes by.
-function put(doc, node, fields) {
-  const next = { ...node, ...fields };
-  return setNodeFields(doc, node.id, { ...fields, process: lookOfPicture(next) || lutOfPicture(next) ? EDITED_PICTURE_PROCESS : PROCESS_VERSION });
-}
+/** Which version of the picture's fields it is of: what an app that does not draw it goes by. */
+export const processOfPicture = (node) => (lookOfPicture(node) || lutOfPicture(node) ? EDITED_PICTURE_PROCESS : PROCESS_VERSION);
+
+const put = (doc, node, fields) => setNodeFields(doc, node.id, { ...fields, process: processOfPicture({ ...node, ...fields }) });
 
 /** Grades the picture with this LUT, { id, name, strength }, or with none (null). */
 export function setPictureLut(doc, id, lut, head = null) {
@@ -47,8 +45,7 @@ export function setPictureLut(doc, id, lut, head = null) {
  *  version it is of. */
 export function cornersOf(node, radius) {
   const style = radius > 0 ? patchPhotoStyle(node.style, { radius }) : null;
-  const edited = lookOfPicture({ ...node, style }) || lutOfPicture(node);
-  return { style, process: edited ? EDITED_PICTURE_PROCESS : PROCESS_VERSION };
+  return { style, process: processOfPicture({ ...node, style }) };
 }
 
 /**

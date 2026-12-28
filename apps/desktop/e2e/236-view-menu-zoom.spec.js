@@ -113,7 +113,7 @@ test("in the lightbox they zoom the photo, from the number pad too, and not unde
 });
 
 test("in the editor they zoom the view, in Crop its zoom, and are no step of the edit", async () => {
-  await openEditorOn(ctx.window, photo, "image");
+  await openEditorOn(ctx.window, photo, "photo");
   const width = async () => (await state()).outputRect.width;
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
   const { outputRect: fitted, historyLength } = await state();

@@ -99,8 +99,12 @@ test("Save puts the copy in the folder while the box is ticked, and the choice i
   await saveVia(save, "harbour_loose.jpg");
   expect(await folderFiles()).not.toContain("harbour_loose.jpg");
 
-  // The folder behind the editor shows the kept copy.
+  // The folder behind the editor shows the kept copy. The photo opened in Crop: one Escape is
+  // out of that, the next out of the editor.
   await ctx.window.keyboard.press("Escape");
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getState().mode)).toBe("properties");
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(false);
   await expect(cards()).toHaveCount(2);
 
   // Remembered on the next open; ticked again for the tests below.

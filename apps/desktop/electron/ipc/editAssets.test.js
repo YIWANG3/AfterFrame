@@ -369,6 +369,28 @@ test("a LUT whose file was replaced since is stored with the hash of what the pi
   assert.equal(lutOf(stored).hash, "a".repeat(40));
 });
 
+test("the LUT of a picture added to the photo is stored with its hash too, and found by it once it was moved", async (t) => {
+  const { services, stored, call, add, doc, put } = await setup(t);
+  const [item] = findNode(doc, "photo").node.adjustments;
+  const source = { kind: "file", path: put("photos/star.png", await picture("red")) };
+  const graded = (id) => [{ ...item, lut: { ...item.lut, id, name: id, hash: null } }];
+  for (const [id, lut] of [["one", "warm"], ["two", "warm"], ["three", "cold"]]) add(id, { source, adjustments: graded(lut) });
+  const asked = [];
+  services.luts = { read: async (id) => { asked.push(id); return { hash: sha1(`the file of ${id}`) }; } };
+  // The window knows what it graded two of them by; of the rest it is the file as it is.
+  const request = { doc, sources: { s1: {} }, lutHashes: { warm: "a".repeat(40) } };
+  const { doc: ready } = await call("prepare-edit-recipe", request);
+  const hashes = (of) => ["photo", "one", "two", "three"].map((id) => findNode(of, id).node.adjustments[0].lut.hash);
+  assert.deepEqual(hashes(ready), [sha1(`the file of ${item.lut.id}`), "a".repeat(40), "a".repeat(40), sha1("the file of cold")]);
+  assert.deepEqual(asked.sort(), ["cold", item.lut.id].sort());
+
+  const file = { format: "jpeg", quality: 92, width: 8, height: 6, fingerprint: { size: 1, mtimeMs: 1, quick: "0".repeat(40) } };
+  stored.text = JSON.stringify(createRecipe({ doc: ready, file }));
+  services.luts = { read: async (id) => ({ hash: id === "warm" ? null : sha1(`the file of ${id}`) }), idOfHash: async (hash) => (hash === "a".repeat(40) ? "moved" : null) };
+  const answer = await call("get-edit-recipe", "out1");
+  assert.deepEqual([answer.lut.state, findNode(answer.doc, "two").node.adjustments[0].lut.id], ["same", "moved"]);
+});
+
 // It is drawn from there and saved from there: what the user sees is what is kept.
 test("a picture chosen for the artboard is the library's from then on, whatever becomes of its file", async (t) => {
   const { dir, put, add, prepare, call, picking, keptFiles } = await setup(t);

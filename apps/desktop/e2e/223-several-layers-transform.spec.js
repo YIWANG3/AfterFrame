@@ -179,7 +179,7 @@ async function withMargin(pad = { bottom: 0.5 }) {
   return onScreen();
 }
 
-async function open(key = "artboard") {
+async function open(key = "none") {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());

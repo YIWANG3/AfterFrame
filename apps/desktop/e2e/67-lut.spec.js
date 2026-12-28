@@ -1,8 +1,8 @@
-// The editor's LUTs, end to end (docs/lut-plan.md), a page opened from a row of the
-// photo's panel: import into the library (copied, duplicates skipped), the Log
+// The editor's LUTs, end to end (docs/lut-plan.md), a page opened from the rail at the
+// right: import into the library (copied, duplicates skipped), the Log
 // badge, the graded preview, strength, hold-to-compare, a full-size save graded
 // after the crop, and on a RAW the swap to Apple's rendering that keeps the edits.
-// macOS only in P1; elsewhere there must be no row for it.
+// macOS only in P1; elsewhere there must be no button for it.
 //
 // The LUTs are made here: swapping red and blue is affine, so tetrahedral
 // interpolation reproduces it exactly and a pixel can be checked by hand.
@@ -59,19 +59,18 @@ const thumbsInView = () => ctx.window.getByTestId("lut-list").evaluate((list) =>
     return { name: el.dataset.lutName, aspect: img?.naturalWidth ? img.naturalWidth / img.naturalHeight : null };
   });
 });
-// The rows of the photo's panel, top to bottom.
-async function photoRows(window) {
-  await openTool(window, "image");
-  return window.locator("[data-editor-panel='image'] [data-testid^='image-']").evaluateAll((els) => els.map((el) => el.dataset.testid));
-}
+// The buttons of the rail, top to bottom.
+const railButtons = (window) => window.locator("[data-photo-rail] button").evaluateAll((els) => els.map((el) => el.dataset.testid));
 const panel = () => ctx.window.evaluate(() => window.__afterframeTest.getState().panel);
-// Escape, by levels: from the LUTs' page to the photo's panel, to nothing selected, and out.
-async function escapeOut() {
+// Escape, by levels: from the LUTs' page to the panel of what was selected before it (`under`,
+// if anything was), to nothing selected, and out.
+async function escapeOut(under = null) {
   await expect.poll(panel).toBe("lut");
-  for (const next of ["image", "artboard"]) {
+  for (const next of under ? [under, null] : [null]) {
     await ctx.window.keyboard.press("Escape");
     await expect.poll(panel).toBe(next);
   }
+  expect(await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(true);
   await ctx.window.keyboard.press("Escape");
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
 }
@@ -97,16 +96,18 @@ test.describe("LUTs (macOS)", () => {
     if (work) fs.rmSync(work, { recursive: true, force: true });
   });
 
-  test("the photo's panel has a row for its LUT, and an empty library says how to add LUTs", async () => {
+  test("the rail has a button for the LUTs, and an empty library says how to add LUTs", async () => {
     await openEditorOnFirstAsset(ctx.window);
     // The untouched save, for the graded one to be checked against.
     await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(work, "plain.jpg"));
-    // The second row, after Crop; it says which LUT is on.
-    expect((await photoRows(ctx.window)).slice(0, 2)).toEqual(["image-crop", "image-lut"]);
-    await expect(ctx.window.getByTestId("image-lut")).toContainText("LUT");
-    await expect(ctx.window.getByTestId("image-lut")).toContainText("None");
+    // The third, after Crop and Frame. It is lit while the page is open, with no LUT on yet.
+    expect((await railButtons(ctx.window)).slice(0, 3)).toEqual(["tool-crop", "tool-frame", "tool-lut"]);
+    await expect(ctx.window.getByTestId("tool-lut")).toHaveText("LUT");
+    await expect(ctx.window.getByTestId("tool-lut")).toHaveAttribute("aria-pressed", "false");
     await pickTool(ctx.window, "lut");
+    await expect(ctx.window.getByTestId("tool-lut")).toHaveAttribute("aria-pressed", "true");
     await expect(ctx.window.getByTestId("lut-panel")).toBeVisible();
+    await expect(ctx.window.getByTestId("lut-selected")).toHaveCount(0);
     await expect(ctx.window.getByTestId("lut-list")).toContainText("No LUTs yet", { timeout: 10_000 });
     // Two plain buttons; what each does to the files is the hover hint.
     const importButton = ctx.window.getByTestId("lut-empty-import");
@@ -285,9 +286,8 @@ test.describe("LUTs (macOS)", () => {
     // An edit made before that.
     await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
     await expect.poll(async () => (await ctx.window.evaluate(() => window.__afterframeTest.getState())).photo.geometry.aspect).toBe("1:1");
-    // Nor is it asked for the photo selected, whose panel has the LUT's row.
-    await openTool(ctx.window, "image");
-    await expect(ctx.window.getByTestId("image-lut")).toBeVisible();
+    // Nor is it asked for the photo selected.
+    await openTool(ctx.window, "photo");
     await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
     expect(await lutState()).toMatchObject({ base: "embedded" });
 
@@ -344,7 +344,7 @@ test.describe("LUTs (macOS)", () => {
     const before = await history();
     await pickTool(ctx.window, "crop");
     await ctx.window.getByTestId("crop-done").click();
-    await expect.poll(panel).toBe("image");
+    await expect.poll(panel).toBe("photo");
     expect(await lutState()).toMatchObject({ base, sourcePath, gradedReady: true });
     expect(["apple", "libraw"]).toContain(base);
     await pickTool(ctx.window, "lut");
@@ -352,7 +352,7 @@ test.describe("LUTs (macOS)", () => {
     expect(await lutState()).toMatchObject({ base, sourcePath, gradedReady: true });
     expect(await history()).toEqual(before);
 
-    await escapeOut();
+    await escapeOut("photo");
   });
 
   test("Add LUTs says what each way does to the files; the groups expand and collapse together", async () => {
@@ -741,13 +741,13 @@ test.describe("LUTs (macOS)", () => {
 test.describe("LUTs (other platforms)", () => {
   test.skip(process.platform === "darwin", "covered above");
 
-  test("the photo's panel has no row for a LUT off macOS", async () => {
+  test("the rail has no button for the LUTs off macOS", async () => {
     const app = await launchApp({ testName: "lut-hidden" });
     try {
       await openEditorOnFirstAsset(app.window);
       // Not there by the very reading that finds the others.
-      await expect.poll(() => photoRows(app.window)).toContain("image-crop");
-      expect(await photoRows(app.window)).not.toContain("image-lut");
+      await expect.poll(() => railButtons(app.window)).toContain("tool-crop");
+      expect(await railButtons(app.window)).not.toContain("tool-lut");
     } finally {
       await closeApp(app.app, app.userDataDir);
     }

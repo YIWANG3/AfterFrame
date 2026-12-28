@@ -55,17 +55,18 @@ describe("desktop translations", () => {
     });
   }
 
-  // Settings › Watermark sends the user into the editor by the names that stand there, all in
-  // the artboard's panel; the insert bar's Frame leads to none of them.
-  it.each(["en", "zh-CN"])("sends to the artboard's panel for the author and for templates (%s)", (lang) => {
+  // Settings › Watermark sends the user into the editor by the names that stand there, all of
+  // them in the frame's panel.
+  it.each(["en", "zh-CN"])("sends to the frame's panel for the author, templates and logos (%s)", (lang) => {
     const of = (file) => Object.fromEntries(pairs.get(`./locales/{language}/${file}.json`)[lang]);
     const [settings, editor] = [of("settings"), of("editor")];
     for (const [key, names] of [
-      ["watermark.profileSubtitle", ["frame.add", "frame.info", "text.tokens.author"]],
-      ["watermark.templatesSubtitle", ["frame.templates", "border.saveTemplate"]],
+      ["watermark.profileSubtitle", ["rail.frame", "frame.info", "text.tokens.author"]],
+      ["watermark.templatesSubtitle", ["rail.frame", "border.saveTemplate", "frame.templates"]],
+      ["watermark.logosSubtitle", ["rail.frame", "frame.info", "frame.myLogo"]],
     ]) {
-      for (const name of names) expect(settings[key]).toContain(editor[name]);
-      expect(settings[key]).not.toContain(`${editor["insert.frame"]} ›`);
+      for (const name of names) expect(settings[key], name).toContain(editor[name]);
+      expect(settings[key]).not.toContain(editor["layers.artboard"]);
     }
   });
 

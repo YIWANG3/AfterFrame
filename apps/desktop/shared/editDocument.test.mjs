@@ -6,7 +6,7 @@ import {
   ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_FEATHER, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
   LAYER_SIZE_FIELDS, LINE_KINDS, MASK_KINDS, MAX_GLOWS, SHAPE_KINDS, SOURCE_KINDS,
   adjustmentProblem, createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
-  docEquals, findNode, isLine, isShape, isWash, migrateDoc, normalizeDoc, sizeFieldsOf, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
+  docEquals, findNode, isAddedPicture, isLine, isShape, isWash, migrateDoc, normalizeDoc, sizeFieldsOf, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
 } from "./editDocument.mjs";
 
 // The two documents of section 3.12: a framed photo with text behind its
@@ -809,6 +809,14 @@ test("a shape is a wash, which covers what it is in, or one that is put somewher
   }
   for (const node of [{ type: "shape", shape: "blob" }, { type: "shape" }]) assert.deepEqual([isWash(node), isShape(node), isLine(node)], [true, false, false]);
   for (const node of [null, undefined, { type: "text", shape: "rect" }, { type: "image" }]) assert.deepEqual([isWash(node), isShape(node), isLine(node)], [false, false, false]);
+});
+
+test("a picture that was added can be edited as the photo is: no photo, no logo, no handwriting, and nothing but a picture", () => {
+  const of = (source, more) => isAddedPicture({ type: "image", source, ...more });
+  for (const kind of ["file", "library", "asset", "blob"]) assert.equal(of({ kind }), true, kind);
+  for (const kind of ["source", "brand-logo", "personal-logo"]) assert.equal(of({ kind }), false, kind);
+  assert.equal(of({ kind: "file" }, { generation: { kind: "handwriting" } }), false);
+  for (const other of [null, undefined, { type: "text" }, { type: "image" }, { type: "group", children: [] }]) assert.equal(isAddedPicture(other), false);
 });
 
 test("the sizes a shape has: a line no height, an ellipse no corners, a wash none", () => {

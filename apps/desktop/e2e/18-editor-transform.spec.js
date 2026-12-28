@@ -247,12 +247,18 @@ test.describe("Golden: crop + transform", () => {
   // (null under headless viewport-measurement timing).
 
   // Last: it closes the editor the other tests share. A slider takes no
-  // text, so Esc pressed with the zoom slider focused still closes the
-  // editor (it used to leave the slider showing its focus ring).
-  test("Esc closes the editor while the zoom slider has focus", async () => {
+  // text, so Esc pressed with the zoom slider focused is the editor's: it
+  // leaves Crop, no step, and pressed again closes the editor.
+  test("Esc leaves Crop while the zoom slider has focus, and then closes the editor", async () => {
+    const { historyIndex } = await state(window);
     const slider = window.getByRole("slider", { name: /image scale/i });
     await slider.focus();
     await expect(slider).toBeFocused();
+    await window.keyboard.press("Escape");
+    await expect.poll(async () => (await state(window)).mode).toBe("properties");
+    expect(await state(window)).toMatchObject({ panel: null, historyIndex });
+    await expect(slider).toHaveCount(0);
+    expect(await window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(true);
     await window.keyboard.press("Escape");
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
   });

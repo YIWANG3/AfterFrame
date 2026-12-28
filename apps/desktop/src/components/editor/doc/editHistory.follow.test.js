@@ -4,7 +4,6 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { aspectRatioOf } from "../imageMath";
-import { rotateArtboard } from "./artboardCommands";
 import { setCrop, setMargins } from "./canvasCommands";
 import { boardOf, patchBoard, photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";
@@ -12,6 +11,7 @@ import { createEditHistory } from "./editHistory";
 import { componentOf, frameOf, unitOf } from "./frameCommands";
 import { withGeometry } from "./testing/edit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { turnedBoard } from "./testing/turnedBoard";
 
 const S1 = { w: 6048, h: 4024 };
 const CANON = EXIF["Canon R5"];
@@ -30,7 +30,7 @@ beforeEach(() => {
 
 const sizeNow = () => boardOf(h.live.doc).size;
 const withMargins = (pad) => (doc, { head }) => setMargins(doc, { ...boardOf(doc).size.pad, ...pad }, head);
-const turnBoard = () => h.command((doc) => rotateArtboard(doc, h.layoutOf(doc)));
+const turnBoard = () => h.command((doc) => turnedBoard(doc, h.layoutOf));
 
 // The margins in the camera's units, or as they are where there is none.
 function unitsNow() {

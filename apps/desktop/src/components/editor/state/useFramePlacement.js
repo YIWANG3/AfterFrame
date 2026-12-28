@@ -1,6 +1,6 @@
-// Putting things INTO the frame from the artboard's panel: my logos, the camera's
-// logo, photo info / free text, a logo dropped in from Finder, a picture from a
-// file, and saving the look as a template. Each is one of the user's own on the
+// Putting things INTO the frame: from its panel (FrameInfo) my logos, the camera's
+// logo, what the photo says of itself and free text; a logo dropped in from Finder,
+// a picture from a file; and saving the look as a template. Each is one of the user's own on the
 // artboard, pinned to the edges it is nearest (doc/frameCommands.addPlaced), as a step
 // of its own. Where it lands comes from logoPlacement (a picture from a file: the
 // middle), on the artboard as it is laid out (the margins with the ratio's and a
@@ -246,7 +246,7 @@ export function useFramePlacement({
     });
   }
 
-  // Photo info or free text into the frame: a bar's left end (then its
+  // A text of the photo's or a free one into the frame: a bar's left end (then its
   // centre, its right end), dark on a light background and light on a dark
   // one; with no bar, the photo's bottom-left corner. Gives whether there was
   // anything to add (a photo without a lens has no lens line).

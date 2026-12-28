@@ -7,7 +7,8 @@
 // numbers as they come out in a save's calls, to the last digit, saveDocument.calls.test.js.
 
 import { describe, expect, it } from "vitest";
-import { constrainCrop, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
+import { affine, constrainCrop, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { createBlobStore } from "../doc/blobStore";
 import { createBoardLayout } from "../doc/boardLayout";
@@ -19,6 +20,7 @@ import { seenLeaves } from "../doc/seenNodes";
 import { layerOfNode } from "../doc/templateLayers";
 import { scaledSizes } from "../layerSizeFields";
 import { drawablesOf, drawnNode } from "./drawables";
+import { readEditedSrc } from "./editedPicture";
 import { imageOf, planDocument } from "./renderPlan";
 import { crowded, inGroups } from "./testing/groupedDocs";
 import { drawnOfLayer } from "./testing/drawn";
@@ -149,6 +151,27 @@ describe("what the plan draws over the photo", () => {
     const [onPhoto, inner] = [{ id: "on-photo", opacity: 80 }, { id: "inner", opacity: 50 }];
     expect(Object.fromEntries(grouped.map(({ id, within }) => [id, within]))).toMatchObject({ p1: [onPhoto], p2: [onPhoto, inner], p3: [onPhoto, inner] });
     expect(grouped.filter((item) => "within" in item)).toHaveLength(4);
+  });
+});
+
+describe("a picture that is edited", () => {
+  const frames = { s1: { w: 400, h: 200 }, s2: { w: 400, h: 200 }, s3: { w: 400, h: 200 } };
+  const on = { frames, toTarget: affine.identity(), target: { w: 400, h: 200 }, layout: { boxes: { n: { matrix: affine.scale(80, 60) } }, photo: { box: { x: 0, y: 0 } } }, k: 1 };
+  const node = { id: "n", type: "image", src: "/n.png", natural: { w: 900, h: 300 }, place: {}, rotation: 0 };
+  const geometry = { ...DEFAULT_GEOMETRY, crop: { cx: 0.6, cy: 0.45, w: 0.4, h: 0.5 } };
+
+  it("is asked for with its edits, and is as large as its crop leaves it", () => {
+    const drawn = drawnNode({ ...node, geometry, style: { radius: 20 } }, on);
+    expect(readEditedSrc(drawn.src)).toMatchObject({ base: "/n.png", look: { geometry: { crop: geometry.crop }, lut: null, radius: 20 } });
+    expect(drawn.natural).toEqual({ w: 360, h: 150 });
+    // What it is asked for by says it all.
+    expect(["geometry", "style", "adjustments"].filter((field) => field in drawn)).toEqual([]);
+  });
+
+  it("is as any other where nothing is left of them", () => {
+    const plain = drawnNode(node, on);
+    expect(plain).toMatchObject({ src: "/n.png", natural: node.natural });
+    expect(drawnNode({ ...node, geometry: DEFAULT_GEOMETRY, style: { radius: 0 }, adjustments: [] }, on)).toEqual(plain);
   });
 });
 

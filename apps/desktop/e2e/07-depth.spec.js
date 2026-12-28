@@ -7,8 +7,8 @@
 // the pixels: the same scene stored turned or mirrored gives the same map. It
 // is kept, so a photo opened again has its depth at once, and one that was cut
 // short (the app quit while writing it) is made again. So has a RAW the LUTs
-// show another rendering of. The depth is the photo's: its section is in
-// Properties' panel of the photo (openTool("image")).
+// show another rendering of. The depth is the photo's, and is made from the panel
+// of what can go behind something in it: each photo here has a text put on it.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -17,6 +17,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn, openTool, closeEditor, lacks, callToolOk, importAndWait, waitForMcp, pickTool } = require("./helpers/app");
+const { addTextLayer, selectLayers } = require("./helpers/document");
 const { turnHeifClockwise, writeSyntheticDng, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
@@ -91,26 +92,28 @@ test.describe("Scene depth", () => {
     ({ app, window, userDataDir, mcpPort } = await launchApp({ testName: "depth" }));
     // Open a real photograph via the backdoor so depth inference runs on an
     // image with actual scene structure rather than a flat gradient.
-    await window.evaluate((p) => window.__afterframeTest.openEditor(p), DEPTH_FIXTURE);
-    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
-    await waitForEditor(window);
-    // To the photo's panel in Properties — that's where the Scene Depth section lives.
-    // The backdoor registers in an effect a beat after Save becomes visible.
-    await window.waitForFunction(() => typeof window.__afterframeTest?.openTool === "function", null, { timeout: 10_000 });
-    await openTool(window, "image");
+    await openOn(DEPTH_FIXTURE);
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     for (const dir of [photoDir, rawDir]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const generateButton = () => window.getByRole("button", { name: /Generate scene depth/i });
-  const readyButton = () => window.getByRole("button", { name: /Depth ready/i });
+  // One button, which says whether there is a map: it makes the first, and then another.
+  const depthButton = (says) => window.locator('[data-editor-panel="layer"]').getByTestId("depth-make").filter({ hasText: says });
+  const generateButton = () => depthButton(/^Generate$/);
+  const readyButton = () => depthButton(/^Regenerate$/);
   const cachedMaps = () => fs.readdirSync(path.join(userDataDir, "depth-cache")).filter((name) => name.endsWith(".png"));
-  // A photo opened, and the panel of it that has its depth.
+  // The panel of this layer, which has the photo's depth.
+  async function openPanelOf(id) {
+    await selectLayers(window, [id]);
+    await openTool(window, "inspect");
+  }
+  // A photo opened, and a text on it, whose panel is there.
   async function openOn(file) {
     await openEditorOn(window, file);
-    await openTool(window, "image");
+    const { id } = await addTextLayer(window, "Behind");
+    await openPanelOf(id);
   }
 
   async function makePhotos() {
@@ -146,15 +149,18 @@ test.describe("Scene depth", () => {
     return { map, shown, pixels: await sharp(fs.readFileSync(map)).extractChannel(0).raw().toBuffer() };
   }
 
-  test("Generate scene depth shows Depth ready and the Show depth map toggle", async () => {
+  test("Generate makes the photo's depth, and where the text is in it can be set then", async () => {
     test.skip(lacks("depth"), "this build has no scene depth");
     test.setTimeout(120_000); // Allow the full 90 s below for a cold Core ML load.
     await expect(generateButton()).toBeVisible();
+    await expect(window.getByTestId("depth-position")).toHaveCount(0);
+    await expect(window.getByText("Show depth map", { exact: true })).toHaveCount(0);
     if (!onMacOS()) return; // Only the inference step needs Core ML.
 
     await generateButton().click();
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
-    await expect(window.getByText(/Show depth map/i)).toBeVisible();
+    await expect(window.getByTestId("depth-position")).toBeVisible();
+    await expect(window.getByText("Show depth map", { exact: true })).toBeVisible();
   });
 
   // What tells these apart (measured, this scene): the same map by another
@@ -230,7 +236,7 @@ test.describe("Scene depth", () => {
     const mask = () => window.evaluate(() => window.__afterframeTest.getLayerMask("behind"));
     const red = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer()).toString("base64")}`;
 
-    // The photo's panel, with a layer half way in.
+    // A layer half way in, and its panel.
     async function openRaw() {
       await callToolOk(mcpPort, "show_in_app", { asset_ids: [raw.asset_id] });
       await window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
@@ -244,14 +250,16 @@ test.describe("Scene depth", () => {
           scale: 1, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
         }]);
       }, red);
-      await openTool(window, "image");
+      await openPanelOf("behind");
     }
-    // To the photo's LUTs until its render is on screen, and back.
+    // To the photo's LUTs until its render is on screen, and back. With the layer selected they
+    // would be the layer's.
     async function throughLut() {
+      await openTool(window, "photo");
       await pickTool(window, "lut");
       await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
       await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
-      await openTool(window, "image");
+      await openPanelOf("behind");
       await window.evaluate(() => window.__afterframeTest.waitForRender());
     }
 

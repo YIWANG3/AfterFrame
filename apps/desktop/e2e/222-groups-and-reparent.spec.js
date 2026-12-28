@@ -24,6 +24,7 @@ const [W, H] = [1800, 1200];
 const GREY = [90, 96, 104];
 const CAMERAS = {
   canon: { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } },
+  lens: { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400", LensModel: "RF50mm F1.8 STM" } },
   sony: { IFD0: { Make: "SONY", Model: "ILCE-7M4" }, IFD2: { FNumber: "40/10", ExposureTime: "1/125", ISOSpeedRatings: "200" } },
 };
 
@@ -109,8 +110,8 @@ async function isOnPhoto(id) {
   return false;
 }
 
-// The editor on a photo, its right card at `key` (openTool), nothing selected.
-async function open(key = "artboard", file = photos.canon) {
+// The editor on a photo, its right card at `key` (openTool): with none, nothing is selected.
+async function open(key = "none", file = photos.canon) {
   if (await call("getEditorOpen")) {
     await expectSoundDocument(window());
     await closeEditor(window());
@@ -164,6 +165,19 @@ async function grouped(...ids) {
   const [id] = (await state()).selectedIds;
   expect((await nodeNow(id)).type).toBe("group");
   return id;
+}
+
+// What this button of the frame's panel puts on the artboard, a step. It is not selected: the
+// panel stays. → its id
+async function added(button) {
+  await openTool(window(), "frame");
+  const had = new Set((await nodes()).keys());
+  await step(() => window().locator(`[data-editor-panel="frame"] ${button}`).first().click());
+  const ids = [...(await nodes()).keys()].filter((id) => !had.has(id));
+  expect(ids, button).toHaveLength(1);
+  expect(await selected(), button).toEqual(["frame"]);
+  await select();
+  return ids[0];
 }
 
 // Where each layer is across, in shares of the photo.
@@ -296,7 +310,10 @@ test.beforeAll(async () => {
     await sharp({ create: { width: W, height: H, channels: 3, background: { r: GREY[0], g: GREY[1], b: GREY[2] } } })
       .withExif(exif).jpeg({ quality: 95 }).toFile(photos[name]);
     await window().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), photos[name]);
-    await expect.poll(async () => !!(await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[name]))?.image_metadata?.camera_model, { timeout: 20_000 }).toBe(true);
+    await expect.poll(async () => {
+      const meta = (await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[name]))?.image_metadata;
+      return !!meta?.camera_model && (!exif.IFD2.LensModel || !!meta.lens_model);
+    }, { timeout: 20_000 }).toBe(true);
   }
   for (const [name, [r, g, b]] of Object.entries({ red: [255, 0, 0], blue: [0, 0, 255] })) {
     const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r, g, b, alpha: 1 } } }).png().toBuffer();
@@ -407,7 +424,7 @@ test("the row's menu does the same; greyed, it says why; of one on the photo and
   expect(await undoable(() => choose(group, "ungroup"))).toEqual(["a", "b"]);
 
   await expand("frame");
-  for (const [id, why] of [["photo", "The photo and the artboard can’t be grouped"], ["frame", "Detach the frame first"], ["frame/model", "Detach it from the frame first"]]) {
+  for (const [id, why] of [["photo", "The photo can’t be grouped"], ["frame", "Detach the frame first"], ["frame/model", "Detach it from the frame first"]]) {
     await openMenu(id);
     await expect(menuItem("group")).toBeDisabled();
     await expect(menuItem("group")).toHaveAttribute("title", why);
@@ -531,22 +548,18 @@ test("a row is dragged into a group and out of it, the last one out takes it awa
 
 test("Attach to Photo and Detach from Photo: a text, one of the camera's data and the camera's logo are where they were and look the same, one step each; a nudge leaves them there", async () => {
   test.setTimeout(120_000);
-  for (const template of ["bar-id", null]) {
-    await open();
+  // The panel adds what the template has not: this one has no logo and no lens.
+  for (const [template, token] of [["text-margin", "lens_model"], [null, "camera_model"]]) {
+    await open("none", photos.lens);
     if (template) {
       await step(() => call("applyFramePreset", template));
       await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
     }
     await putToo(text("plain", { at: await overPhoto(0.3, 0.3) }));
-    const added = {};
-    for (const [what, button] of [["bound", '[data-token="camera_model"]'], ["logo", "[data-place-camera-logo]"]]) {
-      const had = new Set((await nodes()).keys());
-      await select();
-      await step(() => window().locator(`[data-editor-panel="artboard"] ${button}`).first().click());
-      added[what] = [...(await nodes()).keys()].find((id) => !had.has(id));
-    }
-    expect((await nodeNow(added.logo)).source.kind).toBe("brand-logo");
-    for (const id of ["plain", added.bound, added.logo]) {
+    const bound = await added(`[data-token="${token}"]`);
+    const logo = await added("[data-place-camera-logo]");
+    expect((await nodeNow(logo)).source.kind).toBe("brand-logo");
+    for (const id of ["plain", bound, logo]) {
       const what = `${id}, ${template ?? "no template"}`;
       expect(await isOnPhoto(id), what).toBe(false);
       const [before, looked] = [await nodes(), await pictures()];
@@ -571,15 +584,14 @@ test("Attach to Photo and Detach from Photo: a text, one of the camera's data an
       expect(await isOnPhoto(id), `${what}, nudged`).toBe(false);
       await step(() => press("ControlOrMeta+z"), -1);
     }
-    expect((await nodeNow(added.logo)).source.kind, "the camera's still").toBe("brand-logo");
+    expect((await nodeNow(logo)).source.kind, "the camera's still").toBe("brand-logo");
   }
 });
 
 test("with nothing else on the artboard, a text and the camera's logo come off the photo where they are, the logo the camera's still", async () => {
   await open();
   await put(text("plain", { x: 0.3, y: 0.3 }));
-  await step(() => window().locator('[data-editor-panel="artboard"] [data-place-camera-logo]').first().click());
-  const logo = (await call("getNodes")).at(-1).id;
+  const logo = await added("[data-place-camera-logo]");
   await step(() => choose(logo, "attach"));
   expect(await childrenOf("artboard"), "the photo alone").toEqual(["photo"]);
   const looked = await pictures();
@@ -596,13 +608,13 @@ test("with nothing else on the artboard, a text and the camera's logo come off t
 });
 
 test("a text of the camera's name pasted from another camera's photo says the same words before it is attached, after, and in the file", async () => {
-  await open("artboard", photos.sony);
-  await step(() => window().locator('[data-editor-panel="artboard"] [data-token="camera_model"]').click());
-  const [copied] = (await state()).selectedIds;
+  await open("none", photos.sony);
+  const copied = await added('[data-token="camera_model"]');
   const says = async (id) => (await rendered()).leaves.find((layer) => layer.id === id).text;
   const sony = await says(copied);
+  await select(copied);
   await press("ControlOrMeta+c");
-  await open("artboard", photos.canon);
+  await open();
   await step(() => press("ControlOrMeta+v"));
   const [id] = (await state()).selectedIds;
   const words = await says(id);
@@ -699,7 +711,7 @@ test("a group is copied and pasted with ids of its own in it too, onto another p
   await undoable(() => choose(group, "delete"));
   expect(await childrenOf("photo")).toEqual(["c"]);
 
-  await open("artboard", photos.sony);
+  await open("none", photos.sony);
   await step(() => press("ControlOrMeta+v"));
   const [there] = await groups();
   expect((await nodeNow(there)).opacity).toBe(40);
@@ -729,8 +741,8 @@ test("saved as a template with a group on the artboard and put on again it looks
     await opacityField().press("Enter");
   });
   const save = async (name) => {
-    await openTool(window(), "artboard");
-    await select();
+    await openTool(window(), "frame");
+    await window().getByTestId("frame-more").click();
     await window().locator("[data-save-frame-template]").click();
     const field = window().locator("[data-frame-template-name] input");
     await field.fill(name);
@@ -753,7 +765,7 @@ test("saved as a template with a group on the artboard and put on again it looks
   await dismissToasts(window());
   expect(await groups()).toEqual([group]);
 
-  await open();
+  await open("frame");
   await step(() => window().locator(`[data-frame-template="${whole.id}"] > button`).first().click());
   await expect.poll(async () => (await rendered()).leaves.filter(({ text: words }) => ["one", "two", "third"].includes(words)).length).toBe(3);
   await expectSame(looked, "put on again");

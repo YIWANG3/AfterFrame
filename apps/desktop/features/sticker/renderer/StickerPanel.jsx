@@ -13,7 +13,7 @@ import StickerLibrary from "./StickerLibrary";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
-// Cut Out Subject, a page over the photo's panel (the sticker feature module): run VisionKit
+// Cut Out Subject, which the rail's Cut Out opens (the sticker feature module): run VisionKit
 // subject segmentation on the current image, pick an instance, then either put it on the
 // photo, over itself, as a layer (cutoutLayer.js), or, in the section under that, adjust its
 // outline, bake it to a PNG and save that to the library, which is under it: a press on one of

@@ -102,7 +102,7 @@ async function withText(words) {
 }
 async function openPhoto() {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
 }
 async function putText(words) {
   await putNodes(ctx.window, [{
@@ -223,7 +223,7 @@ const WIDTHS = [
 
 test("3: Playfair, Caveat and Outfit: the drawing's width of a line is the page's within 0.1 css px", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const problems = [];
   for (const [family, words] of WIDTHS) {
     await putLayers([text("w", { text: words, fontFamily: family, fillColor: "#ff00ff", fillOpacity: 0, bgMode: "solid" })]);
@@ -323,7 +323,7 @@ const LOOKS = [
 test("4: what is seen of the words while they are typed is what is seen once it is done, in seven looks", async () => {
   test.setTimeout(120_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const problems = [];
   try {
     for (const [what, fields, typed] of LOOKS) {
@@ -470,7 +470,7 @@ const CONTEXTUAL = new Set(["Caveat"]);
 test("5: the caret is between the glyphs the canvas draws: seven fonts, tracking 0 and 0.55 em, one line and three", async () => {
   test.setTimeout(240_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const dpr = await dprOf();
   const limit = caretLimit(dpr);
   const problems = [];
@@ -757,7 +757,7 @@ function lineUnder({ data, width }, area, box, line, dpr, from, fade = 1) {
 test("23: an IME's words are underlined as they are composed, letter by letter, where main's editor had the line and in the text's fill at the layer's opacity (the accent where it is clear), on a new last line too, replacing the words all selected too, zoomed while composing too, no glyph of the editor's drawn; once put in or cancelled, none", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const dpr = await dprOf();
   // While it composes: the editor's fill (computed) and whether the highlight covers all its words.
   const editorState = () => editorOf("t").evaluate((el) => {
@@ -897,7 +897,7 @@ async function zoomAt(at, factor) {
 test("7: a size, a font and a zoom while typing move the canvas's words and the editor together", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   let layer = text("t", { text: "Hamburgefonstiv", align: "left", fontSize: 96 });
   await putLayers([layer]);
   await typeIn("t");
@@ -945,7 +945,7 @@ test("7: a size, a font and a zoom while typing move the canvas's words and the 
 
 test("8: the case the editor shows the words in is the canvas's: upper and title", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const upper = text("t", { text: "straße mixed Case", textCase: "upper", align: "left", fontSize: 96 });
   await putLayers([upper]);
   await typeIn("t");
@@ -1002,7 +1002,7 @@ test("9: no frame shows the words as they were once it is done: each compose fro
 
 test("10: a frame's EXIF line, pinned at its right, grows to its left on the canvas as it is typed in: its right edge where it was, and where it is once done", async () => {
   const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
-  await openEditorOn(ctx.window, row, "artboard");
+  await openEditorOn(ctx.window, row, "none");
   await backdoor("applyFramePreset", "bar-full");
   const id = "frame/exif";
   await expect(wrapper(id)).toBeAttached();
@@ -1052,7 +1052,7 @@ test("10: a frame's EXIF line, pinned at its right, grows to its left on the can
 // line short of the block drawn, its middle half a line off).
 test("11: a text ending in a line break: its box as tall as the canvas's block, typed in and done", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const against = async (what) => {
     await settled();
     const hit = await hitBoxOf("t").boundingBox();
@@ -1126,7 +1126,7 @@ test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's 
   };
 
   const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), camera);
-  await openEditorOn(ctx.window, row, "artboard");
+  await openEditorOn(ctx.window, row, "none");
   await backdoor("applyFramePreset", "bar-id");
   const model = "frame/model";
   await expect(wrapper(model)).toBeAttached();
@@ -1141,7 +1141,7 @@ test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's 
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await ctx.window.locator('[data-bg-color="#000000"]').click();
   await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const words = text("t", { align: "left", fontSize: 96, text: "Hamburgefonstiv quick", x: 0.4, y: 0.4 });
   await putLayers([words]);
   await settled();
@@ -1160,7 +1160,7 @@ test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's 
 // before C5). Words no other case types: the layout keeps a width once measured.
 test("13: ⌘Z while typing in a frame's EXIF line, measured at each key, takes back the typing, not a letter", async () => {
   const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
-  await openEditorOn(ctx.window, row, "artboard");
+  await openEditorOn(ctx.window, row, "none");
   await backdoor("applyFramePreset", "bar-full");
   const id = "frame/exif";
   await expect(wrapper(id)).toBeAttached();
@@ -1238,7 +1238,7 @@ const layerOf = async (id) => leafOf(await state(), id);
 test("14: a text typed in is drawn without its shadow, glow and stroke from the moment it is, typed or not; with them once it is done (a click out) or left (Escape)", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await putLayers([fxText("t")]);
   await still();
   const area = await fxArea("t");
@@ -1290,7 +1290,7 @@ test("14: a text typed in is drawn without its shadow, glow and stroke from the 
 
 test("15: a text whose fill is clear keeps its stroke while it is typed in; its shadow not", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await putLayers([fxText("t", { fillOpacity: 0, glow: false })]);
   await still();
   const area = await fxArea("t");
@@ -1322,7 +1322,7 @@ test("15: a text whose fill is clear keeps its stroke while it is typed in; its 
 test("16: effects turned on while a text is typed in are in the document at once and drawn once it is done; the file has them", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const plain = fxText("t", { shadow: false, glow: false, strokeEnabled: false });
   await putLayers([plain]);
   await still();
@@ -1361,10 +1361,9 @@ test("16: effects turned on while a text is typed in are in the document at once
 test("17: in a frame (bar-id, on the export's lattice) too: without them while typed in, as before once left", async () => {
   test.setTimeout(90_000);
   const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
-  await openEditorOn(ctx.window, row, "artboard");
+  await openEditorOn(ctx.window, row, "none");
   await backdoor("applyFramePreset", "bar-id");
   await expect(wrapper("frame/model")).toBeAttached();
-  await openTool(ctx.window, "inspect");
   await putLayers([fxText("t", { fontSize: 120 })]);
   await still();
   expect((await state()).stageLattice?.exact, "on the export's lattice").toBe(true);
@@ -1397,7 +1396,7 @@ test("17: in a frame (bar-id, on the export's lattice) too: without them while t
 test("18: a panel number scrubbed while a text is typed in (its stroke's width) keeps it typed in: in the document at once, drawn once it is left", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await putLayers([fxText("t")]);
   await still();
   const area = await fxArea("t");
@@ -1450,7 +1449,7 @@ test("18: a panel number scrubbed while a text is typed in (its stroke's width) 
 test("19: a text past the cap typed in at 10× is a piece at the stage's density at each key, the caret between its glyphs", async () => {
   test.setTimeout(120_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const dpr = await dprOf();
   const limit = caretLimit(dpr);
   // 1000 px of the stage's at 10× of the fit: its line about 8000 px long, past 4096.
@@ -1511,7 +1510,7 @@ const nearBlack = ({ data }) => {
 
 test("20: a text whose fill is \"transparent\" (the Ghost preset's) keeps its stroke while it is typed in, its shadow not; its letters never black", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await putLayers([fxText("t", { fillColor: "transparent", fillOpacity: 100, glow: false })]);
   await still();
   const area = await fxArea("t");
@@ -1557,10 +1556,11 @@ test("20: a text whose fill is \"transparent\" (the Ghost preset's) keeps its st
 // the view scrolled 2586 css px in the default window, its white px 550972 before, 0 typed
 // in; `main` scrolled it too, its words in the DOM going along). It is overflow: clip from
 // then on, as body is: nothing scrolls, where the view is is the pan's alone. Read before,
-// typed in and left: what is scrolled anywhere on the page, and the page itself; the panel's
-// and the insert bar's corners; the view's canvases' boxes. And the stage's px (the view but
-// the floating panel): typed in, a key added and taken back with the caret past the edge, as
-// before; left, as before.
+// typed in and left: what is scrolled anywhere on the page, and the page itself; the panel's,
+// the rail's and the insert bar's corners; the view's canvases' boxes. The panel is the text's:
+// there while the text is selected, before and once it is left, and away with it, nothing else
+// moved. And the stage's px (the view but the floating panel and the rail): typed in, a key
+// added and taken back with the caret past the edge, as before; left, as before.
 async function placesOf() {
   return ctx.window.evaluate(() => {
     const scrolled = [...document.querySelectorAll("*")].filter((el) => el.scrollLeft || el.scrollTop).map((el) => {
@@ -1568,16 +1568,16 @@ async function placesOf() {
       return `${el.tagName.toLowerCase()} [${data}] ${el.scrollLeft},${el.scrollTop}`;
     });
     const box = (el) => { const r = el?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100) : null; };
-    // The panel's and the insert bar's corners. One that is not on the page stays nowhere: it
-    // throws.
+    // The panel's, the rail's and the insert bar's corners: null for a panel that is not shown.
+    // One that is not on the page stays nowhere: it throws.
     const corner = (scope) => {
       const el = document.querySelector(`[data-editor-wheel-scope="${scope}"]`);
       if (!el) throw new Error(`placesOf: no ${scope} on the page`);
-      return box(el).slice(0, 2);
+      return el.hidden ? null : box(el).slice(0, 2);
     };
     return {
       scrolled, page: [scrollX, scrollY],
-      panel: corner("panel"), insertBar: corner("insert"),
+      panel: corner("panel"), rail: corner("rail"), insertBar: corner("insert"),
       canvases: [...document.querySelectorAll("[data-editor-viewport] canvas")].map(box),
     };
   });
@@ -1600,10 +1600,10 @@ const whiteOf = ({ data }) => {
   return n;
 };
 
-test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls nothing: the panel, the insert bar and the words stay where they are, typed in and left", async () => {
+test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls nothing: the panel, the rail, the insert bar and the words stay where they are, typed in and left", async () => {
   test.setTimeout(120_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const dpr = await dprOf();
   // Its line about 0.6 of the photo's width (0.2 to 0.8), so at 10× of the fit about six times
   // the photo's width at the fit: from where a pan can bring its start into the view to well
@@ -1629,7 +1629,14 @@ test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls not
   expect(Math.abs(zoomed.x - from), "its first letters in the view").toBeLessThan(40);
   expect(zoomed.x + zoomed.width, "its end past the view's right edge").toBeGreaterThan(view.x + view.width);
   const at = { x: zoomed.x + 0.02 * zoomed.width, y: zoomed.y + zoomed.height / 2 };
+  const bare = await placesOf();
+  expect(bare.panel, "nothing selected: no panel").toBeNull();
+  await backdoor("selectLayers", ["t"]);
+  await settled();
   const places = await placesOf();
+  expect(places.panel, "the text selected: its panel").not.toBeNull();
+  expect({ ...places, panel: null }, "nothing else moved as it came").toEqual(bare);
+  await still();
   // What is read of the stage: the view from the layers panel (where it is open) to the
   // floating panel, which shows the text's sections while it is typed in.
   const stage = { x: from - 100, y: view.y, width: places.panel[0] - 8 - (from - 100), height: view.height };
@@ -1660,6 +1667,8 @@ test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls not
     expect(drawn.max, "its words drawn while typed in, as before").toBe(0);
     await ctx.window.keyboard.press("Escape");
     await expect(editorOf("t")).toHaveCount(0);
+    await settled();
+    expect(await placesOf(), "left, selected still: nothing scrolled, nothing moved").toEqual(places);
   } finally {
     await caretHidden(false);
   }
@@ -1667,7 +1676,7 @@ test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls not
   const left = await shot(stage);
   const apart = difference(seen, left);
   note("21 left against before (RGB)", { ...(await placesOf()), mean: round(apart.mean, 4), max: apart.max, white: whiteOf(left) });
-  expect(await placesOf(), "left: nothing scrolled, nothing moved").toEqual(places);
+  expect(await placesOf(), "left and let go of: nothing scrolled, nothing moved").toEqual(bare);
   expect(apart.max, "left as it was").toBe(0);
 });
 
@@ -1694,7 +1703,7 @@ const MARKER_WAIT_MS = 10_000;
 
 test("22: a misspelt word typed in is not drawn in the accent over the canvas's words; the spellchecker's marker under it stays", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const dpr = await dprOf();
   await putLayers([text("t", { text: "Hello" })]);
   try {
@@ -1755,7 +1764,7 @@ test("22: a misspelt word typed in is not drawn in the accent over the canvas's 
 test("24: a text taken out while it is typed in (an agent's) and put back as it was: its editor up again with the document's words, and the canvas drawing them, typed or composed in", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const t = text("t", { text: "Hello", x: 0.5013, y: 0.4007 });
   const u = text("u", { text: "Other", x: 0.5, y: 0.8 });
   // Where the editor is moved to (its box's), as the canvas has it.
@@ -1831,7 +1840,7 @@ test("24: a text taken out while it is typed in (an agent's) and put back as it 
 test("25: the words of the text typed in changed by an agent: its editor keeps its own, and the canvas draws them, typed in or not; once it is left, the document's", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const t = text("t", { text: "Hello", x: 0.5, y: 0.4 });
   const u = text("u", { text: "Other", x: 0.5, y: 0.8 });
   try {

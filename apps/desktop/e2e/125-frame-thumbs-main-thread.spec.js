@@ -1,4 +1,4 @@
-// The artboard's panel draws a thumbnail of every template, and they must not hold
+// The frame's panel draws a thumbnail of every template, and they must not hold
 // the window meanwhile: none is read back from the GPU (each such read waits
 // for the GPU process on the main thread, and on the macOS CI machine they
 // added up to a minute in which a save stood still), and other work gets to
@@ -64,7 +64,7 @@ test.describe("Frame template thumbnails", () => {
         return drawImage.call(this, source, ...rest);
       };
     });
-    await openTool(window, "artboard");
+    await openTool(window, "frame");
     const cells = window.locator("[data-frame-template]");
     await expect(cells.first()).toBeVisible();
     const count = await cells.count();
@@ -84,7 +84,7 @@ test.describe("Frame template thumbnails", () => {
     expect(new Set(tasks).size).toBe(tasks.length);
 
     // The photo is in them: its blue in the middle of a plain info bar's.
-    const pixel = await cells.locator("img").first().evaluate((img) => {
+    const pixel = await window.locator('[data-frame-template="bar-id"] img').evaluate((img) => {
       const c = document.createElement("canvas");
       c.width = img.naturalWidth;
       c.height = img.naturalHeight;

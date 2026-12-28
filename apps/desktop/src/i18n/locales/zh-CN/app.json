@@ -11,7 +11,6 @@
     "schema": "图库损坏或结构暂不支持。请选择 Lightroom Classic 的 .lrcat 文件，或 Capture One、TrackCrate 图库。",
     "unavailable": "无法读取图库，请检查路径和剩余磁盘空间。",
     "changed": "图库已发生变化，请重新检查后再应用。",
-    "identity": "此图库与已保存的来源身份不符，或已从另一位置关联。",
     "copy": "请在图库外选择独立的存放位置。不会覆盖已有文件。",
     "incomplete": "导入未完成。已索引的照片可以复用，请重新检查。",
     "check": "检查变化",

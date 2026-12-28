@@ -10,7 +10,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, openEditorOn, openTool, insert, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait, expectSoundDocument, lacks,
+  launchApp, closeApp, openEditorOn, openTool, insertText, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait, expectSoundDocument, lacks,
 } = require("./helpers/app");
 const { putLayers } = require("./helpers/document");
 const { clickLightboxControl } = require("./helpers/lightbox");
@@ -149,16 +149,17 @@ async function overwrite() {
   return words;
 }
 
-// By the modal's own provider for tests, which writes the words on this computer.
+// Of a text put on the photo, whose place it takes. By the modal's own provider for tests, which
+// writes the words on this computer.
 async function addHandwriting(words) {
-  const before = (await rendered()).leaves.length;
-  await insert(ctx.window, "sticker");
-  await ctx.window.getByTestId("sticker-handwriting").click();
-  await ctx.window.getByTestId("handwriting-text-input").fill(words);
+  const { leaves: before } = await rendered();
+  await insertText(ctx.window, words);
+  await ctx.window.getByTestId("text-handwriting").click();
+  await expect(ctx.window.getByTestId("handwriting-text-input")).toHaveValue(words);
   await ctx.window.getByTestId("handwriting-generate").click();
   await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
   await ctx.window.getByTestId("handwriting-add").click();
-  await expect.poll(async () => (await rendered()).leaves.length).toBe(before + 1);
+  await expect.poll(async () => (await rendered()).leaves.map(({ type }) => type)).toEqual([...before.map(({ type }) => type), "image"]);
 }
 
 const bytesOf = (name) => fs.readFileSync(inDir(name));
@@ -326,7 +327,7 @@ test("a saved file is opened with its edit on its original, and written over as 
   await waitForEditor(ctx.window, { preview: true });
   await call("loadRecipe", { geometry: CUT, layers: [{ type: "text", text: "first", x: 0.5, y: 0.5 }] });
   await addHandwriting("ink");
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await call("applyFramePreset", "bar-id");
   await expect.poll(async () => (await rendered()).board.size.pad.bottom ?? 0).toBeGreaterThan(0);
   const was = await call("getDocument");
@@ -337,7 +338,7 @@ test("a saved file is opened with its edit on its original, and written over as 
 
   // As it was saved: the finished picture, nothing edited and nothing to overwrite with.
   const first = await press("pier-post.jpg");
-  expect(first).toMatchObject({ mode: "properties", page: null, panel: "image" });
+  expect(first).toMatchObject({ mode: "properties", page: null, panel: "photo" });
   await expect(ctx.window.locator(".editor-header-title")).toContainText("pier-post.jpg");
   await expect(ctx.window.locator(".editor-header-title")).not.toContainText("Edited");
   const now = await call("getDocument");
@@ -536,7 +537,7 @@ test("the author's name in its frame, changed in the profile since, is something
   try {
     await openPhoto("cove.jpg");
     await waitForEditor(ctx.window, { preview: true });
-    await openTool(ctx.window, "artboard");
+    await openTool(ctx.window, "frame");
     await call("applyFramePreset", "bar-id");
     await ctx.window.locator('[data-token="author"]').click();
     await expect.poll(nameIn).toBe("Ada Lovelace");
@@ -544,13 +545,13 @@ test("the author's name in its frame, changed in the profile since, is something
     await closeEditor(ctx.window);
 
     await press("cove-post.jpg");
-    await openTool(ctx.window, "artboard");
+    await openTool(ctx.window, "frame");
     await expect.poll(nameIn).toBe("Ada Lovelace");
     await expect(overwriteButton()).toBeDisabled();
     // The profile is read again as the frame's panel is come back to from Crop.
     await setAuthor("Grace Hopper");
     await openTool(ctx.window, "crop");
-    await openTool(ctx.window, "artboard");
+    await openTool(ctx.window, "frame");
     await expect.poll(nameIn).toBe("Grace Hopper");
     const before = bytesOf("cove-post.jpg");
     await expect(overwriteButton()).toBeEnabled();
@@ -854,7 +855,15 @@ test("a file closed while it is still written over opens again with the edit it 
 
 // ── With a depth, and with a LUT ─────────────────────────────────────────────
 
-const depthButton = (name) => ctx.window.getByRole("button", { name });
+// In the panel of the sticker that putHalfWay puts there: what makes the photo's depth, which
+// says whether there is one, and what clears it.
+const depthMake = () => ctx.window.getByTestId("depth-make");
+const depthClear = () => ctx.window.getByTestId("depth-clear");
+async function openDepth() {
+  await openTool(ctx.window, "none");
+  await call("selectLayers", ["behind"]);
+  await expect(depthMake()).toBeVisible();
+}
 const sticker = async (color) => `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: color } }).png().toBuffer()).toString("base64")}`;
 // A sticker over most of the photo, half way into its depth.
 async function putHalfWay() {
@@ -876,17 +885,20 @@ test("what was saved with the depth cleared is in front of the photo when it is 
   // Near on the right: half of the sticker is behind it.
   const ramp = Buffer.from(Array.from({ length: 64 * 64 }, (_, i) => (i % 64) * 4));
   await call("loadTestDepth", `data:image/png;base64,${(await sharp(ramp, { raw: { width: 64, height: 64, channels: 1 } }).png().toBuffer()).toString("base64")}`);
-  await openTool(ctx.window, "image");
-  await expect(depthButton(/Depth ready/)).toBeVisible();
-  await ctx.window.locator("[data-editor-section='Scene Depth']").getByRole("button", { name: "Clear" }).click();
-  await expect(depthButton(/Generate scene depth/)).toBeVisible();
+  await openDepth();
+  await expect(depthMake()).toHaveText("Regenerate");
+  await depthClear().click();
+  await expect(depthMake()).toHaveText("Generate");
+  await expect(depthClear()).toHaveCount(0);
   await saveAs("bay-post.jpg");
   expect((await rowOf(inDir("bay-post.jpg"))).recipe.render.maskKeys).toBeNull();
   await closeEditor(ctx.window);
 
   await press("bay-post.jpg");
   await expect(overwriteButton()).toBeDisabled();
-  await expect(depthButton(/Depth ready/)).toHaveCount(0);
+  await openDepth();
+  await expect(depthMake()).toHaveText("Generate");
+  await expect(depthClear()).toHaveCount(0);
   await saveAs("bay-again.jpg");
   expect(bytesOf("bay-again.jpg").equals(bytesOf("bay-post.jpg"))).toBe(true);
   await closeEditor(ctx.window);
@@ -898,9 +910,10 @@ test("what was saved behind the subject has the depth made for it as it is opene
   await openPhoto("reef.jpg");
   await waitForEditor(ctx.window, { preview: true });
   await putHalfWay();
-  await openTool(ctx.window, "image");
-  await depthButton(/Generate scene depth/).click();
-  await expect(depthButton(/Depth ready/)).toBeVisible({ timeout: 90_000 });
+  await openDepth();
+  await expect(depthMake()).toHaveText("Generate");
+  await depthMake().click();
+  await expect(depthMake()).toHaveText("Regenerate", { timeout: 90_000 });
   await saveAs("reef-post.jpg");
   expect((await rowOf(inDir("reef-post.jpg"))).recipe.render.maskKeys).not.toBeNull();
   await closeEditor(ctx.window);
@@ -909,11 +922,12 @@ test("what was saved behind the subject has the depth made for it as it is opene
 
   await press("reef-post.jpg");
   await saveAs("reef-again.jpg"); // waits for it
-  await expect(depthButton(/Depth ready/)).toBeVisible();
+  await openDepth();
+  await expect(depthMake()).toHaveText("Regenerate");
   expect(bytesOf("reef-again.jpg").equals(bytesOf("reef-post.jpg"))).toBe(true);
   await expect(overwriteButton()).toBeDisabled();
   // Another picture without it.
-  await ctx.window.locator("[data-editor-section='Scene Depth']").getByRole("button", { name: "Clear" }).click();
+  await depthClear().click();
   await expect(overwriteButton()).toBeEnabled();
   await overwrite();
   expect(bytesOf("reef-post.jpg").equals(bytesOf("reef-again.jpg"))).toBe(false);
