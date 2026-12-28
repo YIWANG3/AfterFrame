@@ -11,6 +11,7 @@ const { test, expect } = require("@playwright/test");
 const http = require("node:http");
 const sharp = require("sharp");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { lightbox } = require("./helpers/lightbox");
 const { captureElement } = require("./helpers/screenshot");
 
 const PARIS = [2.3522, 48.8566];
@@ -86,6 +87,18 @@ test.describe("Apple's map", () => {
     await window.mouse.move(x, y + 60, { steps: 6 });
     await window.mouse.up();
     await expect.poll(async () => (await mapState()).native.height).toBeGreaterThan(before + 40);
+    await expectUnderThePage();
+  });
+
+  test("a photo opened over the map covers it", async () => {
+    await jumpTo(PARIS, 13);
+    await expect.poll(async () => (await mapPixel())[3]).toBe(0);
+    await galleryCards(window).first().dblclick();
+    await expect(lightbox(window)).toBeVisible();
+    await expect.poll(async () => (await mapPixel())[3], { timeout: 10_000 }).toBe(255);
+    await window.keyboard.press("Escape");
+    await expect(lightbox(window)).toHaveCount(0);
+    await expect.poll(async () => (await mapPixel())[3]).toBe(0);
     await expectUnderThePage();
   });
 
