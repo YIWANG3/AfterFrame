@@ -5,6 +5,7 @@
 // of what is in the frame, the way back to the frame's panel.
 
 import { useTranslation } from "react-i18next";
+import { Brush } from "lucide-react";
 import PanelFooter from "../components/PanelFooter";
 import PanelHeader from "../components/PanelHeader";
 import ArtboardSection from "../components/frame/ArtboardSection";
@@ -14,6 +15,7 @@ import { useRememberTextStyle } from "../text/textStyleMemory";
 import FramePanel from "./FramePanel";
 import PhotoStyleSection from "./PhotoStyleSection";
 import SelectionSection from "./SelectionSection";
+import ToolRow from "./ToolRow";
 
 /**
  * @param {object} props
@@ -24,6 +26,8 @@ import SelectionSection from "./SelectionSection";
  *   layer: the node inspected (layer panel), in the numbers the panel shows; inspector:
  *     LayerInspector's other props (onPatchCoalesced, depth, elementOf, …)
  *   onOpenFrame(): of an element of the template, the frame's panel; null of any other
+ *   handwriting: { hint, onOpen(button) }, of a text of the user's own: its words by an AI's hand
+ *     instead (HandwritingModal); `hint`: what that takes, where this version lacks it, else null
  *   ownLook: ownLookOf it (text/textStyleMemory.js), of a text attached to the photo, whose look
  *     is kept for the next one; else null
  *   align, opacity: SelectionSection's, of a group or of two and more; null where the
@@ -38,6 +42,7 @@ export default function InspectPanel({
   layer = null,
   inspector = {},
   onOpenFrame = null,
+  handwriting = null,
   ownLook = null,
   align = null,
   opacity = null,
@@ -66,6 +71,15 @@ export default function InspectPanel({
         {panel === "photo" && photo && <div className="px-4 py-3"><PhotoStyleSection {...photo} /></div>}
         {panel === "layer" && (
           <>
+            {handwriting && (
+              <div className="px-4 pt-3">
+                <ToolRow
+                  testId="text-handwriting" icon={Brush} label={t("text.addHandwriting")}
+                  value={handwriting.hint && t("image.unavailable")} locked={!!handwriting.hint} hint={handwriting.hint}
+                  onOpen={handwriting.onOpen}
+                />
+              </div>
+            )}
             {layer?.type === "text" && <PresetStrip value={layer.preset} onPick={({ name, style }) => update(layer.id, { ...style, preset: name })} />}
             <LayerInspector layer={layer} {...inspector} />
           </>

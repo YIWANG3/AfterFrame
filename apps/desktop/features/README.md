@@ -60,7 +60,7 @@ How the host reads a manifest:
   (`electron/mcp/tools/app.js` builds its enum from the manifests).
 - A `layerSource` has a page of its own in the same card (`Page`, lazy), which
   the insert bar's Sticker opens: EditorOverlay mounts it with
-  `{ handwritingHint, libraryHint, onHandwriting(button), onPick(sticker), onBack() }`.
+  `{ onPick(sticker), onBack() }`.
 - `electron/mcp/tools/index.js` appends each manifest's `mcpTools` group
   (a module exporting `(ctx) => tools[]`, the shape of `mcp/tools/*.js`).
 - What two features (or a feature and the core) share stays in the host: the

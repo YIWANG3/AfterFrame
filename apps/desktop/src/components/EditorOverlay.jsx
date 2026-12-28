@@ -2240,7 +2240,7 @@ export default function EditorOverlay({
           centerX={stageCenterX(viewportSize)}
           isEnabled={canInsert}
           page={page}
-          stickersHint={handwritingHint && libraryHint}
+          stickersHint={libraryHint}
           imageHint={hintUnless(api.has("pickLayerImage"))}
           onText={insert.onText}
           onSticker={insert.onSticker}
@@ -2355,9 +2355,6 @@ export default function EditorOverlay({
                 ) : page === "stickers" ? (
                   <Suspense fallback={null}>
                     <stickerSource.Page
-                      handwritingHint={handwritingHint}
-                      libraryHint={libraryHint}
-                      onHandwriting={insert.handwriting.open}
                       onPick={insert.placeSticker}
                       onBack={() => card.back()}
                     />
@@ -2392,6 +2389,9 @@ export default function EditorOverlay({
                     }}
                     // What the template has leads back to the frame, as its row is under that.
                     onOpenFrame={inspectedLayer && elementEdits.elementOf(inspectedLayer.id) ? () => setSelectedIds(new Set([FRAME_ID])) : null}
+                    // A text of the user's own, not one of the template's.
+                    handwriting={inspectedLayer?.type === "text" && !elementEdits.elementOf(inspectedLayer.id)
+                      ? { hint: handwritingHint, onOpen: (button) => insert.handwriting.open(button, inspectedLayer) } : null}
                     ownLook={inspectedLayer && ownLookOf(edit.doc, inspectedLayer.id, contextOf(edit.doc))}
                     {...selectionEdits}
                   />
@@ -2449,7 +2449,7 @@ export default function EditorOverlay({
       </div>
 
       {insert.handwriting.isOpen && (
-        <HandwritingModal key={openingKey} onAdd={insert.placeHandwriting} onClose={insert.handwriting.close} />
+        <HandwritingModal key={openingKey} words={insert.handwriting.words} onAdd={insert.placeHandwriting} onClose={insert.handwriting.close} />
       )}
 
       {compareState?.afterPath && comparedWith ? (

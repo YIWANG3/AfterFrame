@@ -410,8 +410,8 @@ const peopleOpen = {
 async function inHandwriting() {
   await inLibrary();
   await inEditor(handwritingDemo().photo);
-  await click(insertButton("sticker"));
-  await click(byTestId("sticker-handwriting"));
+  await click(insertButton("text"));
+  await click(byTestId("text-handwriting"));
   await waitFor(byTestId("handwriting-text-input"));
 }
 

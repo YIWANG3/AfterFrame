@@ -11,6 +11,7 @@ vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: () => fonts.load(), 
 
 import { useLayer } from "../../../ui/layers";
 import { photoOf, setNodeFields } from "../doc/commands";
+import { placeIn } from "../doc/nodeTree";
 import { drawnPath } from "../doc/pictures";
 import { opened } from "../doc/testing/edit";
 import { stubbedDocument } from "../doc/testing/todaysFrame";
@@ -28,7 +29,7 @@ class Button {
 }
 const TEXT = new Button("insert-text");
 const FRAME = new Button("insert-frame");
-const ROW = new Button("sticker-handwriting", true);
+const ROW = new Button("text-handwriting", true);
 const LEAF = { path: "/stickers/leaf.png", width: 300, height: 200, name: "Leaf" };
 const INK = "data:image/png;base64,AA";
 const WRITTEN = { dataUrl: INK, natural: { w: 90, h: 40 }, name: "hi", handwriting: { rawPath: "/h/raw.png" } };
@@ -283,10 +284,40 @@ describe("handwriting's dialog", () => {
     expect(insert.handwriting.isOpen).toBe(false);
   });
 
+  // Asked for from a text's panel, which is of the one there is.
+  const written = (text) => ({ ...WRITTEN, handwriting: { ...WRITTEN.handwriting, text } });
+  const asked = (words) => {
+    show();
+    does(({ onText }) => onText(TEXT));
+    const [{ id }] = added();
+    h.command((doc) => setNodeFields(doc, id, { ...(words && { text: words }), anchor: { u: 0.2, v: 0.7 }, rotation: 30 }));
+    does(({ handwriting }) => handwriting.open(ROW, placeIn(h.live.doc, id).node));
+    return id;
+  };
+  const onPhoto = () => photoOf(h.live.doc).children;
+
+  it.each([
+    ["the words it starts from", "good\nmorning", "good morning", "good morning"],
+    ["any, of a text nobody wrote in", null, "", "good night"],
+  ])("takes the place of its text with %s, in one step", (_name, words, startsFrom, made) => {
+    const id = asked(words);
+    expect(insert.handwriting.words).toBe(startsFrom);
+    const { index } = h;
+    does(({ placeHandwriting }) => placeHandwriting(written(made)));
+    expect(onPhoto()).toEqual([expect.objectContaining({ type: "image", anchor: { u: 0.2, v: 0.7 }, rotation: 30 })]);
+    expect([h.index - index, [...selectedIds], onPhoto()[0].id === id]).toEqual([1, [onPhoto()[0].id], false]);
+  });
+
+  it("is one more, in the middle, with other words than its text's", () => {
+    const id = asked("good morning");
+    does(({ placeHandwriting }) => placeHandwriting(written("good night")));
+    expect(onPhoto()).toEqual([expect.objectContaining({ id, text: "good morning" }), expect.objectContaining({ type: "image", anchor: MIDDLE })]);
+  });
+
   const KEYS = "keydown";
   const POINTER = "pointerdown";
   const [WORDS, BODY, SEARCH] = [new Button("handwriting-text-input"), new Button("body"), new Button("search", true)];
-  const BACK = [["hand", "sticker-handwriting", { byKeys: true }]];
+  const BACK = [["hand", "text-handwriting", { byKeys: true }]];
   it.each([
     ["asked for and closed by the keys gives them back to its row", KEYS, WORDS, KEYS, BACK],
     ["does too where nothing has them", KEYS, BODY, KEYS, BACK],

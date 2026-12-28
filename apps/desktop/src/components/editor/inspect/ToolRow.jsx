@@ -1,4 +1,4 @@
-// A row of a panel that opens something else (the stickers page's handwriting): its name, what
+// A row of a panel that opens something else (a text's handwriting): its name, what
 // is on now where it says, and a chevron. `onOpen` is given the button, for the editor to tell a
 // press of the keys from a click and to give it the focus back (docs/focus-design.md).
 //
