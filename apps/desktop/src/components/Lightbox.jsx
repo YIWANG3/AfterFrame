@@ -23,6 +23,8 @@ import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
+import { reachesOut, scrolledView } from "./lightbox/trackpadSwipe";
+import useTrackpadSwipe from "./lightbox/useTrackpadSwipe";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
@@ -667,6 +669,27 @@ export default function Lightbox({
     };
   }, [naturalSize, open]);
 
+  // A Mac's trackpad has the pinch to zoom with, so two fingers scrolling do
+  // what they do in Photos.
+  const trackpad = useTrackpadSwipe({
+    open,
+    canMove: () => {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      return Boolean(rect && viewRef.current && logicalSizeRef.current) && reachesOut(viewRef.current, logicalSizeRef.current, rect);
+    },
+    pan: (event) => {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect || !viewRef.current || !logicalSizeRef.current) return;
+      applyView(scrolledView(viewRef.current, logicalSizeRef.current, rect, event));
+    },
+    pull: motion.pull,
+    letGo: motion.letGo,
+    onDown: () => (onEscape ?? motion.close)(),
+    onUp: () => { if (info && !showInfo && !proofMode) onToggleInfo?.(); },
+  });
+  const trackpadScrolled = useEffectEvent(trackpad.scrolled);
+  const trackpadPinched = useEffectEvent(trackpad.pinched);
+
   useEffect(() => {
     if (!open) return undefined;
     const viewport = viewportRef.current;
@@ -674,6 +697,8 @@ export default function Lightbox({
 
     function handleWheel(event) {
       event.preventDefault();
+      if (event.ctrlKey) trackpadPinched();
+      else if (trackpadScrolled(event)) return;
       const current = viewRef.current;
       if (!current || !naturalSize) return;
       const rect = viewport.getBoundingClientRect();
