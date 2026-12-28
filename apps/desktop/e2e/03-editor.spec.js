@@ -45,9 +45,14 @@ test.describe("Editor functional", () => {
     await expect(window.locator('[data-editor-panel="layer"] [data-editor-section="Presets"]').getByText("Presets", { exact: true })).toBeVisible();
 
     await expect(button("sticker")).toHaveAttribute("aria-pressed", "false");
-    await insert(window, "sticker");
-    await expect(window.locator('[data-editor-panel="stickers"]').getByPlaceholder("Search stickers…")).toBeVisible();
-    await expect(button("sticker")).toHaveAttribute("aria-pressed", "true");
+    if (lacks("stickerExtract")) {
+      await expect(button("sticker")).toHaveAttribute("aria-disabled", "true");
+    } else {
+      await insert(window, "sticker");
+      await expect(window.locator('[data-editor-panel="stickers"]').getByPlaceholder("Search stickers…")).toBeVisible();
+      await expect(button("sticker")).toHaveAttribute("aria-pressed", "true");
+    }
+    const before = await panelOf(window);
 
     // The picker cancelled: everything is as it was.
     await app.evaluate(({ dialog }) => {
@@ -59,7 +64,7 @@ test.describe("Editor functional", () => {
     });
     await insert(window, "image");
     await expect.poll(() => app.evaluate(() => globalThis.pickers)).toEqual(["Choose a picture"]);
-    expect(await panelOf(window)).toBe("stickers");
+    expect(await panelOf(window)).toBe(before);
 
     await button("shape").click();
     await expect(window.locator("[data-shape-menu] [role='menuitem']")).toHaveText(["Rectangle", "Ellipse", "Triangle", "Polygon", "Star", "Line", "Arrow", "Overlay"]);
@@ -72,6 +77,7 @@ test.describe("Editor functional", () => {
   test("the rail by the panel opens each of the photo's tools, and is pressed where that is open", async () => {
     const buttons = window.locator("[data-photo-rail] button");
     await expect(buttons).toHaveText(["Crop", "Frame", ...(lacks("lut") ? [] : ["LUT"]), "Cut Out", "Repaint", "Split"]);
+    await openTool(window, "none");
     // What this build lacks is greyed there.
     for (const key of ["crop", "frame", ...(lacks("lut") ? [] : ["lut"]), ...(lacks("stickerExtract") ? [] : ["cutout"]), "repaint", "split"]) {
       await window.getByTestId(`tool-${key}`).click();
