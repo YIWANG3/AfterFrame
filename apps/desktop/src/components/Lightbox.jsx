@@ -3,7 +3,7 @@ import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
-import { buildLightboxSources, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, opensOnThumbnail, resolveLightboxLogicalSize } from "./lightboxView";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../utils/wheelZoom";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
@@ -285,7 +285,7 @@ export default function Lightbox({
   const [loadState, setLoadState] = useState("loading");
   const [showLoadingText, setShowLoadingText] = useState(false);
   const [sourceIndex, setSourceIndex] = useState(0);
-  const [pagedRawId, setPagedRawId] = useState(null);
+  const [thumbnailRawId, setThumbnailRawId] = useState(null);
   // The original the GPU layer couldn't draw; an <img> shows it.
   const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
@@ -307,9 +307,11 @@ export default function Lightbox({
     enabled: open && !deferDetail,
     catalogKey,
   });
-  // Keep a paged RAW's thumbnail mounted while its cached HD decodes on
-  // keyup. Replacing the base would leave a blank frame and reset zoom.
-  const layerRawHd = previewOnly || (pagedRawId != null && pagedRawId === currentItem?.asset_id);
+  // A RAW that came up on its thumbnail keeps it as the base while it is
+  // open, whether the HD comes on keyup, on demand, or with a refreshed row
+  // of the gallery. Replacing the base would leave a blank frame.
+  const onThumbnail = opensOnThumbnail(currentItem, { previewOnly });
+  const layerRawHd = onThumbnail || (thumbnailRawId != null && thumbnailRawId === currentItem?.asset_id);
   const { baseSources: sources, detailPath } = useMemo(
     () => buildLightboxSources(currentItem, { onDemandHd, layerRawHd }),
     [currentItem, onDemandHd, layerRawHd],
@@ -598,7 +600,7 @@ export default function Lightbox({
     setLoadState("loading");
     setShowLoadingText(false);
     setSourceIndex(0);
-    setPagedRawId(previewOnly && currentItem?.asset_type === "raw" ? currentItem.asset_id : null);
+    setThumbnailRawId(onThumbnail ? currentItem.asset_id : null);
     activePointerIdRef.current = null;
     setDragging(false);
   });
@@ -614,7 +616,7 @@ export default function Lightbox({
   useEffect(() => {
     if (!open) {
       setMonochrome(false);
-      setPagedRawId(null);
+      setThumbnailRawId(null);
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
@@ -629,17 +631,22 @@ export default function Lightbox({
     resetImageState();
   }, [open, currentItem?.asset_id, currentItem?.image_path, currentItem?.image_preview_path, currentItem?.raw_preview_path]);
 
-  // A RAW whose thumbnail is missing or corrupt shows the error until its
-  // on-demand HD lands. There is no base view for the HD to join as the detail
-  // layer, so it becomes the base instead.
+  // The thumbnail can also come after the RAW was opened: one still importing.
   useEffect(() => {
-    if (!onDemandHd || loadState !== "error") return;
+    if (open && onThumbnail) setThumbnailRawId(currentItem.asset_id);
+  }, [open, onThumbnail, currentItem?.asset_id]);
+
+  // A RAW whose thumbnail is missing or corrupt shows the error until its HD
+  // lands, on demand or with a refreshed row. There is no base view for the HD
+  // to join as the detail layer, so it becomes the base instead.
+  useEffect(() => {
+    if (!rawHd || loadState !== "error") return;
     if (failedItemRef.current !== currentItem?.asset_id) return;
-    const next = sources.indexOf(onDemandHd);
+    const next = sources.indexOf(rawHd);
     if (next <= sourceIndex) return;
     setSourceIndex(next);
     setLoadState("loading");
-  }, [onDemandHd, loadState, sources, sourceIndex, currentItem?.asset_id]);
+  }, [rawHd, loadState, sources, sourceIndex, currentItem?.asset_id]);
 
   useEffect(() => () => {
     if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
