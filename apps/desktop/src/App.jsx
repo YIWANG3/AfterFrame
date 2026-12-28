@@ -894,7 +894,7 @@ export default function App() {
       pushToast?.({
         title: partial ? tNav("activity.importPartial") : t("importSourceGone", { name: fileName(folder) || folder }),
         message: partial || failed.length > 1
-          ? t("importSourcesRetry", { names: failed.map((path) => fileName(path) || path).join(" · ") })
+          ? t(partial ? "importPartialRetry" : "importSourcesRetry", { names: failed.map((path) => fileName(path) || path).join(" · ") })
           : t("importSourceGoneMsg"),
         ttl: 15_000,
         tone: "error",

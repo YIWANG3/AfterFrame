@@ -33,7 +33,7 @@ function enrichmentJob({ jobId }) {
   return ["run-enrichment-job", "--job-id", String(jobId)];
 }
 
-function importJob({ jobId, mode, rawDirs, imageDirs, generateHd, respectTombstones, analyzeColors }) {
+function importJob({ jobId, mode, rawDirs, imageDirs, generateHd, respectTombstones, rescan, analyzeColors }) {
   const argv = ["run-import-job", "--job-id", String(jobId), "--mode", String(mode)];
   // HD (2000px) previews are opt-in — Settings ▸ Library. Off by default.
   if (generateHd === true) argv.push("--generate-hd");
@@ -42,6 +42,9 @@ function importJob({ jobId, mode, rawDirs, imageDirs, generateHd, respectTombsto
   // user removed from the catalog but left on disk. Manual imports omit this
   // so an explicit re-import clears the tombstone.
   if (respectTombstones === true) argv.push("--respect-tombstones");
+  // Folders the library already knows, gone over again ("images" or "all"),
+  // not picked for this import: a deleted one is no news (#789).
+  pushIf(argv, "--rescan", rescan);
   pushEach(argv, "--raw-dir", rawDirs);
   pushEach(argv, "--image-dir", imageDirs);
   return argv;

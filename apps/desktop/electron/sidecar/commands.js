@@ -494,6 +494,12 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       for (const p of paths) argv.push("--path", String(p));
       return callJson(argv).then((rows) => rows || []);
     },
+    // Folders the user took out of the library: imports stop going over them.
+    forgetRoots(paths) {
+      const argv = ["forget-roots"];
+      for (const p of paths) argv.push("--path", String(p));
+      return callJson(argv);
+    },
 
     // ── Collections ──────────────────────────────────────────────────────
     listCollections() {

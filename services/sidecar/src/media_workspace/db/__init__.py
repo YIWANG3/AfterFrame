@@ -74,6 +74,7 @@ from .colors import get_asset_colors
 from .core import connect, init_db, set_catalog_path
 from .detail import asset_detail
 from .edit_recipes import drop_edit_recipe, gc_edit_assets, get_edit_recipe, list_edit_outputs, store_edit_recipe
+from .folders import forget_image_roots
 from .jobs import (
     create_job,
     get_job,

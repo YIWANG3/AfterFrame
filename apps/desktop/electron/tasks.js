@@ -241,6 +241,7 @@ function createTaskStarters({
         // Auto imports (watched dirs live + catch-up) respect tombstones; a
         // manual re-import is the user's way to clear one.
         respectTombstones: options?.auto === true,
+        rescan: options?.rescan,
       }));
       return row;
     });
