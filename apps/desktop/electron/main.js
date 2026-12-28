@@ -70,6 +70,7 @@ const { createHost, createServices } = require("./host");
 const { claimSingleInstance, launchPaths } = require("./singleInstance");
 const { createLocale } = require("./locale");
 const { createUiScale } = require("./uiScale");
+const { handleNumpadZoom } = require("./numpadZoom");
 const { loadDevEnv } = require("./devEnv");
 const clipboardIpc = require("./ipc/clipboard");
 const { createUpdater } = require("./updater");
@@ -178,7 +179,9 @@ const t = () => makeT(locale.current());
 const uiScale = createUiScale({ ipcMain, readAppSettings, updateAppSettings, getWindows: () => BrowserWindow.getAllWindows() });
 app.on("browser-window-created", (_event, window) => {
   window.webContents.on("did-finish-load", () => uiScale.applyTo(window));
-  window.webContents.on("before-input-event", (event, input) => uiScale.handleNumpad(event, input));
+  window.webContents.on("before-input-event", (event, input) => (
+    handleNumpadZoom(event, input, (action) => window.webContents.send("workspace:menu-action", action))
+  ));
 });
 
 const readCatalogSettings = (catalogPath = catalog.path()) => settingsStore.readCatalogSettings(catalogPath);

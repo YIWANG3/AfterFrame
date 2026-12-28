@@ -2,13 +2,11 @@
 // every panel, list and font follows without a second set of sizes in the
 // components. The main process owns it like the locale (persisted in
 // settings.json as `uiScale`), applies it to each window once its page has
-// loaded, and answers the renderer's Settings row. The View menu's Zoom In /
-// Zoom Out / Actual Size (rebindable, shared/shortcuts.mjs) step it.
+// loaded, and answers the renderer's Settings row. View ▸ Interface Scale
+// steps it (no keys until the user gives it some, shared/shortcuts.mjs).
 
 const UI_SCALES = [0.8, 0.9, 1, 1.1, 1.25];
 const DEFAULT_UI_SCALE = 1;
-
-const NUMPAD_STEPS = { NumpadAdd: 1, NumpadSubtract: -1, Numpad0: 0 };
 
 const normalize = (value) => (UI_SCALES.includes(Number(value)) ? Number(value) : DEFAULT_UI_SCALE);
 
@@ -31,8 +29,7 @@ function createUiScale({ ipcMain, readAppSettings, updateAppSettings, getWindows
     return current;
   }
 
-  // ⌘= / ⌘- / ⌘0 (Ctrl elsewhere), like VS Code: one notch along UI_SCALES
-  // (staying put at either end), or back to 100% for 0.
+  // One notch along UI_SCALES (staying put at either end), or back to 100% for 0.
   function step(direction) {
     if (!direction) return setUiScale(DEFAULT_UI_SCALE);
     const index = UI_SCALES.indexOf(current);
@@ -40,22 +37,10 @@ function createUiScale({ ipcMain, readAppSettings, updateAppSettings, getWindows
     return next === current ? Promise.resolve(current) : setUiScale(next);
   }
 
-  // The number pad's + / - / 0 with ⌘ (Ctrl): a menu item carries one
-  // accelerator, so the menu has the main row and these are caught here.
-  function handleNumpad(event, input, platform = process.platform) {
-    if (input.type !== "keyDown") return;
-    const mod = platform === "darwin" ? input.meta : input.control;
-    if (!mod || input.alt || input.shift) return;
-    const direction = NUMPAD_STEPS[input.code];
-    if (direction === undefined) return;
-    event.preventDefault();
-    void step(direction);
-  }
-
   ipcMain.handle("app:get-ui-scale", () => current);
   ipcMain.handle("app:set-ui-scale", (_event, value) => setUiScale(value));
 
-  return { current: () => current, applyTo, setUiScale, step, handleNumpad };
+  return { current: () => current, applyTo, setUiScale, step };
 }
 
 module.exports = { createUiScale, UI_SCALES, DEFAULT_UI_SCALE };

@@ -624,7 +624,10 @@
         "reveal": "Show in Finder",
         "delete": "Remove from Library",
         "trash": "Move to Trash…",
-        "deleteRejected": "Delete Rejected Photos…"
+        "deleteRejected": "Delete Rejected Photos…",
+        "zoomIn": "Zoom In",
+        "zoomOut": "Zoom Out",
+        "actualSize": "Actual Size"
       },
       "folder": {
         "addToTarget": "Add to Target Collection",
@@ -647,9 +650,9 @@
         "thumbLarger": "Larger Thumbnails",
         "thumbSmaller": "Smaller Thumbnails",
         "refresh": "Refresh",
-        "zoomIn": "Zoom in (interface scale)",
-        "zoomOut": "Zoom out (interface scale)",
-        "zoomReset": "Actual size (interface scale 100%)",
+        "zoomIn": "Larger Interface",
+        "zoomOut": "Smaller Interface",
+        "zoomReset": "Interface Scale 100%",
         "fullscreen": "Toggle Full Screen"
       },
       "app": {
