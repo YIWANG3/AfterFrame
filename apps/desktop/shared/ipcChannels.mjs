@@ -297,6 +297,7 @@ export const CORE_IPC_METHODS = [
   ["nativeVideoClose", "app:native-video-close", 1],
   ["largeImageOpen", "app:large-image-open", 1],
   ["largeImageCancel", "app:large-image-cancel", 1],
+  ["largeImageHeadroom", "app:large-image-headroom", 0],
   ["toggleVideoFullscreen", "app:video-fullscreen", 0],
   ["restoreVideoFullscreen", "app:video-fullscreen-restore", 0],
   ["videoKeyframes", "app:video-keyframes", 2],

@@ -12,6 +12,13 @@
 // Display P3 or Adobe RGB photo keeps its colours on a screen that has them;
 // the compositor converts for one that hasn't.
 const COLOR_SPACE = "display-p3";
+// An HDR photo is brighter than white in places: up to `peak` times (SDR white
+// is 1). Its texture holds it divided by the peak, in ten bits a channel, which
+// takes the room of an SDR photo's and is no coarser at that peak; nothing is kept over MAX_PEAK, more than any Mac shows.
+// The canvas is in half floats, where more than 1 is brighter than white.
+const HDR_TEXTURE = "rgb10a2unorm", HDR_CANVAS = "rgba16float";
+const MAX_PEAK = 16;
+const encoded = (light) => 1.055 * light ** (1 / 2.4) - 0.055;   // sRGB's curve, carried on past 1
 // The reduced copy's long edge is at least this.
 const REDUCED_EDGE = 2048;
 const MAX_LOSSES = 2;
@@ -32,7 +39,7 @@ export function reductionFor(longEdge) {
 }
 
 const VERTEX = `
-struct Uniforms { rect: vec4f, matrix: vec4f, origin: vec2f, view: vec2f, taps: f32 };
+struct Uniforms { rect: vec4f, matrix: vec4f, origin: vec2f, view: vec2f, taps: f32, scale: f32, peak: f32, headroom: f32 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var s: sampler;
 struct Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f };
@@ -69,6 +76,27 @@ const AVERAGED = `${VERTEX}
 const MIPMAPPED = `${VERTEX}
 @group(0) @binding(2) var photo: texture_2d<f32>;
 @fragment fn fragment(v: Vertex) -> @location(0) vec4f { return vec4f(textureSample(photo, s, v.uv).rgb, 1.0); }`;
+// The same for an HDR photo: divided by its peak going in, and coming out no
+// brighter than the display goes (headroom). What it can't show is not cut off
+// but bent in, so the brightest there is meets the display's. That starts at the
+// photo's white, or at half of what a display shows that goes less than twice
+// as bright; below it nothing changes.
+const HDR_FROM_FRAME = FROM_FRAME.replace("return vec4f(", "return vec4f(1.0 / u.scale * ");
+const onDisplay = (code) => `${code.replace("@fragment fn fragment(v: Vertex) -> @location(0) vec4f {", "fn stored(v: Vertex) -> vec4f {")}
+fn decoded(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
+fn encoded(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
+@fragment fn fragment(v: Vertex) -> @location(0) vec4f {
+  let colour = stored(v).rgb * u.scale;
+  let light = decoded(colour);
+  let brightest = max(light.r, max(light.g, light.b));
+  let knee = min(1.0, u.headroom / 2.0);
+  if (u.peak <= u.headroom || brightest <= knee) { return vec4f(colour, 1.0); }
+  let room = u.headroom - knee;
+  let over = (brightest - knee) / room;
+  let most = (u.peak - knee) / room;
+  let bent = knee + room * over * (1.0 + over / (most * most)) / (1.0 + over);
+  return vec4f(encoded(light * bent / brightest), 1.0);
+}`;
 
 // ── the device, one for the page ──
 
@@ -92,14 +120,30 @@ async function createGpu() {
       primitive: { topology: "triangle-strip" },
     });
   };
+  let hdr = null;
   const gpu = {
-    device, format, lost: false, maxEdge: adapter.limits.maxTextureDimension2D,
+    device, lost: false, maxEdge: adapter.limits.maxTextureDimension2D,
     sampler: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" }),
-    frameToPhoto: pipeline(FROM_FRAME, "rgba8unorm"),
-    averagedToTexture: pipeline(AVERAGED, "rgba8unorm"),
-    averagedToCanvas: pipeline(AVERAGED, format),
-    mipmappedToTexture: pipeline(MIPMAPPED, "rgba8unorm"),
-    mipmappedToCanvas: pipeline(MIPMAPPED, format),
+    sdr: {
+      texture: "rgba8unorm", canvas: { format },
+      frameToPhoto: pipeline(FROM_FRAME, "rgba8unorm"),
+      averagedToTexture: pipeline(AVERAGED, "rgba8unorm"),
+      averagedToCanvas: pipeline(AVERAGED, format),
+      mipmappedToTexture: pipeline(MIPMAPPED, "rgba8unorm"),
+      mipmappedToCanvas: pipeline(MIPMAPPED, format),
+    },
+    // Made for the first photo that needs it.
+    get hdr() {
+      hdr ||= {
+        texture: HDR_TEXTURE, canvas: { format: HDR_CANVAS, toneMapping: { mode: "extended" } },
+        frameToPhoto: pipeline(HDR_FROM_FRAME, HDR_TEXTURE),
+        averagedToTexture: pipeline(AVERAGED, HDR_TEXTURE),
+        averagedToCanvas: pipeline(onDisplay(AVERAGED), HDR_CANVAS),
+        mipmappedToTexture: pipeline(MIPMAPPED, HDR_TEXTURE),
+        mipmappedToCanvas: pipeline(onDisplay(MIPMAPPED), HDR_CANVAS),
+      };
+      return hdr;
+    },
     failed: new Set(),   // painters to tell when the device goes or a draw is refused
   };
   const fail = () => { for (const listener of [...gpu.failed]) listener(); };
@@ -117,22 +161,25 @@ export function acquireGpu() {
 
 // ── one photo ──
 
-// image: {frame, width, height, orientation}, the frame now this painter's to
-// close. onFail: nothing more will be drawn. Throws when it can't even start;
+// image: {frame, width, height, orientation, peak}, the frame now this painter's
+// to close; peak over 1 is an HDR photo. onFail: nothing more will be drawn. Throws when it can't even start;
 // prepare() before draw().
 export function createPainter(gpu, canvas, image, onFail) {
   const { device } = gpu;
   if (Math.max(image.width, image.height) > gpu.maxEdge) throw new Error("larger than the GPU takes");
   const context = canvas.getContext("webgpu");
   if (!context) throw new Error("no WebGPU canvas");
-  context.configure({ device, format: gpu.format, colorSpace: COLOR_SPACE, alphaMode: "premultiplied" });
+  const peak = Math.min(MAX_PEAK, image.peak || 1);
+  const how = peak > 1 ? gpu.hdr : gpu.sdr;
+  const scale = peak > 1 ? encoded(peak) : 1;
+  context.configure({ device, ...how.canvas, colorSpace: COLOR_SPACE, alphaMode: "premultiplied" });
 
   const turned = image.orientation >= 5;
   const shown = { width: turned ? image.height : image.width, height: turned ? image.width : image.height };
   const [a, b, c, d, x, y] = ORIENTATIONS[image.orientation] || ORIENTATIONS[1];
   const reduction = reductionFor(Math.max(shown.width, shown.height));
   const buffers = [];
-  let photo = null, reduced = null, done = false;
+  let photo = null, reduced = null, done = false, headroom = MAX_PEAK;
 
   function buffer() {
     const made = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -141,7 +188,7 @@ export function createPainter(gpu, canvas, image, onFail) {
   }
   const uniforms = buffer();
   function write(target, rect, view, taps) {
-    device.queue.writeBuffer(target, 0, new Float32Array([...rect, a, b, c, d, x, y, ...view, taps, 0, 0, 0]));
+    device.queue.writeBuffer(target, 0, new Float32Array([...rect, a, b, c, d, x, y, ...view, taps, scale, peak, headroom]));
   }
   function pass(encoder, view, pipeline, uniform, resource, clear) {
     const p = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", clearValue: clear, storeOp: "store" }] });
@@ -160,13 +207,13 @@ export function createPainter(gpu, canvas, image, onFail) {
   // than failing.
   async function prepare() {
     photo = device.createTexture({
-      size: [shown.width, shown.height], format: "rgba8unorm",
+      size: [shown.width, shown.height], format: how.texture,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
     const size = { width: Math.ceil(shown.width / reduction), height: Math.ceil(shown.height / reduction) };
     const levels = 1 + Math.floor(Math.log2(Math.max(size.width, size.height)));
     reduced = device.createTexture({
-      size: [size.width, size.height], format: "rgba8unorm", mipLevelCount: levels,
+      size: [size.width, size.height], format: how.texture, mipLevelCount: levels,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
     });
     const levelView = (level) => reduced.createView({ baseMipLevel: level, mipLevelCount: 1 });
@@ -174,13 +221,13 @@ export function createPainter(gpu, canvas, image, onFail) {
     const encoder = device.createCommandEncoder();
     const upright = buffer();
     write(upright, [0, 0, shown.width, shown.height], [shown.width, shown.height], 1);
-    pass(encoder, photo.createView(), gpu.frameToPhoto, upright, device.importExternalTexture({ source: image.frame, colorSpace: COLOR_SPACE }), CLEAR);
+    pass(encoder, photo.createView(), how.frameToPhoto, upright, device.importExternalTexture({ source: image.frame, colorSpace: COLOR_SPACE }), CLEAR);
     for (let level = 0; level < levels; level++) {
       const w = edge(size.width, level), h = edge(size.height, level), uniform = buffer();
       // Each sample is the mean of four pixels already.
       write(uniform, [0, 0, w, h], [w, h], reduction / 2);
-      if (level === 0) pass(encoder, levelView(0), gpu.averagedToTexture, uniform, photo.createView(), CLEAR);
-      else pass(encoder, levelView(level), gpu.mipmappedToTexture, uniform, levelView(level - 1), CLEAR);
+      if (level === 0) pass(encoder, levelView(0), how.averagedToTexture, uniform, photo.createView(), CLEAR);
+      else pass(encoder, levelView(level), how.mipmappedToTexture, uniform, levelView(level - 1), CLEAR);
     }
     const level = levels - 1 - Math.min(levels - 1, 5);   // at most 63 pixels across
     const w = edge(size.width, level), h = edge(size.height, level);
@@ -189,6 +236,7 @@ export function createPainter(gpu, canvas, image, onFail) {
     device.queue.submit([encoder.finish()]);
     await probe.mapAsync(GPUMapMode.READ);
     const bytes = new Uint8Array(probe.getMappedRange());
+    // Colour only: the last byte is the transparency's, or in ten bits part of it.
     const seen = bytes.some((value, i) => i % 4 !== 3 && i % 256 < w * 4 && value > 0);
     probe.destroy();
     image.frame.close();
@@ -205,7 +253,7 @@ export function createPainter(gpu, canvas, image, onFail) {
       [canvas.width, canvas.height], Math.min(reduction, Math.max(1, Math.ceil(ratio - 0.01))));
     const small = ratio >= reduction;
     const encoder = device.createCommandEncoder();
-    pass(encoder, context.getCurrentTexture().createView(), small ? gpu.mipmappedToCanvas : gpu.averagedToCanvas, uniforms,
+    pass(encoder, context.getCurrentTexture().createView(), small ? how.mipmappedToCanvas : how.averagedToCanvas, uniforms,
       (small ? reduced : photo).createView(), CLEAR);
     device.queue.submit([encoder.finish()]);
   }
@@ -230,6 +278,15 @@ export function createPainter(gpu, canvas, image, onFail) {
   gpu.failed.add(fail);
   return {
     prepare,
+    hdr: peak > 1,
+    // How bright the display goes, in whites. True when that changes the picture.
+    setHeadroom(value) {
+      const next = Math.min(MAX_PEAK, Math.max(1, value || 1));
+      if (Math.abs(next / headroom - 1) < 0.02) return false;
+      const bent = Math.min(next, headroom) < peak;
+      headroom = next;
+      return bent;
+    },
     draw(rect) { try { draw(rect); } catch { fail(); } },
     destroy,
   };

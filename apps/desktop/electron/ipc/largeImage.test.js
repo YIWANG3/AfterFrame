@@ -4,7 +4,7 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const { register, textureInfo } = require("./largeImage");
 
-const IMAGE = { surface: Buffer.alloc(8), width: 6000, height: 4000, orientation: 6, layout: 1, profile: 0, codedWidth: 6000, codedHeight: 4000 };
+const IMAGE = { surface: Buffer.alloc(8), width: 6000, height: 4000, orientation: 6, layout: 1, profile: 0, codedWidth: 6000, codedHeight: 4000, hdr: false, peak: 1 };
 
 // A decoder that answers when told to, and a sharedTexture that keeps count.
 function setup({ allow = async () => true, platform = "darwin", arch = "arm64", loadAddon, send = async () => {}, addonPath = "large-image.node" } = {}) {
@@ -13,6 +13,7 @@ function setup({ allow = async () => true, platform = "darwin", arch = "arm64", 
   const addon = {
     decode: (request) => new Promise((resolve, reject) => decoding.push({ request, resolve, reject })),
     release: (surface) => released.push(surface),
+    headroom: (window) => (window.toString() === "the window" ? 3.2 : 0),
   };
   const sharedTexture = {
     importSharedTexture: ({ textureInfo: info, allReferencesReleased }) => {
@@ -24,6 +25,7 @@ function setup({ allow = async () => true, platform = "darwin", arch = "arm64", 
   const sender = Object.assign(new EventEmitter(), { id: 1, mainFrame: {}, isDestroyed: () => false });
   const { available } = register({
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, media: { isAllowedMediaPathLoaded: allow }, sharedTexture,
+    BrowserWindow: { fromWebContents: (contents) => (contents === sender ? { getNativeWindowHandle: () => Buffer.from("the window") } : null) },
     addonPath, platform, arch, loadAddon: loadAddon || (() => addon),
     // The app's looks off the main thread; here at once, so that one turn of
     // the loop (settled) brings the open to its decode.
@@ -42,9 +44,9 @@ test("a decoded photo is sent to the page that asked, under its token, and then 
   const { open, decoding, sent, released, event, references } = setup();
   const answer = open("a");
   await settled();
-  assert.deepEqual(decoding[0].request, { path: __filename, maxEdge: 16384 });
+  assert.deepEqual(decoding[0].request, { path: __filename, maxEdge: 16384, hdr: false });
   decoding[0].resolve(IMAGE);
-  assert.deepEqual(await answer, { width: 6000, height: 4000, orientation: 6 });
+  assert.deepEqual(await answer, { width: 6000, height: 4000, orientation: 6, hdr: false, peak: 1 });
   assert.equal(sent[0].token, "a");
   assert.equal(sent[0].frame, event.senderFrame);
   assert.equal(references(), 0);
@@ -62,6 +64,26 @@ test("the texture says which layout and colour space it is in", () => {
     handle: { ioSurface: IMAGE.surface },
   });
   assert.deepEqual(textureInfo({ ...IMAGE, profile: 2 }).colorSpace, { primaries: "adobe-rgb", transfer: "gamma22", matrix: "rgb", range: "full" });
+  const half = textureInfo({ ...IMAGE, layout: 2, profile: 1 });
+  assert.equal(half.pixelFormat, "rgbaf16");
+  assert.deepEqual(half.colorSpace, { primaries: "p3", transfer: "linear", matrix: "rgb", range: "full" });
+});
+
+test("a page on an HDR display is given the highlights, and told how bright they are", async () => {
+  const { handlers, event, decoding } = setup();
+  const answer = handlers.get("app:large-image-open")(event, { token: "a", path: __filename, hdr: true });
+  await settled();
+  assert.equal(decoding[0].request.hdr, true);
+  decoding[0].resolve({ ...IMAGE, layout: 2, hdr: true, peak: 4.5 });
+  assert.deepEqual(await answer, { width: 6000, height: 4000, orientation: 6, hdr: true, peak: 4.5 });
+});
+
+test("how bright the display goes is asked of the window's; 1 where there is nothing to ask", () => {
+  const here = setup();
+  assert.equal(here.handlers.get("app:large-image-headroom")(here.event), 3.2);
+  assert.equal(here.handlers.get("app:large-image-headroom")({ sender: {} }), 1);
+  const elsewhere = setup({ platform: "win32" });
+  assert.equal(elsewhere.handlers.get("app:large-image-headroom")(elsewhere.event), 1);
 });
 
 test("one decodes at a time; of those waiting only the newest is decoded", async () => {
