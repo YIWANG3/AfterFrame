@@ -127,7 +127,7 @@ test("after a crop and Done the repaint is of the photo's own file, whole", asyn
     return s.cropRectRendered.width / s.imageRect.width;
   }).toBeCloseTo(800 / 1200, 2);
   await ctx.window.getByTestId("crop-done").click();
-  await expect.poll(async () => (await state()).panel).toBe("photo");
+  await expect.poll(async () => (await state()).mode).toBe("properties");
   // On its page it is shown whole as well.
   await pickTool(ctx.window, "repaint");
   const { outputRect, imageRect } = await state();

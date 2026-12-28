@@ -88,7 +88,7 @@ test("a text of two lines is typed over in one field to its end, and the frame s
   const field = panel().locator("[data-frame-info-row] :is(input, textarea):focus");
   await expect(field).toHaveCount(1);
   const id = await field.evaluate((el) => el.closest("[data-frame-info-row]").dataset.frameInfoRow);
-  await step(() => call("setLayerFields", [id], { text: "Kyoto\n2" }));
+  await step(() => call("command", "setNodeFields", id, { text: "Kyoto\n2" }));
   const words = panel().locator(`[data-frame-info-row="${id}"] textarea`);
   await words.click();
   await words.press("ControlOrMeta+End");

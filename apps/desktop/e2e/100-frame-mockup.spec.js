@@ -113,9 +113,9 @@ test.describe("Camera mockup frame", () => {
     await expect(window.locator("[data-frame-mockup-missing]")).toHaveText("Camera not recognised");
     await expect(mockupCanvas("hasselblad-907x")).toBeVisible();
     await expect(window.locator("[data-frame-mockup-controls]")).toBeVisible();
-    // The display has its own corners: the photo's panel has no corner or shadow sliders.
-    await openTool(window, "photo");
-    await expect(window.locator('[data-editor-panel="photo"]')).toBeVisible();
+    // The display has its own corners: the photo has no panel.
+    await window.evaluate(() => window.__afterframeTest.selectLayers(["photo"]));
+    await expect.poll(async () => { const { selectedIds, panel } = await state(); return [selectedIds, panel]; }).toEqual([["photo"], null]);
     await expect(window.locator("[data-frame-photo-style]")).toHaveCount(0);
     await openTool(window, "frame");
     await window.screenshot({ path: path.join(SHOTS, "generic.png") });

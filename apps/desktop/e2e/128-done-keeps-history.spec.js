@@ -299,7 +299,8 @@ test("Done is no step and no cut: the history, the crop and the photo stay, save
 
 // Return is Done as well, with the focus on the page or on the panel's slider: on to the panel
 // of what was selected as Crop was opened, and the keys' focus to the rail's button for Crop.
-// The photo's pages select the photo; the frame's panel is closed for Crop.
+// A page of the photo's gives back what was selected before it; the frame's panel is closed for
+// Crop.
 async function expectReturnIsDone(panel, before = null) {
   await open(photos.columns);
   if (before) {
@@ -319,13 +320,13 @@ async function expectReturnIsDone(panel, before = null) {
   expect(await focused()).toBe("tool-crop");
 }
 test("Return is Done: to no panel, in the crop it opened in", () => expectReturnIsDone(null));
-for (const [before, panel] of [["frame", null], ["artboard", "artboard"], ["photo", "photo"], ["repaint", "photo"]]) {
+for (const [before, panel] of [["frame", null], ["artboard", "artboard"], ["photo", "photo"], ["repaint", null]]) {
   test(`Return is Done: to ${panel ? `the ${panel}'s panel` : "no panel"}, ${before} open before the crop`, () => expectReturnIsDone(panel, before));
 }
 for (const [before, cap] of [["lut", "lut"], ["cutout", "stickerExtract"]]) {
-  test(`Return is Done: to the photo's panel, ${before} open before the crop`, async () => {
+  test(`Return is Done: to no panel, ${before} open before the crop`, async () => {
     test.skip(lacks(cap), `${before} is macOS-only for now`);
-    await expectReturnIsDone("photo", before);
+    await expectReturnIsDone(null, before);
   });
 }
 
@@ -623,9 +624,9 @@ test("no panel and no page has an Apply; every one that opens has a Done, Crop's
   }
   await expect(ctx.window.getByTestId("crop-done")).toHaveText("Done");
 
-  // AI Repaint had selected the photo.
+  await openTool(ctx.window, "photo");
   for (const key of ["Enter", "Space"]) {
-    if (key === "Space") await pickTool(ctx.window, "crop");
+    await pickTool(ctx.window, "crop");
     await scaleSlider().focus();
     for (let i = 0; i < 6 && (await focused()) !== "crop-done"; i++) await ctx.window.keyboard.press("Tab");
     expect(await focused()).toBe("crop-done");

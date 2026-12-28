@@ -562,7 +562,7 @@ test.describe("Cut Out Subject: what the detection is given", () => {
     await pickTool(ctx.window, "crop");
     const cropped = await cropTo(0.5);
     await ctx.window.getByTestId("crop-done").click();
-    await expect.poll(async () => (await state()).panel).toBe("photo");
+    await expect.poll(async () => { const { mode, panel } = await state(); return [mode, panel]; }).toEqual(["properties", null]);
     const s = await pickTool(ctx.window, "cutout");
     expect(s.historyLength).toBe(cropped.historyLength);
     // The whole photo, where Crop has it.

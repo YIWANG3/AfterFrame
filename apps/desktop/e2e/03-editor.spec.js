@@ -8,7 +8,7 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { launchApp, closeApp, waitForEditor, insert, insertText, lacks, pickTool, panelOf } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, insert, insertText, lacks, openTool, pickTool, panelOf } = require("./helpers/app");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 test.describe("Editor functional", () => {
@@ -87,11 +87,12 @@ test.describe("Editor functional", () => {
 
   test("no panel has an Apply: Crop has Done, which goes to the panel of what is selected", async () => {
     const apply = window.getByRole("button", { name: /^Apply$/ });
-    // Every one this build has, Crop last: what is selected then is the photo.
+    // Every one this build has, Crop last, with the photo selected.
     const keys = [
       "artboard", "frame", "stickers", "split", ...(lacks("lut") ? [] : ["lut"]), ...(lacks("stickerExtract") ? [] : ["cutout"]), "repaint", "crop",
     ];
     for (const key of keys) {
+      if (key === "crop") await openTool(window, "photo");
       await pickTool(window, key);
       // Its panel is there with its controls: an Apply would be one of them.
       const panel = window.locator(`[data-editor-panel="${key}"]`);
