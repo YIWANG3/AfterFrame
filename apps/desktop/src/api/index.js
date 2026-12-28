@@ -30,7 +30,6 @@ const api = {
   getPathForFile: (...args) => invoke("getPathForFile", ...args),
   getMediaServerPort: (...args) => invoke("getMediaServerPort", ...args),
   onFullscreen: (...args) => invoke("onFullscreen", ...args),
-  onNativeMap: (...args) => invoke("onNativeMap", ...args),
   onUiScale: (...args) => invoke("onUiScale", ...args),
   onUpdateChanged: (...args) => invoke("onUpdateChanged", ...args),
   onExternalImport: (...args) => invoke("onExternalImport", ...args),
@@ -46,6 +45,7 @@ const api = {
   onWatchedDirsAvailable: (...args) => invoke("onWatchedDirsAvailable", ...args),
   onTransferProgress: (...args) => invoke("onTransferProgress", ...args),
   getInitialLocale: (...args) => invoke("getInitialLocale", ...args),
+  onNativeMap: (...args) => invoke("onNativeMap", ...args),
 };
 
 const writes = new Set(["inspectPhotoExport", "previewPhotoExport", "exportPhotoCopy", "planCollectionExport", "exportCollectionItem", "savePickList", "saveImage", "processAndSave", "processAndSavePanels", "holdOriginal", "overwriteOriginal", "prepareEditRecipe", "computeDepth", "rawEditSource", "transferFiles", "semanticAction", "petModelAction"]);
