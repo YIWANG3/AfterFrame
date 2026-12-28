@@ -803,7 +803,7 @@ describe("the plan's whole pixels", () => {
   }
 
   // U2: a width or a long edge never makes the photo larger than its own pixels. What the
-  // header says (exportPixelsOf), what the artboard's row says (exportSize) and the file
+  // header says (exportPixelsOf, exportSize) and the file
   // (planDocument) are one size, and the plan says the scale it is saved at.
   describe("never past the photo's own size", () => {
     const NATIVE = { mode: "native" };

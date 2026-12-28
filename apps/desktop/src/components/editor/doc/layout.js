@@ -175,7 +175,7 @@ export const isNativeScale = ({ mode, k }) => mode === "native" || (mode === "fa
  * nothing is capped. Not to the last bit: the very size typed in (a margin of 0.1 on a
  * 3000 px photo is 3400) is a little short of it in R. A factor is not capped: only an
  * agent writes one. In R, as near as R tells it: where the photo's pixels are known, the
- * save, the header and the artboard's row go by render/renderPlan.js savedScaleOf, which
+ * save and the header go by render/renderPlan.js savedScaleOf, which
  * tells it in whole pixels, as the artboard's export sizes are held to it.
  */
 export function effectiveScale(scale, size, native) {
@@ -188,7 +188,7 @@ export function effectiveScale(scale, size, native) {
 /** The export's px to the R by its scale ({ mode, px, k }), of an artboard `size` (in R):
  *  a width or a long edge in px, else of the photo's own px to the R (`native`, null where
  *  it is not known), times k; never more than that for a width or a long edge
- *  (effectiveScale). The artboard row's size goes by it too (layers/exportSize). */
+ *  (effectiveScale). The header's size goes by it too (layers/exportSize). */
 export function exportPxPerR(scale, size, native) {
   const { mode, px, k } = effectiveScale(scale, size, native);
   if (mode === "width") return px / size.w;

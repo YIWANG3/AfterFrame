@@ -2228,7 +2228,6 @@ export default function EditorOverlay({
           onPick={card.pick}
           t={t}
           depth={!!depthField}
-          size={exportSize}
           photoThumb={photoThumb}
           frozen={layersLocked}
           onHover={hoverRow}

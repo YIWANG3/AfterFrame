@@ -59,12 +59,11 @@ describe("a row", () => {
     expect(blur).toHaveBeenCalledTimes(1);
   });
 
-  it("of the artboard and the photo has no buttons, which are neither hidden nor locked; the artboard's says its size", () => {
+  it("of the artboard and the photo has no buttons, which are neither hidden nor locked", () => {
     for (const r of [ARTBOARD, PHOTO]) {
-      const tree = shown({ row: r, size: "6000 × 4000" });
+      const tree = shown({ row: r });
       expect([button(tree, "layer-visibility"), button(tree, "layer-lock")]).toEqual([undefined, undefined]);
     }
-    expect(elementsOf(shown({ row: ARTBOARD, size: "6000 × 4000" })).some((el) => el.props.children === "6000 × 4000")).toBe(true);
     expect(button(shown({ row: row() }), "layer-visibility")).toBeDefined();
     expect(button(shown({ row: ELEMENT }), "layer-lock")).toBeDefined();
   });

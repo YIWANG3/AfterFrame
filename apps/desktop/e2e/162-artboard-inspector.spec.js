@@ -49,7 +49,6 @@ const call = (name, ...args) => window().evaluate(([n, a]) => window.__afterfram
 const state = () => call("getState");
 const rowOf = (id) => window().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
 const header = () => window().locator(".editor-header-title");
-const artboardRow = () => window().getByTestId("artboard-row");
 const rotateButton = () => window().getByTestId("artboard-rotate");
 const sizeChip = (key) => window().locator(`[data-export-size="${key}"]`);
 const sectionPixels = () => window().locator("[data-export-pixels]");
@@ -156,7 +155,6 @@ async function readSaved(file) {
 // The size the header, the artboard's row and the artboard's section say.
 async function expectSizeSaid(size) {
   await expect(header()).toContainText(new RegExp(`· ${size}`));
-  await expect(artboardRow()).toContainText(size);
   await expect(sectionPixels()).toHaveText(size);
 }
 

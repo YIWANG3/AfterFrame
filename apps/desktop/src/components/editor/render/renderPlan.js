@@ -363,7 +363,7 @@ export function planDocument(doc, layout, target, env = {}) {
   const picture = env.sources?.[photo.source.sid] ?? null;
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
-  // Never larger than the photo's own size: the header, the artboard's row and the file go by this.
+  // Never larger than the photo's own size: the header and the file go by this.
   const { scale: saved, pxPerR } = atWidth
     ? exportOf(doc, layout, s1, { asked: { mode: "width", px: target.width } })
     : exportOf(doc, layout, s1, { atOwn: !thumbnail && (view || !!target.native) });
