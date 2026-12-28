@@ -9,6 +9,7 @@ tests patch sys.platform at runtime.
 """
 from __future__ import annotations
 
+import platform
 import shutil
 import sys
 from functools import lru_cache
@@ -20,6 +21,12 @@ IS_MAC = sys.platform == "darwin"
 def is_frozen() -> bool:
     """Running as the packaged (PyInstaller) sidecar, not from a checkout."""
     return bool(getattr(sys, "frozen", False))
+
+
+@lru_cache(maxsize=1)
+def macos_version() -> int:
+    """The major version of macOS, 0 anywhere else."""
+    return int(platform.mac_ver()[0].split(".")[0] or 0) if IS_MAC else 0
 
 
 @lru_cache(maxsize=1)

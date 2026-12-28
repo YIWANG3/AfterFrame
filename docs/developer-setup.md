@@ -564,7 +564,9 @@ because macOS 26 is the last macOS for Intel Macs, so an Intel Mac takes the mac
 How the builds differ:
 - **macOS 12 builds.** People, sticker cut-outs and depth need macOS 14 (Core ML models, Vision's
   subject request). These builds leave out those helpers and models, and `electron/capabilities.js`
-  locks any feature whose helper is missing. numpy is its OpenBLAS build there; Accelerate needs 14.
+  locks any feature whose helper is missing. JPEG XL goes by the macOS it runs on instead: from 14
+  on macOS decodes it, whichever build this is; elsewhere an import leaves the files out. numpy is its
+  OpenBLAS build there; Accelerate needs 14.
 - **Intel builds.** They use rawpy 0.25.1, the last release with Intel Mac wheels. Its LibRaw 0.21
   can't open JPEG XL DNGs.
 - **Checking every build.** After packaging, `scripts/after-pack.cjs` runs `check-macos-minimum.mjs`

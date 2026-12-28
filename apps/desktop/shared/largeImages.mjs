@@ -10,7 +10,7 @@ export const LARGE_IMAGE_MAX_EDGE = 16384;
 
 // What ImageIO reads as one still picture. Not GIF, which an <img> animates;
 // not PSD, which may have no picture of its own to read.
-const FAMILIES = new Set(["jpeg", "heif", "png", "tiff", "webp", "avif", "bmp"]);
+const FAMILIES = new Set(["jpeg", "heif", "png", "tiff", "webp", "avif", "bmp", "jxl"]);
 
 // width and height as the catalog has them; 0 where it doesn't know, for the
 // decoder to find out.

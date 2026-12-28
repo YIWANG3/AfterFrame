@@ -1,9 +1,12 @@
-"""Pillow set-up shared by every module that opens an image."""
+"""Pillow set-up shared by every module that opens an image. Importing it is
+enough for JPEG XL (jxl_image.py); HEIF needs register_heif()."""
 from __future__ import annotations
 
 from pathlib import Path
 
 from PIL import Image, ImageOps, PngImagePlugin
+
+from . import jxl_image  # noqa: F401 — registers the opener
 
 _heif_registered = False
 
@@ -23,7 +26,7 @@ def register_heif() -> None:
 
 
 def decode_export_png(source: Path, target: Path) -> bool:
-    """Lossless handoff of full-size HEIF pixels to the desktop encoder.
+    """Lossless handoff of full-size HEIF or JPEG XL pixels to the desktop encoder.
 
     The viewer JPEG would introduce another lossy pass. Refuse sequences
     even if the first decoder could not read their frame count.
