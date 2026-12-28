@@ -14,6 +14,7 @@ import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { editorToolFeatures } from "../../../features/index.js";
 import { affine, makeFrames } from "../../../shared/editGeometry.mjs";
+import { FRAME_ID, PHOTO_ID } from "../../../shared/editRecipe.mjs";
 import { isWash, validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer, quadOfBox } from "./doc/boardLayers";
@@ -675,17 +676,19 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
 
 // What the right card can be opened at, by key (state/useRightCard.js): its modes; Properties'
 // pages; and Properties with the panel of what is selected, that being left as it is, the
-// photo, or nothing. (The artboard selected has an outline on the stage as well.)
+// photo, the artboard, the frame (with a template on or none), or nothing, which has no panel.
 const MODES = ["crop", "split"];
 const PAGES = ["lut", "cutout", "repaint", "stickers"];
 const PANELS = {
   inspect: null,
-  frame: (doc) => [frameOf(doc)?.id ?? boardOf(doc).id],
+  photo: () => [PHOTO_ID],
+  artboard: (doc) => [boardOf(doc).id],
+  frame: () => [FRAME_ID],
   none: () => [],
 };
 // The keys of the tools there were, and what does it now.
 const GONE = {
-  text: "inspect, or insert-text", artboard: "frame, or none", frames: "frame", image: "none", sticker: "cutout or stickers", ai: "repaint",
+  text: "inspect, or insert-text", frames: "frame", image: "photo", sticker: "cutout or stickers", ai: "repaint",
 };
 
 // The right card at `key`, as the user's own buttons switch it. A key that is none throws, and
@@ -841,9 +844,10 @@ export function createEditorTestApi(latest, hooks) {
       releaseCanvasImage(canvas);
       return { url, width, height };
     },
-    // The right card at `key`: crop, split; lut, cutout, repaint, frames, stickers, the pages;
-    // inspect, image, artboard, Properties with what is selected as it is, with the photo, with
-    // nothing. As the user's own buttons switch it, so what waits is a step first. Any other
+    // The right card at `key`: crop, split; lut, cutout, repaint, stickers, the pages; inspect,
+    // photo, artboard, frame, none, Properties with what is selected as it is, with the photo,
+    // the artboard, the frame, nothing. As the user's own buttons switch it, so what waits is a
+    // step first. Any other
     // key throws, and one this version lacks. setTool does not wait for it: openTool gives
     // { mode, page, panel } once its panel is on the page.
     setTool: (h, key) => switchTo(h, key, "setTool"),

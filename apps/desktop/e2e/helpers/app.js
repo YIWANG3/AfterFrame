@@ -653,33 +653,32 @@ async function openEditorOn(window, item, key) {
 // The editor's right card taken to `key`, whatever it shows now, once the edit has begun and
 // the panel is there (src/components/editor/editorTestApi.js): { mode, page, panel }.
 //   crop, split              its two modes, with what is selected as it is
-//   lut, cutout, repaint     the photo's pages, the photo selected
-//   frames, stickers         the insert bar's pages, with what is selected as it is
-//   inspect                  the panel of what is selected, as it is (the artboard's: nothing)
-//   image, artboard          the photo's panel; the artboard's, nothing selected
+//   lut, cutout, repaint     the photo's pages, the photo selected (lut: or an added picture)
+//   stickers                 the insert bar's page, with what is selected as it is
+//   inspect                  the panel of what is selected, as it is
+//   photo, artboard, frame   the panel of each, it selected; the frame's with no template on too
+//   none                     nothing selected: no panel
 // One this build lacks, or any other key, throws.
 async function openTool(window, key) {
   return window.evaluate((k) => window.__afterframeTest.openTool(k), key);
 }
-// The same as a user goes there: by the photo's row in its panel, by the artboard's for Split.
-// So what was selected is let go of for the photo, or for nothing: where it has to stay,
-// openTool. No row leads to a panel of what is selected (inspect, image, artboard): openTool
-// again. Gives getState() once the panel is there and the edit rendered; with
-// `rendered: false`, which is for a look at what is still on its way, once the panel is there.
-const ROWS = {
-  crop: ["image", "image-crop"],
-  lut: ["image", "image-lut"],
-  cutout: ["image", "image-cutout"],
-  repaint: ["image", "image-repaint"],
-  split: ["artboard", "artboard-split"],
-};
+// The same as a user goes there: by its button on the rail beside the card (PhotoRail.jsx), which
+// is not pressed where its panel is open already: that would close it. Crop and LUT are of the
+// added picture that is selected, else of the photo; the other pages select the photo. No button
+// leads to the other panels (inspect, photo, artboard, stickers): openTool again. Gives
+// getState() once the panel is there and the edit rendered; with `rendered: false`, which is
+// for a look at what is still on its way, once the panel is there.
+const ON_RAIL = new Set(["crop", "frame", "lut", "cutout", "repaint", "split"]);
 async function pickTool(window, key, { rendered = true } = {}) {
-  const [panel, row] = ROWS[key] ?? [key];
   // The editor can be there a moment before the backdoor's methods are.
   await waitForEditor(window);
-  await openTool(window, panel);
-  if (row) {
-    await window.getByTestId(row).click();
+  if (!ON_RAIL.has(key)) {
+    await openTool(window, key);
+  } else {
+    const button = window.getByTestId(`tool-${key}`);
+    // Greyed until the edit has begun, when a press does nothing.
+    await expect(button).not.toHaveAttribute("aria-disabled", "true");
+    if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
     await expect.poll(() => panelOf(window)).toBe(key);
   }
   return window.evaluate(async (wait) => {
@@ -687,7 +686,7 @@ async function pickTool(window, key, { rendered = true } = {}) {
     return window.__afterframeTest.getState();
   }, rendered);
 }
-// A button of the insert bar, over the right card: "text", "frame", "sticker", "image", "shape".
+// A button of the insert bar, at the bottom of the stage: "text", "sticker", "image", "shape".
 // "shape" asks which in a menu: `kind` is picked there, a wash over the photo unless given.
 async function insert(window, key, kind = "wash") {
   await window.getByTestId(`insert-${key}`).click();
