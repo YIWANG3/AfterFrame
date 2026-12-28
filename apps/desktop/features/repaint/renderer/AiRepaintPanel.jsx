@@ -88,9 +88,9 @@ function PanelLabel({ children }) {
   return <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{children}</div>;
 }
 
-function CollapsibleSection({ label, collapsed, onToggle, border = "border-b", className, children, trailing }) {
+function CollapsibleSection({ label, collapsed, onToggle, className, children, trailing }) {
   return (
-    <div className={cx(border, "border-border/60", className)}>
+    <div className={cx("border-b border-border/60", className)}>
       <div className="flex w-full items-center gap-2 px-4 py-3">
         <button
           type="button"
@@ -458,6 +458,12 @@ export default function AiRepaintPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* What came of it, in sight wherever the settings are scrolled to. */}
+      {generating || rows.some((row) => row.via) ? (
+        <div className="shrink-0 border-b border-border/60 px-4 pb-2 pt-1">
+          <RepaintVersions rows={rows} isMaking={generating} onUse={onUse} compareState={compareState} onCompareChange={onCompareChange} />
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto py-2">
         <CollapsibleSection label={t("provider")} collapsed={collapsedSections.has("provider")} onToggle={() => toggleSection("provider")}>
           <div className="flex items-center gap-2">
@@ -697,12 +703,6 @@ export default function AiRepaintPanel({
             ))}
           </div>
         </CollapsibleSection>
-
-        {rows.some((row) => row.via) ? (
-          <CollapsibleSection label={t("versions")} border="border-t" collapsed={collapsedSections.has("versions")} onToggle={() => toggleSection("versions")}>
-            <RepaintVersions rows={rows} onUse={onUse} compareState={compareState} onCompareChange={onCompareChange} />
-          </CollapsibleSection>
-        ) : null}
 
       </div>
 
