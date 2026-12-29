@@ -3,7 +3,7 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launchApp, closeApp, galleryCards, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, callToolOk, importAndWait, atWindowSize } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 const { directory } = require("../electron/semanticModel");
 
@@ -471,12 +471,15 @@ test("words and pictures are two runs of one page: narrowed, widened and left fr
     await w.getByTestId("search-weaker").click();
     await expect.poll(order).toEqual([red, orange, tower, painting]);
     // Every layout has the lines; they stay clear of the photos.
-    for (const mode of ["tiles", "justified", "waterfall", "grid"]) {
-      await w.getByTestId("display-mode-trigger").click();
-      await w.getByTestId(`display-mode-${mode}`).click();
-      await expect.poll(order).toEqual([red, orange, tower, painting]);
-      expect((await words(w).boundingBox()).y).toBeLessThan((await pictures(w).boundingBox()).y);
-    }
+    // The Layout button is hidden in a toolbar of 640px or less: give it room.
+    await atWindowSize({ app, window: w }, [1440, 900], async () => {
+      for (const mode of ["tiles", "justified", "waterfall", "grid"]) {
+        await w.getByTestId("display-mode-trigger").click();
+        await w.getByTestId(`display-mode-${mode}`).click();
+        await expect.poll(order).toEqual([red, orange, tower, painting]);
+        expect((await words(w).boundingBox()).y).toBeLessThan((await pictures(w).boundingBox()).y);
+      }
+    });
 
     // A filter searches again inside it; the text stays as it was.
     await w.getByTitle("Rating ≥ 4").click();
