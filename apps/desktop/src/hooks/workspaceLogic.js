@@ -83,7 +83,7 @@ export const sortOutsideFolder = (sort) => (COLLECTION_SORTS.includes(sort) ? DE
 
 // Keys that only tune another key (sidecar db/facets.py FACET_MODIFIER_KEYS):
 // never a condition by themselves, so never counted as one.
-const FILTER_MODIFIER_KEYS = new Set(["tag_match", "color_tolerance", "in_collection_descendants", "exclude"]);
+const FILTER_MODIFIER_KEYS = new Set(["tag_match", "color_tolerance", "color_share_min", "in_collection_descendants", "exclude"]);
 // How many conditions a filter dict holds; a set of "any of" groups is one.
 export const activeFilterCount = (filters) => Object.entries(filters || {})
   .filter(([key, value]) => !FILTER_MODIFIER_KEYS.has(key) && !isEmptyValue(value)).length;

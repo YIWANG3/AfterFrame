@@ -2123,6 +2123,8 @@ def _browse_row_payload(row, catalog) -> dict:
         "source_local": is_local_path(row["image_path"]),
         "imported_at": row["imported_at"],
         **({"added_at": row["added_at"]} if "added_at" in row.keys() else {}),
+        # How much of the picture the colour being filtered by covers.
+        **({"color_share": round(row["color_share"], 4)} if "color_share" in row.keys() else {}),
         "modified_time": row["modified_time"],
         "match_status": row["match_status"],
         "score": row["score"],

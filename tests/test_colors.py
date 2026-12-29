@@ -131,6 +131,31 @@ class ColorFilterTest(unittest.TestCase):
         self.assertEqual(self.stems({"color": "#00ff00", "color_tolerance": "loose"}), [])
         self.assertEqual(self.stems({"color": "not-a-colour"}), ["night", "sea", "sunset"])  # ignored, not empty
 
+    def test_the_colour_can_be_asked_to_cover_a_share_of_the_picture(self):
+        self.render_previews()
+        blue = {"color": "#3070d0"}
+        # Without a share nothing changes: any dominant swatch of the colour.
+        self.assertEqual(self.stems(blue), self.stems({**blue, "color_share_min": 0}))
+        self.assertEqual(self.stems({**blue, "color_share_min": 0.6}), ["sea"])
+        self.assertEqual(self.stems({**blue, "color_share_min": 0.8}), [])
+        # Several colours are any of them, and what they cover adds up.
+        both = {"color": ["#3070d0", "#f8f8f8"]}
+        self.assertEqual(self.stems({**both, "color_share_min": 0.9}), ["sea"])
+        # Not a number, or no colour to measure: no condition.
+        self.assertEqual(self.stems({**blue, "color_share_min": "most"}), ["sea"])
+        self.assertEqual(self.stems({"color_share_min": 0.6}), ["night", "sea", "sunset"])
+        # Excluded: the photos it covers less of.
+        self.assertEqual(self.stems({**blue, "color_share_min": 0.6, "exclude": "color"}), ["night", "sunset"])
+
+        def share(filters):
+            return {row["stem"]: row["color_share"] if "color_share" in row.keys() else None
+                    for row in list_image_assets(self.connection, "all", filters=filters)}
+
+        self.assertAlmostEqual(share(blue)["sea"], 0.7, delta=0.05)
+        self.assertAlmostEqual(share(both)["sea"], 1.0, delta=0.05)
+        self.assertEqual(set(share({"rating_max": 0}).values()), {None})
+        self.assertEqual(set(share({**blue, "exclude": "color"}).values()), {None})
+
     def test_the_colours_job_fills_photos_whose_preview_predates_them(self):
         self.render_previews()
         self.connection.execute("DELETE FROM asset_colors")

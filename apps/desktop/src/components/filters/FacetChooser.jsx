@@ -26,7 +26,7 @@ export const FACET_SLOTS = [
   { id: "country", keys: ["country"] },
   { id: "city", keys: ["city"] },
   { id: "text", keys: TEXT_FACETS },
-  { id: "color", keys: ["color", "color_tolerance"], capability: "colors" },
+  { id: "color", keys: ["color", "color_tolerance", "color_share_min"], capability: "colors" },
   { id: "annotated", keys: ["annotated"], capability: "annotation" },
   { id: "has_raw", keys: ["has_raw"] },
   // Faces, cats and dogs, and a named person or pet: one chip.

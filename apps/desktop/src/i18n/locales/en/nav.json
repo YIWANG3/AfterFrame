@@ -595,6 +595,7 @@
     "colorHexPlaceholder": "Hex, e.g. #3A7BD5",
     "colorAdd": "Add",
     "colorRemove": "Remove {{hex}}",
+    "colorShare": "At least this much of the photo",
     "colorTolerance": {
       "strict": "Strict",
       "normal": "Normal",
@@ -826,6 +827,7 @@
     "offline": "Not connected",
     "offlineTip": "The drive or network share this photo is on isn't connected",
     "rawPair": "JPG+RAW",
+    "colorShare": "{{share}}%",
     "rawPairTip": "Shown together with its RAW",
     "hasPerson": "Contains a detected face",
     "menu": {

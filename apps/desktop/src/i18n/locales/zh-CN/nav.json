@@ -554,6 +554,7 @@
     "colorHexPlaceholder": "输入色号，如 #3A7BD5",
     "colorAdd": "添加",
     "colorRemove": "移除 {{hex}}",
+    "colorShare": "至少占画面",
     "colorTolerance": {
       "strict": "严格",
       "normal": "普通",
@@ -784,6 +785,7 @@
     "offline": "未连接",
     "offlineTip": "这张照片所在的硬盘或网络共享没有连接",
     "rawPair": "JPG+RAW",
+    "colorShare": "占 {{share}}%",
     "rawPairTip": "和同名 RAW 合并为一张",
     "hasPerson": "包含已检测到的人脸",
     "menu": {
