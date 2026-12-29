@@ -325,7 +325,6 @@
       "count_one": "{{count}} item",
       "count_other": "{{count}} items",
       "opening": "Opening…",
-      "switchTo": "Switch to “{{name}}”",
       "reveal": "Show in Finder",
       "missing": "Not found. Click to locate it",
       "new": "New",

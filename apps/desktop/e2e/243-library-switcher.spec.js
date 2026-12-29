@@ -1,6 +1,5 @@
-// The library's name at the top of the sidebar switches libraries: the round
-// picture beside it is the one that was open before, one press away, and the
-// name opens a panel with the others. The full history is 222's.
+// The library's name at the top of the sidebar opens a panel with the other
+// libraries, and a press on one switches to it. The full history is 222's.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -13,10 +12,16 @@ let trip;
 let gone;
 const w = () => ctx.window;
 const name = () => w().getByTestId("library-switcher");
-const previous = () => w().getByTestId("library-previous");
 const panel = () => w().getByTestId("library-panel");
 const row = (library) => panel().locator("[data-library-row]").filter({ hasText: library });
 const cards = () => galleryCards(w());
+async function switchTo(library, count) {
+  await name().click();
+  await row(library).click();
+  await expect(panel()).toHaveCount(0);
+  await expect(name()).toContainText(library, { timeout: 15_000 });
+  await expect(cards()).toHaveCount(count, { timeout: 15_000 });
+}
 
 test.beforeAll(async () => {
   ctx = await launchApp({
@@ -45,28 +50,22 @@ test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
 });
 
-test("the picture beside the name opens the library used before, and then brings this one back", async () => {
+test("only the open library is at the top; the panel switches to another one and back", async () => {
   await expect(name()).toContainText("test-catalog");
   await expect(name()).not.toContainText(".afcatalog");
-  await expect(previous()).toHaveAttribute("aria-label", "Switch to “Trip”");
-  await previous().click();
-  await expect(name()).toContainText("Trip", { timeout: 15_000 });
-  await expect(cards()).toHaveCount(10, { timeout: 15_000 });
+  // No button for another one, by its text or its label.
+  await expect(w().getByRole("button", { name: /Trip|Old Drive/ })).toHaveCount(0);
+  await switchTo("Trip", 10);
   // The picture of the old grid, held up while the new one loads, is gone too.
   await expect(w().locator('[data-gallery-item="copy"]')).toHaveCount(0);
-  await expect(previous()).toHaveAttribute("aria-label", "Switch to “test-catalog”");
-  await previous().click();
-  await expect(name()).toContainText("test-catalog", { timeout: 15_000 });
-  await expect(cards()).toHaveCount(14, { timeout: 15_000 });
+  await switchTo("test-catalog", 14);
 });
 
 test("the panel lists the others with their counts, by pointer or by arrow keys", async () => {
   // Trip's count is noted a moment after it has loaded.
-  await previous().click();
-  await expect(cards()).toHaveCount(10, { timeout: 15_000 });
+  await switchTo("Trip", 10);
   await expect.poll(() => w().evaluate(async (dir) => (await window.mediaWorkspace.catalogHistory({ action: "overview" })).find((one) => one.path === dir)?.count, trip)).toBe(10);
-  await previous().click();
-  await expect(cards()).toHaveCount(14, { timeout: 15_000 });
+  await switchTo("test-catalog", 14);
 
   await name().click();
   await expect(name()).toHaveAttribute("aria-expanded", "true");
@@ -82,8 +81,7 @@ test("the panel lists the others with their counts, by pointer or by arrow keys"
   await expect(panel()).toHaveCount(0);
   await expect(name()).toContainText("Trip", { timeout: 15_000 });
   await expect(cards()).toHaveCount(10, { timeout: 15_000 });
-  await previous().click();
-  await expect(cards()).toHaveCount(14, { timeout: 15_000 });
+  await switchTo("test-catalog", 14);
 });
 
 test("a library that is gone says so and asks where it is; the open one stays", async () => {

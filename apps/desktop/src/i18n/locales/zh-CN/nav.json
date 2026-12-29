@@ -298,7 +298,6 @@
       "title": "图库",
       "count_other": "{{count}} 个素材",
       "opening": "正在打开…",
-      "switchTo": "切到「{{name}}」",
       "reveal": "在访达中显示",
       "missing": "找不到，点这里重新定位",
       "new": "新建",

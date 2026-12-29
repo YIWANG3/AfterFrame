@@ -1,6 +1,5 @@
 // The library on screen, at the top of the sidebar: its name opens a panel
-// with the others, and the round picture beside it is the one that was open
-// before, one press away. The whole history, with its search and pins, is
+// with the others. The whole history, with its search and pins, is
 // CatalogHistory.jsx.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -21,7 +20,6 @@ const PANEL_WIDTH = 304;
 const OTHERS_MAX = 6;
 // The open library's count and covers are noted once they have held still.
 const NOTE_AFTER_MS = 1500;
-const SWAP_MS = 220;
 
 const nameOf = (path) => fileName(path).replace(/\.afcatalog$/i, "");
 
@@ -50,7 +48,6 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
   // The library being switched to: its name is up at once, its photos follow.
   const [pending, setPending] = useState(null);
   const [gone, setGone] = useState(() => new Set());
-  const wrapRef = useRef(null);
   const buttonRef = useRef(null);
   const panelRef = useRef(null);
   const running = useRef(false);
@@ -82,9 +79,8 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
   const shown = pending || current;
   const rowOf = (path) => rows.find((row) => row.path === path);
   const coversOf = (path) => (path === own.path && path === current && own.covers.length ? own.covers : rowOf(path)?.covers || []);
-  const others = rows.filter((row) => row.path !== shown);
-  const listed = [...others].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.opened - a.opened).slice(0, OTHERS_MAX);
-  const previous = [...others].sort((a, b) => b.opened - a.opened).find((row) => !gone.has(row.path));
+  const listed = rows.filter((row) => row.path !== shown)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.opened - a.opened).slice(0, OTHERS_MAX);
 
   async function go(path, action = "open") {
     if (running.current || path === current) return;
@@ -111,29 +107,6 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
       void load();
     }
   }
-
-  // The two pictures change places: each goes from where it was, one above the
-  // other on the way past.
-  const places = useRef(new Map());
-  useLayoutEffect(() => {
-    const was = places.current;
-    const now = new Map();
-    for (const node of wrapRef.current?.querySelectorAll("[data-library-cover]") || []) {
-      const path = node.dataset.libraryCover;
-      now.set(path, node.offsetLeft);
-      const from = was.get(path);
-      if (!was.size || from === node.offsetLeft || matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
-      if (from === undefined) {
-        node.animate([{ opacity: 0, transform: "scale(.7)" }, { opacity: 1, transform: "none" }], { duration: SWAP_MS, easing: "cubic-bezier(.3,.7,.2,1)" });
-      } else {
-        const x = from - node.offsetLeft;
-        const lift = path === shown ? -7 : 7;
-        node.animate([{ transform: `translateX(${x}px)` }, { transform: `translate(${x / 2}px, ${lift}px)`, offset: 0.45 }, { transform: "none" }],
-          { duration: SWAP_MS, easing: "cubic-bezier(.3,.7,.2,1)" });
-      }
-    }
-    places.current = now;
-  }, [shown, previous?.path]);
 
   const [pos, setPos] = useState({ left: 0, top: 0 });
   useLayoutEffect(() => {
@@ -164,7 +137,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
   const amount = (value) => (Number.isInteger(value) ? t("count", { count: value }) : null);
 
   return (
-    <div ref={wrapRef} className="relative mb-4 flex h-11 shrink-0 items-center gap-1.5">
+    <div className="mb-4 h-11 shrink-0">
       <button
         ref={buttonRef}
         type="button"
@@ -173,31 +146,15 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
         aria-haspopup="dialog"
         title={shown}
         onClick={() => { if (!open) void load(); setOpen((was) => !was); }}
-        className={cx("flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-xl pl-[46px] pr-1.5 text-left transition-colors hover:bg-hover/70", open && "bg-hover/70")}
+        className={cx("flex h-full w-full items-center gap-2 rounded-xl px-1.5 text-left transition-colors hover:bg-hover/70", open && "bg-hover/70")}
       >
+        <Cover src={coversOf(shown)[0]} className="h-8 w-8 rounded-full" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold tracking-[0.01em] text-text">{nameOf(shown)}</span>
           <span className="block truncate text-[11px] text-muted2">{pending ? amount(rowOf(pending)?.count) || t("opening") : detail}</span>
         </span>
         <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted2" />
       </button>
-      <span key={shown} data-library-cover={shown} className="pointer-events-none absolute left-1.5 top-1.5 z-10 h-8 w-8">
-        <Cover src={coversOf(shown)[0]} className="h-full w-full rounded-full" />
-      </span>
-      {previous ? (
-        <button
-          key={previous.path}
-          type="button"
-          data-library-cover={previous.path}
-          data-testid="library-previous"
-          title={t("switchTo", { name: nameOf(previous.path) })}
-          aria-label={t("switchTo", { name: nameOf(previous.path) })}
-          onClick={() => void go(previous.path)}
-          className="relative h-8 w-8 shrink-0 rounded-full opacity-70 transition-opacity hover:opacity-100"
-        >
-          <Cover src={previous.covers[0]} className="h-full w-full rounded-full" />
-        </button>
-      ) : null}
       {open && createPortal(
         <div
           ref={panelRef}
