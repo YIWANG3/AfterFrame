@@ -10,9 +10,9 @@ export const TAP_MS = 350;
 export const DOUBLE_TAP_MS = 280;
 const DOUBLE_TAP_SLOP = 40;
 // A swipe counts past this share of the width, or faster than this (px/ms).
-const SWIPE_SHARE = 0.22;
-const FLICK = 0.45;
-const FLICK_MIN = 24;
+export const SWIPE_SHARE = 0.22;
+export const FLICK = 0.45;
+export const FLICK_MIN = 24;
 const CLOSE_PX = 110;
 
 const middle = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });

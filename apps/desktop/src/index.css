@@ -999,6 +999,13 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .lightbox-filmstrip { animation: lightbox-filmstrip-in var(--motion-strip) var(--motion-enter) backwards; }
 @keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }
 @media (prefers-reduced-motion: reduce) { .lightbox-filmstrip { animation: none; } }
+/* 当前照片的白框。翻页时它跟着照片一起移动(--ring 由 Lightbox.jsx 的 Filmstrip 逐帧写),停下后还是画在缩略图自己身上。 */
+.lightbox-thumb-on { box-shadow: 0 0 0 2px #fff; }
+.lightbox-filmstrip[data-moving] .lightbox-thumb-on { box-shadow: none; }
+.lightbox-filmstrip[data-moving]::after {
+  content: ""; position: absolute; left: 0; top: 7px; width: 50px; height: 50px; border-radius: 6px;
+  box-shadow: 0 0 0 2px #fff; transform: translateX(var(--ring)); pointer-events: none;
+}
 .fixed.inset-0[data-layer="lightbox"] > [data-lightbox-viewport] { z-index: 1; margin-right: var(--lightbox-info, 0px); overflow: visible; }
 /* 校样和视频沿用两栏之间的照片区:视频的原生画面盖在网页之上,得给上下栏让出位置。 */
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-inset] > [data-lightbox-viewport] { margin-block: 84px 140px; }
@@ -1006,8 +1013,12 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] {
   --lightbox-controls-opacity: 0;
   --lightbox-controls-visibility: hidden;
-  --lightbox-controls-fade-duration: 300ms;
+  --lightbox-controls-fade-duration: 200ms;
 }
+/* 上下栏从窗口边缘滑进滑出,后面的压色只淡入淡出(移动 backdrop-filter 每帧都要重算模糊)。
+   栏的内容离边缘最远的一边也要退到窗口外:底部的缩放行在胶片条上方。 */
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] > .lightbox-header { transform: translateY(-100%); }
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] > [data-lightbox-control="bottom"] { transform: translateY(140px); }
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-floating][data-lightbox-controls-hidden] > [data-lightbox-control],
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] > [data-lightbox-control] * { pointer-events: none; }
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-floating] > [data-lightbox-control],
@@ -1016,6 +1027,7 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
   opacity: var(--lightbox-controls-opacity, 1);
   visibility: var(--lightbox-controls-visibility, visible);
   transition: opacity var(--lightbox-controls-fade-duration, 160ms) ease-out,
+    transform var(--lightbox-controls-fade-duration, var(--motion-drawer)) var(--motion-enter),
     visibility var(--lightbox-controls-fade-duration, 160ms) ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
