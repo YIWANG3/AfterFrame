@@ -59,6 +59,22 @@ function apart(a, b) {
   return { mean: sum / a.length, far: far / a.length };
 }
 
+const backs = () => ctx.window.evaluate(() => window.__afterframeTest.getGraphicsBacks());
+// The page has its canvases back, once more than `since`: 0.9 s after the graphics process has
+// ended on the Mac mini, later on GitHub's Macs (after 2.3 s a LUT was not on the stage yet).
+const canvasesBack = (since) => expect.poll(backs, { timeout: 15_000, message: "the canvases came back" }).toBeGreaterThan(since);
+// From then on the stage is what it was as soon as all that is on it is made again, a LUT's
+// grade last, and by itself: nothing is done meanwhile, and no file saved.
+async function stageBack(before, kept) {
+  const from = Date.now();
+  let now;
+  await expect.configure({ soft: true }).poll(async () => {
+    now = apart(before, await stage(kept));
+    return now.far;
+  }, { timeout: 15_000, message: "the stage is what it was" }).toBeLessThan(0.001);
+  return { ...now, ms: Date.now() - from };
+}
+
 const TIGHT = "a tight crop of a large photo";
 const EDITS = {
   "the photo, cropped": async () => {},
@@ -120,19 +136,15 @@ for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process end
   await rendered();
   await ctx.window.waitForTimeout(800);
   const [stageBefore, fileBefore] = [await stage(testInfo.outputPath("stage-before.png")), await saved("before.png")];
-  const was = await gpuPid(ctx.app);
-  process.kill(was);
-  await expect.poll(() => gpuPid(ctx.app), { timeout: 15_000 }).not.toBe(was);
-  await expect.poll(() => gpuPid(ctx.app), { timeout: 15_000 }).toBeTruthy();
-  await rendered();
-  if (name === TIGHT) await sharpRaster();
-  if (name === "Split open") await splitDrawn();
-  await ctx.window.waitForTimeout(1500);
-  const [stageAfter, fileAfter] = [await stage(testInfo.outputPath("stage-after.png")), await saved("after.png")];
-  const said = { stage: apart(stageBefore, stageAfter), file: apart(fileBefore, fileAfter) };
-  console.log(name, JSON.stringify(said));
-  expect.soft(said.file.far, "the file").toBeLessThan(0.001);
-  expect.soft(said.stage.far, "the stage").toBeLessThan(0.001);
+  const since = await backs();
+  const from = Date.now();
+  process.kill(await gpuPid(ctx.app));
+  await canvasesBack(since);
+  const back = Date.now() - from;
+  const stageAfter = await stageBack(stageBefore, testInfo.outputPath("stage-after.png"));
+  const file = apart(fileBefore, await saved("after.png"));
+  console.log(name, JSON.stringify({ back, stage: stageAfter, file }));
+  expect.soft(file.far, "the file").toBeLessThan(0.001);
 });
 
 // Each at other moments of the save: before it draws, while it does, while its pixels are read.
@@ -145,7 +157,7 @@ for (const waits of [[0, 5], [15, 30], [60, 120]]) test(`the graphics process en
   const before = await saved("during-before.png");
   const said = [];
   for (const wait of waits) {
-    const was = await gpuPid(ctx.app);
+    const [was, since] = [await gpuPid(ctx.app), await backs()];
     const file = path.join(tmp, `during-${wait}.png`);
     const saving = ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p).then(() => "saved", (error) => String(error)), file);
     await new Promise((resolve) => { setTimeout(resolve, wait); });
@@ -153,8 +165,7 @@ for (const waits of [[0, 5], [15, 30], [60, 120]]) test(`the graphics process en
     const answer = await saving;
     const made = fs.existsSync(file) ? apart(before, await sharp(file).removeAlpha().raw().toBuffer()).far : null;
     said.push({ wait, answer, made });
-    await expect.poll(async () => { const pid = await gpuPid(ctx.app); return pid && pid !== was; }, { timeout: 15_000 }).toBe(true);
-    await ctx.window.waitForTimeout(1500);
+    await canvasesBack(since);
   }
   console.log("during", JSON.stringify(said));
   for (const { wait, answer, made } of said) {
@@ -171,7 +182,7 @@ test("the graphics process stops: the window answers again by itself, with the e
   await rendered();
   await ctx.window.waitForTimeout(800);
   const [stageBefore, fileBefore] = [await stage(), await saved("stopped-before.png")];
-  const was = await gpuPid(ctx.app);
+  const [was, since] = [await gpuPid(ctx.app), await backs()];
   stopGpu(was);
   const from = Date.now();
   const held = path.join(tmp, "stopped-held.png");
@@ -186,9 +197,8 @@ test("the graphics process stops: the window answers again by itself, with the e
   expect(await saving).toBe("saved");
   console.log("held for", Date.now() - from, "ms");
   expect(apart(fileBefore, await sharp(held).removeAlpha().raw().toBuffer()).far).toBeLessThan(0.001);
-  await ctx.window.waitForTimeout(1500);
-  await rendered();
-  expect(apart(stageBefore, await stage()).far).toBeLessThan(0.001);
+  await canvasesBack(since);
+  await stageBack(stageBefore);
   await ctx.window.keyboard.press("ControlOrMeta+z"); // the edit can be gone on with
   await rendered();
   expect(apart(fileBefore, await saved("stopped-undone.png")).far).toBeGreaterThan(0.001);

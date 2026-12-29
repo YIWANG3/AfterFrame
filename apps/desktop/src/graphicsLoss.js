@@ -74,9 +74,12 @@ export function onGraphicsBack(listener) {
   return () => { listeners.delete(listener); };
 }
 
-/** How many times that has been, as a component's key or an effect's dependency: another
+/** How many times that has been. */
+export const graphicsBacks = () => back;
+
+/** The same as a component's key or an effect's dependency: another
  *  number, and what it shows on a canvas has to be drawn again. */
-export const useGraphicsBack = () => useSyncExternalStore(onGraphicsBack, () => back, () => 0);
+export const useGraphicsBack = () => useSyncExternalStore(onGraphicsBack, graphicsBacks, () => 0);
 
 /** Resolves once canvases can be drawn on: at once where they can. */
 export const graphicsBack = () => waiting?.promise ?? Promise.resolve();
