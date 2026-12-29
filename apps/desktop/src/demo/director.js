@@ -793,7 +793,7 @@ const LENGTHS = {
   library: [18780, 18780],
   collections: [15250, 16870],
   tags: [10900, 11260],
-  "find-by-list": [12360, 14280],
+  "find-by-list": [13900, 15820],
   collage: [19080, 19080],
   tools: [24402, 24402],
   ai: [11320, 11320],
