@@ -17,9 +17,16 @@ async function revealLightboxControl(window, control) {
     () => control.evaluate((el) => el.getAnimations().every((animation) => animation.playState === "finished")),
     { intervals: [16, 32, 50] },
   ).toBe(true);
-  const box = await control.boundingBox();
-  if (!box) throw new Error("the lightbox control has no box");
-  await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // A hidden bar waits beyond the window's edge, and comes out for a pointer
+  // where it will be: aim there.
+  const at = await control.evaluate((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    const bar = el.closest("div[data-lightbox-control]");
+    const away = bar ? new DOMMatrixReadOnly(getComputedStyle(bar).transform).f : 0;
+    return width && height ? { x: left + width / 2, y: top + height / 2 - away } : null;
+  });
+  if (!at) throw new Error("the lightbox control has no box");
+  await window.mouse.move(at.x, at.y);
   await expect(lightbox(window)).not.toHaveAttribute("data-lightbox-controls-hidden");
 }
 
