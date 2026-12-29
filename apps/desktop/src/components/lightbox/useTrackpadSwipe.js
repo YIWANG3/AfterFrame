@@ -1,8 +1,9 @@
 // Two fingers scrolling on a Mac's trackpad, over the lightbox's photo. All of
 // it in view: down closes the lightbox, with the photo following the fingers,
-// up is the caller's. Zoomed past the edges: they move the photo. Which of the
-// two is settled when they start, until they lift, and the momentum after a
-// swipe does nothing.
+// up is the caller's, and sideways the photos go along with them (`strip`).
+// Zoomed past the edges: they move the photo. Which of these it is is settled
+// when they start, until they lift, and the momentum after a swipe does
+// nothing.
 //
 // The scrolling comes as wheel events, like a mouse wheel's. When the fingers
 // touch down and lift comes from the main process (electron/trackpad.js), which
@@ -16,7 +17,7 @@ import { SWIPE_FAR, fingersMoved, swipeEnd } from "./trackpadSwipe";
 // Longer than any momentum runs, should its end never be told.
 const MOMENTUM_MS = 3000;
 
-export default function useTrackpadSwipe({ open, canMove, pan, pull, letGo, onDown, onUp }) {
+export default function useTrackpadSwipe({ open, canMove, pan, pull, letGo, onDown, onUp, canTurn, strip }) {
   // The fingers' scroll, or the momentum after it; null for a mouse wheel.
   const gesture = useRef(null);
   const quiet = useRef(null);
@@ -35,9 +36,11 @@ export default function useTrackpadSwipe({ open, canMove, pan, pull, letGo, onDo
     };
   }
 
+  // Over: which way it went, or null for one that comes to nothing.
   function swiped(way) {
     const now = gesture.current;
     now.mode = "done";
+    if (now.axis === "x") { strip.letGo(performance.now(), way === null); return; }
     if (way !== "down") letGo();
     if (way === "up") onUp();
     if (way === "down") {
@@ -52,7 +55,7 @@ export default function useTrackpadSwipe({ open, canMove, pan, pull, letGo, onDo
     if (phase === "ended") {
       if (!now) return;
       now.lifted = true;
-      if (now.mode === "swipe") swiped(now.axis === "y" ? swipeEnd(now.y, now.last - now.since) : null);
+      if (now.mode === "swipe") swiped(now.axis === "x" ? "aside" : now.axis && swipeEnd(now.y, now.last - now.since));
       return;
     }
     // "began", "cancelled" or "wheel".
@@ -90,6 +93,7 @@ export default function useTrackpadSwipe({ open, canMove, pan, pull, letGo, onDo
       now.since ||= event.timeStamp;
       now.last = event.timeStamp;
       now.axis ||= swipeAxis(now.x, now.y);
+      if (now.axis === "x" && canTurn()) strip.carry(by.x, event.timeStamp);
       if (now.axis !== "y") return true;
       // Nothing follows the fingers up, so it needn't wait for them to lift.
       if (now.y <= -SWIPE_FAR) swiped("up");

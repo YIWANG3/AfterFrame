@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { loadMapCoreData, loadMapDetailData, loadMaplibre } from "./mapData";
 import { createMarkerElement, updateMarkerElement, sortPointsForCover } from "./PhotoClusterMarker";
+import { createAppleBase } from "./appleBase";
+import { createStreetBase } from "./streetBase";
+import { APPLE_LEGAL_URL, APPLE_MIN_ZOOM, OFFLINE_MAX_ZOOM, ONLINE_MAX_ZOOM, STREET_CREDITS } from "./onlineBase";
 import "./map.css";
 
 const MAX_DOM_MARKERS = 300;
@@ -42,6 +45,8 @@ function pointsToGeoJSON(points) {
         asset_id: point.asset_id,
         preview_path: point.preview_path || "",
         source: point.source,
+        longitude: point.longitude,
+        latitude: point.latitude,
       },
       geometry: { type: "Point", coordinates: [point.longitude, point.latitude] },
     })),
@@ -81,6 +86,19 @@ function syncMarkerMode(stage, map) {
 
 // Representative zoom for each detail level (matching the markerMode bands).
 const LEVEL_ZOOMS = { world: 1.35, region: 4, city: 7 };
+
+// What the offline map draws, bottom up: hidden while an online base shows
+// under it (onlineBase.js). The first is where that one's layers go below.
+const OFFLINE_BASE_LAYERS = [
+  "ocean", "land-fill", "country-outline",
+  "admin1-major", "admin1-regional", "admin1-local", "admin1-fine", "admin1-z9", "admin1-z10", "admin1-z11",
+  "major-cities", "regional-cities", "local-cities",
+];
+
+// Clusters must come apart below the map's own limit: points uncluster at
+// clusterMaxZoom+1, so equal values would leave clusters at max zoom that
+// clicking can never expand (dead buttons).
+const clusterOptions = (maxZoom) => ({ cluster: true, clusterRadius: 52, clusterMaxZoom: maxZoom - 1 });
 
 function addDetailLayers(map, mapData, palette) {
   if (map.getSource("admin1-lines")) return;
@@ -136,7 +154,8 @@ function addDetailLayers(map, mapData, palette) {
   }
 }
 
-// The interactive offline map. Owns one MapLibre instance for its lifetime —
+// The interactive map: the photos over the offline base, or over streets while
+// there is a network. Owns one MapLibre instance for its lifetime —
 // MapDrawer keeps this component mounted after the first open, so re-opening
 // the drawer never re-parses the offline base-map data.
 export default function PhotoMap({
@@ -149,6 +168,13 @@ export default function PhotoMap({
   flyTo,
   fitBounds,
   scrollZoom = true,
+  // "apple" | "openfreemap" | null (onlineBase.js), and what they are told.
+  onlineBase = null,
+  chinese = false,
+  satellite = false,
+  onSatelliteChange,
+  onlineLabels,
+  onOpenLink,
 }) {
   const stageRef = useRef(null);
   const containerRef = useRef(null);
@@ -165,6 +191,14 @@ export default function PhotoMap({
   const callbacksRef = useRef({});
   const [loadState, setLoadState] = useState("loading");
   const [retryKey, setRetryKey] = useState(0);
+  // What is under the photos: "offline", or the online base while it shows.
+  const [base, setBase] = useState("offline");
+  // The online base is there, also while it has no picture yet of this place
+  // and the offline map is what is seen.
+  const [online, setOnline] = useState(false);
+  const baseRef = useRef(null);
+  const lookRef = useRef({});
+  lookRef.current = { satellite, chinese, visible };
   callbacksRef.current = { onViewportChange, onSelectAsset };
   const scrollZoomRef = useRef(scrollZoom);
   scrollZoomRef.current = scrollZoom;
@@ -207,8 +241,8 @@ export default function PhotoMap({
           container: containerRef.current,
           center: [8, 18],
           zoom: 1.35,
-          minZoom: 0.75,
-          maxZoom: 14,
+          minZoom: onlineBase === "apple" ? APPLE_MIN_ZOOM : 0.75,
+          maxZoom: OFFLINE_MAX_ZOOM,
           attributionControl: false,
           renderWorldCopies: false,
           style: {
@@ -231,6 +265,7 @@ export default function PhotoMap({
           resizeObserver.observe(containerRef.current);
         }
         map.on("error", (event) => {
+          if (baseRef.current?.handleError?.(event)) return;
           if (!state.baseReady) failMap(event?.error || event);
           else console.error("[photo-map] render error", event?.error || event);
         });
@@ -259,12 +294,7 @@ export default function PhotoMap({
         map.addSource("photo-locations", {
           type: "geojson",
           data: pointsToGeoJSON(state.points),
-          cluster: true,
-          clusterRadius: 52,
-          // Must stay below the map's maxZoom (14): points uncluster at
-          // clusterMaxZoom+1, so equal values would leave clusters at max zoom
-          // that clicking can never expand (dead buttons).
-          clusterMaxZoom: 13,
+          ...clusterOptions(OFFLINE_MAX_ZOOM),
         });
         // A GeoJSON source no layer references never loads its tiles, and
         // querySourceFeatures would stay empty forever. Photos render as DOM
@@ -309,12 +339,14 @@ export default function PhotoMap({
               setLoadState("ready");
               updateMarkers();
               emitViewport();
+              startOnlineBase();
               // Detailed regional boundaries and city context are large. Load
               // them only after the useful world map is already on screen.
               loadMapDetailData()
                 .then((detailData) => {
                   if (cancelled || state.destroyed || mapRef.current !== map) return;
                   addDetailLayers(map, detailData, currentPalette());
+                  showOfflineLayers();
                   state.labelData = {
                     regions: [...detailData.admin1Labels.features].sort(
                       (a, b) => (a.properties.minZoom || 20) - (b.properties.minZoom || 20),
@@ -349,6 +381,9 @@ export default function PhotoMap({
       // zoom (updateLabels bails on !isStyleLoaded) — idle redraws them once
       // rendering settles. Coalesced through the same rAF, so it's cheap.
       map.on("idle", scheduleLabels);
+      // Clusters have no place but their tile's: once the last zoom's tiles are
+      // gone, theirs is exact.
+      map.on("idle", updateMarkers);
       // Viewport filtering engages only after a deliberate user move — opening
       // the drawer must never filter the gallery by the whole-world viewport.
       // userMove marks the move in progress as the user's own, as opposed to
@@ -388,6 +423,9 @@ export default function PhotoMap({
             center: map.getCenter().toArray(),
             bounds: map.getBounds().toArray(),
             markerCount: markersRef.current.size,
+            maxZoom: map.getMaxZoom(),
+            base: state.base,
+            native: baseRef.current?.state() || null,
           };
         },
         };
@@ -395,6 +433,45 @@ export default function PhotoMap({
         failMap(error);
       }
     })();
+
+    // The offline map stays up until the online one has drawn, and is back when
+    // that goes: the two swap under photos that don't move.
+    function showOfflineLayers() {
+      const map = mapRef.current;
+      const visibility = state.base === "offline" ? "visible" : "none";
+      for (const id of OFFLINE_BASE_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
+    }
+
+    function startOnlineBase() {
+      state.base = "offline";
+      if (!onlineBase) return;
+      const map = mapRef.current;
+      const create = onlineBase === "apple" ? createAppleBase : createStreetBase;
+      baseRef.current = create({
+        map,
+        container: containerRef.current,
+        firstOwnLayer: OFFLINE_BASE_LAYERS[0],
+        dark: () => document.documentElement.dataset.theme !== "light",
+        chinese: () => lookRef.current.chinese,
+        satellite: () => lookRef.current.satellite,
+        onAvailable(available) {
+          if (state.destroyed) return;
+          setOnline(available);
+          const maxZoom = available ? ONLINE_MAX_ZOOM : OFFLINE_MAX_ZOOM;
+          map.setMaxZoom(maxZoom);
+          state.pointsGeneration = (state.pointsGeneration || 0) + 1;
+          map.getSource("photo-locations")?.setClusterOptions(clusterOptions(maxZoom));
+        },
+        onShown(shown) {
+          if (state.destroyed) return;
+          state.base = shown ? onlineBase : "offline";
+          showOfflineLayers();
+          setBase(state.base);
+          updateLabels();
+        },
+      });
+      baseRef.current.setVisible(lookRef.current.visible);
+    }
 
     function emitViewport() {
       const map = mapRef.current;
@@ -438,7 +515,10 @@ export default function PhotoMap({
       }
 
       for (const { key, feature, props } of next) {
-        const coordinates = feature.geometry.coordinates;
+        // A tile keeps places to a fraction of a pixel at its own zoom, and
+        // tiles of the zoom before stay a while after a jump: read from one of
+        // those, a photo stood streets away from its place.
+        const coordinates = props.cluster ? feature.geometry.coordinates : [props.longitude, props.latitude];
         let marker = markers.get(key);
         if (!marker) {
           const element = createMarkerElement({
@@ -509,7 +589,7 @@ export default function PhotoMap({
         const source = map.getSource("photo-locations");
         source.getClusterExpansionZoom(data.clusterId)
           .then((zoom) => {
-            map.easeTo({ center: data.coordinates, zoom: Math.min(zoom, 14), duration: 480 });
+            map.easeTo({ center: data.coordinates, zoom: Math.min(zoom, map.getMaxZoom()), duration: 480 });
           })
           .catch(() => {});
       } else if (data.type === "asset") {
@@ -525,7 +605,8 @@ export default function PhotoMap({
       const cityLayer = stageRef.current?.querySelector("[data-map-city-labels]");
       if (!regionLayer || !cityLayer) return;
       const zoom = map.getZoom();
-      if (!map.isStyleLoaded() || zoom < 3.15) {
+      // The online maps name their own places.
+      if (state.base !== "offline" || !map.isStyleLoaded() || zoom < 3.15) {
         regionLayer.replaceChildren();
         cityLayer.replaceChildren();
         return;
@@ -581,13 +662,17 @@ export default function PhotoMap({
       state.destroyed = true;
       resizeObserver?.disconnect();
       if (state.labelFrame) cancelAnimationFrame(state.labelFrame);
+      baseRef.current?.destroy();
+      baseRef.current = null;
+      setBase("offline");
+      setOnline(false);
       for (const marker of markers.values()) marker.remove();
       markers.clear();
       if (window.__afterframeMapTest) delete window.__afterframeMapTest;
       mapRef.current?.remove();
       mapRef.current = null;
     };
-  }, [retryKey]);
+  }, [retryKey, onlineBase]);
 
   // External fly-to (Inspector location click). App sends a fresh object per
   // click, so repeated jumps to the same place still animate. If the map is
@@ -667,6 +752,7 @@ export default function PhotoMap({
   // Theme switches restyle the base layers in place.
   useEffect(() => {
     const observer = new MutationObserver(() => {
+      baseRef.current?.restyle();
       const map = mapRef.current;
       if (!map || !map.getLayer?.("land-fill")) return;
       const palette = currentPalette();
@@ -695,10 +781,13 @@ export default function PhotoMap({
   // MapDrawer calls map.resize() through this ref during the height animation.
   useEffect(() => {
     if (visible) mapRef.current?.resize();
+    baseRef.current?.setVisible(visible);
   }, [visible]);
 
+  useEffect(() => { baseRef.current?.sync(); }, [satellite]);
+
   return (
-    <div ref={stageRef} className="photo-map-stage" data-marker-mode="compact" data-map-state={loadState}>
+    <div ref={stageRef} className="photo-map-stage" data-marker-mode="compact" data-map-state={loadState} data-base={base}>
       <div ref={containerRef} className="photo-map-canvas" data-testid="photo-map" />
       <div data-map-region-labels className="photo-map-label-layer" aria-hidden="true" />
       <div data-map-city-labels className="photo-map-label-layer" aria-hidden="true" />
@@ -706,23 +795,55 @@ export default function PhotoMap({
         // Current-detail switcher: highlighting is pure CSS keyed off the
         // stage's data-marker-mode (compact=world / stack=region / detail=city);
         // clicking eases the camera to that level around the current center.
-        <div className="photo-map-levels">
-          {["world", "region", "city"].map((level) => (
+        <div className="photo-map-tools">
+          <div className="photo-map-levels">
+            {["world", "region", "city"].map((level) => (
+              <button
+                key={level}
+                type="button"
+                className={`photo-map-level photo-map-level--${level}`}
+                onClick={() => {
+                  const map = mapRef.current;
+                  if (!map) return;
+                  stateRef.current.interacted = true;
+                  stateRef.current.userMove = true;
+                  fitRef.current = null;
+                  map.easeTo({ zoom: LEVEL_ZOOMS[level], duration: 600 });
+                }}
+              >
+                {levelLabels[level]}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {onlineBase === "apple" && online ? (
+        <div className="photo-map-tools photo-map-tools--right">
+          <div className="photo-map-levels">
             <button
-              key={level}
               type="button"
-              className={`photo-map-level photo-map-level--${level}`}
-              onClick={() => {
-                const map = mapRef.current;
-                if (!map) return;
-                stateRef.current.interacted = true;
-                stateRef.current.userMove = true;
-                fitRef.current = null;
-                map.easeTo({ zoom: LEVEL_ZOOMS[level], duration: 600 });
-              }}
+              className="photo-map-level photo-map-level--satellite"
+              aria-pressed={satellite}
+              onClick={() => onSatelliteChange?.(!satellite)}
             >
-              {levelLabels[level]}
+              {onlineLabels?.satellite}
             </button>
+          </div>
+        </div>
+      ) : null}
+      {base === "apple" ? (
+        // Over the Legal link Apple's map draws, which is under the page.
+        <button
+          type="button"
+          className="photo-map-legal"
+          aria-label={onlineLabels?.legal}
+          onClick={() => onOpenLink?.(APPLE_LEGAL_URL)}
+        />
+      ) : null}
+      {base === "openfreemap" ? (
+        <div className="photo-map-credits">
+          {STREET_CREDITS.map(([name, url]) => (
+            <button key={url} type="button" onClick={() => onOpenLink?.(url)}>{name}</button>
           ))}
         </div>
       ) : null}

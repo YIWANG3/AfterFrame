@@ -60,6 +60,35 @@ test("pick a preset, type a hex, widen the tolerance", async () => {
   await expect(cards()).toHaveCount(await browseLength({}));
 });
 
+test("a colour can be asked to cover a share of the photo, which each card then says", async () => {
+  const shares = () => cards().locator("[data-color-share]").evaluateAll((all) => all.map((el) => Number(el.dataset.colorShare)));
+  await bar().getByRole("button", { name: "Colour", exact: true }).click();
+  // The share is of a colour: there is nothing to ask before one is picked.
+  const slider = ctx.window.getByTestId("color-share");
+  await expect(slider).toHaveCount(0);
+  await ctx.window.locator("[data-color-hex-input]").fill("8c50be");
+  await ctx.window.locator("[data-color-hex-input]").press("Enter");
+  const any = await browseLength({ color: "#8c50be" });
+  await expect(cards()).toHaveCount(any);
+  await expect.poll(async () => (await shares()).length).toBe(any);
+
+  // A bound one of them misses, and the largest meets.
+  const seen = (await shares()).sort((a, b) => a - b);
+  const least = Math.min(90, Math.floor(seen.at(-1) / 5) * 5);
+  await slider.fill(String(least));
+  await expect(cards()).toHaveCount(await browseLength({ color: "#8c50be", color_share_min: least / 100 }));
+  expect(await browseLength({ color: "#8c50be", color_share_min: least / 100 })).toBeGreaterThanOrEqual(1);
+  await expect.poll(async () => Math.min(...await shares())).toBeGreaterThanOrEqual(least);
+  await expect(bar().locator('[data-facet-chip="color"]')).toContainText(`≥${least}%`);
+
+  // Nothing is all purple; and without the colour the bound goes with it.
+  expect(await browseLength({ color: "#8c50be", color_share_min: 1 })).toBeLessThan(any);
+  await ctx.window.keyboard.press("Escape");
+  await bar().getByRole("button", { name: /^Clear/ }).click();
+  await expect(cards()).toHaveCount(await browseLength({}));
+  await expect(cards().locator("[data-color-share]")).toHaveCount(0);
+});
+
 test("the Inspector shows the palette; a swatch is a filter", async () => {
   await cards().filter({ hasText: "006-blue" }).first().click();
   // The Inspector keeps the previous photo (and its palette) until the new
@@ -100,6 +129,8 @@ test("an agent can search by colour, and reads the palette in get_asset", async 
   const tool = async (name, args) => JSON.parse((await mcpCall(ctx.mcpPort, "tools/call", { name, arguments: args })).content[0].text);
   expect((await tool("search_assets", { color: "#8c50be", color_tolerance: "strict", limit: 100 })).count)
     .toBe(await browseLength({ color: "#8c50be", color_tolerance: "strict" }));
+  expect((await tool("search_assets", { color: "#8c50be", color_share_min: 0.3, limit: 100 })).count)
+    .toBe(await browseLength({ color: "#8c50be", color_share_min: 0.3 }));
   const found = await tool("search_assets", { query: "006-blue", limit: 5 });
   const detail = await tool("get_asset", { asset_id: found.assets[0].asset_id });
   expect(detail.colors.length).toBeGreaterThanOrEqual(1);

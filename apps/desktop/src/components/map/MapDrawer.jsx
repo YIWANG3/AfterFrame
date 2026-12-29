@@ -1,6 +1,10 @@
 import { Suspense, lazy, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import useMapPoints from "./useMapPoints";
+import { onlineProvider } from "./onlineBase";
+import api from "../../api";
+import { usePref } from "../../hooks/usePref";
+import { bool } from "../../utils/prefs";
 
 // PhotoMap (and with it maplibre-gl + the 22 MB base-map data) loads on the
 // first expand only; afterwards the component stays mounted so collapsing and
@@ -22,7 +26,8 @@ export default function MapDrawer({
   flyTo,
   fitBounds,
 }) {
-  const { t } = useTranslation("nav");
+  const { t, i18n } = useTranslation("nav");
+  const [satellite, setSatellite] = usePref("map.satellite", false, bool);
   // Once opened, stay mounted: tearing down on collapse would re-parse the
   // base-map data on every toggle.
   const hasOpenedRef = useRef(false);
@@ -65,6 +70,12 @@ export default function MapDrawer({
           onSelectAsset={onSelectAsset}
           flyTo={flyTo}
           fitBounds={fitBounds}
+          onlineBase={onlineProvider(api)}
+          chinese={i18n.language?.startsWith("zh")}
+          satellite={satellite}
+          onSatelliteChange={setSatellite}
+          onlineLabels={{ satellite: t("map.satellite"), legal: t("map.legal") }}
+          onOpenLink={(url) => api.openExternal(url)}
           levelLabels={{
             world: t("map.level.world"),
             region: t("map.level.region"),

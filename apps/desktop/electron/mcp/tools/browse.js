@@ -89,6 +89,7 @@ module.exports = (ctx) => {
           city: { ...ONE_OR_MANY, description: "City the photo was taken in, by its English name as in the offline gazetteer (Tokyo, New York City, Paris). A list means any of them." },
           color: { ...ONE_OR_MANY, description: "A colour the photo must contain, as hex (#3a7bd5): matches photos with a dominant colour near it. A list means any of them." },
           color_tolerance: { type: "string", enum: ["strict", "normal", "loose"], description: "How close a photo's colour must be to `color` (default normal)." },
+          color_share_min: { type: "number", minimum: 0, maximum: 1, description: "How much of the picture `color` must cover at least, 0 to 1 (0.3 = 30%). Without it any dominant swatch of that colour counts." },
           caption_contains: { type: "string", description: "Text the AI description must contain (that field only, unlike query)" },
           ocr_contains: { type: "string", description: "Text that must appear IN the picture (signs, labels), as read by local OCR or AI annotation" },
           path_contains: { type: "string", description: "Text the file's folder or name must contain" },

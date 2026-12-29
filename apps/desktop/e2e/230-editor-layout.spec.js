@@ -53,6 +53,9 @@ test.beforeAll(async () => {
   // Open, the layers panel makes a picture of the photo for its row.
   ctx = await launchApp({ testName: "editor-layout", layersPanel: "collapsed" });
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
+  // The photos are asked for before the library is (useWorkspace.js, refreshAll), and can be
+  // there first. What is asked once per library follows its name: not the editor's either.
+  await expect(ctx.window.getByTestId("library-switcher")).toContainText("14 assets", { timeout: 15_000 });
   ctx.window.on("request", noteScript);
   // Each method of the bridge the page calls, by its name. The computer's fonts are one of ours.
   await ctx.app.evaluate(({ ipcMain }, methods) => {

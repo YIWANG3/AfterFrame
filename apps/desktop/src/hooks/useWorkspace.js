@@ -8,6 +8,7 @@ import useCollections from "./useCollections";
 import useAssetMutations from "./useAssetMutations";
 import useImportPipeline from "./useImportPipeline";
 import { usePref } from "./usePref";
+import { sidebarSlide } from "../components/sidebarSlide";
 import { createSourceCheckQueue, createSourcePresence, detailWithSeenSource } from "./sourcePresence";
 import { createRefreshGate } from "./refreshGate";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
@@ -1319,6 +1320,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         // Toggle off whatever is *applied* (handles "system" → explicit flip).
         const applied = document.documentElement.dataset.theme === "light" ? "light" : "dark";
         setTheme(applied === "dark" ? "light" : "dark");
+      } else if (action === "view:toggle-sidebar") {
+        sidebarSlide.toggle();
       } else if (action === "view:refresh") {
         await refreshAll();
       }
@@ -1502,6 +1505,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     renameCollection: collectionsApi.renameCollection,
     deleteCollection: collectionsApi.deleteCollection,
     addToCollection: collectionsApi.addToCollection,
+    dropIntoCollection: collectionsApi.dropIntoCollection,
     removeFromCollection: collectionsApi.removeFromCollection,
     moveToCollection: collectionsApi.moveToCollection,
     removesFromSubtree: collectionsApi.removesFromSubtree,

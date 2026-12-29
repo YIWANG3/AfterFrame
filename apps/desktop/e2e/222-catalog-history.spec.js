@@ -111,10 +111,10 @@ test("a library whose last write was interrupted on a network volume opens, at l
   fs.writeFileSync(path.join(root, "afterframe/settings.json"), JSON.stringify({ lastCatalogPath: last }));
   const { app, window } = await launchApp({ testName: "journal", withCatalog: false, reuseUserDataDir: root });
   try {
-    await expect(window.getByText("Trip.afcatalog", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(window.getByTestId("library-switcher")).toContainText("Trip", { timeout: 30_000 });
     await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
     await openFromMenu(app, other);
-    await expect(window.getByText("Archive.afcatalog", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(window.getByTestId("library-switcher")).toContainText("Archive", { timeout: 30_000 });
     await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
     for (const db of databases) {
       expect(sqlite(db, "SELECT count(*) FROM sqlite_master WHERE name = 'half_written'"), "the cut-off write is undone").toBe("0");
@@ -133,7 +133,7 @@ test("a folder that is no catalog is refused in words, and the open catalog stay
     await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
     await openFromMenu(app, photos);
     await expect(window.getByTestId("toast-card")).toContainText("Couldn’t open the catalog. Check the folder and try again.");
-    await expect(window.getByText("test-catalog.afcatalog", { exact: true })).toBeVisible();
+    await expect(window.getByTestId("library-switcher")).toContainText("test-catalog");
     await expect(galleryCards(window)).toHaveCount(14);
     await closeApp(app);
 

@@ -63,6 +63,7 @@ from .collections import (
     create_collection,
     delete_collection,
     list_collections,
+    missing_from_collection,
     move_collection,
     move_collection_items,
     remove_collection_items,

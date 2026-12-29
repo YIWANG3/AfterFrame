@@ -42,6 +42,7 @@
   "verifyFiles": "Verify Files",
   "view": "View",
   "refresh": "Refresh",
+  "toggleSidebar": "Show / Hide Sidebar",
   "toggleTheme": "Toggle Theme",
   "zoomIn": "Zoom In",
   "zoomOut": "Zoom Out",

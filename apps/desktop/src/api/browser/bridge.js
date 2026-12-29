@@ -55,6 +55,7 @@ export const browserBridge = {
     jxl: false,          // of the browsers only Safari decodes it
     libraryManagement: false,
     lut: false,          // no LUT library in the browser yet (docs/lut-plan.md)
+    onlineMap: false,    // the page asks no one else's server for anything
     people: false,       // CoreML face indexing
     rawSources: false,   // RAW pairing needs the sidecar
     sidecarJobs: false,  // import pipeline / enrichment / preview generation

@@ -363,6 +363,14 @@ def add_collection_items(
     return added
 
 
+def missing_from_collection(connection: sqlite3.Connection, collection_id: str, asset_ids: list[str]) -> list[str]:
+    """The ones of these photos `add_collection_items` would put in."""
+    skip = hidden_raw_ids(connection, asset_ids)
+    skip |= {row[0] for row in connection.execute(
+        "SELECT asset_id FROM collection_items WHERE collection_id = ?", (collection_id,))}
+    return [asset_id for asset_id in dict.fromkeys(asset_ids) if asset_id not in skip]
+
+
 def _under_path_clause(column: str, paths: list[Path]) -> tuple[str, list[object]]:
     """`column` is one of these files, or inside one of these folders."""
     clauses: list[str] = []

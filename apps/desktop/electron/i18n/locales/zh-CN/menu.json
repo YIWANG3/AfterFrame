@@ -42,6 +42,7 @@
   "verifyFiles": "校验文件",
   "view": "视图",
   "refresh": "刷新",
+  "toggleSidebar": "显示 / 隐藏侧栏",
   "toggleTheme": "切换主题",
   "zoomIn": "放大",
   "zoomOut": "缩小",
