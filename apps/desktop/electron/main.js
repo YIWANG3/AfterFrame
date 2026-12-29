@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen, sharedTexture } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen, sharedTexture, powerMonitor } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -180,6 +180,11 @@ const t = () => makeT(locale.current());
 // Interface scale (Settings ▸ General) — see ./uiScale.js. Each window takes
 // it once its page has loaded; a reload or a new window keeps it.
 const uiScale = createUiScale({ ipcMain, readAppSettings, updateAppSettings, getWindows: () => BrowserWindow.getAllWindows() });
+// The graphics process ending (a display driver reset, stuckGraphics.js) shows in the window
+// for half a second at most: here is where it can be read of afterwards.
+app.on("child-process-gone", (_event, { type, name, reason, exitCode }) => {
+  console.error("[process:gone]", [type, name, reason, exitCode].filter((said) => said != null && said !== "").join(" "));
+});
 app.on("browser-window-created", (_event, window) => {
   window.webContents.on("did-finish-load", () => uiScale.applyTo(window));
   window.webContents.on("before-input-event", (event, input) => (
@@ -291,12 +296,12 @@ const agentBridge = createAgentBridge({ BrowserWindow, ipcMain });
 // Window, application menu, fullscreen and the open-file queue — see
 // ./appShell.js. The menu re-renders from getLocale on every install.
 const appShell = createAppShell({
-  BrowserWindow, Menu, makeT,
+  app, BrowserWindow, Menu, makeT,
   getLocale: locale.current,
   devServerUrl,
   preloadPath: path.join(__dirname, "preload.js"),
   indexHtml: path.join(__dirname, "..", "dist", "index.html"),
-  screen, nativeTheme,
+  screen, nativeTheme, powerMonitor,
   getShortcuts: () => readAppSettings()?.shortcuts || {},
   getRecentCatalogs: () => history.entries(readAppSettings(), catalog),
   stepUiScale: (direction) => uiScale.step(direction),

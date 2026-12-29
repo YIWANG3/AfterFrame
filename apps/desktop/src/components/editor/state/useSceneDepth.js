@@ -6,6 +6,7 @@
 
 import api from "../../../api";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { onGraphicsBack, useGraphicsBack } from "../../../graphicsLoss";
 import { testHooks } from "../../../testHooks";
 import { localFileUrl } from "../../../utils/format";
 import { createDerivedStore } from "../derived/derivedStore";
@@ -88,6 +89,10 @@ export function useSceneDepth({ open, itemKey, sid, sourcePath, rendition, photo
     if (!open) return undefined;
     return () => store.clear();
   }, [open, store]);
+  // The fields are blank (graphicsLoss.js): the main process has their files, and is asked
+  // again below. One being worked out goes on.
+  const graphics = useGraphicsBack();
+  useEffect(() => onGraphicsBack(() => store.evict((_key, { status }) => status !== "pending")), [store]);
 
   // One stay on a photo, until another or none is open: by the time it is back its
   // file may have been replaced, or the model.
@@ -133,7 +138,7 @@ export function useSceneDepth({ open, itemKey, sid, sourcePath, rendition, photo
       if (shown) store.put(depthLastKey(visit, sid), shown, since);
       return answer;
     }, { force: true }).catch(() => {}); // it has none, then
-  }, [open, visit, sid, sourcePath, renditionKey, store]);
+  }, [open, visit, sid, sourcePath, renditionKey, store, graphics]);
 
   // Works out the field of a picture ({ sourcePath, rendition }) of a version of the
   // photo, by the model in use now. Whether it is there then: not where the editor was
