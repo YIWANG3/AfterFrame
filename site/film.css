@@ -22,7 +22,7 @@ html:not(.film-on) .film-caps p { position: static; opacity: 1; padding: 10px 0;
 html:not(.film-on) .film-end__links { display: flex; flex-wrap: wrap; }
 html:not(.film-on) body { padding-bottom: 72px; }
 /* Nothing of the stage before the script has put it in its place. */
-.film-on .film-pin:not(.is-set) > :not(.film-head, .film-glow) { visibility: hidden; }
+.film-on .film-pin:not(.is-set) > :not(.film-head, .film-glow, .film-cover, .film-shade) { visibility: hidden; }
 /* The scrim under the line fades the page under the bar too. */
 .film-on .site-bar::before { content: none; }
 .film-world, .film-hero, .film-ph, .film-shot, .film-piece, .film-por, .film-face, .film-person, .film-pop, .film-group, .film-chip { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -52,6 +52,18 @@ html:not(.film-on) body { padding-bottom: 72px; }
 .film .ed-win.film-rail { position: absolute; inset: 0; background: none; clip-path: inset(0 round 26px); }
 .film .ed-rail { background: rgb(14 14 16); }
 .film-photos { position: absolute; inset: 0; pointer-events: none; }
+/* The photo it opens on: the whole screen, before the script too. */
+.film-cover { position: absolute; left: 0; top: 0; width: 100%; height: 100lvh; transform-origin: 0 0; pointer-events: none; background: rgb(74 98 134); }
+.film-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.is-set > .film-cover { width: 1200px; height: auto; aspect-ratio: 2400 / 1641; }
+.film-hung { position: absolute; left: 0; top: 0; width: 100%; height: 100lvh; visibility: hidden; pointer-events: none; }
+/* A little darker behind the words. */
+.film-shade { position: absolute; left: 0; top: 0; width: 100%; height: 100lvh; pointer-events: none; background: radial-gradient(ellipse max(44vw, 400px) 42svh at 50% 48svh, rgb(8 16 32 / 40%), rgb(8 16 32 / 35%) 25%, rgb(8 16 32 / 21%) 50%, rgb(8 16 32 / 7%) 75%, transparent), rgb(8 16 32 / 14%); }
+/* Over the photo the words are white, whatever the theme. */
+.film-on .film-head { --text: #fff; --muted: rgb(255 255 255 / 88%); --primary-ink: #111; --primary-hover: #e9e9ee; color: #fff; }
+.film-on .film-head .secondary { background: rgb(14 18 26 / 72%); color: #fff; box-shadow: none; }
+.film-on.film-over-photo .site-bar { --text: #fff; --muted: rgb(255 255 255 / 86%); color: #fff; }
+.film-on.film-over-photo .site-bar :is(a, button) { color: rgb(255 255 255 / 90%); }
 .film-ph { width: 480px; height: 360px; }
 /* The same photo out of focus, through a round aperture, edges and all. */
 .film-ph .film-soft { position: absolute; max-width: none; opacity: 0; object-fit: fill; }
