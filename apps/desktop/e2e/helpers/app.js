@@ -711,6 +711,16 @@ async function closeEditor(window) {
   await window.evaluate(() => window.__afterframeTest.closeEditor());
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
 }
+// The way back by the keys, from an editor that was just opened: the first Escape is out of the
+// Crop a photo opens in, the next closes the editor (docs/edit-document.md, 8.11).
+async function escapeEditor(window) {
+  await waitForEditor(window, { preview: true });
+  await window.keyboard.press("Escape");
+  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).mode).toBe("properties");
+  await expect(window.locator('[data-layer="editor"]')).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(window.locator('[data-layer="editor"]')).toHaveCount(0);
+}
 
 // Save As, Split and AI Repaint say they are done in a card at the bottom right. It stays
 // 20 s over the lower controls of the editor's panel, and a click on one of those waits
@@ -756,6 +766,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, sizeWindow, wideStage, layersPanelAsLaunched, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, wideStage, layersPanelAsLaunched, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, escapeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

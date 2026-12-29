@@ -3,7 +3,7 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const sharp = require("sharp");
 const { execFileSync } = require("node:child_process");
-const { launchApp, closeApp, galleryCards, callToolOk } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, callToolOk, escapeEditor } = require("./helpers/app");
 const { lightbox, clickLightboxControl } = require("./helpers/lightbox");
 const { devPython } = require("../electron/sidecar/transport");
 
@@ -279,7 +279,7 @@ test("tiny cells select without zooming, double-click opens the ordinary editabl
   await expect(title).toContainText("DSC_0162");
   await clickLightboxControl(window, box.getByRole("button", { name: /^Edit\b/, includeHidden: true }));
   await expect(window.locator('[data-layer="editor"]')).toContainText("DSC_0162");
-  await press("Escape");
+  await escapeEditor(window);
   await expect(box).toBeVisible();
   await press("Escape");
   await expect(box).toHaveCount(0);
@@ -359,7 +359,7 @@ test("off-page photos remain editable and exportable after a zoom", async () => 
   await expect(gallery()).toHaveAttribute("data-primary", "burst-000-1");
   await press("e");
   await expect(window.locator('[data-layer="editor"]')).toContainText("DSC_0319.jpg");
-  await press("Escape");
+  await escapeEditor(window);
   await gallery().evaluate((el) => { el.scrollTop = 0; });
   await expect(sheet()).toHaveCSS("top", "0px");
   await sheet().click({ position: { x: 59, y: 3 }, modifiers: ["ControlOrMeta"] });
