@@ -28,6 +28,7 @@ import useTouchGestures from "./lightbox/useTouchGestures";
 import { reachesOut, scrolledView } from "./lightbox/trackpadSwipe";
 import useTrackpadSwipe from "./lightbox/useTrackpadSwipe";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
+import PhotoStrip, { usePhotoStrip } from "./lightbox/PhotoStrip";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
 const MAX_SCALE = 8;
@@ -104,28 +105,48 @@ function formatPercent(scale) {
 // a 5000-photo catalog does not mount 5000 <img>s; arrows / clicks move the window.
 //
 // It comes up from the bottom edge (index.css, .lightbox-filmstrip) already
-// centred on its photo; only a step to another photo scrolls it. Its
+// centred on its photo; only a step to another photo scrolls it, the ring
+// going along with the photos (lightbox/stripMotion.js). Its
 // thumbnails are there by then: those around the photo load at once, not when
 // they come on screen, and from the grid's own URLs, which are still loaded.
 const STRIP_WINDOW = 40;
 const STRIP_EAGER = 24;
-function Filmstrip({ items, index, onPick, hidden }) {
+// A thumbnail and the gap after it.
+const STRIP_THUMB = 50;
+const STRIP_STEP = STRIP_THUMB + 3;
+function Filmstrip({ items, index, onPick, hidden, motion }) {
   const ref = useRef(null);
-  const placedRef = useRef(false);
+  const startRef = useRef(null);
   const start = Math.max(0, index - STRIP_WINDOW);
   const end = Math.min(items.length, index + STRIP_WINDOW + 1);
   useLayoutEffect(() => {
-    const strip = ref.current;
-    const on = strip?.querySelector('[data-on="true"]');
-    if (!on) return;
-    // Not scrollIntoView: that scrolls whatever is around the strip too.
-    const fromLeft = on.getBoundingClientRect().left - strip.getBoundingClientRect().left;
-    strip.scrollTo({
-      left: strip.scrollLeft + fromLeft - (strip.clientWidth - on.offsetWidth) / 2,
-      behavior: placedRef.current ? "smooth" : "instant",
+    // Thumbnails came or went on the left: what is on the screen stays there.
+    if (ref.current && startRef.current !== null) ref.current.scrollLeft -= (start - startRef.current) * STRIP_STEP;
+    startRef.current = start;
+  }, [start]);
+  useLayoutEffect(() => {
+    // Measured as a move begins. It may begin with the strip scrolled elsewhere.
+    let first = 0;
+    let middle = 0;
+    let most = 0;
+    let drift = 0;
+    const thumbAt = () => first + (motion.index - startRef.current) * STRIP_STEP;
+    const centred = () => clamp(thumbAt() - middle, 0, most);
+    return motion.subscribe((what) => {
+      const strip = ref.current;
+      if (!strip?.firstElementChild) return;
+      if (what === "start") {
+        first = strip.firstElementChild.offsetLeft;
+        middle = (strip.clientWidth - STRIP_THUMB) / 2;
+        most = strip.scrollWidth - strip.clientWidth;
+        drift = strip.scrollLeft - centred();
+        return;
+      }
+      strip.toggleAttribute("data-moving", motion.moving);
+      strip.style.setProperty("--ring", `${thumbAt()}px`);
+      strip.scrollLeft = centred() + drift * motion.left;
     });
-    placedRef.current = true;
-  }, [index, start]);
+  }, [motion]);
   if (!items.length) return null;
   return (
     <div
@@ -155,7 +176,7 @@ function Filmstrip({ items, index, onPick, hidden }) {
             onClick={() => onPick?.(i)}
             className={[
               "h-[50px] w-[50px] shrink-0 overflow-hidden rounded-[6px] bg-white/5 transition-opacity",
-              on ? "opacity-100 shadow-[0_0_0_2px_#fff]" : "opacity-55 hover:opacity-85",
+              on ? "lightbox-thumb-on opacity-100" : "opacity-55 hover:opacity-85",
             ].join(" ")}
             title={fileName(item.image_path) || item.stem}
           >
@@ -381,7 +402,17 @@ export default function Lightbox({
   const showSheet = showInfo && sheet;
   const motion = usePhotoMotion({
     open, enabled: isPicture && !proofMode && !touch && !!currentItem,
-    assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onLeave, onClose,
+    assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
+    onLeave: () => { photos.strip.finish(); onLeave?.(); },
+  });
+  // The photos before and after this one slide in beside it. A zoomed photo
+  // leaves in place, as does one under fingers, which have a slide of their own.
+  const slides = isPicture && !proofMode && !touch;
+  const photos = usePhotoStrip({
+    open, items, index: clampedIndex, item: currentItem, photo: slides, slide: !isZoomed,
+    layer: lightboxLayer, stack: motion.stack, viewport: viewportRef,
+    onStep: (way) => onIndexChange?.(clampedIndex + way),
+    onRest: () => { if (!detailSettleTimerRef.current) revealDetail(); },
   });
   // A failed thumbnail can still be replaced by a RAW preview or
   // the complete gallery row. Give those the same time as a slow load.
@@ -418,12 +449,20 @@ export default function Lightbox({
   function handleControlsPointerMove(event) {
     if (event.pointerType === "touch") return;
     const { currentTarget, clientX, clientY } = event;
-    const windowBottom = currentTarget.getBoundingClientRect().bottom;
+    // On Windows the lightbox begins under the title bar.
+    const { left: fromLeft, top: fromTop, bottom: windowBottom } = currentTarget.getBoundingClientRect();
+    // A hidden bar is off the window (index.css): go by its place, not by where it is drawn.
+    const placeOf = (control) => {
+      if (control.tagName === "BUTTON") return control.getBoundingClientRect();
+      const left = fromLeft + control.offsetLeft;
+      const top = fromTop + control.offsetTop;
+      return { left, top, right: left + control.offsetWidth, bottom: top + control.offsetHeight };
+    };
     const controls = currentTarget.querySelectorAll(":scope > [data-lightbox-control]");
     // Measure the controls even while hidden so the photo can still receive
     // pointer events underneath. Treat the zoom row and filmstrip as one bar.
     const overControls = Array.from(controls).some((control) => {
-      const { left, right, top, bottom } = control.getBoundingClientRect();
+      const { left, right, top, bottom } = placeOf(control);
       const hitBottom = control.dataset.lightboxControl === "bottom" ? windowBottom : bottom;
       return clientX >= left && clientX < right && clientY >= top && clientY < hitBottom;
     });
@@ -485,6 +524,8 @@ export default function Lightbox({
   }
   // The wheel listener must run the newest applyView (it closes over detail state).
   const applyLatestView = useEffectEvent(applyView);
+  const canTurn = () => slides && !isZoomedRef.current;
+  const swipedSideways = useEffectEvent((event) => canTurn() && photos.strip.swipe(event));
 
   function hideDetail() {
     detailVisibleRef.current = false;
@@ -495,6 +536,8 @@ export default function Lightbox({
     const detailImage = detailImageRef.current;
     const current = viewRef.current;
     if (!detailImage || !detailReadyRef.current || !current || !canUseDetailRef.current) return;
+    // Its first frame is a heavy one: once the photos have come to rest.
+    if (photos.strip.moving) return;
     detailImage.style.transform = imageRef.current?.style.transform || "";
     detailImage.style.visibility = "visible";
     detailVisibleRef.current = true;
@@ -694,6 +737,8 @@ export default function Lightbox({
     letGo: motion.letGo,
     onDown: () => (onEscape ?? motion.close)(),
     onUp: () => { if (info && !showInfo && !proofMode) onToggleInfo?.(); },
+    canTurn,
+    strip: photos.strip,
   });
   const trackpadScrolled = useEffectEvent(trackpad.scrolled);
   const trackpadPinched = useEffectEvent(trackpad.pinched);
@@ -706,7 +751,7 @@ export default function Lightbox({
     function handleWheel(event) {
       event.preventDefault();
       if (event.ctrlKey) trackpadPinched();
-      else if (trackpadScrolled(event)) return;
+      else if (trackpadScrolled(event) || swipedSideways(event)) return;
       const current = viewRef.current;
       if (!current || !naturalSize) return;
       const rect = viewport.getBoundingClientRect();
@@ -788,6 +833,7 @@ export default function Lightbox({
     event.currentTarget.style.height = `${logicalHeight}px`;
     setNaturalSize(logicalSize);
     applyInitialFit(logicalWidth, logicalHeight);
+    photos.loaded();
     motion.fitted();
     if (detailImageRef.current) {
       detailImageRef.current.style.width = `${logicalWidth}px`;
@@ -840,6 +886,7 @@ export default function Lightbox({
 
   function handlePointerDown(event) {
     const current = viewRef.current;
+    if (event.button === 0 && canTurn()) photos.strip.down(event);
     if (event.button !== 0 || !isZoomedRef.current || !current) return;
     event.preventDefault();
     setDragging(true);
@@ -854,6 +901,7 @@ export default function Lightbox({
   }
 
   function handlePointerMove(event) {
+    if (photos.strip.move(event)) return;
     if (!dragging || activePointerIdRef.current !== event.pointerId) return;
     const current = viewRef.current;
     if (!current) return;
@@ -865,6 +913,7 @@ export default function Lightbox({
   }
 
   function handlePointerUp(event) {
+    photos.strip.up(event);
     if (activePointerIdRef.current !== event.pointerId) return;
     activePointerIdRef.current = null;
     setDragging(false);
@@ -1132,6 +1181,8 @@ export default function Lightbox({
             ) : null}
           </>
         ) : (
+          <>
+          <PhotoStrip box={photos.box} slots={slides ? photos.slots : []} filter={monochrome ? "grayscale(1)" : undefined} />
           <div
             ref={motion.stack}
             data-lightbox-photo={isZoomed ? "zoomed" : ""}
@@ -1208,6 +1259,7 @@ export default function Lightbox({
               />
             ) : null}
           </div>
+          </>
         )}
 
         {isPicture && loadState === "loading" && showLoadingText ? (
@@ -1284,7 +1336,7 @@ export default function Lightbox({
           </button>
         </div>
       )}
-      <Filmstrip items={items || []} index={clampedIndex} onPick={(i) => onIndexChange?.(i)} hidden={!!proofMode} />
+      <Filmstrip items={items || []} index={clampedIndex} onPick={(i) => onIndexChange?.(i)} hidden={!!proofMode} motion={photos.strip} />
 
       {/* Dark whatever the app's theme: the lightbox always is. The same
           rounded pane, the same width and the same 8px off the window's edge

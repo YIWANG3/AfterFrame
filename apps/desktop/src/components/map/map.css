@@ -1,4 +1,4 @@
-/* Offline photo map — stage, labels, and cluster markers.
+/* Photo map — stage, labels, and cluster markers.
    Rule #1 (validated in the research prototype): MapLibre owns the OUTER
    marker element's transform. Never restyle or transition it — every visual
    effect lives on .photo-map-marker__visual. */
@@ -143,12 +143,80 @@
   color: rgb(var(--text-color) / 0.4);
 }
 
-/* Current-detail switcher (bottom-left): World · Region · City, the active
-   level lit by the stage's data-marker-mode; clicking jumps to that level. */
-.photo-map-levels {
+/* The switches lie along the top: Apple's logo and Legal link have the bottom
+   left corner and may not be covered. Left, the current detail: World · Region
+   · City, the active level lit by the stage's data-marker-mode; clicking jumps
+   to that level. Right, the satellite pictures. */
+.photo-map-tools {
   position: absolute;
+  top: 10px;
   left: 10px;
+}
+
+.photo-map-tools--right { left: auto; right: 10px; }
+
+.photo-map-legal {
+  position: absolute;
+  left: calc(var(--apple-mark, 0px) + 64px);
+  bottom: 4px;
+  width: 66px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+/* OpenFreeMap's credit, left of the zoom buttons. */
+.photo-map-credits {
+  position: absolute;
+  right: 48px;
   bottom: 10px;
+  display: flex;
+  gap: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(var(--chrome-bg) / 0.72);
+}
+
+.photo-map-credits button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 10px;
+  color: rgb(var(--text-color) / 0.6);
+  cursor: pointer;
+}
+
+.photo-map-credits button:hover { color: rgb(var(--text-color)); text-decoration: underline; }
+
+/* Apple's map is a native view under the page (appleBase.js): what the page
+   paints between the two leaves the map's rectangle out. Each background is
+   four strips around it; both elements keep their own corners. */
+.photo-map-stage[data-base="apple"] { background: transparent; }
+html.electron[data-map-hole] .noise-overlay { background: transparent; }
+
+/* Not inherited: they change with every frame of the drawer opening, and #root
+   has the whole app under it. */
+@property --hole-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --hole-left { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --hole-width { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --hole-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+html.electron[data-map-hole] #root { --hole-paint: rgb(var(--app-bg)); }
+html.electron[data-map-hole] .noise-overlay > .grid > section.bg-app { --hole-paint: var(--pane); }
+
+html.electron[data-map-hole] #root,
+html.electron[data-map-hole] .noise-overlay > .grid > section.bg-app {
+  --hole-fill: linear-gradient(var(--hole-paint), var(--hole-paint));
+  background:
+    var(--hole-fill) 0 0 / 100% var(--hole-top) no-repeat,
+    var(--hole-fill) 0 calc(var(--hole-top) + var(--hole-height)) / 100% calc(100% - var(--hole-top) - var(--hole-height)) no-repeat,
+    var(--hole-fill) 0 var(--hole-top) / var(--hole-left) var(--hole-height) no-repeat,
+    var(--hole-fill) calc(var(--hole-left) + var(--hole-width)) var(--hole-top) / calc(100% - var(--hole-left) - var(--hole-width)) var(--hole-height) no-repeat;
+}
+
+.photo-map-levels {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -177,7 +245,8 @@
 
 .photo-map-stage[data-marker-mode="compact"] .photo-map-level--world,
 .photo-map-stage[data-marker-mode="stack"] .photo-map-level--region,
-.photo-map-stage[data-marker-mode="detail"] .photo-map-level--city {
+.photo-map-stage[data-marker-mode="detail"] .photo-map-level--city,
+.photo-map-level--satellite[aria-pressed="true"] {
   background: rgb(var(--accent-color) / 0.16);
   color: rgb(var(--accent-color));
   font-weight: 600;

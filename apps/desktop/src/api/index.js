@@ -46,6 +46,7 @@ const api = {
   onWatchedDirsAvailable: (...args) => invoke("onWatchedDirsAvailable", ...args),
   onTransferProgress: (...args) => invoke("onTransferProgress", ...args),
   getInitialLocale: (...args) => invoke("getInitialLocale", ...args),
+  onNativeMap: (...args) => invoke("onNativeMap", ...args),
 };
 
 const writes = new Set(["inspectPhotoExport", "previewPhotoExport", "exportPhotoCopy", "planCollectionExport", "exportCollectionItem", "savePickList", "saveImage", "processAndSave", "processAndSavePanels", "holdOriginal", "overwriteOriginal", "prepareEditRecipe", "computeDepth", "rawEditSource", "transferFiles", "semanticAction", "petModelAction"]);

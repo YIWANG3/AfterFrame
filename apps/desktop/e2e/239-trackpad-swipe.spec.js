@@ -1,5 +1,6 @@
 // Two fingers on a Mac's trackpad, over the lightbox's photo: down closes it, up
-// brings out the details, and on a zoomed photo they move it (#784). A mouse
+// brings out the details, sideways turns the page, and on a zoomed photo they
+// move it (#784). A mouse
 // wheel still zooms (22-lightbox-zoom), and so does a pinch.
 //
 // The scrolling goes in as real input. When the fingers touch down and lift is
@@ -20,6 +21,9 @@ const grid = () => w.getByTestId("gallery-scroll");
 const stack = () => lightbox(w).locator("[data-lightbox-photo]");
 const photo = () => lightbox(w).locator("[data-lightbox-layer='preview']");
 const pane = () => w.getByTestId("lightbox-info");
+const shows = (index) => expect(lightbox(w).locator("[data-lightbox-position]")).toContainText(new RegExp(`^${index} / `));
+// How far aside the photo is, as a share of the window; the strip of photos moves it.
+const aside = () => stack().evaluate((el) => (parseFloat(/-?[\d.]+(?=%)/.exec(el.style.translate)?.[0] ?? 0)) / 100);
 const frames = () => w.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 const view = () => photo().evaluate((image) => {
   const [, tx, ty, scale] = /translate3d\(([-\d.e]+)px, ([-\d.e]+)px, 0(?:px)?\) scale\(([-\d.e]+)\)/.exec(image.style.transform).map(Number);
@@ -92,7 +96,7 @@ test("two fingers down take the photo with them and close the lightbox; their mo
   await grid().evaluate((el) => { el.scrollTop = 0; });
 });
 
-test("a short pull goes back, sideways does nothing, and what follows the fingers does nothing either", async () => {
+test("a short pull goes back, and what follows the fingers does nothing", async () => {
   const fitted = await view();
   await say("began");
   await scroll(down(20, 3));
@@ -101,13 +105,51 @@ test("a short pull goes back, sideways does nothing, and what follows the finger
   await scroll(down(10));
   await expect(stack()).toHaveCSS("transform", "none");
   await expect(lightbox(w)).not.toHaveAttribute("data-photo-motion");
-
-  await say("began");
-  await scroll(Array.from({ length: 10 }, () => [30, 2]));
-  await say("ended");
-  await expect(stack()).toHaveCSS("transform", "none");
   await expect(lightbox(w)).toHaveCount(1);
   expect(await view()).toEqual(fitted);
+});
+
+test("two fingers sideways take the photos along, and turn the page when they lift, one for a swipe", async () => {
+  const width = await w.evaluate(() => window.innerWidth);
+  const sideways = (share, steps = 10) => scroll(Array.from({ length: steps }, () => [Math.round((width * share) / steps), 1]));
+  await shows(1);
+
+  // Not far enough, and held still so that it is no flick: back.
+  await say("began");
+  await sideways(-0.12);
+  expect(await aside()).toBeLessThan(-0.05);
+  await w.waitForTimeout(150);
+  await say("ended");
+  await expect.poll(aside).toBe(0);
+  await shows(1);
+
+  // They have the photos until they lift, however far they went.
+  await say("began");
+  await sideways(-0.5);
+  expect(await aside()).toBeLessThan(-0.35);
+  await shows(1);
+  await say("ended");
+  await shows(2);
+  // The momentum after it is not another swipe.
+  await sideways(-0.5);
+  await expect.poll(aside).toBe(0);
+  await shows(2);
+  await expect(stack()).toHaveCSS("transform", "none");
+
+  // Without natural scrolling the photos follow the fingers too.
+  await say("began", false);
+  await sideways(-0.5);
+  expect(await aside()).toBeGreaterThan(0.35);
+  await say("ended", false);
+  await shows(1);
+
+  // A pinch takes over: the page stays.
+  await say("began");
+  await sideways(-0.5);
+  await scroll([[0, 10]], ["control"]);
+  await say("ended");
+  await expect.poll(aside).toBe(0);
+  await shows(1);
 });
 
 test("two fingers up bring out the details, once", async () => {

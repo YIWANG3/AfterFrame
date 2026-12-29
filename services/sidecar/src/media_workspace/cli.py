@@ -48,6 +48,7 @@ from .db import (
     locate_image_asset,
     manual_location_of_file,
     merge_person_groups,
+    missing_from_collection,
     move_collection,
     move_collection_items,
     raw_pairs,
@@ -2152,6 +2153,8 @@ def _browse_row_payload(row, catalog) -> dict:
         "source_local": is_local_path(row["image_path"]),
         "imported_at": row["imported_at"],
         **({"added_at": row["added_at"]} if "added_at" in row.keys() else {}),
+        # How much of the picture the colour being filtered by covers.
+        **({"color_share": round(row["color_share"], 4)} if "color_share" in row.keys() else {}),
         "modified_time": row["modified_time"],
         "match_status": row["match_status"],
         "score": row["score"],
@@ -2697,8 +2700,10 @@ def _cmd_collection_contents(args, connection, catalog, parser):
 
 
 def _cmd_collection_add_items(args, connection, catalog, parser):
+    # Asked before the photos go in: an undo takes out only these.
+    fresh = missing_from_collection(connection, args.collection_id, args.asset_id)
     add_collection_items(connection, args.collection_id, args.asset_id)
-    print(json.dumps({"ok": True, "collection_id": args.collection_id, "added": args.asset_id}))
+    print(json.dumps({"ok": True, "collection_id": args.collection_id, "added": args.asset_id, "added_ids": fresh}))
     return 0
 
 

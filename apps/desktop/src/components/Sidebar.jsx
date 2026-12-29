@@ -4,6 +4,7 @@ import api from "../api";
 import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus, Unlink } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
+import CatalogSwitcher from "./CatalogSwitcher";
 import SmartCollections from "./SmartCollections";
 import DiskFolders from "./DiskFolders";
 import SectionMoreMenu from "./SectionMoreMenu";
@@ -43,6 +44,9 @@ const ICON_MAP = { Archive: Images, Clock, Star, Copy };
 
 export default function Sidebar({
   info,
+  // { onSwitch, onCreate, onOpen }: what the library's name at the top opens
+  // (CatalogSwitcher.jsx). Null where there is one library, the browser's.
+  library = null,
   summary,
   status,
   setStatus,
@@ -501,7 +505,9 @@ export default function Sidebar({
     <aside
       className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-border/40 bg-chrome px-3 py-3"
     >
-      <div className="mb-5 shrink-0 px-1">
+      {library && info?.catalogPath ? (
+        <CatalogSwitcher current={info.catalogPath} count={browseCount(summary)} detail={rootSummary.length ? rootSummary.join(" · ") : t("sidebar.noAssets")} {...library} />
+      ) : <div className="sidebar-head mb-4 flex h-11 shrink-0 flex-col justify-center px-1">
         <div className="truncate text-[13px] font-semibold tracking-[0.01em] text-text">
           {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
         </div>
@@ -510,7 +516,7 @@ export default function Sidebar({
             ? t(api.capabilities.web ? "sidebar.webWelcomeHint" : "sidebar.noCatalogHint")
             : rootSummary.length ? rootSummary.join(" · ") : t("sidebar.noAssets")}
         </div>
-      </div>
+      </div>}
 
       <nav ref={navRef} className="flex min-h-0 flex-1 flex-col gap-4" {...reorder.container}>
         <div className="shrink-0 space-y-1">

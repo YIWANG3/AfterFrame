@@ -14,7 +14,17 @@ from collections import Counter
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
 from .collection_scope import members_join, members_subquery, scope_collection_ids
-from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCAL_TEXT_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
+from .facets import (
+    _LOCATION_OWNER,
+    ANNOTATION_SQL,
+    LOCAL_TEXT_SQL,
+    LOCATION_SOURCES,
+    PERSON_FACES_SQL,
+    _facet_clauses,
+    _values,
+    color_share_column,
+    pet_sql,
+)
 from .facets import FACET_OWN_KEYS as _FACET_OWN_KEYS
 from .raw_links import RAW_LINK_COLUMNS
 from .raw_pairs import HIDDEN_RAW_CLAUSE, MERGED_RAW_ID_SQL
@@ -409,6 +419,7 @@ def list_image_assets(
             params,
         ).fetchall()
 
+    share_column, share_params = color_share_column(filters)
     # Deferred join: filter, sort and slice LIMIT/OFFSET over registry + assets
     # first, then hydrate RAW/pair/resource-set/preview/annotation joins only
     # for the returned page rows.
@@ -428,7 +439,7 @@ def list_image_assets(
             )
         )
         SELECT
-{_BROWSE_SELECT_COLUMNS}
+{_BROWSE_SELECT_COLUMNS}{share_column}
         FROM page
         JOIN image_lookup_registry AS registry
             ON registry.rowid = page._registry_rowid
@@ -437,7 +448,7 @@ def list_image_assets(
 {_BROWSE_SHARED_JOINS}
         ORDER BY page._page_order
         """,
-        params,
+        [*params, *share_params],
     ).fetchall()
 
 
@@ -1209,6 +1220,7 @@ def browse_collection(
             params,
         ).fetchall()
 
+    share_column, share_params = color_share_column(filters)
     return connection.execute(
         f"""
         WITH page AS (
@@ -1226,7 +1238,7 @@ def browse_collection(
             )
         )
         SELECT
-{_BROWSE_SELECT_COLUMNS}, page.added_at
+{_BROWSE_SELECT_COLUMNS}, page.added_at{share_column}
         FROM page
         JOIN image_lookup_registry AS registry
             ON registry.rowid = page._registry_rowid
@@ -1235,7 +1247,7 @@ def browse_collection(
 {_BROWSE_SHARED_JOINS}
         ORDER BY page._page_order
         """,
-        params,
+        [*params, *share_params],
     ).fetchall()
 
 

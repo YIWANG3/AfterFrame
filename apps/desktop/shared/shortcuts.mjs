@@ -71,6 +71,7 @@ export const SHORTCUT_ACTIONS = [
   { id: "view.search", group: "browse", scope: "gallery", defaults: ["Mod+KeyF"] },
   { id: "view.filters", group: "browse", scope: "gallery", defaults: ["Backslash"] },
   { id: "view.map", group: "browse", scope: "gallery", defaults: ["KeyM"] },
+  { id: "view.sidebar", group: "browse", scope: "global", defaults: ["Mod+Alt+KeyS"], menu: "view:toggle-sidebar", desktop: true },
   { id: "view.thumbLarger", group: "browse", scope: "gallery", defaults: ["Equal"] },
   { id: "view.thumbSmaller", group: "browse", scope: "gallery", defaults: ["Minus"] },
   // The picture in front: the lightbox's, the editor's, or the grid's thumbnails.

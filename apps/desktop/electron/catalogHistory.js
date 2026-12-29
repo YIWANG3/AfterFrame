@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { catalogDialogOptions } = require("./catalogDialog");
+const originals = require("./media/originalFiles");
+const { createCovers } = require("./libraryCovers");
 
 function entries(settings, catalog) {
   const rows = Array.isArray(settings.catalogHistory) ? settings.catalogHistory : [{ path: settings.lastCatalogPath }];
@@ -15,7 +17,7 @@ function remember(settings, catalog, target, replaced = null, formerDatabase = n
   const rows = entries(settings, catalog).map((r) => r.path === formerDatabase ? { ...r, hadDb: true } : r);
   const old = rows.find((row) => row.path === (replaced || target));
   const keep = rows.filter((row) => row.path !== target && row.path !== replaced);
-  const entry = { path: target, opened: Date.now(), pinned: !!old?.pinned, hadDb: catalog.hasDbAt(target) };
+  const entry = { path: target, opened: Date.now(), pinned: !!old?.pinned, hadDb: catalog.hasDbAt(target), ...(Number.isInteger(old?.count) ? { count: old.count } : {}) };
   const excluded = target === catalog.scratchCatalogPath || target === catalog.samplePath();
   return { ...settings, lastCatalogPath: target, catalogHistory: excluded ? rows : [entry, ...keep] };
 }
@@ -30,6 +32,32 @@ function change(settings, catalog, action, target) {
   return { ...settings, catalogHistory: rows.filter((r) => !forget(r.path)),
     lastCatalogPath: forget(settings.lastCatalogPath) ? null : settings.lastCatalogPath };
 }
+
+// How many photos an open library has, as its window says: shown of it in the
+// switcher once another one is open.
+function describe(settings, catalog, target, count) {
+  if (!Number.isInteger(count) || count < 0) return settings;
+  return { ...settings, catalogHistory: entries(settings, catalog).map((row) => (row.path === target ? { ...row, count } : row)) };
+}
+
+// One look at a library at a time: a share that has gone away can hold a stat
+// for minutes, and the switcher is opened again meanwhile. Not known in time
+// is not missing: opening it says so.
+const LOOK_MS = 1200;
+const looks = new Map();
+function isGone(target) {
+  if (!looks.has(target)) {
+    looks.set(target, originals.exists(target).then((there) => !there).finally(() => looks.delete(target)));
+  }
+  let timer;
+  return Promise.race([looks.get(target), new Promise((resolve) => { timer = setTimeout(resolve, LOOK_MS, false); })])
+    .finally(() => clearTimeout(timer));
+}
+
+const overview = (rows, covers) => Promise.all(rows.map(async (row) => {
+  const [pictures, missing] = await Promise.all([covers.read(row.path), isGone(row.path)]);
+  return { path: row.path, opened: row.opened || 0, pinned: !!row.pinned, count: row.count ?? null, covers: pictures, missing };
+}));
 
 // This is an OPEN, never a create. Allow the intentionally empty directory
 // left by New Catalog. A populated catalog must still have its database.
@@ -93,10 +121,18 @@ function isUnrelated(DatabaseSync, database) {
   } catch { return false; } finally { db?.close(); }
 }
 
-function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShell, dialogs, t }, accept, switchTo) {
-  ipcMain.handle("workspace:catalog-history", async (event, { action, path: target }) => {
+function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShell, dialogs, sharp, getUserDataPath, t }, accept, switchTo) {
+  const covers = createCovers({ dir: path.join(getUserDataPath(), "library-covers"), sharp });
+  ipcMain.handle("workspace:catalog-history", async (event, { action, path: target, about }) => {
     const list = () => entries(readAppSettings(), catalog);
     if (action === "list") return list();
+    if (action === "overview") return overview(list(), covers);
+    if (action === "describe") {
+      if (!list().some((row) => row.path === target)) return null;
+      await updateAppSettings((s) => describe(s, catalog, target, about?.count));
+      await covers.keep(target, about?.covers);
+      return null;
+    }
     if (action === "open" || action === "locate") {
       const row = list().find((item) => item.path === target);
       if (!row) return { missing: true };
@@ -111,10 +147,13 @@ function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShe
       try { return { path: chosen, ...await switchTo(chosen, row) }; }
       catch { return { missing: true }; }
     }
+    const before = list().map((row) => row.path);
     await updateAppSettings((s) => change(s, catalog, action, target));
+    const left = new Set(list().map((row) => row.path));
+    void covers.forget(before.filter((file) => !left.has(file)));
     appShell.installMenu();
     return list();
   });
 }
 
-module.exports = { entries, change, remember, checkExisting, register };
+module.exports = { entries, change, remember, describe, overview, checkExisting, register };

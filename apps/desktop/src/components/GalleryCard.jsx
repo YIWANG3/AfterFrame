@@ -192,6 +192,14 @@ const GalleryCard = memo(function GalleryCard({
             {item.app_flag === 1 ? <Flag className="h-3 w-3 fill-current" /> : <FlagOff className="h-3 w-3" />}
           </div>
         ) : null}
+        {item.color_share != null ? (
+          <div
+            className={`pointer-events-none absolute bottom-1.5 ${item.app_flag === 1 || item.app_flag === -1 ? "left-8" : "left-1.5"} rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white`}
+            data-color-share={Math.round(item.color_share * 100)}
+          >
+            {t("gallery.colorShare", { share: Math.max(1, Math.round(item.color_share * 100)) })}
+          </div>
+        ) : null}
         {item.pair_raw_asset_id && item.asset_type !== "video" ? (
           <div
             className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white"
