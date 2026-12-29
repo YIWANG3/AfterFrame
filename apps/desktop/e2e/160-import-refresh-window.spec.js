@@ -16,9 +16,10 @@ const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, showContactSheet, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, importThroughToolbar, galleryCards, atWindowSize } = require("./helpers/app");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { sqlite } = require("./helpers/sqlite");
 
 const BULK = 1_500;
 const ROW_DELAY_MS = 2; // every row whole: 3 s and more
@@ -246,6 +247,77 @@ test("a grid scrolled far down follows an import with whole rows only around the
   }, { timeout: 20_000, intervals: [1_000] }).toEqual([]);
   await windowDone(began);
 });
+
+// A library from before the photos' shapes were recorded gets them read once,
+// by a job begun as it opens. When that ended with the grid scrolled down
+// already, every row was built again (this spec's first test failed so on
+// Windows, when the job ended after the scroll: 3 of 8 runs, 2026-12-28).
+test("the photos' shapes, read in the background, reach a grid scrolled far down without every row being built again", async () => {
+  test.setTimeout(90_000);
+  // In CI's window the toolbar has no room for the layout's button.
+  await atWindowSize(ctx, [1440, 900], shapesReachTheGrid);
+});
+
+async function shapesReachTheGrid() {
+  // Stored on its side, as a camera does: its thumbnail lies, its numbers stand.
+  const turned = "image_bulk_0700";
+  const db = path.join(ctx.catalogDir, "catalog.sqlite3");
+  sqlite(db, `UPDATE assets SET display_shape = NULL WHERE stem LIKE 'bulk-%';
+    UPDATE assets SET metadata_json = json_set(metadata_json, '$.width', 1600, '$.height', 2400) WHERE asset_id = '${turned}';`);
+  const count = () => scroller().evaluate((el) => Number(el.dataset.count));
+  const sort = () => w().getByRole("button", { name: /^Imported/ }).first();
+  for (const name of ["Imported ↑", "Imported ↓"]) {
+    await sort().click();
+    await w().getByRole("button", { name, exact: true }).click();
+    await expect.poll(count).toBe(180);
+  }
+  // Here a card is as its photo is, not a square.
+  const showAs = async (mode) => {
+    await w().getByTestId("display-mode-trigger").click();
+    await w().getByTestId(`display-mode-${mode}`).click();
+  };
+  await showAs("waterfall");
+  const total = await w().evaluate(() => window.mediaWorkspace.getSummary().then((summary) => summary.browse_assets));
+  await expect.poll(async () => {
+    await scroller().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    return count();
+  }, { timeout: 60_000, intervals: [300] }).toBe(total);
+  // The card's shape, scrolled to: the grid draws only those near its viewport.
+  const shapeOf = (assetId) => scroller().evaluate(async (el, id) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    for (let top = 0; top < el.scrollHeight; top += el.clientHeight / 2) {
+      el.scrollTop = top;
+      await frame();
+      const picture = el.querySelector(`[data-asset-id='${id}'] img`)?.getBoundingClientRect();
+      if (picture) return picture.width > picture.height ? "landscape" : "portrait";
+    }
+    return null;
+  }, assetId);
+  expect(await shapeOf(turned)).toBe("portrait");
+  await scroller().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(async () => (await distanceFromEnd()).fromEnd).toBeLessThan(1);
+
+  await recordGridReads();
+  const began = answered.length;
+  const job = await w().evaluate(() => window.mediaWorkspace.startOrientationScan());
+  expect(job.missing).toBe(BULK);
+  // As the app follows a job begun by someone else.
+  await ctx.app.evaluate(({ BrowserWindow }, jobId) => {
+    BrowserWindow.getAllWindows()[0].webContents.send("workspace:catalog-changed", { reason: "job", scope: "jobs", jobId, jobType: "orientation" });
+  }, job.jobId);
+  await expect.poll(() => answered.slice(began).some((entry) => entry.command === "catalog-roots"), {
+    message: "the grid read again once the job was over", timeout: 30_000,
+  }).toBe(true);
+  const reads = await takeGridReads();
+  const wholeRows = `whole rows: ${reads.map((read) => read.whole).join(", ")}`;
+  expect(reads.some((read) => read.window), `the grid asked for whole rows in a window, ${wholeRows}`).toBe(true);
+  for (const read of reads) expect(read.whole, wholeRows).toBeLessThan(BULK / 2);
+  const { fromEnd, height } = await distanceFromEnd();
+  expect(fromEnd, `px from the end of ${height}`).toBeLessThan(height / 10);
+  expect(await shapeOf(turned), "a photo far from the cards on screen").toBe("landscape");
+  await scroller().evaluate((el) => { el.scrollTop = 0; });
+  await showAs("grid");
+}
 
 test("after zooming back to cards, live refresh keeps the full order and requests only a window", async () => {
   test.setTimeout(90_000);

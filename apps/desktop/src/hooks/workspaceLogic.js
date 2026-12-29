@@ -404,7 +404,9 @@ function unpackIndex(text) {
 // The first zoom reads the index. A refresh keeps its order complete at
 // either size, but only cards on screen need full rows. With a known set
 // of changes, ask for IDs everywhere else, then fill new and changed rows.
-// A bulk operation without IDs must refresh offscreen metadata too.
+// A bulk operation without IDs must refresh offscreen metadata too. Except
+// one that only read how the photos show (previous.reshaped): the index has
+// that, so the cards off screen take it from there and keep the rest.
 export async function readGalleryRows(browse, { limit, pageSize, expanded, dense, previous, isCurrent }) {
   const reuse = previous?.changes != null;
   let fullWindow = null;
@@ -416,14 +418,16 @@ export async function readGalleryRows(browse, { limit, pageSize, expanded, dense
       fullWindow = { start: 0, count: 0 };
     }
   }
-  const result = await browse({ limit: expanded ? -1 : limit, galleryIndex: expanded && !reuse, fullWindow });
+  const reshaping = Boolean(reuse && previous.reshaped && fullWindow);
+  const result = await browse({ limit: expanded ? -1 : limit, galleryIndex: reuse ? reshaping : expanded, fullWindow });
   if (!isCurrent()) return null;
-  const page = typeof result === "string" ? unpackIndex(result) : result;
+  let page = typeof result === "string" ? unpackIndex(result) : result;
   const complete = page.filter((row) => !row.indexed && !row.id_only);
   const served = page.length; // Advance even when a photo disappears between reads.
   if (!reuse || !fullWindow) return { rows: page, served, complete };
 
   const known = unchangedGalleryRows(previous.items, previous.changes);
+  if (reshaping) page = takeShapes(page, known);
   const unseen = unseenIds(page, known);
   const filled = new Map();
   // Bound batches because the one-shot fallback sends IDs on a command line.
@@ -437,6 +441,18 @@ export async function readGalleryRows(browse, { limit, pageSize, expanded, dense
     }
   }
   return { rows: mergeLiveRows(page, known, filled), served, complete };
+}
+
+// The index's shapes put on the rows the grid has (`known`), and its rows left
+// as IDs, as if they had been asked for alone.
+function takeShapes(page, known) {
+  return page.map((row) => {
+    if (!row.indexed) return row;
+    const item = known.get(row.asset_id);
+    const shape = row.display_shape || null;
+    if (item && (item.display_shape || null) !== shape) known.set(row.asset_id, { ...item, display_shape: shape });
+    return { asset_id: row.asset_id, id_only: true };
+  });
 }
 
 // The photos the sidecar sent by ID and the grid can't reuse.

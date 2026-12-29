@@ -1,7 +1,7 @@
 // A sidebar section that folds to its heading: smart collections,
 // collections and the folders on disk. Open unless folded; the fold is
 // remembered per section.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
 
@@ -22,6 +22,24 @@ export function useSectionOpen(id) {
   const toggle = () => setOpen((current) => { writeSectionOpen(id, !current); return !current; });
   const show = () => { if (!open) { writeSectionOpen(id, true); setOpen(true); } };
   return [open, toggle, show];
+}
+
+// Scrolls the sidebar to the row whose `attribute` is `id`, once each time
+// `id` changes: what the gallery is showing, which Quick Jump and links open
+// too, or a collection just made. It waits for a row that is still to come
+// (the level it is in opens first, the list is asked for again), but not for a
+// folded section to open: that would take its heading away from the pointer.
+export function useRevealRow(listRef, attribute, id) {
+  const next = useRef({ id: null, waiting: false });
+  useEffect(() => {
+    if (next.current.id !== id) next.current = { id, waiting: !!id };
+    if (!next.current.waiting) return;
+    const list = listRef.current;
+    const row = list?.querySelector(`[${attribute}="${CSS.escape(id)}"]`);
+    if (list && !row) return;
+    next.current.waiting = false;
+    row?.scrollIntoView({ block: "nearest" });
+  });
 }
 
 // `holdsActive`: the folded section contains what the gallery is showing,

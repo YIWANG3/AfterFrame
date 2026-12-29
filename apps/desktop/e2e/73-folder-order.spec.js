@@ -6,12 +6,11 @@ test('folder drag ordering persists and remains separate from photo drops', asyn
   const { app, window, userDataDir } = await launchApp({ testName: 'folder-order' });
   try {
     await expect(window.locator('[data-gallery-item="true"]').first()).toBeVisible({ timeout: 15000 });
-    // Room for the collections. The CI machine's screen leaves a window 684pt
-    // tall, where the collection list was under 100pt and every drop target in
-    // it sat in a drag's auto-scroll band (32pt at either end): the list
-    // scrolled under the pointer and a drop before a row became a drop into
-    // it. With the entries above put away (Settings › General › Sidebar) the
-    // three rows show whole and the drops land where they aim.
+    // Room for the collections: a row near the sidebar's foot is in a drag's
+    // auto-scroll band (32pt at either end), and a drop before it, on a sidebar
+    // that scrolls under the pointer, becomes a drop into it. The CI machine's
+    // screen leaves a window 684pt tall, so the entries above are put away
+    // (Settings › General › Sidebar) and the drops land where they aim.
     await window.evaluate(() => localStorage.setItem('afterframe.pref.sidebar.hidden',
       JSON.stringify(['recent', 'rated', 'lookalikes', 'discover', 'stickers', 'people', 'tags', 'stats'])));
     await window.reload();
