@@ -1,4 +1,4 @@
-// The size the edit is saved at, for the artboard's row: the render plan's whole pixels
+// The size the edit is saved at, for the top bar: the render plan's whole pixels
 // (render/renderPlan.js, latticeOf), of the photo's pixels. Without them, the artboard's size
 // in R times the export's px to the R (doc/layout.js, exportScaleOf).
 

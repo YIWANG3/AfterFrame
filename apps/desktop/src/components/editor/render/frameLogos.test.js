@@ -9,6 +9,8 @@ import {
   cameraNamer,
   cameraNamesFor,
   labelExif,
+  lockupGrowth,
+  markHeight,
   modelDisplayName,
   LOGO_SCALE,
   logoHeightFactor,
@@ -20,7 +22,7 @@ import {
   recolorSvgColors,
   withBrandLogos,
 } from "./frameLogos";
-import { collectLogoNeeds } from "./frameRender";
+import { canTint, collectLogoNeeds } from "./frameRender";
 
 const LOGOS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../../frame-logos");
 
@@ -201,6 +203,59 @@ describe("how tall a logo is drawn", () => {
     expect(logoHeightFor({ kind: "mine", h: logoHeightFactor(1) }, { variant: "wordmark" })).toBeCloseTo(SYMBOL_IN_WORDMARK_SLOT, 6);
     expect(logoHeightFor({ kind: "mine", h: logoHeightFactor(1) }, { variant: "symbol" })).toBeCloseTo(logoHeightFactor(1), 6);
     expect(logoHeightFor({ kind: "mine", h: logoHeightFactor(5) }, { variant: "wordmark" })).toBeCloseTo(logoHeightFactor(5), 6);
+  });
+
+  it("a mark the user picked in place of another is as tall as its lines need, the slot's own as the template has it", () => {
+    const lockup = variants.find(([id]) => id === "hasselblad/christmas")[1];
+    expect(lockup.picked).toBeGreaterThan(2 * lockup.h);
+    expect(logoHeightFor(lockup, { variant: "wordmark" })).toBe(lockup.h);
+    expect(logoHeightFor(lockup, { variant: "wordmark" }, { isPicked: true })).toBe(lockup.picked);
+    // One that says nothing of it is as in the slot.
+    const plain = { kind: "wordmark", h: 0.3 };
+    expect(logoHeightFor(plain, { variant: "wordmark" }, { isPicked: true })).toBe(0.3);
+  });
+
+  it("beside the camera's others a mark is as tall as it is picked, and by itself only one of several lines is taller", () => {
+    expect(markHeight({ h: 0.3, picked: 1.2 })).toBe(1.2);
+    expect(markHeight({ h: 0.3 })).toBe(0.3);
+    expect(markHeight({ aspect: 4 })).toBe(logoHeightFactor(4)); // one of mine
+    expect(lockupGrowth({ kind: "lockup", picked: 1.9 })).toBeCloseTo(1.9 / (0.68 * LOGO_SCALE), 9);
+    expect(lockupGrowth({ kind: "lockup", h: 0.3 })).toBe(1);
+    for (const [id, v] of variants) if (v.kind !== "lockup") expect(lockupGrowth(v), id).toBe(1);
+    expect(lockupGrowth(undefined)).toBe(1);
+  });
+});
+
+describe("a colour the user chose for a logo", () => {
+  const registry = buildLogoRegistry(JSON.parse(readFileSync(join(LOGOS_DIR, "logos.json"), "utf8")));
+  const needOf = (make, el) => collectLogoNeeds({ elements: [{ type: "logo", variant: "wordmark", style: { size: 0.05 }, ...el }] }, { make }, registry, { outH: 1000 })[0];
+
+  it("is over a mark's own, which a template's colour is not", () => {
+    expect(needOf("Canon", { color: "#ffffff" }).color).toBe("#cc0011");
+    const need = needOf("Canon", { color: "#ffffff", own: true });
+    expect(need).toMatchObject({ color: "#ffffff", colorLocked: false, own: true });
+    expect(need.key).not.toBe(needOf("Canon", { color: "#ffffff" }).key);
+    expect(needOf("Canon", { color: "#ffffff" }).own).toBe(false);
+    // The same colour, chosen or not, is the same picture.
+    expect(needOf("Nikon", { color: "#ffffff", own: true }).key).toBe(needOf("Nikon", { color: "#ffffff" }).key);
+  });
+
+  it("is given to a mark in its own colours only where one can be drawn of it", () => {
+    const christmas = { variant: "christmas", strict: true, color: "#cc2222" };
+    expect(needOf("Hasselblad", christmas)).toMatchObject({ colorLocked: true, own: false });
+    expect(needOf("Hasselblad", { ...christmas, own: true })).toMatchObject({ colorLocked: false, color: "#cc2222", own: true });
+    expect(needOf("Hasselblad", { ...christmas, own: true }).key).not.toBe(needOf("Hasselblad", christmas).key);
+    expect(needOf("Leica Camera AG", { variant: "symbol", color: "#cc2222", own: true })).toMatchObject({ colorLocked: true, own: false });
+    const marks = [["Leica Camera AG", { variant: "symbol" }], ["Hasselblad", christmas], ["Canon", {}]];
+    expect(marks.map(([make, el]) => canTint(needOf(make, el).variant))).toEqual([false, true, true]);
+    expect(canTint(null)).toBe(false);
+  });
+
+  it("a mark of several lines is made as much larger as it can be drawn, up to a limit", () => {
+    const [small, tall] = [needOf("Hasselblad", { style: { size: 0.01 } }), needOf("Hasselblad", { variant: "christmas", strict: true, style: { size: 0.01 } })];
+    expect(small.heightPx).toBe(320);
+    expect(tall.heightPx).toBe(Math.round(320 * lockupGrowth(tall.variant)));
+    expect(needOf("Hasselblad", { variant: "christmas", strict: true, style: { size: 4 } }).heightPx).toBe(1400);
   });
 });
 

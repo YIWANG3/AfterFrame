@@ -408,10 +408,13 @@ module.exports = (ctx) => {
             description: "The whole edit, in place of geometry, canvas and layers: get_edit_recipe's `recipe` as you got it but for " +
               "what you changed, or the `doc` in it alone. Start from one that was read; don't write one from nothing. New " +
               "layers need an id of their own. A picture is { kind: 'file', path } with an absolute path in the library's " +
-              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has. Its names are not " +
-              "those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
-              "picture's scale is of the photo's width, beside it a layer is at place, and none is at both. Texts and pictures " +
-              "may be in a group, { id, type: 'group', kind: 'group', name, opacity, children }, on the photo, beside it or in " +
+              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has, { id, kind: 'lut', " +
+              "v: 1, strength: 0-1, lut: { id, name } }: one on the photo, and one on a picture put on it or beside it that is no " +
+              "logo and no handwriting. A recipe's names are not those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
+              "picture's scale is of the photo's width, beside it a layer is at place, and none is at both. A shape, { id, type: " +
+              "'shape', shape: 'rect', 'ellipse', 'triangle', 'polygon', 'star', 'line' or 'arrow', width, height, fillColor }, " +
+              "is as large as it says in the unit of a fontSize; a line has a width, its length, and a strokeColor. Texts, " +
+              "pictures and shapes may be in a group, { id, type: 'group', kind: 'group', name, opacity, children }, on the photo, beside it or in " +
               "another: each stays at its own anchor or place, the group's opacity is that of all of it at once, and it has no " +
               "place, size or rotation of its own. A frame and a wash are in none. Opacities are 0-100; fontSize, outlines, glows " +
               "and shadows are in 1/1920 of the photo's width, beside the photo of the cropped photo's short edge; colors are " +
@@ -482,7 +485,7 @@ module.exports = (ctx) => {
           template: { type: "string", description: "Frame template id" },
           background: { type: "string", description: "The margin: 'blur' (the photo blurred), 'palette' (a gradient of the photo's colours) or a colour as #rrggbb. Default: the template's" },
           background_blur: { type: "number", description: "With background 'blur': how blurred, 0-100 as on the editor's slider (default 50, or the template's)" },
-          ratio: { type: "string", description: "Canvas ratio W:H, the margins widening to fill it (get_editor_capabilities frame_ratios: 1:1, 4:5, 3:4, 9:16; any W:H works), or 'none' for the photo's own shape. Default: the template's" },
+          ratio: { type: "string", description: "Canvas ratio W:H, the margins widening to fill it (the usual ones: get_editor_capabilities' frame_ratios; any W:H works), or 'none' for the photo's own shape. Default: the template's" },
           photo_corner: { type: "number", description: "The photo's corner rounding, 0-100 as on the editor's slider (0 square)" },
           photo_shadow: { type: "number", description: "The photo's drop shadow, 0-100 as on the editor's slider (0 none)" },
           camera: { type: "string", description: "Mockup templates only: the camera whose screen shows the photo, an id from get_editor_capabilities frame_cameras. Default 'auto': the photo's own camera, else its maker's" },

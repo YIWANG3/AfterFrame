@@ -5,7 +5,7 @@
 // default one again, in the Reset's step. It is one step, and none where there is nothing
 // to reset. A scroll or a zoom that is not recorded yet is a step before it.
 //
-// The artboard panel's Reset is of the frame, and leaves what is on the photo. That goes
+// The frame panel's Reset is of the frame, and leaves what is on the photo. That goes
 // by being deleted, which leaves the frame.
 
 const fs = require("node:fs");
@@ -219,7 +219,7 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   // It is there in the panels it was set in, and in the file. Looking is no step.
   await pickTool(ctx.window, "split");
   await expect(ctx.window.getByTestId("split-region")).toBeVisible();
-  await expect(button("1:1")).toHaveClass(/bg-selected/);
+  await expect(button("1:1")).toHaveAttribute("aria-pressed", "true");
   await expect(ctx.window.getByTestId("split-count")).toHaveText(String(kept.split.count));
   await pickTool(ctx.window, "artboard");
   await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
@@ -347,7 +347,7 @@ test("a zoom by an arrow key still held down is a step of its own, which the und
   expect([before.photo.geometry.crop, before.imageZoom, before.historyIndex]).toEqual([cropped.photo.geometry.crop, cropped.imageZoom, cropped.historyIndex]);
 });
 
-// ── The artboard panel's ─────────────────────────────────────────────────────
+// ── The frame panel's ────────────────────────────────────────────────────────
 
 const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const furthest = (a, b) => {
@@ -362,11 +362,10 @@ const ofFrame = (layer) => layer.kind !== "attached";
 
 async function openWithCamera() {
   await closeEditor(ctx.window);
-  await openEditorOn(ctx.window, camera, "inspect");
-  await expect.poll(async () => (await state()).panel).toBe("artboard");
+  await openEditorOn(ctx.window, camera, "frame");
 }
 
-// A wash, a sticker and a text.
+// A wash, a sticker and a text. Back to the frame's panel, the text is selected as it is put on.
 async function putOnPhoto() {
   const data = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
   await step(() => putLayers(ctx.window, [
@@ -377,14 +376,14 @@ async function putOnPhoto() {
     },
   ]));
   const put = await step(() => call("addTextLayer", "On the photo"));
-  await call("selectLayers", []);
+  await call("selectLayers", ["frame"]);
   return put;
 }
 
 // The bar has the camera's name and its logo on it.
 async function applyBar() {
   const framed = await step(() => call("applyFramePreset", "bar-id"));
-  expect(framed.panel).toBe("artboard");
+  expect(framed.panel).toBe("frame");
   expect(framed.leaves.filter(ofFrame).map((layer) => layer.element)).toEqual(expect.arrayContaining(["model", "logo"]));
   expect(framed.board.size.pad.bottom).toBeGreaterThan(0.05);
   return framed;
@@ -423,14 +422,14 @@ test("the texts, stickers and washes on the photo, deleted at once, leave the fr
   const press = () => ctx.window.keyboard.press("Delete");
   const after = await step(press);
   expect(after.leaves).toEqual(before.leaves.filter(ofFrame));
-  expect([canvasOf(after), after.panel]).toEqual([canvasOf(before), "artboard"]);
+  expect([canvasOf(after), after.panel]).toEqual([canvasOf(before), null]); // nothing selected
   // The bar, the camera's name and its logo are in the file as they were.
   expect(furthest(await save("deleted.png"), frameAlone)).toBeLessThan(4);
   await expect(edited()).toHaveCount(1);
   await expectOneStep(press, before, after, both);
 });
 
-test("the artboard panel's Reset takes the frame away, and leaves what is on the photo", async () => {
+test("the frame panel's Reset takes the frame away, and leaves what is on the photo", async () => {
   await openWithCamera();
   const bare = await putOnPhoto();
   const photoAlone = await save("photo-alone.png");
@@ -443,7 +442,7 @@ test("the artboard panel's Reset takes the frame away, and leaves what is on the
   const press = () => button("Reset").click();
   const after = await step(press);
   expect(comparable(after)).toEqual(comparable(bare));
-  expect([canvasOf(after), after.panel]).toEqual([canvasOf(bare), "artboard"]);
+  expect([canvasOf(after), after.panel]).toEqual([canvasOf(bare), "frame"]);
   // Neither the bar nor anything on it is in the file.
   expect(furthest(await save("frame-reset.png"), photoAlone)).toBeLessThan(4);
   await expectOneStep(press, before, after, both);

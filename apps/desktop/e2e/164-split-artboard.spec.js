@@ -233,14 +233,25 @@ async function addLayers(...layers) {
   await expect.poll(async () => (await state()).leaves.length).toBe(there.length + layers.length);
 }
 
-// The template's instance on the artboard (the templates load with its panel), laid
-// out with what it needs where `settle`.
+// The template's instance on the artboard, the frame's panel open (the templates load with
+// it), laid out with what it needs where `settle`.
 async function applyTemplate(id, { settle = true } = {}) {
   await expect.poll(async () => {
     await backdoor("applyFramePreset", id);
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
   if (settle) await backdoor("waitForRender");
+}
+
+// The export's long edge, picked in the card under the top bar's size: a step.
+async function exportAt(edge) {
+  const { historyIndex } = await state();
+  const card = ctx.window.locator('[data-header-popover="export-menu"]');
+  await ctx.window.getByTestId("export-menu").click();
+  await card.locator(`[data-export-size="${edge}"]`).click();
+  await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+  await ctx.window.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
 }
 
 // The layers panel opened for `run`, and as it was after.
@@ -450,10 +461,8 @@ test("the panel and the header read the files' own sizes: 501 and 500 of 1001", 
 // and the header says so.
 test("with the export's long edge at 2048 the panels are cut at the photo's own size", async () => {
   await openSplit(photos.large);
-  await openTool(ctx.window, "artboard");
-  const { historyIndex } = await state();
-  await ctx.window.locator('[data-export-size="2048"]').click();
-  await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+  await openTool(ctx.window, "none");
+  await exportAt(2048);
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
   const s = await split();
@@ -473,14 +482,13 @@ test("with the export's long edge at 2048 the panels are cut at the photo's own 
 
 // With a template too (C4): drawn on the canvas, the panels are cut of the artboard at the
 // photo's own size, not at the export's 2048 (D5), and are what the panel reads; the header
-// says Original, and the artboard's row in the layers panel the export's size.
+// says Original there, and the export's size out of Split.
 test("a template and the export's long edge at 2048: on the canvas the panels are cut at the photo's own size", async () => {
   await openSplit(photos.large);
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await applyTemplate("bar-id");
-  const { historyIndex } = await state();
-  await ctx.window.locator('[data-export-size="2048"]').click();
-  await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+  await exportAt(2048);
+  await expect(ctx.window.getByText(/^· 2048 × \d+$/)).toBeVisible();
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
   const s = await split();
@@ -492,7 +500,6 @@ test("a template and the export's long edge at 2048: on the canvas the panels ar
   const widths = [...new Set(s.windows.map(({ width }) => width))].sort((a, b) => a - b).join("–");
   await expect(ctx.window.getByTestId("split-panel-size")).toHaveText(`${widths} × ${s.windows[0].height}`);
   await expect(ctx.window.getByText(`· Original ${s.board.w} × ${s.board.h} · Split ${s.count} × ${widths} × ${s.windows[0].height}`, { exact: true })).toBeVisible();
-  await withLayersPanel(() => expect(ctx.window.getByTestId("artboard-row")).toContainText("2048 × "));
 
   const { files, last } = await exportTo("large-framed");
   expect(last.route).toBe("canvas");
@@ -706,15 +713,16 @@ test("a region dragged on a RAW stays as the LUTs render it anew, and its panels
 
 // 8.9, D1, D2: in Split the layers are locked wherever the user would change one: none is
 // on the stage, the keys that change them do nothing, the rows' buttons can't be pressed
-// and say why, and no row is named. Rows are still picked (the panel stays Split's), and
-// Undo is the one history. Going into it makes what was still being typed a step first.
-test("in Split the layers are locked: the stage, the keys and the rows change nothing; rows are picked, and Undo undoes", async () => {
+// and say why, no row is named, none has its menu, and Undo is the one history. A row picked
+// leaves Split for the panel of what is selected then, and changes nothing. Going into Split
+// makes what was still being typed a step first.
+test("in Split the layers are locked: the stage, the keys and the rows change nothing, and Undo undoes; a row picked leaves it", async () => {
   test.setTimeout(90_000);
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
   await openEditorOn(ctx.window, photos.lock);
   await withLayersPanel(async () => {
-    await openTool(ctx.window, "inspect");
+    await openTool(ctx.window, "none");
     const start = (await state()).historyIndex;
     // Off the region (two 3:4 panels, 0.75 of the width in the middle), and in it.
     await addLayers(text("green", { text: "I", fillColor: "#00ff00", x: 0.06, y: 0.5 }));
@@ -734,11 +742,11 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     expect(await onPicture(RED)).toBeGreaterThan(20);
     expect(await onPicture(GREEN)).toBeGreaterThan(20);
     const doc = await backdoor("getDocument");
-    const unchanged = async () => {
+    const unchanged = async (panel = "split") => {
       await backdoor("waitForRender");
       expect(await backdoor("getDocument")).toEqual(doc);
-      expect((await state()).historyIndex).toBe(start + 2);
-      expect((await state()).panel).toBe("split");
+      const { historyIndex, panel: shown, layersLocked } = await state();
+      expect([historyIndex, shown, layersLocked]).toEqual([start + 2, panel, panel === "split"]);
     };
 
     // A click and a drag on the green text, off the region.
@@ -748,27 +756,13 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     await drag(onGreen, { x: onGreen.x + 30, y: onGreen.y + 20 });
     await unchanged();
 
-    // The keys, on a row picked: nothing deleted, nothing pasted.
-    await rowOf("red").click();
+    // The keys, with a text selected: nothing deleted, nothing pasted.
+    await backdoor("selectLayers", ["red"]);
     await expect.poll(selected).toEqual(["red"]);
     for (const key of ["Delete", "Backspace", "ControlOrMeta+v"]) await ctx.window.keyboard.press(key);
     await unchanged();
 
-    // Rows are picked by a click, a ⇧ click and ↓ in the tree; the panel stays Split's.
-    await rowOf("green").click({ modifiers: ["Shift"] });
-    await expect.poll(selected).toEqual(["green", "red"]);
-    await ctx.window.getByTestId("layers-panel").getByTestId("layers-panel-collapse").focus();
-    await ctx.window.keyboard.press("Tab");
-    const rows = await ctx.window.locator('[data-testid="layers-panel"] [data-layer-row]').evaluateAll((all) => all.map((row) => row.getAttribute("data-layer-row")));
-    const from = await focusedRow();
-    expect(["green", "red"]).toContain(from);
-    const to = from === "red" ? "green" : "red";
-    await ctx.window.keyboard.press(rows.indexOf(to) > rows.indexOf(from) ? "ArrowDown" : "ArrowUp");
-    await expect.poll(selected).toEqual([to]);
-    expect(await focusedRow()).toBe(to);
-    await unchanged();
-
-    // The rows' buttons can't be pressed, and say why; no row is named.
+    // The rows' buttons can't be pressed, and say why.
     for (const id of ["green", "red"]) {
       for (const testId of ["layer-visibility", "layer-lock"]) {
         await expect(rowOf(id).getByTestId(testId)).toHaveAttribute("aria-disabled", "true");
@@ -776,14 +770,26 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
       }
     }
     // (Playwright clicks no control that says it is disabled: past that check.)
-    await rowOf("red").getByTestId("layer-visibility").click({ force: true });
-    await rowOf("red").getByTestId("layer-lock").click({ force: true });
-    await rowOf("red").dblclick();
+    await rowOf("green").getByTestId("layer-visibility").click({ force: true });
+    await rowOf("green").getByTestId("layer-lock").click({ force: true });
+    // A right click opens no menu, and picks nothing.
+    await rowOf("green").click({ button: "right" });
+    await expect(ctx.window.getByTestId("layer-menu")).toHaveCount(0);
+    expect(await selected()).toEqual(["red"]);
+    // From the keys no row is named: Tab goes to the selected one's row.
+    const intoTree = async () => {
+      await ctx.window.getByTestId("layers-panel").getByTestId("layers-panel-collapse").focus();
+      await ctx.window.keyboard.press("Tab");
+      return focusedRow();
+    };
+    expect(await intoTree()).toBe("red");
+    await ctx.window.keyboard.press("F2");
     await expect(rowOf("red").locator("input")).toHaveCount(0);
     await unchanged();
 
-    // ⌘Z takes back the red text, still in Split (D1), and the stage's picture is without it.
-    const { generation } = (await split()).picture;
+    // ⌘Z takes back the red text, still in Split (D1), and the stage's picture is without it;
+    // ⇧⌘Z has it there again.
+    let { generation } = (await split()).picture;
     await ctx.window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await state()).historyIndex).toBe(start + 1);
     expect((await state()).leaves.map(({ id }) => id)).toEqual(["green"]);
@@ -791,9 +797,34 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
     await pictureDrawn(generation);
     expect(await onPicture(RED)).toBe(0);
     expect(await onPicture(GREEN)).toBeGreaterThan(20);
+    ({ generation } = (await split()).picture);
+    await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(async () => (await state()).historyIndex).toBe(start + 2);
+    await unchanged();
+    await pictureDrawn(generation);
+    expect(await onPicture(RED)).toBeGreaterThan(20);
+
+    // Rows are picked by a click, a ⇧ click and an arrow in the tree: each leaves Split.
+    await rowOf("green").click();
+    await expect.poll(selected).toEqual(["green"]);
+    await unchanged("layer");
+    await openTool(ctx.window, "split");
+    await rowOf("red").click({ modifiers: ["Shift"] });
+    await expect.poll(selected).toEqual(["green", "red"]);
+    await unchanged("multi");
+    await openTool(ctx.window, "split");
+    const rows = await ctx.window.locator('[data-testid="layers-panel"] [data-layer-row]').evaluateAll((all) => all.map((row) => row.getAttribute("data-layer-row")));
+    const from = await intoTree();
+    expect(["green", "red"]).toContain(from);
+    const to = from === "red" ? "green" : "red";
+    await ctx.window.keyboard.press(rows.indexOf(to) > rows.indexOf(from) ? "ArrowDown" : "ArrowUp");
+    await expect.poll(selected).toEqual([to]);
+    expect(await focusedRow()).toBe(to);
+    await unchanged("layer");
 
     // In Properties the same keys paste what was copied, and delete.
-    await openTool(ctx.window, "inspect");
+    await ctx.window.keyboard.press("ControlOrMeta+z");
+    await expect.poll(async () => (await state()).historyIndex).toBe(start + 1);
     await rowOf("green").click();
     await expect.poll(selected).toEqual(["green"]);
     await ctx.window.keyboard.press("ControlOrMeta+v");
@@ -831,7 +862,7 @@ test("in Split the layers are locked: the stage, the keys and the rows change no
 test("with a template and a text the panels are the artboard's: Enter exports them, the block Save As writes", async () => {
   test.setTimeout(90_000);
   await openSplit(photos.large);
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await applyTemplate("bar-id");
   await addLayers(text("red", { fillColor: "#ff0000", x: 0.5, y: 0.5 }));
   await openTool(ctx.window, "split");
@@ -879,7 +910,7 @@ test("with a template and a text the panels are the artboard's: Enter exports th
 test("while the artboard's picture is drawn the stage shows the photo where it goes, on the artboard's white; the handles show on it", async () => {
   test.setTimeout(90_000);
   await openSplit(photos.blue);
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await applyTemplate("bar-id");
   await addLayers(text("slow", { fillColor: "#ff0000", x: 0.1, y: 0.15, fontSize: 60 }));
   const { size, photo } = await backdoor("getLayout");
@@ -911,7 +942,7 @@ test("while the artboard's picture is drawn the stage shows the photo where it g
   // inside the region just above its bottom edge, where the bar is white, something is not.
   const region = await ctx.window.getByTestId("split-region").boundingBox();
   const bottom = region.y + region.height;
-  // The blocks read, 8 px up from the region's bottom, are all on the bar (some 18 px high
+  // The blocks read, 8 px up from the region's bottom, are all on the bar (some 15 px high
   // in a 1024 × 684 window with the layers panel open).
   expect(bottom - 8, "the blocks read, on the bar").toBeGreaterThan(box.y + below * box.height + 2);
   for (const x of [region.x + 6, region.x + region.width - 18]) {
@@ -982,7 +1013,7 @@ test("in Split a file dragged in is not taken: no hint, and nothing can be dropp
   }, type);
   const hint = ctx.window.locator("[data-logo-drop-hint]");
 
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   expect(await dragged("dragover")).toEqual({ claimed: true, prevented: true });
   await expect(hint).toHaveCount(1);
   await dragged("dragleave");
@@ -1021,7 +1052,7 @@ test("a LUT, a text in front and one behind, a sticker and a wash: in the panels
     await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
     await ctx.window.getByTestId("lut-strength").fill("100");
   }
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   // Far on the left half, near on the right one.
   const depth = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })
     .composite([{ input: await sharp({ create: { width: 32, height: 64, channels: 3, background: "#ffffff" } }).png().toBuffer(), left: 32, top: 0 }])
@@ -1153,16 +1184,15 @@ test("the export waits for a logo on its way, and the panels have it", async () 
   const { logo } = await ctx.window.evaluate((o) => window.mediaWorkspace.importPersonalLogo(o), { filePath: svg, kind: "camera", brand: "canon" });
   // By its catalog row, which the frame reads the camera of (140's).
   await openEditorOn(ctx.window, await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera));
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await applyTemplate("bar-id");
-  const brandRow = ctx.window.locator('[data-camera-logos] [data-camera-level="brand"]');
+  const logos = ctx.window.locator("[data-camera-logos]");
   let s;
   await backdoor("holdResource", "logos", 6000);
   try {
-    await brandRow.locator('[data-change-camera-logo="brand"]').click();
-    const picker = ctx.window.locator("[data-camera-logos] [data-logo-picker]");
-    await picker.locator(`[data-pick-logo="${logo.id}"]`).click();
-    await expect(brandRow).toHaveAttribute("data-camera-logo-choice", logo.id);
+    await logos.locator('[data-change-camera-logo="brand"]').click();
+    await logos.locator(`[data-logo-picker] [data-pick-logo="${logo.id}"]`).click();
+    await expect(logos).toHaveAttribute("data-brand-choice", logo.id);
     await openTool(ctx.window, "split");
     await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
     // 2:3, two panels: the whole width of the board and the bar's logo in them.
@@ -1289,6 +1319,7 @@ async function stageRaw() {
 // where the file has it, and as near the file as a picture resampled twice is. `from`: what
 // it is drawn from. Each orientation is a photo of its own, none of it drawn whole yet.
 async function tightCropInEachOrientation(label, from) {
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const upright = turnedUpright();
   for (let orientation = 1; orientation <= 8; orientation += 1) {
     const what = `${label}, orientation ${orientation}`;
@@ -1527,8 +1558,9 @@ const readsSeen = () => ctx.window.evaluate(() => {
 test("in Split nothing is read back on the main thread as the region, the count and the ratio change", async () => {
   test.setTimeout(90_000);
   await openSplit(photos.pano);
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await applyTemplate("bar-id");
+  await openTool(ctx.window, "artboard");
   await ctx.window.locator('[data-bg-mode="palette"]').click();
   await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
   await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));

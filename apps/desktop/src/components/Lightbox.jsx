@@ -1,9 +1,8 @@
-import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Images, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
-import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
+import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
-import { buildLightboxSources, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, opensOnThumbnail, resolveLightboxLogicalSize } from "./lightboxView";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../utils/wheelZoom";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
@@ -19,8 +18,10 @@ import { AuditionGlyph } from "./AuditionControl";
 import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
+import ProofIcon from "./lightbox/ProofIcon";
 import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
+import Tip from "./lightbox/Tip";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
@@ -47,16 +48,17 @@ function OverlayButton({ children, className = "", ...props }) {
   );
 }
 
-function HeaderAction({ icon: Icon, label, shortcut, isBusy = false, ...props }) {
+// `tip`: what a press does now, where the name alone does not say.
+function HeaderAction({ icon: Icon, label, tip = label, shortcut, isBusy = false, ...props }) {
   return (
     <button
       type="button"
       aria-label={label}
-      title={shortcut ? [label, shortcut].join(" ") : label}
       aria-busy={isBusy || undefined}
       {...props}
     >
       {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+      <Tip label={tip} shortcut={shortcut} />
     </button>
   );
 }
@@ -206,7 +208,6 @@ export default function Lightbox({
   onToggleProof,
   onAudition,
   onEdit,
-  onCopySmallImage,
   onLeave = undefined, // the user closes it: before it has faded, which onClose is called after
   onClose,
   closeRef,
@@ -243,6 +244,11 @@ export default function Lightbox({
     z: Z.lightbox,
     escapeFromFields: false,
     onEscape: () => (onEscape ?? motion.close)(),
+    // The zoom row's buttons and its 100 %, where there is that row.
+    onZoom: (direction) => {
+      if (!isPicture || onPassOn || proofMode || !viewRef.current) return;
+      zoomFromCenter(direction ? viewRef.current.scale * WHEEL_ZOOM_STEP ** direction : 1);
+    },
   });
   // The pills show the keys, which the user may have rebound.
   useShortcuts();
@@ -280,7 +286,7 @@ export default function Lightbox({
   const [loadState, setLoadState] = useState("loading");
   const [showLoadingText, setShowLoadingText] = useState(false);
   const [sourceIndex, setSourceIndex] = useState(0);
-  const [pagedRawId, setPagedRawId] = useState(null);
+  const [thumbnailRawId, setThumbnailRawId] = useState(null);
   // The original the GPU layer couldn't draw; an <img> shows it.
   const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
@@ -289,7 +295,6 @@ export default function Lightbox({
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
-  const canCopySmall = useSmallImageAvailable(currentItem, open && !deferDetail && !onPassOn && onCopySmallImage);
   // While paging, keep the base image moving. Drop the previous RAW demand
   // and wait to request detail until we know which photo the user kept.
   const thumbnail = currentItem?.image_preview_path || currentItem?.preview_path || currentItem?.raw_preview_path;
@@ -302,9 +307,11 @@ export default function Lightbox({
     enabled: open && !deferDetail,
     catalogKey,
   });
-  // Keep a paged RAW's thumbnail mounted while its cached HD decodes on
-  // keyup. Replacing the base would leave a blank frame and reset zoom.
-  const layerRawHd = previewOnly || (pagedRawId != null && pagedRawId === currentItem?.asset_id);
+  // A RAW that came up on its thumbnail keeps it as the base while it is
+  // open, whether the HD comes on keyup, on demand, or with a refreshed row
+  // of the gallery. Replacing the base would leave a blank frame.
+  const onThumbnail = opensOnThumbnail(currentItem, { previewOnly });
+  const layerRawHd = onThumbnail || (thumbnailRawId != null && thumbnailRawId === currentItem?.asset_id);
   const { baseSources: sources, detailPath } = useMemo(
     () => buildLightboxSources(currentItem, { onDemandHd, layerRawHd }),
     [currentItem, onDemandHd, layerRawHd],
@@ -593,7 +600,7 @@ export default function Lightbox({
     setLoadState("loading");
     setShowLoadingText(false);
     setSourceIndex(0);
-    setPagedRawId(previewOnly && currentItem?.asset_type === "raw" ? currentItem.asset_id : null);
+    setThumbnailRawId(onThumbnail ? currentItem.asset_id : null);
     activePointerIdRef.current = null;
     setDragging(false);
   });
@@ -609,7 +616,7 @@ export default function Lightbox({
   useEffect(() => {
     if (!open) {
       setMonochrome(false);
-      setPagedRawId(null);
+      setThumbnailRawId(null);
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
@@ -624,17 +631,22 @@ export default function Lightbox({
     resetImageState();
   }, [open, currentItem?.asset_id, currentItem?.image_path, currentItem?.image_preview_path, currentItem?.raw_preview_path]);
 
-  // A RAW whose thumbnail is missing or corrupt shows the error until its
-  // on-demand HD lands. There is no base view for the HD to join as the detail
-  // layer, so it becomes the base instead.
+  // The thumbnail can also come after the RAW was opened: one still importing.
   useEffect(() => {
-    if (!onDemandHd || loadState !== "error") return;
+    if (open && onThumbnail) setThumbnailRawId(currentItem.asset_id);
+  }, [open, onThumbnail, currentItem?.asset_id]);
+
+  // A RAW whose thumbnail is missing or corrupt shows the error until its HD
+  // lands, on demand or with a refreshed row. There is no base view for the HD
+  // to join as the detail layer, so it becomes the base instead.
+  useEffect(() => {
+    if (!rawHd || loadState !== "error") return;
     if (failedItemRef.current !== currentItem?.asset_id) return;
-    const next = sources.indexOf(onDemandHd);
+    const next = sources.indexOf(rawHd);
     if (next <= sourceIndex) return;
     setSourceIndex(next);
     setLoadState("loading");
-  }, [onDemandHd, loadState, sources, sourceIndex, currentItem?.asset_id]);
+  }, [rawHd, loadState, sources, sourceIndex, currentItem?.asset_id]);
 
   useEffect(() => () => {
     if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
@@ -969,14 +981,6 @@ export default function Lightbox({
             {isPicture && onStartSlideshow && (
               <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
             )}
-            {onCopySmallImage && isPicture && !onPassOn && (
-              <HeaderAction
-                icon={Images}
-                label={t("gallery.menu.copySmallImage")}
-                disabled={!canCopySmall}
-                onClick={() => onCopySmallImage(currentItem)}
-              />
-            )}
             {onEdit && isPicture && !onPassOn && (
               <HeaderAction
                 icon={Pencil}
@@ -988,7 +992,7 @@ export default function Lightbox({
             )}
             {onToggleProof && isPicture && !touch && (
               <HeaderAction
-                icon={SwatchBook}
+                icon={ProofIcon}
                 label={t("lightbox.proof")}
                 shortcut={shortcutLabel("lightbox.proof")}
                 aria-pressed={proofMode}
@@ -999,7 +1003,7 @@ export default function Lightbox({
               <HeaderAction
                 icon={Contrast}
                 label={t("lightbox.monochrome")}
-                title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
+                tip={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
                 aria-pressed={monochrome}
                 onClick={() => setMonochrome((active) => !active)}
               />
@@ -1018,7 +1022,7 @@ export default function Lightbox({
               <HeaderAction
                 icon={Pin}
                 label={t("lightbox.pinControls")}
-                title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
+                tip={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
                 aria-pressed={controlsPinned}
                 onClick={() => {
                   if (controlsPinned) setControlsRevealed(true);

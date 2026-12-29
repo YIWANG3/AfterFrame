@@ -4,11 +4,13 @@
 import { useTranslation } from "react-i18next";
 import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
-import { handwritingOf, inkFields, isHandwriting } from "../doc/pictures";
+import LogoColors from "../components/frame/LogoColors";
+import { cornersOf } from "../doc/pictureEdits";
+import { handwritingOf, inkFields, isHandwriting, logoRefOfPicture } from "../doc/pictures";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
 import { layerKeyOf } from "../textState";
 import { dottedRow, Section } from "./controls";
-import DepthPositionSection from "./DepthPositionSection";
+import DepthSection from "./DepthSection";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import GlowSection from "./GlowSection";
 import { mergeHandwritingPatch } from "./textPanelLogic";
@@ -64,16 +66,25 @@ function inkIn(handwriting, alpha, patch) {
 }
 
 // `dotOf(group, field)`: LayerInspector's, a template's logo's dots. Its picture has no control
-// here: the dot of it is the section's, over its size.
-export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit, dotOf = () => null }) {
+// here: the dot of it is the section's, over its size. `logoColor`: { colorOf(id), onColor(id, color) }
+// (state/useLogoColor.js), of a logo that can be in another colour.
+export default function StickerLayerInspector({ layer, update, depth = null, dotOf = () => null, logoColor = null }) {
   const { t } = useTranslation("editor");
   const hasOutline = (layer.outlineWidth || 0) > 0;
   const { rawPath, fill: hwFill } = isHandwriting(layer) ? handwritingOf(layer) : {};
+  // A picture's, as the photo has them: a logo and handwriting have no corners of their own.
+  const hasCorners = !layer.element && !rawPath && !logoRefOfPicture(layer);
   // Against the output's width, so a crop with margins can show a sticker past
   // the usual 2..200: the range reaches as far as it is.
   const sizePct = Math.round(layer.width * 100);
+  const color = logoColor?.colorOf(layer.id) ?? null;
   return (
     <>
+      {color && (
+        <Section label={t("text.color")}>
+          <LogoColors key={layer.id} value={color} onPick={(picked) => logoColor.onColor(layer.id, picked)} />
+        </Section>
+      )}
       <Section label={t("text.transform")} dot={dotOf("logo", t("layers.names.logo"))}>
         {dottedRow(
           <SliderRow label={t("text.size")} min={Math.max(1, Math.min(2, sizePct))} max={Math.max(200, sizePct)} holdRange value={sizePct} onChange={(v) => update(layer.id, { width: v / 100 })} suffix="%" />,
@@ -82,6 +93,9 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
         {dottedRow(
           <SliderRow label={t("text.opacity")} min={0} max={100} value={layer.opacity ?? 100} onChange={(v) => update(layer.id, { opacity: v })} suffix="%" />,
           dotOf("opacity", t("text.opacity")),
+        )}
+        {hasCorners && (
+          <SliderRow label={t("border.radius")} min={0} max={100} value={layer.style?.radius ?? 0} onChange={(v) => update(layer.id, cornersOf(layer, v))} testId="picture-radius" />
         )}
       </Section>
 
@@ -111,7 +125,7 @@ export default function StickerLayerInspector({ layer, update, hasSceneDepth, on
         </Section>
       )}
 
-      {hasSceneDepth && <DepthPositionSection layer={layer} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
+      {depth && <DepthSection layer={layer} {...depth} />}
 
       {/* Outline — same shape as text Stroke (StrokeFieldRow handles both) */}
       <Section label={t("text.outline")} dot={dotOf("outline", t("text.outline"))} right={

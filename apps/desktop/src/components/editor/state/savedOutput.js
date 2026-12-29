@@ -12,7 +12,7 @@
 import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
 import { backgroundMode } from "../doc/canvasCommands";
 import { isNativeScale } from "../doc/layout";
-import { aspectWords, canvasActive } from "../imageMath";
+import { aspectWords, isFramed } from "../imageMath";
 
 // A crop moved by less than this, in fractions of the photo, is the same one:
 // turned there and back, its centre and size can come out rounded differently.
@@ -45,15 +45,15 @@ export function outputOf({
   leaves = [], groups = [], depthField = null, depthFeather = null, lut = null, lutRevision = null, exportScale = null, rendition = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
-  // a margin, a ratio, a camera, or one of its elements.
-  const framed = canvasActive({ pad, aspect, mockup: camera });
+  // a margin, a ratio, a camera, the photo's round corners, or one of its elements.
+  const framed = isFramed({ pad, aspect, mockup: camera }, style);
   const behind = depthField && leaves.some(({ z }) => z < 1);
   return {
     orient,
     angle,
     crop: crop || FULL_CROP,
     frame: framed ? { pad, fill: drawnFill(fill), aspect: aspectWords(aspect), style, camera } : null,
-    // A LUT's file replaced since is another grade.
+    // A LUT's file replaced since is another grade: an added picture's too, whose leaf says it.
     lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength, revision: lutRevision } : null,
     leaves,
     // One at full opacity draws what is in it as it would be by itself (saveArgs.savedGroups).

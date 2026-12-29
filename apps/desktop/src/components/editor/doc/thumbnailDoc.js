@@ -26,7 +26,7 @@ export function thumbnailBase(doc, small) {
   const toSeen = frames.P("S1n", "S3n");
   const k = frames.s1.w / frames.s3.w;
   const moved = (node) => {
-    if (node.type === "shape" || !node.anchor) return node;
+    if (!node.anchor) return node; // a wash
     const [u, v] = toSeen([node.anchor.u, node.anchor.v]);
     return { ...node, anchor: { ...node.anchor, u, v }, ...scaledNodeSizes(node, k) };
   };

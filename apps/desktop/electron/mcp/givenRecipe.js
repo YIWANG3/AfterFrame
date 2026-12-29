@@ -10,9 +10,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { migrateDoc, validateDoc, walkNodes } = require("../../shared/editDocument.mjs");
 const {
-  FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, isAnyBehind, mapPictures, readRecipe,
+  FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, isAnyBehind, mapLuts, mapPictures, readRecipe,
 } = require("../../shared/editRecipe.mjs");
-const { findLut, isWhole, lutOf, placedIn, withLut } = require("../editRecipes");
+const { findLuts, isWhole, placedIn, withLuts } = require("../editRecipes");
 const { withTypedWords } = require("./boundWords");
 const { said, refused } = require("./recipeWords");
 const { undrawnIn } = require("./undrawnRecipe");
@@ -107,8 +107,13 @@ function withOwnNames(raw) {
 
 // ── What of it is drawn ──────────────────────────────────────────────────────
 
-// A LUT that is turned off is not drawn, so it need not be there.
-const lutAdjustmentOf = (doc) => doc.artboards[0].children[0].adjustments.find(({ enabled }) => enabled) ?? null;
+// The adjustments that are drawn, each a LUT (mapLuts's). One that is turned off is not, so its
+// LUT need not be there.
+function drawnLuts(doc) {
+  const drawn = [];
+  mapLuts(doc, (one) => { if (one.enabled) drawn.push(one); });
+  return drawn;
+}
 
 // 1 of 100 is next to nothing: whoever writes it most likely means all of it.
 const faintLayers = (doc) => {
@@ -141,18 +146,20 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     return "the user has no such logo";
   }
 
-  async function withLutNow(doc, within) {
-    const adjustment = lutAdjustmentOf(doc);
-    if (!adjustment) return { doc, isAnother: false };
-    const at = within("artboards[0].children[0].adjustments[0]");
-    const { strength } = adjustment;
-    const lut = lutOf(doc);
-    if (!(typeof strength === "number" && strength >= 0 && strength <= 1)) throw refused(`${at}.strength`, "a LUT's strength is from 0 to 1");
-    if (typeof lut?.id !== "string") throw refused(`${at}.lut.id`, "a LUT is named by its id");
-    const now = await findLut(luts(), lut);
-    if (!now) throw refused(`${at}.lut`, `the user has no such LUT: ${lut.name ?? lut.id}`);
-    const { isAnother, ...found } = now;
-    return { doc: withLut(doc, { ...found, name: String(lut.name ?? lut.id) }), isAnother };
+  // The document with today's LUTs, and `others`, the pictures of those that are another file.
+  async function withLutsNow(doc, within) {
+    const drawn = drawnLuts(doc);
+    for (const { lut, strength, at } of drawn) {
+      if (!(typeof strength === "number" && strength >= 0 && strength <= 1)) throw refused(`${within(at)}.strength`, "a LUT's strength is from 0 to 1");
+      if (typeof lut?.id !== "string") throw refused(`${within(at)}.lut.id`, "a LUT is named by its id");
+    }
+    const found = await findLuts(luts(), drawn.map(({ lut }) => lut));
+    const gone = drawn.find(({ lut }) => !found.get(lut));
+    if (gone) throw refused(`${within(gone.at)}.lut`, `the user has no such LUT: ${gone.lut.name ?? gone.lut.id}`);
+    return {
+      doc: withLuts(doc, (lut) => { const now = found.get(lut); return now && { ...now.lut, name: String(lut.name ?? lut.id) }; }),
+      others: drawn.filter(({ lut }) => found.get(lut).isAnother).map(({ node }) => node.id),
+    };
   }
 
   /**
@@ -163,7 +170,7 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
    *   photoId: the asset it says it is of, or null
    *   photo: what else it says of that: { rendition, fingerprint }, as they were given
    *   made: { [sid]: the asset it says each picture made of that is, or null }
-   *   lut: { isStored } of the LUT it is graded with, or null: whether it has its file's
+   *   lut: { isStored } of the LUT the photo is graded with, or null: whether it has its file's
    *     hash, which one an agent puts in has not
    *   needsDepth: false where the file it was read of was drawn without: what is behind the
    *     subject goes in front, as in that file
@@ -196,16 +203,18 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
       const problem = await problemOf(picture);
       if (problem) throw refused(within(picture.at), problem);
     }
-    const { doc, isAnother } = await withLutNow(placed, within);
+    const { doc, others } = await withLutsNow(placed, within);
 
     const { [SOURCE_ID]: given, ...made } = named.sources;
     const idOf = ({ assetId }) => (assetId == null ? null : String(assetId));
     const needsDepth = isAlone || value.render?.maskKeys !== null;
     const faint = faintLayers(doc);
-    const lut = lutAdjustmentOf(placed)?.lut;
+    const lut = drawnLuts(placed).find(({ node }) => node.id === PHOTO_ID)?.lut;
+    const regraded = others.filter((id) => id !== PHOTO_ID).map((id) => `"${id}"`);
     const notes = [
       faint.length > 0 && `An opacity is counted from 0 to 100, and that of ${faint.join(", ")} is 1: next to nothing of it is seen.`,
-      isAnother && "The LUT's file is another one than when the recipe was stored: it is drawn with today's.",
+      others.includes(PHOTO_ID) && "The LUT's file is another one than when the recipe was stored: it is drawn with today's.",
+      regraded.length > 0 && `The file of the LUT of ${regraded.join(", ")} is another one than when the recipe was stored: it is drawn with today's.`,
       !needsDepth && isAnyBehind(doc) && "The file this recipe is of was drawn without the photo's depth, so what is behind the subject is drawn in front. Pass the recipe's doc alone to have it behind.",
       !isAlone && value.file?.slice && "The recipe is of one panel of a split photo: this is the whole picture.",
     ].filter(Boolean);

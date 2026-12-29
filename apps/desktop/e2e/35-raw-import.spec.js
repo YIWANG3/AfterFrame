@@ -292,6 +292,15 @@ test("byte-identical RAW copies are two photos, and their cards hold still", asy
   expect(seen.map((set) => set.size), JSON.stringify(seen.map((set) => [...set]))).toEqual([1, 1]);
 });
 
+// Out of the editor by the keys: a photo opens in Crop, so one Escape is out of that and the
+// next out of the editor.
+async function escapeEditor() {
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getState().mode)).toBe("properties");
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+}
+
 // The 0.5.8 report: two ARWs compared from the context menu showed two broken
 // images. Compare handed the RAW file itself to an <img>.
 test("Compare shows RAWs decoded — two RAWs, and a RAW beside a JPEG — and zooms both sides together", async () => {
@@ -388,8 +397,7 @@ test("an export saved from the editor on a RAW names that RAW as its source and 
   expect(detail.raw_asset_id).toBe(raw.asset_id);
   expect(detail.match_status).toBe("manual_confirmed");
   expect(detail.raw_in_library).toBe(true);
-  await ctx.window.keyboard.press("Escape");
-  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+  await escapeEditor();
 
   // The export's Inspector names the RAW, and one click opens it in the gallery.
   await tool("show_in_app", { asset_ids: [detail.asset_id] });
@@ -445,8 +453,7 @@ test("editing a RAW whose embedded preview is smaller than the RAW saves the RAW
   expect(exif).not.toContain("Not the RAW");
   // Rendered once into the userData cache, not into the catalog.
   expect(fs.readdirSync(cache).filter((name) => name.endsWith(".jpg"))).toHaveLength(1);
-  await ctx.window.keyboard.press("Escape");
-  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+  await escapeEditor();
 });
 
 test("a RAW from a camera too new for any decoder shows the JPEG the camera embedded", async () => {

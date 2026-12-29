@@ -201,7 +201,7 @@ async function place(how = () => placeButton().click()) {
 // ── The editor ───────────────────────────────────────────────────────────────
 
 async function open(name) {
-  await openEditorOn(page(), inDir(name), "inspect");
+  await openEditorOn(page(), inDir(name), "none");
   return rendered();
 }
 // A box dragged around a part of the photo ({ x, y, w, h }, fractions of it as it is held) on
@@ -223,7 +223,7 @@ async function setGeometry(patch) {
   Object.assign(photoIn(doc).geometry, patch);
   await call("loadDocument", doc);
   await openTool(page(), "crop");
-  await openTool(page(), "inspect");
+  await openTool(page(), "none");
   await rendered();
 }
 const photoIn = ({ artboards: [board] }) => board.children.find(({ id }) => id === board.driver);
@@ -245,12 +245,11 @@ async function writeOver({ lines = 5 } = {}) {
   await rendered();
 }
 
-// The photo with what is on it, as it is on the stage, left of the panel, and as it is saved;
+// The photo with what is on it, as it is on the stage, left of the rail, and as it is saved;
 // `scale`: px of it for one of the file.
 let saves = 0;
 async function pictures() {
-  await openTool(page(), "inspect");
-  await call("selectLayers", []);
+  await openTool(page(), "none");
   await dismissToasts(page());
   await page().mouse.move(1, 1);
   await rendered();
@@ -260,11 +259,11 @@ async function pictures() {
   const shot = await readRaw(await captureElement(ctx.app, page(), viewport()));
   const at = await viewport().boundingBox();
   const { clear } = await stageBox(page());
-  const panel = await page().locator("[data-editor-wheel-scope='panel']").boundingBox();
+  const rail = await page().locator("[data-photo-rail]").boundingBox();
   const { outputRect: o } = await state();
   const k = shot.width / at.width;
   const [left, top] = [Math.max(clear.x - at.x, o.x) * k, Math.max(0, o.y) * k].map(Math.ceil);
-  const [right, bottom] = [Math.min(panel.x - at.x, o.x + o.width) * k, Math.min(at.height, o.y + o.height) * k].map(Math.floor);
+  const [right, bottom] = [Math.min(rail.x - at.x, o.x + o.width) * k, Math.min(at.height, o.y + o.height) * k].map(Math.floor);
   const stage = crop(shot, { x: left + 1, y: top + 1, w: right - left - 2, h: bottom - top - 2 });
   const file = inDir(`saved-${++saves}.png`);
   await call("saveAs", file);

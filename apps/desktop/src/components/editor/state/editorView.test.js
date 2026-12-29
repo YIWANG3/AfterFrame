@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
 import { createBlobStore } from "../doc/blobStore";
-import { rotateArtboard } from "../doc/artboardCommands";
 import { createBoardLayout } from "../doc/boardLayout";
 import { setLut, setMargins } from "../doc/canvasCommands";
 import { boardOf, patchBoard, photoOf, setGeometry, setNodeFields } from "../doc/commands";
@@ -9,9 +8,10 @@ import { applyTemplate, frameOf } from "../doc/frameCommands";
 import { UPRIGHT, blankDoc } from "../doc/photoDoc";
 import { builtin, openBoard } from "../doc/testing/boardEdit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
+import { turnedBoard } from "../doc/testing/turnedBoard";
 import {
   fitViewTransformToStage, getBasePlacement, getImageRect, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  LAYERS_PANEL_EDGE, PANEL_WIDTH, transformOutputView,
+  LAYERS_PANEL_EDGE, RIGHT_CARDS_WIDTH, transformOutputView,
 } from "../imageMath";
 import { laidOut } from "../render/testing/legacyCuts";
 import { editOf, panCrop, screenCrop, wheelZoom } from "./cropGestures";
@@ -57,7 +57,7 @@ describe("the edit on the stage", () => {
 });
 
 describe("what each mode and page of the right card shows", () => {
-  const PROPERTIES = [null, "lut", "frames", "stickers"].map((page) => ({ mode: "properties", page }));
+  const PROPERTIES = [null, "lut", "stickers"].map((page) => ({ mode: "properties", page }));
   const PICKING = ["cutout", "repaint"].map((page) => ({ mode: "properties", page }));
   const [CROP, SPLIT] = ["crop", "split"].map((mode) => ({ mode, page: null }));
 
@@ -65,7 +65,7 @@ describe("what each mode and page of the right card shows", () => {
     expect([CROP, SPLIT, ...PICKING].map(viewKind)).toEqual(["workspace", "split", "browse", "browse"]);
   });
 
-  it("Properties and the LUT, template and sticker pages show the output", () => {
+  it("Properties and the LUT and sticker pages show the output", () => {
     for (const card of PROPERTIES) expect(viewKind(card), card.page).toBe("artboard");
   });
 
@@ -88,9 +88,13 @@ describe("what each mode and page of the right card shows", () => {
       for (const card of PROPERTIES) expect(showsFrame(viewKind(card), canvas)).toBe(true);
       for (const kind of ["workspace", "split", "browse"]) expect(showsFrame(kind, canvas)).toBe(false);
     }
-    // A background and a photo style left from when there were margins are not
-    // saved without them.
-    for (const canvas of [null, undefined, PLAIN, styled]) expect(showsFrame("artboard", canvas)).toBe(false);
+    // A background left from when there were margins is not saved without them, nor is a
+    // shadow: the photo's round corners alone have the background behind them.
+    for (const canvas of [null, undefined, PLAIN, styled]) {
+      for (const style of [null, { radius: 0, shadow: 45 }]) expect(showsFrame("artboard", canvas, style)).toBe(false);
+      expect(showsFrame("artboard", canvas, { radius: 15, shadow: 0 })).toBe(true);
+      for (const kind of ["workspace", "split", "browse"]) expect(showsFrame(kind, canvas, { radius: 15, shadow: 0 })).toBe(false);
+    }
   });
 
   it("the output has the margins around it, and the camera", () => {
@@ -220,20 +224,21 @@ describe("the view after an undo or a redo", () => {
   });
 });
 
-// Its ratio is in numbers ({ w: 1, h: 1.5 }), which a write of the margins puts in words.
+// Where no ratio there is a cell of is its photo's turned, it is in numbers ({ w: 1, h: 1.4 }),
+// which a write of the margins puts in words.
 describe("an artboard turned the other way round, with no margins", () => {
   const fitted = { scale: 0.5, x: 1, y: 2 };
   const view = { scale: 3, x: 40, y: -90 };
 
   it("has a frame, and the view is fitted as it is turned, and not again while it stays so", () => {
     vi.stubGlobal("document", stubbedDocument());
-    const edit = openBoard();
-    const { size } = boardOf(rotateArtboard(edit.doc, edit.board.layoutOf(edit.doc)));
+    const edit = openBoard({ s1: { w: 4200, h: 3000 } });
+    const { size } = boardOf(turnedBoard(edit.doc, edit.board.layoutOf));
     const whole = (as) => patchBoard(edit.doc, { size: as });
     vi.unstubAllGlobals();
-    expect(size).toMatchObject({ pad: NO_PAD, aspect: { w: 1, h: 1.5 } });
+    expect(size).toMatchObject({ pad: NO_PAD, aspect: { w: 1, h: 1.4 } });
     expect(showsFrame("artboard", size)).toBe(true);
-    for (const same of [{ ...size, aspect: { ...size.aspect } }, { ...size, aspect: "1:1.5" }]) {
+    for (const same of [{ ...size, aspect: { ...size.aspect } }, { ...size, aspect: "1:1.4" }]) {
       expect(viewAfterStep(view, whole(size), whole(same), fitted)).toBe(view);
     }
     const upright = boardOf(edit.doc).size;
@@ -289,8 +294,8 @@ describe("a camera's template hidden", () => {
   });
 });
 
-// What the panel on the right lies over, to the window's edge.
-const PANEL = PANEL_WIDTH + LAYERS_PANEL_EDGE;
+// What the panel on the right and the rail beside it lie over, to the window's edge.
+const PANEL = RIGHT_CARDS_WIDTH + LAYERS_PANEL_EDGE;
 
 describe("panning the view", () => {
   const rect = { x: 100, y: 50, width: 400, height: 300 };

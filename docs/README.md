@@ -36,11 +36,11 @@
 | [foundation-refactor-plan.md](foundation-refactor-plan.md) | Phase 1–3 与补充修复已完成（2026-07-13/14）；Phase 4 的验收条件其实已满足（`window.mediaWorkspace` 只剩 `src/api` 和 `web-main.jsx`），文内没回填；Phase 5–6 未开始 |
 | [lens-logos-plan.md](lens-logos-plan.md) | 镜头厂商 logo：暂缓（2026-10-01），只做了导入时读 `lens_make` |
 | [folders-page-plan.md](folders-page-plan.md) | 文件夹数量上百后的独立管理页（统计、筛选、多选、批量删除 / 标注）；P1 已实现（2026-10-15，`FoldersView.jsx`、e2e 78）；P2（带搜索的"加入文件夹"选择器、设封面）未开始 |
-| [format-support-plan.md](format-support-plan.md) | 进行中（2026-11-01）：对照 Eagle 的文件格式差距与四份扩展名列表互不一致的盘点；P0 格式注册表（#242）、P1 加格式 / 交代不支持 / 原图统一（#243–#245）已合并，P2 的格式 facet 按家族聚合是 #246；JXL、`.xmp` 边车评分、`.mxf` 未开工 |
+| [format-support-plan.md](format-support-plan.md) | 进行中（2026-11-01）：对照 Eagle 的文件格式差距与四份扩展名列表互不一致的盘点；P0 格式注册表（#242）、P1 加格式 / 交代不支持 / 原图统一（#243–#245）已合并，P2 的格式 facet 按家族聚合是 #246；JXL 已做（需要 macOS 14 起，#780），`.mxf` 未开工 |
 | [pet-recognition-design.md](pet-recognition-design.md) | 阶段 1、2 已实现（2026-11-23，`feat/pet-recognition`）：猫狗个体识别，并进人物任务、schema 16、人物与宠物同一面墙、含宠物筛选、MCP；宠物模型待传 `models` release，打包脚本等阶段 0.5；第 13 节 1 项待定（魔搭镜像） |
 | [plugin-architecture-research.md](plugin-architecture-research.md) | 计划（2026-11-01）：本体做资源管理、编辑功能迁成 feature module、公开 API 先做处理器型；第 5 节是 LUT / AI 重绘 / 贴纸的代码地图，第 6 节是准备 PR 和 PR 1；第 8 节待拍板 |
 | [feature-modules-plan.md](feature-modules-plan.md) | LUT、AI 重绘、贴纸提取的迁移记录。§12 说明清单 v2 和旧版的区别，§13 记录各功能的 i18n namespace。 |
-| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做完到 R6（面板、工具、画布和保存都直接读写这一份文档；右边是选中的那个的面板，加东西从插入栏），还没做的只有暂缓的 RC2（粘贴编辑）和 U5（拼图存 recipe）：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、T1、T2、RC1、RC2、U1 到 U6、R6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做完到 R6（面板、工具、画布和保存都直接读写这一份文档；右边是选中的那个的面板，加东西从照片下面的插入栏，对照片做的事从最右边的工具条），还没做的只有暂缓的 RC2（粘贴编辑）和 U5（拼图存 recipe）：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板、插入栏和工具条的新界面（第 8 节）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、T1、T2、RC1、RC2、U1 到 U6、R6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 

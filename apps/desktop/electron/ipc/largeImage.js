@@ -10,6 +10,9 @@
 // photo the decoder refuses, a failed hand-over); the lightbox then shows an
 // <img>, as it does everywhere else.
 //
+// On a display that shows HDR the page asks for a photo's highlights too
+// (`hdr`), and while it shows them, how bright the display goes (headroom).
+//
 // A surface is the page's until it closes the VideoFrame (or goes away):
 // allReferencesReleased is when it is given back.
 
@@ -23,9 +26,10 @@ const originals = require("../media/originalFiles");
 // for 100 MP.
 const AT_ONCE = 1;
 
-const CHANNELS = ["app:large-image-open", "app:large-image-cancel"];
+const CHANNELS = ["app:large-image-open", "app:large-image-cancel", "app:large-image-headroom"];
 
-const PIXEL_FORMATS = ["nv12", "rgba"];
+// By native/large-image.swift's Layout.
+const PIXEL_FORMATS = ["nv12", "rgba", "rgbaf16"];
 // By native/large-image.swift's Profile.
 const PROFILES = [
   { primaries: "bt709", transfer: "srgb" },
@@ -38,7 +42,7 @@ function textureInfo(image) {
   return {
     pixelFormat,
     colorSpace: {
-      ...PROFILES[image.profile],
+      ...(pixelFormat === "rgbaf16" ? { primaries: "p3", transfer: "linear" } : PROFILES[image.profile]),
       ...(pixelFormat === "nv12" ? { matrix: "smpte170m", range: "limited" } : { matrix: "rgb", range: "full" }),
     },
     codedSize: { width: image.codedWidth, height: image.codedHeight },
@@ -48,7 +52,7 @@ function textureInfo(image) {
 }
 
 function register({
-  ipcMain, media: allowlist, nativeBin, sharedTexture,
+  ipcMain, media: allowlist, nativeBin, sharedTexture, BrowserWindow,
   // AFTERFRAME_LARGE_IMAGE_ADDON=none: as a build without it, for the specs of
   // the <img> the lightbox falls back to (e2e/22, launchApp's lightboxGpu).
   addonPath = process.env.AFTERFRAME_LARGE_IMAGE_ADDON || path.join(nativeBin || "", "large-image.node"),
@@ -81,8 +85,8 @@ function register({
     return page;
   }
 
-  async function open(event, page, { token, file }) {
-    const image = await decoder().decode({ path: file, maxEdge: LARGE_IMAGE_MAX_EDGE });
+  async function open(event, page, { token, file, hdr }) {
+    const image = await decoder().decode({ path: file, maxEdge: LARGE_IMAGE_MAX_EDGE, hdr });
     if (!image) return null;
     const giveBack = () => addon.release(image.surface);
     if (!page.wanted.has(token) || event.sender.isDestroyed()) { giveBack(); return null; }
@@ -98,7 +102,7 @@ function register({
     } finally {
       texture.release();
     }
-    return { width: image.width, height: image.height, orientation: image.orientation };
+    return { width: image.width, height: image.height, orientation: image.orientation, hdr: image.hdr, peak: image.peak };
   }
 
   function next(page) {
@@ -127,7 +131,7 @@ function register({
     if (!allowed || !page.wanted.has(request.token)) { page.wanted.delete(request.token); return null; }
     return new Promise((resolve) => {
       if (page.waiting) { page.wanted.delete(page.waiting.request.token); page.waiting.resolve(null); }
-      page.waiting = { event, request: { token: request.token, file }, resolve };
+      page.waiting = { event, request: { token: request.token, file, hdr: request.hdr === true }, resolve };
       next(page);
     });
   });
@@ -140,7 +144,13 @@ function register({
     return true;
   });
 
-  // Whether the page is offered the two methods: the addon is there to load.
+  // How many times brighter than SDR white the display under the window goes now.
+  ipcMain.handle("app:large-image-headroom", (event) => {
+    const window = supported && decoder() ? BrowserWindow.fromWebContents(event.sender) : null;
+    return window ? addon.headroom(window.getNativeWindowHandle()) : 1;
+  });
+
+  // Whether the page is offered these methods: the addon is there to load.
   return { available: supported && fs.existsSync(addonPath) };
 }
 

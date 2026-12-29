@@ -48,7 +48,7 @@ test.describe("a layer that is hidden", () => {
 
   // The photo in the editor with `template` on, and its element `id` selected.
   async function withElement(template, id) {
-    await openEditorOn(window(), photo, "artboard");
+    await openEditorOn(window(), photo, "frame");
     await step(() => call("applyFramePreset", template));
     await expect(onStage(id)).toHaveCount(1);
     await call("selectLayers", [id]);

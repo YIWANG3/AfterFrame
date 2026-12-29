@@ -1,6 +1,7 @@
-// What can be done to the artboard itself: its ratio turned the other way, and the size it
-// is exported at. As in commands.js a command that changes nothing returns the document
-// itself, and asking for what cannot be done throws a RangeError.
+// Which of the ratios there are the artboard's is, the photo's own one the other way round as
+// the photo changes, and the size the artboard is exported at. As in commands.js a command that
+// changes nothing returns the document itself, and asking for what cannot be done throws a
+// RangeError.
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { CANVAS_ASPECTS, aspectRatioOf } from "../imageMath";
@@ -28,7 +29,7 @@ function bareSize(doc, layout) {
 // The ratio the artboard is laid out to: the one it has, else the bare one.
 function hugged(doc, layout) {
   const board = boardOf(doc);
-  if (board.size.mode !== "hug" || !layout?.photo) throw new RangeError("Only an artboard that hugs its photo has a ratio to turn");
+  if (board.size.mode !== "hug" || !layout?.photo) throw new RangeError("Only an artboard that hugs its photo has a ratio");
   const bare = bareSize(doc, layout);
   const own = aspectRatioOf(board.size.aspect);
   return { board, bare, ratio: own > 0 ? own : bare.w / bare.h };
@@ -41,34 +42,10 @@ const presetOf = (ratio) => CANVAS_ASPECTS.find((preset) => near(aspectRatioOf(p
 // ratio is laid out the same either way round (imageMath.resolveCanvasPad).
 const squareToAPixel = ({ w, h }) => Math.abs(w - h) * NOMINAL_SHORT_EDGE <= 1;
 
-// The bare one turned, as rotateArtboard stores it: none where it is square to the pixel.
+// The bare one the other way round: none where it is square to the pixel.
 const turnedOf = (bare) => (squareToAPixel(bare) ? null : { w: bare.h, h: bare.w });
 
-/**
- * The artboard turned between landscape and portrait: its ratio the other way. That is no
- * ratio where it is the photo's own (with its margins and camera), a preset where it is one,
- * else the one there is the other way, else the bare one's. A square is the document
- * itself, and so is one of no ratio a pixel from square (squareToAPixel). The photo stays
- * as it is: it keeps an edge, and the margins make the rest. The bare one's follows the
- * photo through what is written after (followTurn).
- * @param {object} layout  resolveArtboard's of `doc`
- */
-export function rotateArtboard(doc, layout) {
-  const { board, bare, ratio } = hugged(doc, layout);
-  const { aspect } = board.size;
-  if (near(ratio, 1) || (aspect == null && !turnedOf(bare))) return doc;
-  const turned = 1 / ratio;
-  let next;
-  if (near(turned, bare.w / bare.h)) next = null;
-  else if (presetOf(turned)) next = presetOf(turned);
-  else if (typeof aspect === "string") next = aspect.split(":").reverse().join(":");
-  else if (aspect) next = { w: aspect.h, h: aspect.w };
-  else next = turnedOf(bare);
-  return valueEquals(next, aspect ?? null) ? doc : patchBoard(doc, { size: { ...board.size, aspect: next } });
-}
-
-// Is the artboard's ratio its photo's own turned (orientationOf), as rotateArtboard turns
-// one of no ratio?
+// Is the artboard's ratio its photo's own the other way round (orientationOf)?
 function isTurnedPhoto(doc, layout) {
   if (boardOf(doc).size.mode !== "hug" || !layout?.photo) return false;
   const { cell, inverted } = orientationOf(doc, layout);
@@ -76,12 +53,12 @@ function isTurnedPhoto(doc, layout) {
 }
 
 /**
- * The photo's own ratio turned follows the photo: `after`, written from what one of `known`
+ * The photo's own ratio the other way round follows the photo. An edit has one where its
+ * artboard was turned in an app that had a button for it: `after`, written from what one of `known`
  * had (the document before the write, the history's current step), with that one's ratio,
  * where that one's was its photo's own turned, has its own photo's turned, whatever a crop
- * or a margin made of it. Else `after` as it is. Kept as a number (rotateArtboard), a
- * stored ratio would else stay the photo's from before: no cell lit, and turned back, not
- * the photo's own ratio (the review of 2026-12-06).
+ * or a margin made of it. Else `after` as it is. Kept in numbers, a stored ratio would else
+ * stay that of the photo from before (the review of 2026-12-06).
  * The first of `known` with the ratio says which it is, so the current step comes before
  * the live document: a ratio of the step's own can be the photo's turned for as long as the
  * photo is turned on the way, and is that one again when the photo is turned back.
@@ -106,31 +83,24 @@ export function followTurn(after, known, layoutOf) {
 }
 
 /**
- * Which of the ratio cells (ArtboardSection: "photo", the photo's own, and CANVAS_ASPECTS)
- * the artboard's ratio is, and whether it is that one the other way: { cell, inverted }.
- * A preset turned is called by its preset ("5:4" is 4:5's); a ratio in numbers by what it
- * comes to, the photo's own first, as rotateArtboard makes them. One of no cell (an agent's,
- * loadDocument's) is { cell: null, inverted: false }.
+ * Which of the ratios there are to pick ("photo", the photo's own, and CANVAS_ASPECTS) the
+ * artboard's is: { cell, inverted }. One in words is the one it names, one in numbers what it
+ * comes to, the photo's own first. `inverted`: the photo's own the other way round (followTurn).
+ * One that is none of them (an agent's, loadDocument's) is { cell: null, inverted: false }.
  * @param {object} layout  resolveArtboard's of `doc`
  */
 export function orientationOf(doc, layout) {
   const { board, bare, ratio } = hugged(doc, layout);
   const { aspect } = board.size;
   if (aspect == null) return { cell: "photo", inverted: false };
-  if (typeof aspect === "string") {
-    if (CANVAS_ASPECTS.includes(aspect)) return { cell: aspect, inverted: false };
-    const reversed = aspect.split(":").reverse().join(":");
-    if (CANVAS_ASPECTS.includes(reversed)) return { cell: reversed, inverted: true };
-  }
+  if (CANVAS_ASPECTS.includes(aspect)) return { cell: aspect, inverted: false };
   const photo = bare.w / bare.h;
   if (near(ratio, photo)) return { cell: "photo", inverted: false };
   if (near(1 / ratio, photo)) return { cell: "photo", inverted: true };
-  if (presetOf(ratio)) return { cell: presetOf(ratio), inverted: false };
-  if (presetOf(1 / ratio)) return { cell: presetOf(1 / ratio), inverted: true };
-  return { cell: null, inverted: false };
+  return { cell: presetOf(ratio), inverted: false };
 }
 
-// The scales the editor's artboard section sets. An agent's may be any (validateDoc).
+// The scales the editor sets (components/ExportSize.jsx). An agent's may be any (validateDoc).
 const SCALES = {
   native: (scale) => Object.keys(scale).length === 1,
   "long-edge": ({ px, ...rest }) => Object.keys(rest).length === 1 && Number.isInteger(px) && px >= 1,

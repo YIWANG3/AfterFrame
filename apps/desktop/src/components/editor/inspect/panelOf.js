@@ -2,6 +2,7 @@
 // the kinds layerCommands.kindOf gives: "artboard", "photo", "attached", "placed", "group",
 // "instance", "element".
 
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { kindOf } from "../doc/layerCommands";
 
 /** The kinds of these ids in `doc`, those that name nothing left out. */
@@ -14,18 +15,21 @@ export function kindsOf(doc, ids) {
 const LAYERS = new Set(["element", "attached", "placed"]);
 
 /**
- * The panel of these kinds: "artboard" with nothing (or the artboard), "image" for the
- * photo, "instance" for the template's instance, "layer" for one layer, "group" for one
- * group, "multi" for two or more of anything.
+ * The panel of these kinds: "artboard" for the artboard, "photo" for its photo, "frame" for the
+ * template on it, "layer" for one layer, "group" for one group, "multi" for two or more of
+ * anything. Null, none, with nothing selected.
  */
 export function panelFor(kinds) {
   if (kinds.length > 1) return "multi";
   const [kind] = kinds;
-  if (kind === "photo") return "image";
-  if (kind === "instance" || kind === "group") return kind;
-  if (LAYERS.has(kind)) return "layer";
-  return "artboard";
+  if (kind === "instance") return "frame";
+  if (kind === "artboard" || kind === "photo" || kind === "group") return kind;
+  return LAYERS.has(kind) ? "layer" : null;
 }
 
-/** The panel Properties shows for `ids` (a Set or a list) of `doc`. */
-export const panelOf = (doc, ids) => panelFor(kindsOf(doc, ids));
+/** The panel Properties shows for `ids` (a Set or a list) of `doc`. The frame's is there to put a
+ *  template on, too: its id has it with none on (useLayerSelection). */
+export function panelOf(doc, ids) {
+  const [id, ...others] = ids;
+  return id === FRAME_ID && !others.length ? "frame" : panelFor(kindsOf(doc, ids));
+}

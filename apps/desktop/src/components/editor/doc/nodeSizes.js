@@ -1,4 +1,4 @@
-// The sizes of a node (LAYER_SIZE_FIELDS and a picture's width), and the units they are in:
+// The sizes of a node (editDocument.sizeFieldsOf and a picture's width), and the units they are in:
 //   stored: 1/1920 of the photo's width for what is attached to it, of R (the artboard's unit:
 //     the short edge of the photo as cropped) for what is on the artboard. So a size stays
 //     what it is whatever the crop, the margins and the turns become
@@ -6,7 +6,7 @@
 // A picture's own width is a fraction of the same three. A drawing has all of them against the
 // width of what it is drawn on (sizesOnTarget).
 
-import { LAYER_SIZE_FIELDS } from "../../../../shared/editDocument.mjs";
+import { sizeFieldsOf } from "../../../../shared/editDocument.mjs";
 import { affine, placeDriver } from "../../../../shared/editGeometry.mjs";
 import { DEFAULT_PICTURE_SCALE, layerSize } from "../layerSizeFields";
 
@@ -14,7 +14,7 @@ import { DEFAULT_PICTURE_SCALE, layerSize } from "../layerSizeFields";
  *  wide, where it looks the same (scaledSizes, for a layer of the document). */
 export function scaledNodeSizes(node, k) {
   const patch = {};
-  for (const field of LAYER_SIZE_FIELDS[node.type] || []) patch[field] = layerSize(node, field) * k;
+  for (const field of sizeFieldsOf(node)) patch[field] = layerSize(node, field) * k;
   if (node.scale !== undefined) patch.scale = node.scale * k;
   return patch;
 }
@@ -40,7 +40,7 @@ const TURNED_WIDTH = {
 export function sizesOnTarget(node, { side, frames, k }) {
   const by = 1 / TURNED_WIDTH[side](frames);
   const patch = {};
-  for (const field of LAYER_SIZE_FIELDS[node.type] || []) patch[field] = layerSize(node, field) * by * k;
+  for (const field of sizeFieldsOf(node)) patch[field] = layerSize(node, field) * by * k;
   if (node.type === "image") patch.scale = (node.scale ?? DEFAULT_PICTURE_SCALE) * by * k;
   return patch;
 }

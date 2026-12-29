@@ -13,8 +13,13 @@
 //                     through to the one below
 //   escapeFromFields  false: Escape typed in a text field is not the layer's
 //                     (the editor and the lightbox leave it to the field)
+//   onZoom(direction) View ▸ Zoom In (1), Zoom Out (-1) and Actual Size (0),
+//                     asked of the topmost layer alone (App.jsx, zoomPictures)
 //   contains(target)  whether a DOM node is inside it (a modal's root, a
 //                     popover's panel and its button)
+//   isOwn             a card that is a part of the view it was opened in (the editor's
+//                     versions): the keys are the card's, but what goes on in the view by
+//                     itself goes on under it
 //   z                 its z-index (ui/zIndex.js): where it paints
 
 // Bottom to top as they paint. Layers that don't share an outermost layer
@@ -57,6 +62,12 @@ function isInside(layer, ancestor) {
 // open (the library's views have it).
 export function keyOwner(list) {
   return list.at(-1) ?? null;
+}
+
+// Whether `layer` is open and nothing is over it but cards of its own.
+export function isWorking(list, layer) {
+  const at = list.indexOf(layer);
+  return at >= 0 && list.slice(at + 1).every(({ options }) => options?.isOwn);
 }
 
 // The layer an Escape closes: the topmost one that takes Escape. Typed in a

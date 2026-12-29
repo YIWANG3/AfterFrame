@@ -42,7 +42,7 @@ vi.mock("./frameThumbnails", () => ({
   drawThumbnails: async (given) => {
     drawn.thumbs.push(given.small);
     drawn.sets.push(given);
-    return { thumbs: new Map(given.templates.map(({ id }) => [id, `thumb ${drawn.sets.length}`])), aspect: 0.8 };
+    return { thumbs: new Map(given.templates.map(({ id }) => [id, `thumb ${drawn.sets.length}`])) };
   },
 }));
 
@@ -53,11 +53,14 @@ import { resolveArtboard } from "../doc/layout";
 import { mapAttached, patchFeather } from "../doc/commands";
 import { addPlaced, fillOfBg, setMockup } from "../doc/frameCommands";
 import { gathered } from "../doc/nodeTree";
-import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
+import { setPictureLut } from "../doc/pictureEdits";
+import { builtin, framed, openBoard, ownSticker, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
+import { editedSrc, gradePicturesWith, lutsReplaced } from "../render/editedPicture";
+import { loadSticker } from "../render/stickerPictures";
 import { recorder } from "../render/testing/recordingContext";
 import { useFrameResources } from "./useFrameResources";
 import { useFrameTool } from "./useFrameTool";
@@ -172,6 +175,35 @@ describe("the thumbnails", () => {
     expect(drawn.sets[1]).toMatchObject({ resources, pictures }); // the logos' and cameras' stay
     expect([...pictures.keys()]).toEqual(["data:other"]);
     expect(resources.get("stickers", cut)).toBeNull();
+  });
+
+  it("are made again once the LUT's file of a picture on the photo is replaced, and keep none of it as it was before", async () => {
+    vi.stubGlobal("Image", class { complete = true; naturalWidth = 900; naturalHeight = 300; });
+    let version = 1;
+    gradePicturesWith(async () => ({}), { versionOf: () => version });
+    try {
+      const at = (strength) => openBoard().attach(ownSticker()).run((doc) => setPictureLut(doc, "cat", { id: "a", name: "A", strength })).doc;
+      const cached = (strength) => {
+        const src = editedSrc("/cat.png", { geometry: null, lut: { id: "a", strength }, radius: 0 });
+        return new Map([[src, loadSticker(src)]]);
+      };
+      await show({ doc: at(0.5), stickerImageCache: cached(0.5) });
+      await later(300);
+      await act(async () => lutsReplaced()); // of another's
+      await later(300);
+      expect(drawn.sets).toHaveLength(1);
+      version = 2;
+      await act(async () => lutsReplaced());
+      await later(300);
+      expect(drawn.sets).toHaveLength(2);
+      const next = cached(0.6);
+      await show({ doc: at(0.6), stickerImageCache: next });
+      await later(300);
+      expect(drawn.sets).toHaveLength(3);
+      expect([...drawn.sets[2].pictures]).toEqual([...next]);
+    } finally {
+      gradePicturesWith(null);
+    }
   });
 
   it("are not made before the photo is under the LUT chosen", async () => {

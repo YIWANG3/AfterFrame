@@ -12,9 +12,11 @@
 // Of a photo that is opened as it is, nothing here does anything.
 
 import { useEffect, useRef, useState } from "react";
+import { lutsIn } from "../../../../shared/editRecipe.mjs";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { OPENING_TOASTS, overwriteReasonOf } from "../openRecipe";
 import { missingFonts } from "../render/drawLayers";
+import { lookOfPicture } from "../render/editedPicture";
 import { lutOf } from "../doc/canvasCommands";
 import { photoOf } from "../doc/commands";
 import { needsResources } from "../doc/layout";
@@ -29,6 +31,11 @@ const AS_LONG_AS_IT_TAKES = { limit: 3_600_000 };
 const hasBehind = ({ doc, layout, offBoard }) => seenLeaves(doc, layout).some(({ id, place, occlusion }) => (
   !place && occlusion?.z != null && occlusion.z < 1 && !offBoard.includes(id)
 ));
+
+// The ids of the LUTs that are seen in it: the photo's, and those of the pictures added to it.
+const lutsSeen = ({ doc, layout, offBoard }) => [
+  lutOf(photoOf(doc).adjustments), ...seenLeaves(doc, layout).filter(({ id }) => !offBoard.includes(id)).map((node) => lookOfPicture(node)?.lut),
+].filter((lut) => lut?.strength > 0).map(({ id }) => id);
 
 /**
  * @param {object} options
@@ -108,9 +115,16 @@ export function useReopenedEdit({
     return () => { isOpen = false; };
   }, [now, isListed, waitsForDepth]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const lut = recipe && lutOf(photoOf(partsNow().doc).adjustments);
-  const lacksLut = recipe?.lut?.state === "missing" && lut?.id === recipe.lut.id && lut.strength > 0
-    && !luts.library?.luts.some(({ id }) => id === lut.id);
+  // Whether a LUT it was saved with is seen and can't be applied. The answer names one that was
+  // missing: the library says which are by now.
+  function lacksLut() {
+    if (recipe?.lut?.state !== "missing") return false;
+    const { library } = luts;
+    const own = library && recipe.doc ? lutsIn(recipe.doc).map(({ lut }) => lut.id) : [];
+    const gone = new Set([recipe.lut.id, ...own]);
+    for (const { id } of library?.luts ?? []) gone.delete(id);
+    return lutsSeen(partsNow()).some((id) => gone.has(id));
+  }
 
   return {
     begin,
@@ -121,7 +135,7 @@ export function useReopenedEdit({
     depthForSave: lacksDepth ? undefined : depth.field,
     /** The words for why nothing of the edit is to be saved as it is, or null. */
     keptBack: () => {
-      if (lacksLut) return t("overlay.reedit.lutMissing");
+      if (lacksLut()) return t("overlay.reedit.lutMissing");
       return depthFailed && hasBehind(partsNow()) ? t("overlay.reedit.depth") : null;
     },
     /** Why the file can't be written over, or null. */

@@ -242,9 +242,12 @@ test.describe("Seamless split", () => {
   });
 
   test("custom W:H typed into the ratio inputs drives the panel shape", async () => {
-    await window.getByTestId("split-custom-width").fill("2");
-    expect((await splitState(window)).aspectKey).toBe("custom");
-    await window.getByTestId("split-custom-height").fill("1");
+    const inputs = [window.getByTestId("split-custom-width"), window.getByTestId("split-custom-height")];
+    // Empty with one of the ratios on, and half typed no ratio yet.
+    for (const input of inputs) await expect(input).toHaveValue("");
+    await inputs[0].fill("2");
+    expect((await splitState(window)).aspectKey).toBe("3:4");
+    await inputs[1].fill("1");
     await window.getByTestId("split-custom-height").press("Enter");
     let s = await splitState(window);
     expect(s.aspectKey).toBe("custom");
@@ -255,7 +258,8 @@ test.describe("Seamless split", () => {
     await window.getByRole("button", { name: "3:4" }).click();
     s = await splitState(window);
     expect(s.aspectKey).toBe("3:4");
-    expect(s.custom).toEqual({ width: 2, height: 1 }); // remembered for next time
+    expect(s.custom).toEqual({ width: 2, height: 1 }); // the edit keeps it
+    for (const input of inputs) await expect(input).toHaveValue("");
     await expect(window.getByTestId("split-panel-size")).toHaveText("600 × 800");
   });
 
@@ -331,7 +335,7 @@ test.describe("Seamless split", () => {
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().leaves.length)).toBe(1);
     await expect(window.getByTestId("split-export")).toBeEnabled();
     // Off the checkbox, which keeps Enter to itself as any field does.
-    await pickTool(window, "split");
+    await window.getByTestId("split-subfolder").blur();
     await window.keyboard.press("Enter");
     await expect.poll(panels, { timeout: 30_000 }).toEqual([
       "pano-fixture_split_01.jpg", "pano-fixture_split_02.jpg", "pano-fixture_split_03.jpg",

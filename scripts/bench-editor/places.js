@@ -1,9 +1,12 @@
 // Where the editor's right card can be, one name for each whichever build is measured:
 // `tools`, a build with a rail of tools (getState().tool); `pages`, one whose card has modes
-// and pages over the panel of what is selected (getState().mode). Of each: what setTool takes
+// and pages over the panel of what is selected (getState().mode); `rail`, such a one with the
+// photo's rail beside it, where it is not as in `pages`. Of each: what setTool takes
 // (`key`), what is selected first where the key alone does not say it (`select`), and the
 // panel the card then shows (`panel`, its data-editor-panel; one of a list).
 const SELECTED = ["artboard", "image", "instance", "layer", "group", "multi"];
+// With the rail nothing selected has no panel.
+const SELECTED_OR_NONE = ["artboard", "photo", "frame", "layer", "group", "multi", null];
 const same = (key) => ({ tools: { key, panel: key }, pages: { key, panel: key } });
 const PLACES = {
   crop: same("crop"),
@@ -11,18 +14,20 @@ const PLACES = {
   lut: same("lut"),
   cutout: { tools: { key: "sticker", panel: "sticker" }, pages: { key: "cutout", panel: "cutout" } },
   repaint: { tools: { key: "ai", panel: "ai" }, pages: { key: "repaint", panel: "repaint" } },
-  frames: { tools: { key: "frame", panel: "frame" }, pages: { key: "frames", panel: "frames" } },
+  frames: { tools: { key: "frame", panel: "frame" }, pages: { key: "frames", panel: "frames" }, rail: { key: "frame", panel: "frame" } },
+  // Where the templates are seen first.
+  templates: { tools: { key: "frame", panel: "frame" }, pages: { key: "artboard", panel: "artboard" }, rail: { key: "frame", panel: "frame" } },
   stickers: { tools: { key: "sticker", panel: "sticker" }, pages: { key: "stickers", panel: "stickers" } },
   // Where the layers are edited: the Text tool; Properties, with whatever is selected.
-  layers: { tools: { key: "text", panel: "text" }, pages: { key: "inspect", panel: SELECTED } },
-  // Where the button to write by hand is.
-  handwriting: { tools: { key: "text", panel: "text" }, pages: { key: "stickers", panel: "stickers" } },
+  layers: { tools: { key: "text", panel: "text" }, pages: { key: "inspect", panel: SELECTED }, rail: { key: "inspect", panel: SELECTED_OR_NONE } },
+  // Where the button to write by hand is: with the rail, in the panel of a text, to be selected.
+  handwriting: { tools: { key: "text", panel: "text" }, pages: { key: "stickers", panel: "stickers" }, rail: { key: "inspect", panel: "layer" } },
   // The controls of the artboard: the Frame tool's; those of the photo on it (its corners),
   // which that tool had too.
-  frame: { tools: { key: "frame", panel: "frame" }, pages: { key: "artboard", panel: "artboard" } },
-  photoStyle: { tools: { key: "frame", panel: "frame" }, pages: { key: "image", panel: "image" } },
+  frame: { tools: { key: "frame", panel: "frame" }, pages: { key: "artboard", panel: "artboard" }, rail: { key: "frame", panel: "frame" } },
+  photoStyle: { tools: { key: "frame", panel: "frame" }, pages: { key: "image", panel: "image" }, rail: { key: "photo", panel: "photo" } },
   // Properties, with the photo or the artboard selected.
-  image: { tools: { key: "inspect", select: ["photo"], panel: "image" }, pages: { key: "image", panel: "image" } },
+  image: { tools: { key: "inspect", select: ["photo"], panel: "image" }, pages: { key: "image", panel: "image" }, rail: { key: "photo", panel: "photo" } },
   artboard: { tools: { key: "inspect", select: [], panel: "artboard" }, pages: { key: "artboard", panel: "artboard" } },
 };
 
@@ -41,9 +46,9 @@ async function installPlaces(window) {
       if (!kind) {
         const { mode, tool } = window.__afterframeTest.getState?.() ?? {};
         if (!mode && !tool) throw new Error("The editor is not open: it has no right card");
-        kind = mode ? "pages" : "tools";
+        kind = !mode ? "tools" : document.querySelector("[data-photo-rail]") ? "rail" : "pages";
       }
-      return places[name][kind];
+      return places[name][kind] ?? places[name].pages;
     };
     // A page can stay in the document hidden.
     const shown = () => [...document.querySelectorAll("[data-editor-panel]")].find((el) => !el.closest(".hidden"))?.dataset.editorPanel ?? null;

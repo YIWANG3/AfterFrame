@@ -1,3 +1,4 @@
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { scaledNodeSizes } from "./nodeSizes";
 
@@ -20,7 +21,7 @@ export function projectAttached(node, { frames, toTarget, target }) {
   const [a, , , b] = toTarget;
   const k = Math.hypot(a, b);
   const rotation = node.rotation + affine.turnOf(toTarget);
-  if (node.type === "shape") {
+  if (isWash(node)) {
     const { s3 } = frames;
     const [cx, cy] = affine.apply(toTarget, [s3.w / 2, s3.h / 2]);
     const [w, h] = [s3.w * k, s3.h * k];

@@ -26,6 +26,8 @@ function isGray(rgb) {
 }
 const isColor = (rgb) => Math.max(...rgb) - Math.min(...rgb) > 60;
 const toggle = (w) => w.getByRole("button", { name: "Black and white preview", includeHidden: true });
+// What a button of the bar does now, and its key, in words under it while the pointer is on it.
+const tipOf = (button) => button.locator(".lightbox-tip");
 const firstPhoto = (w) => galleryCards(w).and(w.locator('[data-asset-type="image"]')).first();
 
 test("preview, zoom and detail go gray while thumbnails, original and export stay in color", async () => {
@@ -49,7 +51,8 @@ test("preview, zoom and detail go gray while thumbnails, original and export sta
     await expect.poll(async () => isColor(await sample(stage))).toBe(true);
     await toggle(w).click();
     await expect(toggle(w)).toHaveAttribute("aria-pressed", "true");
-    await expect(toggle(w)).toHaveAttribute("title", "Show in color");
+    await expect(tipOf(toggle(w))).toHaveText("Show in color");
+    await expect(tipOf(toggle(w))).toBeVisible();
     await expect.poll(async () => isGray(await sample(stage))).toBe(true);
     await expect.poll(async () => isColor(await sample(lightbox(w).locator('[data-on="true"] img')))).toBe(true);
 
@@ -130,7 +133,8 @@ test("at 125% with Details open the photo title and controls still fit", async (
       await expect(toggle(w)).toHaveAttribute("aria-pressed", "true");
       const title = await lightbox(w).locator("[data-lightbox-title]").boundingBox();
       const edit = lightbox(w).getByRole("button", { name: /^Edit/, includeHidden: true });
-      await expect(edit).toHaveAttribute("title", /^Edit /);
+      await expect(tipOf(edit)).toHaveText(/^Edit/);
+      await expect(tipOf(edit).locator("kbd")).toHaveText("E");
       const action = await edit.boundingBox();
       const close = await lightbox(w).locator("[data-lightbox-dismiss]").boundingBox();
       expect(action.width).toBeCloseTo(action.height, 0);

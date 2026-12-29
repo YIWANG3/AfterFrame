@@ -171,21 +171,21 @@ async function eachPlace(ctx, scene) {
 
 // ── The artboard and the photo in turn ───────────────────────────────────────
 
-// The artboard's panel, until every template has its thumbnail.
-const lookAtArtboard = (window) => window.evaluate(async () => {
+// The panel the templates are in, until every one has its thumbnail.
+const lookAtTemplates = (window) => window.evaluate(async () => {
   const cells = () => document.querySelectorAll("[data-frame-template]").length;
   const t0 = performance.now();
-  window.__place.go("artboard");
-  const at = await window.__place.until("artboard", () => cells() > 0 && document.querySelectorAll("[data-frame-template] img").length >= cells(), 30000);
+  window.__place.go("templates");
+  const at = await window.__place.until("templates", () => cells() > 0 && document.querySelectorAll("[data-frame-template] img").length >= cells(), 30000);
   return { shownMs: Math.round(at - t0), templates: cells() };
 });
 
 async function artboardPhoto(ctx, scene) {
   const { window, row } = ctx;
   await openRow(window, row);
-  const first = await step(ctx, () => lookAtArtboard(window), { after: 1500 });
+  const first = await step(ctx, () => lookAtTemplates(window), { after: 1500 });
   if (!first.frameThumbs) throw new Error(`${scene}: the templates' thumbnails were not counted`);
-  say(scene, "artboard first", first);
+  say(scene, "templates first", first);
   for (let rep = 0; rep < REPS; rep++) {
     say(scene, `ten times rep ${rep + 1}/${REPS}`, await step(ctx, () => window.evaluate(async () => {
       const took = { image: [], artboard: [] };
@@ -235,9 +235,9 @@ async function lutScene(ctx, scene, count, { layered = false } = {}) {
   writeLuts(userDataDir, count);
   if (layered) await staged(window, row, layerSet(10, await stickerPicture()), { depth: await nearOnTheRight() });
   else await openRow(window, row);
-  // What a frame is made with is read at the first look at the artboard's panel, and is there
-  // while the LUTs are open.
-  await lookAtArtboard(window);
+  // What a frame is made with is read at the first look at the templates, and is there while
+  // the LUTs are open.
+  await lookAtTemplates(window);
   await goTo(window, "image");
   await pause(1500);
   let isFirst = true;

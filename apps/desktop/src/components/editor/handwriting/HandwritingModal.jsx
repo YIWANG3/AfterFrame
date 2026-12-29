@@ -29,6 +29,7 @@ import { localFileUrl as mediaUrlFor } from "../../../utils/format";
 import { usePref } from "../../../hooks/usePref";
 import { fields, hexColor, intIn, numberIn, oneOf, recordOf, text as textOf } from "../../../utils/prefs";
 
+const MAX_WORDS = 40; // characters
 const COLOR_SWATCHES = ["#ffffff", "#000000", "#e8c547", "#f7c6d6", "#e05252", "#4f8fe0"];
 
 // Remembered for the next sticker (utils/prefs.js): the style, the ink's
@@ -75,7 +76,8 @@ async function waitForTextImageJob(startStatus, isAlive = () => true) {
   }
 }
 
-export default function HandwritingModal({ onAdd, onClose }) {
+/** `words`: what to start from, a text's own; only as much as the field takes. */
+export default function HandwritingModal({ words = "", onAdd, onClose }) {
   const { t } = useTranslation("editor");
   // Handwriting may be the first AI tool this session. Use the same
   // migration and provider list, but keep its own provider and model choices.
@@ -89,7 +91,7 @@ export default function HandwritingModal({ onAdd, onClose }) {
   const providerType = provider?.type || "nanobanana";
   const [providerConfigured, setProviderConfigured] = useState(null);
   const modelsByProvider = prefs?.modelsCache;
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => words.slice(0, MAX_WORDS));
   const [styleId, setStyleId] = usePref(STYLE_PREF, HANDWRITING_STYLES[0].id, checkStyle);
   const [presetsExpanded, setPresetsExpanded] = useState(false);
   const [refPath, setRefPath] = useState(null);
@@ -327,7 +329,7 @@ export default function HandwritingModal({ onAdd, onClose }) {
           size="lg"
           className="w-full shrink-0"
           value={text}
-          maxLength={40}
+          maxLength={MAX_WORDS}
           placeholder={t("handwriting.textPlaceholder")}
           onChange={setText}
           data-testid="handwriting-text-input"

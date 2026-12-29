@@ -208,8 +208,8 @@ async function ratioOf() {
 const UPRIGHT_CINEMA = { aspect: "custom", customAspect: { w: 1, h: 2.35 } };
 
 // The ratios of the crop panel that are shown as chosen.
-const litRatios = () => ctx.window.getByRole("button", { name: /^(Free|Original|[\d.]+:\d+)$/ })
-  .evaluateAll((all) => all.filter((one) => one.classList.contains("bg-selected")).map((one) => one.textContent.trim()));
+const litRatios = () => ctx.window.locator('[data-editor-panel="crop"] [data-aspect]')
+  .evaluateAll((all) => all.filter((one) => one.getAttribute("aria-pressed") === "true").map((one) => one.textContent.trim()));
 
 test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-turn-crop-"));

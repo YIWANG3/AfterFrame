@@ -87,15 +87,26 @@ async function saveAsTo(file) {
 }
 
 const toastWith = (hasText) => ctx.window.getByTestId("toast-card").filter({ hasText });
-const versionRow = (sid) => ctx.window.locator(`[data-editor-panel='image'] [data-version='${sid}']`);
-const newVersionButton = () => ctx.window.getByTestId("image-new-version");
+// The card of the photo's versions, under its name in the top bar. The editor's keys do nothing
+// while it is open.
+const versionsCard = () => ctx.window.locator("[data-header-popover='versions-menu']");
+async function openVersions() {
+  if (!(await versionsCard().count())) await ctx.window.getByTestId("versions-menu").click();
+  await expect(newVersionButton()).toBeVisible();
+}
+async function closeVersions() {
+  await ctx.window.keyboard.press("Escape");
+  await expect(versionsCard()).toHaveCount(0);
+}
+const versionRow = (sid) => versionsCard().locator(`[data-version='${sid}']`);
+const newVersionButton = () => versionsCard().getByTestId("image-new-version");
 
-// Save as New Version, in the photo's panel.
+// Save as New Version, in that card, which is closed again.
 async function pressNewVersion() {
   await dismissToasts(ctx.window);
-  await call("selectLayers", ["photo"]);
-  await openTool(ctx.window, "inspect");
+  await openVersions();
   await newVersionButton().click();
+  await closeVersions();
 }
 // The same, back once the edit is on it.
 async function newVersion() {
@@ -171,14 +182,22 @@ const answerDialog = (file = null) => ctx.app.evaluate(({ dialog }, answer) => {
 }, file);
 const offeredNames = async () => (await ctx.app.evaluate(() => globalThis.offered)).map((file) => path.basename(file));
 
-// What the stage shows of the artboard, on a grid of points, nothing selected.
+// What the stage shows of the artboard, nothing selected: the mean of each cell of 20 by 16.
+// Not single px: a text's strokes are on whole px, live and in the new file a px or two apart at
+// some sizes of the stage (184 #7), and a px on the edge of one says nothing.
 async function stageNow() {
-  await openTool(ctx.window, "inspect");
-  await call("selectLayers", []);
+  await openTool(ctx.window, "none");
   await call("waitForRender");
   await ctx.window.waitForTimeout(400); // the sharp raster comes once the edit is at rest
   const at = await captureComposed(ctx.app, ctx.window);
-  return [...Array(20 * 16).keys()].map((i) => at(((i % 20) + 0.5) / 20, (Math.floor(i / 20) + 0.5) / 16));
+  const { width, height } = await call("getArtboard");
+  const sums = [...Array(20 * 16)].map(() => [0, 0, 0, 0]);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const sum = sums[Math.floor((20 * x) / width) + 20 * Math.floor((16 * y) / height)];
+    at((x + 0.5) / width, (y + 0.5) / height).forEach((value, c) => { sum[c] += value; });
+    sum[3] += 1;
+  }
+  return sums.map(([r, g, b, n]) => [r / n, g / n, b / n]);
 }
 const mostApart = (a, b) => Math.max(...a.map((rgb, i) => Math.max(...rgb.map((value, c) => Math.abs(value - b[i][c])))));
 
@@ -211,11 +230,12 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   test.setTimeout(120_000);
   const photo = await photoFor("quay");
   const bytes = fs.readFileSync(photo);
-  await openEditorOn(ctx.window, await detailOf(photo), "inspect");
+  await openEditorOn(ctx.window, await detailOf(photo), "none");
   // Nothing of it is anything but its file.
-  await call("selectLayers", ["photo"]);
+  await openVersions();
   await expect(newVersionButton()).toHaveAttribute("aria-disabled", "true");
   await expect(newVersionButton()).toHaveAttribute("title", "No changes on the photo to save");
+  await closeVersions();
 
   await call("setAspect", "3:2");
   await call("addTextLayer", "kept");
@@ -224,7 +244,7 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
     photoNode(doc).adjustments = swap;
     await call("loadDocument", doc);
   }
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await call("applyFramePreset", "bar-id");
   const before = { ...(await editNow()), doc: await call("getDocument"), stage: await stageNow() };
   expect(before.texts).toEqual(["kept"]);
@@ -240,6 +260,7 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   // The photo whole and plain, and the frame the very one there was.
   expect(photoNode(doc)).toMatchObject({ adjustments: [], geometry: { angle: 0, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } } });
   expect(doc.artboards[0].children.filter(({ id }) => id !== "photo")).toEqual(before.doc.artboards[0].children.filter(({ id }) => id !== "photo"));
+  // (In CI's window on a Mac 5, the text a px off; 33 without it.)
   expect(mostApart(before.stage, await stageNow())).toBeLessThanOrEqual(12);
   const isSaved = gridDiff(wasSaved, await readRaw(await saved()));
   expect(isSaved.mean).toBeLessThan(1);
@@ -251,12 +272,12 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   expect(original.resource_set_id).toBeTruthy();
   expect(cameraOf(made.image_path)).toEqual(CAMERA);
   expect(fs.readFileSync(photo).equals(bytes)).toBe(true);
-  await call("selectLayers", ["photo"]);
-  await openTool(ctx.window, "inspect");
+  await openVersions();
   await expect(versionRow("s2")).toContainText("New version 1");
   await expect(versionRow("s2")).toContainText("1200 × 800");
   await expect(versionRow("s2").getByTestId("version-use")).toHaveAttribute("aria-pressed", "true");
   await expect(newVersionButton()).toHaveAttribute("aria-disabled", "true");
+  await closeVersions();
 
   // Another one goes on from there. One undo has what is in a file back, live, and so to before
   // both; the next has a name of its own also where the first one's file is gone, which a redo
@@ -300,11 +321,13 @@ test("what is done to the frame while the file is written stays, and a photo tha
   await holdWrites();
   await pressNewVersion();
   await isWriting();
+  await openVersions();
   await expect(newVersionButton()).toHaveAttribute("aria-disabled", "true");
   await expect(newVersionButton()).toContainText("Saving…");
+  await closeVersions();
   await openTool(ctx.window, "artboard");
   await ctx.window.locator('[data-bg-color="#000000"]').click();
-  await openTool(ctx.window, "image");
+  await openTool(ctx.window, "photo");
   await ctx.window.locator("[data-frame-photo-style] input[type='range']").first().press("ArrowRight");
   await call("setPad", { ...wide, bottom: 0.3 });
   const { at: [index] } = await editNow();
@@ -342,7 +365,9 @@ test("what is done to the frame while the file is written stays, and a photo tha
     expect([await editNow(), await call("getDocument")]).toEqual(edit);
     expect(edit[0]).toMatchObject({ sid: "s1", texts: ["kept"] });
     expect(fs.existsSync(inDir(name))).toBe(true);
+    await openVersions();
     await expect(newVersionButton()).toHaveText("Save as New Version");
+    await closeVersions();
   }
 });
 
@@ -381,6 +406,7 @@ test("no other save is made until the edit is on the new version's file, but for
   await openWithText(photo);
   await openTool(ctx.window, "split");
   await expect(ctx.window.getByTestId("split-export")).toBeEnabled();
+  await openTool(ctx.window, "none");
   await answerDialog();
 
   // Written, and still to be read: the edit doesn't know the file as its own yet.
@@ -514,22 +540,22 @@ test("a repaint that is done once the edit went on from a new version changes no
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
   expect(await stepsNow()).toEqual([5, 6]);
 
-  // Listed over the new version, which was made before it, in the photo's panel and on the AI Repaint page.
-  await call("selectLayers", ["photo"]);
-  await openTool(ctx.window, "inspect");
-  const listed = ctx.window.locator("[data-editor-panel='image'] [data-version]");
+  // Listed over the new version, which was made before it, under its name and on the AI Repaint page.
+  await openVersions();
+  const listed = versionsCard().locator("[data-version]");
   await expect(listed).toHaveCount(3);
   expect(await listed.evaluateAll((rows) => rows.map((row) => row.dataset.version))).toEqual(["s1", repaint, "s2"]);
+  await closeVersions();
   await openTool(ctx.window, "repaint");
   const names = ["Original", "Repaint 1", "New version 1"];
-  await expect(ctx.window.locator("[data-editor-panel='repaint']").getByTestId("repaint-version")).toContainText(names);
+  await expect(ctx.window.locator("[data-editor-panel='repaint']").getByTestId("repaint-version")).toHaveText(names);
 
   // Undone, the edit has none of it, and it is one of the photo's repaints in the library.
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s2", at: [4, 6], texts: ["one", "two"] });
   const [{ output_path: made }] = await ctx.window.evaluate((p) => window.mediaWorkspace.listRepaintHistory(p), photo);
   const versions = ctx.window.locator("[data-editor-panel='repaint']").getByTestId("repaint-version");
-  await expect(versions).toHaveText(["Original", /^Repaint \w+ \d+, .*\d+:\d\d/, /^New version 1/]);
+  await expect(versions).toHaveText(["Original", /^Repaint \w+ \d+, .*\d+:\d\d/, "New version 1"]);
   expect((await versions.nth(1).getAttribute("title")).split("\n").at(-1)).toBe(path.basename(made));
 });
 
@@ -584,6 +610,7 @@ test("a new version of a RAW is a JPEG of the RAW's camera", async () => {
   const { sid, texts } = await editNow();
   expect([sid, texts]).toEqual(["s2", []]);
   // The RAW is still there to go back to.
+  await openVersions();
   await versionRow("s1").getByTestId("version-use").click();
   await expect.poll(sidNow, { timeout: 30_000 }).toBe("s1");
 });
@@ -596,14 +623,13 @@ test("the panels of a split of a repaint are written also where the editor is cl
   const { logo } = await ctx.window.evaluate((o) => window.mediaWorkspace.importPersonalLogo(o), { filePath: svg, kind: "camera", brand: "canon" });
   await openEditorOn(ctx.window, await detailOf(photo));
   await repainted(RED);
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await call("applyFramePreset", "bar-id");
   await call("waitForRender");
   // A logo that is on its way, which the export waits for.
   await call("holdResource", "logos", 4000);
   try {
-    const brand = ctx.window.locator('[data-camera-logos] [data-camera-level="brand"]');
-    await brand.locator('[data-change-camera-logo="brand"]').click();
+    await ctx.window.locator('[data-camera-logos] [data-change-camera-logo="brand"]').click();
     await ctx.window.locator(`[data-camera-logos] [data-logo-picker] [data-pick-logo="${logo.id}"]`).click();
     await openTool(ctx.window, "split");
     await expect.poll(async () => (await call("getSplitState")).windows?.length ?? 0, { timeout: 10_000 }).toBeGreaterThan(1);

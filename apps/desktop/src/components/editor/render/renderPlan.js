@@ -13,7 +13,7 @@ import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
 import { groupsAround, shownLeaves } from "../doc/nodeTree";
-import { canvasActive, canvasMockupAsset } from "../imageMath";
+import { canvasMockupAsset, isFramed } from "../imageMath";
 import { steady } from "../../../utils/math";
 import { editOf } from "./editOf";
 
@@ -320,7 +320,7 @@ function boardNodesOf(doc, photo, layout) {
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, fill }: whether the background and the photo's style are drawn (margins, a
- *     ratio or a camera: canvasActive), and the background, the artboard's own (null: none)
+ *     ratio, a camera or round corners: isFramed), and the background, the artboard's own (null: none)
  *   ops: the camera { op: "camera", spec, asset } where one is drawn, then the
  *     artboard's children in their order: the photo { op: "image", … } (imagePlan below),
  *     first where the document is sound (driver-order), and what is on the artboard
@@ -357,13 +357,13 @@ export function planDocument(doc, layout, target, env = {}) {
   const photo = photoOf(doc);
 
   const canvas = { pad: board.size.pad, aspect: board.size.aspect, mockup: layout.camera ?? null };
-  const drawn = canvasActive(canvas);
+  const drawn = isFramed(canvas, photo.style);
   const asset = canvasMockupAsset(canvas);
 
   const picture = env.sources?.[photo.source.sid] ?? null;
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
-  // Never larger than the photo's own size: the header, the artboard's row and the file go by this.
+  // Never larger than the photo's own size: the header and the file go by this.
   const { scale: saved, pxPerR } = atWidth
     ? exportOf(doc, layout, s1, { asked: { mode: "width", px: target.width } })
     : exportOf(doc, layout, s1, { atOwn: !thumbnail && (view || !!target.native) });

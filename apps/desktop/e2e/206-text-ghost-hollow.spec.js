@@ -132,7 +132,7 @@ test.afterAll(async () => {
 
 test("Ghost's letters are hollow: the photo through them, a white outline, on the stage and in the saved file", async () => {
   const { window } = ctx;
-  await openEditorOn(window, photo, "inspect");
+  await openEditorOn(window, photo, "none");
   // The stage before the text, to read the same area of it after.
   await still(window);
   const stageBefore = await windowShot(ctx.app, window);

@@ -15,8 +15,16 @@ import { getBasePlacement } from "../imageMath";
 import { aspectCrop, editOf, panCrop, resizeCrop, straighten, turnEdit, turnedSize, zoomCrop } from "./cropGestures";
 import { useViewportWheel } from "./useViewportWheel";
 
+// How the photo's crop is written, and told from another: `crops` of the tool. An added picture
+// has its own (useCropSubject).
+const OF_PHOTO = {
+  geometryOf: (doc) => photoOf(doc).geometry,
+  crop: setCrop,
+  isSame: sameEditAs,
+};
+
 export function useCropTool({
-  open, previewSource, transformedPreview, viewportSize, placement,
+  crops = OF_PHOTO, open, previewSource, transformedPreview, viewportSize, placement,
   viewportRef, cropViewRef, setCropView, pointFromClient,
   apply, record, recordGeometry, commitCurrent, geometryRef, editRef, view,
 }) {
@@ -28,7 +36,7 @@ export function useCropTool({
   // What a gesture came to, in the rest of the geometry it goes with. `from`: the document a
   // drag began on, whose margins, colours and LUT the photo has again too (setCrop).
   const put = (write, geometry, { crop, zoom, angle }, { from = null, ...more } = {}) => (
-    write((doc, { head }) => setCrop(doc, { ...geometry, crop, angle }, { head, from }), { zoom, from, ...more })
+    write((doc, { head }) => crops.crop(doc, { ...geometry, crop, angle }, { head, from }), { zoom, from, ...more })
   );
 
   function commitAspect(aspectKey) {
@@ -44,7 +52,7 @@ export function useCropTool({
     flushWheelCommit(); // a pending wheel pan, which the turn keeps, is its own step (F8)
     const geometry = geometryRef.current;
     const to = turnEdit({ geometry, zoom: cropViewRef.current.zoom }, change(geometry), previewSource, viewportSize);
-    recordGeometry(to.geometry, { zoom: to.zoom });
+    (crops.record ?? recordGeometry)(to.geometry, { zoom: to.zoom });
   }
 
   // A drag, from the document it begins on (`from`): a window made another size in the
@@ -90,7 +98,7 @@ export function useCropTool({
     }
     // On the photo as the drag has it turned: an undo in the middle of it can show it
     // turned otherwise.
-    const { geometry } = photoOf(drag.from);
+    const geometry = crops.geometryOf(drag.from);
     const preview = turnedSize(geometry, previewSource);
     const placed = getBasePlacement(viewportSize, preview);
     put(apply, geometry, drag.mode === "image-pan"
@@ -107,7 +115,7 @@ export function useCropTool({
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (drag.carried || !sameEditAs(drag.from, editRef.current.doc)) commitCurrent();
+    if (drag.carried || !crops.isSame(drag.from, editRef.current.doc)) commitCurrent();
   }
 
   // The end of a drag does not get here once the editor is closed, or in Split,
@@ -122,6 +130,7 @@ export function useCropTool({
   }, [open]);
 
   const { flushCommit: flushWheelCommit, cancelCommit: cancelWheelCommit } = useViewportWheel({
+    crops,
     viewportRef,
     open,
     transformedPreview,
@@ -145,7 +154,7 @@ export function useCropTool({
 
   function endAngleDrag() {
     if (!angleDragStartRef.current) return;
-    if (!sameEditAs(angleDragStartRef.current, editRef.current.doc)) {
+    if (!crops.isSame(angleDragStartRef.current, editRef.current.doc)) {
       commitCurrent();
     }
     angleDragStartRef.current = null;

@@ -5,6 +5,7 @@
 import { useEffect, useRef } from "react";
 import { clamp } from "../../../utils/math";
 import { MIN_FREE_ANGLE, MAX_FREE_ANGLE } from "../cropMath";
+import { ANGLE_RULER_TOP } from "../imageMath";
 
 const RULER_W = 600;
 const TICK_RANGE = 45;
@@ -68,7 +69,7 @@ export default function AngleRuler({ value, viewportWidth, viewportHeight, cente
   }, [onChangeStart, onChange, onChangeEnd]);
 
   const vw = viewportWidth || 0;
-  const top = viewportHeight - 88;
+  const top = viewportHeight - ANGLE_RULER_TOP;
   const left = centerX !== undefined ? centerX - RULER_W / 2 : (vw - RULER_W) / 2;
 
   const ticks = [];
@@ -117,6 +118,7 @@ export default function AngleRuler({ value, viewportWidth, viewportHeight, cente
 
   return (
     <div
+      data-crop-ruler="true"
       className={`absolute select-none ${disabled ? "pointer-events-none opacity-35" : "pointer-events-auto"}`}
       // Over the photo and the crop's box (10), under the cards on either side (20): in a
       // narrow stage its ends go under them, its middle is what is dragged.

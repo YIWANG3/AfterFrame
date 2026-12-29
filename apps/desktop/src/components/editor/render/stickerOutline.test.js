@@ -103,6 +103,24 @@ describe("the outline", () => {
     }
   });
 
+  it("is of a picture with its edits as that draws itself: its shape alone in each direction, and then it", () => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const drawn = [];
+    const edited = { complete: true, naturalWidth: 64, naturalHeight: 48, draw: (_ctx, box, options) => drawn.push([box, options]) };
+    drawLayersOnCanvas(document.createElement("canvas").getContext("2d"), 400, 300, [sticker({ outlineWidth: 8 })], new Map([["/s.png", edited]]));
+    const [box, options] = drawn.pop();
+    expect([box.width, box.height, options?.silhouette ?? false]).toEqual([0.3 * 400, 0.3 * 400 * (48 / 64), false]);
+    const px = outlinePxAt(8, box.width, 64);
+    expect(drawn).toHaveLength(OUTLINE_STAMPS);
+    for (const [i, [at, { silhouette }]] of drawn.entries()) {
+      expect(silhouette).toBe(true);
+      expect([at.width, at.height]).toEqual([box.width, box.height]);
+      expect(at.x - box.x).toBeCloseTo(OFFSETS[i].dx * px, 9);
+      expect(at.y - box.y).toBeCloseTo(OFFSETS[i].dy * px, 9);
+    }
+  });
+
   it("has room of its width, to the next whole px, and 4 px", () => {
     expect([0, 1, 1.5, 8, 24.01].map(outlinePad)).toEqual([4, 5, 6, 12, 29]);
   });

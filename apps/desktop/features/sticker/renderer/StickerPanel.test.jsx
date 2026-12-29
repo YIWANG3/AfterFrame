@@ -11,14 +11,16 @@ import StickerPanel from "./StickerPanel";
 const api = vi.hoisted(() => ({
   stickerDetect: null,
   stickerCleanupScratch: null,
+  stickerList: null,
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../src/api", () => ({ default: api }));
-// What is typed in a field, by its placeholder.
+// What is typed in a field, by its placeholder, and what else it was given.
 const fields = vi.hoisted(() => ({}));
+const fieldProps = vi.hoisted(() => ({}));
 vi.mock("../../../src/ui", () => ({
   SliderRow: () => null,
-  TextInput: ({ placeholder, onChange }) => { fields[placeholder] = onChange; return `[${placeholder}]`; },
+  TextInput: (props) => { fields[props.placeholder] = props.onChange; fieldProps[props.placeholder] = props; return `[${props.placeholder}]`; },
 }));
 const cutout = vi.hoisted(() => ({ cutoutPixels: null }));
 vi.mock("./cutoutLayer", () => ({ cutoutPixels: (...args) => cutout.cutoutPixels(...args) }));
@@ -110,6 +112,7 @@ beforeEach(() => {
   renderInput.mockReset().mockImplementation(async () => ({ pngBytes: PNG, width: 64, height: 64 }));
   api.stickerDetect = vi.fn(async () => FOUND);
   api.stickerCleanupScratch = vi.fn(async () => true);
+  api.stickerList = vi.fn(async () => []);
   root = createRoot(container);
 });
 afterEach(async () => {
@@ -549,4 +552,49 @@ describe("the outline's preview", () => {
     ]);
     expect(r.log).toContainEqual(["c1.ctx", "fillStyle", "#00ff00"]);
   });
+});
+
+describe("the library under it", () => {
+  const DISC = { id: "a", name: "Red disc", path: "/s/a.png" };
+  const stickers = () => all(container).filter((node) => node.attributes["data-testid"] === "sticker-item");
+
+  it("is there with nothing found yet, and gives the sticker pressed on", async () => {
+    api.stickerList = vi.fn(async () => [DISC]);
+    const onPick = vi.fn();
+    await show({ onPick });
+    expect(detectButton()).toBeDefined();
+    expect(stickers().map((node) => node.attributes["aria-label"])).toEqual(["Red disc"]);
+    await act(async () => propsOf(stickers()[0]).onClick());
+    expect(onPick.mock.calls).toEqual([[DISC]]);
+  });
+
+  it("is read again once a sticker is saved to it", async () => {
+    const saved = [];
+    api.stickerList = vi.fn(async () => [...saved]);
+    api.stickerSave = vi.fn(async () => { saved.push(DISC); return DISC; });
+    baking.bakeOutline = vi.fn(async () => ({ bytes: PNG, width: 9, height: 9 }));
+    await show();
+    await detect();
+    expect([stickers().length, api.stickerList.mock.calls.length]).toEqual([0, 1]);
+    await act(async () => propsOf(buttonOf("saveSticker")).onClick());
+    expect([stickers().length, api.stickerList.mock.calls.length]).toEqual([1, 2]);
+    expect(toasts).toEqual([expect.objectContaining({ title: "savedTitle" })]);
+  });
+
+  it("Escape in its search is the panel's way back", async () => {
+    const onBack = vi.fn();
+    await show({ onBack });
+    fieldProps.search.onKeyDown({ key: "Escape", repeat: false, nativeEvent: { isComposing: false }, preventDefault() {} });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("a sticker is saved with no outline until one is asked for", async () => {
+  baking.bakeOutline = vi.fn(async () => ({ bytes: PNG, width: 9, height: 9 }));
+  api.stickerSave = vi.fn(async () => ({ id: "a" }));
+  await show();
+  await detect();
+  await act(async () => propsOf(buttonOf("saveSticker")).onClick());
+  expect(baking.bakeOutline.mock.lastCall[1]).toMatchObject({ width: 0 });
+  expect(api.stickerSave.mock.lastCall[0]).toMatchObject({ outlineWidth: 0 });
 });

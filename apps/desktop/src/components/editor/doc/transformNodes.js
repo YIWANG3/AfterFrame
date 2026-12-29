@@ -12,7 +12,7 @@
 // against its width; one on the artboard, pins to its edges and sizes in R, and so has a
 // template's element by its override, wherever it is.
 
-import { LAYER_SIZE_FIELDS, valueEquals } from "../../../../shared/editDocument.mjs";
+import { isShape, sizeFieldsOf, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent } from "../frameUserTemplates";
 import { layerSize } from "../layerSizeFields";
@@ -33,9 +33,9 @@ import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConve
 const isGroup = ({ type }) => type === "group";
 const otherSide = (side) => (side === "photo" ? "board" : "photo");
 
-// A text or a picture, on the photo or on the artboard. A wash covers what it is on, and the
-// photo is where the artboard has it.
-const isMovable = ({ type, source }) => type === "text" || (type === "image" && source?.kind !== "source");
+// A text, a picture or a shape, on the photo or on the artboard. A wash covers what it is on,
+// and the photo is where the artboard has it.
+const isMovable = (node) => node.type === "text" || isShape(node) || (node.type === "image" && node.source?.kind !== "source");
 // Words bound to the photo's data and logos stay on the side they are on wherever they are
 // dragged. (A command puts them on the other.)
 const goesAcross = (node) => isMovable(node) && !node.bind && !logoRefOfPicture(node);
@@ -52,7 +52,7 @@ const goesAcross = (node) => isMovable(node) && !node.bind && !logoRefOfPicture(
  *   units: one for each of the topmost of `ids`, { id, side, isJudged, wasOn, wasApart }.
  *     isJudged: whether moving it can take it to the other side: all of it at once, and nothing
  *     in a group nor an element. wasOn, wasApart: whether all of it was on the photo, or none
- *   items: each text and picture in them, { id, kind: "node" | "element", unit, press, center,
+ *   items: each text, picture and shape in them, { id, kind: "node" | "element", unit, press, center,
  *     size, quad, typedQuad, isShown }. unit: the index of its unit; press: its node, or
  *     { part, override, component } of an element: how it is laid out, placed on the artboard
  *     (also one on the photo), what the user has changed of it, and of which template it is;
@@ -73,8 +73,8 @@ export function startGesture(doc, ids, ctx) {
   return { doc, ctx, units, items, across: new Map() };
 }
 
-/** Those of these that a gesture moves, a group as one: the topmost of them that are a text or a
- *  picture, or have one in them. */
+/** Those of these that a gesture moves, a group as one: the topmost of them that are a text, a
+ *  picture or a shape, or have one in them. */
 export function movableOf(doc, ids, layout) {
   const parts = partsOf(doc, layout);
   return topmost(doc, ids).filter((id) => {
@@ -159,13 +159,14 @@ const pointOf = ([x, y]) => ({ x, y });
 // digits, and is none.
 const NO_WAY = 1e-9;
 const alongOf = ({ dx = 0, dy = 0 }, { w, h }) => [[dx, w], [dy, h]].map(([d, length]) => (Math.abs(d) > NO_WAY ? d * length : 0));
-const isGrown = ({ k = 1 }) => k !== 1;
+const isGrown = ({ k = 1, kw = 1, kh = 1 }) => k !== 1 || kw !== 1 || kh !== 1;
 const isTurned = ({ turn = 0 }) => turn !== 0;
 const isStill = (move, size) => !isGrown(move) && !isTurned(move) && alongOf(move, size).every((along) => along === 0);
 
 // What a move has a say in: a drag writes no size, for what an undo in the middle of it made
 // of that to stay.
 const says = (move, ...keys) => keys.some((key) => move[key] !== undefined);
+const saysSize = (move) => says(move, "k", "kw", "kh");
 
 // ── What it makes of a leaf ──────────────────────────────────────────────────
 
@@ -174,11 +175,17 @@ const says = (move, ...keys) => keys.some((key) => move[key] !== undefined);
 
 const angleAfter = (node, own, move) => (isTurned(move) ? whole((node.rotation ?? 0) + move.turn) : own.rotation);
 
-/** The sizes that go with it: a text's own, and with `effects` its outline, shadow and glow.
- *  (A picture's own is another field on each side.) */
-function sizesAfter(node, own, { k = 1, effects = false }) {
-  const fields = effects ? LAYER_SIZE_FIELDS[node.type] : node.type === "text" ? ["fontSize"] : [];
-  return Object.fromEntries(fields.map((field) => [field, k === 1 ? own[field] : whole(layerSize(node, field) * k)]));
+const OWN_SIZE = ["fontSize", "width", "height"];
+
+/** The sizes that go with it: a text's and a shape's own, and with `effects` its outline, shadow
+ *  and glow. (A picture's own is another field on each side.) */
+function sizesAfter(node, own, { k = 1, kw = 1, kh = 1, effects = false }) {
+  const all = sizeFieldsOf(node);
+  const fields = effects ? all : all.filter((field) => OWN_SIZE.includes(field));
+  return Object.fromEntries(fields.map((field) => {
+    const by = k * (field === "width" ? kw : field === "height" ? kh : 1);
+    return [field, by === 1 ? own[field] : whole(layerSize(node, field) * by)];
+  }));
 }
 
 function attachedAfter(node, move, { layout: { size, photo: { toS1n: m } } }) {
@@ -186,7 +193,7 @@ function attachedAfter(node, move, { layout: { size, photo: { toS1n: m } } }) {
   const { k = 1 } = move;
   return {
     ...(says(move, "dx", "dy") ? { anchor: x || y ? { u: node.anchor.u + m[0] * x + m[1] * y, v: node.anchor.v + m[3] * x + m[4] * y } : node.anchor } : null),
-    ...(says(move, "k") ? { ...sizesAfter(node, node, move), ...(node.type === "image" ? { scale: node.scale * k } : null) } : null),
+    ...(saysSize(move) ? { ...sizesAfter(node, node, move), ...(node.type === "image" ? { scale: node.scale * k } : null) } : null),
     ...(says(move, "turn") ? { rotation: angleAfter(node, node, move) } : null),
   };
 }
@@ -197,12 +204,12 @@ function placedAfter(node, own, { center, size }, move, { layout, measure, blobs
   const { k = 1 } = move;
   const rotation = isTurned(move) ? angleAfter(node, own, move) : node.rotation;
   const fields = {
-    ...(says(move, "k") ? sizesAfter(node, own, move) : null),
+    ...(saysSize(move) ? sizesAfter(node, own, move) : null),
     ...(says(move, "turn") ? { rotation: angleAfter(node, own, move) } : null),
   };
-  // Measured anew: a text on the page is not exactly k times as wide.
-  const grown = isGrown(move) && node.type === "text"
-    ? nodeSize({ ...withLaidOutWords(node, layout.texts), fontSize: whole(layerSize(node, "fontSize") * k) }, { measure })
+  // Measured anew: a text on the page is not exactly k times as wide, nor a line as high.
+  const grown = isGrown(move) && (node.type === "text" || isShape(node))
+    ? nodeSize({ ...withLaidOutWords(node, layout.texts), ...sizesAfter(node, node, move) }, { measure })
     : { w: size.w * k, h: size.h * k };
   // A camera's logo that is another than it was put there as is stored as it is seen, once
   // anything is done to it: its size is said of that one from here on.
@@ -296,10 +303,10 @@ const OF_ITS_SIDE = new Set(["anchor", "place", "occlusion", "scale", "width", "
 // what they are here: what it has otherwise than `was`, which is what this gesture has of it on
 // this side.
 function doneMeanwhile(now, was, k) {
-  const sizes = LAYER_SIZE_FIELDS[now.type];
+  const sizes = sizeFieldsOf(now);
   const done = {};
   for (const key of Object.keys({ ...was, ...now })) {
-    if (OF_ITS_SIDE.has(key) || near(now[key], was[key])) continue;
+    if ((OF_ITS_SIDE.has(key) && !sizes.includes(key)) || near(now[key], was[key])) continue;
     done[key] = sizes.includes(key) && now[key] !== undefined ? now[key] * k : now[key];
   }
   return "fillColor" in done && now.type === "text" ? { ...done, autoColor: false } : done;
@@ -338,9 +345,10 @@ function backAt(doc, gesture, { id }) {
 
 /**
  * `latest`, the document there is by now, with what a gesture has moved so far.
- * @param {object} moves  leaf id → { dx, dy, k, turn, effects }, since the gesture began. dx, dy:
- *   fractions of the artboard as it is shown; k: how many times as large, about its middle; turn:
- *   degrees; effects: its outline, shadow and glow as well. What one leaves out it has no say in.
+ * @param {object} moves  leaf id → { dx, dy, k, kw, kh, turn, effects }, since the gesture began.
+ *   dx, dy: fractions of the artboard as it is shown; k: how many times as large, about its middle;
+ *   kw, kh: of a shape, how many times as wide and as high, before it is turned; turn: degrees;
+ *   effects: its outline, shadow and glow as well. What one leaves out it has no say in.
  *   A leaf with none stays, and a group's id is none (perLeaf)
  * @param {object} options
  *   judges: whether it can take something to the other side. "drag": wholly onto the photo, or

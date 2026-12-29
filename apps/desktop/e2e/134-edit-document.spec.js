@@ -143,7 +143,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   expect(Math.abs(geometry.crop.cx - 0.5)).toBeGreaterThan(0.02);
 
   // A text is on the photo: at the point of it that the middle of the crop shows.
-  await pickTool(ctx.window, "inspect");
+  await pickTool(ctx.window, "none");
   const [text] = photoIn(await took(() => call("addTextLayer", "Harbour"))).children;
   expect(text).toMatchObject({ type: "text", text: "Harbour" });
   const { u, v } = text.anchor;
@@ -162,7 +162,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
 
   // The frame is an instance of the template, next to the photo; its layers are the
   // template's elements, after what is on the photo.
-  await pickTool(ctx.window, "artboard");
+  await pickTool(ctx.window, "frame");
   const framed = await took(() => call("applyFramePreset", "bar-id"));
   const { leaves: layers, board: { size: { pad: canvasPad } } } = await state();
   const ofFrame = layers.filter((layer) => layer.kind !== "attached").map((layer) => layer.id);
@@ -194,9 +194,8 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
   expect(await call("getDocumentProblems")).toEqual([]);
 
   // How the edit is looked at is none of it, and a save leaves it as it is.
-  await pickTool(ctx.window, "inspect");
   await call("selectLayers", [text.id]);
-  await rendered();
+  await pickTool(ctx.window, "inspect");
   expect(await call("getView")).toMatchObject({ mode: "properties", page: null, selection: [text.id] });
   await pickTool(ctx.window, "crop");
   await call("setView", { zoom: 1.5 });
@@ -213,7 +212,7 @@ test("the photo as it is opened, and every step of its edit, is a document; undo
 test("another photo has a document of its own", async () => {
   await open(photos.camera);
   await step(() => call("setAspect", "1:1"));
-  await pickTool(ctx.window, "inspect");
+  await pickTool(ctx.window, "none");
   await step(() => call("addTextLayer", "Harbour"));
   await expectSoundDocument(ctx.window);
   await closeEditor(ctx.window);

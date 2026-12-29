@@ -207,20 +207,26 @@ test("editor opens, applies a text preset, saves as a browser download", async (
   await c.click();
   await page.keyboard.press("e");
   await expect(page.getByTestId("insert-text")).toBeVisible();
-  // Stickers and handwriting stay locked on the web bridge, and so does what cuts one out of
-  // the photo; AI repaint is BYOK-unlocked.
+  // Stickers and handwriting stay locked on the web bridge, and so do scene depth and what cuts
+  // a sticker out of the photo; the LUTs are not there. AI repaint is BYOK-unlocked.
   const DESKTOP_ONLY = "This feature is available in the AfterFrame desktop app";
   await expect(page.getByTestId("insert-sticker")).toHaveAttribute("title", `Sticker · ${DESKTOP_ONLY}`);
   await expect(page.getByTestId("insert-sticker")).toHaveAttribute("aria-disabled", "true");
-  await pickTool(page, "image");
-  const photoPanel = page.locator("[data-editor-panel='image']");
-  const cutOut = photoPanel.getByRole("button", { name: /^Cut Out Subject/ });
-  await expect(cutOut).toContainText("Unavailable");
-  await expect(cutOut).toHaveAttribute("title", DESKTOP_ONLY);
-  await expect(photoPanel.getByTestId("image-repaint")).toBeVisible();
-  // Scene depth, the photo's as well, is a desktop-only hint block.
-  await expect(photoPanel.locator('[data-editor-section="Scene Depth"]')).toContainText(DESKTOP_ONLY);
+  const rail = page.locator("[data-photo-rail]").getByRole("button");
+  await expect(rail).toHaveText(["Crop", "Frame", "Cut Out", "Repaint", "Split"]);
+  const cutOut = page.getByTestId("tool-cutout");
+  await expect(cutOut).toHaveAttribute("title", `Cut Out Subject · ${DESKTOP_ONLY}`);
+  await expect(cutOut).toHaveAttribute("aria-disabled", "true");
+  for (const key of ["crop", "frame", "repaint", "split"]) await expect(page.getByTestId(`tool-${key}`)).not.toHaveAttribute("aria-disabled", "true");
   await insertText(page);
+  const textPanel = page.locator("[data-editor-panel='layer']");
+  const handwriting = textPanel.getByRole("button", { name: /^AI handwriting/ });
+  await expect(handwriting).toContainText("Unavailable");
+  await expect(handwriting).toHaveAttribute("title", DESKTOP_ONLY);
+  await expect(handwriting).toHaveAttribute("aria-disabled", "true");
+  const depth = textPanel.locator('[data-editor-section="Scene Depth"]').getByTestId("depth-make");
+  await expect(depth).toHaveAttribute("title", DESKTOP_ONLY);
+  await expect(depth).toHaveAttribute("aria-disabled", "true");
   await page.locator('[data-text-preset="Dune"]').click();
   await expect.poll(() => page.evaluate(() => window.__afterframeTest.getState().leaves.map(({ preset }) => preset))).toEqual(["Dune"]);
   const download = page.waitForEvent("download");

@@ -66,9 +66,20 @@ describe("the groups of an element's fields the inspector restores", () => {
     const frame = frameOf(edit.doc);
     expect(changedGroupsOf(frame, "model")).toEqual(["words", "size", "stroke", "glow"]);
     expect(changedFieldsOf(frame, "model", "stroke").sort()).toEqual(["strokeEnabled", "strokeWidth"]);
-    expect(changedGroupsOf(frame, "logo")).toEqual(["opacity", "height", "outline", "logo"]);
-    expect(changedFieldsOf(frame, "logo", "logo").sort()).toEqual(["source", "tint"]);
+    expect(changedGroupsOf(frame, "logo")).toEqual(["opacity", "height", "outline", "logo", "logoColor"]);
+    expect(changedFieldsOf(frame, "logo", "logo")).toEqual(["source"]);
+    expect(changedFieldsOf(frame, "logo", "logoColor")).toEqual(["tint"]);
     expect(changedGroupsOf(frame, "lens")).toEqual([]);
+  });
+
+  it("are the colour alone of a logo in another colour, and the logo alone of another one in the template's", () => {
+    const changedBy = (fields) => changedGroupsOf(frameOf(framed("bar-full").change("frame/logo", fields).doc), "logo");
+    expect(changedBy({ tint: { color: "#ff0000" } })).toEqual(["logoColor"]);
+    expect(changedBy({ source: logoPicture({ variant: "symbol" }).source })).toEqual(["logo"]);
+  });
+
+  it("have a shape's corners, its number of them and how deep they go in one each", () => {
+    expect(["cornerRadius", "sides", "points", "inner"].map(groupsOf)).toEqual([["corner"], ["corners"], ["corners"], ["inner"]]);
   });
 
   it("are none of one detached", () => {

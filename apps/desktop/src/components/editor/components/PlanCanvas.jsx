@@ -25,6 +25,7 @@ import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
 import { depthOnTarget } from "../render/planOnTarget";
+import { onLutsReplaced } from "../render/editedPicture";
 import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
 import { textFace } from "../render/layerCompositor";
@@ -525,7 +526,7 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * changed while it is held is made (the compositor's hold). A change of the screen's density
  * makes them again at once. A sticker whose
  * picture has not come is loaded (loadStickers, into `pictures`, the stage's own) and drawn
- * when it has; the fonts' coming makes again what was made before its face had loaded.
+ * when it has, and so with its LUT, by each version of the LUT's file; the fonts' coming makes again what was made before its face had loaded.
  *
  * The text typed in (R5's C5, 4.3): its words as they are typed (the handle's draft(), the
  * compositor's draft) drawn at once, made whatever the budget, and the face of letters
@@ -819,6 +820,9 @@ export function LayerCanvas({
     fonts.addEventListener("loadingdone", loaded);
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
+  // A LUT's file replaced: a picture drawn with it says it is pending again (editedPicture.js),
+  // and is drawn as it is until its grade by the file there is by now has come.
+  useLayoutEffect(() => onLutsReplaced(() => latest.current?.draw()), []);
   // The draft of a text no longer typed in let go of (one the document did not catch up
   // with: Esc, Crop, the text taken out while it is typed in, an agent's, its editor
   // with it: R5's C7f), before it is drawn (the effect below).

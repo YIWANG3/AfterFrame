@@ -43,9 +43,13 @@
   "view": "视图",
   "refresh": "刷新",
   "toggleTheme": "切换主题",
-  "zoomIn": "放大界面",
-  "zoomOut": "缩小界面",
+  "zoomIn": "放大",
+  "zoomOut": "缩小",
   "actualSize": "实际大小",
+  "uiScale": "界面缩放",
+  "uiLarger": "放大界面",
+  "uiSmaller": "缩小界面",
+  "uiReset": "恢复 100%",
   "toggleFullscreen": "切换全屏",
   "window": "窗口"
 }

@@ -25,6 +25,7 @@ import { EXIF, envOf, savedTemplate } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, createEditorTestApi, framedLike, nodesOf } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds, layersInset } from "./imageMath";
+import { panelOf } from "./inspect/panelOf";
 import { depthPlacement } from "./render/depthProjection";
 import { drawablesOf } from "./render/drawables";
 import { drawLayersOnCanvas } from "./render/drawLayers";
@@ -32,6 +33,7 @@ import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
 import { recorder } from "./render/testing/recordingContext";
 import { screenCrop } from "./state/cropGestures";
+import { panelShown } from "./state/useRightCard";
 
 // The methods over a bag of handles, or over what `latest` gives of it now.
 const buildEditorTestApi = (bag, latest = () => bag, hooks = createTestHooks()) => createEditorTestApi(latest, hooks);
@@ -330,8 +332,7 @@ describe("the crop", () => {
 
 describe("the right card opened by a key", () => {
   // The editor in Crop, on a page that shows a panel a task after the card is switched to it, and
-  // what is under its row a task later, or never. Properties' panel is the photo's with the photo selected, the artboard's with
-  // anything else (panelOf).
+  // what is under its row a task later, or never.
   function editor({ capabilities = {}, shows = true, canSwitch = true, editBegun = true } = {}) {
     vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
     const shown = { panel: "crop", childElementCount: 1 };
@@ -346,8 +347,7 @@ describe("the right card opened by a key", () => {
     };
     const show = () => {
       const { mode, page } = handles.card;
-      const ofSelection = handles.selectedIds.has(photoOf(doc).id) ? "image" : "artboard";
-      handles.panel = mode !== "properties" ? mode : page ?? ofSelection;
+      handles.panel = panelShown(handles.card, panelOf(doc, handles.selectedIds));
       const parts = page || mode === "split" ? 2 : 1;
       if (!shows) return;
       setTimeout(() => {
@@ -363,31 +363,32 @@ describe("the right card opened by a key", () => {
       return true;
     };
     handles.card = {
-      mode: "crop", page: null, isEntered: false,
-      openMode: way("openMode", (mode) => ({ mode, page: null, isEntered: true })),
-      openPage: way("openPage", (page) => ({ mode: "properties", page, isEntered: false })),
-      toProperties: way("toProperties", () => ({ mode: "properties", page: null, isEntered: false })),
+      mode: "crop", page: null,
+      openMode: way("openMode", (mode) => ({ mode, page: null })),
+      openPage: way("openPage", (page) => ({ mode: "properties", page })),
+      toProperties: way("toProperties", () => ({ mode: "properties", page: null })),
     };
     handles.selectLayers = (ids) => {
       calls.push(["select", ...ids]);
       handles.selectedIds = new Set(ids);
       show();
     };
-    return { api: buildEditorTestApi(handles, () => handles), handles, calls, photoId: photoOf(doc).id };
+    return { api: buildEditorTestApi(handles, () => handles), handles, calls, doc };
   }
 
   it("goes the way the user's own buttons go, and is there once its panel is on the page", async () => {
     const { api, calls } = editor();
-    expect(api.getState()).toMatchObject({ mode: "crop", page: null, panel: "crop", isEntered: false });
+    const pages = ["lut", "cutout", "repaint", "stickers"];
+    expect(api.getState()).toMatchObject({ mode: "crop", page: null, panel: "crop" });
     await expect(api.openTool("split")).resolves.toEqual({ mode: "split", page: null, panel: "split" });
-    expect(api.getState()).toMatchObject({ mode: "split", isEntered: true });
-    for (const page of ["lut", "cutout", "repaint", "frames", "stickers"]) {
+    expect(api.getState()).toMatchObject({ mode: "split", page: null, panel: "split" });
+    for (const page of pages) {
       await expect(api.openTool(page)).resolves.toEqual({ mode: "properties", page, panel: page });
       expect(api.getState()).toMatchObject({ mode: "properties", page, panel: page });
       // With what is under its row, which a page may load by itself.
       expect(document.querySelector(`[data-editor-panel="${page}"]`).childElementCount).toBe(2);
     }
-    expect(calls).toEqual([["openMode", "split"], ...["lut", "cutout", "repaint", "frames", "stickers"].map((page) => ["openPage", page])]);
+    expect(calls).toEqual([["openMode", "split"], ...pages.map((page) => ["openPage", page])]);
   });
 
   it("switches in the turn it is called in, where the edit has begun", async () => {
@@ -397,32 +398,41 @@ describe("the right card opened by a key", () => {
     await opening;
   });
 
-  it("opens Properties with what is selected as it is, with the photo, and with nothing", async () => {
-    const { api, calls, photoId } = editor();
-    await expect(api.openTool("image")).resolves.toEqual({ mode: "properties", page: null, panel: "image" });
-    await expect(api.openTool("inspect")).resolves.toMatchObject({ panel: "image" });
-    await expect(api.openTool("artboard")).resolves.toMatchObject({ panel: "artboard" });
-    await expect(api.openTool("inspect")).resolves.toMatchObject({ panel: "artboard" });
-    expect(calls).toEqual([["toProperties"], ["select", photoId], ["toProperties"], ["toProperties"], ["select"], ["toProperties"]]);
+  it("opens Properties with what is selected as it is, with the photo, the artboard, the frame with no template on, and with nothing, which has no panel", async () => {
+    const { api, handles, calls, doc } = editor();
+    const properties = (panel) => ({ mode: "properties", page: null, panel });
+    const ids = { photo: ["photo"], artboard: [boardOf(doc).id], frame: ["frame"], none: [] };
+    expect(frameOf(doc)).toBe(null);
+    for (const [key, selected] of Object.entries(ids)) {
+      const panel = key === "none" ? null : key;
+      calls.length = 0;
+      await expect(api.openTool(key), key).resolves.toEqual(properties(panel));
+      expect([...handles.selectedIds], key).toEqual(selected);
+      expect(calls, key).toEqual([["toProperties"], ["select", ...selected]]);
+      if (panel === null) continue;
+      calls.length = 0;
+      await expect(api.openTool("inspect"), key).resolves.toEqual(properties(panel));
+      expect(calls, "what is selected stays so").toEqual([["toProperties"]]);
+    }
   });
 
   it("switches at once with setTool, which waits for nothing", () => {
-    const { api, handles, calls, photoId } = editor({ shows: false });
-    api.setTool("frames");
-    expect(handles.card.page).toBe("frames");
-    api.setTool("image");
-    expect(calls).toEqual([["openPage", "frames"], ["toProperties"], ["select", photoId]]);
+    const { api, handles, calls } = editor({ shows: false });
+    api.setTool("stickers");
+    expect(handles.card.page).toBe("stickers");
+    api.setTool("photo");
+    expect(calls).toEqual([["openPage", "stickers"], ["toProperties"], ["select", "photo"]]);
   });
 
   it("says what a key of a tool that is gone is now, and takes no label", async () => {
     const { api, calls } = editor();
-    const gone = { text: "inspect, or insert-text", frame: "artboard or frames", sticker: "cutout or stickers", ai: "repaint" };
+    const gone = { text: "inspect, or insert-text", frames: "frame", image: "photo", sticker: "cutout or stickers", ai: "repaint" };
     for (const [key, now] of Object.entries(gone)) {
       expect(() => api.setTool(key)).toThrow(`setTool: there is no tool "${key}" any more: use ${now}`);
       await expect(api.openTool(key)).rejects.toThrow(`openTool: there is no tool "${key}" any more: use ${now}`);
     }
     for (const key of ["Crop", "tool-crop", "properties", "toString", undefined]) {
-      expect(() => api.setTool(key)).toThrow(/setTool: there is nothing called .*\(crop, split, lut, cutout, repaint, frames, stickers, inspect, image, artboard\)/);
+      expect(() => api.setTool(key)).toThrow(/setTool: there is nothing called .*\(crop, split, lut, cutout, repaint, stickers, inspect, photo, artboard, frame, none\)/);
     }
     expect(calls).toEqual([]);
   });
@@ -447,7 +457,7 @@ describe("the right card opened by a key", () => {
     expect(waiting.calls).toEqual([["openMode", "split"]]);
 
     const dragged = editor({ canSwitch: false });
-    await expect(dragged.api.openTool("image")).rejects.toThrow("openTool: image can't be opened now");
+    await expect(dragged.api.openTool("photo")).rejects.toThrow("openTool: photo can't be opened now");
     expect(dragged.calls).toEqual([["toProperties"]]); // and nothing is selected
   });
 
@@ -455,8 +465,8 @@ describe("the right card opened by a key", () => {
     const { api } = editor({ shows: false });
     const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(6000);
     try {
-      await expect(api.openTool("frames")).rejects.toThrow(
-        "openTool: frames was not there after 5000 ms (the mode is properties, the page frames, the panel frames)",
+      await expect(api.openTool("frame")).rejects.toThrow(
+        "openTool: frame was not there after 5000 ms (the mode is properties, the page null, the panel frame)",
       );
     } finally {
       now.mockRestore();

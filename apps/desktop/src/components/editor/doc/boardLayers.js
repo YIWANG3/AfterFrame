@@ -1,18 +1,19 @@
 // What the user has on the artboard, and where: which nodes are layers of it, where one attached
 // to the photo is on it, and which of them are wholly off it (docs/edit-document.md, 3.13).
 
+import { isShape, isWash } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { DEFAULT_PICTURE_SCALE } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { withLaidOutWords } from "./bindings";
 import { boxAbout, nodeSize } from "./boxes";
-import { pictureShapeOf } from "./layout";
+import { pictureShapeOf, seenAspect } from "./layout";
 import { scaledNodeSizes } from "./nodeSizes";
 import { leavesOn } from "./nodeTree";
 import { logoRefOfPicture } from "./pictures";
 
-/** Is this node of an artboard a text or a picture of the user's? */
-export const isLayer = ({ type, place, source }) => !!place && (type === "text" || (type === "image" && source?.kind !== "source"));
+/** Is this node of an artboard a text, a picture or a shape of the user's? */
+export const isLayer = ({ type, place, source, shape }) => !!place && (type === "text" || isShape({ type, shape }) || (type === "image" && source?.kind !== "source"));
 
 /** Is nothing of its box on the artboard? The box is of the words as they are typed: what
  *  capitals, a background, an outline, a shadow or a glow draw past it is not counted. */
@@ -21,13 +22,13 @@ export function isOffBoard(layout, id) {
   return !!box && apart(box.quad, quadOfBox({ x: 0, y: 0, ...layout.size }));
 }
 
-/** Is nothing of a text or a picture attached to the photo on the artboard? Where the photo puts
+/** Is nothing of a text, a picture or a shape attached to the photo on the artboard? Where the photo puts
  *  it (quadOfNode), by its words as they are shown and as they are typed: the history lays the
  *  artboard out without what is attached (boardLayout.js layoutOf), so it has no box there to go
  *  by (isOffBoard). A wash covers the photo. */
 function isAttachedOffBoard(node, ctx) {
   const { layout, measure } = ctx;
-  if (!layout?.photo || typeof measure !== "function" || (node.type !== "text" && node.type !== "image")) return false;
+  if (!layout?.photo || typeof measure !== "function" || node.type === "group" || isWash(node)) return false;
   const board = quadOfBox({ x: 0, y: 0, ...layout.size });
   const typed = node.type === "text" && node.textCase ? { ...node, textCase: null } : node;
   return apart(quadOfNode(node, ctx), board) && apart(quadOfNode(typed, ctx), board);
@@ -65,7 +66,7 @@ export function sizedAsTurned(node, { s1, s2 }) {
   return k === 1 ? node : timesAsLarge(node, k);
 }
 
-/** The corners of what a text or a picture attached to the photo is drawn in on the artboard, in
+/** The corners of what a text, a picture or a shape attached to the photo is drawn in on the artboard, in
  *  R, turned as it is, and not what a background, an outline or a shadow draws past them. The
  *  words are those it is laid out with, as they are shown, in capitals where they are (the layout
  *  measures them as they are typed, 4.7). A picture is as wide as its `scale`, which is what it is
@@ -77,10 +78,10 @@ export function quadOfNode(node, { frames, layout, measure, pictureSize }) {
   const inR = timesAsLarge(sizedAsTurned(node, frames), widthInR(frames));
   const shown = node.type === "text"
     ? { ...inR, text: applyTextCase(withLaidOutWords(node, layout.texts).text, node.textCase) }
-    : { ...inR, width: inR.scale };
+    : node.type === "image" ? { ...inR, width: inR.scale } : inR;
   const shape = node.type === "image" && !logoRefOfPicture(node)
     ? pictureShapeOf({ ...node, source: node.pixels ?? node.source }, { pictureSize }) : node.natural;
-  const size = nodeSize(shown, { measure, aspect: shape?.w > 0 && shape.h > 0 ? shape.w / shape.h : 1 });
+  const size = nodeSize(shown, { measure, aspect: shape?.w > 0 && shape.h > 0 ? seenAspect(node, shape) : 1 });
   return boxAbout(attachedCentre(node, frames, layout), size, node.rotation).quad;
 }
 

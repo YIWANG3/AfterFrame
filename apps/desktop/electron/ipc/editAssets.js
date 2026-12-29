@@ -8,11 +8,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("../sharp");
 const { throughTemp } = require("../atomicReplace");
-const { createRecipeReader, fingerprintOf, isWhole, lutOf, withLut } = require("../editRecipes");
+const { capabilitiesHere } = require("../capabilities");
+const { createRecipeReader, fingerprintOf, isWhole, withLuts } = require("../editRecipes");
 const { withCatalog } = require("./guard");
 const { personalLogosIn } = require("./frameTemplates");
 const { stableHash, validateDoc } = require("../../shared/editDocument.mjs");
-const { assetPathOf, checkStoredDoc, picturesToKeep, sourceIdOf, storedDoc } = require("../../shared/editRecipe.mjs");
+const { PHOTO_ID, assetPathOf, checkStoredDoc, lutsIn, picturesToKeep, sourceIdOf, storedDoc } = require("../../shared/editRecipe.mjs");
 const { needsBrowserTranscode } = require("../../shared/formats.mjs");
 
 const EXTENSION_OF = { png: "png", jpeg: "jpg", webp: "webp" }; // by what is in it, not its name
@@ -103,13 +104,17 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     return ref.asset ? { ...ref, asset: await confirmed(root, ref.asset) } : undefined;
   }
 
-  // Its LUT's hash, which finds it on another computer or once it was moved: the session knows
-  // a LUT by its id. `graded`: of what the picture is graded by, as its file may be another by
-  // now; where nobody says, the file's.
-  async function withLutHash(doc, graded) {
-    const lut = lutOf(doc);
-    const hash = lut && (graded ?? (await luts()?.read(lut.id).catch(() => null))?.hash);
-    return hash ? withLut(doc, { hash }) : doc;
+  // The hash of each LUT, which finds it on another computer or once it was moved: the session
+  // knows a LUT by its id. `graded({ lut, node })`: of what the picture is graded by, as its file
+  // may be another by now; where nobody says, the file's.
+  async function withLutHashes(doc, graded) {
+    const files = new Map(); // a LUT's id → the hash of its file, read once for all it grades
+    const hashOf = ({ id }) => {
+      if (!files.has(id)) files.set(id, Promise.resolve(luts()?.read(id)).then((read) => read?.hash, () => null));
+      return files.get(id);
+    };
+    const hashes = new Map(await Promise.all(lutsIn(doc).map(async (one) => [one.lut, graded(one) ?? await hashOf(one.lut)])));
+    return withLuts(doc, (lut) => { const hash = hashes.get(lut); return hash && { hash }; });
   }
 
   // What is known of a source, over what the session has of it: the fingerprint of the version
@@ -135,12 +140,13 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
    *     anything else is put over the document's own entry ({ assetId, path, rendition }).
    *     One that is not in it is stored as the document has it; the one the photo is drawn
    *     from has to be
-   *   lutHash: the hash of the LUT it is graded by (lutLibrary's `read`), null for the hash of
-   *     its file as it is
+   *   lutHash: the hash of the LUT the photo is graded by (lutLibrary's `read`), null for the
+   *     hash of its file as it is; lutHashes: { [a LUT's id]: the same }, of those the pictures
+   *     added to it are graded by
    * @returns {Promise<object>} { doc, reason, at }: createRecipe's `doc`; or null, with why
    *   (NOT_STORED) and where in the document
    */
-  return async function prepareEditRecipe({ doc, blobs = {}, sources = {}, lutHash = null } = {}) {
+  return async function prepareEditRecipe({ doc, blobs = {}, sources = {}, lutHash = null, lutHashes = null } = {}) {
     const none = (reason, at = "") => ({ doc: null, reason, at });
     const [unsound] = validateDoc(doc);
     if (unsound) return none("invalid", unsound.path);
@@ -157,18 +163,18 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
       }
     }
     const known = Object.entries(doc.sources).filter(([sid]) => sources[sid]);
-    const ready = await withLutHash(storedDoc(doc, {
+    const ready = await withLutHashes(storedDoc(doc, {
       sources: Object.fromEntries(await Promise.all(known.map(async ([sid, entry]) => [sid, await sourceOf(entry, sources[sid])]))),
       keep: (ref) => stored.get(stableHash(ref)),
-    }), lutHash);
+    }), ({ lut, node }) => (node.id === PHOTO_ID ? lutHash : lutHashes?.[lut.id]));
     const problem = checkStoredDoc(ready);
     return problem ? none(problem.reason, problem.at) : { doc: ready, reason: null, at: null };
   };
 }
 
 // What the editor can draw and a saved edit can keep: no RAW, which media:// does not show,
-// and no BMP, which sharp can't read.
-const LAYER_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
+// and no BMP, which sharp can't read. JPEG XL where this computer decodes it (capabilities.js).
+const layerImageExtensions = ({ jxl = true }) => ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif", ...(jxl ? ["jxl"] : [])];
 
 // media:// shows a TIFF as a JPEG, which has no transparency: one that has some is taken as it
 // is. A photo stays the JPEG, as a PNG of it would be many times that.
@@ -184,12 +190,12 @@ async function chosenBytes(file, transcodeToJpeg) {
  * chosen again after it was changed. `name` is that file's; no path: it can't be read, or
  * with `reason` "not_kept", the library can't be written to.
  */
-function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
+function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, extensions, t }) {
   return async function pickLayerImage(event) {
     const { canceled, filePaths: [file] = [] } = await dialogs.showOpenDialogFor(event, {
       title: t()("dialog.layerImageTitle"),
       properties: ["openFile"],
-      filters: [{ name: "Images", extensions: LAYER_IMAGE_EXTENSIONS }],
+      filters: [{ name: "Images", extensions }],
       ...dialogs.pickerStart("layerImage"),
     });
     if (canceled || !file) return null;
@@ -216,7 +222,7 @@ function createLayerImagePicker({ catalogPath, transcodeToJpeg, dialogs, t }) {
 
 // → { prepareEditRecipe, getEditRecipe } for the agents' tools as well. What the features
 // register is asked for when it is used: they come after this.
-function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath, dialogs, t }) {
+function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath, dialogs, platform, nativeBin, t }) {
   const { versionOf } = heldOriginals;
   const personalLogos = () => personalLogosIn(getUserDataPath());
   const luts = () => services.luts;
@@ -229,7 +235,7 @@ function register({ ipcMain, catalog, commands, services, heldOriginals, media, 
   }));
 
   ipcMain.handle("workspace:pick-layer-image", withCatalog(catalog.state, null, createLayerImagePicker({
-    catalogPath: catalog.path, transcodeToJpeg, dialogs, t,
+    catalogPath: catalog.path, transcodeToJpeg, dialogs, extensions: layerImageExtensions(capabilitiesHere(platform, nativeBin)), t,
   })));
   ipcMain.handle("workspace:prepare-edit-recipe", (_event, request) => prepareEditRecipe(request));
   ipcMain.handle("workspace:get-edit-recipe", (_event, assetId) => getEditRecipe(assetId));

@@ -1,8 +1,12 @@
 // A chip: a choice among a few. One that can't be chosen says why in its title, which it
 // can only show while it still takes the pointer.
 
-import { describe, expect, it } from "vitest";
-import { Chip } from "./fields";
+import { describe, expect, it, vi } from "vitest";
+
+const keys = vi.hoisted(() => ({ pressed: false }));
+vi.mock("./layers", () => ({ pressedByKeys: () => keys.pressed }));
+
+import { Chip, TextArea } from "./fields";
 
 const chip = (props) => Chip({ children: "2048", onClick() {}, ...props });
 
@@ -31,5 +35,19 @@ describe("a chip", () => {
   it("passes on what else it is given", () => {
     const { props } = chip({ "data-export-size": "native", "aria-pressed": true });
     expect([props["data-export-size"], props["aria-pressed"]]).toEqual(["native", true]);
+  });
+});
+
+describe("a field of several lines", () => {
+  it("is all in sight where the keys come to it; under the pointer it stays put", () => {
+    const field = { scrollIntoView: vi.fn() };
+    const onFocus = vi.fn();
+    const come = (byKeys) => {
+      keys.pressed = byKeys;
+      TextArea({ value: "", onFocus }).props.onFocus({ currentTarget: field });
+      return field.scrollIntoView.mock.calls.length;
+    };
+    expect([come(false), come(true), onFocus.mock.calls.length]).toEqual([0, 1, 2]);
+    expect(field.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 });

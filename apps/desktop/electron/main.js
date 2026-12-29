@@ -61,7 +61,8 @@ const { createTaskStarters } = require("./tasks");
 const { createImportPipeline } = require("./pipeline");
 const { createTokenStore } = require("./tokens");
 const { createMediaAllowlist } = require("./media/allowlist");
-const { registerMediaProtocol, createTranscoder } = require("./media/protocol");
+const { registerMediaProtocol, createTranscoder, sipsToJpeg } = require("./media/protocol");
+const { familyOf } = require("../shared/formats.mjs");
 const { createMediaHttpServer } = require("./media/httpServer");
 const { createAppShell } = require("./appShell");
 const { capabilitiesHere } = require("./capabilities");
@@ -70,6 +71,7 @@ const { createHost, createServices } = require("./host");
 const { claimSingleInstance, launchPaths } = require("./singleInstance");
 const { createLocale } = require("./locale");
 const { createUiScale } = require("./uiScale");
+const { handleNumpadZoom } = require("./numpadZoom");
 const { loadDevEnv } = require("./devEnv");
 const clipboardIpc = require("./ipc/clipboard");
 const { createUpdater } = require("./updater");
@@ -178,7 +180,9 @@ const t = () => makeT(locale.current());
 const uiScale = createUiScale({ ipcMain, readAppSettings, updateAppSettings, getWindows: () => BrowserWindow.getAllWindows() });
 app.on("browser-window-created", (_event, window) => {
   window.webContents.on("did-finish-load", () => uiScale.applyTo(window));
-  window.webContents.on("before-input-event", (event, input) => uiScale.handleNumpad(event, input));
+  window.webContents.on("before-input-event", (event, input) => (
+    handleNumpadZoom(event, input, (action) => window.webContents.send("workspace:menu-action", action))
+  ));
 });
 
 const readCatalogSettings = (catalogPath = catalog.path()) => settingsStore.readCatalogSettings(catalogPath);
@@ -390,8 +394,10 @@ const dialogs = dialogsIpc.createDialogs({ dialog, BrowserWindow, readAppSetting
 // what the MCP's crop_assets cuts from when sharp can't read them.
 const transcodeToJpeg = createTranscoder({
   cacheDir: path.join(app.getPath("userData"), "transcode-cache"),
-  // No sips off macOS: the sidecar converts with Pillow + pillow-heif.
-  convert: process.platform === "darwin" ? undefined : (src, out, options) => sidecarCommands.transcodeImage(src, out, options),
+  // No sips off macOS: the sidecar converts with Pillow + pillow-heif. And a transparent
+  // JPEG XL (the others the GPU draws) turns black in sips; the sidecar puts it on white, as
+  // the thumbnail has it.
+  convert: (src, out, options) => (process.platform === "darwin" && familyOf(src) !== "jxl" ? sipsToJpeg : sidecarCommands.transcodeImage)(src, out, options),
 });
 
 // Everything a register(host) can reach — ./host.js lists it and says why it

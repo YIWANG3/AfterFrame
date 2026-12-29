@@ -66,7 +66,7 @@ test.beforeAll(async () => {
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
 });
 
 test.afterEach(() => expectSoundDocument(ctx.window));
@@ -125,18 +125,18 @@ test("resize and rotate handles change font size and rotation", async () => {
   const box = await wrapper(id).locator("div").first().boundingBox();
   const before = await layerById(id);
   const history0 = (await state()).historyLength;
-  // Bottom-right resize handle sits 8 px outside the text box corner; pull
+  // Bottom-right resize handle sits on the text box corner; pull
   // it away from the centre → the layer grows. By a share of the box here and below, which
   // is as large as the stage leaves the photo.
-  const corner = { x: box.x + box.width + 8, y: box.y + box.height + 8 };
+  const corner = { x: box.x + box.width, y: box.y + box.height };
   await drag(corner, { x: corner.x + box.width * 0.5, y: corner.y + box.height * 0.5 });
   const grown = await layerById(id);
   expect(grown.fontSize).toBeGreaterThan(before.fontSize * 1.2);
 
-  // Rotate handle: 36 px above the top edge, centred. A short sideways pull, to 30° about
+  // Rotate handle: 28 px above the top edge, centred. A short sideways pull, to 30° about
   // the text's middle, stays away from the 0° / 90° snaps (±3°).
   const box2 = await wrapper(id).locator("div").first().boundingBox();
-  const knob = { x: box2.x + box2.width / 2, y: box2.y - 8 - 28 };
+  const knob = { x: box2.x + box2.width / 2, y: box2.y - 28 };
   const reach = box2.y + box2.height / 2 - knob.y;
   await drag(knob, { x: knob.x + reach * 0.5, y: knob.y + reach * (1 - Math.cos(Math.PI / 6)) });
   const turned = await layerById(id);
@@ -402,7 +402,7 @@ async function cropWithMargins(width, margin) {
   }, { timeout: 5_000 }).toBeLessThan(0.01);
   await ctx.window.evaluate((m) => window.__afterframeTest.setPad({ top: m, right: m, bottom: m, left: m }), margin);
   await expect.poll(async () => (await state()).board.size.pad.left).toBe(margin);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
 }
 

@@ -1,10 +1,12 @@
-// A handwriting sticker's fill in its inspector: its picture is made again of the ink cut out
-// of the generation, which is read first, on what there is by then.
+// A picture's inspector: its size, the corners of a plain one, a logo's colour; and a handwriting's
+// fill, whose picture is made again of the ink cut out of the generation, which is read first, on
+// what there is by then.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { SliderRow } from "../../../ui";
+import LogoColors from "../components/frame/LogoColors";
 import { deleteNodes } from "../doc/layerCommands";
 import { newText } from "../doc/newNodes";
 import { leavesOn, placeIn } from "../doc/nodeTree";
@@ -14,6 +16,7 @@ import { pictureOf } from "../doc/testing/overPhoto";
 import { useLayerFields } from "../state/useLayerFields";
 import { skipIdsOf } from "../textState";
 import LayerInspector from "./LayerInspector";
+import { Section } from "./controls";
 import { PaintRow } from "./PaintRow";
 import StickerLayerInspector from "./StickerLayerInspector";
 
@@ -21,6 +24,7 @@ vi.mock("react", async (original) => ({
   ...(await original()), ...(await import("../../../testing/hookHost")).hooks, useEffectEvent: (fn) => fn,
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 const matte = vi.hoisted(() => ({ waiting: [], asked: [], encoded: 0 }));
 vi.mock("../render/handwritingMatte", () => ({
   handwritingAlphaFromUrl: (url) => {
@@ -73,6 +77,39 @@ it("the size of a picture is its width, stored as the photo has it", () => {
   size.onChange(60);
   expect(update.mock.calls).toEqual([["h", { width: 0.6 }]]);
   expect(layer("h").scale).toBeCloseTo(0.3, 12);
+});
+
+describe("a picture of its kind", () => {
+  const PLAIN = { ...pictureOf({ src: "/s.png", natural: { w: 9, h: 6 }, name: "s" }, {}, { id: "s" }), width: 0.4 };
+  const LOGO = { id: "l", type: "image", source: { kind: "brand-logo", ref: "sony" }, width: 0.2 };
+  const inspector = (picture, props) => {
+    const update = vi.fn();
+    const elements = elementsOf(hookHost(StickerLayerInspector, { layer: picture, update, ...props }).tree);
+    return { update, elements, corners: elements.find((el) => el.props.testId === "picture-radius")?.props ?? null };
+  };
+
+  it("has the corners the photo has, unless it is a logo, handwriting or a template's", () => {
+    const { corners, update } = inspector({ ...PLAIN, style: { radius: 30 } });
+    expect([corners.value, corners.min, corners.max, inspector(PLAIN).corners.value]).toEqual([30, 0, 100, 0]);
+    corners.onChange(45);
+    corners.onChange(0);
+    expect(update.mock.calls.map(([id, { style }]) => [id, style?.radius ?? style])).toEqual([["s", 45], ["s", null]]);
+    for (const picture of [LOGO, { ...HANDWRITING, width: 0.4 }, { ...PLAIN, element: "logo" }]) expect(inspector(picture).corners).toBeNull();
+  });
+
+  it("has a logo's colour first, where it can have another, and gives the one picked", () => {
+    const VALUE = { chosen: null, color: "#141414", keepsOwn: false };
+    const onColor = vi.fn();
+    const { elements } = inspector(LOGO, { logoColor: { colorOf: (id) => (id === "l" ? VALUE : null), onColor } });
+    expect(elements.filter((el) => el.type === Section)[0].props.label).toBe("text.color");
+    const colors = elements.find((el) => el.type === LogoColors).props;
+    expect(colors.value).toBe(VALUE);
+    colors.onPick("#ff0000");
+    expect(onColor.mock.calls).toEqual([["l", "#ff0000"]]);
+    for (const logoColor of [null, { colorOf: () => null, onColor }]) {
+      expect(inspector(LOGO, { logoColor }).elements.some((el) => el.type === LogoColors)).toBe(false);
+    }
+  });
 });
 
 describe("the colour of a handwriting, whose picture has to be read first", () => {

@@ -1,6 +1,6 @@
 import { createContext, createElement, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { shouldIgnoreKey } from "../components/editor/keys";
-import { escapeTarget, insertLayer, keyOwner as ownerOf, modalScope, removeLayer } from "./layerStack";
+import { escapeTarget, insertLayer, isWorking, keyOwner as ownerOf, modalScope, removeLayer } from "./layerStack";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./buttonLike";
 
 // Who a key belongs to while something is open over the app
@@ -58,6 +58,12 @@ export function keyOwner() {
 // Whether a listener inside `layer` (null: under every layer) may act on a key.
 export function ownsKeys(layer) {
   return ownerOf(list) === (layer ?? null);
+}
+
+// Whether what waits for the view of `layer` can go on in it: nothing is open over it but
+// cards of its own, though those have the keys.
+export function goesOn(layer) {
+  return isWorking(list, layer);
 }
 
 // Begins to watch what opens over the app: what it gives says whether anything has since, a

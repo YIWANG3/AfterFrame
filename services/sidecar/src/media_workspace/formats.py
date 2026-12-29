@@ -18,7 +18,9 @@ A row is one format family (JPEG, with .jpg/.jpeg/...), with:
   first (HEIF, PSD, TIFF); the lightbox treats these as showable too;
 - `export_source`: Pillow reads it well enough to be the source of a
   transcoded export (derived.py);
-- `mime`: the type the media range server answers with.
+- `mime`: the type the media range server answers with;
+- `macos`: only macOS's Image I/O decodes it, from this version on. Anywhere
+  else the import leaves it out as a type it doesn't know (IMPORTABLE_HERE).
 
 RAW rows are one per extension, because LibRaw, the Inspector and the format
 facet all speak in those names ("cr3", "arw"); their `family` is the extension.
@@ -34,6 +36,8 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from .platform_tools import macos_version
 
 RAW_SIGNATURE_SAMPLE_BYTES = 4096
 
@@ -58,6 +62,7 @@ class MediaFormat:
     transcode_for_browser: bool = False
     export_source: bool = False
     mime: str | None = None
+    macos: int | None = None
 
 
 def _raw(extension: str, label: str) -> MediaFormat:
@@ -131,6 +136,9 @@ _IMAGE_FORMATS: tuple[MediaFormat, ...] = (
     # No browser decodes TIFF either: the lightbox and the editor get the same
     # JPEG render as HEIF (a 16-bit or CMYK scan comes out as 8-bit sRGB).
     MediaFormat("tiff", "image", "TIFF", (".tif", ".tiff"), transcode_for_browser=True, export_source=True),
+    # JPEG XL: Chromium has a decoder, switched off. jxl_image.py says why it
+    # is macOS's here.
+    MediaFormat("jxl", "image", "JPEG XL", (".jxl",), transcode_for_browser=True, macos=14),
 )
 
 _VIDEO_FORMATS: tuple[MediaFormat, ...] = (
@@ -196,6 +204,10 @@ def extensions(kind: str | None = None) -> frozenset[str]:
 
 
 IMPORTABLE_EXTENSIONS = extensions()
+# Those this machine has a decoder for: what its imports take.
+IMPORTABLE_HERE = frozenset(
+    ext for fmt in REGISTRY if fmt.macos is None or macos_version() >= fmt.macos for ext in fmt.extensions
+)
 IMAGE_EXTENSIONS = extensions("image")
 RAW_EXTENSIONS = extensions("raw")
 VIDEO_EXTENSIONS = extensions("video")

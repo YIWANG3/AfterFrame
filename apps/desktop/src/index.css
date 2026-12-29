@@ -605,7 +605,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"] { paddi
 section.bg-app:has(> .gallery-toolbar) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 52px; }
 section.bg-app:has(> [data-filter-bar]) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 94px; }
 /* 地图展开时网格移到地图下方,留 8px 与地图分隔。 */
-section.bg-app:has([data-testid="map-drawer"][data-expanded="true"]) [data-testid="gallery-scroll"] { padding-top: 8px !important; }
+section.bg-app:has([data-testid="map-drawer"][data-expanded="true"]) [data-testid="gallery-scroll"] { padding-top: 8px !important; border-radius: 0; }
 [data-testid="workspace-split"]:has(> [data-testid="map-drawer"][data-expanded="true"])::before { display: none; }
 /* 滚动条轨道从工具栏(及筛选行)下方开始,不从窗口顶部起(WebKit 支持给 track 设 margin 缩短轨道两端) */
 section.bg-app [data-testid="gallery-scroll"]::-webkit-scrollbar-track { margin-top: 56px; margin-bottom: 6px; }
@@ -618,8 +618,10 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 [data-testid="gallery-scroll"] { scroll-timeline-name: --grid; scroll-timeline-axis: block; }
 .noise-overlay > .grid > section.bg-app { timeline-scope: --grid; }
 /* 圆角:照片由 split 的 overflow + 圆角裁(split 与面板同框,四角重合)。模糊带是合成层,祖先的圆角裁切它吃不到,
-   所以自己带同样的 18px 顶角(backdrop-filter 认元素自身的圆角);两条弧线几何一致,深 / 浅主题放大看都没有缝 */
+   所以自己带同样的 18px 顶角(backdrop-filter 认元素自身的圆角) */
 [data-testid="workspace-split"] { position: relative; border-radius: 18px; }
+/* 照片的顶角比模糊带多圆 4px:同一条弧线裁两次,边缘的半透明像素盖不严,滚到顶的亮照片会沿圆角漏出一道亮边 */
+[data-testid="gallery-scroll"] { border-radius: 22px 22px 0 0; }
 @keyframes app-edge-in { from { opacity: 0; } to { opacity: 1; } }
 [data-testid="workspace-split"]::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 150px; z-index: 45; pointer-events: none; opacity: 0;
   border-radius: 18px 18px 0 0;
@@ -636,11 +638,17 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 [data-testid="workspace-split"]:has(> [data-filter-bar]) { --tools-bottom: 86px; }
 .gallery-toolbar ~ [data-testid="workspace-split"]::before,
 [data-testid="workspace-split"]:has(> [data-filter-bar])::before {
-  /* Let the tint fall off sooner than the blur so the first visible
-     caption fades smoothly into the gallery below the buttons. */
-  height: min(150px, calc(var(--tools-bottom) + 72px));
-  background: linear-gradient(rgb(var(--chrome-bg) / .88) var(--tools-bottom), transparent calc(var(--tools-bottom) + 40px));
-  --tools-mask: linear-gradient(#000 var(--tools-bottom), transparent);
+  /* The tint falls off sooner than the blur so the first visible caption fades smoothly into the
+     gallery below the buttons. Both ease in and out (smoothstep), the tint from behind the controls
+     on: flat to the controls' end and then straight down, that end showed as a dark edge. */
+  height: calc(var(--tools-bottom) + 72px);
+  background: linear-gradient(
+    rgb(var(--chrome-bg) / .88) calc(var(--tools-bottom) - 24px), rgb(var(--chrome-bg) / .79) calc(var(--tools-bottom) - 7px),
+    rgb(var(--chrome-bg) / .57) calc(var(--tools-bottom) + 10px), rgb(var(--chrome-bg) / .31) calc(var(--tools-bottom) + 26px),
+    rgb(var(--chrome-bg) / .09) calc(var(--tools-bottom) + 43px), rgb(var(--chrome-bg) / 0) calc(var(--tools-bottom) + 60px));
+  --tools-mask: linear-gradient(
+    #000 var(--tools-bottom), rgb(0 0 0 / .9) calc(var(--tools-bottom) + 14px), rgb(0 0 0 / .65) calc(var(--tools-bottom) + 29px),
+    rgb(0 0 0 / .35) calc(var(--tools-bottom) + 43px), rgb(0 0 0 / .1) calc(var(--tools-bottom) + 58px), transparent calc(var(--tools-bottom) + 72px));
   -webkit-mask-image: var(--tools-mask); mask-image: var(--tools-mask);
   animation-range: 0 16px;
 }
@@ -805,15 +813,6 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 /* 圆角不再在这里按高度 class 补:tailwind.config.js 的圆角表就是这套(rounded 6 / rounded-md 8 / rounded-app 10),
    字段的圆角与底色由 src/ui/fields.jsx 自带,Button 原语的胶囊变体自己写 rounded-full */
 [data-editor-wheel-scope="panel"] .h-6.overflow-hidden > .rounded-md { border-radius: 0; }   /* 分段组内的项不各自圆角 */
-/* Split tool custom-ratio inputs: bare numbers inside the grey tile — no own
-   background, border, ring or shadow in any state (overrides the generic
-   editor-panel input chrome above). */
-[data-editor-wheel-scope="panel"] input.split-ratio-input,
-[data-editor-wheel-scope="panel"] input.split-ratio-input:hover,
-[data-editor-wheel-scope="panel"] input.split-ratio-input:focus,
-[data-editor-wheel-scope="panel"] input.split-ratio-input:focus-visible {
-  border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none;
-}
 /* 色板圆点:黑点在深底、白点在浅底都要靠一圈可见边;用正文色 18% 两套主题通吃。手写弹窗不在面板里,同样要 */
 [data-editor-wheel-scope="panel"] .rounded-full[class*="border-border"],
 [data-layer="editor"] .shadow-overlay.bg-chrome .rounded-full[class*="border-border"] { border-color: rgb(var(--text-color) / 0.18); }
@@ -1031,11 +1030,25 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
    2px padding and its own). The keyboard's focus ring is drawn on the button's edge, so it is
    2px off the highlight, as it was when the highlight was the whole button. */
 .lightbox-tools button {
-  @apply grid h-9 w-9 place-items-center rounded-full bg-clip-content p-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white;
+  @apply relative grid h-9 w-9 place-items-center rounded-full bg-clip-content p-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white;
 }
 .lightbox-tools button:focus-visible { outline-offset: 0; }
 .lightbox-tools button:disabled { @apply cursor-default opacity-40 hover:bg-transparent; }
 .lightbox-tools button[aria-pressed="true"] { @apply bg-white/20 text-white; }
+/* A button's name and key, under it once the pointer has rested on it, and gone as it is
+   pressed. Its button's highlight fades with it; the tip itself takes no pointer. */
+.lightbox-tip {
+  @apply pointer-events-none invisible absolute left-1/2 top-full mt-2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[11px] leading-4 text-white opacity-0;
+  background: rgb(28 28 31 / .96);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), 0 4px 12px rgb(0 0 0 / .4);
+}
+.lightbox-tip kbd { @apply font-sans text-white/55; }
+@media (hover: hover) {
+  html:not([data-touch]) .lightbox-tools button:hover:not(:active) > .lightbox-tip {
+    @apply visible opacity-100;
+    transition: opacity 80ms ease-out 250ms, visibility 0s 250ms;
+  }
+}
 .lightbox-tools [role="group"]::after {
   content: "";
   @apply mx-1 h-4 w-px bg-white/20;
@@ -1136,9 +1149,9 @@ section.bg-app .discover-view [data-testid="gallery-scroll"] { padding-top: 72px
 .discover-drag-region { position: absolute; inset: 0 0 auto; height: 48px; z-index: 40; pointer-events: none; }
 html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: drag; }
 
-.collage-ratio-input { height: 24px; border: 0; border-radius: 999px; background: var(--fill); outline: none; box-shadow: none; transition: background .15s; }
-.collage-ratio-input:hover { background: var(--fill-2); }
-.collage-ratio-input:focus-visible { background: var(--fill-2); outline: 2px solid rgb(var(--text-color) / .35); outline-offset: 2px; }
+.ratio-input { height: 24px; border: 0; border-radius: 999px; background: var(--fill); outline: none; box-shadow: none; transition: background .15s; }
+.ratio-input:hover { background: var(--fill-2); }
+.ratio-input:focus-visible { background: var(--fill-2); outline: 2px solid rgb(var(--text-color) / .35); outline-offset: 2px; }
 
 /* Inset insertion markers remain visible inside the folder scroll viewport. */
 .sidebar-folder-row[data-folder-insertion]::after {
@@ -1233,7 +1246,7 @@ html[data-compact] .noise-overlay > .grid > aside.border-r > nav { overflow-y: a
   html[data-compact] .noise-overlay > .grid > aside.border-r, .compact-scrim { transition: none; }
 }
 html[data-compact] .noise-overlay > .grid > section.bg-app { margin: 0; border-radius: 0; }
-html[data-compact] [data-testid="workspace-split"], html[data-compact] [data-testid="workspace-split"]::before { border-radius: 0; }
+html[data-compact] :is([data-testid="workspace-split"], [data-testid="gallery-scroll"]), html[data-compact] [data-testid="workspace-split"]::before { border-radius: 0; }
 /* 打开抽屉的按钮浮在每一页的左上角,工具栏给它让位 */
 .compact-menu {
   position: absolute; left: 10px; top: 8px; z-index: 60; width: 36px; height: 36px; border-radius: 999px;

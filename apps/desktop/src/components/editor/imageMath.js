@@ -6,12 +6,21 @@ import { clamp } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
 
-// The cards over the picture: the panel on the right (with the insert bar over it) and the
-// layers panel on the left, each as far from the window's edge. The stage is what is between
-// them, less the padding on either side of it.
+// The cards over the picture: on the right the rail and beside it the panel of what is selected
+// or open, on the left the layers panel, each as far from the window's edge and from the next.
+// The stage is what is between them, less the padding on either side of it. It stays as it is
+// where no panel is open: the picture does not move as one comes and goes.
 export const PANEL_WIDTH = 300;
+export const RAIL_WIDTH = 46;
 export const LAYERS_PANEL_WIDTH = 256;
 export const LAYERS_PANEL_EDGE = 8;
+/** The panel, the rail and what is between them. */
+export const RIGHT_CARDS_WIDTH = PANEL_WIDTH + LAYERS_PANEL_EDGE + RAIL_WIDTH;
+// The bar at the bottom of the stage (InsertBar), under what the stage has for the picture and
+// for Crop's angle ruler (AngleRuler, whose top is this far from the bottom).
+export const INSERT_BAR_HEIGHT = 36;
+export const INSERT_BAR_EDGE = 12;
+export const ANGLE_RULER_TOP = 106;
 export const CANVAS_SIDE_PADDING = 24;
 export const MIN_IMAGE_ZOOM = 0.72;
 export const MAX_IMAGE_ZOOM = 20;
@@ -19,7 +28,7 @@ export const MAX_IMAGE_ZOOM = 20;
 // What the stage gives up to the layers panel while it is open.
 export const layersInset = (open) => (open ? LAYERS_PANEL_WIDTH + LAYERS_PANEL_EDGE : 0);
 // The least the stage keeps with the panel open: in a window narrower than that leaves
-// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 404.
+// (a large UI scale), the panel is shown collapsed. CI's 1024 px window keeps 350.
 export const LAYERS_MIN_STAGE = 280;
 
 // `viewportSize.left`: what the stage gives up on its left (layersInset), none by default.
@@ -27,7 +36,7 @@ export const LAYERS_MIN_STAGE = 280;
 export function getStageBounds(viewportSize) {
   const left = viewportSize.left ?? 0;
   return {
-    width: Math.max(200, viewportSize.width - left - PANEL_WIDTH - LAYERS_PANEL_EDGE - 2 * CANVAS_SIDE_PADDING),
+    width: Math.max(200, viewportSize.width - left - RIGHT_CARDS_WIDTH - LAYERS_PANEL_EDGE - 2 * CANVAS_SIDE_PADDING),
     height: Math.max(200, viewportSize.height - 140),
   };
 }
@@ -58,7 +67,7 @@ export function hasPad(pad) {
 }
 
 // Canvas ratios the frame can be set to (null = the photo's own shape).
-export const CANVAS_ASPECTS = ["1:1", "4:5", "3:4", "9:16"];
+export const CANVAS_ASPECTS = ["1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9"];
 
 // An artboard's ratio is words ("4:5") or, turned the other way round, numbers ({ w, h },
 // doc/artboardCommands.js): both are read here, and two ratios are the same by their words.
@@ -92,6 +101,12 @@ export function canvasMockupAsset(canvas) {
 // camera around it?
 export function canvasActive(canvas) {
   return hasPad(canvas?.pad) || aspectRatioOf(canvas?.aspect) != null || !!canvasMockupAsset(canvas);
+}
+
+// Is anything drawn but the photo: what is around it (canvasActive), or the background behind
+// its round corners. `style`: the photo's (photoStyle.js), or null.
+export function isFramed(canvas, style) {
+  return canvasActive(canvas) || (style?.radius ?? 0) > 0;
 }
 
 // The margins actually laid out around content of contentW×contentH: the

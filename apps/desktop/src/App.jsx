@@ -27,6 +27,7 @@ import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
 import useEditedFrom from "./hooks/useEditedFrom";
 import usePickList from "./hooks/usePickList";
+import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
 import Sidebar from "./components/Sidebar";
@@ -149,6 +150,8 @@ function handleDetailPointerDown(event) {
 // ⌘, and ⌘/ open Settings over anything, a dialog included: the layers let
 // them past a modal (ui/layers.js).
 setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
+
+const ZOOM_ACTIONS = { "view:zoom-in": 1, "view:zoom-out": -1, "view:actual-size": 0 };
 
 export default function App() {
   // Toasts must exist before useWorkspace so menu actions (e.g. Verify Files)
@@ -643,6 +646,7 @@ export default function App() {
       pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
     }
   }
+  const rawLinks = useRawLinks({ workspaceRef, itemById, pushToast });
   const { exportPickList, exportCollectionList } = usePickList({ workspaceRef, itemById, pushToast });
   const { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
 
@@ -750,13 +754,24 @@ export default function App() {
     });
   };
 
+  // View ▸ Zoom In / Zoom Out / Actual Size (1, -1, 0): the picture in front, the
+  // lightbox's or the editor's, and with nothing open over the grid its thumbnails,
+  // which have no actual size.
+  const zoomPictures = (direction) => {
+    const owner = keyOwner();
+    if (owner) owner.options.onZoom?.(direction);
+    else if (direction && viewMode === "assets" && !featureView) stepThumbSize(direction);
+  };
+
   // Fresh-closure handle so the menu subscription below can stay a one-time
   // effect (mirrors useWorkspace's menuActionRef pattern).
   const editMenuRef = useRef(null);
   editMenuRef.current = (action) => {
     const el = document.activeElement;
     const editable = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
-    if (action === "edit:select-all") {
+    if (action in ZOOM_ACTIONS) {
+      zoomPictures(ZOOM_ACTIONS[action]);
+    } else if (action === "edit:select-all") {
       // In a text field the menu's ⌘A should select text, like role:selectAll.
       if (editable) {
         if (typeof el.select === "function") el.select();
@@ -881,7 +896,7 @@ export default function App() {
       pushToast?.({
         title: partial ? tNav("activity.importPartial") : t("importSourceGone", { name: fileName(folder) || folder }),
         message: partial || failed.length > 1
-          ? t("importSourcesRetry", { names: failed.map((path) => fileName(path) || path).join(" · ") })
+          ? t(partial ? "importPartialRetry" : "importSourcesRetry", { names: failed.map((path) => fileName(path) || path).join(" · ") })
           : t("importSourceGoneMsg"),
         ttl: 15_000,
         tone: "error",
@@ -2004,6 +2019,7 @@ export default function App() {
     onSelectAsset: selectRelatedAsset,
     onRelinked: () => workspace.refreshAll(),
     onRawSourceChanged: () => workspace.refreshAll(),
+    rawLinks,
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),
     onJumpToLocation: mapDrawer.jumpToAssetLocation,
@@ -2081,6 +2097,7 @@ export default function App() {
           onTransferCollection={transferCollection}
           onExportPickList={exportCollectionList}
           onExportTree={onExportTree}
+          onUnlinkRaws={rawLinks?.unlinkCollection}
           onAddToCollection={workspace.addToCollection}
           onMoveToCollection={workspace.moveToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
@@ -2436,6 +2453,7 @@ export default function App() {
                   onTransferFiles={transferAssets}
                   onExport={api.can("fileSystem") ? openPhotoExport : undefined}
                   onExportPickList={exportPickList}
+                  rawLinks={rawLinks}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
@@ -2532,7 +2550,6 @@ export default function App() {
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
         onEdit={featureView ? undefined : openEditor}
-        onCopySmallImage={featureView ? undefined : copySmallImage}
         touch={touch}
         sheet={phoneLayout.sheet}
         onPassOn={phoneLayout.phone ? async () => {
@@ -2585,6 +2602,7 @@ export default function App() {
         info={workspace.info}
         summary={workspace.summary}
         onSwitchCatalog={workspace.switchCatalog}
+        rawSources={rawLinks ? { revision: workspace.catalogRevision, onAdd: workspace.addSources, onRemove: rawLinks.removeSource } : null}
       />
       {exportCollection && (
         <CollectionExportDialog collection={exportCollection} onClose={() => setExportCollection(null)} />

@@ -108,7 +108,7 @@ function zoneUnder(row, event) {
  *   onPick(next | (prev) => next): what the user picks here (a row clicked, ⇧ or ⌘ clicked,
  *     its menu opened, the arrows in the tree); onSelectionChange where there is none. What
  *     the panel selects of itself, the next row after a Delete, is onSelectionChange's
- *   depth: whether the photo has a depth field; size: the artboard's export size
+ *   depth: whether the photo has a depth field
  *   photoThumb: the photo's row's picture (PhotoThumb's source, and onDrawn), or none
  *   frozen: every row locked, its buttons not to be pressed, nothing named, dragged or
  *     with a menu (the Split tool)
@@ -123,12 +123,12 @@ function zoneUnder(row, event) {
  *   actionsOf(ids): of these, what can be grouped, ungrouped, attached to the photo and
  *     detached from it, and the template detached: { group, ungroup, attach, detach,
  *     detachFrame }, each null where it can be, else why not (layerLabels.reasonLabel)
- *   newVersion: { disabled, reason, busy } of the photo saved as a new version, as
- *     Properties' panel of it has it (inspect/VersionsSection.jsx): the menu on the photo's
+ *   newVersion: { disabled, reason, busy } of the photo saved as a new version, as the card
+ *     under its name has it (inspect/VersionsSection.jsx): the menu on the photo's
  *     row has an item for that too. Null: it has none
  */
 export default function LayersPanel({
-  shown, doc, layout, selectedIds, onSelectionChange, onPick, t, depth = false, size = null, photoThumb = null, frozen = false,
+  shown, doc, layout, selectedIds, onSelectionChange, onPick, t, depth = false, photoThumb = null, frozen = false,
   onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf, newVersion = null,
 }) {
   const listRef = useRef(null);
@@ -397,7 +397,6 @@ export default function LayersPanel({
             selected={selectedIds.has(row.id)}
             dimmed={dimmed.has(row.id)}
             position={positions.get(row.id)}
-            size={row.kind === "artboard" ? size : null}
             thumb={row.icon === "photo" ? photoThumb : null}
             focusable={row.id === tabStop}
             locked={frozen || row.locked || !!row.lockedBy}

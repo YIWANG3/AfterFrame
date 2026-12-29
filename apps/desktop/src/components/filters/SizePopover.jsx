@@ -4,8 +4,7 @@ import { Button, Select, TextInput } from "../../ui";
 import Popover, { MatchModes } from "./Popover";
 import { fromList, setOrDelete, toList } from "./filterValues";
 import { parseBounds, parseRatio, SIZE_KEYS, sizeUnit, UNITS } from "../../utils/sizeFilters";
-
-const RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16"];
+import { ASPECTS } from "../AspectChoice";
 
 function summary(id, filters, t) {
   if (id === "aspect_ratio") return toList(filters.aspect_ratio).join(", ");
@@ -64,7 +63,7 @@ function SizeEditor({ id, filters, onChange, excluded, close }) {
       {ratio ? (
         <>
           <div className="grid max-h-36 grid-cols-3 gap-1 overflow-y-auto">
-            {[...new Set([...RATIOS, ...toList(filters.aspect_ratio)])].map((value) => {
+            {[...new Set([...ASPECTS, ...toList(filters.aspect_ratio)])].map((value) => {
               const on = ratios.includes(value);
               return (
                 <button key={value} type="button" aria-pressed={on}

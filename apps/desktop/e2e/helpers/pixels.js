@@ -35,20 +35,28 @@ function overlap(a, b, dx, dy, visit) {
 /**
  * How far apart two pictures are where they overlap, `b` read (dx, dy) further on than
  * `a`: the mean of every channel's difference (`alpha`: of the alpha too, else RGB only),
- * and the largest. Null when they do not overlap.
+ * the largest, and the region of `a` it is within, [left, top, right, bottom] in its px, or
+ * null: they are the same. Null when they do not overlap.
  */
 function difference(a, b, { dx = 0, dy = 0, alpha = false } = {}) {
   const channels = alpha ? 4 : 3;
   let sum = 0;
   let max = 0;
+  let within = null;
   const n = overlap(a, b, dx, dy, (pa, pb) => {
+    const before = sum;
     for (let c = 0; c < channels; c++) {
       const d = Math.abs(a.data[pa + c] - b.data[pb + c]);
       sum += d;
       if (d > max) max = d;
     }
+    if (sum === before) return;
+    const x = (pa / 4) % a.width;
+    const y = Math.floor(pa / 4 / a.width);
+    const [left, top, right, bottom] = within ?? [x, y, x, y];
+    within = [Math.min(left, x), Math.min(top, y), Math.max(right, x + 1), Math.max(bottom, y + 1)];
   });
-  return n ? { mean: sum / (n * channels), max, pixels: n } : null;
+  return n ? { mean: sum / (n * channels), max, within, pixels: n } : null;
 }
 
 /** The mean difference (RGB) of the two at the offset, of those up to `reach` px each way,

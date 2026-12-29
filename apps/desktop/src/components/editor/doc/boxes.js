@@ -2,15 +2,22 @@
 // in a node's style are in R/1920, so 1920 px to the R is the scale they are
 // measured at, whatever the photo's.
 
+import { isShape } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { extent, pinAxis, placeAxis, textBox } from "../frameUserTemplates";
+import { shapeSize } from "../shapes";
 
 export const PX_PER_R = 1920;
 
-/** A text's or a picture's own size { w, h }, before it is turned. `aspect`: the picture's. */
+/** A text's, a picture's or a shape's own size { w, h }, before it is turned. `aspect`: the
+ *  picture's. */
 export function nodeSize(node, { measure, aspect = 1 }) {
   if (node.type === "text") {
     const { w, h } = textBox(node, node.fontSize ?? 0, measure);
+    return { w: w / PX_PER_R, h: h / PX_PER_R };
+  }
+  if (isShape(node)) {
+    const { w, h } = shapeSize(node);
     return { w: w / PX_PER_R, h: h / PX_PER_R };
   }
   const w = node.width ?? node.scale ?? (node.height ?? 0) * aspect;

@@ -59,12 +59,11 @@ describe("a row", () => {
     expect(blur).toHaveBeenCalledTimes(1);
   });
 
-  it("of the artboard and the photo has no buttons, which are neither hidden nor locked; the artboard's says its size", () => {
+  it("of the artboard and the photo has no buttons, which are neither hidden nor locked", () => {
     for (const r of [ARTBOARD, PHOTO]) {
-      const tree = shown({ row: r, size: "6000 × 4000" });
+      const tree = shown({ row: r });
       expect([button(tree, "layer-visibility"), button(tree, "layer-lock")]).toEqual([undefined, undefined]);
     }
-    expect(elementsOf(shown({ row: ARTBOARD, size: "6000 × 4000" })).some((el) => el.props.children === "6000 × 4000")).toBe(true);
     expect(button(shown({ row: row() }), "layer-visibility")).toBeDefined();
     expect(button(shown({ row: ELEMENT }), "layer-lock")).toBeDefined();
   });
@@ -165,6 +164,12 @@ describe("a row", () => {
     expect(words(shown({ row: { ...PHOTO, marks: { lut: true, depth: true, z: null } } }))).toEqual(expect.arrayContaining(["layers.marks.lut", "layers.marks.depth"]));
     const z = elementsOf(shown({ row: row({ marks: { ...NO_MARKS, z: 0.4 } }) })).find((el) => el.props.title === "layers.marks.z");
     expect(z.props.children).toEqual([40, "%"]);
+  });
+
+  it("says which one is the main photo, and of an added picture no such thing", () => {
+    const main = (tree) => elementsOf(tree).find((el) => el.props["data-testid"] === "layer-main");
+    expect(main(shown({ row: PHOTO })).props).toMatchObject({ children: "layers.marks.main", title: "layers.mainPhotoHint" });
+    for (const r of [row(), row({ icon: "image" }), ARTBOARD, ELEMENT]) expect(main(shown({ row: r }))).toBeUndefined();
   });
 
   // 8.2: the photo's row has a picture of it. Each row keeps 20 px for what it is, so the

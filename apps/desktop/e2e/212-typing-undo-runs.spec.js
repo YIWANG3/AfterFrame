@@ -161,7 +161,7 @@ async function withText() {
 }
 async function openPhoto() {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
 }
 async function putText() {
   await putLayers(ctx.window, [LAYER]);
@@ -906,7 +906,7 @@ const apartFromWhole = () => ctx.window.evaluate(async (s) => {
 
 test("26: with R5's layer canvas, a ⌘Z and a ⇧⌘Z of three of Chromium's steps inside a Caveat line: the canvas draws the box's words, the line shaped whole", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   const words = "Lake Tahoe at dusk";
   await putLayers(ctx.window, [{ ...LAYER, text: words, fontFamily: "Caveat", fontSize: 96, align: "left" }]);
@@ -1098,7 +1098,7 @@ const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
 
 test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo (the box's runs a node split, a step Chromium redoes itself): the canvas draws the box's words as it drew them typed, and they are the document's once it is done", async () => {
   await openEditorOn(ctx.window, photo);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
   // The window read: the text's box with words wider than any typed here, and 8 css px round it.
   await putLayers(ctx.window, [{ ...LAYER, text: "Hello big world house" }]);

@@ -323,10 +323,11 @@ export function layerBox(layer, W, { measured, picture } = {}) {
 }
 
 /** A layer's glow and shadows, as rasterLayer presses them, at a target `W` wide; or a node's of
- *  the document, whose picture is an "image", its sizes against that width. */
+ *  the document, whose picture is an "image", its sizes against that width. A shape's shadow is
+ *  drawn as a picture's (drawShape.js). */
 export function shadowsOf(layer, W) {
   const scale = W / 1920;
-  return layer.type === "image" ? stickerShadows(layer, scale) : textShadows(layer, scale);
+  return layer.type === "text" ? textShadows(layer, scale) : stickerShadows(layer, scale);
 }
 
 /**

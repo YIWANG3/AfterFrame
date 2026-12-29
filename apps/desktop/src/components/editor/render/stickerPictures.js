@@ -6,18 +6,35 @@
 
 import { stickerSrc } from "../../../utils/format";
 import { decodeWithin } from "./canvasHelpers";
+import { EditedPicture, readEditedSrc } from "./editedPicture";
 
 // Longer than a photo's: the draw decodes a photo itself if it has to, and leaves
 // a sticker that has not loaded out of the file.
 export const STICKER_DEADLINE_MS = 10_000;
 
-/** A sticker's picture, loading. */
+// The pictures as they were put there, of those that are edited: one for all of its edits.
+const originals = new Map(); // path → WeakRef of its image
+export function originalAt(path) {
+  const held = originals.get(path)?.deref();
+  if (held && !(held.complete && !held.naturalWidth)) return held;
+  for (const [key, ref] of originals) if (!ref.deref()) originals.delete(key);
+  const picture = loadSticker(path);
+  originals.set(path, new WeakRef(picture));
+  return picture;
+}
+
+/** A sticker's picture, loading; an edited one's (editedPicture.js) where that is its path. */
 export function loadSticker(path) {
+  const edited = readEditedSrc(path);
+  if (edited) return new EditedPicture(originalAt(edited.base), edited.look, drawable);
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = stickerSrc(path);
   return img;
 }
+
+/** The picture as a file draws it: an edited one is the file's own (EditedPicture.forFile). */
+export const asForFile = (picture) => picture?.forFile?.() ?? picture;
 
 // The decode of each picture that is waited for: one for all who wait.
 const decodes = new WeakMap();
@@ -25,7 +42,8 @@ const decodes = new WeakMap();
 // Whether a picture can be drawn: once it has loaded, could not be read, or has not come in
 // time. Who asks late waits as long as who asked first: a save is not to go without a
 // picture because the stage has waited for it for a while. After that it is asked for anew.
-async function drawable(picture) {
+async function drawable(picture, options) {
+  if (picture.ready) return picture.ready(options);
   if (picture.complete) return picture.naturalWidth > 0;
   if (!decodes.has(picture)) decodes.set(picture, picture.decode());
   const decode = decodes.get(picture);
@@ -54,13 +72,15 @@ export function createStickerPictures() {
 
 /** Waits until the pictures among `layers` can be drawn from `pictures` (path →
  *  image), where those that are missing are added. One that can't be read is
- *  left out of what is drawn, as it is on screen. */
-export async function loadStickers(layers, pictures) {
+ *  left out of what is drawn, as it is on screen. `full`: for a file, which has an
+ *  edited one's LUT on all its pixels, or is not made: those that are added are its own
+ *  (asForFile). */
+export async function loadStickers(layers, pictures, { full = false } = {}) {
   const loading = [];
   for (const { type, src } of layers) {
     if (type !== "image" || !src) continue;
-    if (!pictures.has(src)) pictures.set(src, loadSticker(src));
-    loading.push(drawable(pictures.get(src)));
+    if (!pictures.has(src)) pictures.set(src, full ? asForFile(loadSticker(src)) : loadSticker(src));
+    loading.push(drawable(pictures.get(src), { full }));
   }
   await Promise.all(loading);
 }

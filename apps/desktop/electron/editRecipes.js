@@ -7,7 +7,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { d4Dims, d4FromExif } = require("../shared/editGeometry.mjs");
-const { PHOTO_ID, SOURCE_ID, assetPathOf, mapPictures, picturesToKeep, readRecipe, sameFile } = require("../shared/editRecipe.mjs");
+const { PHOTO_ID, SOURCE_ID, assetPathOf, lutsIn, mapLuts, mapPictures, picturesToKeep, readRecipe, sameFile } = require("../shared/editRecipe.mjs");
 const { imageHeader } = require("./ipc/renditionInfo");
 const { removeLeftovers } = require("./leftovers");
 const originals = require("./media/originalFiles");
@@ -90,32 +90,42 @@ function createRecipeFiles({ dir, pid = process.pid }) {
   };
 }
 
-// ── A photo's LUT ────────────────────────────────────────────────────────────
-
-const isLut = ({ kind, lut }) => kind === "lut" && !!lut;
+// ── The LUTs of a document ───────────────────────────────────────────────────
 
 /** The LUT of a document's photo ({ id, name, hash, … }), or null. */
-function lutOf(doc) {
-  const photo = doc.artboards[0]?.children.find(({ id }) => id === PHOTO_ID);
-  return photo?.adjustments?.find(isLut)?.lut ?? null;
-}
+const lutOf = (doc) => lutsIn(doc).find(({ node }) => node.id === PHOTO_ID)?.lut ?? null;
 
-/** The document with that LUT changed. */
-function withLut(doc, members) {
-  const ofPhoto = (photo) => ({ ...photo, adjustments: photo.adjustments.map((item) => (isLut(item) ? { ...item, lut: { ...item.lut, ...members } } : item)) });
-  const [board, ...others] = doc.artboards;
-  return { ...doc, artboards: [{ ...board, children: board.children.map((node) => (node.id === PHOTO_ID ? ofPhoto(node) : node)) }, ...others] };
-}
+/** The document with its LUTs changed. `membersOf(lut)`: what is otherwise of one, or nothing. */
+const withLuts = (doc, membersOf) => mapLuts(doc, ({ lut }) => {
+  const members = lut && membersOf(lut);
+  return members ? { ...lut, ...members } : undefined;
+});
 
-/** Which LUT of the library a document's is, { id, hash, isAnother }, null where there is
- *  none: by its id, which is its path's; where that is gone, by what is in it, among the
+/** Which LUT of the library a document's is, { lut: { id, hash }, isAnother }, null where there
+ *  is none: by its id, which is its path's; where that is gone, by what is in it, among the
  *  app's own. `isAnother`: the id's file is not the one the recipe was made with. */
 async function findLut(library, { id, hash: was }) {
   const { hash } = (await library?.read(id)) ?? {};
-  if (hash) return { id, hash, isAnother: !!was && was !== hash };
+  if (hash) return { lut: { id, hash }, isAnother: !!was && was !== hash };
   const moved = typeof was === "string" ? await library?.idOfHash(was) : null;
-  return moved ? { id: moved, hash: was, isAnother: false } : null;
+  return moved ? { lut: { id: moved, hash: was }, isAnother: false } : null;
 }
+
+/** The same of each of these LUTs of a document: a Map, the LUT → findLut's answer. One that
+ *  several pictures have is looked for once. */
+async function findLuts(library, luts) {
+  const asked = new Map();
+  const found = await Promise.all(luts.map((lut) => {
+    const key = JSON.stringify([lut.id, lut.hash ?? null]);
+    if (!asked.has(key)) asked.set(key, findLut(library, lut));
+    return asked.get(key);
+  }));
+  return new Map(luts.map((lut, i) => [lut, found[i]]));
+}
+
+// What is said of a document's LUTs is said of one: one that is not there, before one that is
+// another by now.
+const LUT_STATES = ["missing", "changed", "same"];
 
 /** A document with the path of each picture kept in the catalog's folder `root`. */
 const placedIn = (root, doc) => mapPictures(doc, ({ ref }) => (ref.kind === "asset" ? { ...ref, path: path.join(root, ...assetPathOf(ref)) } : undefined));
@@ -167,13 +177,16 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
     return Object.fromEntries(now);
   }
 
-  async function lutNow(doc) {
-    const lut = lutOf(doc);
-    if (!lut) return { doc, lut: null };
-    const found = await findLut(luts(), lut);
-    if (!found) return { doc, lut: { id: lut.id, name: lut.name, state: "missing" } };
-    const { id, hash, isAnother } = found;
-    return { doc: withLut(doc, { id, hash }), lut: { id, name: lut.name, state: isAnother ? "changed" : "same" } };
+  // The document with today's LUTs, and what is said of them (LUT_STATES).
+  async function lutsNow(doc) {
+    const found = await findLuts(luts(), lutsIn(doc).map(({ lut }) => lut));
+    const now = [...found].map(([{ id, name }, today]) => ({
+      id: today?.lut.id ?? id, name, state: !today ? "missing" : today.isAnother ? "changed" : "same",
+    }));
+    return {
+      doc: withLuts(doc, (lut) => found.get(lut)?.lut),
+      lut: LUT_STATES.map((word) => now.find(({ state }) => state === word)).find(Boolean) ?? null,
+    };
   }
 
   // A logo of the user's is drawn as it is today, and as it was kept once it is deleted. One
@@ -192,7 +205,7 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
    * @param {string} assetId  of a file that was saved
    * @returns {Promise<object|null>} null where it has no recipe, or is not in the library
    *   assetId; recipe: as it is stored, for readRecipe with what this computer can do; doc:
-   *     its document with the path of each kept picture and today's LUT, null where
+   *     its document with the path of each kept picture and today's LUTs, null where
    *     readOnly says it is not to be opened (readRecipe's)
    *   output: { path, version, changed }: the saved file; version is of it before it was
    *     compared, null where it is not there, and what an overwrite of it is held to
@@ -204,7 +217,9 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
    *     assetId is null and path what the document says
    *   source: the original among them, null where it is not in the library
    *   missing: [{ ref, at }], the pictures that are not there whole; lut: null or { id, name, state },
-   *     "same", "changed" (the id's file is another by now, and is what is used) or "missing"
+   *     "same", "changed" (the id's file is another by now, and is what is used) or "missing". Of
+   *     the LUTs of the photo and of the pictures added to it, the first that is missing, else
+   *     the first that is changed, else the first
    */
   return async function getEditRecipe(assetId) {
     const root = catalogPath();
@@ -216,11 +231,11 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
       compared(stored.path, recipe?.file?.fingerprint),
       sourcesNow(stored.sources, recipe?.doc?.sources),
       placed ? missingFrom(placed) : [],
-      placed ? lutNow(placed) : { doc: null, lut: null },
+      placed ? lutsNow(placed) : { doc: null, lut: null },
     ]);
     const source = sources[SOURCE_ID].state === "notInLibrary" ? null : sources[SOURCE_ID];
     return { assetId, recipe, doc, readOnly, output: { path: stored.path, ...output }, source, sources, missing, lut };
   };
 }
 
-module.exports = { fingerprintOf, isUnchanged, writtenAs, isWhole, createRecipeFiles, createRecipeReader, lutOf, withLut, findLut, placedIn };
+module.exports = { fingerprintOf, isUnchanged, writtenAs, isWhole, createRecipeFiles, createRecipeReader, lutOf, withLuts, findLuts, placedIn };

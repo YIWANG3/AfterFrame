@@ -2,14 +2,14 @@
 // rule 1): it goes on to a control of what comes, not to the page. The pointer's is given up
 // where it was (ui/pointerFocus.js).
 //
-// Two ways. What opens or closes a panel names the control the focus goes to (`hand`): a
-// page's way back, and then the row the page was opened from. Whatever else takes the control
-// the keys are on (Clear, Reset, an undo, Escape, a row picked) leaves it to the card's own
-// rule: on to the template that is on if there is one, else to the first template, else to the
-// first control. After the panels' own hand-offs (TemplateSection, TemplateHeader,
-// LayerInspector), which run first. A focus the pointer gave, or one taken out of the card, is
-// the user's where they put it; and so is one a control still there gave up on purpose (a
-// field's Enter: rule 3), which is the page's.
+// Two ways. What closes a panel, or puts in a layer, names the control the focus goes to
+// (`hand`): the button of the rail or the insert bar that opened the panel, the new layer's
+// panel. Whatever else takes the control the keys are on (Clear, Reset, an undo, Escape, a row
+// picked) leaves it to the card's own rule: on to the template that is on if there is one, else
+// to the first template, else to the first control. After the panels' own hand-offs (FrameInfo,
+// DepthSection, LayerInspector), which run first. A focus the pointer gave, or one taken out of
+// the card, is the user's where they put it; and so is one a control still there gave up on
+// purpose (a field's Enter: rule 3), which is the page's.
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { POINTER_FOCUS_ATTR } from "../../../ui/buttonLike";
@@ -65,8 +65,8 @@ export function usePanelFocus({ open, owner, cardRef, rootRef }) {
       handedRef.current = null;
     };
     // Return held down is one press. Chromium clicks a button for each repeat, and a text takes
-    // a line for each: a page opened by it would be closed by the way back it is handed to, and
-    // the words of a new text written over. Only in the field it was pressed in does it go on.
+    // a line for each: a panel opened by it would be closed by the same button, and the words of
+    // a new text written over. Only in the field it was pressed in does it go on.
     let field = null;
     const onKey = (event) => {
       if (event.key !== "Enter") return;

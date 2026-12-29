@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
 const { putLayers } = require("./helpers/document");
 
 const GREY = 128;
@@ -118,14 +118,14 @@ const boxOn = ({ width }) => ({
 
 for (const [shape, { width, height }] of Object.entries(PLAIN)) {
   test(`a template's wash is over the photo, and neither over the margins nor over the user's text: ${shape}`, async () => {
-    await openEditorOn(window, photos[`plain-${shape}`], "inspect");
+    await openEditorOn(window, photos[`plain-${shape}`], "none");
     // There before the template, whose wash has to come under it all the same.
     const mine = boxOn({ width });
     await putLayers(window, [mine]);
     await expect.poll(async () => (await state()).leaves.map((l) => l.id)).toEqual([mine.id]);
     await hook("applyFramePreset", "overlay-exif");
     await expect.poll(async () => (await state()).leaves.map((l) => l.element ?? l.id).sort()).toEqual([mine.id, "scrim"]);
-    await expect.poll(async () => (await state()).panel).toBe("artboard");
+    await openTool(window, "frame");
 
     // The template would take margins of before away. It makes the background black, on
     // which a wash in the margins would not be seen.
@@ -242,7 +242,7 @@ function inkBox({ width, height, at }, { from, to }) {
 for (const [template, { layers, texts }] of Object.entries(TEMPLATES)) {
   for (const [shape, { width, height }] of Object.entries(CAMERA)) {
     test(`a template's text is where the template has it: ${template}, ${shape}`, async () => {
-      await openEditorOn(window, photos[`camera-${shape}`], "artboard");
+      await openEditorOn(window, photos[`camera-${shape}`], "frame");
       await hook("applyFramePreset", template);
       await expect.poll(async () => (
         (await state()).leaves.filter((l) => l.kind !== "attached").map((l) => l.element).sort()

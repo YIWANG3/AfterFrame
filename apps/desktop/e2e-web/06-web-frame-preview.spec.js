@@ -70,7 +70,7 @@ test("a frame's artboard is drawn, its camera too, and drawn again after Crop", 
   }, { timeout: 10_000 }).toBe(true);
   const template = (id) => page.locator(`[data-frame-template="${id}"]`);
 
-  await pickTool(page, "artboard");
+  await pickTool(page, "frame");
   // The photo is in the thumbnails: on the left and on the right of a bar's.
   const thumb = template("bar-id").locator("img");
   await expect(thumb).toBeVisible({ timeout: 30_000 });
@@ -102,7 +102,7 @@ test("a frame's artboard is drawn, its camera too, and drawn again after Crop", 
 
   await pickTool(page, "crop");
   await expect(page.locator("canvas[data-frame-background]")).toHaveCount(0);
-  await pickTool(page, "artboard");
+  await pickTool(page, "frame");
   await expect(camera).toBeVisible({ timeout: 15_000 });
   await photoIsThere();
 });

@@ -82,8 +82,7 @@ async function wheelIn() {
 }
 
 // `check` in a smaller window. (Smaller, as a CI display can refuse growth. That
-// display is as wide as the app's narrowest window, and in one narrower still the
-// ruler lies over the panel.)
+// display is as wide as the app's narrowest window: there it is only less high.)
 async function inSmallerWindow(check) {
   const size = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   const minimum = await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize());

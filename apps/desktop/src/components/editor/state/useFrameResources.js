@@ -100,8 +100,7 @@ const AS_DATA = { same: valueEquals };
 
 /**
  * @param {object} options
- *   active: the frame's panels are at hand: the artboard's, a template's or the frames page
- *     has been shown in this stay in Properties
+ *   active: the frame's panel is at hand: it has been shown in this stay in Properties
  *   needed: there is a frame to lay out without it
  *   item: the source's browse row
  *   photoKey: what tells this photo from the next (and this time it is open from the

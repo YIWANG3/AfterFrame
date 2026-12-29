@@ -160,8 +160,8 @@ test.afterEach(async () => {
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-// The editor fresh on the photo, its right card at `key` (openTool), rendered: with nothing
-// selected, whose outline would be on the stage. `record`: opened on its catalog record, as
+// The editor fresh on the photo, its right card at `key` (openTool), rendered: with no layer
+// selected, whose handles would be on the stage. `record`: opened on its catalog record, as
 // the grid opens it, which carries what a template reads (its camera).
 async function open(file, key = "artboard", { record = false } = {}) {
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
@@ -219,7 +219,7 @@ async function marginsOf(mode) {
 
 // A template on, as a click on its thumbnail puts it on.
 async function templateOf(id) {
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await expect.poll(async () => {
     await backdoor("applyFramePreset", id);
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
@@ -985,7 +985,7 @@ test("12: back from another mode or page, the stage's picture is drawn, and the 
   test.setTimeout(150_000);
   // The cut-out is macOS-only for now (04-sticker).
   const cutout = lacks("stickerExtract") ? [] : [["crop", "cutout"], ["artboard", "cutout"]];
-  const trips = [["crop", "split"], ["crop", "artboard"], ["crop", "frames"], ["artboard", "split"], ["artboard", "crop"], ...cutout];
+  const trips = [["crop", "split"], ["crop", "artboard"], ["crop", "frame"], ["artboard", "split"], ["artboard", "crop"], ...cutout];
   await open(photos.o1, "crop");
   await expectDrawnBack("opened in Crop");
   for (const [key, away] of trips) {
@@ -999,7 +999,7 @@ test("12: back from another mode or page, the stage's picture is drawn, and the 
   }
   // In a frame: the artboard's canvas, and the photo's again without one.
   await marginsOf("solid");
-  for (const [key, away] of [["artboard", "split"], ["artboard", "crop"], ["frames", "split"]]) {
+  for (const [key, away] of [["artboard", "split"], ["artboard", "crop"], ["frame", "split"]]) {
     await openTool(ctx.window, key);
     await settled();
     const before = await beforeTrip();
@@ -1016,15 +1016,20 @@ test("12: back from another mode or page, the stage's picture is drawn, and the 
 
 // The stage draws it where the plan puts it, on the file's whole pixels, which on a photo
 // of a few px are several of the screen's from where the layout has it; its hit zone, its
-// outline, the depth map and the layers are there too (R5's C3, 乙7).
+// outline, the depth map and the layers are there too (R5's C3, 乙7). The outline is there while
+// the pointer is on its row, so the layers panel is open.
 test("13: a photo of a few pixels in a frame is drawn where its hit zone is", async () => {
   test.setTimeout(120_000);
+  let was = null;
   for (const [w, h, pad, aspect] of [[41, 27, 0.05, "4:5"], [130, 87, 0.03, null]]) {
     const label = `${w} × ${h}, margins ${pad}${aspect ? `, ${aspect}` : ""}`;
     const file = path.join(tmp, `tiny-${w}x${h}.png`);
     await sharp({ create: { width: w, height: h, channels: 3, background: { r: 220, g: 40, b: 40 } } }).png().toFile(file);
     await registerPhoto(ctx.window, file);
     await open(file);
+    was ??= (await state()).layersPanel.open;
+    await backdoor("setLayersPanel", true);
+    await expect.poll(async () => (await state()).layersPanel.shown).toBe(true);
     await backdoor("setPad", { top: pad, right: pad, bottom: pad, left: pad });
     if (aspect) {
       await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: aspect, exact: true }).click();
@@ -1059,17 +1064,23 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
     note(`${label}: the drawn photo's edges from its hit zone's, css px`, off);
     // A screen pixel's worth either way, and as much again for the canvas put on the screen's.
     for (const side of Object.keys(off)) expect(Math.abs(off[side]), `${label}, ${side}`).toBeLessThan(1.5);
-    // Selected, its outline is round it as it is drawn, as near.
-    await backdoor("selectLayers", ["photo"]);
+    // With the pointer on its row its outline is round it as it is drawn, as near; being
+    // selected gives it none.
     const outline = ctx.window.locator('[data-stage-outline="photo"]');
+    await backdoor("selectLayers", ["photo"]);
+    await expect(outline).toHaveCount(0);
+    await backdoor("selectLayers", []);
+    await ctx.window.locator('[data-testid="layers-panel"] [data-layer-row="photo"]').hover();
     await expect(outline).toHaveCount(1);
     const ring = await outline.boundingBox();
     const ringSides = { left: ring.x - box.x, top: ring.y - box.y, right: ring.x - box.x + ring.width, bottom: ring.y - box.y + ring.height };
     const outlineOff = Object.fromEntries(Object.keys(ringSides).map((side) => [side, round(drawn[side] - ringSides[side], 2)]));
     note(`${label}: the drawn photo's edges from its outline's, css px`, outlineOff);
     for (const side of Object.keys(outlineOff)) expect(Math.abs(outlineOff[side]), `${label}, the outline's ${side}`).toBeLessThan(1.5);
-    await backdoor("selectLayers", []);
+    await ctx.window.mouse.move(2, 2);
+    await expect(outline).toHaveCount(0);
   }
+  await backdoor("setLayersPanel", was);
 });
 
 // ── 14: in a frame, the stage is the file at its width ───────────────────────
@@ -1158,7 +1169,7 @@ test("14: in a frame, the stage is the file at its width", async () => {
 
   await open(photos.big);
   await marginsOf("solid");
-  await openTool(ctx.window, "image");
+  await openTool(ctx.window, "photo");
   for (const [name, value] of [["radius", 30], ["shadow", 60]]) {
     const input = ctx.window.getByTestId(`frame-photo-${name}`);
     await input.fill(String(value));

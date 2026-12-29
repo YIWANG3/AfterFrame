@@ -1,9 +1,12 @@
-// Properties' right card: the component each panel is, the template's row over an element,
-// what a group and several have, and the footer each has.
+// Properties' right card: what each panel is, what is in it, the way back to the frame from a
+// template's element, and that it is one body that scrolls under its name.
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import FooterButton from "../components/FooterButton";
+import PanelFooter from "../components/PanelFooter";
+import PanelHeader from "../components/PanelHeader";
+import ArtboardSection from "../components/frame/ArtboardSection";
 import { setLook } from "../doc/fieldCommands";
 import { newText } from "../doc/newNodes";
 import { shownNode } from "../doc/seenNodes";
@@ -13,12 +16,11 @@ import LayerInspector from "../text/LayerInspector";
 import PresetStrip from "../text/PresetStrip";
 import { ownLookOf } from "../text/textStyleMemory";
 import { PRESETS } from "../textState";
-import ArtboardInspector from "./ArtboardInspector";
-import ImageInspector from "./ImageInspector";
+import FramePanel from "./FramePanel";
 import InspectPanel from "./InspectPanel";
-import InstanceInspector from "./InstanceInspector";
+import PhotoStyleSection from "./PhotoStyleSection";
 import SelectionSection from "./SelectionSection";
-import TemplateHeader from "./TemplateHeader";
+import ToolRow from "./ToolRow";
 
 // Effects run on every render while `effects.run` is so, as if what they depend on changed.
 const effects = vi.hoisted(() => ({ run: false }));
@@ -29,60 +31,73 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) })
 vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
 const TEXT = newText({ text: "a" }, { id: "a" });
-const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null, detachFrame: { onDetach() {}, reason: null } };
-const IMAGE = { lut: { name: "Film", strength: 0.5 }, onCrop() {}, onLut() {} };
-const HISTORY = { onReset() {}, onUndo() {}, onRedo() {}, canUndo: true, canRedo: false };
+const STICKER = pictureOf({ src: "/s.png", natural: { w: 9, h: 6 } }, {}, { id: "s" });
 
-const opened = (props) => hookHost(InspectPanel, { artboard: ARTBOARD, image: IMAGE, ...HISTORY, ...props }).tree;
+const opened = (props) => hookHost(InspectPanel, { title: "Title", ...props }).tree;
 const all = (props) => elementsOf(opened(props));
 const one = (props, type) => all(props).filter((el) => el.type === type);
-const footer = (props) => one(props, FooterButton).map((el) => el.props.label ?? el.props.title);
 
 describe("Properties' panels", () => {
-  it("with nothing selected is the artboard's, with this card's footer", () => {
-    const tree = opened({ panel: "artboard" });
-    expect(tree.type).toBe(ArtboardInspector);
-    expect(tree.props).toMatchObject({ ...ARTBOARD, onReset: HISTORY.onReset, onUndo: HISTORY.onUndo, canUndo: true, canRedo: false });
+  it("of the frame is all of it, given as it is", () => {
+    const frame = { templates: { list: [] }, info: {}, artboard: {}, onDone() {} };
+    const tree = opened({ panel: "frame", frame });
+    expect([tree.type, tree.props]).toEqual([FramePanel, frame]);
   });
 
-  it("of the instance has the artboard's templates and camera, and Reset in its footer", () => {
-    expect(one({ panel: "instance" }, InstanceInspector)[0].props).toMatchObject(ARTBOARD);
-    expect(footer({ panel: "instance" })).toEqual(["text.reset", "overlay.undo", "overlay.redo"]);
+  it("of the artboard is how the photo lies on it, and Done, which is given its button", () => {
+    const artboard = { size: { pad: {}, aspect: "4:5" }, onPad() {} };
+    const onDone = vi.fn();
+    const props = { panel: "artboard", artboard: { artboard, onDone } };
+    expect(one(props, PanelHeader).map((el) => el.props.title)).toEqual(["layers.artboard"]);
+    expect(one(props, ArtboardSection).map((el) => el.props)).toEqual([artboard]);
+    const [foot] = one(props, PanelFooter);
+    // Its size and its background are not put back as one: Undo is.
+    expect(foot.props.onReset).toBeUndefined();
+    foot.props.onDone("button");
+    expect(onDone.mock.calls).toEqual([["button"]]);
+    expect(one(props, PhotoStyleSection)).toEqual([]);
   });
 
-  it("of the instance has a button to detach all of it, greyed where it can't be: its title says why, where there is something to say", () => {
-    const button = (detachFrame) => {
-      const [{ props }] = one({ panel: "instance", artboard: { ...ARTBOARD, detachFrame } }, InstanceInspector);
-      return elementsOf(hookHost(InstanceInspector, props).tree.props.children[0].props.action).find((el) => el.props["data-testid"] === "instance-detach-all").props;
+  it("of the photo is its corners, its shadow and its border, where they can be set", () => {
+    const photo = { style: { radius: 5, shadow: 0 }, onStyle() {}, onStyleCommit() {}, hasMargin: true };
+    expect(one({ panel: "photo", photo }, PhotoStyleSection).map((el) => el.props)).toEqual([photo]);
+    expect(one({ panel: "photo", photo: null }, PhotoStyleSection)).toEqual([]);
+    expect(one({ panel: "photo", photo }, LayerInspector)).toEqual([]);
+  });
+
+  it("of a layer is its inspector", () => {
+    const inspector = { onPatchCoalesced() {}, depth: { hasSceneDepth: true } };
+    expect(one({ panel: "layer", layer: TEXT, inspector }, LayerInspector).map((el) => el.props)).toEqual([{ layer: TEXT, ...inspector }]);
+  });
+
+  it("says what it is of, and over what is in the frame the way back to the frame's panel", () => {
+    const over = (props) => one(props, PanelHeader).map((el) => [el.props.title, el.props.parent?.label ?? null]);
+    for (const panel of ["photo", "layer", "group", "multi"]) expect(over({ panel, layer: TEXT }), panel).toEqual([["Title", null]]);
+    const onOpenFrame = vi.fn();
+    const element = { panel: "layer", layer: TEXT, onOpenFrame };
+    expect(over(element)).toEqual([["Title", "frame.back"]]);
+    one(element, PanelHeader)[0].props.parent.onOpen();
+    expect(onOpenFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("of a text of the user's own has a row that writes it by hand, over its looks; without what that takes it says so", () => {
+    const row = (props) => {
+      const [found] = one({ panel: "layer", layer: TEXT, ...props }, ToolRow);
+      return found ? hookHost(ToolRow, found.props).tree.props : null;
     };
-    const onDetach = vi.fn();
-    const can = button({ onDetach, reason: null });
-    expect([can.disabled, can.title]).toEqual([false, undefined]);
-    can.onClick({ type: "click" });
-    expect(onDetach.mock.calls).toEqual([[]]);
-    for (const [reason, title] of [["camera", "layers.menu.reason.camera"], ["notLaidOut", undefined]]) {
-      const props = button({ onDetach, reason });
-      expect([props.disabled, props.title], reason).toEqual([true, title]);
-      // One the pointer goes through has no title to show.
-      expect(props.className).not.toContain("pointer-events-none");
-    }
-  });
-
-  it("of the photo is its own, with Undo and Redo alone", () => {
-    expect(one({ panel: "image" }, ImageInspector)[0].props).toEqual(IMAGE);
-    expect(footer({ panel: "image" })).toEqual(["overlay.undo", "overlay.redo"]);
-  });
-
-  it("of a layer is its inspector, with the template's row over a template's element", () => {
-    const inspector = { onPatchCoalesced() {}, hasSceneDepth: true };
-    const props = { panel: "layer", layer: TEXT, inspector };
-    expect(one(props, LayerInspector)[0].props).toEqual({ layer: TEXT, ...inspector });
-    expect(one(props, TemplateHeader)).toEqual([]);
-    const template = { name: "Bar", changed: true, onSwitch() {}, onRestoreAll() {} };
-    const types = all({ ...props, template }).map((el) => el.type).filter((type) => [TemplateHeader, PresetStrip, LayerInspector].includes(type));
-    expect(types).toEqual([TemplateHeader, PresetStrip, LayerInspector]);
-    expect(one({ ...props, template }, TemplateHeader)[0].props).toEqual(template);
-    expect(footer(props)).toEqual(["overlay.undo", "overlay.redo"]);
+    expect(row()).toBeNull();
+    const onOpen = vi.fn();
+    const can = row({ handwriting: { hint: null, onOpen } });
+    expect([can["data-testid"], can["aria-disabled"], can.title]).toEqual(["text-handwriting", undefined, undefined]);
+    can.onClick({ currentTarget: "row" });
+    expect(onOpen.mock.calls).toEqual([["row"]]);
+    const lacks = row({ handwriting: { hint: "Needs a key", onOpen } });
+    expect([lacks["aria-disabled"], lacks.title]).toEqual([true, "Needs a key"]);
+    expect(elementsOf(lacks.children).map((el) => el.props.children)).toContain("image.unavailable");
+    lacks.onClick({ currentTarget: "row" });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const order = all({ panel: "layer", layer: TEXT, handwriting: { hint: null } }).map((el) => el.type).filter((type) => [ToolRow, PresetStrip, LayerInspector].includes(type));
+    expect(order).toEqual([ToolRow, PresetStrip, LayerInspector]);
   });
 
   it("of a text, a template's too, has the looks to choose from: one put on it is one step; of a sticker none", () => {
@@ -93,7 +108,7 @@ describe("Properties' panels", () => {
     expect(strip({ ...TEXT, preset: name }).value).toBe(name);
     strip({ ...TEXT, id: "frame/model" }).onPick(PRESETS[0]);
     expect(onPatchCoalesced.mock.calls).toEqual([["frame/model", { ...style, preset: name }, expect.stringMatching(/^frame\/model\|/)]]);
-    expect(strip(pictureOf({ src: "/s.png", natural: { w: 9, h: 6 } }, {}, { id: "s" }))).toBeUndefined();
+    expect(strip(STICKER)).toBeUndefined();
     expect(one({ panel: "multi" }, PresetStrip)).toEqual([]);
   });
 
@@ -135,15 +150,21 @@ describe("Properties' panels", () => {
     expect(section({ panel: "multi", opacity })).toEqual([null, opacity]);
     expect(section({ panel: "multi" })).toEqual([null, null]);
     expect(section({ panel: "group", opacity })).toEqual([null, opacity]);
-    expect(footer({ panel: "multi" })).toEqual(["overlay.undo", "overlay.redo"]);
   });
 
-  it("is one body that scrolls in each, as high as the card leaves it, the footer under it", () => {
-    for (const panel of ["instance", "image", "layer", "group", "multi"]) {
-      const [body, footerRow, ...more] = elementsOf(opened({ panel, layer: TEXT }).props.children).filter((el) => el.type === "div");
-      expect(body.props.className, panel).toMatch(/\bmin-h-0 flex-1 overflow-y-auto\b/);
-      expect(elementsOf(footerRow.props.children).some((el) => el.type === FooterButton), panel).toBe(true);
-      expect(more, panel).toEqual([]);
+  it("is one body that scrolls in each, under its name, as high as the card leaves it", () => {
+    for (const panel of ["artboard", "photo", "layer", "group", "multi"]) {
+      const parts = opened({ panel, layer: TEXT, artboard: { artboard: {} } }).props.children;
+      expect(parts[0].type, panel).toBe(PanelHeader);
+      expect(parts[1].props.className, panel).toMatch(/\bmin-h-0 flex-1 overflow-y-auto\b/);
+      expect(elementsOf(parts).filter((el) => /overflow-y-auto/.test(el.props.className ?? "")), panel).toHaveLength(1);
+    }
+  });
+
+  it("leaves Undo and Redo to the bar over the photo, and has no foot but the artboard's", () => {
+    for (const panel of ["photo", "layer", "group", "multi"]) {
+      const types = all({ panel, layer: TEXT }).map((el) => el.type);
+      expect([types.includes(FooterButton), types.includes(PanelFooter)], panel).toEqual([false, false]);
     }
   });
 });

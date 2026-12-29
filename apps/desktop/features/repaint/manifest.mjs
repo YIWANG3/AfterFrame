@@ -13,8 +13,8 @@ export default {
   helper: null,
   web: true,
   contributes: {
-    // A page of the photo's panel in the editor, its row still there where the feature is
-    // locked.
+    // A page of the photo in the editor, its button on the rail still there where the feature
+    // is locked.
     editorTool: { key: "repaint", unavailable: "locked" },
     // Settings ▸ AI Repaint: the providers and their models (SettingsOverlay
     // places it).

@@ -313,7 +313,7 @@ describe("a field of a template's element", () => {
 
   it("which logo it is, is the user's, and which colour that has", () => {
     const color = { color: "#cc0011" };
-    expect(ofBar("logo", { tint: color })).toMatchObject({ source: { kind: "brand-logo" }, tint: color });
+    expect(ofBar("logo", { tint: color })).toEqual({ tint: color }); // it is the template's still
     const personal = logoPicture({ source: "personal", id: "me", color: "#ffffff" });
     expect(ofBar("logo", personal)).toEqual({ source: { kind: "personal-logo", key: "me" }, tint: { color: "#ffffff" } });
   });
@@ -324,11 +324,16 @@ describe("a field of a template's element", () => {
     expect(overrides(edit).logo).toEqual({ source: { kind: "personal-logo", key: "me" } });
   });
 
-  it("a logo that has no colour of its own any more has none", () => {
+  it("a logo whose colour is taken off has the template's again", () => {
     const edit = openBoard().template(userTemplate());
-    expect(shown(edit, "frame/l4").tint).toBeTruthy();
+    const { doc } = edit;
+    const { tint } = shown(edit, "frame/l4");
+    expect(tint).toBeTruthy();
+    put(edit, "frame/l4", { tint: { color: "#cc0011" } });
+    expect(shown(edit, "frame/l4").tint).toEqual({ color: "#cc0011" });
     put(edit, "frame/l4", { tint: undefined });
-    expect(shown(edit, "frame/l4").tint ?? null).toBeNull();
+    expect(shown(edit, "frame/l4").tint).toEqual(tint);
+    expect(overrides(edit).l4).toEqual(frameOf(doc).overrides.l4);
   });
 
   it("which picture a sticker has is the template's to say", () => {
@@ -980,13 +985,18 @@ describe("changed and changed back", () => {
     }
   });
 
-  it("a logo of the template's that is chosen has no name: back it has the one it had", () => {
+  it("a logo of the template's in another colour has the name it had, and another one none: back it has the one it had", () => {
     const edit = openBoard().template(userTemplate());
-    const { tint, name } = shown(edit, "frame/l5");
+    const { source, tint, name } = shown(edit, "frame/l5");
+    expect(name).toBe("Me");
     look(edit, "frame/l5", { tint: { color: "#ff0000" }, rotation: 9 });
-    expect(shown(edit, "frame/l5").name).not.toBe(name);
+    expect(shown(edit, "frame/l5").name).toBe(name);
     look(edit, "frame/l5", { tint, rotation: 0 });
     expectNoStep(edit, 2);
+    look(edit, "frame/l5", logoPicture({ source: "personal", id: "another" }));
+    expect(shown(edit, "frame/l5").name).not.toBe(name);
+    look(edit, "frame/l5", { source, tint });
+    expect(shown(edit, "frame/l5").name).toBe(name);
   });
 
   it("a field that is none is the same as one that is left out", () => {

@@ -40,8 +40,8 @@ export const THUMB_MAX_EDGE = 1040;
  *   limit: how long all of them wait for what they are drawn with, in ms: after that each
  *     is drawn with what has come
  *   isAlive() → false where they are not wanted any more: then nothing more is drawn
- * @returns {Promise<{ thumbs, aspect } | null>} the thumbnails, as JPEG data URLs by the
- *   template's id, and the width to the height of the first; null where given up
+ * @returns {Promise<{ thumbs } | null>} the thumbnails, as JPEG data URLs by the template's
+ *   id; null where given up
  */
 export async function drawThumbnails({
   doc, small, photoKey, templates, exif, profile, logos, blobs, resources, pictures, depth = null, limit = SETTLE_LIMIT_MS,
@@ -59,7 +59,6 @@ export async function drawThumbnails({
   };
   const deadline = performance.now() + limit;
   const thumbs = new Map();
-  let aspect = null;
   for (const template of templates) {
     await nextTask();
     if (!isAlive()) return null;
@@ -82,14 +81,13 @@ export async function drawThumbnails({
         releaseCanvasImage(canvas);
         return null;
       }
-      aspect ??= canvas.width / canvas.height;
       thumbs.set(template.id, canvas.toDataURL("image/jpeg", plan.encode.quality / 100));
       releaseCanvasImage(canvas);
     } catch (error) {
       console.warn(`[frame thumbnails] ${template.id} could not be drawn:`, error?.message || error);
     }
   }
-  return { thumbs, aspect };
+  return { thumbs };
 }
 
 // A copy of a canvas in memory, on one: what the env reads its colours from, and lets go of.

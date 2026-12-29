@@ -101,12 +101,16 @@ const EDIT = {
   async pictures() {
     await call("loadRecipe", { geometry: CUT, layers: [{ type: "sticker", path: sticker, x: 0.3, y: 0.4, scale: 0.3 }] });
     const { window } = ctx;
+    // With the photo's rail the button is in the panel of a text (places.js), whose place the
+    // handwriting takes: one put on for it.
+    if (await window.locator("[data-photo-rail]").count()) await call("addTextLayer", "harbour");
     await goTo(window, "handwriting");
-    await window.getByTitle("AI handwriting").or(window.getByTestId("sticker-handwriting")).first().click();
+    await window.getByTitle("AI handwriting").or(window.getByTestId("sticker-handwriting")).or(window.getByTestId("text-handwriting")).first().click();
     await window.getByTestId("handwriting-text-input").fill("harbour");
     await window.getByTestId("handwriting-generate").click();
     await window.getByTestId("handwriting-candidate-0").waitFor({ timeout: 30_000 });
     await window.getByTestId("handwriting-add").click();
+    await window.getByTestId("handwriting-add").waitFor({ state: "detached" });
     await untilLayers(window, 2);
   },
 };
