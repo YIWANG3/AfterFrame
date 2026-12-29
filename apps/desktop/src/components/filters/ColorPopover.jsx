@@ -89,7 +89,7 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
             <button key={hex} type="button" onClick={() => toggle(hex)} title={t("filter.colorRemove", { hex: hex.toUpperCase() })} className={ACTION_CHIP}>
               <span className="h-3 w-3 rounded-full border border-black/20" style={{ background: hex }} />
               {hex.toUpperCase()}
-              <X className="h-2.5 w-2.5" />
+              <X className="h-3 w-3" />
             </button>
           ))}
         </div>

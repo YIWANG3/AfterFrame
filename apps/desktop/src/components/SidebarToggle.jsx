@@ -13,7 +13,7 @@ export default function SidebarToggle() {
   return (
     <div className="sidebar-toggle absolute left-0 z-50">
       <ToolbarIconButton data-testid="sidebar-toggle" aria-label={label} title={label} aria-expanded={shown} onClick={sidebarSlide.toggle}>
-        <PanelLeft className="h-4 w-4 stroke-[1.6]" />
+        <PanelLeft className="h-4 w-4" />
       </ToolbarIconButton>
     </div>
   );

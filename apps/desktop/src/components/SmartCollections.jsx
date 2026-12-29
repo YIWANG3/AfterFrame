@@ -96,7 +96,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
           aria-pressed={searching}
           onClick={() => { if (searching) closeSearch(); else { showSection(); setSearching(true); } }}
         >
-          <Search className="h-3.5 w-3.5" />
+          <Search className="h-4 w-4" />
         </button>
         {onNew && (
           <button
@@ -107,7 +107,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
             // No search hides the one it makes.
             onClick={() => { closeSearch(); onNew(); }}
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
           </button>
         )}
         <SectionMoreMenu
@@ -187,7 +187,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
                   />
                 ) : (
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill-2)]">
-                    <ListFilter className="h-4 w-4 stroke-[1.6] text-muted2" />
+                    <ListFilter className="h-4 w-4 text-muted2" />
                   </span>
                 )}
                 <span className="min-w-0">
@@ -197,7 +197,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
               </span>
             ) : (
               <span className="flex min-w-0 items-center gap-2.5">
-                <ListFilter className={`h-4 w-4 shrink-0 stroke-[1.6] ${active ? "text-accent" : ""}`} />
+                <ListFilter className={`h-4 w-4 shrink-0 ${active ? "text-accent" : ""}`} />
                 <span className="min-w-0 truncate text-[13px]">{col.name}</span>
               </span>
             )}

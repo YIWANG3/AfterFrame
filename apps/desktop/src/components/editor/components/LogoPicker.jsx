@@ -141,7 +141,7 @@ export default function LogoPicker({ title, selectedId, defaultMarks = [], defau
                 onClick={() => remove(logo)}
                 className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded bg-chrome/90 text-muted2 hover:text-text"
               >
-                <Trash2 className="h-2.5 w-2.5" />
+                <Trash2 className="h-3 w-3" />
               </button>
             </div>
           ))}

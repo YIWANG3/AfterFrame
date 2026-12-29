@@ -64,8 +64,9 @@
 }
 
 /* Zoom control: frosted pill matching the app chrome instead of MapLibre's
-   white default. Icons are MapLibre's background-image SVGs — recolored via
-   filter for dark theme. */
+   white default, with the app's own plus and minus (lucide's lines, 16px and 1px
+   wide as index.css draws them) in place of MapLibre's thick ones: a mask, so
+   they take the theme's text colour. */
 /* Both floating widgets (zoom control, level switcher) sit 10px off the map
    edges — MapLibre adds its own 10px margin on .maplibregl-ctrl, zero it so
    the two match. */
@@ -102,12 +103,17 @@
   border-top: 1px solid rgb(var(--border-color) / 0.6);
 }
 
-.photo-map-canvas .maplibregl-ctrl button .maplibregl-ctrl-icon {
-  filter: invert(0.62);
+.photo-map-canvas .maplibregl-ctrl button[class*="maplibregl-ctrl-zoom-"] .maplibregl-ctrl-icon {
+  background: rgb(var(--muted-text));
+  mask: var(--zoom-icon) center / 16px 16px no-repeat;
 }
 
-:root[data-theme="light"] .photo-map-canvas .maplibregl-ctrl button .maplibregl-ctrl-icon {
-  filter: invert(0.35);
+.photo-map-canvas .maplibregl-ctrl-zoom-in {
+  --zoom-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M5 12h14M12 5v14'/%3E%3C/svg%3E");
+}
+
+.photo-map-canvas .maplibregl-ctrl-zoom-out {
+  --zoom-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
 }
 
 .photo-map-label-layer {

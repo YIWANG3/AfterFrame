@@ -12,7 +12,7 @@ import "./audioArtwork.css";
 function CompactArtwork() {
   return (
     <div className="sound-artwork grid h-full w-full place-items-center text-text" data-compact="" aria-hidden="true">
-      <Music data-audio-note="" strokeWidth={1.75} />
+      <Music data-audio-note="" className="stroke-[1.5]" />
     </div>
   );
 }
@@ -30,7 +30,7 @@ const SoundArtwork = memo(function SoundArtwork({ item }) {
       {data ? (
         <WaveformBars data={data} progress={inPlayer} />
       ) : (
-        <AudioLines data-audio-placeholder="" className="h-1/3 w-1/3 opacity-40" strokeWidth={1.5} />
+        <AudioLines data-audio-placeholder="" className="h-1/3 w-1/3 opacity-40 stroke-[1.5]" />
       )}
     </div>
   );

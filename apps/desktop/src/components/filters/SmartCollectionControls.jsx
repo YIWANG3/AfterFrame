@@ -19,7 +19,7 @@ export default function SmartCollectionControls({ smart }) {
     return (
       <>
         <span className="flex h-6 items-center gap-1 px-1 text-[11px] text-muted2" data-smart-editing="true">
-          <SlidersHorizontal className="h-2.5 w-2.5" />
+          <SlidersHorizontal className="h-3 w-3" />
           <span className="max-w-[140px] truncate">{t("filter.editingSmart", { name: smart.activeName })}</span>
         </span>
         <button type="button" className={ACTION_CHIP} onClick={() => smart.onCancelEdit?.()}>{t("filter.cancelEdit")}</button>
@@ -30,7 +30,7 @@ export default function SmartCollectionControls({ smart }) {
           title={smart.canSave ? undefined : t("filter.needsCondition")}
           onClick={() => smart.onSaveEdit?.()}
         >
-          <Save className="h-2.5 w-2.5" />
+          <Save className="h-3 w-3" />
           {t("filter.saveEdit")}
         </button>
       </>
@@ -52,12 +52,12 @@ export default function SmartCollectionControls({ smart }) {
     <>
       {smart.activeName && (
         <button type="button" className={ACTION_CHIP} onClick={() => smart.onNarrow?.()} title={t("filter.narrowSmartHint", { name: smart.activeName })}>
-          <Save className="h-2.5 w-2.5" />
+          <Save className="h-3 w-3" />
           <span className="max-w-[160px] truncate">{t("filter.narrowSmart", { name: smart.activeName })}</span>
         </button>
       )}
       <button type="button" className={ACTION_CHIP} onClick={() => setNaming(true)}>
-        <ListFilter className="h-2.5 w-2.5" />
+        <ListFilter className="h-3 w-3" />
         {smart.activeName ? t("filter.saveSmartAs") : t("filter.saveSmart")}
       </button>
     </>

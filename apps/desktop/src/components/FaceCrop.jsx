@@ -49,7 +49,7 @@ export default function FaceCrop({ src, bbox, size, className = "", padding = 0.
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-muted2">
-          <ScanFace className="h-[45%] w-[45%] stroke-[1.25]" />
+          <ScanFace className="h-[45%] w-[45%] stroke-[1.5]" />
         </div>
       )}
     </div>

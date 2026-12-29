@@ -87,6 +87,21 @@ test.describe("Map drawer", () => {
     expect(pageErrors.filter((message) => message.includes("Cannot use import statement outside a module"))).toEqual([]);
     window.off("pageerror", recordPageError);
 
+    // The zoom buttons have the app's thin plus and minus, in its text colour, not MapLibre's
+    // own black ones.
+    for (const name of ["in", "out"]) {
+      const icon = window.locator(`.maplibregl-ctrl-zoom-${name} .maplibregl-ctrl-icon`);
+      await expect(icon).toHaveCSS("background-image", "none");
+      await expect(icon).toHaveCSS("mask-size", "16px 16px");
+      await expect(icon).toHaveCSS("background-color", await icon.evaluate((el) => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "rgb(var(--muted-text))";
+        const { color } = getComputedStyle(probe);
+        probe.remove();
+        return color;
+      }));
+    }
+
     // Same gallery instance, not a copy: the sentinel container is still there
     // with tiles inside it.
     await expect(window.locator("[data-testid='gallery-scroll'][data-map-spec-sentinel='1']")).toHaveCount(1);

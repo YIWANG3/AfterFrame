@@ -82,7 +82,7 @@ export default function LocationDialog({ assetIds, onPlace, onClear, onClose }) 
         </div>
 
         <div className="mt-3 flex h-[34px] items-center gap-2 rounded-lg border border-border bg-app px-2.5 focus-within:border-accent/50">
-          <Search className="h-3.5 w-3.5 shrink-0 text-muted2" />
+          <Search className="h-4 w-4 shrink-0 text-muted2" />
           <input
             autoFocus
             value={text}

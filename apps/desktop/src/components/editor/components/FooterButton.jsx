@@ -19,7 +19,7 @@ export default function FooterButton({ icon: Icon, label, onClick, disabled = fa
           : "text-muted hover:bg-hover hover:text-text",
       ].join(" ")}
     >
-      {Icon ? <Icon className="h-3.5 w-3.5" /> : null}
+      {Icon ? <Icon className="h-4 w-4" /> : null}
       {label ? <span>{label}</span> : null}
     </button>
   );

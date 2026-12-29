@@ -109,8 +109,22 @@ const layer = (name) => viewport().locator(`[data-lightbox-layer='${name}']`);
 const frames = () => ctx.window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 const live = () => ctx.app.evaluate((_electron, file) => process.getBuiltinModule("module").createRequire(file)(file).live(), ADDON);
 
+// The photo's card, with the grid scrolled to where it is: the grid draws only the cards within
+// 800 px of its screen. Where a photo is changes from run to run, as photos are ordered by the
+// second they were imported in, then by name: when an import runs into a new second, full.jpg
+// comes last instead of first, and in CI's window the first row is then too far away.
+async function cardOf(name) {
+  const selector = byImagePath(photos[name]);
+  await ctx.window.getByTestId("gallery-scroll").evaluate(async (grid, wanted) => {
+    for (let top = 0; !grid.querySelector(wanted) && top < grid.scrollHeight; top += grid.clientHeight / 2) {
+      grid.scrollTop = top;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+  }, selector);
+  return ctx.window.locator(selector).first();
+}
 async function open(name) {
-  const card = ctx.window.locator(byImagePath(photos[name])).first();
+  const card = await cardOf(name);
   await card.scrollIntoViewIfNeeded();
   await card.dblclick();
   await expect(layer("preview")).toBeVisible({ timeout: 10_000 });
@@ -378,7 +392,7 @@ test("a photo outside the library is not opened", async () => {
 
 test("a zoomed canvas never shrinks to a sharp patch within the returning preview", async () => {
   await ctx.window.emulateMedia({ reducedMotion: "no-preference" });
-  const card = ctx.window.locator(byImagePath(photos.full)).first();
+  const card = await cardOf("full");
   await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await open("full");
   await expectOnGpu();

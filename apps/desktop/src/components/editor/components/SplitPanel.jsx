@@ -111,7 +111,7 @@ export default function SplitPanel({
                 onClick={() => onCommitCount(count - 1)}
                 aria-label={t("split.fewer")}
               >
-                <Minus className="h-3.5 w-3.5" />
+                <Minus className="h-4 w-4" />
               </button>
               <span className="min-w-8 text-center text-[12px] font-semibold tabular-nums text-text" data-testid="split-count">{count}</span>
               <button
@@ -121,7 +121,7 @@ export default function SplitPanel({
                 onClick={() => onCommitCount(count + 1)}
                 aria-label={t("split.more")}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4" />
               </button>
             </div>
             <button
@@ -182,7 +182,7 @@ export default function SplitPanel({
                       title={t("split.chooseFolder")}
                       aria-label={t("split.chooseFolder")}
                     >
-                      <FolderOpen className="h-3.5 w-3.5" />
+                      <FolderOpen className="h-4 w-4" />
                     </Button>
                   </div>
                   {onUseOriginalFolder ? (

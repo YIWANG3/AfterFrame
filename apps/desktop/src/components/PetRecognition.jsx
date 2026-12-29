@@ -82,7 +82,7 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
   return (
     <div data-testid={petModelMissing ? "pet-model-needed" : "pet-recognition"}
       className="mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-xs text-muted">
-      <PawPrint size={15} aria-hidden="true" />
+      <PawPrint size={16} aria-hidden="true" />
       <span className="flex-1">{progress != null && !pending
         ? t("petDownloading", { percent: Math.floor(progress * 100) })
         : t(scan.active ? "petScanning" : petModelMissing ? "petFilesMissing" : "peopleOnly")}</span>

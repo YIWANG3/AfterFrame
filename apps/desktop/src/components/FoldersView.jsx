@@ -348,7 +348,7 @@ export default function FoldersView({
     <div data-testid="workspace-split" className="library-view relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="app-toolbar library-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5">
         <IconButton title={t("folders.newFolder")} aria-label={t("folders.newFolder")} data-testid="folders-new" onClick={() => { setCreating({ parentId: byLevel ? currentLevel : null }); scrollRef.current?.scrollTo({ top: 0 }); }}>
-          <Plus className="h-4 w-4 stroke-[1.8]" />
+          <Plus className="h-4 w-4" />
         </IconButton>
         {tabs ? (
           <div className="ml-2 mr-2 min-w-0 flex-1">
@@ -364,7 +364,7 @@ export default function FoldersView({
         )}
 
         <label className="relative block min-w-[96px] max-w-[176px] flex-1">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -385,7 +385,7 @@ export default function FoldersView({
           className={browse === "levels" ? "bg-selected text-accent" : ""}
           onClick={() => { setBrowse(browse === "levels" ? "all" : "levels"); setLevel(null); selection.clear(); }}
         >
-          <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
+          <FolderTree className="h-4 w-4" />
         </IconButton>
 
         {/* Not `toolbar-modes`: the skin hides that class on a narrow toolbar
@@ -393,10 +393,10 @@ export default function FoldersView({
             `toolbar-group` is the same glass pill, never hidden. */}
         <div className="toolbar-group flex items-center gap-0.5">
           <IconButton title={t("folders.viewGrid")} aria-label={t("folders.viewGrid")} aria-pressed={view === "grid"} data-testid="folders-view-grid" className={view === "grid" ? "bg-selected text-accent" : ""} onClick={() => setView("grid")}>
-            <LayoutGrid className="h-3.5 w-3.5 stroke-[1.6]" />
+            <LayoutGrid className="h-4 w-4" />
           </IconButton>
           <IconButton title={t("folders.viewList")} aria-label={t("folders.viewList")} aria-pressed={view === "list"} data-testid="folders-view-list" className={view === "list" ? "bg-selected text-accent" : ""} onClick={() => setView("list")}>
-            <List className="h-3.5 w-3.5 stroke-[1.6]" />
+            <List className="h-4 w-4" />
           </IconButton>
         </div>
 
@@ -408,7 +408,7 @@ export default function FoldersView({
             aria-label={t("folders.filters")}
             data-testid="folders-filters-toggle"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 stroke-[1.8]" />
+            <SlidersHorizontal className="h-4 w-4" />
           </IconButton>
           {filterCount > 0 && (
             <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accentInk">
@@ -445,7 +445,7 @@ export default function FoldersView({
           {filterCount > 0 && (
             <div data-filter-actions="true" className="filter-bar-actions flex shrink-0 items-center gap-1.5">
               <button type="button" onClick={() => setFilters({})} className={ACTION_CHIP}>
-                <X className="h-2.5 w-2.5" />
+                <X className="h-3 w-3" />
                 {t("filter.clear", { count: filterCount })}
               </button>
             </div>
@@ -541,7 +541,7 @@ export default function FoldersView({
                           : "border-white/70 bg-black/35 text-white opacity-0 group-hover/card:opacity-100",
                       )}
                     >
-                      <Check className="h-3 w-3 stroke-[2.5]" />
+                      <Check className="h-3 w-3 stroke-[1.5]" />
                     </button>
                     <button
                       type="button"
@@ -549,7 +549,7 @@ export default function FoldersView({
                       onClick={(event) => openMenu(folder, event)}
                       className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100"
                     >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
+                      <MoreHorizontal className="h-4 w-4" />
                     </button>
                   </div>
                   <div className="mt-2 min-w-0">
@@ -585,7 +585,7 @@ export default function FoldersView({
                       className={cx("inline-flex items-center gap-1 rounded px-1 transition-colors hover:text-text", sort === sortKey ? "text-text" : "")}
                     >
                       {t(`folders.columns.${column}`)}
-                      {sort === sortKey && <ChevronDown className="h-2.5 w-2.5" />}
+                      {sort === sortKey && <ChevronDown className="h-3 w-3" />}
                     </button>
                   </th>
                 ))}
@@ -612,7 +612,7 @@ export default function FoldersView({
                         onClick={(event) => { event.stopPropagation(); select(folder.collection_id, { metaKey: true }); }}
                         className={cx("flex h-3.5 w-3.5 items-center justify-center rounded-sm border", isSelected ? "border-accent bg-accent text-accentInk" : "border-muted2")}
                       >
-                        {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                        {isSelected && <Check className="h-2.5 w-2.5 stroke-[1.5]" />}
                       </button>
                     </td>
                     <td className="px-2 py-1.5"><CoverMosaic paths={folder.cover_preview_paths?.slice(0, 1)} className="h-7 w-7 overflow-hidden rounded-md" /></td>

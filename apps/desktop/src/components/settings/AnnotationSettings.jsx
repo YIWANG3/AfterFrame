@@ -565,7 +565,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
             {title}
           </div>
           <Button variant="icon" size="xs" className="text-muted2" onClick={onCancel} aria-label={t("close")}>
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
 

@@ -33,7 +33,7 @@ export default function EdgeInputs({ label, values, onChange, onCommit, children
           onClick={() => setLinked((v) => !v)}
           className={`flex h-5 w-5 items-center justify-center rounded transition ${linked ? "bg-[rgb(var(--accent-color)/0.16)] text-[rgb(var(--accent-color))]" : "text-muted2 hover:bg-hover hover:text-text"}`}
         >
-          {linked ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
+          {linked ? <Link2 className="h-4 w-4" /> : <Link2Off className="h-4 w-4" />}
         </button>
       </div>
       <div role="group" aria-label={label} className="flex items-center justify-between gap-1">

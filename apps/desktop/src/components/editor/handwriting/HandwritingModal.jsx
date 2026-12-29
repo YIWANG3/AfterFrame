@@ -320,7 +320,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
           className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-hover hover:text-text"
           onClick={onClose}
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
 
@@ -349,7 +349,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
               onClick={() => setPresetsExpanded((v) => !v)}
               className="flex h-5 w-5 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text"
             >
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${presetsExpanded ? "rotate-180" : ""}`} />
+              <ChevronDown className={`h-4 w-4 transition-transform ${presetsExpanded ? "rotate-180" : ""}`} />
             </button>
           </div>
           <div className={presetsExpanded ? "grid grid-cols-3 gap-1.5" : "flex gap-1.5 overflow-x-auto pb-1"}>
@@ -400,7 +400,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
                 className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-hover hover:text-text"
                 title={t("handwriting.referenceClear")}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </>
           ) : (
@@ -410,7 +410,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
               className="flex h-8 items-center gap-1.5 rounded-md border border-dashed border-border/70 bg-app px-2.5 text-[11px] text-muted transition-colors hover:border-border hover:bg-hover hover:text-text"
               data-testid="handwriting-pick-ref"
             >
-              <ImagePlus className="h-3.5 w-3.5" />
+              <ImagePlus className="h-4 w-4" />
               {t("handwriting.referencePick")}
             </button>
           )}
@@ -563,7 +563,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
           className="flex h-8 items-center gap-1.5 rounded-md border border-border/70 bg-app px-3 text-[12px] text-text transition-colors hover:border-border hover:bg-hover disabled:pointer-events-none disabled:opacity-40"
           data-testid="handwriting-generate"
         >
-          <Sparkles className="h-3.5 w-3.5" />
+          <Sparkles className="h-4 w-4" />
           {candidate ? t("handwriting.regenerate") : t("handwriting.generate")}
         </button>
         <button

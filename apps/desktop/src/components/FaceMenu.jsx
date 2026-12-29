@@ -23,7 +23,7 @@ export default function FaceMenu({ position, items, onClose, testId }) {
             danger ? "text-red-400 hover:bg-red-500/10" : "text-text hover:bg-hover",
           ].join(" ")}
         >
-          <Icon className={`h-3.5 w-3.5 shrink-0 ${danger ? "text-red-400" : "text-muted2"}`} />
+          <Icon className={`h-4 w-4 shrink-0 ${danger ? "text-red-400" : "text-muted2"}`} />
           <span className="min-w-0 flex-1 truncate">{label}</span>
         </button>
       ))}

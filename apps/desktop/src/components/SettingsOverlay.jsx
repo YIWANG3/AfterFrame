@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X, Brain, Cpu, Download, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
+import { X, Cpu, Download, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
+import { Brain } from "../ui/washedIcons";
 import api from "../api";
 import { DesktopOnlyPane, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
@@ -138,7 +139,7 @@ export default function SettingsOverlay({
                   active ? "bg-accent/10 text-accent" : locked ? "text-muted2 hover:bg-hover" : "text-muted hover:bg-hover hover:text-text",
                 )}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="h-4 w-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t(entry.labelKey ?? `tabs.${entry.key}`)}</span>
                 {entry.id === "about" && updateWaiting && (
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" data-update-dot="" aria-hidden="true" />

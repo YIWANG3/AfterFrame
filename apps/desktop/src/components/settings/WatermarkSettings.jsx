@@ -84,7 +84,7 @@ export default function WatermarkSettings() {
     <>
       <Group title={t("watermark.profileTitle")} subtitle={t("watermark.profileSubtitle")}>
         <FieldRow label={t("watermark.author")} hint={t("watermark.authorHint")}>
-          {justSaved && <Check className="h-3.5 w-3.5 text-accent" aria-label={t("watermark.saved")} />}
+          {justSaved && <Check className="h-4 w-4 text-accent" aria-label={t("watermark.saved")} />}
           <TextInput
             size="md"
             value={author}
@@ -120,17 +120,17 @@ export default function WatermarkSettings() {
               <span className="text-[10.5px] text-muted2">{logo.tintable ? t("watermark.logoTintable") : t("watermark.logoFixed")}</span>
             </div>
             <IconActionButton onClick={() => setRenaming(logo.id)} title={t("watermark.rename")}>
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </IconActionButton>
             <IconActionButton onClick={() => removeLogo(logo)} title={t("watermark.delete")} danger>
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
             </IconActionButton>
           </div>
         ))}
         {api.has("importPersonalLogo") && (
           <div className="py-3">
             <SecondaryButton onClick={importLogo}>
-              <span className="flex items-center gap-1" data-settings-import-logo="true"><Plus className="h-3.5 w-3.5" />{t("watermark.importLogo")}</span>
+              <span className="flex items-center gap-1" data-settings-import-logo="true"><Plus className="h-4 w-4" />{t("watermark.importLogo")}</span>
             </SecondaryButton>
             {logoError && (
               <div className="mt-1.5 text-[11px] text-error">
@@ -149,7 +149,7 @@ export default function WatermarkSettings() {
           <div key={tpl.id} data-settings-frame-template={tpl.id} className="flex items-center justify-between gap-3 border-b border-border/50 py-2.5 last:border-b-0">
             <span className="min-w-0 truncate text-[12px] text-text">{tpl.name}</span>
             <IconActionButton onClick={() => remove(tpl)} title={t("watermark.delete")} danger>
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
             </IconActionButton>
           </div>
         ))}

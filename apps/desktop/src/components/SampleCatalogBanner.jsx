@@ -34,7 +34,7 @@ function SampleTour({ step, setStep }) {
         )}
         <Button variant="ghost" className="gap-1 font-semibold !text-text" onClick={() => setStep(last ? null : steps[index + 1].id)}>
           {t(last ? "tour.done" : "tour.next")}
-          {!last && <ChevronRight className="h-3.5 w-3.5" />}
+          {!last && <ChevronRight className="h-4 w-4" />}
         </Button>
       </div>
     </section>
@@ -57,16 +57,16 @@ export default function SampleCatalogBanner({ onCreateOwn, onReset, busy = false
           <div className="catalog-actions flex shrink-0 flex-wrap items-center justify-end gap-1">
             {galleryReady && !touring && (
               <Button onClick={() => setStep(steps[0].id)} disabled={busy} variant="ghost" className="catalog-action">
-                <Play className="h-3.5 w-3.5" />
+                <Play className="h-4 w-4" />
                 {t("tour.title")}
               </Button>
             )}
             <Button onClick={onCreateOwn} variant="ghost" className="catalog-action">
-              <FolderPlus className="h-3.5 w-3.5" />
+              <FolderPlus className="h-4 w-4" />
               {t("sample.createOwn")}
             </Button>
             <Button onClick={onReset} disabled={busy} variant="ghost" className="catalog-action">
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-4 w-4" />
               {t("sample.reset")}
             </Button>
           </div>

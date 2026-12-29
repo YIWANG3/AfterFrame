@@ -537,7 +537,7 @@ export default function Gallery({
       <div data-testid="gallery-scroll" className="flex h-full flex-col overflow-y-auto bg-app p-2">
         {header && <div ref={headerRef}>{header}</div>}
         <div data-testid="gallery-empty-search" className="my-auto flex shrink-0 flex-col items-center px-4 py-6 text-center">
-          <SearchX aria-hidden="true" className="mb-3 h-7 w-7 text-muted2" strokeWidth={1.5} />
+          <SearchX aria-hidden="true" className="mb-3 h-7 w-7 text-muted2 stroke-[1.5]" />
           <div role="status" className="max-w-full">
             <div className="line-clamp-2 break-words text-[13px] font-semibold text-text" title={query}>{t("gallery.noSearchResults", { query })}</div>
             <div className="mt-1 truncate text-[12px] text-muted" title={place}>{filtered ? t("gallery.filteredPlace", { place }) : place}</div>
@@ -563,7 +563,7 @@ export default function Gallery({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6">
         <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-dashed border-border bg-chrome/50">
-          <Images className="h-6 w-6 text-muted2" />
+          <Images className="h-6 w-6 text-muted2 stroke-[1.5]" />
         </div>
         <div className="text-[13px] text-muted">{t("gallery.noAssets")}</div>
       </div>

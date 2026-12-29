@@ -49,7 +49,7 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <MoreHorizontal className="h-3.5 w-3.5" />
+        <MoreHorizontal className="h-4 w-4" />
       </button>
       {open && (
         <div ref={menuRef} popover="manual" className="motion-popover fixed inset-auto m-0 w-[184px] rounded-lg border border-border/60 bg-chrome p-1 text-text shadow-overlay" data-section-more-menu="true">
@@ -82,7 +82,7 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
               className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-text hover:bg-hover ${index === 0 && sort ? "border-t border-border/50" : ""}`}
               onClick={() => run(item.onClick)}
             >
-              <item.icon className="h-3.5 w-3.5 shrink-0 text-muted2" />
+              <item.icon className="h-4 w-4 shrink-0 text-muted2" />
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
             </button>
           )))}

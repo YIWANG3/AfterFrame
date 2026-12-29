@@ -8,7 +8,7 @@ export function AuditionGlyph({ status, size = "md" }) {
   const Icon = status === "playing" ? Pause : Play;
   return (
     <span aria-hidden="true" data-audition-glyph={size} data-state={status || undefined} className="audition-glyph">
-      <Icon className={status === "playing" ? "" : "audition-glyph-play"} fill="currentColor" strokeWidth={1.5} />
+      <Icon className={`stroke-[1.5] ${status === "playing" ? "" : "audition-glyph-play"}`} fill="currentColor" />
     </span>
   );
 }

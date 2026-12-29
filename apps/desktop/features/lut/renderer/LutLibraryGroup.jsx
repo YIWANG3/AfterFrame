@@ -72,15 +72,15 @@ export default function LutLibraryGroup() {
         hint={state ? t("settings.libraryHint", { count, size }) : t("settings.libraryLoading")}
       >
         <SecondaryButton onClick={() => void api.openCacheDir("luts")}>
-          <span className="inline-flex items-center gap-1.5"><FolderOpen className="h-3.5 w-3.5" />{t("settings:library.openFolder")}</span>
+          <span className="inline-flex items-center gap-1.5"><FolderOpen className="h-4 w-4" />{t("settings:library.openFolder")}</span>
         </SecondaryButton>
         <SecondaryButton onClick={clear} disabled={busy || count === 0}>
-          <span className="inline-flex items-center gap-1.5" data-testid="settings-clear-luts"><Trash2 className="h-3.5 w-3.5" />{t("settings.clear")}</span>
+          <span className="inline-flex items-center gap-1.5" data-testid="settings-clear-luts"><Trash2 className="h-4 w-4" />{t("settings.clear")}</span>
         </SecondaryButton>
       </FieldRow>
       <FieldRow label={t("settings.folders")} hint={t("settings.foldersHint")}>
         <SecondaryButton onClick={addFolder}>
-          <span className="inline-flex items-center gap-1.5"><FolderPlus className="h-3.5 w-3.5" />{t("settings.addFolder")}</span>
+          <span className="inline-flex items-center gap-1.5"><FolderPlus className="h-4 w-4" />{t("settings.addFolder")}</span>
         </SecondaryButton>
       </FieldRow>
       {(state?.folders || []).map((folder) => (
@@ -93,7 +93,7 @@ export default function LutLibraryGroup() {
         >
           {folder.available ? (
             <SecondaryButton onClick={() => void api.revealPath(folder.path)}>
-              <span className="inline-flex items-center gap-1.5"><FolderOpen className="h-3.5 w-3.5" />{t("settings:library.openFolder")}</span>
+              <span className="inline-flex items-center gap-1.5"><FolderOpen className="h-4 w-4" />{t("settings:library.openFolder")}</span>
             </SecondaryButton>
           ) : (
             <SecondaryButton onClick={() => relocateFolder(folder.path)}>{t("settings.relocateFolder")}</SecondaryButton>

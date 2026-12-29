@@ -58,7 +58,7 @@ export default function RawSourcesGroup({ revision, onAdd, onRemove }) {
       <div className="py-3">
         <SecondaryButton onClick={() => void add()} disabled={!!removing}>
           <span className="inline-flex items-center gap-1.5">
-            <FolderPlus className="h-3.5 w-3.5" />
+            <FolderPlus className="h-4 w-4" />
             {t("library.rawSourceAdd")}
           </span>
         </SecondaryButton>

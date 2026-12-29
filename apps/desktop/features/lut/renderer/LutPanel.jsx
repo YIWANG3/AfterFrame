@@ -45,7 +45,7 @@ export function AddLuts({ tool: { importing, importPaths, addFolder } }) {
       className="flex w-full items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-left text-[12px] text-text transition-colors hover:bg-hover"
       onClick={() => { setOpen(false); onClick(); }}
     >
-      <Icon className="h-3.5 w-3.5 shrink-0 text-muted" />
+      <Icon className="h-4 w-4 shrink-0 text-muted" />
       {title}
     </button>
   );
@@ -60,7 +60,7 @@ export function AddLuts({ tool: { importing, importPaths, addFolder } }) {
         aria-expanded={open}
       >
         {/* Busy in place: text below would change the panel's height. */}
-        {importing ? <Spinner className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+        {importing ? <Spinner className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
         {importing ? t("importing") : t("add")}
       </button>
       {open ? (
@@ -250,7 +250,7 @@ export default function LutPanel({
                   aria-pressed={!!selectedEntry.favorite}
                   data-testid="lut-favorite-toggle"
                 >
-                  <Star className={["h-3.5 w-3.5", selectedEntry.favorite ? "fill-amber-300 text-amber-300" : ""].join(" ")} />
+                  <Star className={["h-4 w-4", selectedEntry.favorite ? "fill-amber-300 text-amber-300" : ""].join(" ")} />
                 </button>
               ) : null}
               <button
@@ -261,7 +261,7 @@ export default function LutPanel({
                 aria-label={t("remove")}
                 data-testid="lut-clear"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
             {selectedEntry ? <LutInfo entry={selectedEntry} library={library} t={t} /> : null}
@@ -279,7 +279,7 @@ export default function LutPanel({
               onPointerCancel={stopComparing}
               onLostPointerCapture={stopComparing}
             >
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-4 w-4" />
               {grading ? t("applying") : t("holdToCompare")}
             </button>
           </div>
@@ -289,7 +289,7 @@ export default function LutPanel({
         {total > 0 ? (
           <div className="mt-3 flex items-center gap-1 first:mt-0">
             <div className="relative mr-1 min-w-0 flex-1">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted2" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted2" />
               <TextInput
                 size="md"
                 value={query}
@@ -320,7 +320,7 @@ export default function LutPanel({
                 ].join(" ")}
                 onClick={() => setView({ columns: cols })}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-4 w-4" />
               </button>
             ))}
           </div>

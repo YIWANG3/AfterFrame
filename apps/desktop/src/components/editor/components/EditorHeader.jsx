@@ -26,7 +26,7 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
       disabled={disabled}
       title={title}
     >
-      {saving ? <Loader className="spinner-steps h-3.5 w-3.5" data-saving-spinner="true" /> : <Icon className="h-3.5 w-3.5" />}
+      {saving ? <Loader className="spinner-steps h-4 w-4" data-saving-spinner="true" /> : <Icon className="h-4 w-4" />}
       {saving ? t("overlay.saving") : label}
     </Button>
   );
@@ -83,10 +83,10 @@ export default function EditorHeader({
       </div>
       <div className="editor-header-actions flex items-center gap-1">
         <Button variant="icon" size="sm" className="text-muted2" onClick={onUndo} disabled={!canUndo} title={t("overlay.undo")} aria-label={t("overlay.undo")} data-testid="editor-undo">
-          <Undo2 className="h-3.5 w-3.5" />
+          <Undo2 className="h-4 w-4" />
         </Button>
         <Button variant="icon" size="sm" className="mr-1 text-muted2" onClick={onRedo} disabled={!canRedo} title={t("overlay.redo")} aria-label={t("overlay.redo")} data-testid="editor-redo">
-          <Redo2 className="h-3.5 w-3.5" />
+          <Redo2 className="h-4 w-4" />
         </Button>
         {folder ? (
           <Checkbox

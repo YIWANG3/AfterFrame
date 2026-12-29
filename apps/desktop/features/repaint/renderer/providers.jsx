@@ -176,7 +176,7 @@ export function ProviderModal({
               className="rounded p-1 text-muted2 transition-colors hover:bg-white/6 hover:text-text"
               onClick={onClose}
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
@@ -219,7 +219,7 @@ export function ProviderModal({
                 <TextInput
                   key={field}
                   size="lg"
-                  leading={<KeyRound className="h-3.5 w-3.5" />}
+                  leading={<KeyRound className="h-4 w-4" />}
                   value={parsedFields[field] || ""}
                   onChange={(v) => updateField(field, v)}
                   placeholder={tmpl.placeholders?.[field] || field}
@@ -230,7 +230,7 @@ export function ProviderModal({
             <TextInput
               size="lg"
               className="mt-2"
-              leading={<KeyRound className="h-3.5 w-3.5" />}
+              leading={<KeyRound className="h-4 w-4" />}
               value={tokenValue}
               onChange={setTokenValue}
               placeholder={tmpl?.placeholder || t("providers.apiKeyPlaceholder")}

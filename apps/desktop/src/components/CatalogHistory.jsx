@@ -68,7 +68,7 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
         <Button variant="icon" aria-label={t("close")} onClick={close}><X size={16} /></Button>
       </div>
       <label className="mb-2 flex items-center gap-2 rounded-lg bg-hover px-3 text-muted">
-        <Search size={14} />
+        <Search size={16} />
         <input autoFocus className="h-9 flex-1 bg-transparent text-xs text-text outline-none"
           value={search} placeholder={t("search")} onChange={(ev) => setSearch(ev.target.value)} />
       </label>
@@ -78,10 +78,10 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
         {shown.map((row) => (
           <div key={row.path} className="flex items-center gap-2 border-b border-border/50 py-2">
             <Button variant="icon" size="sm" title={t(row.pinned ? "unpin" : "pin")} disabled={busy}
-              onClick={() => act("pin", row.path)}>{row.pinned ? <PinOff size={14} className="text-accent" /> : <Pin size={14} />}</Button>
+              onClick={() => act("pin", row.path)}>{row.pinned ? <PinOff size={16} className="text-accent" /> : <Pin size={16} />}</Button>
             <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-1 text-left hover:bg-hover"
               disabled={busy || row.path === current} title={row.path} onClick={() => act("open", row.path)}>
-              <FolderOpen size={18} className="shrink-0 text-accent" />
+              <FolderOpen size={16} className="shrink-0 text-accent" />
               <span className="min-w-0">
                 <span className="block truncate text-[13px] font-medium text-text">{fileName(row.path).replace(/\.afcatalog$/i, "")}</span>
                 <span dir="rtl" className="block truncate text-left text-[11px] text-muted"><bdi>{row.path}</bdi></span>
@@ -89,7 +89,7 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
             </button>
             {row.path === current ? <span className="px-2 text-[11px] text-accent">{t("current")}</span> :
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("locate", row.path)}>{t("locate")}</Button>}
-            <Button size="sm" variant="icon" title={t("forget")} disabled={busy} onClick={() => act("forget", row.path)}><X size={14} /></Button>
+            <Button size="sm" variant="icon" title={t("forget")} disabled={busy} onClick={() => act("forget", row.path)}><X size={16} /></Button>
           </div>
         ))}
       </div>
