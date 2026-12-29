@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
+import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus, Unlink } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import SmartCollections from "./SmartCollections";
@@ -75,6 +75,7 @@ export default function Sidebar({
   onTransferCollection,
   onExportPickList,
   onExportTree,
+  onUnlinkRaws,
   onAddToCollection,
   // (fromId, toId, assetIds): photos dragged from the collection on screen
   // with ⌘ held (Shift on Windows) move instead of being added.
@@ -391,6 +392,8 @@ export default function Sidebar({
     // The files of its photos, to a folder on disk (electron/fileTransfer.js).
     onTransferCollection && { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "copy") },
     onTransferCollection && { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "move") },
+    // Its photos off the RAWs they were matched to (hooks/useRawLinks.js).
+    onUnlinkRaws && { key: "unlink-raws", icon: Unlink, label: t("sidebar.unlinkRaws"), onClick: () => void onUnlinkRaws(col.collection_id) },
     { key: "rename", icon: Pencil, label: t("sidebar.rename"), onClick: () => setEditingId(col.collection_id) },
     onMoveCollections && { key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: [col.collection_id], x: rowMenu?.x || 0, y: rowMenu?.y || 0 }) },
     { key: "delete", icon: Trash2, label: t("sidebar.delete"), danger: true, onClick: () => void deleteFolder(col) },

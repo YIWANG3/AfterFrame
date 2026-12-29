@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files, Unlink } from "lucide-react";
 import api from "../api";
 import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { Z } from "../ui";
@@ -115,9 +115,28 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopySmallImage, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, onClose }) {
+// How many of the photos have a RAW to unlink or could be matched again
+// (useRawLinks countRaws): at once for rows the gallery has whole.
+function useRawCounts(rawLinks, ids) {
+  const [counts, setCounts] = useState(() => {
+    const now = rawLinks?.countRaws(ids);
+    return typeof now?.then === "function" ? { asked: now } : now;
+  });
+  const asked = counts?.asked;
+  useEffect(() => {
+    if (!asked) return undefined;
+    let live = true;
+    asked.then((next) => { if (live) setCounts(next); }).catch(() => { if (live) setCounts(null); });
+    return () => { live = false; };
+  }, [asked]);
+  return { linked: counts?.linked || 0, rematchable: counts?.rematchable || 0 };
+}
+
+export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopySmallImage, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, rawLinks, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const canCopySmall = useSmallImageAvailable(item, onCopySmallImage && (assetIds?.length ?? 1) === 1);
+  const ids = assetIds?.length ? assetIds : [item.asset_id];
+  const rawCounts = useRawCounts(rawLinks, ids);
   const menuRef = useRef(null);
   useDismiss(menuRef, onClose);
 
@@ -131,7 +150,7 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
     if (x + rect.width > window.innerWidth - 8) nx = x - rect.width;
     if (y + rect.height > window.innerHeight - 8) ny = Math.max(8, y - rect.height);
     setPos({ x: nx, y: ny });
-  }, [x, y]);
+  }, [x, y, rawCounts.linked, rawCounts.rematchable]);
 
   // Folders nest: depth-first, each indented by its depth.
   const manualFolders = flattenForPicker(collections, { locale: i18n.language });
@@ -315,6 +334,14 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
           onClick={() => { void onRefreshFromDisk?.(assetIds || [item.asset_id]); onClose(); }}
         />
       </MenuItem>
+
+      {/* The RAW matched to a photo (Add RAW Sources), taken off it or looked for again. */}
+      {rawCounts.linked > 0 && (
+        <MenuItem icon={Unlink} action="unlink-raw" label={ids.length > 1 ? t("gallery.menu.unlinkRaws", { count: rawCounts.linked }) : t("gallery.menu.unlinkRaw")} onClick={() => { void rawLinks.unlink(ids); onClose(); }} />
+      )}
+      {rawCounts.rematchable > 0 && (
+        <MenuItem icon={RefreshCw} action="rematch-raw" label={ids.length > 1 ? t("gallery.menu.rematchRaws", { count: rawCounts.rematchable }) : t("gallery.menu.rematchRaw")} onClick={() => { void rawLinks.rematch(ids); onClose(); }} />
+      )}
 
       <div role="separator" className="my-1 border-t border-border/40" />
       <MenuItem icon={Trash2} label={t("gallery.menu.delete")} shortcut={shortcutLabel("photo.delete")} onClick={() => { onDeleteFromCatalog?.(); onClose(); }} />

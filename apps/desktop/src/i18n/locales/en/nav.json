@@ -337,7 +337,27 @@
     "openInManager": "Open in Manager",
     "hideSection": "Hide in Sidebar",
     "copyFilesTo": "Copy Files To…",
-    "moveFilesTo": "Move Files To…"
+    "moveFilesTo": "Move Files To…",
+    "unlinkRaws": "Unlink RAWs…"
+  },
+  "rawLinks": {
+    "unlinked_one": "Unlinked {{count}} photo from its RAW",
+    "unlinked_other": "Unlinked {{count}} photos from their RAWs",
+    "undo": "Undo",
+    "cancel": "Cancel",
+    "unlinkFailed": "Couldn't unlink the RAWs",
+    "undoFailed": "Couldn't undo the unlink",
+    "collectionNone": "No photo in “{{name}}” is linked to a RAW",
+    "collectionTitle": "Unlink the RAWs in “{{name}}”?",
+    "collectionMessage_one": "{{count}} photo will no longer be linked to its RAW, collections inside included. Files on disk aren't touched.",
+    "collectionMessage_other": "{{count}} photos will no longer be linked to their RAWs, collections inside included. Files on disk aren't touched.",
+    "collectionAction": "Unlink",
+    "rematched_one": "Found the RAW of {{count}} photo",
+    "rematched_other": "Found the RAWs of {{count}} photos",
+    "rematchedPending_one": "{{count}} of them to confirm",
+    "rematchedPending_other": "{{count}} of them to confirm",
+    "rematchedNone": "No matching RAW found",
+    "rematchFailed": "Couldn't match the RAWs again"
   },
   "people": {
     "title": "People & Pets",
@@ -840,7 +860,13 @@
       "exportPickList": "Export Selection as CSV…",
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
-      "removeTags_other": "Remove Tags…"
+      "removeTags_other": "Remove Tags…",
+      "unlinkRaw": "Unlink RAW",
+      "unlinkRaws_one": "Unlink {{count}} Photo from Its RAW",
+      "unlinkRaws_other": "Unlink {{count}} Photos from Their RAWs",
+      "rematchRaw": "Match RAW Again",
+      "rematchRaws_one": "Match RAW Again for {{count}} Photo",
+      "rematchRaws_other": "Match RAWs Again for {{count}} Photos"
     }
   },
   "map": {
