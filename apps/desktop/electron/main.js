@@ -43,6 +43,7 @@ const videoIpc = require("./ipc/video");
 const nativeDragIpc = require("./ipc/nativeDrag");
 const nativeVideoIpc = require("./ipc/nativeVideo");
 const largeImageIpc = require("./ipc/largeImage");
+const { watchTrackpad } = require("./trackpad");
 const { importableRoots } = require("./importRoots");
 const { createAgentBridge } = require("./agentBridge");
 const watcherModule = require("./watcher");
@@ -588,6 +589,7 @@ app.whenReady().then(async () => {
       appShell.queueExternalImport(file);
     }
   }
+  watchTrackpad({ BrowserWindow, nativeBin });
   try { services.watcher.start(); } catch (err) { console.warn("[watcher] start failed:", err?.message || err); }
   services.pipeline.start();
   updater.start();

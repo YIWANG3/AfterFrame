@@ -30,6 +30,7 @@ const api = {
   getPathForFile: (...args) => invoke("getPathForFile", ...args),
   getMediaServerPort: (...args) => invoke("getMediaServerPort", ...args),
   onFullscreen: (...args) => invoke("onFullscreen", ...args),
+  onTrackpad: (...args) => invoke("onTrackpad", ...args),
   onUiScale: (...args) => invoke("onUiScale", ...args),
   onUpdateChanged: (...args) => invoke("onUpdateChanged", ...args),
   onExternalImport: (...args) => invoke("onExternalImport", ...args),
