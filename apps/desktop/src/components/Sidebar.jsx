@@ -507,7 +507,7 @@ export default function Sidebar({
     >
       {library && info?.catalogPath ? (
         <CatalogSwitcher current={info.catalogPath} count={browseCount(summary)} detail={rootSummary.length ? rootSummary.join(" · ") : t("sidebar.noAssets")} {...library} />
-      ) : <div className="mb-5 shrink-0 px-1">
+      ) : <div className="sidebar-head mb-4 flex h-11 shrink-0 flex-col justify-center px-1">
         <div className="truncate text-[13px] font-semibold tracking-[0.01em] text-text">
           {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
         </div>

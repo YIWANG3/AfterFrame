@@ -446,12 +446,14 @@ export default function Lightbox({
   function handleControlsPointerMove(event) {
     if (event.pointerType === "touch") return;
     const { currentTarget, clientX, clientY } = event;
-    const windowBottom = currentTarget.getBoundingClientRect().bottom;
+    // On Windows the lightbox begins under the title bar.
+    const { left: fromLeft, top: fromTop, bottom: windowBottom } = currentTarget.getBoundingClientRect();
     // A hidden bar is off the window (index.css): go by its place, not by where it is drawn.
     const placeOf = (control) => {
       if (control.tagName === "BUTTON") return control.getBoundingClientRect();
-      const { offsetLeft: left, offsetTop: top, offsetWidth, offsetHeight } = control;
-      return { left, top, right: left + offsetWidth, bottom: top + offsetHeight };
+      const left = fromLeft + control.offsetLeft;
+      const top = fromTop + control.offsetTop;
+      return { left, top, right: left + control.offsetWidth, bottom: top + control.offsetHeight };
     };
     const controls = currentTarget.querySelectorAll(":scope > [data-lightbox-control]");
     // Measure the controls even while hidden so the photo can still receive

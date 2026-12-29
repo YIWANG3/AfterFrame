@@ -22,8 +22,10 @@ const SRC_IMAGE = path.resolve(__dirname, "fixtures", "test-image.jpg");
 // the watcher reported later was turned away as another catalog's.
 async function openCatalog(app, window, target) {
   await chooseCatalog(app, target);
-  await expect(window.getByText(path.basename(target), { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expectOpen(window, target);
 }
+// The library at the top of the sidebar, by the path it has there.
+const expectOpen = (window, target) => expect(window.getByTestId("library-switcher")).toHaveAttribute("title", target, { timeout: 15_000 });
 const chooseCatalog = (app, target) => app.evaluate(({ dialog, Menu }, picked) => {
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
   const file = Menu.getApplicationMenu().items.find((item) => item.label === "File");
@@ -221,7 +223,7 @@ test("an import being started as the catalog is switched goes on in its own cata
     await chooseCatalog(app, otherCatalog);
     await expect.poll(() => app.evaluate(() => Boolean(globalThis.switchAskedFor)), { timeout: 15_000 }).toBe(true);
     await window.evaluate((dir) => window.mediaWorkspace.addWatchedDir(dir), watchDir);
-    await expect(window.getByText(path.basename(otherCatalog), { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expectOpen(window, otherCatalog);
     await expect(galleryCards(window)).toHaveCount(0);
 
     await openCatalog(app, window, catalogDir);

@@ -1,6 +1,6 @@
 // Hides the sidebar and brings it back. It sits at the sidebar's top right
-// and, with the sidebar away, beside the window's own buttons, where the
-// toolbar has made room (index.css, .sidebar-toggle).
+// and, with the sidebar away, at the start of the toolbar, which has made room
+// (index.css, .sidebar-toggle).
 import { PanelLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ToolbarIconButton } from "./managerChrome";

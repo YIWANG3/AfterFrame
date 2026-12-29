@@ -2,7 +2,7 @@
 // with the others. The whole history, with its search and pins, is
 // CatalogHistory.jsx.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, FolderOpen, FolderSearch, History, Images, Plus } from "lucide-react";
@@ -18,8 +18,9 @@ import { holdGallery } from "./galleryGhost";
 const PANEL_WIDTH = 304;
 // More than this is what the whole history is for.
 const OTHERS_MAX = 6;
-// The open library's count and covers are noted once they have held still.
-const NOTE_AFTER_MS = 1500;
+// The open library's pictures are read again once its count has held still,
+// for longer than an import's refreshes are apart (useImportPipeline.js).
+const SETTLED_MS = 5000;
 
 const nameOf = (path) => fileName(path).replace(/\.afcatalog$/i, "");
 
@@ -52,27 +53,38 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
   const panelRef = useRef(null);
   const running = useRef(false);
 
-  const load = useCallback(async () => {
-    const list = await api.catalogHistory({ action: "overview" }).catch(() => null);
-    if (!Array.isArray(list)) return;
-    setRows(list);
-    setGone(new Set(list.filter((row) => row.missing).map((row) => row.path)));
-  }, []);
-  useEffect(() => { void load(); }, [current, load]);
+  // The other libraries, asked about as the panel opens and at no other time.
+  // Their names first: a share that has gone away can hold up the rest.
+  async function load() {
+    const ask = (action) => api.catalogHistory({ action }).catch(() => null);
+    const names = ask("list");
+    const overview = ask("overview");
+    const known = await names;
+    if (Array.isArray(known)) setRows((was) => known.map((row) => ({ covers: [], ...was.find((old) => old.path === row.path), ...row })));
+    const all = await overview;
+    if (!Array.isArray(all)) return;
+    setRows(all);
+    setGone(new Set(all.filter((row) => row.missing).map((row) => row.path)));
+  }
 
-  // What the switcher will show of this library once another is open.
+  // What the switcher will show of this library once another is open, noted as it is left.
+  const about = useRef(null);
+  useEffect(() => () => {
+    const { path, count: photos, covers } = about.current || {};
+    if (path === current) void api.catalogHistory({ action: "describe", path, about: { count: photos, covers } }).catch(() => {});
+  }, [current]);
   useEffect(() => {
     if (!current || !count) return undefined;
+    const again = about.current?.path === current;
+    about.current = { path: current, count, covers: again ? about.current.covers : [] };
     let live = true;
     const timer = setTimeout(async () => {
-      try {
-        const items = await api.browseImages({ status: "all", limit: 4, sort: "imported-desc" });
-        if (!live) return;
-        const covers = items.map((item) => item.preview_path).filter(Boolean);
-        setOwn({ path: current, covers: covers.map((file) => localFileUrl(file)) });
-        await api.catalogHistory({ action: "describe", path: current, about: { count, covers } });
-      } catch { /* the covers it had stay */ }
-    }, NOTE_AFTER_MS);
+      const items = await api.browseImages({ status: "all", limit: 4, sort: "imported-desc" }).catch(() => null);
+      if (!live || !items) return; // the covers it had stay
+      const covers = items.map((item) => item.preview_path).filter(Boolean);
+      about.current.covers = covers;
+      setOwn({ path: current, covers: covers.map((file) => localFileUrl(file)) });
+    }, again ? SETTLED_MS : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [current, count]);
 
@@ -104,7 +116,6 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
       release();
       running.current = false;
       setPending(null);
-      void load();
     }
   }
 
@@ -137,7 +148,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
   const amount = (value) => (Number.isInteger(value) ? t("count", { count: value }) : null);
 
   return (
-    <div className="mb-4 h-11 shrink-0">
+    <div className="sidebar-head mb-4 h-11 shrink-0">
       <button
         ref={buttonRef}
         type="button"

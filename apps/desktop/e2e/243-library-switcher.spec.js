@@ -62,14 +62,15 @@ test("only the open library is at the top; the panel switches to another one and
 });
 
 test("the panel lists the others with their counts, by pointer or by arrow keys", async () => {
-  // Trip's count is noted a moment after it has loaded.
+  // Trip's count and photos are noted as it is left.
   await switchTo("Trip", 10);
-  await expect.poll(() => w().evaluate(async (dir) => (await window.mediaWorkspace.catalogHistory({ action: "overview" })).find((one) => one.path === dir)?.count, trip)).toBe(10);
+  await expect(name()).toContainText("10 assets");
   await switchTo("test-catalog", 14);
 
   await name().click();
   await expect(name()).toHaveAttribute("aria-expanded", "true");
   await expect(row("Trip")).toContainText("10 items");
+  await expect(row("Trip").locator("img")).toHaveCount(4);
   // Not the one that is open: that is the panel's head.
   await expect(row("test-catalog")).toHaveCount(0);
   await w().keyboard.press("ArrowDown");

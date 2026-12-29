@@ -28,7 +28,7 @@ function paint() {
   const mix = (shown, hidden) => (moving ? `calc(var(${shown}) * ${open.x} + var(${hidden}) * ${1 - open.x})` : "");
   for (const bar of frame.querySelectorAll(".app-toolbar")) bar.style.paddingLeft = mix("--lead-shown", "--lead-hidden");
   const button = frame.querySelector(":scope > .sidebar-toggle");
-  if (button) button.style.transform = moving ? `translateX(${mix("--toggle-shown", "--toggle-hidden")})` : "";
+  if (button) button.style.transform = moving ? `translate(${mix("--toggle-shown", "--toggle-hidden")}, calc(var(--toggle-down) * ${open.x}))` : "";
   if (moving) tell("frame", open.x);
 }
 
