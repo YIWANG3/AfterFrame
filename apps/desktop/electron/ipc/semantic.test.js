@@ -203,16 +203,16 @@ test("description vocabulary cannot cross catalogs", async () => {
   await assert.rejects(call("semantic-vocabulary", "A"), /Catalog changed/);
 });
 
-test("strong search sends typed options on stdin and returns whether a match was scored", async () => {
+test("a search inside a view sends it on stdin, refuses anything else and says how many matches are strong", async () => {
   const commands = createSidecarCommands(null, async (argv, _timeout, { input }) => {
     assert.deepEqual(argv, ["semantic-search", "--scoped"]);
-    assert.deepEqual(JSON.parse(input.toString()), { query: "cat", scope: { strongOnly: true } });
-    return { ids: [], hasIndex: true, scored: true };
+    assert.deepEqual(JSON.parse(input.toString()), { query: "cat", scope: { collectionId: "trip", filters: { rating_min: 4 } } });
+    return { ids: ["a", "b"], hasIndex: true, strong: 1 };
   });
   const { call } = setup(commands);
   const search = (scope) => call("semantic-search", { id: "1", query: "cat", catalogPath: "A", scope });
-  for (const bad of [{ strongOnly: "true" }, { strong_only: true }, []]) await assert.rejects(search(bad), /Invalid/);
-  assert.deepEqual(await search({ strongOnly: true }), { ids: [], hasIndex: true, scored: true });
+  for (const bad of [{ strongOnly: true }, { intent: {} }, [], "all"]) await assert.rejects(search(bad), /Invalid/);
+  assert.deepEqual(await search({ collectionId: "trip", filters: { rating_min: 4 } }), { ids: ["a", "b"], hasIndex: true, strong: 1 });
 });
 
 test("visual search cancellation during preflight is scoped to one transfer", async () => {

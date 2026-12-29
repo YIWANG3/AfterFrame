@@ -41,6 +41,27 @@ export function parsePickList(text) {
   return keywords;
 }
 
+// Is this text a list of photos, rather than words to search for? The search
+// box asks as the user types, so it must not take "Canon R5M2 2025", a
+// "100-400mm", "100%" or "the summers of 2024 and 2025" for one. Two numbers of three
+// digits or more make a list. A year counts only among numbers and nothing
+// else ("1723 2024"), the name of a camera never.
+const YEAR = /^(?:19|20)\d\d$/;
+const NOT_A_NAME = /(?<![\w-])[1-9]\d{1,2}\s?-\s?[1-9]\d{2}(?:mm)?(?![\w-])|\d+\s?%/gi;
+
+export function looksLikePickList(text) {
+  const plain = String(text || "").normalize("NFKC").replace(EXTENSION, " ").replace(NOT_A_NAME, " ");
+  const keywords = parsePickList(plain);
+  const years = keywords.filter((keyword) => YEAR.test(keyword)).length;
+  const numbers = keywords.filter((keyword) => /\d{3}/.test(keyword)).length - years;
+  if (numbers >= 2) return true;
+  if (keywords.length < (numbers ? 2 : 3) || numbers + years < keywords.length) return false;
+  return !/\p{L}/u.test(keywords.reduce((rest, keyword) => rest.replaceAll(keyword, " "), plain));
+}
+
+// Line breaks and tabs, which a one-line box would drop, as separators.
+export const onOneLine = (text) => String(text || "").trim().replace(/[ \u3000]*[\r\n\t]+[ \u3000]*/g, ", ");
+
 // What the lookup says about one keyword:
 //   "none"   no photo holds it (a typo, most often)
 //   "broad"  more photos than a pick names; the keyword is left out
@@ -53,13 +74,20 @@ export function pickStatus(entry, limit) {
   return count > 1 ? "many" : "one";
 }
 
-// The photos a lookup found, each once, in the list's order: the keywords the
-// user left ticked, minus those that found nothing or too much.
-export function pickedAssetIds(entries, limit, excluded = new Set()) {
+// What the grid is narrowed to: the keywords that name photos. When none does,
+// all of them, which shows nothing, rather than none, which would show all.
+export function listedNames(entries, limit) {
+  const all = (entries || []).map((entry) => entry.keyword);
+  const named = (entries || []).filter((entry) => ["one", "many"].includes(pickStatus(entry, limit))).map((entry) => entry.keyword);
+  return named.length ? named : all;
+}
+
+// The photos a lookup found, each once, in the list's order, without the
+// keywords that found nothing or too much.
+export function pickedAssetIds(entries, limit) {
   const ids = [];
   const seen = new Set();
   for (const entry of entries || []) {
-    if (excluded.has(entry.keyword.toLowerCase())) continue;
     const status = pickStatus(entry, limit);
     if (status === "none" || status === "broad") continue;
     for (const match of entry.matches || []) {

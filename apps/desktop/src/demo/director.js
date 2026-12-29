@@ -482,14 +482,12 @@ async function inFindByList() {
   await inLibrary();
   cameraNames();
   await waitFor(card("IMG_1701"));
-  await click(byTestId("find-list-open"));
-  await waitFor(byTestId("find-list-input"));
 }
 
 const findByList = {
   title: t("贴入客户的编号清单", "Paste the client's list"),
   async run() {
-    await type(byTestId("find-list-input"), t("要这几张：1702、1707，1712 还有 1713", "These please: 1702, 1707, 1712 and 1713"));
+    await type(searchBox, t("要这几张：1702、1707，1712 还有 1713", "These please: 1702, 1707, 1712 and 1713"));
     await sleep(1800);
   },
 };
@@ -497,6 +495,7 @@ const findByList = {
 const listToCollection = {
   title: t("一键放进合集", "Into a collection at once"),
   async run() {
+    await click(byTestId("find-list-add"));
     await type(byTestId("find-list-folder-name"), t("客户精选", "Client picks"));
     await click(byTestId("find-list-apply"));
     await click(sidebarCollection(t("客户精选", "Client picks")));
