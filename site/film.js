@@ -1049,7 +1049,7 @@ function start() {
     if (see(E.cover, O && !hung ? O.o : 0)) put(E.cover, { ...cover(O.first, FIRST_AR), rad: O.first.rad }, 1200);
     see(E.shade, S.head.o);
     if (see(E.hung, hung ? O.o : 0)) once('hung', `${n5(U)},${L.W},${L.lvh},${root.dataset.theme}`, () => drawHung(O, L.W, L.lvh, root.dataset.theme === 'light')); else prev.hung = null;
-    once('over', !!O?.over, (v) => root.classList.toggle('film-over-photo', v));
+    once('onPhoto', !!O?.over, (v) => root.classList.toggle('film-over-photo', v));
     // ── the photos ──
     const away = hung && U < T.settled[0]; // drawn above, for now
     for (const id in photos) {
