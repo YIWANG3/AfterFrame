@@ -11,21 +11,19 @@ export function holdGallery() {
   const frame = gallery?.parentElement;
   if (!frame) return () => {};
   const ghost = gallery.cloneNode(true);
-  // What index.css gives the grid and its cards by the names taken off below.
-  const drawn = [gallery, ...gallery.querySelectorAll("[data-gallery-item] > .rounded-md")];
-  const copies = [ghost, ...ghost.querySelectorAll("[data-gallery-item] > .rounded-md")];
-  const styles = drawn.map((node) => {
-    const { padding, borderRadius, backgroundColor } = getComputedStyle(node);
-    return { padding, borderRadius, backgroundColor };
-  });
-  copies.forEach((node, index) => Object.assign(node.style, styles[index]));
+  // What index.css gives the grid by the name taken off below. The cards keep
+  // theirs, as copies.
+  const { padding } = getComputedStyle(gallery);
   for (const node of [ghost, ...ghost.querySelectorAll("*")]) {
-    for (const name of ["data-testid", "data-gallery-item", "data-asset-id", "id"]) node.removeAttribute(name);
+    for (const name of ["data-testid", "data-asset-id", "id"]) node.removeAttribute(name);
+    if (node.dataset.galleryItem) node.dataset.galleryItem = "copy";
   }
   ghost.setAttribute("aria-hidden", "true");
   ghost.inert = true;
   const box = gallery.getBoundingClientRect();
   Object.assign(ghost.style, {
+    // The grid itself is see-through: the pane's colour, over the window's.
+    padding, background: "linear-gradient(var(--pane), var(--pane)), rgb(var(--app-bg))",
     position: "absolute", zIndex: "1", pointerEvents: "none", overflow: "hidden",
     left: `${gallery.offsetLeft}px`, top: `${gallery.offsetTop}px`, width: `${box.width}px`, height: `${box.height}px`,
   });

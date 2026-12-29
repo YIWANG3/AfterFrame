@@ -44,7 +44,7 @@ function Covers({ list, className }) {
 export default function CatalogSwitcher({ current, count, detail, onSwitch, onCreate, onOpen }) {
   const { t } = useTranslation("nav", { keyPrefix: "sidebar.library" });
   const [rows, setRows] = useState([]);
-  const [own, setOwn] = useState([]); // the open library's covers, off its own thumbnails
+  const [own, setOwn] = useState({}); // { path, covers }: the open library's, off its own thumbnails
   const [open, setOpen] = useState(false);
   // The library being switched to: its name is up at once, its photos follow.
   const [pending, setPending] = useState(null);
@@ -64,14 +64,14 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
 
   // What the switcher will show of this library once another is open.
   useEffect(() => {
-    if (!current || !count) { setOwn([]); return undefined; }
+    if (!current || !count) return undefined;
     let live = true;
     const timer = setTimeout(async () => {
       try {
         const items = await api.browseImages({ status: "all", limit: 4, sort: "imported-desc" });
         if (!live) return;
         const covers = items.map((item) => item.preview_path).filter(Boolean);
-        setOwn(covers.map((file) => localFileUrl(file)));
+        setOwn({ path: current, covers: covers.map((file) => localFileUrl(file)) });
         await api.catalogHistory({ action: "describe", path: current, about: { count, covers } });
       } catch { /* the covers it had stay */ }
     }, NOTE_AFTER_MS);
@@ -80,7 +80,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
 
   const shown = pending || current;
   const rowOf = (path) => rows.find((row) => row.path === path);
-  const coversOf = (path) => (path === current && own.length ? own : rowOf(path)?.covers || []);
+  const coversOf = (path) => (path === own.path && path === current && own.covers.length ? own.covers : rowOf(path)?.covers || []);
   const others = rows.filter((row) => row.path !== shown);
   const listed = [...others].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.opened - a.opened).slice(0, OTHERS_MAX);
   const previous = [...others].sort((a, b) => b.opened - a.opened).find((row) => !gone.has(row.path));
