@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertCircle, Check, Cpu, FolderPlus, LoaderCircle, PawPrint, Play, Trash2, UsersRound } from "lucide-react";
 import api from "../../api";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
+import { RunButton, RunError, RunLine, RunRow, useAnalysisRun, useRedo } from "./AnalysisRun";
 import { ConfirmAction, ModelItem, ModelSource, TransferButton } from "./ModelItem";
 import { FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
@@ -112,20 +113,14 @@ function ModelOptions({ settings, busy, perform, transfer, pet = false }) {
 
 function usePeopleSettings(enabled) {
   const [settings, setSettings] = useState(null);
-  const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
 
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     const request = ++generation.current;
-    const [nextSettings, nextJob] = await Promise.all([
-      api.getPeopleSettings(),
-      api.getPeopleIndexStatus(),
-    ]);
-    if (request !== generation.current) return;
-    setSettings(nextSettings || emptySettings());
-    setJob(nextJob || null);
+    const nextSettings = await api.getPeopleSettings();
+    if (request === generation.current) setSettings(nextSettings || emptySettings());
   }, []);
 
   useEffect(() => {
@@ -140,14 +135,6 @@ function usePeopleSettings(enabled) {
     };
   }, [enabled, refresh]);
 
-  useEffect(() => {
-    if (!job?.active) return undefined;
-    const timer = window.setInterval(() => {
-      api.getPeopleIndexStatus().then(setJob).catch(() => {});
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [job?.active]);
-
   const perform = useCallback(async (name, action) => {
     if (busy) return;
     setBusy(name);
@@ -155,14 +142,16 @@ function usePeopleSettings(enabled) {
     try {
       await action();
       await refresh();
+      // Another model, or pets on or off: other photos are done.
+      window.dispatchEvent(new Event("analysis:changed"));
     } catch (reason) {
-      setError({ scope: name === "index" ? "index" : name.startsWith("pet") ? "pets" : "model", message: reason?.message || String(reason) });
+      setError({ scope: name.startsWith("pet") ? "pets" : "model", message: reason?.message || String(reason) });
     } finally {
       setBusy(null);
     }
   }, [busy, refresh]);
 
-  return { settings, job, error, busy, perform, refresh };
+  return { settings, error, busy, perform, refresh };
 }
 
 function FaceModel({ people }) {
@@ -185,9 +174,9 @@ function FaceModel({ people }) {
 // The switch and the model it needs are one row: with no model the row offers
 // the download, with one it is a switch, and the model's own file (where it
 // came from, removing it, using another) is in the details.
-function PetModel({ people }) {
+function PetModel({ people, analyzing }) {
   const { t } = useTranslation("settings");
-  const { settings, busy, perform, refresh, error, job } = people;
+  const { settings, busy, perform, refresh, error } = people;
   const [confirm, setConfirm] = useState(false);
   const [failure, setFailure] = useState("");
   const [pending, setPending] = useState(false);
@@ -205,7 +194,7 @@ function PetModel({ people }) {
     hint={t(error ? "semantic.statusError" : "models.loading")} />;
   const active = pets.activeModel;
   const inUse = download?.installed && pets.enabled && active?.key === download.key;
-  const blocked = !!busy || pending || (download?.present && (job?.active || workerBusy || inUse));
+  const blocked = !!busy || pending || (download?.present && (analyzing || workerBusy || inUse));
   async function run(action) {
     if (action === "remove" && !confirm) {
       setConfirm(true);
@@ -273,41 +262,24 @@ function PetModel({ people }) {
   );
 }
 
-function PeopleIndex({ people }) {
+function PeopleIndex({ settings, count, refresh }) {
   const { t } = useTranslation("settings");
-  const { settings, job, error, busy, perform } = people;
-  const progress = Math.round(Math.max(0, Math.min(1, Number(job?.progress || 0))) * 100);
+  const ready = !!settings?.activeModel?.available;
+  const run = useAnalysisRun({ count, jobType: "people_index", refresh, start: ({ force }) => api.startPeopleIndex({ priority: 5, force }) });
+  const redo = useRedo(run, t("analysis.redoPeople"));
   return (
-    <>
-      {job?.active ? (
-        <div className="py-3">
-          <div className="flex items-center justify-between gap-3 text-[11px]">
-            <span className="min-w-0 truncate text-text">{job.pausedForImport ? t("people.waitingForImport") : job.paused ? t("people.paused") : t("people.indexing")}</span>
-            <span className="shrink-0 tabular-nums text-muted2">{progress}%</span>
-          </div>
-          <div className="mt-2 h-1 overflow-hidden rounded-full bg-app">
-            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${progress}%` }} />
-          </div>
-        </div>
-      ) : (
-        <FieldRow label={t("people.analyzeLibrary")} hint={t("people.analyzeLibraryHint")}>
-          <SecondaryButton icon={Play} disabled={!settings?.activeModel?.available || !!busy} onClick={() => perform("index", async () => {
-            const started = await api.startPeopleIndex({ priority: 5 });
-            window.dispatchEvent(new CustomEvent("people-index:started", { detail: started }));
-          })}>
-            {t("people.startIndex")}
-          </SecondaryButton>
-        </FieldRow>
-      )}
-      {error?.scope === "index" && <ErrorNote message={error.message} />}
-    </>
+    <RunRow id="people-analysis" label={t("people.analyzeLibrary")} hint={ready && <RunLine run={run} />} progress={run.progress}
+      action={ready ? <>{redo.button}<RunButton run={run} /></> : <SecondaryButton icon={Play} disabled>{t("analysis.action.start")}</SecondaryButton>}>
+      {ready && redo.confirm}
+      <RunError run={run} />
+    </RunRow>
   );
 }
 
 // People & Pets on Settings ▸ Photo Analysis. A desktop build without
 // recognition (Windows, the macOS 12 builds) keeps the group and says what it
 // needs; on the web the whole tab already says so (DesktopOnlyPane).
-export default function PeopleSettings() {
+export default function PeopleSettings({ count, refreshCount }) {
   const { t } = useTranslation("settings");
   const supported = api.can("people") && api.has("getPeopleSettings");
   const people = usePeopleSettings(supported);
@@ -322,12 +294,12 @@ export default function PeopleSettings() {
   return (
     <Group title={t("people.title")}>
       <FaceModel people={people} />
-      <PetModel people={people} />
+      <PetModel people={people} analyzing={!!count?.job?.active} />
       <FieldRow label={t("people.autoIndexOnImport")}>
         <Toggle label={t("people.autoIndexOnImport")} on={!!settings?.autoIndexOnImport} disabled={!!busy || !settings?.activeModel?.available}
           onChange={(value) => perform("autoIndex", () => api.setPeopleAutoIndexOnImport(value))} />
       </FieldRow>
-      <PeopleIndex people={people} />
+      <PeopleIndex settings={settings} count={count} refresh={refreshCount} />
     </Group>
   );
 }

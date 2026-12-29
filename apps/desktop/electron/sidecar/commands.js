@@ -974,6 +974,14 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["visual-status"]);
     },
 
+    // Photos done and to do, per analysis (Settings ▸ Photo Analysis).
+    // `face`, `pet`: the models a scan would use now ({ id, version }).
+    analysisStatus({ face, pet } = {}) {
+      return callJson(["analysis-status",
+        ...(face ? ["--model-id", String(face.id), "--model-version", String(face.version)] : []),
+        ...(face && pet ? ["--pet-model-id", String(pet.id), "--pet-model-version", String(pet.version)] : [])]);
+    },
+
     searchReference(input, signal) {
       return callJsonOneShot(["search-reference"], 45000, { input, signal, background: true });
     },

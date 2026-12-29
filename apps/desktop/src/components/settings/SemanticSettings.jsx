@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ScanSearch } from "lucide-react";
 import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
+import { RunButton, RunRow, useAnalysisRun } from "./AnalysisRun";
 import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
 import { ErrorNote } from "./PeopleSettings";
 import { FieldRow, SecondaryButton, Toggle } from "./SettingsPrimitives";
@@ -15,6 +16,10 @@ export default function SemanticSettings({ catalogPath }) {
   const [pending, setPending] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [error, setError] = useState("");
+  // Its own words for starting; pausing and going on are everyone's.
+  const work = useAnalysisRun({
+    count: info && !info.failed ? { done: info.indexed, total: info.total, job: info.job } : null, jobType: "semantic", refresh: async () => refresh(),
+  });
   if (!info) return <ModelItem id="semantic-loading" icon={ScanSearch} title={t("title")} hint={t(catalogPath ? "loading" : "openCatalog")} />;
   if (info.failed) return (
     <ModelItem id="semantic-error" icon={ScanSearch} title={t("title")} hint={t("statusError")}
@@ -72,15 +77,15 @@ export default function SemanticSettings({ catalogPath }) {
         {installed && !available && <div className="py-2">{transfer}</div>}
       </ModelItem>
       {(stored > 0 || installed) && (
-        <FieldRow data-testid="semantic-index" label={t("count", { indexed, total })}
-          hint={t(job?.active ? "running" : job?.status === "failed" ? "failed" : "indexHint")}>
-          <div className="flex flex-wrap items-center gap-2">
+        <RunRow id="semantic-index" label={t("count", { indexed, total })} progress={work.progress}
+          hint={t(job?.active ? "running" : job?.status === "failed" ? "failed" : "indexHint")}
+          action={<>
+            {job?.active && <RunButton run={work} disabled={!!busy} />}
             {available && installed && <SecondaryButton disabled={!!busy || job?.active || indexed >= total} onClick={() => run("index")}>
               {t(indexed ? "update" : "index")}
             </SecondaryButton>}
             {stored > 0 && <SecondaryButton disabled={!!busy || job?.active} onClick={() => run("clear")}>{t("clear")}</SecondaryButton>}
-          </div>
-        </FieldRow>
+          </>} />
       )}
       {available && installed && (
         <FieldRow data-testid="semantic-auto" label={t("auto")} hint={t("autoHint")}>
@@ -94,7 +99,7 @@ export default function SemanticSettings({ catalogPath }) {
         <ConfirmAction message={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}
           disabled={!!busy || job?.active} onCancel={() => setConfirm(null)} onConfirm={() => run(confirm)} />
       )}
-      {error && <ErrorNote message={error} />}
+      {(error || work.error) && <ErrorNote message={error || work.error} />}
     </div>
   );
 }

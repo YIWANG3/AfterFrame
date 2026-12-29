@@ -369,6 +369,63 @@ for line in sys.stdin:
         with patch.dict(os.environ, {"PEOPLE_WORKERS": "2"}):
             self.assertEqual(job_runner.people_worker_count(), 2)
 
+    def test_analyzing_everything_again_keeps_names_and_goes_on_after_a_pause(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            connection, _ = self._seed_catalog(root, assets=3)
+            worker = self._slow_first_worker(root)
+            self._index(connection, worker, create_job(connection, "people_index")["job_id"])
+            old = {row["asset_id"]: row["face_id"] for row in connection.execute("SELECT asset_id, face_id FROM asset_faces")}
+            (group_id,) = connection.execute("SELECT group_id FROM person_groups").fetchone()
+            connection.execute("UPDATE person_groups SET name = 'Ann', state = 'confirmed'")
+            connection.commit()
+
+            def asked() -> list[str]:
+                ids = [asset for _, asset in self._requests(root)]
+                for log in root.glob("worker-requests-*.log"):
+                    log.unlink()
+                return sorted(ids)
+
+            asked()
+            # Nothing changed: an ordinary run asks for none of them.
+            self.assertEqual(self._index(connection, worker, create_job(connection, "people_index")["job_id"])["skipped"], 3)
+            self.assertEqual(asked(), [])
+
+            job = create_job(connection, "people_index", payload={"force": True})
+            with patch("media_workspace.job_runner._check_pause", side_effect=[None, JobPaused()]):
+                paused = self._index(connection, worker, job["job_id"], workers=1)
+            self.assertEqual((paused["processed"], paused["analyzed"]), (1, 1))
+            self.assertTrue(get_job(connection, job["job_id"])["payload"]["force"])
+            self.assertEqual(asked(), ["asset-1"])
+            request_job_resume(connection, job["job_id"])
+            result = self._index(connection, worker, job["job_id"], workers=1)
+            self.assertEqual((result["processed"], result["analyzed"], result["skipped"]), (3, 3, 0))
+            self.assertEqual(asked(), ["asset-2", "asset-3"])
+
+            new = {row["asset_id"]: row["face_id"] for row in connection.execute("SELECT asset_id, face_id FROM asset_faces")}
+            self.assertFalse(set(old.values()) & set(new.values()))
+            named = connection.execute(
+                "SELECT face_id FROM person_group_faces JOIN person_groups USING (group_id) WHERE group_id = ? AND name = 'Ann'", (group_id,)
+            )
+            self.assertEqual({row["face_id"] for row in named}, set(new.values()))
+            connection.close()
+
+    def test_cancelling_a_second_analysis_leaves_no_face_out_of_the_people(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            connection, _ = self._seed_catalog(root, assets=3)
+            worker = self._slow_first_worker(root)
+            self._index(connection, worker, create_job(connection, "people_index")["job_id"])
+            job = create_job(connection, "people_index", payload={"force": True})
+            with patch("media_workspace.job_runner._check_pause", side_effect=[None, None, JobCancelled()]):
+                self._index(connection, worker, job["job_id"], workers=1)
+            self.assertEqual(get_job(connection, job["job_id"])["status"], "cancelled")
+            grouped = connection.execute(
+                "SELECT COUNT(*) FROM asset_faces JOIN person_group_faces USING (face_id)"
+            ).fetchone()[0]
+            self.assertEqual(grouped, 3)
+            connection.close()
+
     def _seed_catalog(self, root: Path, *, assets: int):
         catalog = ensure_catalog(root / "demo.afcatalog")
         model = root / "ArcFaceR100.mlpackage"

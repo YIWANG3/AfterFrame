@@ -44,6 +44,7 @@ function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, ca
     },
     startColorsTask: async (options) => { calls.started.push(["colors", options]); return { jobId: "colors-1", running: true }; },
     startVisualTask: async (options) => { calls.started.push(["visual", options]); return { jobId: "visual-1", running: true }; },
+    startLocalOcrTask: async (options) => { calls.started.push(["text", options]); return state.textBusy ? { busy: true } : { jobId: "text-new", running: true }; },
     startOrientationTask: async () => { calls.started.push(["orientation"]); return { running: false }; },
     startPreviewTask: async (kind) => { calls.started.push(["preview", kind]); return { jobId: "preview-1", running: true }; },
     startWatchedScanTask: async (dirs) => { calls.started.push(["watched_scan", dirs]); return { jobId: "scan-1", running: true }; },
@@ -61,7 +62,7 @@ function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, ca
   };
   const warnings = [];
   const pipeline = createImportPipeline({
-    commands, tasks, people, annotation, semantic,
+    commands, tasks, people, annotation, semantic, readsText: true,
     readAppSettings: () => settings,
     getCatalogPath: () => "/demo.afcatalog",
     announce: (jobId, jobType) => calls.announced.push([jobId, jobType]),
@@ -88,8 +89,8 @@ test("an import that ended with new photos gets its people scan and annotation o
   assert.deepEqual(calls.annotation, [{ scope: "import", importJobIds: ["import-a", "import-b"], onlyMissing: true, auto: true,
     catalogPath: "/demo.afcatalog", annotationGrant: "consented" }]);
   assert.deepEqual(calls.marked, [
-    ["import-a", { people: "started", annotation: "started", done: true }],
-    ["import-b", { people: "started", annotation: "started", done: true }],
+    ["import-a", { people: "started", text: "off", annotation: "started", done: true }],
+    ["import-b", { people: "started", text: "off", annotation: "started", done: true }],
   ]);
   assert.deepEqual(calls.announced, [["people-new", "people_index"], ["annotation-new", "annotation"]]);
   assert.equal(state.pending.length, 0);
@@ -103,7 +104,7 @@ test("with the settings off nothing starts, and the import is done with", async 
   await pipeline.sweep();
   assert.deepEqual(calls.people, []);
   assert.deepEqual(calls.annotation, []);
-  assert.deepEqual(calls.marked, [["import-a", { people: "off", annotation: "off", done: true }]]);
+  assert.deepEqual(calls.marked, [["import-a", { people: "off", text: "off", annotation: "off", done: true }]]);
 });
 
 test("no model, no provider: as good as off", async () => {
@@ -112,7 +113,7 @@ test("no model, no provider: as good as off", async () => {
     pending: [{ job_id: "import-a", status: "succeeded", new_assets: 5 }],
   });
   await pipeline.sweep();
-  assert.deepEqual(calls.marked, [["import-a", { people: "off", annotation: "off", done: true }]]);
+  assert.deepEqual(calls.marked, [["import-a", { people: "off", text: "off", annotation: "off", done: true }]]);
 });
 
 test("an import that added nothing is done with, and one with nothing left to annotate starts no job", async () => {
@@ -127,8 +128,8 @@ test("an import that added nothing is done with, and one with nothing left to an
   assert.deepEqual(calls.counted, ["import-b"]);
   assert.deepEqual(calls.annotation, []);
   assert.deepEqual(calls.marked, [
-    ["import-a", { people: "none", annotation: "none", done: true }],
-    ["import-b", { people: "started", annotation: "none", done: true }],
+    ["import-a", { people: "none", text: "none", annotation: "none", done: true }],
+    ["import-b", { people: "started", text: "off", annotation: "none", done: true }],
   ]);
 });
 
@@ -145,7 +146,7 @@ test("while an import runs the people scan is paused for it and the new one wait
   assert.deepEqual(calls.paused, [["people-old", { forImport: true }]]);
   assert.deepEqual(calls.people, []);
   assert.equal(calls.annotation.length, 1);
-  assert.deepEqual(calls.marked, [["import-a", { annotation: "started", done: false }]]);
+  assert.deepEqual(calls.marked, [["import-a", { text: "off", annotation: "started", done: false }]]);
 });
 
 test("when imports are over the scan the app paused goes on; the one the user paused stays", async () => {
@@ -186,11 +187,49 @@ test("a scan under way when the import ended doesn't see its photos: a new one s
   });
   await pipeline.sweep();
   assert.deepEqual(calls.people, []);
-  assert.deepEqual(calls.marked, [["import-a", { annotation: "off", done: false }]]);
+  assert.deepEqual(calls.marked, [["import-a", { text: "off", annotation: "off", done: false }]]);
   state.jobs = [];
   await pipeline.sweep();
   assert.deepEqual(calls.people, [{ auto: true }]);
   assert.deepEqual(calls.marked.at(-1), ["import-a", { people: "started", done: true }]);
+});
+
+test("text recognition after an import reads the photos those imports added, once no import or other recognition runs", async () => {
+  const { pipeline, calls, state } = setup({
+    settings: { textRecognition: { autoOnImport: true } },
+    jobs: [{ job_id: "import-now", job_type: "import", status: "running" }],
+    pending: [
+      { job_id: "import-a", status: "succeeded", new_assets: 4 },
+      { job_id: "import-b", status: "succeeded", new_assets: 0 },
+    ],
+  });
+  await pipeline.sweep();
+  assert.deepEqual(calls.started, []);
+  // One the user paused keeps it waiting: there is only ever one.
+  state.jobs = [{ job_id: "text-old", job_type: "local_ocr", status: "paused" }];
+  await pipeline.sweep();
+  assert.deepEqual(calls.started, []);
+  assert.equal(state.pending.length, 1);
+  state.jobs = [];
+  await pipeline.sweep();
+  assert.deepEqual(calls.started, [["text", { importJobIds: ["import-a"], auto: true }]]);
+  assert.deepEqual(calls.announced, [["text-new", "local_ocr"]]);
+  assert.deepEqual(calls.marked.at(-1), ["import-a", { text: "started", done: true }]);
+  await pipeline.sweep();
+  assert.equal(calls.started.length, 1);
+});
+
+test("text recognition someone else just started is waited for, not taken as done", async () => {
+  const { pipeline, calls, state } = setup({
+    settings: { textRecognition: { autoOnImport: true } }, pending: [{ job_id: "import-a", status: "succeeded", new_assets: 4 }],
+  });
+  state.textBusy = true;
+  await pipeline.sweep();
+  assert.equal(state.pending.length, 1);
+  assert.equal(calls.marked.at(-1)[1].text, undefined);
+  state.textBusy = false;
+  await pipeline.sweep();
+  assert.equal(state.pending.length, 0);
 });
 
 test("an agent's import behind a running one is queued and starts when that one ends", async () => {

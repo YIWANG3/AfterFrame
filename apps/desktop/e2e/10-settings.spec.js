@@ -100,7 +100,7 @@ test("Photo Analysis holds each feature's model beside its switch; without a fac
   await expect(autoIndex).toHaveCount(1);
   await expect(autoIndex).toHaveAttribute("aria-checked", "false");
   await expect(autoIndex).toBeDisabled();
-  await expect(pane.getByRole("button", { name: "Start analysis" })).toBeDisabled();
+  await expect(ctx.window.getByTestId("people-analysis").getByRole("button", { name: "Start", exact: true })).toBeDisabled();
   const choose = ctx.window.getByRole("button", { name: "Choose model…" });
   await expect(ctx.window.getByRole("button", { name: "Choose model…", includeHidden: true })).toHaveCount(2);
   await expect(choose).toHaveCount(0);

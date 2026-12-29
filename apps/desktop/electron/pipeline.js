@@ -21,9 +21,10 @@
 //      asked for meanwhile are noted and started then (tasks.js
 //      deferUntilImportsEnd);
 //   3. follows up the imports that ended (succeeded, cancelled or failed)
-//      with photos they added: people (Settings → Photo Analysis "after import") and
-//      annotation (Settings → AI "after import", only the photos those
-//      imports added, not every photo of the library without a caption).
+//      with photos they added: people and text recognition (Settings → Photo
+//      Analysis "after import") and annotation (Settings → AI "after
+//      import"). The last two take only the photos those imports added, not
+//      every photo of the library without its text or a caption.
 //      What it did is written to the import's job row, so each import is
 //      followed up once, by whichever run of the app sees it end
 //      (db/import_followups.py).
@@ -37,6 +38,7 @@
 //   announce(jobId, jobType)  tells the windows a job started (catalog-changed "jobs")
 
 const PEOPLE = "people_index";
+const TEXT = "local_ocr";
 const SWEEP_EVERY_MS = 30_000;
 const SWEEP_SOON_MS = 250;
 
@@ -50,6 +52,7 @@ function createImportPipeline({
   semantic,
   readAppSettings,
   getCatalogPath,
+  readsText = ["darwin", "win32"].includes(process.platform),
   announce = () => {},
   filed = () => {},
   importFailed = () => {},
@@ -330,7 +333,7 @@ function createImportPipeline({
     else disarmTimer();
   }
 
-  // The ended imports' people scan and annotation. One scan covers them all
+  // The ended imports' people scan, text recognition and annotation. One scan covers them all
   // (it takes every photo not yet analyzed), once no import runs and no scan
   // is under way: a running one made its list when it started and won't see
   // these photos. One annotation job takes all their photos. What can't
@@ -346,6 +349,7 @@ function createImportPipeline({
       if (item.new_assets > 0) continue;
       const mark = marks.get(item.job_id);
       if (!item.followups.people) mark.people = "none";
+      if (!item.followups.text) mark.text = "none";
       if (!item.followups.annotation) mark.annotation = "none";
     }
 
@@ -367,6 +371,28 @@ function createImportPipeline({
         }
       }
       if (state) for (const item of forPeople) marks.get(item.job_id).people = state;
+    }
+
+    const forText = withPhotos.filter((item) => !item.followups.text);
+    if (forText.length) {
+      let state = null;
+      if (!settings.textRecognition?.autoOnImport || !readsText) {
+        state = "off";
+      } else if (!importing && !active.some((job) => job.job_type === TEXT)) {
+        try {
+          const started = await tasks.startLocalOcrTask({ importJobIds: forText.map((item) => item.job_id), auto: true }, check);
+          check();
+          if (!started?.busy) {
+            announce(started?.jobId, TEXT);
+            state = "started";
+          }
+        } catch (error) {
+          check();
+          log.warn?.("[pipeline] text recognition after import failed to start:", error?.message || error);
+          state = "failed";
+        }
+      }
+      if (state) for (const item of forText) marks.get(item.job_id).text = state;
     }
 
     check();
@@ -413,7 +439,7 @@ function createImportPipeline({
     let pendingLeft = false;
     for (const item of pending) {
       const mark = marks.get(item.job_id);
-      const done = Boolean((mark.people || item.followups.people) && (mark.annotation || item.followups.annotation));
+      const done = ["people", "text", "annotation"].every((kind) => mark[kind] || item.followups[kind]);
       if (!done) pendingLeft = true;
       if (!Object.keys(mark).length) continue;
       await commands.markImportFollowups(item.job_id, { ...mark, done });

@@ -46,8 +46,8 @@ test("Photo Analysis lists only supported models and leaves optional files untou
       await expect(pets).toHaveCount(0);
       await expect(w.getByTestId("depth-model")).toHaveCount(0);
     }
-    if (process.platform === "win32") await expect(w.getByTestId("ocr-model")).toContainText("RapidOCR");
-    if (process.platform === "darwin") await expect(w.getByTestId("vision-model")).toContainText("Apple Vision");
+    if (process.platform === "win32") await expect(w.getByTestId("text-analysis")).toContainText("RapidOCR");
+    if (process.platform === "darwin") await expect(w.getByTestId("text-analysis")).toContainText("Apple Vision");
     await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
     await expect(clip).toContainText("自然语言找图");
     const shots = process.env.AF_MODEL_SHOTS;
