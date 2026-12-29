@@ -1319,6 +1319,7 @@ async function stageRaw() {
 // where the file has it, and as near the file as a picture resampled twice is. `from`: what
 // it is drawn from. Each orientation is a photo of its own, none of it drawn whole yet.
 async function tightCropInEachOrientation(label, from) {
+  await wideStage(ctx.window); // its picture is chosen by the size it is shown at
   const upright = turnedUpright();
   for (let orientation = 1; orientation <= 8; orientation += 1) {
     const what = `${label}, orientation ${orientation}`;

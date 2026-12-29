@@ -11,7 +11,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, openTool, atCiWindow } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, openTool, atCiWindow, wideStage, layersPanelAsLaunched } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { mockupOf } = require("./helpers/document");
 
@@ -78,6 +78,8 @@ test.describe("Frame backgrounds made from the photo", () => {
     await openTool(window, "frame");
     await expect(window.locator("[data-frame-photo-bg]")).toBeVisible();
   });
+  test.afterEach(() => layersPanelAsLaunched(window));
+
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -808,6 +810,7 @@ test.describe("Frame backgrounds made from the photo", () => {
   }
 
   test("the file has the inner border the stage has: with a ratio, a turned photo, a hidden template, a camera", async () => {
+    await wideStage(window); // the line is read by its px
     await openPlain();
     const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
     await restyled(LINE, ({ board }) => { board.size = { ...board.size, pad, aspect: "4:5" }; });

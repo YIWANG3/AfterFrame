@@ -871,12 +871,14 @@ for (const [selected, key] of [["the photo", "photo"], ["nothing", "none"]]) {
     const before = await settled();
     const { historyLength, outputRect } = await rendered();
 
-    // Four notches, a frame between them. Every change of the canvas, as it comes:
-    // its place and size on screen ("style"), its pixels ("width" and "height").
+    // Four notches, a frame between them. Every change of the canvas, as it comes: its place
+    // and size on screen ("style"), its pixels ("width" and "height"), and when.
     const changes = await ctx.window.evaluate(async () => {
       const canvas = document.querySelector("canvas[data-frame-background]");
       const seen = [];
-      const observer = new MutationObserver((records) => seen.push([...new Set(records.map((r) => r.attributeName))]));
+      const observer = new MutationObserver((records) => seen.push({
+        names: [...new Set(records.map((r) => r.attributeName))], at: performance.now(),
+      }));
       observer.observe(canvas, { attributes: true, attributeFilter: ["style", "width", "height"] });
       const view = document.querySelector("[data-editor-viewport='true']");
       const { left, top, width, height } = view.getBoundingClientRect();
@@ -886,8 +888,8 @@ for (const [selected, key] of [["the photo", "photo"], ["nothing", "none"]]) {
         }));
         await new Promise((done) => { requestAnimationFrame(done); });
       }
-      const deadline = performance.now() + 5000;
-      while (!seen.some((names) => names.includes("width")) && performance.now() < deadline) {
+      const zoomed = performance.now();
+      while (!seen.some(({ names, at }) => names.includes("width") && at > zoomed) && performance.now() < zoomed + 5000) {
         await new Promise((done) => { setTimeout(done, 20); });
       }
       observer.disconnect();
@@ -896,10 +898,14 @@ for (const [selected, key] of [["the photo", "photo"], ["nothing", "none"]]) {
     const after = await settled();
     const zoomed = await rendered();
     expect(zoomed.outputRect.width).toBeGreaterThan(outputRect.width * 2);
-    const moved = changes.filter((names) => names.includes("style"));
-    expect(moved.length).toBeGreaterThan(0);
-    expect(moved.filter((names) => names.includes("width")), "drawn as it was moved").toEqual([]);
-    expect(changes.filter((names) => names.includes("width")).length).toBeGreaterThan(0);
+    // Moved first, stretched, and drawn once that has been still (150 ms: RESIZE_SETTLE_MS), at
+    // the end or, where a frame takes that long, between two notches. It may be put on its place
+    // in the same change: at rest its height is the export's at that width, a px from the
+    // stretched one at some.
+    const drawn = changes.flatMap(({ names, at }, i) => (names.includes("width")
+      ? [at - (changes.slice(0, i).findLast((change) => !change.names.includes("width"))?.at ?? at)] : []));
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(Math.min(...drawn), "drawn as it was moved").toBeGreaterThan(100);
     expect(after.key).toBe(before.key);
     expect(after.width).toBeGreaterThan(before.width);
     expect(Math.max(after.width, after.height)).toBeLessThanOrEqual(4096);

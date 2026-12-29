@@ -182,13 +182,22 @@ const answerDialog = (file = null) => ctx.app.evaluate(({ dialog }, answer) => {
 }, file);
 const offeredNames = async () => (await ctx.app.evaluate(() => globalThis.offered)).map((file) => path.basename(file));
 
-// What the stage shows of the artboard, on a grid of points, nothing selected.
+// What the stage shows of the artboard, nothing selected: the mean of each cell of 20 by 16.
+// Not single px: a text's strokes are on whole px, live and in the new file a px or two apart at
+// some sizes of the stage (184 #7), and a px on the edge of one says nothing.
 async function stageNow() {
   await openTool(ctx.window, "none");
   await call("waitForRender");
   await ctx.window.waitForTimeout(400); // the sharp raster comes once the edit is at rest
   const at = await captureComposed(ctx.app, ctx.window);
-  return [...Array(20 * 16).keys()].map((i) => at(((i % 20) + 0.5) / 20, (Math.floor(i / 20) + 0.5) / 16));
+  const { width, height } = await call("getArtboard");
+  const sums = [...Array(20 * 16)].map(() => [0, 0, 0, 0]);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const sum = sums[Math.floor((20 * x) / width) + 20 * Math.floor((16 * y) / height)];
+    at((x + 0.5) / width, (y + 0.5) / height).forEach((value, c) => { sum[c] += value; });
+    sum[3] += 1;
+  }
+  return sums.map(([r, g, b, n]) => [r / n, g / n, b / n]);
 }
 const mostApart = (a, b) => Math.max(...a.map((rgb, i) => Math.max(...rgb.map((value, c) => Math.abs(value - b[i][c])))));
 
@@ -251,6 +260,7 @@ test("a photo with a crop, a LUT and a text becomes a file of its own, under the
   // The photo whole and plain, and the frame the very one there was.
   expect(photoNode(doc)).toMatchObject({ adjustments: [], geometry: { angle: 0, crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 } } });
   expect(doc.artboards[0].children.filter(({ id }) => id !== "photo")).toEqual(before.doc.artboards[0].children.filter(({ id }) => id !== "photo"));
+  // (In CI's window on a Mac 5, the text a px off; 33 without it.)
   expect(mostApart(before.stage, await stageNow())).toBeLessThanOrEqual(12);
   const isSaved = gridDiff(wasSaved, await readRaw(await saved()));
   expect(isSaved.mean).toBeLessThan(1);

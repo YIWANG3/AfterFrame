@@ -559,6 +559,7 @@ async function savedMagenta(name) {
 // (attached; 159); one of the user's own on an artboard with margins is the artboard's.
 for (const how of ["attached to the photo", "on the artboard"]) {
   test(`4: a text ${how}, dragged wholly off the artboard, is seen on the stage and is in no file`, async () => {
+    await wideStage(ctx.window); // its px are counted
     await open(photos.tall);
     const onBoard = how === "on the artboard";
     if (onBoard) {
@@ -613,6 +614,7 @@ for (const how of ["attached to the photo", "on the artboard"]) {
 // layer canvas cut it at the artboard's edge (none of it seen past it).
 test("4b: a text behind the subject dragged half off the artboard, then wholly, is seen off it on the stage and is in no file", async () => {
   test.setTimeout(90_000);
+  await wideStage(ctx.window); // its px are counted
   await open(photos.tall);
   await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
   await putLayers([text("behind-off", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, occlusion: 0.5 })]);
@@ -721,6 +723,7 @@ const MARGIN_OF_BOX = 0.15;
 
 test("6: a handwriting on the artboard is hit where its ink is", async () => {
   test.setTimeout(90_000);
+  await wideStage(ctx.window); // its strokes' thin ends are seen by their px
   await open(photos.paper, "artboard");
   await backdoor("setPad", { bottom: 0.3 });
   await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.3);
@@ -2789,9 +2792,12 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
   await settle();
   const hit = await hitBox(id);
   // The words the save's plan draws, in the hit box, and where the stage has its words:
-  // the model's ink (#1a1a1a), not the lens's (#9a9a9a) where the camera has one, on the
-  // bar's white, a css px in from the artboard's edge (the stage round it is dark).
-  const isInk = darkerThan(255, 160);
+  // the model's ink (#1a1a1a) on the bar's white, a css px in from the artboard's edge (the
+  // stage round it is dark), and no lens's, which would be ink too (#6e6e6e): the photo has
+  // none. Its faint strokes too: at 160 the last letter, a thin one at DPR 1, was read on the
+  // plan and not on the stage at some widths, 3 css px of it; at 110 both end where it does.
+  expect((await state()).artboardLayers.map(({ element }) => element), "no lens's words under them").not.toContain("lens");
+  const isInk = darkerThan(255, 110);
   const grown = { x: hit.x - HANG - 4, y: hit.y - HANG - 4, width: hit.width + 2 * (HANG + 4), height: hit.height + 2 * (HANG + 4) };
   const [x0, y0] = [Math.max(grown.x, board.left + 1), Math.max(grown.y, board.top + 1)];
   const area = {

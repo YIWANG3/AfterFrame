@@ -301,7 +301,11 @@ test("Escape in the middle of a drag leaves Split alone, one gone into and one t
   // Narrower than the artboard, so that it moves (two 3:4 panels are all of its width).
   await ctx.window.getByRole("button", { name: "9:16", exact: true }).click();
   await expect.poll(async () => (await split()).aspectKey).toBe("9:16");
-  await escapeWhileHeld(await holdRegion());
+  // Let go of where it was taken: a narrow artboard has little room for it, and it is taken
+  // to the right again below.
+  const taken = await holdRegion();
+  await escapeWhileHeld(taken);
+  await ctx.window.mouse.move(taken.x, taken.y, { steps: 6 });
   await ctx.window.mouse.up();
 
   // A panel of it opens in Split.
