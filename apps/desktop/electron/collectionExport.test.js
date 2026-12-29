@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { collectionExporter } = require("./collectionExport");
 
-function fixture(t, options = {}) {
+function fixture(t, { fileLocation = async () => null, ...options } = {}) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "af-tree-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const catalog = path.join(root, "Work.afcatalog");
@@ -20,7 +20,7 @@ function fixture(t, options = {}) {
   };
   const nodes = [{ id: "root", parent: null, name: "Trip", photos: [photo("a.jpg")] }];
   const state = { currentCatalogPath: catalog };
-  const exporter = collectionExporter({ getCatalogState: () => state, commands: { collectionTree: async () => nodes }, ...options });
+  const exporter = collectionExporter({ getCatalogState: () => state, commands: { collectionTree: async () => nodes, fileLocation }, ...options });
   const event = { sender: {} };
   const plan = (folder = out, preset) => exporter.plan(event, { folder, collectionId: "root", preset });
   const write = (id, row) => exporter.write(event, id, row);
@@ -74,7 +74,10 @@ test("a newly occupied target, changed catalog or replaced parent cannot redirec
 
 test("a beside-source preset waits for confirmation, renders a standalone RAW and keeps video intact", async (t) => {
   const saved = [];
+  // Where the user put the RAW goes with it, asked by its own path and not its rendition's.
+  const gps = { latitude: 35.01, longitude: 135.77 };
   const { plan, write, nodes, photo, root } = fixture(t, {
+    fileLocation: async (file) => (file.endsWith("mountain.dng") ? gps : null),
     rawEditSource: async (options) => ({ path: options.path + ".full" }),
     processAndSave: async (options) => saved.push(options),
   });
@@ -87,7 +90,7 @@ test("a beside-source preset waits for confirmation, renders a standalone RAW an
   assert.ok(!fs.existsSync(folder));
   for (const i of rows.keys()) assert.equal(await write(id, i), null);
   assert.deepEqual(saved, [{
-    sourcePath: raw.path + ".full", metadataPath: raw.path, quality: 87, unique: true, exactName: true,
+    sourcePath: raw.path + ".full", metadataPath: raw.path, gps, quality: 87, unique: true, exactName: true,
     savePath: path.join(folder, "Trip", "mountain.jpg"),
   }]);
   assert.equal(fs.readFileSync(path.join(folder, "Trip", "clip.mp4"), "utf8"), "clip.mp4");

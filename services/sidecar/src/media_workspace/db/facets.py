@@ -56,11 +56,9 @@ def _geo_filter_clause(geo: object) -> tuple[str, list[object]] | None:
     viewport crosses the antimeridian (west > east) the longitude test is
     split into two ranges. place mode (Phase 2 UI) matches place_id.
 
-    Matches against the asset's EFFECTIVE location: the paired RAW's
-    (registry.raw_asset_id) first, or — only when no paired RAW has one — the
-    image's own row. RAW is the authoritative capture metadata; same order as
-    list_map_points and the Inspector's rawMeta-first GPS display. (Phase 3
-    note: a future 'manual' source on the image row must win over RAW exif.)
+    Matches against the asset's EFFECTIVE location (_LOCATION_OWNER): one the
+    user set on the image, else the paired RAW's (registry.raw_asset_id), else
+    the image's own row. Same order as list_map_points.
     """
     if not isinstance(geo, dict):
         return None
@@ -106,25 +104,10 @@ def _geo_filter_clause(geo: object) -> tuple[str, list[object]] | None:
     else:
         return None
 
-    clause = f"""(
-        EXISTS (
-            SELECT 1 FROM image_lookup_registry reg
-            JOIN asset_locations loc ON loc.asset_id = reg.raw_asset_id
-            WHERE reg.image_asset_id = assets.asset_id AND {location_conditions}
-        )
-        OR (
-            NOT EXISTS (
-                SELECT 1 FROM image_lookup_registry reg2
-                JOIN asset_locations raw_loc ON raw_loc.asset_id = reg2.raw_asset_id
-                WHERE reg2.image_asset_id = assets.asset_id
-            )
-            AND EXISTS (
-                SELECT 1 FROM asset_locations loc
-                WHERE loc.asset_id = assets.asset_id AND {location_conditions}
-            )
-        )
+    clause = f"""EXISTS (
+        SELECT 1 FROM asset_locations loc WHERE loc.asset_id = {_LOCATION_OWNER} AND {location_conditions}
     )"""
-    return clause, [*location_params, *location_params]
+    return clause, location_params
 
 
 
@@ -504,10 +487,12 @@ def _in_folder(filters: dict) -> list[Clause]:
     return [folder_clause(path, descendants)]
 
 
-# The asset whose location row counts for a photo: the paired RAW's when it has
-# one, else the photo's own (the same RAW-first rule as _geo_filter_clause, the
-# map and the Inspector).
+# The asset whose location row counts for a photo: the photo itself where the
+# user set its location, else the paired RAW when it has one, else the photo
+# (the same rule as the map and the Inspector, locations._RAW_LOCATES).
 _LOCATION_OWNER = """COALESCE(
+    (SELECT own_loc.asset_id FROM asset_locations own_loc
+     WHERE own_loc.asset_id = assets.asset_id AND own_loc.source = 'manual'),
     (SELECT reg.raw_asset_id FROM image_lookup_registry reg
      JOIN asset_locations raw_loc ON raw_loc.asset_id = reg.raw_asset_id
      WHERE reg.image_asset_id = assets.asset_id LIMIT 1),
@@ -535,15 +520,14 @@ def _location_source(filters: dict) -> list[Clause]:
     return [("(" + " OR ".join(parts) + ")", params)]
 
 
-def _color(filters: dict) -> list[Clause]:
-    """Photos that have a swatch within a Lab distance of any asked colour.
-    `color` is one hex or a list (any of them); `color_tolerance` names how
-    far is still the same colour."""
+def _color_swatches(filters: dict) -> Clause | None:
+    """Which of a photo's swatches (`c`) are one of the asked colours: within a
+    Lab distance of any of them."""
     from ..colors import DEFAULT_TOLERANCE, MATCH_MIN_SHARE, TOLERANCES, lab_of, parse_hex
 
     targets = [rgb for rgb in (parse_hex(v) for v in _values(filters.get("color"))) if rgb is not None]
     if not targets:
-        return []
+        return None
     radius = TOLERANCES.get(str(filters.get("color_tolerance") or DEFAULT_TOLERANCE), TOLERANCES[DEFAULT_TOLERANCE])
     parts: list[str] = []
     params: list[object] = []
@@ -551,11 +535,47 @@ def _color(filters: dict) -> list[Clause]:
         lab_l, lab_a, lab_b = lab_of(*rgb)
         parts.append("((c.l - ?) * (c.l - ?) + (c.a - ?) * (c.a - ?) + (c.b - ?) * (c.b - ?)) <= ?")
         params.extend([lab_l, lab_l, lab_a, lab_a, lab_b, lab_b, radius * radius])
-    return [(
-        f"EXISTS (SELECT 1 FROM asset_colors c WHERE c.asset_id = assets.asset_id AND c.share >= {MATCH_MIN_SHARE} "
-        f"AND ({' OR '.join(parts)}))",
+    return (
+        f"FROM asset_colors c WHERE c.asset_id = assets.asset_id AND c.share >= {MATCH_MIN_SHARE} "
+        f"AND ({' OR '.join(parts)})",
         params,
-    )]
+    )
+
+
+def _color(filters: dict) -> list[Clause]:
+    """Photos that have a swatch near any asked colour. `color` is one hex or a
+    list (any of them); `color_tolerance` names how far is still the same
+    colour. `color_share_min` (0 to 1) asks for more than a swatch: the
+    matching ones together cover that much of the picture."""
+    swatches = _color_swatches(filters)
+    if swatches is None:
+        return []
+    source, params = swatches
+    least = _share(filters.get("color_share_min"))
+    if least <= 0:
+        return [(f"EXISTS (SELECT 1 {source})", params)]
+    return [(f"(SELECT TOTAL(c.share) {source}) >= ?", [*params, least])]
+
+
+def _share(raw: object) -> float:
+    """A share of the picture, 0 to 1; anything else asks for nothing."""
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    return min(value, 1.0) if value > 0 else 0.0
+
+
+def color_share_column(filters: dict | None) -> Clause:
+    """How much of each photo the asked colours cover, as one more SELECT
+    column. Nothing while no colour is asked for, or "not this colour" is."""
+    if not filters or "color" in {str(name) for name in _values(filters.get(EXCLUDE_KEY))}:
+        return "", []
+    swatches = _color_swatches(filters)
+    if swatches is None:
+        return "", []
+    source, params = swatches
+    return f", (SELECT TOTAL(c.share) {source}) AS color_share", params
 
 
 def _place_facet(name: str, column: str, *, upper: bool = False) -> Facet:
@@ -655,7 +675,7 @@ FACETS: tuple[Facet, ...] = (
     Facet("location_source", ("location_source",), _location_source),
     _place_facet("country", "country_code", upper=True),
     _place_facet("city", "city_en"),
-    Facet("color", ("color", "color_tolerance"), _color, modifiers=("color_tolerance",)),
+    Facet("color", ("color", "color_tolerance", "color_share_min"), _color, modifiers=("color_tolerance", "color_share_min")),
     # The description as shown: the user's, else the AI's caption.
     _contains_facet("caption_contains", "CASE WHEN assets.user_description IS NOT NULL THEN assets.user_description ELSE (SELECT ann.caption FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id) END"),
     _contains_facet("ocr_contains", "(SELECT ann.detected_text FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id)", LOCAL_TEXT_SQL),

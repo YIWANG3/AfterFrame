@@ -263,6 +263,7 @@ function createAppShell({
         label: t("menu.view"),
         submenu: [
           { label: t("menu.refresh"), accelerator: keys("view:refresh"), click: () => sendMenuAction("view:refresh") },
+          { label: t("menu.toggleSidebar"), accelerator: keys("view:toggle-sidebar"), click: () => sendMenuAction("view:toggle-sidebar") },
           { label: t("menu.toggleTheme"), click: () => sendMenuAction("view:toggle-theme") },
           { type: "separator" },
           // The picture in front, which the renderer knows (App.jsx, zoomPictures).

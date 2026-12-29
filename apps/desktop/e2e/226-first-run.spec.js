@@ -280,7 +280,7 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
       dialog.showSaveDialog = async () => ({ canceled: false, filePath });
     }, path.join(userDataDir, "My Photos.afcatalog"));
     await button(w, "Create My Library").click();
-    await expect(w.getByText("My Photos.afcatalog", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(w.getByTestId("library-switcher")).toContainText("My Photos", { timeout: 30_000 });
     await expect(w.getByRole("region", { name: "Quick tour" })).toHaveCount(0);
     await expect(button(w, "Quick tour")).toHaveCount(0);
     await expect(w.locator("[data-tour-spotlight]")).toHaveCount(0);

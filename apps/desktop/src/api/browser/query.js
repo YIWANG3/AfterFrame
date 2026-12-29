@@ -65,10 +65,10 @@ export const FACET_OWN_KEYS = {
   capture_time: ["date_from", "date_to", "date_within_days"], rating: ["rating_min", "rating_max"], flag: ["flag"],
   orientation: ["orientation"], asset_type: ["asset_type"], tag: ["tag", "tag_match"], tag_group: ["tag_group"], extension: ["extension"],
   people: ["people"], annotated: ["annotated"], has_raw: ["has_raw"], missing: ["missing"], person_group: ["person_group"], location_source: ["location_source"],
-  country: ["country"], city: ["city"], color: ["color", "color_tolerance"], caption_contains: ["caption_contains"],
+  country: ["country"], city: ["city"], color: ["color", "color_tolerance", "color_share_min"], caption_contains: ["caption_contains"],
   ocr_contains: ["ocr_contains"], path_contains: ["path_contains"], name_contains: ["name_contains"], geo: ["geo"], in_collection: ["in_collection"],
 };
-const FILTER_MODIFIERS = new Set(["tag_match", "color_tolerance", "exclude"]);
+const FILTER_MODIFIERS = new Set(["tag_match", "color_tolerance", "color_share_min", "exclude"]);
 const holdsCondition = (filters) => Object.entries(filters).some(([key, value]) => key !== "any_of" && !FILTER_MODIFIERS.has(key) && facetValues(value).length > 0);
 
 // `exclude` flips the facets it names (a photo without the value is not a

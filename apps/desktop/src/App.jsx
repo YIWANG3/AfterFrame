@@ -30,7 +30,10 @@ import usePickList from "./hooks/usePickList";
 import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
+import CollectionPockets from "./components/CollectionPockets";
 import Sidebar from "./components/Sidebar";
+import SidebarToggle from "./components/SidebarToggle";
+import { useSidebarPanes } from "./components/sidebarSlide";
 import Toolbar, { DISPLAY_MODE_KEYS } from "./components/Toolbar";
 import Gallery from "./components/Gallery";
 import Inspector from "./components/Inspector";
@@ -39,6 +42,7 @@ import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
 import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
+import usePhotoLocation from "./hooks/usePhotoLocation";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
 import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
@@ -80,6 +84,7 @@ import { useCopySmallImage } from "./hooks/useCopySmallImage";
 import CornerCards from "./components/CornerCards";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
+import LocationDialog from "./components/LocationDialog";
 import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
@@ -606,6 +611,8 @@ export default function App() {
 
   const [dropActive, setDropActive] = useState(false);
   const { annotate: runAnnotation, request: labelRequest, dismiss: dismissLabels } = useAnnotationJob(activeCatalogPath);
+  const canSetLocation = api.has("setAssetLocations");
+  const photoLocation = usePhotoLocation({ workspaceRef, pushToast });
   const canReadText = api.has("startLocalOcr") && ["darwin", "win32"].includes(api.platform);
   const textJob = workspace.jobs.find((job) => job.jobType === "local_ocr");
   const pausedTextJob = textJob?.status === "paused" ? textJob.jobId : null;
@@ -1206,13 +1213,20 @@ export default function App() {
   // On a small screen there is no room beside the gallery for it either.
   const inspectorHidden = compact || viewMode === "folders" || viewMode === "tags" || viewMode === "stats";
   const layoutStyle = {
-    gridTemplateColumns: compact ? "minmax(0, 1fr)" : [
-      `${workspace.sidebarWidth}px`,
+    // Beside a sidebar the columns are sidebarSlide.js's to write.
+    ...(compact ? { gridTemplateColumns: "minmax(0, 1fr)" } : null),
+    gridTemplateRows: "minmax(0, 1fr)",
+    "--sidebar": `${workspace.sidebarWidth}px`,
+  };
+  const panesRef = useRef(null);
+  useSidebarPanes(panesRef, {
+    width: workspace.sidebarWidth,
+    columns: compact ? null : (sidebar) => [
+      `${sidebar}px`,
       "minmax(0, 1fr)",
       ...(inspectorHidden ? [] : [`${workspace.inspectorWidth}px`]),
     ].join(" "),
-    gridTemplateRows: "minmax(0, 1fr)",
-  };
+  });
 
   function openLightboxForItem(assetId) {
     if (!assetId) return;
@@ -2024,6 +2038,8 @@ export default function App() {
     onPeopleChanged: () => workspace.reloadDetail?.(),
     onJumpToLocation: mapDrawer.jumpToAssetLocation,
     onLocationChanged: () => workspace.bumpCatalogRevision(),
+    onSetLocation: canSetLocation ? photoLocation.open : undefined,
+    onClearLocation: canSetLocation ? photoLocation.clear : undefined,
     pushToast,
     onTagFilter: (tag) => {
       if (!tag) return;
@@ -2054,12 +2070,13 @@ export default function App() {
           onSkip={() => setSetupComplete(true)}
         />
       ) : (
-      <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
+      <div ref={panesRef} className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
         {compact ? (
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
         ) : null}
         <Sidebar
           info={workspace.info}
+          library={api.has("catalogHistory") ? { onSwitch: workspace.switchCatalog, onCreate: handleCreateCatalog, onOpen: workspace.openCatalog } : null}
           summary={workspace.summary}
           status={workspace.status}
           setStatus={(next) => {
@@ -2471,6 +2488,7 @@ export default function App() {
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
                   onFlag={(flag, ids) => applyFlag(flag, { ids })}
                   onAddTags={openTagDialog}
+                  onSetLocation={canSetLocation ? photoLocation.open : undefined}
                   onRemoveTags={(ids) => openTagDialog(ids, "remove")}
                   onFindSimilar={api.has("findSimilar") ? findSimilar : undefined}
                   onShowInAllAssets={workspace.narrowed ? showInAllAssets : undefined}
@@ -2486,6 +2504,10 @@ export default function App() {
                   onRemove={currentItems.length ? () => missingFiles.remove(missingTargets()) : undefined}
                 />
               ) : null}
+              {compact ? null : (
+                <CollectionPockets collections={workspace.collections} activeCollectionId={workspace.activeCollectionId}
+                  photoOf={(id) => itemById.get(id)} onAdd={workspace.dropIntoCollection} />
+              )}
               {dropActive && (
                 <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-app/85 backdrop-blur-sm">
                   <div className="rounded-xl border-2 border-dashed border-[rgb(var(--accent-color))] bg-chrome/90 px-8 py-6 text-center shadow-overlay">
@@ -2512,11 +2534,12 @@ export default function App() {
           <Inspector {...inspectorProps} />
         )}
 
+        {!compact && <SidebarToggle />}
         {!compact && (
           <div
             data-value={workspace.sidebarWidth}
             onMouseDown={resizeSidebar}
-            className="pane-resize-handle absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
+            className="pane-resize-handle sidebar-resize absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
             style={{ left: `${workspace.sidebarWidth}px` }}
           />
         )}
@@ -2617,6 +2640,14 @@ export default function App() {
           mode={tagDialog.mode}
           onApply={applyBatchTags}
           onClose={() => setTagDialog(null)}
+        />
+      )}
+      {photoLocation.assetIds && (
+        <LocationDialog
+          assetIds={photoLocation.assetIds}
+          onPlace={(place, options) => photoLocation.place(photoLocation.assetIds, place, options)}
+          onClear={() => photoLocation.clear(photoLocation.assetIds)}
+          onClose={photoLocation.close}
         />
       )}
       {jumpCatalog && (

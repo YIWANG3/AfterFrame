@@ -250,7 +250,15 @@
     "dropFlatten": "全部放进一个合集",
     "dropKeepSubfolders": "按子文件夹分组"
   },
+  "pockets": {
+    "all": "全部",
+    "count_other": "{{count}} 个合集",
+    "filter": "筛选合集",
+    "none": "没有这个合集"
+  },
   "sidebar": {
+    "hide": "隐藏侧栏",
+    "show": "显示侧栏",
     "open": "打开侧栏",
     "reorderHint": "拖拽排序 · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "选择“自定义顺序”后可拖拽排序",
@@ -284,10 +292,18 @@
     "noCatalog": "尚未创建图库",
     "noCatalogHint": "新建或打开一个图库开始",
     "noAssets": "尚未索引任何素材",
-    "subcollections": "子合集",
-    "noPhotosHere": "这里没有照片",
     "assetsCount_other": "{{count}} 个素材",
     "updated": "更新于 {{time}}",
+    "library": {
+      "title": "图库",
+      "count_other": "{{count}} 个素材",
+      "opening": "正在打开…",
+      "reveal": "在访达中显示",
+      "missing": "找不到，点这里重新定位",
+      "new": "新建",
+      "open": "打开…",
+      "all": "全部…"
+    },
     "webLibrary": "浏览器图库",
     "webWelcomeHint": "浏览示例照片，或拖入自己的照片",
     "smartCollections": "智能合集",
@@ -554,6 +570,7 @@
     "colorHexPlaceholder": "输入色号，如 #3A7BD5",
     "colorAdd": "添加",
     "colorRemove": "移除 {{hex}}",
+    "colorShare": "至少占画面",
     "colorTolerance": {
       "strict": "严格",
       "normal": "普通",
@@ -770,6 +787,8 @@
     "missing": "原音频文件离线或缺失。"
   },
   "gallery": {
+    "subcollections": "子合集",
+    "noPhotosHere": "这里没有照片",
     "loading": "加载中…",
     "noPreview": "无预览",
     "previewPending": "正在准备预览…",
@@ -784,6 +803,7 @@
     "offline": "未连接",
     "offlineTip": "这张照片所在的硬盘或网络共享没有连接",
     "rawPair": "JPG+RAW",
+    "colorShare": "占 {{share}}%",
     "rawPairTip": "和同名 RAW 合并为一张",
     "hasPerson": "包含已检测到的人脸",
     "menu": {
@@ -818,11 +838,34 @@
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…",
+      "setLocation": "设置位置…",
       "unlinkRaw": "解绑 RAW",
       "unlinkRaws_other": "解绑 {{count}} 张照片的 RAW",
       "rematchRaw": "重新匹配 RAW",
       "rematchRaws_other": "为 {{count}} 张照片重新匹配 RAW"
     }
+  },
+  "setLocation": {
+    "title_one": "设置 {{count}} 张照片的位置",
+    "title_other": "设置 {{count}} 张照片的位置",
+    "placeholder": "城市、景点或坐标",
+    "results": "地点",
+    "near": "近{{place}}",
+    "nothing": "没有找到这个地点",
+    "skipGps_one": "跳过已有 GPS 的 {{count}} 张",
+    "skipGps_other": "跳过已有 GPS 的 {{count}} 张",
+    "clear": "清除位置",
+    "cancel": "取消",
+    "apply": "设置",
+    "done_one": "已将 {{count}} 张照片的位置设为{{place}}",
+    "done_other": "已将 {{count}} 张照片的位置设为{{place}}",
+    "kept_one": "{{count}} 张已有 GPS，保持不变",
+    "kept_other": "{{count}} 张已有 GPS，保持不变",
+    "cleared_one": "已清除 {{count}} 张照片的位置",
+    "cleared_other": "已清除 {{count}} 张照片的位置",
+    "undo": "撤销",
+    "undone": "已撤销位置更改",
+    "failed": "无法更改位置"
   },
   "map": {
     "loading": "正在加载地图…",
@@ -834,6 +877,8 @@
       "region": "地区",
       "city": "城市"
     },
+    "satellite": "卫星",
+    "legal": "Apple 地图法律声明",
     "noLocation": "这张照片没有可定位的坐标"
   },
   "flag": {

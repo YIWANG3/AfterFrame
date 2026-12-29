@@ -45,6 +45,16 @@ function desktopCapabilities(platform, { hasHelper = () => true, osRelease = os.
 
 /** Those of this computer, by the helpers that are in `nativeBin`: the one answer the
  *  renderer opens an edit by (main.js) and an agent's recipe is refused by (mcp/server.js). */
-const capabilitiesHere = (platform, nativeBin) => desktopCapabilities(platform, { hasHelper: (name) => fs.existsSync(path.join(nativeBin, name)) });
+const capabilitiesHere = (platform, nativeBin) => ({
+  ...desktopCapabilities(platform, { hasHelper: (name) => fs.existsSync(path.join(nativeBin, name)) }),
+  ...onlineMapHere(process.env.AFTERFRAME_ONLINE_MAP),
+});
+
+// AFTERFRAME_ONLINE_MAP=off keeps the map off the network, for the specs that
+// are not about it (e2e/helpers/app.js); =openfreemap uses that one on a Mac too.
+function onlineMapHere(value) {
+  if (value === "off") return { onlineMap: false };
+  return value === "openfreemap" ? { onlineMap: value } : {};
+}
 
 module.exports = { desktopCapabilities, capabilitiesHere, MAC_HELPERS };

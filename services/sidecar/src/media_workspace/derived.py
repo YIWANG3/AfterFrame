@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import Image, ImageOps
+from PIL import ExifTags, Image, ImageOps
 
 from . import formats
 from .catalog import CatalogPaths
@@ -25,6 +25,7 @@ from .db import (
     attach_asset_to_resource_set,
     drop_edit_recipe,
     get_resource_set_for_asset,
+    manual_location_of_file,
     mark_previews_stale,
     reassign_asset_to_resource_set,
     set_display_shape,
@@ -329,6 +330,23 @@ def _unique_dest(dest_dir: Path, stem: str, suffix: str) -> Path:
     return candidate
 
 
+def _exif_with_position(image: Image.Image, latitude: float, longitude: float) -> bytes:
+    """The photo's EXIF with this for its GPS, whatever its own was of."""
+    def degrees(value: float) -> tuple[float, float, float]:
+        minutes, seconds = divmod(round(abs(value) * 3600, 4), 60)
+        whole, minutes = divmod(minutes, 60)
+        return whole, minutes, round(seconds, 4)
+
+    exif = image.getexif()
+    gps = exif.get_ifd(ExifTags.IFD.GPSInfo)
+    gps.clear()
+    gps.update({
+        ExifTags.GPS.GPSLatitudeRef: "S" if latitude < 0 else "N", ExifTags.GPS.GPSLatitude: degrees(latitude),
+        ExifTags.GPS.GPSLongitudeRef: "W" if longitude < 0 else "E", ExifTags.GPS.GPSLongitude: degrees(longitude),
+    })
+    return exif.tobytes()
+
+
 def export_assets_to_dir(
     connection,
     asset_ids: list[str],
@@ -339,7 +357,8 @@ def export_assets_to_dir(
 ) -> list[dict]:
     """Copy assets out of the library, optionally resizing/transcoding.
 
-    Pure file operation — writes nothing to the catalog.
+    Pure file operation — writes nothing to the catalog. A copy that is encoded
+    anew says where the user put the photo; one that isn't is the file as it is.
     """
     dest_dir = dest_dir.expanduser().resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -362,6 +381,9 @@ def export_assets_to_dir(
             with Image.open(src) as source:
                 im = ImageOps.exif_transpose(source)
                 exif_bytes = im.info.get("exif")
+                position = manual_location_of_file(connection, str(src))
+                if position:
+                    exif_bytes = _exif_with_position(im, position["latitude"], position["longitude"])
                 if max_edge and max(im.size) > max_edge:
                     im.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
                 _save_image(im, dest, exif_bytes=exif_bytes, quality=quality)

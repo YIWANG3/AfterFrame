@@ -273,7 +273,16 @@
     "dropFlatten": "Put Everything in One Collection",
     "dropKeepSubfolders": "Group by Subfolder"
   },
+  "pockets": {
+    "all": "All",
+    "count_one": "{{count}} collection",
+    "count_other": "{{count}} collections",
+    "filter": "Filter collections",
+    "none": "No collection by that name"
+  },
   "sidebar": {
+    "hide": "Hide Sidebar",
+    "show": "Show Sidebar",
     "open": "Open sidebar",
     "reorderHint": "Drag to reorder · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "Choose Custom order to drag collections",
@@ -308,11 +317,20 @@
     "noCatalog": "No catalog yet",
     "noCatalogHint": "Create or open a catalog to begin",
     "noAssets": "No indexed assets yet",
-    "subcollections": "Collections inside",
-    "noPhotosHere": "No photos here",
     "assetsCount_one": "{{count}} asset",
     "assetsCount_other": "{{count}} assets",
     "updated": "updated {{time}}",
+    "library": {
+      "title": "Library",
+      "count_one": "{{count}} item",
+      "count_other": "{{count}} items",
+      "opening": "Opening…",
+      "reveal": "Show in Finder",
+      "missing": "Not found. Click to locate it",
+      "new": "New",
+      "open": "Open…",
+      "all": "All…"
+    },
     "webLibrary": "Browser Library",
     "webWelcomeHint": "Browse sample photos or drag in your own",
     "smartCollections": "Smart collections",
@@ -595,6 +613,7 @@
     "colorHexPlaceholder": "Hex, e.g. #3A7BD5",
     "colorAdd": "Add",
     "colorRemove": "Remove {{hex}}",
+    "colorShare": "Covers at least",
     "colorTolerance": {
       "strict": "Strict",
       "normal": "Normal",
@@ -812,6 +831,8 @@
     "missing": "The original audio file is offline or missing."
   },
   "gallery": {
+    "subcollections": "Collections inside",
+    "noPhotosHere": "No photos here",
     "loading": "Loading…",
     "noPreview": "No preview",
     "previewPending": "Preparing preview…",
@@ -826,6 +847,7 @@
     "offline": "Not connected",
     "offlineTip": "The drive or network share this photo is on isn't connected",
     "rawPair": "JPG+RAW",
+    "colorShare": "{{share}}%",
     "rawPairTip": "Shown together with its RAW",
     "hasPerson": "Contains a detected face",
     "menu": {
@@ -860,6 +882,7 @@
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
       "removeTags_other": "Remove Tags…",
+      "setLocation": "Set Location…",
       "unlinkRaw": "Unlink RAW",
       "unlinkRaws_one": "Unlink {{count}} Photo from Its RAW",
       "unlinkRaws_other": "Unlink {{count}} Photos from Their RAWs",
@@ -867,6 +890,28 @@
       "rematchRaws_one": "Match RAW Again for {{count}} Photo",
       "rematchRaws_other": "Match RAWs Again for {{count}} Photos"
     }
+  },
+  "setLocation": {
+    "title_one": "Set Location of {{count}} Photo",
+    "title_other": "Set Location of {{count}} Photos",
+    "placeholder": "City, landmark or coordinates",
+    "results": "Places",
+    "near": "near {{place}}",
+    "nothing": "No place by that name",
+    "skipGps_one": "Skip the {{count}} with GPS",
+    "skipGps_other": "Skip the {{count}} with GPS",
+    "clear": "Clear Location",
+    "cancel": "Cancel",
+    "apply": "Set",
+    "done_one": "{{count}} photo set to {{place}}",
+    "done_other": "{{count}} photos set to {{place}}",
+    "kept_one": "{{count}} with GPS left as it was",
+    "kept_other": "{{count}} with GPS left as they were",
+    "cleared_one": "Location cleared from {{count}} photo",
+    "cleared_other": "Location cleared from {{count}} photos",
+    "undo": "Undo",
+    "undone": "Location change undone",
+    "failed": "Couldn't change the location"
   },
   "map": {
     "loading": "Loading map…",
@@ -878,6 +923,8 @@
       "region": "Region",
       "city": "City"
     },
+    "satellite": "Satellite",
+    "legal": "Apple Maps legal notices",
     "noLocation": "No mappable location for this photo"
   },
   "flag": {

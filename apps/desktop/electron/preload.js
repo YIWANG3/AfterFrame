@@ -117,9 +117,13 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
   getMediaServerPort: () => { try { return ipcRenderer.sendSync("app:get-media-port"); } catch { return 0; } },
   // i18n: synchronous so the first render is already in the right language.
   getInitialLocale: () => { try { return ipcRenderer.sendSync("app:get-locale"); } catch { return "en"; } },
+  // Apple's map behind the photo map: "drawn" | "failed" (electron/ipc/nativeMap.js).
+  onNativeMap: (cb) => { const h = (_e, what) => cb(what); ipcRenderer.on("app:native-map-event", h); return () => ipcRenderer.removeListener("app:native-map-event", h); },
   onUiScale: (cb) => { const h = (_e, scale) => cb(Number(scale)); ipcRenderer.on("app:ui-scale", h); return () => ipcRenderer.removeListener("app:ui-scale", h); },
   // electron/updater.js pushes its state on every change.
   onUpdateChanged: (cb) => { const h = (_e, state) => cb(state); ipcRenderer.on("app:update-changed", h); return () => ipcRenderer.removeListener("app:update-changed", h); },
+  // Two fingers on a Mac's trackpad (electron/trackpad.js): (phase, natural).
+  onTrackpad: (cb) => { const h = (_e, phase, natural) => cb(phase, natural); ipcRenderer.on("app:trackpad", h); return () => ipcRenderer.removeListener("app:trackpad", h); },
   onFullscreen: (cb) => { const h = (_e, flag) => cb(!!flag); ipcRenderer.on("window:fullscreen", h); return () => ipcRenderer.removeListener("window:fullscreen", h); },
   deleteImageAssetsFromDisk: (assetIds, paths, options) => ipcRenderer.invoke("workspace:delete-image-assets-from-disk", {
     assetIds,

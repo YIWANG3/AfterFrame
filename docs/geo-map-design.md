@@ -1,4 +1,6 @@
-# AfterFrame 离线地图功能实施方案
+# AfterFrame 地图功能实施方案
+
+> **有网时显示街道（2026-12-28，#785）**：这份方案原来的「完全离线、不提供道路」已经改了，见第 14 节。断网时仍然是下文的离线地图。
 
 > **状态（2026-07-21）**：Phase 1（GPS-only MVP）已实现。Schema 8（`asset_locations` + R*Tree）、`browse-map-points`、MapDrawer/PhotoMap/视窗筛选、单测与 E2E（`apps/desktop/e2e/23-map.spec.js`）均已合入工作区。与本方案的偏差：地图数据不放 `public/maps/` 而是走 Vite 动态 `import()` 分包（生产环境 `file://` 下 `fetch` 拿不到静态资源）；日期变更线切割保留为运行时模块（`src/components/map/antimeridian.js`），`world-atlas` 作为 npm 依赖。产品调整（用户拍板）：收起地图会**自动清除**视窗筛选（与 §3.4 规则 5 相反）；不显示离线角标，左下角改为 世界/地区/城市 层级指示器；Toolbar 四个排版按钮收进一个下拉。**Phase 2（AI locality）已实现（2026-07-22）**：Annotation schema v2（admin1/locality 结构化）；Wikidata 离线地名库（~17 万条：202 国家/地区 + 5,351 省州 + 85,345 城市街区 + 90,539 地标，含中英标签，gzip 5MB，构建脚本 research/gazetteer-lab/build_gazetteer.py）；离线解析器 media_workspace/geo_resolver.py（预处理/国家消歧含主权归属/知名度优先/降级链/置信度阈值 60）；标注保存时自动解析 + resolve-ai-locations 存量回填（首次开图自动触发）。真实 catalog 验证：置信度达标的 69/69 全部解析成功。Phase 3 未开始。
 
@@ -584,3 +586,42 @@ apps/desktop/src/i18n/locales/zh-CN/inspector.json
 - Marker 缩放时无可见漂移。
 - 不显示误导性的 AI 精度范围圆。
 - Schema Migration、Sidecar、React 和 Electron E2E 测试全部通过。
+
+## 14. 有网时的街道底图（2026-12-28，#785）
+
+用户拍板：断网用我们自己的地图；有网时 Mac 用苹果地图，Windows（和 Linux）用 OpenFreeMap。网页版不联网，始终是离线地图。
+
+### 14.1 结构
+
+照片点、聚合、镜头和手势始终归 `PhotoMap.jsx` 里的 MapLibre 管，换的只是底图。两种在线底图都垫在离线底图**下面**，画好之后隐藏离线图层，断网时再显示回来，照片不动。
+
+| 文件 | 内容 |
+| --- | --- |
+| `src/components/map/onlineBase.js` | 选哪家、坐标换算、OpenFreeMap 样式的改写（纯函数，有单测） |
+| `src/components/map/appleBase.js` | 苹果地图：在页面背景上留洞，把镜头发给原生视图 |
+| `src/components/map/streetBase.js` | OpenFreeMap：取样式、加图层，失败时退回离线、30 秒后重试 |
+| `electron/ipc/nativeMap.js`、`native/map-view.mm` | 窗口里的 `MKMapView`，放在网页内容下面 |
+
+- **不让苹果地图睡着**：系统说窗口看不见 5 秒后，MapKit 就停止加载、丢掉画面，只剩空格子；窗口回到前面时不一定醒，用户遇到过一分钟不出图。所以地图显示期间打开 `continueToRenderWhenOccluded`（MapKit 没有公开的方法，调用前先查有没有）。画面不变时不耗 CPU。
+- **远跳要重设样式**：一下子跳到不相连的地方，MapKit 有时根本不开始加载（单独一块地图、不经过 Electron 也一样）。跳的同时重设一次样式就每次都会加载，出图也快一倍（`camera()` 里的 `style(whole, …)`）。
+- **没图就显示离线地图**：停下 0.4 秒后，图还在路上、旧画面又盖不住大半视野，就通知页面换回离线地图（`waiting`），画好再换回来，卫星按钮一直在。MapKit 的「画完了」在图块都有缓存时不会报，不能拿「没收到」当「没图」，判断都在 `map-view.mm` 的 `lose` 和 `quiet`。
+- **苹果地图不接收鼠标**，只跟随 MapLibre 的镜头。两边都是 Web 墨卡托，停下时完全重合；移动中原生地图和照片点大约相差一帧。
+- **留洞**：`#root` 和中间面板各自的背景改成绕开地图的四条（`map.css` 的 `data-map-hole`）。以后在地图的祖先元素上加不透明背景，会把苹果地图盖住。
+- **世界级视图由几块苹果地图拼成**：苹果的平面地图不管视图多大，最多显示半个世界宽。视野更宽时按西经 25° 和东经 155° 切成三块、并排放（`appleParts`），这两条线在大西洋和澳大利亚以东，切不到地名。三块一直在，平时垫在主地图下面跟着镜头，缩到半个世界宽以外再盖上来，这样缩放时不闪。框变大后苹果地图要晚一帧才重画，旧画面默认居中、两边露灰，所以把它的绘图层改成拉伸（`stretch`）。每块地图都自带苹果标志，只留一块的，其余的往下伸 40 点、藏到页面下面；镜头贴着南极那条边时没有地方可藏，会多看到一个标志。
+- **Mac 上最远缩到 1 级**，有没有网都一样（Windows 和网页版是 0.75 级）：再远苹果地图就不画了。
+- 有街道时最多放大到 18 级，离线时仍是 14 级；聚合的上限跟着变。
+
+### 14.2 服务和条款
+
+- 苹果地图：原生应用免费，不需要密钥。左下角的标志和「法律信息」不能遮住，所以级别按钮在左上角，卫星按钮在右上角。
+- OpenFreeMap：免费、不需要密钥、允许商用，没有可用性保证；必须显示来源（右下角）。只有街道图，**没有卫星图**，所以卫星按钮只在 Mac 上有。
+- 联网时，正在看的区域会发给苹果或 OpenFreeMap（地图瓦片的请求）。照片和照片的坐标不会发送。
+
+### 14.3 已知限制
+
+- 中国大陆的网络下，苹果地图用的可能是偏移过的坐标（GCJ-02），放大到街道时照片点可能偏几百米。没有在大陆的网络上验证过，也没有做纠偏。OpenFreeMap 用的是 WGS-84，没有这个问题。
+- OpenFreeMap 在大陆的访问速度没有测过。连不上时留在离线地图。
+
+### 14.4 测试
+
+`e2e/240-online-map.spec.js`。其他 spec 都不联网（`e2e/helpers/app.js` 里的 `AFTERFRAME_ONLINE_MAP=off`）；`AFTERFRAME_ONLINE_MAP=openfreemap` 可以在 Mac 上看 OpenFreeMap。

@@ -83,7 +83,7 @@ export const sortOutsideFolder = (sort) => (COLLECTION_SORTS.includes(sort) ? DE
 
 // Keys that only tune another key (sidecar db/facets.py FACET_MODIFIER_KEYS):
 // never a condition by themselves, so never counted as one.
-const FILTER_MODIFIER_KEYS = new Set(["tag_match", "color_tolerance", "in_collection_descendants", "exclude"]);
+const FILTER_MODIFIER_KEYS = new Set(["tag_match", "color_tolerance", "color_share_min", "in_collection_descendants", "exclude"]);
 // How many conditions a filter dict holds; a set of "any of" groups is one.
 export const activeFilterCount = (filters) => Object.entries(filters || {})
   .filter(([key, value]) => !FILTER_MODIFIER_KEYS.has(key) && !isEmptyValue(value)).length;
@@ -184,8 +184,8 @@ export const scopeSelectsByRating = (scope) => !!scope && (
   (!scope.collectionId && scope.status === "rated") || filtersUseRating(scope.filters) || rulesUseRating(scope.base)
 );
 
-// The same question for the flag and for tags: setting a flag or adding a tag
-// in a view that selects by it can move photos in or out.
+// The same question for the flag, tags and the location: setting one in a view
+// that selects by it can move photos in or out.
 const filtersNaming = (keys) => {
   const names = (filters) => !!filters && (
     keys.some((key) => !isEmptyValue(filters[key])) || listOf(filters.any_of).some(names)
@@ -203,6 +203,7 @@ const scopeNaming = (keys) => {
 };
 export const scopeSelectsByFlag = scopeNaming(["flag"]);
 const hasTagFilter = scopeNaming(["tag", "tag_group"]);
+export const scopeSelectsByLocation = scopeNaming(["location_source", "country", "city", "geo"]);
 const rulesSearch = (rules) => !!rules && (!!rules.search || rulesSearch(rules.base));
 export const scopeSearchesText = (scope) => !!scope && (!!scope.query?.trim() || rulesSearch(scope.base));
 export const scopeSelectsByTag = (scope) => hasTagFilter(scope) || scopeSearchesText(scope);

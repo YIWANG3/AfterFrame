@@ -1,0 +1,128 @@
+// Dragging photos from the grid brings the collections used last up from the
+// bottom of it, and "All" opens every collection. The drag itself is the
+// operating system's and Playwright can't make one, so these send the page the
+// events it gets from one, with the grid's own marker of what is dragged
+// (components/galleryDrag.js).
+
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+
+let ctx;
+let assets;
+const ids = {};
+const w = () => ctx.window;
+const callTool = (name, args) => mcpTool(ctx.mcpPort, name, args);
+const pockets = () => w().getByTestId("collection-pockets");
+const pocket = (key) => pockets().locator(`[data-pocket="${ids[key] || key}"]`);
+const panel = () => w().getByTestId("collection-panel");
+const inPanel = (key) => panel().locator(`[data-pocket="${ids[key]}"]`);
+const members = async (key) => (await callTool("manage_collections", { action: "browse", collection_id: ids[key], limit: 100 })).assets.map((a) => a.asset_id).sort();
+const toast = (text) => w().getByTestId("toast-card").filter({ hasText: text });
+
+const pickUp = (list) => w().evaluate((dragged) => {
+  window.__mediaWorkspaceDraggingAssetIds = dragged;
+  window.__mediaWorkspaceDraggingAssetId = dragged[0];
+}, list.map((asset) => asset.asset_id));
+
+async function send(type, target) {
+  await target.evaluate((el, name) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    el.dispatchEvent(new DragEvent(name, {
+      bubbles: true, cancelable: true, dataTransfer: new DataTransfer(),
+      clientX: left + width / 2, clientY: top + height / 2,
+    }));
+  }, type);
+}
+const overGrid = () => send("dragover", galleryCards(w()).first());
+
+test.beforeAll(async () => {
+  ctx = await launchApp({ testName: "collection-pockets" });
+  await expect(galleryCards(w())).toHaveCount(14, { timeout: 30_000 });
+  ({ assets } = await callTool("search_assets", { limit: 4, sort: "captured-desc" }));
+  for (const name of ["Autumn", "Birds", "City", "Desert", "Evening", "Forest"]) {
+    ids[name] = (await callTool("manage_collections", { action: "create", name })).collection_id;
+  }
+  // Used last, latest first: Forest, City, Birds, Autumn.
+  for (const name of ["Autumn", "Birds", "City", "Forest"]) {
+    await callTool("manage_collections", { action: "add_items", collection_id: ids[name], asset_ids: [assets[0].asset_id] });
+  }
+  await expect(w().getByTestId("sidebar-folder-scroll").locator("[data-collection-id]")).toHaveCount(6, { timeout: 15_000 });
+});
+
+test.afterAll(async () => {
+  if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+});
+
+test("a drag brings up the four used last; Undo takes out only what the drop put in", async () => {
+  await expect(pockets()).toHaveCount(0);
+  await pickUp([assets[0], assets[1]]);
+  await overGrid();
+  await expect(pockets()).toHaveAttribute("data-up", "true");
+  await expect(pockets().locator("[data-pocket]")).toHaveCount(5);
+  for (const name of ["Forest", "City", "Birds", "Autumn"]) await expect(pocket(name)).toContainText(name);
+  await expect(pocket("all")).toContainText("6 collections");
+
+  await send("dragover", pocket("City"));
+  await expect(pocket("City")).toHaveAttribute("data-over", "true");
+  await send("drop", pocket("City"));
+  // One of the two was in it already.
+  await expect(toast("Added 1 photo to “City”")).toBeVisible();
+  await expect.poll(() => members("City")).toEqual([assets[0].asset_id, assets[1].asset_id].sort());
+  await expect(pockets()).toHaveCount(0);
+
+  await toast("Added 1 photo to “City”").getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => members("City")).toEqual([assets[0].asset_id]);
+});
+
+test("resting on All opens every collection, and a drop on one adds there", async () => {
+  await pickUp([assets[2]]);
+  await overGrid();
+  await expect(pockets()).toHaveAttribute("data-up", "true");
+  await send("dragover", pocket("all"));
+  await expect(panel()).toHaveAttribute("data-up", "true");
+  await expect(panel().locator("[data-pocket]")).toHaveCount(6);
+  await send("dragover", inPanel("Desert"));
+  await expect(inPanel("Desert")).toHaveAttribute("data-over", "true");
+  await send("drop", inPanel("Desert"));
+  await expect(toast("Added 1 photo to “Desert”")).toBeVisible();
+  await expect.poll(() => members("Desert")).toEqual([assets[2].asset_id]);
+  await expect(panel()).toHaveCount(0);
+});
+
+test("let go on All, the photos wait while a collection is looked for by name", async () => {
+  await pickUp([assets[1], assets[2], assets[3]]);
+  await overGrid();
+  await expect(pockets()).toHaveAttribute("data-up", "true");
+  await send("dragover", pocket("all"));
+  await send("drop", pocket("all"));
+  await expect(panel()).toHaveAttribute("data-parked", "true");
+  await expect(w().getByTestId("pockets-held")).toContainText("3");
+  const filter = w().getByPlaceholder("Filter collections");
+  await expect(filter).toBeFocused();
+  await w().keyboard.type("eve");
+  await expect(panel().locator("[data-pocket]")).toHaveCount(1);
+  await expect(inPanel("Evening")).toHaveAttribute("data-active", "true");
+  await w().keyboard.press("Enter");
+  await expect(toast("Added 3 photos to “Evening”")).toBeVisible();
+  await expect.poll(() => members("Evening")).toEqual([1, 2, 3].map((i) => assets[i].asset_id).sort());
+  await expect(panel()).toHaveCount(0);
+
+  // Escape puts them down again, in nothing.
+  await pickUp([assets[3]]);
+  await overGrid();
+  await send("dragover", pocket("all"));
+  await send("drop", pocket("all"));
+  await expect(filter).toBeFocused();
+  await w().keyboard.press("Escape");
+  await expect(panel()).toHaveCount(0);
+  expect(await members("Autumn")).toEqual([assets[0].asset_id]);
+});
+
+test("a drag that leaves the window takes the pockets with it", async () => {
+  await pickUp([assets[0]]);
+  await overGrid();
+  await expect(pockets()).toHaveAttribute("data-up", "true");
+  await send("dragleave", w().locator("body"));
+  await expect(pockets()).toHaveCount(0);
+  await w().evaluate(() => { window.__mediaWorkspaceDraggingAssetIds = null; window.__mediaWorkspaceDraggingAssetId = null; });
+});

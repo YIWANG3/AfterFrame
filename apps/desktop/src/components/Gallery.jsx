@@ -8,10 +8,13 @@ import ContactSheet from "./ContactSheet";
 import { contactLayout, groupRuns } from "./contactLayout";
 import { startGalleryDrag, endGalleryDrag } from "./galleryDrag";
 import { useGalleryZoom } from "./useGalleryZoom";
+import { sidebarSlide } from "./sidebarSlide";
+import { useSidebarReflow } from "./useSidebarReflow";
 import ContextMenu from "./GalleryContextMenu";
 import { CAPTION_HEIGHT, VIEW_PADDING, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
 
 const OVERSCAN_PX = 800;
+const LAYOUTS = { grid: buildGalleryGridLayout, tiles: buildTileLayout, justified: buildJustifiedGalleryLayout, waterfall: buildWaterfallLayout };
 // How long the cards on screen hold still before their originals are asked about.
 const SOURCE_CHECK_DELAY_MS = 250;
 
@@ -82,6 +85,7 @@ export default function Gallery({
   onReadText,
   onFlag,
   onAddTags,
+  onSetLocation,
   onRemoveTags,
   // Fingers (usePhoneLayout): a tap opens the photo, so nothing is selected,
   // dragged out or asked about by holding it.
@@ -95,6 +99,8 @@ export default function Gallery({
   const { t } = useTranslation("nav");
   const containerRef = useRef(null);
   const contentRef = useRef(null);
+  const measureRef = useRef(null);
+  const measured = useRef(false);
   const scrollRafRef = useRef(0);
   const [contextMenu, setContextMenu] = useState(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
@@ -225,7 +231,9 @@ export default function Gallery({
     });
   }, [onRefreshFromDisk]);
 
-  const [containerWidth, setContainerWidth] = useState(0);
+  // `gained`: the width that comes from hiding the sidebar (galleryLayout.js).
+  // `sheet`: the contact sheet's canvas while the pane is still on its way.
+  const [{ width: containerWidth, gained, sheet = 0 }, setPane] = useState({ width: 0, gained: 0 });
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [marquee, setMarquee] = useState(null);
@@ -272,14 +280,20 @@ export default function Gallery({
     if (!containerRef.current) return undefined;
     const element = containerRef.current;
     const update = () => {
+      // The pane's width changes with every frame of the sidebar's motion;
+      // only the one it ends on is laid out (useSidebarReflow).
+      if (sidebarSlide.moving() && measured.current) return;
+      measured.current = true;
       const style = getComputedStyle(element);
       const top = parseFloat(style.paddingTop);
       const bottom = parseFloat(style.paddingBottom);
       setInsets((last) => last.top === top && last.bottom === bottom ? last : { top, bottom });
-      setContainerWidth(element.clientWidth);
+      const next = { width: element.clientWidth, gained: sidebarSlide.gained() };
+      setPane((last) => last.width === next.width && last.gained === next.gained && !last.sheet ? last : next);
       setViewportHeight(element.clientHeight);
       setScrollTop(element.scrollTop);
     };
+    measureRef.current = update;
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
@@ -323,10 +337,8 @@ export default function Gallery({
   const layout = useMemo(() => {
     if (!containerWidth) return null;
     if (dense) return contactLayout(items, containerWidth, viewportHeight - insets.top - insets.bottom, thumbSize, sort, runs);
-    const build = { grid: buildGalleryGridLayout, tiles: buildTileLayout,
-      justified: buildJustifiedGalleryLayout, waterfall: buildWaterfallLayout }[displayMode];
-    return build(items, containerWidth, thumbSize);
-  }, [dense, displayMode, containerWidth, viewportHeight, insets.top, insets.bottom, items, thumbSize, sort, runs]);
+    return LAYOUTS[displayMode](items, containerWidth, thumbSize, gained);
+  }, [dense, displayMode, containerWidth, gained, viewportHeight, insets.top, insets.bottom, items, thumbSize, sort, runs]);
   const layoutItems = useMemo(() => (layout?.positions || []).map((entry, index) => ({
     assetId: entry.item.asset_id, imagePath: entry.item.image_path, index, left: entry.left,
     top: entry.top, width: entry.width, height: (entry.height ?? entry.imgHeight) + (entry.captionHeight ?? CAPTION_HEIGHT),
@@ -350,8 +362,17 @@ export default function Gallery({
     return (hitBoxes.current || visibleItems).find((e) =>
       x >= e.left && x < e.left + e.width && y >= e.top && y < e.top + (e.height ?? e.imgHeight))?.item;
   }
-  const transition = useGalleryZoom({ containerRef, contentRef, layout, thumbSize, displayMode, onZoom,
+  const transition = useGalleryZoom({ containerRef, contentRef, layout, thumbSize, onZoom,
+    // The contact sheet draws its own way to the width without a sidebar.
+    displayMode: dense ? `${displayMode} ${gained}` : displayMode,
     scrollTop, setScrollTop, headerHeight, viewportHeight, selectedAssetId, hit, getContentPoint });
+  useSidebarReflow({ containerRef, contentRef, layout, entries: visibleItems, gained, headerHeight, insets,
+    viewportHeight, dense, measure: () => measureRef.current?.(),
+    onSheet: () => {
+      const width = containerWidth - gained + sidebarSlide.gained();
+      setPane({ width, gained: sidebarSlide.gained(), sheet: Math.max(width, containerWidth) });
+    },
+    layoutAt: (width) => LAYOUTS[displayMode](items, containerWidth - gained + width, thumbSize, width) });
 
   const prevSelectedRef = useRef(null);
   const handledRevealRef = useRef(null);
@@ -592,7 +613,7 @@ export default function Gallery({
       {header && <div ref={headerRef} onPointerDown={(event) => event.stopPropagation()}>{header}</div>}
       <div ref={contentRef} className="relative" style={{ height: totalHeight }} {...contactEvents}>
         {dense && layout ? (
-          <ContactSheet layout={layout} entries={visibleItems} width={containerWidth - 2 * VIEW_PADDING} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight))}
+          <ContactSheet layout={layout} entries={visibleItems} width={(sheet || containerWidth) - 2 * VIEW_PADDING} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight))}
             offset={scrollTop - headerHeight} inset={insets.top}
             scroll={contentScrollTop} selected={selectedIdSet} primary={selectedAssetId} catalog={catalog}
             tiles={tiles} transition={transition} hitBoxes={hitBoxes} bust={previewBust} />
@@ -674,6 +695,7 @@ export default function Gallery({
           onAnnotate={(ids, opts) => onAnnotate?.(ids, opts)}
           onFlag={onFlag ? (flag) => onFlag(flag, contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onAddTags={onAddTags ? () => onAddTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
+          onSetLocation={onSetLocation && !contextMenu.hasAudio ? () => onSetLocation(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onRemoveTags={onRemoveTags ? () => onRemoveTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           rawLinks={rawLinks}
           onClose={closeContextMenu}

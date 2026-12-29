@@ -170,6 +170,46 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv);
     },
 
+    // Cities and sights by name, or typed coordinates ("35.01, 135.77").
+    searchPlaces(query) {
+      return callJson(["search-places", `--query=${query}`]).then((rows) => rows || []);
+    },
+
+    // Several photos at one place: { placeId } of a searched one or { lat, lng };
+    // `keepGps` leaves those with a camera's GPS. Resolves to { updated, kept, undo }.
+    setAssetLocations(assetIds, { placeId, lat, lng, keepGps = false } = {}) {
+      const argv = ["set-asset-locations"];
+      for (const id of assetIds) argv.push("--asset-id", String(id));
+      if (placeId) argv.push("--place-id", String(placeId));
+      else argv.push(`--lat=${lat}`, `--lng=${lng}`);
+      if (keepGps) argv.push("--keep-gps");
+      return callJson(argv);
+    },
+
+    // Manual and AI locations away; a file's own GPS comes back. { updated, undo }.
+    clearAssetLocations(assetIds) {
+      const argv = ["set-asset-locations", "--clear"];
+      for (const id of assetIds) argv.push("--asset-id", String(id));
+      return callJson(argv);
+    },
+
+    // `undo`: what either of them resolved to.
+    undoAssetLocations(undo) {
+      return callJson(["set-asset-locations", "--undo", JSON.stringify(undo)]);
+    },
+
+    // How many of the photos have a location, by source: { total, exif, manual, ai, none }.
+    selectionLocations(assetIds) {
+      const argv = ["selection-locations"];
+      for (const id of assetIds) argv.push("--asset-id", String(id));
+      return callJson(argv);
+    },
+
+    // Where the user put the photo of this file ({ latitude, longitude }), else null.
+    fileLocation(imagePath) {
+      return callJson(["file-location", "--path", String(imagePath)]);
+    },
+
     clearAiLocation(assetId) {
       return callJson(["clear-ai-location", "--asset-id", String(assetId)]);
     },

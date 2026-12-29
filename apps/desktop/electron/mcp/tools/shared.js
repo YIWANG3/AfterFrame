@@ -138,7 +138,7 @@ const FACET_ARG_KEYS = [
   "camera", "lens", "iso_min", "iso_max", "aperture_min", "aperture_max",
   "focal_min", "focal_max", "date_from", "date_to", "date_within_days", "rating_min", "rating_max", "flag", "orientation", "tag", "tag_match", "tag_group",
   "asset_type", "extension", "shutter_min", "shutter_max", "people", "pets", "annotated", "has_raw", "missing",
-  "location_source", "country", "city", "color", "color_tolerance", "caption_contains", "ocr_contains", "path_contains", "name_contains",
+  "location_source", "country", "city", "color", "color_tolerance", "color_share_min", "caption_contains", "ocr_contains", "path_contains", "name_contains",
 ];
 // The conditions an agent may flip with `exclude`, by the names it sends them
 // under → the sidecar's facet names (db/facets.py).

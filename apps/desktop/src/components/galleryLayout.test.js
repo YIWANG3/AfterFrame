@@ -110,3 +110,32 @@ describe("buildJustifiedGalleryLayout", () => {
     expect(layout.containerHeight).toBeGreaterThanOrEqual(layout.rowBottoms.at(-1));
   });
 });
+
+// Hiding the sidebar gives the grid `gained` more pixels.
+describe("the width a hidden sidebar leaves", () => {
+  const items = Array.from({ length: 40 }, (_, i) => (i % 3 ? landscape(i) : portrait(i)));
+  const [narrow, gained] = [900, 240];
+
+  it.each([["grid", buildGalleryGridLayout], ["tiles", buildTileLayout], ["waterfall", buildWaterfallLayout]])(
+    "%s keeps its columns and widens them to the edge", (_, build) => {
+      const lefts = (layout) => new Set(layout.positions.map((entry) => Math.round(entry.left))).size;
+      const before = build(items, narrow, 160);
+      const after = build(items, narrow + gained, 160, gained);
+      expect(lefts(after)).toBe(lefts(before));
+      expect(Math.max(...after.positions.map((entry) => entry.left + entry.width))).toBeCloseTo(narrow + gained - VIEW_PADDING * 2);
+      // Without it the same width has room for more of them.
+      expect(lefts(build(items, narrow + gained, 160))).toBeGreaterThan(lefts(before));
+    },
+  );
+
+  it("justified keeps every row's photos, each row still full and clear of the next", () => {
+    const rowsOf = (layout) => layout.rowTops.map((top) => layout.positions.filter((entry) => entry.top === top).map((entry) => entry.item.asset_id));
+    const before = buildJustifiedGalleryLayout(items, narrow, 200);
+    const after = buildJustifiedGalleryLayout(items, narrow + gained, 200, gained);
+    expect(rowsOf(after)).toEqual(rowsOf(before));
+    const first = after.positions.filter((entry) => entry.top === after.rowTops[0]);
+    expect(first.at(-1).left + first.at(-1).width).toBeCloseTo(narrow + gained - VIEW_PADDING * 2, 0);
+    for (let i = 1; i < after.rowTops.length; i += 1) expect(after.rowTops[i]).toBeGreaterThanOrEqual(after.rowBottoms[i - 1]);
+    expect(after.containerHeight).toBeGreaterThanOrEqual(after.rowBottoms.at(-1));
+  });
+});

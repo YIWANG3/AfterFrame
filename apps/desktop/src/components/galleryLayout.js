@@ -3,6 +3,10 @@
 // (edge to edge, no captions), justified rows and the waterfall. Each
 // returns positions in content pixels and the total height; Gallery keeps
 // only the scrolling, the virtualisation and the DOM.
+//
+// `gained` is the width the pane has over what it had beside the sidebar: the
+// columns are counted without it, so hiding the sidebar makes the photos
+// larger and leaves them in their places.
 
 import { buildJustifiedLayout, displaySize } from "../utils/format";
 
@@ -13,10 +17,14 @@ export const GRID_ASPECT_RATIO = 4 / 3;
 export const TILE_ASPECT_RATIO = 3 / 4;
 export const VIEW_PADDING = 8;
 
-export function buildGridLayout(items, containerWidth, thumbSize, gap, aspectRatio, captionHeight, horizontalPadding) {
+function columnsFor(width, thumbSize, gap) {
+  return Math.max(1, Math.floor((width + gap) / (thumbSize + gap)));
+}
+
+export function buildGridLayout(items, containerWidth, thumbSize, gap, aspectRatio, captionHeight, horizontalPadding, gained = 0) {
   if (!containerWidth) return null;
   const availableWidth = Math.max(containerWidth - horizontalPadding * 2, thumbSize);
-  const columnCount = Math.max(1, Math.floor((availableWidth + gap) / (thumbSize + gap)));
+  const columnCount = columnsFor(availableWidth - gained, thumbSize, gap);
   const cellWidth = (availableWidth - gap * (columnCount - 1)) / columnCount;
   const imgHeight = cellWidth / aspectRatio;
   const cardHeight = imgHeight + captionHeight;
@@ -41,23 +49,24 @@ export function buildGridLayout(items, containerWidth, thumbSize, gap, aspectRat
   };
 }
 
-export function buildGalleryGridLayout(items, containerWidth, thumbSize) {
-  return buildGridLayout(items, containerWidth, thumbSize, GAP, GRID_ASPECT_RATIO, CAPTION_HEIGHT, VIEW_PADDING);
+export function buildGalleryGridLayout(items, containerWidth, thumbSize, gained) {
+  return buildGridLayout(items, containerWidth, thumbSize, GAP, GRID_ASPECT_RATIO, CAPTION_HEIGHT, VIEW_PADDING, gained);
 }
 
 // Tile mode keeps an 8px gutter (index.css pads the scroller) so a selected
 // tile can pop out without being clipped at the pane edge.
-export function buildTileLayout(items, containerWidth, thumbSize) {
-  return buildGridLayout(items, containerWidth, thumbSize, TILE_GAP, TILE_ASPECT_RATIO, 0, VIEW_PADDING);
+export function buildTileLayout(items, containerWidth, thumbSize, gained) {
+  return buildGridLayout(items, containerWidth, thumbSize, TILE_GAP, TILE_ASPECT_RATIO, 0, VIEW_PADDING, gained);
 }
 
 // Justified rows (utils/format.buildJustifiedLayout) flattened to positions,
 // with each row's top and bottom for the virtualiser.
-export function buildJustifiedGalleryLayout(items, containerWidth, thumbSize) {
+export function buildJustifiedGalleryLayout(items, containerWidth, thumbSize, gained = 0) {
   if (!containerWidth) return null;
   const rowHeight = Math.round(thumbSize * 0.66);
-  const layout = buildJustifiedLayout(items, Math.max(containerWidth - VIEW_PADDING * 2, 0), rowHeight, GAP, CAPTION_HEIGHT);
+  const layout = buildJustifiedLayout(items, Math.max(containerWidth - gained - VIEW_PADDING * 2, 0), rowHeight, GAP, CAPTION_HEIGHT);
   if (!layout.rows.length) return null;
+  if (gained) widenRows(layout, containerWidth - gained - VIEW_PADDING * 2, gained);
   const positions = layout.rows.flat();
   const rowTops = layout.rows.map((row) => row[0]?.top ?? 0);
   const rowBottoms = layout.rows.map((row) => {
@@ -72,11 +81,32 @@ export function buildJustifiedGalleryLayout(items, containerWidth, thumbSize) {
   };
 }
 
+// The same rows across `gained` more pixels: every photo grows by what its row
+// has to make up.
+function widenRows(layout, width, gained) {
+  let moved = 0;
+  for (const row of layout.rows) {
+    const gaps = GAP * (row.length - 1);
+    const scale = (width + gained - gaps) / Math.max(1, width - gaps);
+    const height = Math.max(...row.map((box) => box.height));
+    let left = 0;
+    for (const box of row) {
+      box.left = left;
+      box.top += moved;
+      box.width *= scale;
+      box.height *= scale;
+      left += box.width + GAP;
+    }
+    moved += height * (scale - 1);
+  }
+  layout.containerHeight += moved;
+}
+
 // Each photo goes to the shortest column, at its own aspect.
-export function buildWaterfallLayout(items, containerWidth, thumbSize) {
+export function buildWaterfallLayout(items, containerWidth, thumbSize, gained = 0) {
   if (!containerWidth) return null;
   const availableWidth = Math.max(containerWidth - VIEW_PADDING * 2, thumbSize);
-  const columnCount = Math.max(1, Math.floor((availableWidth + GAP) / (thumbSize + GAP)));
+  const columnCount = columnsFor(availableWidth - gained, thumbSize, GAP);
   const colWidth = (availableWidth - GAP * (columnCount - 1)) / columnCount;
   const colHeights = new Array(columnCount).fill(0);
   const positions = [];

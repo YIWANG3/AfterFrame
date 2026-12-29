@@ -55,9 +55,20 @@ test('both pages are the same film', async () => {
   const bones = (html) => [...html.slice(html.indexOf('<main')).matchAll(/<(\/?[a-z0-9]+)([^>]*)>/g)]
     .map(([, name, rest]) => `${name} ${rest.match(/class="([^"]*)"/)?.[1] ?? ''} ${rest.match(/(?:data-)?src="([^"]*)"/)?.[1] ?? ''}`);
   assert.deepEqual(bones(en), bones(zh));
-  assert.equal(captions(en).length, 14);
-  assert.equal(captions(zh).length, 14);
+  assert.equal(captions(en).length, 19);
+  assert.equal(captions(zh).length, 19);
   for (const line of captions(en)) assert.match(line, /^[A-Z][^.]*<b>[^.]+<\/b>$/, line);
+});
+
+test('the title face has every character of the titles and captions', async () => {
+  const faces = [...(await read('film.css')).matchAll(/font-family: "AfterFrame Title";.*?unicode-range: ([^;]+);/g)].map(([, list]) => list).join(', ');
+  const has = new Set(faces.split(', ').flatMap((run) => { const [a, b = a] = run.slice(2).split('-').map((hex) => parseInt(hex, 16)); return Array.from({ length: b - a + 1 }, (_, i) => String.fromCodePoint(a + i)); }));
+  for (const [file] of PAGES) {
+    const html = await read(file), titles = [...html.matchAll(/<h[12]>(.*?)<\/h[12]>/g)].map(([, line]) => line);
+    assert.equal(titles.length, 2);
+    const missing = [...new Set([...titles, ...captions(html)].join('').replace(/<[^>]+>/g, ''))].filter((c) => !has.has(c));
+    assert.deepEqual(missing, [], `${file}: run site/scripts/film/fonts.py`);
+  }
 });
 
 test('both pages ask for the same film.js and film.css', async () => {
@@ -108,6 +119,26 @@ test('every moment can be drawn, at every size', () => {
   }
 });
 
+test('it opens on one photo, which ends as one of all of them', () => {
+  for (const [W, H] of [[1440, 900], [2560, 1080], [768, 1024], [390, 844], [844, 390]]) {
+    const L = layout(W, H, { lvh: H + 60 }), size = `${W} × ${H}`, { first } = state(0, L).open;
+    assert.deepEqual([first.x, first.y, first.w, first.h, first.rad].map(Math.round), [0, 0, W, H + 60, 0], size);
+    for (let U = 0; U < 1.28; U += .02) {
+      const { spare } = state(U, L).open;
+      if (U > 1.02) assert.equal(spare.length, 0, `${U.toFixed(2)}, ${size}`);
+    }
+    // There are only so many: the same one twice is a good way off.
+    for (const a of L.spare) for (const b of L.spare) if (a !== b && a.id === b.id) assert.ok(Math.hypot(a.col - b.col, a.row - b.row) >= 5, `${a.id} at ${a.col}, ${a.row} and ${b.col}, ${b.row}, ${size}`);
+    // Each is in its place when the window's own photos take over.
+    const { open, cam, slots } = state(1.28, L);
+    for (const [id, q] of Object.entries(open.photos)) {
+      const t = slots[id], at = [cam.ax + (t.x - cam.cx) * cam.s, cam.ay + (t.y - cam.cy) * cam.s, 151.25 * cam.s, 113.44 * cam.s];
+      [q.x, q.y, q.w, q.h].forEach((v, i) => assert.ok(Math.abs(v - at[i]) < .5, `${id}, ${size}`));
+    }
+    assert.equal(state(1.36, L).open, null);
+  }
+});
+
 // ── in a browser ──
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff': 'font/woff', '.woff2': 'font/woff2' };
 let chromium;
@@ -133,6 +164,39 @@ async function inBrowser(options, run) {
   }
 }
 
+// A moment opened by itself (?at=) is drawn once; one that is scrolled to is
+// drawn over all that came before it, and nothing of that may be left behind.
+test('index.html: scrolled to, a moment looks as it does opened by itself', { skip: !chromium }, async () => {
+  const screen = { colorScheme: 'light', viewport: { width: 1440, height: 900 } };
+  await inBrowser(screen, async (page, base) => {
+    const look = (on) => on.evaluate(() => ({
+      page: document.documentElement.className,
+      bar: getComputedStyle(document.querySelector('.site-bar .brand')).color,
+      // Whether a picture has loaded (is-ready) is not the scroll's doing.
+      stage: [...document.querySelectorAll('.film-pin *')].map((el) => [...el.classList].filter((name) => !(name === 'is-ready' && el.matches('.film-flat--full'))).sort().join(' ')),
+    }));
+    const alone = await page.context().browser().newPage(screen), seen = new Map();
+    await page.goto(`${base}/index.html`);
+    await page.waitForSelector('.film-pin.is-set');
+    // 16.45: the photos are held over the folder; .55, 17.4: let go.
+    for (const U of [0, .55, 1.4, 6.95, 13, 16.45, 17.4, 23.46, END, 16.45, 15.55, .55, 0]) {
+      if (!seen.has(U)) {
+        await alone.goto(`${base}/index.html?at=${U}`);
+        await alone.waitForSelector('.film-pin.is-set');
+        seen.set(U, await look(alone));
+      }
+      await page.evaluate((u) => scrollTo(0, u * .9 * document.querySelector('.film-pin').offsetHeight), U);
+      await page.waitForFunction((u) => Math.abs(document.querySelector('.film-pin').dataset.u - u) < .002, U);
+      const now = await look(page), then = seen.get(U);
+      assert.deepEqual({ page: now.page, bar: now.bar }, { page: then.page, bar: then.bar }, `the page at ${U}`);
+      assert.deepEqual(now.stage.filter((name, i) => name !== then.stage[i]), [], `the stage at ${U}`);
+    }
+    // White over the first photo, and the theme's own ink after it.
+    assert.match(seen.get(0).bar, /^rgba?\(255, 255, 255/);
+    assert.doesNotMatch(seen.get(1.4).bar, /^rgba?\(255, 255, 255/);
+  });
+});
+
 for (const [file] of PAGES) {
   test(`${file}: the captions follow the scroll, forwards and back`, { skip: !chromium }, async () => {
     const lines = captions(await read(file)).map((line) => line.replace(/<\/?b>/g, ''));
@@ -146,9 +210,43 @@ for (const [file] of PAGES) {
         await page.evaluate((u) => scrollTo(0, u * .9 * document.querySelector('.film-pin').offsetHeight), U);
         await page.waitForFunction((text) => document.querySelector('.film-caps p.is-on .film-said')?.textContent === text, line);
       };
-      for (const [U, n] of [[1.6, 0], [2.92, 1], [5.6, 3], [10.8, 6], [13.1, 8], [15.7, 10], [19, 12], [20, 13], [13.1, 8], [1.6, 0]]) await shown(U, lines[n]);
+      for (const [U, n] of [[1.6, 0], [2.92, 1], [5.6, 3], [10.8, 6], [12.9, 8], [13.9, 9], [15.5, 10], [18.1, 12], [21.1, 14], [22.9, 15], [24.7, 16], [26.1, 17], [27.2, 18], [15.5, 10], [1.6, 0]]) await shown(U, lines[n]);
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-end')).opacity === '1');
+      assert.deepEqual(problems, []);
+    });
+  });
+
+  test(`${file}: the first screen is the photo with white words on it, in either theme`, { skip: !chromium }, async () => {
+    for (const colorScheme of ['dark', 'light']) await inBrowser({ colorScheme, viewport: { width: 1440, height: 900 } }, async (page, base) => {
+      const look = () => page.evaluate(() => {
+        const r = document.querySelector('.film-cover').getBoundingClientRect(), ink = (q) => getComputedStyle(document.querySelector(q)).color;
+        const main = getComputedStyle(document.querySelector('.film-head .primary'));
+        return { fills: r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight, seen: getComputedStyle(document.querySelector('.film-cover')).visibility, title: ink('.film-head h1'), bar: ink('.site-bar .download'), readable: main.color !== main.backgroundColor };
+      });
+      const right = { fills: true, seen: 'visible', title: 'rgb(255, 255, 255)', bar: 'rgba(255, 255, 255, 0.9)', readable: true };
+      // Before the script has come, too.
+      let go; const held = new Promise((done) => { go = done; });
+      await page.route('**/film.js*', async (route) => { await held; await route.continue(); });
+      await page.goto(`${base}/${file}`, { waitUntil: 'commit' });
+      await page.waitForSelector('.film-head h1');
+      await page.waitForFunction(() => document.styleSheets.length > 1);
+      assert.deepEqual(await look(), right);
+      go();
+      await page.waitForSelector('.film-pin.is-set');
+      assert.deepEqual(await look(), right);
+    });
+  });
+
+  test(`${file}: the photos come together with WebGL and without`, { skip: !chromium }, async () => {
+    for (const plain of [false, true]) await inBrowser({ viewport: { width: 1440, height: 900 } }, async (page, base) => {
+      if (plain) await page.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind.startsWith('webgl') ? null : get.call(this, kind, ...rest); }; });
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
+      await page.goto(`${base}/${file}?at=.7`);
+      const seen = (part) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((el) => getComputedStyle(el).visibility === 'visible').length, part);
+      if (plain) { await page.waitForLoadState('networkidle'); assert.equal(await seen('.film-hung'), 0); assert.equal(await seen('.film-ph'), 13); }
+      else { await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-hung')).visibility === 'visible'); assert.equal(await seen('.film-ph'), 0); }
       assert.deepEqual(problems, []);
     });
   });
@@ -200,10 +298,24 @@ for (const [file] of PAGES) {
     });
   });
 
+  test(`${file}: if the film breaks off, the plain page is whole`, { skip: !chromium }, async () => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) await inBrowser({ viewport }, async (page, base) => {
+      // One piece it needs isn't there: it stops with the first picture half laid out.
+      const html = await read(file), broken = html.replace('class="film-cursor"', 'class="gone"');
+      assert.notEqual(broken, html);
+      await page.route(`**/${file}`, (route) => route.fulfill({ body: broken, contentType: 'text/html' }));
+      const failed = page.waitForEvent('pageerror');
+      await page.goto(`${base}/${file}`);
+      await failed;
+      const at = await page.evaluate(() => ['.film-head h1', '.film-end h2'].map((q) => { const el = document.querySelector(q), r = el.getBoundingClientRect(); return { mid: (r.left + r.right) / 2 - innerWidth / 2, left: r.left, top: r.top + scrollY, seen: el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) }; }));
+      for (const { mid, left, top, seen } of at) assert.ok(seen && Math.abs(mid) < 20 && left >= 0 && top >= 0, JSON.stringify({ viewport, at }));
+    });
+  });
+
   test(`${file}: without JavaScript it is a page to read`, { skip: !chromium }, async () => {
     await inBrowser({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } }, async (page, base) => {
       await page.goto(`${base}/${file}`);
-      for (const part of ['.film-head h1', '.film-head .primary', '.film-still', '.film-caps p >> nth=0', '.film-caps p >> nth=13', '.film-end h2', '.film-end .primary']) assert.ok(await page.locator(part).isVisible(), part);
+      for (const part of ['.film-head h1', '.film-head .primary', '.film-still', '.film-caps p >> nth=0', '.film-caps p >> nth=18', '.film-end h2', '.film-end .primary']) assert.ok(await page.locator(part).isVisible(), part);
       assert.equal(await page.locator('.film-world').first().isVisible(), false);
     });
   });
