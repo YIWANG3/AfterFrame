@@ -308,8 +308,6 @@
     "noCatalog": "No catalog yet",
     "noCatalogHint": "Create or open a catalog to begin",
     "noAssets": "No indexed assets yet",
-    "subcollections": "Collections inside",
-    "noPhotosHere": "No photos here",
     "assetsCount_one": "{{count}} asset",
     "assetsCount_other": "{{count}} assets",
     "updated": "updated {{time}}",
@@ -812,6 +810,8 @@
     "missing": "The original audio file is offline or missing."
   },
   "gallery": {
+    "subcollections": "Collections inside",
+    "noPhotosHere": "No photos here",
     "loading": "Loading…",
     "noPreview": "No preview",
     "previewPending": "Preparing preview…",

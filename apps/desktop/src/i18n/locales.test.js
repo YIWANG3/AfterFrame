@@ -56,6 +56,41 @@ describe("desktop translations", () => {
     });
   }
 
+  // A key with no text is shown as itself. Looked up where the file's own hooks look: a text
+  // in another group or file isn't found there either.
+  it("has the text of each key named in the renderer's code", () => {
+    const texts = new Map();
+    for (const [name, pair] of pairs) {
+      const [, id] = name.match(/features\/([^/]+)\//) ?? name.match(/^\.\/locales\/\{language\}\/(\w+)\.json$/) ?? [];
+      if (id) texts.set(id, pair.en.map(([key]) => key));
+    }
+    // Whole, a plural or a platform's (key_other, key_web), or the group a "stats." + id or a list is in.
+    const has = (space, key) => texts.get(space)?.some((text) => text === key || text.startsWith(key + "_") || text.startsWith(key.endsWith(".") ? key : key + "."));
+    const missing = [];
+    let looked = 0;
+    for (const top of ["../", "../../features/"]) {
+      const root = new URL(top, import.meta.url);
+      for (const file of fs.readdirSync(root, { recursive: true })) {
+        if (!/\.jsx?$/.test(file) || /\.test\.|testing\//.test(file)) continue;
+        const code = fs.readFileSync(new URL(file.replaceAll("\\", "/"), root), "utf8");
+        const places = [...code.matchAll(/useTranslation\((\[[^\]]*\]|"\w+")(?:, \{ keyPrefix: "([\w.]+)" \})?\)/g)]
+          .flatMap(([, spaces, prefix]) => [...spaces.matchAll(/\w+/g)].map(([space]) => [space, prefix ? prefix + "." : ""]));
+        if (places.length) places.push(...[...code.matchAll(/\bns: "(\w+)"/g)].map(([, space]) => [space, ""]));
+        // A helper given its t may be given any.
+        else places.push(...[...texts.keys()].map((space) => [space, ""]));
+        for (const [, ...named] of code.matchAll(/\bt\(\s*(?:[^()"`]*\? )?"([\w.:]+)"(?:\s*:\s*"([\w.:]+)")?/g)) {
+          for (const key of named.filter(Boolean)) {
+            looked += 1;
+            const [name, space] = key.split(":").reverse();
+            if (!(space ? has(space, name) : places.some(([own, prefix]) => has(own, prefix + name)))) missing.push(`${file}: ${key}`);
+          }
+        }
+      }
+    }
+    expect(looked).toBeGreaterThan(2000);
+    expect(missing).toEqual([]);
+  });
+
   // What the sidecar answers with, shown by its code alone: nothing in the renderer names it.
   it.each([
     ["nav", "reference", "reference_image.py", /"error": "(\w+)"/g],
