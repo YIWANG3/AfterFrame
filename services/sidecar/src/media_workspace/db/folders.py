@@ -4,7 +4,8 @@ read-only mirror (docs/collections-and-folders-design.md §5).
 Nothing is stored: the tree is derived from the photos' paths every time it
 is asked for, so it follows the disk (and relinks) without bookkeeping. The
 app never changes a folder; the only writes here are relinks of the photos
-under one (`locate_folder`), the folder-level form of db.maintenance's.
+under one (`locate_folder`), the folder-level form of db.maintenance's, and
+taking a removed folder off the import's list (`forget_image_roots`).
 """
 from __future__ import annotations
 
@@ -70,6 +71,10 @@ def _under(path: str, directory: str) -> bool:
     if not prefix:
         return False
     return path.lower().startswith(prefix.lower()) and path[len(prefix):len(prefix) + 1] in ("/", "\\")
+
+
+def _same_folder(one: str, other: str) -> bool:
+    return one.rstrip("/\\").lower() == other.rstrip("/\\").lower()
 
 
 # How many of a folder's newest photos make its cover mosaic (as a collection's).
@@ -222,6 +227,37 @@ def folder_clause(path: str, descendants: bool = True) -> tuple[str, list[object
         clause += f" AND instr(substr(assets.canonical_path, {len(prefix) + 1}), ?) = 0"
         params.append(sep)
     return clause, params
+
+
+def forget_image_roots(connection: sqlite3.Connection, folders: list[str], *, commit: bool = True) -> int:
+    """The user took these folders out of the library: stop going over them.
+
+    Every folder an import named is kept in `catalog_roots`, and Add RAW
+    Sources and Run Import go over all of them again. Nothing took one off
+    that list, so a folder removed from the library, and from the disk, was
+    looked for ever after (#789). This drops the ones at or below `folders`
+    that hold nothing of the library's any more. One that still does (a file
+    the Trash refused, a RAW source) stays: the app may only show files under
+    a folder on that list. So does every one while an import runs, which may
+    be filling it. Returns how many were dropped."""
+    if connection.execute(
+        "SELECT 1 FROM jobs WHERE job_type = 'import' AND status IN ('queued', 'running', 'paused') LIMIT 1"
+    ).fetchone() is not None:
+        return 0
+    forgotten = 0
+    for row in connection.execute("SELECT root_id, path FROM catalog_roots WHERE root_type = 'image'").fetchall():
+        root = str(row["path"])
+        if not any(_same_folder(root, folder) or _under(root, folder) for folder in folders):
+            continue
+        clause, params = folder_clause(root)
+        if connection.execute(
+            f"SELECT 1 FROM assets WHERE {clause} OR assets.canonical_path = ? LIMIT 1", [*params, root]
+        ).fetchone() is None:
+            connection.execute("DELETE FROM catalog_roots WHERE root_id = ?", (row["root_id"],))
+            forgotten += 1
+    if commit:
+        connection.commit()
+    return forgotten
 
 
 def locate_folder(

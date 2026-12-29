@@ -28,6 +28,7 @@ from .db import (
     delete_image_asset_from_catalog,
     description_fields,
     find_by_keywords,
+    forget_image_roots,
     gc_edit_assets,
     get_asset_location,
     get_edit_recipe,
@@ -552,6 +553,8 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser = subparsers.add_parser("register-roots", parents=[common])
     register_roots_parser.add_argument("--root-type", choices=["raw", "image"], required=True)
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
+    forget_roots_parser = subparsers.add_parser("forget-roots", parents=[common])
+    forget_roots_parser.add_argument("--path", action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
     create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "semantic", "local_ocr", "watched_scan", "verify"], required=True)
@@ -645,6 +648,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--respect-tombstones",
         action="store_true",
         help="skip files the user removed from the catalog but left on disk (auto imports: watched dirs / catch-up)",
+    )
+    run_import_job_parser.add_argument(
+        "--rescan",
+        choices=["images", "all"],
+        help="the folders (the image ones, or all) are the library's own, not picked for this import: "
+             "pass over those deleted since, and leave out files the user removed from the catalog",
     )
 
     run_enrichment_job_parser = subparsers.add_parser("run-enrichment-job", parents=[common])
@@ -1698,6 +1707,7 @@ def _cmd_run_import_job(args, connection, catalog, parser):
         generate_hd=args.generate_hd,
         analyze_colors=not args.skip_colors,
         respect_tombstones=args.respect_tombstones,
+        rescan=args.rescan,
     )
     print(json.dumps(payload, indent=2))
     return 0
@@ -2516,6 +2526,11 @@ def _cmd_register_roots(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_forget_roots(args, connection, catalog, parser):
+    print(json.dumps({"forgotten": forget_image_roots(connection, args.path)}))
+    return 0
+
+
 def _cmd_summary(args, connection, catalog, parser):
     payload = summary(connection)
     if args.json:
@@ -2812,6 +2827,7 @@ COMMAND_HANDLERS = {
     "catalog-source": _cmd_catalog_source,
     "catalog-roots": _cmd_catalog_roots,
     "register-roots": _cmd_register_roots,
+    "forget-roots": _cmd_forget_roots,
     "summary": _cmd_summary,
     "scan-new-media": _cmd_scan_new_media,
     "changed-media": _cmd_changed_media,

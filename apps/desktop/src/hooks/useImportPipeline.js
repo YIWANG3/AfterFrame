@@ -27,7 +27,7 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
   // first photo loads, possibly while the next picker is still open.
   const sameCatalog = (path) => api.capabilities.web || path === bridgeRef.current.info?.catalogPath;
 
-  async function startIncrementalImport({ rawDirs: nextRawDirs = [], imageDirs: nextImageDirs = [], fullCatalog = false, auto = false, fileInto = [] }) {
+  async function startIncrementalImport({ rawDirs: nextRawDirs = [], imageDirs: nextImageDirs = [], fullCatalog = false, rescan = fullCatalog ? "all" : undefined, auto = false, fileInto = [] }) {
     const bridge = bridgeRef.current;
     let resolvedRawDirs = collapseRootPaths(nextRawDirs);
     let resolvedImageDirs = collapseRootPaths(nextImageDirs);
@@ -59,6 +59,7 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
         imageDirs: resolvedImageDirs,
         mode,
         auto,
+        rescan,
         fileInto,
         catalogPath: bridge.info?.catalogPath,
       });
@@ -147,7 +148,9 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     const bridge = bridgeRef.current;
     if (!sameCatalog(path)) return;
     bridge.setRoots((current) => [...current, ...selected.map((path) => ({ root_type: "raw", path }))]);
-    await startIncrementalImport({ rawDirs: selected, imageDirs: bridge.imageDirs });
+    // The library's own folders come along to be matched: not picked here, so
+    // a deleted one is passed over and removed photos stay out (#789).
+    await startIncrementalImport({ rawDirs: selected, imageDirs: bridge.imageDirs, rescan: "images" });
   }
 
   async function runImportPipeline() {

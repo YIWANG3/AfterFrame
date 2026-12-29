@@ -186,6 +186,10 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     }
   }));
 
+  // Folders taken out of the library: imports stop going over them (#789).
+  ipcMain.handle("workspace:forget-roots", withCatalog(getCatalogState, null, (_event, paths) =>
+    (Array.isArray(paths) && paths.length ? commands.forgetRoots(paths.map(String)) : null)));
+
   // Folders on disk (docs/collections-and-folders-design.md §5): the tree,
   // and a moved one located. Locate asks where it went unless `folder` says.
   ipcMain.handle("workspace:list-folders", withCatalog(getCatalogState, { folders: [] }, () => commands.listFolders()));

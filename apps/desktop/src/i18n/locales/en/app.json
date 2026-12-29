@@ -399,6 +399,7 @@
   "importUndecodable_other": "Couldn't import {{count}} files",
   "importUndecodableMsg_one": "{{names}}. This browser can't open it.",
   "importUndecodableMsg_other": "{{names}}. This browser can't open them.",
+  "importPartialRetry": "The other folders were imported. Check access to {{names}} and import again.",
   "importSourcesRetry": "Check access to {{names}} and import again. Photos already imported are safe.",
   "importSourceGone": "Couldn't import “{{name}}”",
   "importSourceGoneMsg": "Its drive or network share isn't connected (or was disconnected), or the folder has moved. Connect it and import again; what's already imported stays.",

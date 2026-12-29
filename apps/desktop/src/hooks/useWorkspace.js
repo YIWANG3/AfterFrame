@@ -1203,6 +1203,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadFacetValues();
   }
 
+  // Folders the user took out of the library: Add RAW Sources and Run Import,
+  // which go over every folder imported from, no longer look for them.
+  async function forgetFolders(paths) {
+    if (!api.has("forgetRoots")) return;
+    await api.forgetRoots(paths);
+    setRoots(await api.getCatalogRoots());
+  }
+
   // `switched`: main's answer, when it already made it the current catalog
   // (the sample library does, to import into it). Switching main again would
   // restart the resident sidecar it has just started: seconds on a slow PC.
@@ -1450,6 +1458,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     revealAssets,
     lastAgentChange,
     refreshAll,
+    forgetFolders,
     queuedImportNote: importPipeline.queuedImportNote,
     addImages: importPipeline.addImages,
     addImagesFromPaths: importPipeline.addImagesFromPaths,
