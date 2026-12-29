@@ -459,7 +459,7 @@ export default function Sidebar({
         ].join(" ")}
       >
         <span className="flex items-center gap-2.5">
-          <RowIcon className={`h-4 w-4 stroke-[1.6] ${active ? "text-accent" : ""}`} />
+          <RowIcon className={`h-4 w-4 ${active ? "text-accent" : ""}`} />
           <span className="text-[13px]">{label}</span>
         </span>
         {count !== undefined && <span className={`text-[11px] tabular-nums ${active ? "text-accent" : "text-muted2"}`}>{count}</span>}
@@ -618,7 +618,7 @@ export default function Sidebar({
                 aria-pressed={searchingFolders}
                 onClick={() => { if (searchingFolders) closeFolderSearch(); else { showFolders(); setSearchingFolders(true); } }}
               >
-                <Search className="h-3.5 w-3.5" />
+                <Search className="h-4 w-4" />
               </button>
               <button
                 type="button"
@@ -635,7 +635,7 @@ export default function Sidebar({
                   if (folderScrollRef.current) folderScrollRef.current.scrollTop = 0;
                 }}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4" />
               </button>
               <SectionMoreMenu
                 testId="sidebar-more-collections"
@@ -775,7 +775,7 @@ export default function Sidebar({
                             <img src={localFileUrl(coverOf(col))} alt="" draggable={false} className="h-10 w-10 shrink-0 rounded-[8px] object-cover" />
                           ) : (
                             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill-2)]">
-                              <Album className="h-4 w-4 stroke-[1.6] text-muted2" />
+                              <Album className="h-4 w-4 text-muted2" />
                             </span>
                           )}
                           <span className="min-w-0 flex-1">
@@ -956,7 +956,7 @@ export default function Sidebar({
                         />
                       ) : (
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill-2)]">
-                          <Album className="h-4 w-4 stroke-[1.6] text-muted2" />
+                          <Album className="h-4 w-4 text-muted2" />
                         </span>
                       )}
                       <span className="min-w-0">
@@ -967,7 +967,7 @@ export default function Sidebar({
                     </span>
                   ) : (
                     <span className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-                      <Album className={`h-4 w-4 shrink-0 stroke-[1.6] ${active ? "text-accent" : ""}`} />
+                      <Album className={`h-4 w-4 shrink-0 ${active ? "text-accent" : ""}`} />
                       <span className="min-w-0">
                         <span className="block truncate text-[13px]">{col.name}</span>
                         {meta}

@@ -87,7 +87,7 @@ export default function SubcollectionStrip({ collections, parentId, onOpen, onAd
             {cover ? (
               <img src={localFileUrl(cover)} alt="" draggable={false} loading="lazy" className="h-10 w-10 shrink-0 rounded-md object-cover" />
             ) : (
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--fill-2)] text-muted2"><Album className="h-4 w-4 stroke-[1.6]" /></span>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--fill-2)] text-muted2"><Album className="h-4 w-4" /></span>
             )}
             <span className="min-w-0 flex-1">
               <span data-subcollection-name="true" className="block truncate text-[12.5px] text-text">{col.name}</span>

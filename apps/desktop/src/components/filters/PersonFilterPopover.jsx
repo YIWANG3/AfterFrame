@@ -33,7 +33,7 @@ function CheckRow({ on, label, count, onClick, testValue }) {
     >
       <span className="flex min-w-0 items-center gap-2">
         <span className={["flex h-3 w-3 shrink-0 items-center justify-center rounded-[3px] border", on ? "border-accent/70 bg-accent/15" : "border-border"].join(" ")}>
-          {on && <Check className="h-2.5 w-2.5 text-accent" />}
+          {on && <Check className="h-2.5 w-2.5 text-accent stroke-[1.5]" />}
         </span>
         <span className="truncate">{label}</span>
       </span>

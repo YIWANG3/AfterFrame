@@ -22,7 +22,7 @@ function KeyGlyph({ name, label }) {
   if (!Icon) return label;
   return (
     <>
-      <Icon className={`h-[13px] w-[13px] ${name === "Delete" ? "-scale-x-100" : ""}`} strokeWidth={1.9} aria-hidden="true" />
+      <Icon className={`h-[13px] w-[13px] fill-none ${name === "Delete" ? "-scale-x-100" : ""}`} aria-hidden="true" />
       <span className="sr-only">{label}</span>
     </>
   );

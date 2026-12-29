@@ -178,7 +178,7 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
           data-testid="tag-add"
           className="inline-flex items-center gap-0.5 rounded border border-dashed border-border/60 px-2 py-[2px] text-[10px] text-muted2 transition-colors hover:border-border hover:text-text"
         >
-          <Plus className="h-2.5 w-2.5" /> {t("add")}
+          <Plus className="h-3 w-3" /> {t("add")}
         </button>
       </div>
       {open && (
@@ -370,7 +370,7 @@ export default function TagsSection({ assetId, onTagClick, pushToast }) {
         title={t("removeTag")}
         className="ml-0.5 hidden rounded p-px text-muted2 transition-colors hover:text-red-400 group-hover/tag:inline-flex"
       >
-        <X className="h-2.5 w-2.5" />
+        <X className="h-3 w-3" />
       </button>
     </span>
   );

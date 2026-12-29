@@ -67,7 +67,7 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
                 aria-label={t("shortcuts.removeKey", { keys: formatKeys(binding) })}
                 className="absolute -right-1.5 -top-1.5 hidden h-3.5 w-3.5 items-center justify-center rounded-full bg-muted2 text-app group-hover:flex"
               >
-                <X className="h-2.5 w-2.5" />
+                <X className="h-3 w-3" />
               </button>
             </span>
           )))}

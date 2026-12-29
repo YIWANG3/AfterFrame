@@ -51,7 +51,7 @@ export default function FilterGroupsDialog({ groups, folders, onApply, onClose }
     >
       <div className="border-b border-border/60 px-4 py-3">
         <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-text">
-          <Split className="h-3.5 w-3.5 text-muted" />
+          <Split className="h-4 w-4 text-muted" />
           {t("filter.groups.title")}
         </h2>
         <p className="mt-1 text-[11.5px] leading-snug text-muted">{t("filter.groups.hint")}</p>
@@ -101,7 +101,7 @@ export default function FilterGroupsDialog({ groups, folders, onApply, onClose }
           data-filter-groups-add="true"
           className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-muted transition-colors hover:bg-hover hover:text-text"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-4 w-4" />
           {t("filter.groups.addGroup")}
         </button>
         <div className="flex gap-2">

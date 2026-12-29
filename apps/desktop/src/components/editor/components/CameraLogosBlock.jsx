@@ -88,7 +88,7 @@ export default function CameraLogosBlock({ cameraLogo, current = null, onPick, o
             onClick={() => setChoosing((open) => (open ? null : "brand"))}
             className="flex h-8 w-full items-center justify-center rounded-md border border-dashed border-border/70 text-muted2 transition-colors hover:border-border hover:text-text"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
           </button>
         )}
       </div>

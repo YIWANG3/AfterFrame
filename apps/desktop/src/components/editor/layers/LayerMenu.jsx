@@ -5,8 +5,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  BringToFront, ClipboardPaste, Copy, Eye, EyeOff, FilePlus2, Group, ImageMinus, ImagePlus, Lock, LockOpen, Pencil, SendToBack, Trash2, Ungroup, Unlink,
+  BringToFront, Copy, Eye, EyeOff, FilePlus2, Group, ImageMinus, ImagePlus, Lock, LockOpen, Pencil, SendToBack, Trash2, Ungroup, Unlink,
 } from "lucide-react";
+import { ClipboardPaste } from "../../../ui/washedIcons";
 import { Z } from "../../../ui/zIndex";
 import useDismiss from "../../../ui/useDismiss";
 import { formatKeys, shortcutLabel, shortcutPlatform, useShortcuts } from "../../../shortcuts/store";
@@ -105,7 +106,7 @@ export default function LayerMenu({ x, y, state, t, onAction, onClose }) {
               }}
             >
               <span className="flex items-center gap-2.5">
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-4 w-4" />
                 {label}
               </span>
               {keys && <span className="ml-4 text-[10px] text-muted2">{keys}</span>}

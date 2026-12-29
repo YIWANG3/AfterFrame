@@ -110,7 +110,7 @@ const LutCell = memo(function LutCell({ entry, groupKey, isSelected, isCurrent, 
         {entry.log ? <div className="absolute left-1 top-1"><LogBadge t={t} /></div> : null}
         {entry.favorite ? (
           <div className="absolute right-1 top-1 rounded bg-black/55 p-[2px]" title={t("favorite")} data-testid="lut-favorite-badge">
-            <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
+            <Star className="h-3 w-3 fill-amber-300 text-amber-300" />
           </div>
         ) : null}
       </div>

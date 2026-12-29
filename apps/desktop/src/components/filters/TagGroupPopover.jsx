@@ -42,7 +42,7 @@ function OptionRow({ on, label, count, pinned, muted, onClick, testValue }) {
       <span className="flex min-w-0 items-center gap-2">
         <Tick state={on} />
         <span className="truncate">{label}</span>
-        {pinned && <Pin className="h-2.5 w-2.5 shrink-0 text-muted2" />}
+        {pinned && <Pin className="h-3 w-3 shrink-0 text-muted2" />}
         {muted && <span className="truncate text-[9.5px] text-muted2">{muted}</span>}
       </span>
       {count != null && <span className="shrink-0 text-[10px] tabular-nums text-muted2">{count}</span>}
@@ -228,7 +228,7 @@ export default function TagGroupPopover({
                       className="flex w-full items-center gap-1 rounded-md px-2 py-0.5 text-left text-[10px] text-muted2 hover:text-text"
                       onClick={() => void expandGroup(id, total)}
                     >
-                      <ChevronDown className="h-2.5 w-2.5" />
+                      <ChevronDown className="h-3 w-3" />
                       {t("filter.tagMore", { count: more })}
                     </button>
                   )}

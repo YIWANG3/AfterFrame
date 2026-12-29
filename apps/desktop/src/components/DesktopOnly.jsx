@@ -33,7 +33,7 @@ export function DesktopHint() {
       data-testid="desktop-hint"
       className="mb-1.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-muted2 transition-colors hover:bg-hover hover:text-text"
     >
-      <MonitorDown className="h-3.5 w-3.5 shrink-0 stroke-[1.6]" />
+      <MonitorDown className="h-4 w-4 shrink-0" />
       <span className="whitespace-nowrap text-[12px]">{t("desktop.try")}</span>
     </button>
   );

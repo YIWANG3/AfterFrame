@@ -49,7 +49,7 @@ function Cover({ path, icon: Icon }) {
     <img src={localFileUrl(path)} alt="" draggable={false} loading="lazy" className="h-full w-full object-cover" />
   ) : (
     <div className="flex h-full w-full items-center justify-center bg-[var(--fill-2)] text-muted2">
-      <Icon className="h-6 w-6 stroke-[1.4]" />
+      <Icon className="h-6 w-6 stroke-[1.5]" />
     </div>
   );
 }
@@ -121,7 +121,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
                 <div className="relative aspect-square overflow-hidden rounded-xl border border-border/40 group-hover/card:border-accent/40">
                   <Cover path={coverOf(c)} icon={ListFilter} />
                   <button type="button" aria-label={t("manager.more")} onClick={(event) => { event.stopPropagation(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
-                    <MoreHorizontal className="h-3.5 w-3.5" />
+                    <MoreHorizontal className="h-4 w-4" />
                   </button>
                 </div>
                 <div className="mt-2 min-w-0">
@@ -136,7 +136,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
             <tbody>
               {smart.map((c) => (
                 <tr key={c.collection_id} data-manager-smart={c.collection_id} className="cursor-pointer border-b border-border/40 hover:bg-hover/50" onClick={() => open(c)} onContextMenu={(event) => { event.preventDefault(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }}>
-                  <td className="py-2 pl-1"><span className="flex items-center gap-2"><ListFilter className="h-4 w-4 shrink-0 stroke-[1.6] text-muted2" />{name(c)}</span></td>
+                  <td className="py-2 pl-1"><span className="flex items-center gap-2"><ListFilter className="h-4 w-4 shrink-0 text-muted2" />{name(c)}</span></td>
                   <td className="w-24 py-2 pr-2 text-right tabular-nums text-muted2">{c.item_count || 0}</td>
                 </tr>
               ))}

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, ScanSearch, Unlink, RefreshCw } from "lucide-react";
+import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, ScanSearch, Unlink, RefreshCw } from "lucide-react";
+import { FlagOff } from "../ui/washedIcons";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
 import AudioArtwork from "./AudioArtwork";
@@ -32,7 +33,7 @@ function StarRating({ value = 0, onChange }) {
           onClick={() => onChange?.(i === value ? 0 : i)}
         >
           <Star
-            className={`h-3.5 w-3.5 ${i <= display ? "fill-[rgb(225,180,105)] text-[rgb(225,180,105)]" : "text-muted2/40 hover:text-muted2/60"}`}
+            className={`h-4 w-4 ${i <= display ? "fill-[rgb(225,180,105)] text-[rgb(225,180,105)]" : "text-muted2/40 hover:text-muted2/60"}`}
           />
         </button>
       ))}

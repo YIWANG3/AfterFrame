@@ -71,7 +71,7 @@ export default function PhotoRail({ at, canOpen, lacking = {}, lockedHint, isRep
               isOff ? `cursor-default ${isOn ? "" : "opacity-50"}` : !isOn && "hover:bg-[var(--fill-2)] hover:text-text",
             ].filter(Boolean).join(" ")}
           >
-            <Icon className={`h-3.5 w-3.5 flex-none ${isBusy ? "animate-spin" : ""}`} strokeWidth={1.75} />
+            <Icon className={`h-4 w-4 flex-none ${isBusy ? "animate-spin" : ""}`} />
             <span className="whitespace-nowrap">{label}</span>
           </button>
         );

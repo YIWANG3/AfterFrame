@@ -73,7 +73,7 @@ function FinishedRow({ job }) {
   const tone = partialImport(job) ? "text-amber-500" : job.status === "succeeded" ? "text-green-500" : job.status === "cancelled" ? "text-muted2" : "text-red-400";
   return (
     <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted2" data-testid="activity-finished">
-      <Icon className={`h-3.5 w-3.5 shrink-0 ${tone}`} />
+      <Icon className={`h-4 w-4 shrink-0 ${tone}`} />
       <span className="min-w-0 flex-1 truncate" title={job.result?.failed_sources?.join("\n")}>{finishedLine(job, t)}</span>
     </div>
   );
@@ -102,7 +102,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
           onClick={() => setOpen((v) => !v)}
           className={cx("cursor-pointer", (count > 0 || open) && "bg-selected text-accent")}
         >
-          <Activity className="h-3.5 w-3.5 stroke-[1.8]" />
+          <Activity className="h-4 w-4" />
         </Button>
         {count > 0 && (
           <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accentInk">
@@ -143,7 +143,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                 return (
                   <div key={job.jobId} data-testid="activity-job" className="px-2.5 py-2">
                     <div className="flex items-center gap-2">
-                      <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      <Icon className="h-4 w-4 shrink-0 text-accent" />
                       <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-text">{t(`activity.jobs.${job.jobType}`, meta.label)}</span>
                       <span className="shrink-0 text-[10px] tabular-nums text-muted2">
                         {Math.round((job.progress || 0) * 100)}%

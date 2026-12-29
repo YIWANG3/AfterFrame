@@ -2143,7 +2143,7 @@ export default function App() {
               aria-expanded={drawerOpen}
               onClick={() => setDrawerWanted(true)}
             >
-              <Menu className="h-4 w-4 stroke-[1.8]" />
+              <Menu className="h-4 w-4" />
             </button>
           ) : null}
           {isSampleCatalog && galleryReady && tourStep && !lightboxOpen && !editorItem && !settingsOpen && (

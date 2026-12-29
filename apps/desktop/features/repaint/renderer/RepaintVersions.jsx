@@ -45,7 +45,7 @@ function CompareButtons({ name, afterPath, afterPreview, disabled, compareState,
           aria-label={on ? t("exitCompare") : label}
           title={on ? t("exitCompare") : title}
         >
-          <Icon className="h-3.5 w-3.5" />
+          <Icon className="h-4 w-4" />
         </button>
       ))}
     </span>
@@ -197,7 +197,7 @@ export default function RepaintVersions({ rows, isMaking = false, onUse, compare
               aria-label={t("versionDetails")}
               title={t("versionDetails")}
             >
-              <Info className="h-3.5 w-3.5" />
+              <Info className="h-4 w-4" />
             </button>
           )}
         </div>

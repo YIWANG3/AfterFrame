@@ -41,7 +41,7 @@ export default function ConfirmDialog({
     >
       <div className="flex flex-col items-center text-center">
         <div className={`mb-3 flex h-9 w-9 items-center justify-center rounded-full ${danger ? "bg-red-500/15 text-red-400" : "bg-accent/15 text-accent"}`}>
-          <Icon className="h-[18px] w-[18px]" />
+          <Icon className="h-4 w-4" />
         </div>
         <h2 className="max-w-full text-[13.5px] font-semibold text-text [overflow-wrap:anywhere]">{title}</h2>
         {message && <p className="mt-1.5 max-w-full text-[12.5px] leading-snug text-muted [overflow-wrap:anywhere]">{message}</p>}

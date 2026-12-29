@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Cat, Check, Dog, GitMerge, LoaderCircle, PawPrint, RefreshCw, ScanFace, Settings2, Trash2, UsersRound, X } from "lucide-react";
+import { Cat, Check, GitMerge, LoaderCircle, PawPrint, RefreshCw, ScanFace, Settings2, Trash2, UsersRound, X } from "lucide-react";
+import { Dog } from "../ui/washedIcons";
 import { Button, cx } from "../ui";
 import { localFileUrl } from "../utils/format";
 import FaceCrop from "./FaceCrop";
@@ -76,7 +77,7 @@ function PersonTile({
         />
         {selected && !dropTarget && (
           <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-app shadow-sm">
-            <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+            <Check className="h-4 w-4 stroke-[1.5]" />
           </span>
         )}
         {pet && !dropTarget && (
@@ -118,7 +119,7 @@ function PersonTile({
         </button>
       )}
       <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted2">
-        {pet ? <SpeciesIcon className="h-2.5 w-2.5" /> : <ScanFace className="h-2.5 w-2.5" />}
+        {pet ? <SpeciesIcon className="h-3 w-3" /> : <ScanFace className="h-3 w-3" />}
         {t(pet ? "people.petPhotos" : "people.faces", { count: Number(group.face_count) || 0 })}
       </div>
     </div>
@@ -489,7 +490,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                 data-testid="people-scan"
                 className="flex h-8 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-[11px] text-muted transition hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-50"
               >
-                <ScanFace className="h-3.5 w-3.5 shrink-0" />
+                <ScanFace className="h-4 w-4 shrink-0" />
                 <span className="people-scan-label">{scanLabel}</span>
               </button>
             </div>
@@ -501,7 +502,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
               aria-label={t("people.refresh")}
               className="disabled:cursor-wait disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
           </>
         )}
@@ -526,7 +527,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
         )}
         {showPetsPrompt && (
           <div data-testid="pets-prompt" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-[12px] text-muted">
-            <PawPrint className="h-3.5 w-3.5 shrink-0 text-muted2" />
+            <PawPrint className="h-4 w-4 shrink-0 text-muted2" />
             <span className="min-w-0 flex-1 truncate">{t("people.petsPrompt")}</span>
             <button
               type="button"
@@ -542,13 +543,13 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
               aria-label={t("people.petsPromptDismiss")}
               className="shrink-0 rounded p-1 text-muted2 transition hover:bg-hover hover:text-text"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         )}
         {loading && !groups.length ? (
           <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 text-muted2">
-            <LoaderCircle className="h-5 w-5 animate-spin" />
+            <LoaderCircle className="h-5 w-5 animate-spin stroke-[1.5]" />
             <span className="text-[12px]">{t("people.loading")}</span>
           </div>
         ) : groups.length ? (
@@ -597,7 +598,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
         ) : (
           <div className="flex h-full min-h-64 flex-col items-center justify-center px-5 text-center">
             <div className="mb-4 rounded-2xl border border-border/55 bg-chrome p-4 text-muted2">
-              <UsersRound className="h-8 w-8 stroke-[1.25]" />
+              <UsersRound className="h-8 w-8 stroke-[1.5]" />
             </div>
             <h2 className="text-[14px] font-medium text-text">
               {failed
@@ -625,7 +626,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                   disabled={scanDisabled}
                   className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-medium text-app transition hover:bg-accent/90 disabled:opacity-55"
                 >
-                  <ScanFace className="h-3.5 w-3.5" />
+                  <ScanFace className="h-4 w-4" />
                   {scanLabel}
                 </button>
                 <button
@@ -633,7 +634,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                   onClick={() => onOpenSettings?.(modelMissing ? "models" : "people")}
                   className="flex h-8 items-center gap-1.5 rounded-md border border-border/65 px-3 text-[12px] text-muted transition hover:bg-hover hover:text-text"
                 >
-                  <Settings2 className="h-3.5 w-3.5" />
+                  <Settings2 className="h-4 w-4" />
                   {t("people.openSettings")}
                 </button>
               </div>

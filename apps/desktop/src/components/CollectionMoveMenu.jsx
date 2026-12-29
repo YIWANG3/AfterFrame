@@ -35,9 +35,9 @@ export default function CollectionMoveMenu({ position, collections, sourceIds, o
   return createPortal(
     <div ref={ref} data-testid={testId} className="motion-popover fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, transformOrigin: menuOrigin(position.x, position.y, left, top), zIndex: Z.popover }}>
       <div className="popover-scroll max-h-[300px] overflow-y-auto">
-        {row("root", 0, <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted2" />, t("folders.topLevel"), () => onPick(null), "root")}
+        {row("root", 0, <CornerDownRight className="h-4 w-4 shrink-0 text-muted2" />, t("folders.topLevel"), () => onPick(null), "root")}
         {options.map(({ folder, depth }) => row(
-          folder.collection_id, depth, <Album className="h-3.5 w-3.5 shrink-0 text-muted2" />, folder.name, () => onPick(folder.collection_id), folder.collection_id,
+          folder.collection_id, depth, <Album className="h-4 w-4 shrink-0 text-muted2" />, folder.name, () => onPick(folder.collection_id), folder.collection_id,
         ))}
       </div>
     </div>,

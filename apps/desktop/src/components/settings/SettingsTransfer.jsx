@@ -19,7 +19,7 @@ function DialogShell({ title, onClose, children, footer }) {
       <div className="flex items-center justify-between px-4 pt-4">
         <div className="text-[13px] font-semibold text-text">{title}</div>
         <Button variant="icon" size="xs" className="text-muted2" onClick={onClose} aria-label="Close">
-          <X className="h-3.5 w-3.5" />
+          <X className="h-4 w-4" />
         </Button>
       </div>
       <div className="px-4 py-3">{children}</div>
@@ -51,7 +51,7 @@ function SectionCheck({ id, checked, onChange, detail, disabled }) {
 function PassphraseInput({ value, onChange, placeholder, testId, autoFocus }) {
   return (
     <div className="relative">
-      <KeyRound className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted2" />
+      <KeyRound className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted2" />
       <TextInput
         size="lg"
         type="password"

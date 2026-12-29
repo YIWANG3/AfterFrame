@@ -40,7 +40,7 @@ export default function ExportSettings() {
     <Group title={t("title")} subtitle={t("subtitle")}>
       <FieldRow label={t("active")} hint={!preset ? t("defaultHint") : undefined}>
         <ExportPresetPicker settings disabled={choosing} />
-        <SecondaryButton onClick={add} disabled={choosing}><Plus className="mr-1 h-3.5 w-3.5" />{t("add")}</SecondaryButton>
+        <SecondaryButton onClick={add} disabled={choosing}><Plus className="mr-1 h-4 w-4" />{t("add")}</SecondaryButton>
         {preset && (
           <IconActionButton title={t("remove")} danger disabled={choosing}
             onClick={() => setPresets(presets.filter((p) => p !== preset), "")}><Trash2 /></IconActionButton>

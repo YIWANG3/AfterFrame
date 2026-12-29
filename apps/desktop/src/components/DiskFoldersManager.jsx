@@ -188,7 +188,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
       onClick={(event) => { event.stopPropagation(); selection.select(folder.path, { metaKey: true }); }}
       className={className}
     >
-      <Check className="h-3 w-3 stroke-[2.5]" />
+      <Check className="h-3 w-3 stroke-[1.5]" />
     </button>
   );
 
@@ -208,7 +208,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
             isSelected ? "border-accent bg-accent text-accentInk opacity-100" : "border-white/70 bg-black/35 text-white opacity-0 group-hover/card:opacity-100",
           ))}
           <button type="button" aria-label={t("manager.more")} onClick={(event) => openMenu(folder, event)} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
-            <MoreHorizontal className="h-3.5 w-3.5" />
+            <MoreHorizontal className="h-4 w-4" />
           </button>
         </div>
         <div className="mt-2 min-w-0">
@@ -287,7 +287,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
               className={browse === "levels" ? "bg-selected text-accent" : ""}
               onClick={() => { setBrowse(browse === "levels" ? "all" : "levels"); setLevel(null); selection.clear(); }}
             >
-              <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
+              <FolderTree className="h-4 w-4" />
             </IconButton>
             <div className="relative">
               <IconButton
@@ -297,7 +297,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
                 aria-label={t("folders.filters")}
                 data-testid="manager-filters-toggle"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 stroke-[1.8]" />
+                <SlidersHorizontal className="h-4 w-4" />
               </IconButton>
               {filterCount > 0 && (
                 <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accentInk">
@@ -306,7 +306,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
               )}
             </div>
             <IconButton title={t("diskFolders.syncAll")} aria-label={t("diskFolders.syncAll")} data-testid="manager-sync-all" onClick={() => diskFolders?.syncAll()}>
-              <RefreshCw className="h-3.5 w-3.5 stroke-[1.8]" />
+              <RefreshCw className="h-4 w-4" />
             </IconButton>
           </>
         )}
@@ -335,7 +335,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
           {filterCount > 0 && (
             <div data-filter-actions="true" className="filter-bar-actions flex shrink-0 items-center gap-1.5">
               <button type="button" onClick={() => setFilters({})} className={ACTION_CHIP}>
-                <X className="h-2.5 w-2.5" />
+                <X className="h-3 w-3" />
                 {t("filter.clear", { count: filterCount })}
               </button>
             </div>
@@ -414,7 +414,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
                           className={cx("inline-flex items-center gap-1 rounded px-1 transition-colors hover:text-text", sort === sortKey ? "text-text" : "")}
                         >
                           {t(`manager.columns.${column}`)}
-                          {sort === sortKey && <ChevronDown className="h-2.5 w-2.5" />}
+                          {sort === sortKey && <ChevronDown className="h-3 w-3" />}
                         </button>
                       ) : <span className="px-1">{t(`manager.columns.${column}`)}</span>}
                     </th>

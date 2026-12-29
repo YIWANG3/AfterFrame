@@ -112,8 +112,8 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
         title={t("toolbar.displayMode")}
         onClick={() => setOpen((c) => !c)}
       >
-        <CurrentIcon className="h-3.5 w-3.5 stroke-[1.6]" />
-        <ChevronDown className="h-2.5 w-2.5 text-muted2" />
+        <CurrentIcon className="h-4 w-4" />
+        <ChevronDown className="h-3 w-3 text-muted2" />
       </button>
       {open && (
         <div className="motion-popover motion-from-right absolute right-0 top-full mt-1.5 min-w-[150px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
@@ -128,7 +128,7 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
               )}
               onClick={() => { setDisplayMode(key); setOpen(false); }}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <Icon className="h-4 w-4 shrink-0" />
               <span className="flex-1">{t(`toolbar.display.${key}`)}</span>
               {displayMode === key && <Check className="h-3 w-3 text-accent" />}
             </button>
@@ -160,7 +160,7 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
           title={label}
           onClick={() => setOpen((c) => !c)}
         >
-          <ArrowUpDown className="h-3.5 w-3.5 stroke-[1.8]" />
+          <ArrowUpDown className="h-4 w-4" />
         </IconButton>
       ) : <button
         type="button"
@@ -170,10 +170,10 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
         className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-transparent px-2 text-[12px] text-text transition-colors"
         onClick={() => setOpen((c) => !c)}
       >
-        <ArrowUpDown className="hidden h-3.5 w-3.5 stroke-[1.8]" aria-hidden="true" />
+        <ArrowUpDown className="hidden h-4 w-4" aria-hidden="true" />
         <span className="flex items-center gap-1">
           {label}
-          {(!current || current === "rating-desc") && <ChevronDown aria-hidden="true" className="h-2.5 w-2.5 text-muted" />}
+          {(!current || current === "rating-desc") && <ChevronDown aria-hidden="true" className="h-3 w-3 text-muted" />}
         </span>
       </button>}
       {open && (
@@ -292,7 +292,7 @@ export default function Toolbar({
   const addMenu = (
       <div ref={menuRef} className={cx("relative", compact && "compact-add")}>
         <IconButton title={t("toolbar.addMenu")} aria-label={t("toolbar.addMenu")} aria-expanded={menuOpen} onClick={() => setMenuOpen((c) => !c)}>
-          <Plus className="h-4 w-4 stroke-[1.8]" />
+          <Plus className="h-4 w-4" />
         </IconButton>
         {menuOpen ? (
           <>
@@ -319,7 +319,7 @@ export default function Toolbar({
                           await actionMap[action]?.();
                         }}
                       >
-                        <Icon className={`h-3.5 w-3.5 shrink-0 ${locked ? "text-muted2/70" : "text-muted"}`} />
+                        <Icon className={`h-4 w-4 shrink-0 ${locked ? "text-muted2/70" : "text-muted"}`} />
                         <span className="min-w-0 flex-1 truncate">{t(`toolbar.menu.${key}`)}</span>
                       </button>
                     );
@@ -376,7 +376,7 @@ export default function Toolbar({
             className="toolbar-title-action -mr-2 ml-1.5 shrink-0"
             onClick={onDeleteSelected}
           >
-            <Trash2 className="h-3.5 w-3.5 stroke-[1.8]" />
+            <Trash2 className="h-4 w-4" />
           </IconButton>
         ) : null}
       </div>}
@@ -414,7 +414,7 @@ export default function Toolbar({
             title={mapExpanded ? t("toolbar.map.hide") : t("toolbar.map.show")}
             data-testid="map-toggle"
           >
-            <MapIcon className="h-3.5 w-3.5 stroke-[1.6]" />
+            <MapIcon className="h-4 w-4" />
           </IconButton>
         ) : null}
       </div>
@@ -422,7 +422,7 @@ export default function Toolbar({
       {onSemanticSearch && (
         <IconButton data-testid="semantic-open" title={t("semantic.title")} aria-label={t("semantic.title")}
           onClick={onSemanticSearch} className={reference?.description ? "bg-selected text-accent" : ""}>
-          <TextSearch className="h-4 w-4 stroke-[1.7]" />
+          <TextSearch className="h-4 w-4" />
         </IconButton>
       )}
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
@@ -439,10 +439,10 @@ export default function Toolbar({
             data-testid="reference-open"
             className="absolute left-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
           >
-            <ScanSearch className="h-3.5 w-3.5 stroke-[1.6]" />
+            <ScanSearch className="h-4 w-4" />
           </button>
         ) : (
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         )}
         <input
           value={query}
@@ -469,7 +469,7 @@ export default function Toolbar({
             data-testid="find-list-open"
             className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
           >
-            <ListChecks className="h-3.5 w-3.5 stroke-[1.6]" />
+            <ListChecks className="h-4 w-4" />
           </button>
         )}
         {/* The tags the text matches: one click turns the word into a tag filter. */}
@@ -480,7 +480,7 @@ export default function Toolbar({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => { setSearchFocused(false); onSemanticSearch(); }}
                 className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-text hover:bg-hover">
-                <TextSearch size={14} className="shrink-0 text-accent" />
+                <TextSearch size={16} className="shrink-0 text-accent" />
                 {t("semantic.title")}
               </button>
             )}
@@ -504,7 +504,7 @@ export default function Toolbar({
         )}
       </div> : (
         <IconButton aria-label={t("toolbar.search")} data-testid="toolbar-search-open" onClick={() => setSearchOpen(true)}>
-          <Search className="h-3.5 w-3.5 stroke-[1.8]" />
+          <Search className="h-4 w-4" />
         </IconButton>
       )}
       {compact && searchShown ? (
@@ -513,7 +513,7 @@ export default function Toolbar({
           data-testid="toolbar-search-close"
           onClick={() => { setSearchOpen(false); setQuery(""); }}
         >
-          <X className="h-3.5 w-3.5 stroke-[1.8]" />
+          <X className="h-4 w-4" />
         </IconButton>
       ) : null}
 
@@ -525,7 +525,7 @@ export default function Toolbar({
           title={includeDescendants ? t("toolbar.withSubfolders") : t("toolbar.thisFolderOnly")}
           onClick={() => onToggleDescendants(!includeDescendants)}
         >
-          <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
+          <FolderTree className="h-4 w-4" />
         </IconButton>
       )}
       {reference ? (
@@ -542,7 +542,7 @@ export default function Toolbar({
           className={filterCount > 0 ? "bg-selected text-accent" : ""}
           title={t("toolbar.filters")}
         >
-          <SlidersHorizontal className="h-3.5 w-3.5 stroke-[1.8]" />
+          <SlidersHorizontal className="h-4 w-4" />
         </IconButton>
         {filterCount > 0 && (
           <span data-filter-count="true" className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold text-accentInk">
@@ -556,7 +556,7 @@ export default function Toolbar({
       {compact ? null : <ActivityCenter jobs={activityJobs} lastFinishedJob={lastFinishedJob} onCancel={onCancelJob} onPause={onPauseJob} onResume={onResumeJob} />}
 
       {compact ? null : <IconButton onClick={() => void refreshAll()} title={t("toolbar.refresh")}>
-        <RotateCw className="h-3.5 w-3.5 stroke-[1.8]" />
+        <RotateCw className="h-4 w-4" />
       </IconButton>}
     </div>
   );

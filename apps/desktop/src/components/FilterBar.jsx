@@ -468,7 +468,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
             className="flex h-full items-center pl-0.5 pr-1.5 text-muted2 hover:text-text"
             data-testid="name-filter-clear"
           >
-            <X className="h-2.5 w-2.5" />
+            <X className="h-3 w-3" />
           </button>
         </span>
       )}
@@ -504,7 +504,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         >
           <MapIcon className="h-3 w-3" />
           {f.geo.label || (f.geo.mode === "place" && f.geo.place_id ? f.geo.place_id : t("filter.mapArea"))}
-          <X className="h-2.5 w-2.5 text-muted" />
+          <X className="h-3 w-3 text-muted" />
         </button>
       )}
 
@@ -540,7 +540,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
               onClick={() => (onClear ? onClear() : onChange({}))}
               className={ACTION_CHIP}
             >
-              <X className="h-2.5 w-2.5" />
+              <X className="h-3 w-3" />
               <span>{t("filter.clear", { count: clearCount })}</span>
             </button>
           )}

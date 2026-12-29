@@ -127,7 +127,7 @@ export default function FrameInfo({
 
   const chip = (key, label, onClick, more = {}) => (
     <button key={key} type="button" onClick={onClick} className={`${CHIP} ${more["aria-expanded"] ? "bg-[var(--fill-3)] text-text" : "text-muted"}`} {...more}>
-      <Plus className="h-2.5 w-2.5 flex-none opacity-70" strokeWidth={2.5} />
+      <Plus className="h-3 w-3 flex-none opacity-70" />
       <span className="max-w-[160px] truncate">{label}</span>
     </button>
   );
