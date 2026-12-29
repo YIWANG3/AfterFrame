@@ -221,12 +221,16 @@ test("a photo never has the word of the one before, however quickly they change"
       }
     }
   }
-  await select(edited("changed"));
-  await expect(wordIn(details())).toHaveText("Changed since");
+  // Each left with its word there, however slow the machine: the passes above may be too quick
+  // for any to come.
+  for (const [name, { word }] of Object.entries(STATES)) {
+    await select(edited(name));
+    await expect(wordIn(details())).toHaveText(word ? [word] : []);
+  }
   const seen = await w().evaluate(() => { window.__watch.disconnect(); return window.__seen; });
   const words = new Map(Object.entries(STATES).map(([name, { word }]) => [`${name}_edited.jpg`, word]));
   expect(seen.filter(([title, word]) => word !== null && word !== words.get(title))).toEqual([]);
-  expect(new Set(seen.map(([, word]) => word)).size, "words came and went").toBeGreaterThan(3);
+  expect(new Set(seen.map(([, word]) => word)), "words came and went").toEqual(new Set(words.values()));
 });
 
 test("the original's name shows the original", async () => {
