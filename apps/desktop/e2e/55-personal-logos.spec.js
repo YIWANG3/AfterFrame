@@ -1,5 +1,5 @@
 // My logos (docs/next-features-plan.md §E step 7): import your own SVG or PNG,
-// click it in the artboard's panel and it goes into the frame, beside
+// click it in the frame's panel and it goes into the frame, beside
 // what is already there and in a colour that suits the background; save that
 // as a template and it travels with the template, onto another photo and
 // through apply_frame. Deleting the logo leaves the templates working without it.
@@ -9,7 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards, openTool } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards } = require("./helpers/app");
 const { isCameraLogo, isPersonalLogo, onPhoto } = require("./helpers/document");
 
 // Each test builds on the one before (the imported logo, the saved template).
@@ -30,7 +30,7 @@ const rowFor = (stem) => window.evaluate(
 );
 const editorState = () => window.evaluate(() => window.__afterframeTest.getState());
 const templates = () => window.evaluate(() => window.mediaWorkspace.listFrameTemplates());
-const openArtboardOn = async (stem) => openEditorOn(window, await rowFor(stem), "artboard");
+const openFrameOn = async (stem) => openEditorOn(window, await rowFor(stem), "frame");
 async function openWatermarkSettings() {
   await window.keyboard.press("ControlOrMeta+,");
   await window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Watermark" }).click();
@@ -81,10 +81,19 @@ test("an SVG and a PNG import; one colour can be recoloured, two cannot; junk is
   await window.keyboard.press("Escape");
 });
 
-test("clicked in the artboard's panel, it goes into the frame, beside what is there, in a colour that suits it", async () => {
+test("clicked in the frame's panel, it goes into the frame, beside what is there, in a colour that suits it", async () => {
   const tile = () => window.locator(`[data-my-logo="${svgLogo.id}"] > button`).first();
   const placed = async () => personalLayers(await editorState())[0];
-  await openArtboardOn(LANDSCAPE);
+  // What is put in stays unselected and the frame's panel open: it is taken away by its cross there.
+  const takeAway = async () => {
+    expect(await editorState()).toMatchObject({ panel: "frame", selectedIds: ["frame"] });
+    await window.locator(`[data-frame-info-remove="${(await placed()).id}"]`).click();
+    await expect.poll(async () => personalLayers(await editorState()).length).toBe(0);
+  };
+  await openFrameOn(LANDSCAPE);
+  // My logos are there once their button is pressed.
+  await expect(tile()).toHaveCount(0);
+  await window.locator("[data-frame-my-logos]").click();
 
   // No frame: the photo's bottom-right corner, coloured for the photo there.
   await tile().click();
@@ -94,15 +103,14 @@ test("clicked in the artboard's panel, it goes into the frame, beside what is th
   expect(corner.y).toBeGreaterThan(0.8);
   expect(corner.y).toBeLessThan(1);
   expect(["#ffffff", "#141414"]).toContain((await placed()).tint?.color);
-  await window.keyboard.press("Delete"); // it was selected on placing
-  await expect.poll(async () => personalLayers(await editorState()).length).toBe(0);
+  await takeAway();
 
   // A dark bar: into the bar, white.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-dark"));
   await tile().click();
   await expect.poll(async () => (await placed())?.tint?.color).toBe("#ffffff");
   expect((await placeOf(await placed())).y).toBeGreaterThan(1); // below the photo: in the bar
-  await window.keyboard.press("Delete");
+  await takeAway();
 
   // A white bar whose right end holds the camera's logo: just left of it, black.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
@@ -115,7 +123,7 @@ test("clicked in the artboard's panel, it goes into the frame, beside what is th
   expect(inBar.x).toBeGreaterThan(0.5);
   expect(await placed()).toMatchObject({ picture: "data", source: { kind: "personal-logo", key: svgLogo.id } });
 
-  await openTool(window, "artboard"); // the logo placed is selected
+  await window.getByTestId("frame-more").click();
   await window.locator("[data-save-frame-template]").click();
   await window.locator("[data-frame-template-name] input").fill("With my logo");
   await window.locator("[data-frame-template-name] input").press("Enter");
@@ -127,7 +135,7 @@ test("clicked in the artboard's panel, it goes into the frame, beside what is th
 
   // Another photo, another shape: the logo is in its bar, black, where the
   // template pinned it.
-  await openArtboardOn(PORTRAIT);
+  await openFrameOn(PORTRAIT);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
   await expect.poll(async () => personalLayers(await editorState()).length).toBe(1);
   const onPortrait = await placeOf(await placed());
@@ -158,7 +166,7 @@ test("deleting the logo leaves the template working without it", async () => {
   await window.keyboard.press("Escape");
 
   const [tpl] = await templates();
-  await openArtboardOn(LANDSCAPE);
+  await openFrameOn(LANDSCAPE);
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
   await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
   expect(personalLayers(await editorState())).toHaveLength(0);

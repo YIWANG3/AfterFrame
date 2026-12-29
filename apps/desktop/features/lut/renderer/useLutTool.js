@@ -14,6 +14,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
+import { lutsIn } from "../../../shared/editRecipe.mjs";
+import { lutOfPicture, pictureIn, setPictureLut, withoutLut } from "../../../src/components/editor/doc/pictureEdits";
+import { gradePicturesWith, lutsReplaced } from "../../../src/components/editor/render/editedPicture";
 import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf } from "../../../src/components/editor/doc/commands";
 import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
@@ -54,11 +57,23 @@ const revisionOf = (id) => cachedLibrary?.revisions.get(id) ?? null;
 // (utils/prefs.js): someone who grades at 60 % keeps grading at 60 %.
 const STRENGTH_PREF = "lut.strength";
 const startStrength = (current) => current?.strength ?? readPref(STRENGTH_PREF, 1, numberIn(0, 1));
-// The command that puts this one of the library on, where `current` is on.
-function chosen({ id, name }, current) {
-  const lut = { id, name, strength: startStrength(current) };
-  return (doc, { head }) => setLut(doc, lut, head);
-}
+// The command that puts this LUT, or none, on the picture of this id, or on the photo (null).
+const putOn = (pictureId, lut) => (doc, { head }) => (pictureId ? setPictureLut(doc, pictureId, lut, head) : setLut(doc, lut, head));
+const lutOn = (doc, pictureId) => {
+  const picture = pictureId && pictureIn(doc, pictureId);
+  return pictureId ? picture && lutOfPicture(picture) : lutOf(photoOf(doc).adjustments);
+};
+// This one of the library, where `current` is on.
+const chosen = ({ id, name }, current) => ({ id, name, strength: startStrength(current) });
+
+// The pictures added to the photo are graded where they are drawn (editedPicture.js): a file's
+// with as many workers as the photo's. By the versions the library has, and none that was made
+// before the LUT was moved to the Trash from here, as with the photo's (gradedPreviews.js): one
+// that is back with an undo is under it no more.
+const trashed = new Map(); // id → how often it was
+gradePicturesWith((canvas, id, { full }) => gradeCanvas(canvas, id, 1, {
+  ...(full && { parallel: fullSizeParallelism(), save: true }), revision: revisionOf(id),
+}), { versionOf: (id) => `${trashed.get(id) ?? 0}|${revisionOf(id)}` });
 
 // A copy of a canvas whose pixels were worked on in memory (gradeCanvas), where a
 // canvas is drawn from: the raster is drawn again with every step of the strength
@@ -92,8 +107,10 @@ const listOf = (stay) => ({ stay, query: "", collapsed: new Set(), scrollTop: { 
 // preview like the photo; `roi` is the sharp raster laid over the preview, if there is one
 // (useRoiRaster), and is not graded while the pointer holds the view or the crop (`roiBusy`)
 // nor while the view moves (`viewTransform`).
+// `picture`: the added picture the list is of instead of the photo, { id, lut, geometry, source:
+// it as it was put there, once loaded }, or null. The photo's preview stays under its own LUT.
 export function useLutTool({
-  open, opening, active, previewSource, editRef, lut,
+  open, opening, active, previewSource, editRef, lut, picture = null,
   base = null, baseReady = true, geometry = UPRIGHT, roi = null, roiBusy = false, viewTransform = null,
   apply, record, browse, endBrowse, prepareSource, pushToast,
 }) {
@@ -119,8 +136,8 @@ export function useLutTool({
   // What the callbacks below act on, as it is by then: they stay the same ones, or every cell
   // of the list would be drawn again with each render of the editor.
   const latestRef = useRef(null);
-  latestRef.current = { stay, base, editRef, apply, record, browse, endBrowse, prepareSource };
-  const lutNow = useCallback(() => lutOf(photoOf(latestRef.current.editRef.current.doc).adjustments), []);
+  latestRef.current = { stay, base, editRef, pictureId: picture?.id ?? null, apply, record, browse, endBrowse, prepareSource };
+  const lutNow = useCallback(() => lutOn(latestRef.current.editRef.current.doc, latestRef.current.pictureId), []);
 
   // An error said again, or none where none was, renders nothing.
   const errorsRef = useRef(errors);
@@ -139,6 +156,7 @@ export function useLutTool({
       try {
         const listed = await api.listLuts();
         const before = cachedLibrary?.revisions;
+        const had = new Set(cachedLibrary?.luts.map(({ id }) => id));
         const next = { ...listed, revisions: revisionsOf(listed.luts) };
         cachedLibrary = next;
         // A file replaced in place: its thumbnail is made again. A cell that had it asks
@@ -151,6 +169,8 @@ export function useLutTool({
         }
         pumpRef.current();
         setLibrary(next);
+        // Another version of one, or one that is back as it was (a drive plugged in again).
+        if (next.luts.some(({ id }) => !had.has(id) || before?.get(id) !== next.revisions.get(id))) lutsReplaced();
         return next;
       } catch (error) {
         console.warn("[lut] listing failed:", error?.message || error);
@@ -172,9 +192,9 @@ export function useLutTool({
   // Scan when the tool is first shown in a session, and again whenever the
   // window comes back to the front while it's open: LUTs dropped into (or
   // taken out of) the library folder or an added folder in Finder show up
-  // without a button to press. Also with a LUT on the photo, whatever the
-  // tool: its file may have been replaced. Imports, deletions and folder
-  // changes rescan on their own.
+  // without a button to press. Also with a LUT on the photo, or on a picture
+  // added to it, whatever the tool: its file may have been replaced. Imports,
+  // deletions and folder changes rescan on their own.
   const scannedRef = useRef(false);
   useEffect(() => {
     if (!open) {
@@ -190,13 +210,15 @@ export function useLutTool({
     }
   }, [open, active, refresh, grades]);
   const lutId = lut?.id || null;
-  const follows = open && (active || !!lutId);
+  const follows = active || !!lutId;
   useEffect(() => {
-    if (!follows) return undefined;
-    const onFocus = () => { void refresh(); };
+    if (!open) return undefined;
+    const onFocus = () => {
+      if (follows || lutsIn(latestRef.current.editRef.current.doc).length) void refresh();
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [follows, refresh]);
+  }, [open, follows, refresh]);
   // A grade read another version of a file than the library has: it is out of date.
   useEffect(() => (open ? onLutReplaced(() => { void refresh(); }) : undefined), [open, refresh]);
 
@@ -251,20 +273,22 @@ export function useLutTool({
     };
   }, [active, stay, flushBrowse, stopComparing]);
   // The button that is held for it goes with the LUT.
+  const listedLut = picture ? picture.lut : lut;
+  const listedId = listedLut?.id ?? null;
   useLayoutEffect(() => {
-    if (!lutId) stopComparing();
-  }, [lutId, stopComparing]);
+    if (!listedId) stopComparing();
+  }, [listedId, stopComparing]);
 
   const select = useCallback((entry, groupKey = null) => {
     flushBrowse();
     const now = lutNow();
-    const { record } = latestRef.current;
+    const { record, pictureId } = latestRef.current;
     if (!entry || now?.id === entry.id) {
-      record((doc, { head }) => setLut(doc, null, head));
+      record(putOn(pictureId, null));
       return;
     }
     setCursor({ groupKey, id: entry.id });
-    record(chosen(entry, now));
+    record(putOn(pictureId, chosen(entry, now)));
     void noteUsed(entry.id, groupKey);
   }, [lutNow, flushBrowse, noteUsed, setCursor]);
 
@@ -274,7 +298,7 @@ export function useLutTool({
   // that ends the run in the history, a step of its own (editHistory.browse).
   const browseTo = useCallback((entry, groupKey) => {
     setCursor({ groupKey, id: entry.id });
-    latestRef.current.browse(chosen(entry, lutNow()));
+    latestRef.current.browse(putOn(latestRef.current.pictureId, chosen(entry, lutNow())));
     clearTimeout(browsedRef.current?.timer);
     browsedRef.current = { id: entry.id, groupKey, timer: setTimeout(flushBrowse, BROWSE_REST_MS) };
   }, [lutNow, flushBrowse, setCursor]);
@@ -286,10 +310,10 @@ export function useLutTool({
     flushBrowse();
     const now = lutNow();
     if (!now) return;
-    const { base: gradedOn, apply, record, prepareSource: ask } = latestRef.current;
+    const { base: gradedOn, apply, record, prepareSource: ask, pictureId } = latestRef.current;
     const strength = Math.min(1, Math.max(0, value));
-    if (gradedOn === "embedded" && now.strength === 0 && strength > 0) void ask?.();
-    const make = (doc, { head }) => setLut(doc, { ...now, strength }, head);
+    if (!pictureId && gradedOn === "embedded" && now.strength === 0 && strength > 0) void ask?.();
+    const make = putOn(pictureId, { ...now, strength });
     if (commit) {
       record(make);
       writePref(STRENGTH_PREF, strength);
@@ -298,9 +322,10 @@ export function useLutTool({
 
   // ── graded preview ──────────────────────────────────────────────────────
   // Again for another version of the LUT's file, too: until that grade is there, the old
-  // one's stands in, as another LUT's does.
+  // one's stands in, as another LUT's does. And tried again once a LUT that was gone is back.
   const gradeKey = open && lutId && previewSource ? lutId : null;
   const gradeRevision = (gradeKey && library?.revisions?.get(gradeKey)) ?? null;
+  const isListed = !!library?.luts?.some(({ id }) => id === gradeKey);
   const made = gradeKey ? grades.get(previewSource, { id: gradeKey, revision: gradeRevision }) : null;
   const isFailed = failed?.key === gradeKey && failed?.revision === gradeRevision && failed?.source === previewSource;
   useEffect(() => {
@@ -324,7 +349,7 @@ export function useLutTool({
         setError(gradeKey, errorCode(error));
       });
     return () => { cancelled = true; };
-  }, [grades, gradeKey, gradeRevision, previewSource, setError]);
+  }, [grades, gradeKey, gradeRevision, isListed, previewSource, setError]);
   const grading = !!gradeKey && !made && !isFailed;
   // Switching from one LUT to another keeps showing the previous grade until
   // the new one is ready (~0.1 s), rather than flashing the ungraded photo in
@@ -345,7 +370,7 @@ export function useLutTool({
   // computes, so the slider costs a redraw, not a regrade.
   const gradedTransformed = current && grades.turned(current, geometry.orient);
   const strength = lut?.strength ?? 1;
-  const shown = !!(lut && gradedTransformed && !comparing && strength > 0);
+  const shown = !!(lut && gradedTransformed && !(comparing && !picture) && strength > 0);
 
   // Is the preview under the LUT that is chosen, if any: not while that one's grade
   // is made and the last one's, or none, stands in. One that can't be made leaves the
@@ -473,10 +498,11 @@ export function useLutTool({
   // its way): they'd be of the camera's JPEG, and thrown away in a moment.
   // Opening the tool, another picture, a turn or a mirror show at once, with
   // the crop as it is then; another crop or angle once it has been still.
-  const thumbSource = open && active && baseReady ? previewSource : null;
-  const thumbTurn = thumbSource ? `${geometry.orient.q}|${geometry.orient.flop}` : null;
-  const thumbKey = thumbSource ? lutThumbKey(thumbSource, geometry) : null;
-  const thumbNow = { source: thumbSource, turn: thumbTurn, key: thumbKey, geometry };
+  const thumbGeometry = picture ? picture.geometry : geometry;
+  const thumbSource = !open || !active ? null : picture ? picture.source : baseReady ? previewSource : null;
+  const thumbTurn = thumbSource ? `${thumbGeometry.orient.q}|${thumbGeometry.orient.flop}` : null;
+  const thumbKey = thumbSource ? lutThumbKey(thumbSource, thumbGeometry) : null;
+  const thumbNow = { source: thumbSource, turn: thumbTurn, key: thumbKey, geometry: thumbGeometry };
   const [thumbSettled, setThumbSettled] = useState(thumbNow);
   let thumbPicture = thumbSettled;
   if (thumbSettled.source !== thumbSource || thumbSettled.turn !== thumbTurn) {
@@ -694,9 +720,14 @@ export function useLutTool({
     }
     forgetLut(entry.id);
     grades.forgetLut(entry.id);
-    if (lutNow()?.id === entry.id) select(null);
+    trashed.set(entry.id, (trashed.get(entry.id) ?? 0) + 1);
+    // Its file is gone, and nothing with it can be saved: it is taken off the photo and every
+    // picture that has it, whichever the list is of, in one step.
+    flushBrowse();
+    const { editRef: { current: { doc: edited } }, record: asStep } = latestRef.current;
+    if (lutsIn(edited).some(({ lut: { id } }) => id === entry.id)) asStep((doc, { head }) => withoutLut(doc, entry.id, head));
     await rescan();
-  }, [lutNow, grades, rescan, select, pushToast, t]);
+  }, [grades, rescan, flushBrowse, pushToast, t]);
 
   const toggleFavorite = useCallback(async (entry) => {
     const res = await api.setLutFavorite(entry.id, !entry.favorite).catch(() => null);
@@ -762,12 +793,12 @@ export function useLutTool({
   // Why the LUT that is on can't be applied: a code of the errors', "missing" also where it was
   // moved or deleted in Finder since (the library is read again as the window comes back); null
   // where it can. Said before a save fails.
-  const entry = lutId ? library?.luts.find((l) => l.id === lutId) : null;
-  const isGone = !!lutId && !!library && !loading && !entry;
-  const fault = lutId ? (isGone ? "missing" : errors[lutId] || entry?.error || null) : null;
+  const entry = listedId ? library?.luts.find((l) => l.id === listedId) : null;
+  const isGone = !!listedId && !!library && !loading && !entry;
+  const fault = listedId ? (isGone ? "missing" : errors[listedId] || entry?.error || null) : null;
 
   return {
-    library, loading, importing, query, setQuery, groups, collapsed, toggleCollapsed, scrollTop, errors, fault,
+    lut: listedLut, library, loading, importing, query, setQuery, groups, collapsed, toggleCollapsed, scrollTop, errors, fault,
     refresh, select, browseTo, flushBrowse, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
     setLogMark, toggleFavorite, trash, view, setView,
     gradedPreview, gradedId, gradedRevision, grading, comparing, setComparing, stopComparing,

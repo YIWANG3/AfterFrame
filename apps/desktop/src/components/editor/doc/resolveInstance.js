@@ -11,7 +11,9 @@
 // like the others and then attached, where they are: a photo under a margin can
 // have an anchor outside [0, 1]. A wash covers the photo.
 
-import { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import {
+  BUILTIN_FRAME_FORMAT, EDITED_PICTURE_PROCESS, USER_FRAME_FORMAT, createImageLayer, createShapeLayer, createTextLayer, isShape, isWash,
+} from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_FONTS } from "../frameTemplates";
 import { extent, logoRefOf, tokenSourceOf } from "../frameUserTemplates";
@@ -20,6 +22,7 @@ import { bgUsesPhoto } from "../render/frameBackdrop";
 import { logoHeightFor } from "../render/frameLogos";
 import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, resolveTokens } from "../render/frameRender";
 import { withMockupFor } from "../render/mockupRender";
+import { lookOfKind } from "../shapes";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer, withStoredFill } from "../textState";
 import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
@@ -99,7 +102,7 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
   } else if (component?.format === USER_FRAME_FORMAT) {
     layersOf(component.def).forEach((saved, i) => {
       const override = overrideOf(node, `l${i}`);
-      if (saved.type === "overlay") return;
+      if (saved.type === "overlay" || saved.type === "shape") return;
       if (saved.type !== "sticker") text(saved, userWords(saved, override, ctx), override);
       else if (saved.logoRef) logo(logoPicture(saved.logoRef), override);
       else {
@@ -169,12 +172,20 @@ function resolveBuiltin(ctx) {
   const isSaid = (i) => !!words[i]?.text || !!words[i]?.typed;
   const stacks = stackGroups(elements, isSaid);
 
-  const nodes = elements.flatMap((el, i) => {
+  const places = elements.map((el, i) => {
     const own = solo && el.soloAnchor ? { ...el.anchor, ...el.soloAnchor } : el.anchor;
     const anchor = { ...own, dy: (own.dy ?? 0) + (stacks.get(i)?.dy ?? 0) };
-    const at = anchorPoint(anchor, layout, unit);
+    return { anchor, at: anchorPoint(anchor, layout, unit) };
+  });
+  // How far up or down the lines are that are in a column with this one.
+  const besideOf = (i) => places.flatMap(({ anchor, at }, k) => (
+    isSaid(k) && anchor.region === places[i].anchor.region && at.align === places[i].at.align ? [at.y - places[i].at.y] : []
+  ));
+
+  const nodes = elements.flatMap((el, i) => {
+    const { anchor, at } = places[i];
     let node = null;
-    if (logos[i]?.image?.src) node = builtinLogo(el, logos[i], { at, anchor, unit, ctx });
+    if (logos[i]?.image?.src) node = builtinLogo(el, logos[i], { at, anchor, unit, ctx, beside: besideOf(i) });
     else if (isSaid(i)) node = builtinText(stacks.get(i)?.style ?? el.style ?? {}, words[i], { at, unit, ctx, family: ctx.overrideOf(el.key)?.fontFamily, overPhoto });
     return node ? [{ element: el.key, onPhoto: !BANDS.includes(anchor.region), node: pinned(node, at.align, size) }] : [];
   });
@@ -241,16 +252,42 @@ function anchorPoint(anchor, { size, bands }, unit) {
 // In 1/1920 of the artboard's width, as a layer's sizes are (layerSizeFields.js).
 const LOGO_ON_PHOTO_SHADOW = Object.freeze({ shadow: true, shadowColor: "#000000", shadowOpacity: 45, shadowBlur: 10, shadowX: 0, shadowY: 0 });
 
-function builtinLogo(el, { image, variant, ...picture }, { at, anchor, unit, ctx }) {
+// Where a lockup the user picked is, and how tall, where the template has one line or a compact
+// mark, `was` tall: as tall as there is room for, between the edges of what it is in and the lines
+// above and below it (`beside`), of the way to which it has a part. It grows away from those.
+const [IN_BAND, ON_PHOTO, TO_LINE] = [0.1, 0.02, 0.4];
+function roomFor(height, was, { at, anchor, beside, ctx: { layout: { size, bands } } }) {
+  const isBand = anchor.region === "top" || anchor.region === "bottom";
+  const from = anchor.region === "bottom" ? size.h - bands.bottom : 0;
+  const all = isBand ? bands[anchor.region] : size.h;
+  const free = all * (isBand ? IN_BAND : ON_PHOTO);
+  const [over, under] = [beside.filter((dy) => dy < 0), beside.filter((dy) => dy > 0)];
+  const past = (dy) => was / 2 + TO_LINE * Math.max(0, Math.abs(dy) - was / 2);
+  const top = over.length ? at.y - past(Math.max(...over)) : from + free;
+  const bottom = under.length ? at.y + past(Math.min(...under)) : from + all - free;
+  const h = Math.max(was, Math.min(height, bottom - top));
+  const kept = (h - was) / 2;
+  const y = at.y + (under.length && !over.length ? -kept : over.length && !under.length ? kept : 0);
+  return { height: h, y: Math.max(top + h / 2, Math.min(bottom - h / 2, y)) };
+}
+
+function builtinLogo(el, { image, variant, own, ...picture }, { at, anchor, unit, ctx, beside }) {
   const { size } = ctx.layout;
   const natural = naturalSize(image) ?? { w: variant?.aspect || 1, h: 1 };
   const aspect = natural.w / natural.h;
   const inStrip = anchor.region === "left" || anchor.region === "right";
   // A wide mark does not fit across a strip, and reads along it.
   const rotation = inStrip && aspect > 1.6 ? 90 : el.style?.rotation ?? 0;
+  const isPicked = !!own && own.id !== variant?.id;
+  const heightOf = (mark, how) => (el.style?.size || 0.05) * logoHeightFor(mark, el, how) * unit;
+  let [height, y] = [heightOf(variant, { isPicked }), at.y];
+  if (isPicked && variant?.kind === "lockup") {
+    if (inStrip) height = Math.min(height, (0.8 * ctx.layout.bands[anchor.region]) / (rotation === 90 ? 1 : aspect));
+    else ({ height, y } = roomFor(height, heightOf(own), { at, anchor, beside, ctx }));
+  }
   const fitted = fitLogoBounds({
-    x: at.x / size.w, y: at.y / size.h, aspect, rotation, outW: size.w, outH: size.h,
-    scale: ((el.style?.size || 0.05) * logoHeightFor(variant, el) * unit * aspect) / size.w,
+    x: at.x / size.w, y: y / size.h, aspect, rotation, outW: size.w, outH: size.h,
+    scale: (height * aspect) / size.w,
     clampY: inStrip, edgeInsetY: inStrip ? (0.015 * unit) / size.h : 0,
   });
   const half = (fitted.w * size.w) / 2;
@@ -328,7 +365,8 @@ function resolveUser(ctx) {
     if (saved.type === "overlay") return [{ element, node: washFrom(createOverlayLayer(saved), saved.sourceLabel ?? null) }];
     const { pin, heightS, sizeS, sourceLabel = null, ...style } = saved;
     const look = { ...style, ...outputSizes(saved, ctx.layout.size) };
-    const node = saved.type === "sticker"
+    if (saved.type === "shape" && !isShape(saved)) return []; // of a kind of a later version
+    const node = saved.type === "shape" ? userShape(look, sourceLabel, ctx) : saved.type === "sticker"
       ? userSticker(look, { name: sourceLabel, height: heightS || 0 }, ctx, override)
       : userText(look, sourceLabel, ctx, override);
     return node ? [{ element, node: { ...node, place: { h: pin?.h ?? CENTRED, v: pin?.v ?? CENTRED, of: "parent" } } }] : [];
@@ -358,6 +396,10 @@ function userText(saved, name, ctx, override) {
   return { ...textNode(createDefaultLayer(withStoredFill(look)), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
 }
 
+function userShape({ shape, ...look }, name, ctx) {
+  return createShapeLayer({ ...styleOf({ type: "shape", shape, ...lookOfKind(shape, 0), ...look }, ctx), name });
+}
+
 // Its picture is the one it names. What else a node would be drawn from is no look of a layer's.
 function userSticker({
   logoRef, stickerPath, naturalWidth, naturalHeight, handwriting,
@@ -373,6 +415,9 @@ function userSticker({
     ...pictureNode(layer, ctx),
     ...pictureFromTemplate({ stickerPath, handwriting }),
     natural: { w: naturalWidth ?? 0, h: naturalHeight ?? 0 },
+    // Cropped and rounded as the one was that it was saved from.
+    ...(look.geometry && { geometry: look.geometry }),
+    ...((look.geometry || look.style) && { process: EDITED_PICTURE_PROCESS }),
     name,
     height,
   };
@@ -393,7 +438,7 @@ function textNode(layer, { text, bind }, ctx) {
 
 function pictureNode(layer, ctx) {
   const { stickerPath: _path, naturalWidth: _w, naturalHeight: _h, sourceLabel: _label, logoRef: _ref, ...style } = styleOf(layer, ctx);
-  return createImageLayer({ ...style, geometry: null }); // a layer of a template is not cropped
+  return createImageLayer({ ...style, geometry: null });
 }
 
 function logoNode(layer, { image, natural, source, tint, name = null }, ctx) {
@@ -431,9 +476,12 @@ function textIn({ text, bind, typed }, family, env) {
   return { text: shown, bind: bind && { ...bind, resolved: shown } };
 }
 
+// Another of the camera's logos is in the colour the template has there, until one is chosen.
 function chosenPicture(picture, override) {
   const { source, tint } = override ?? {};
-  return source ? { source, tint } : { ...picture, ...(tint ? { tint } : null) };
+  if (!source) return { ...picture, ...(tint ? { tint } : null) };
+  const isCameras = source.kind === "brand-logo" && picture.source?.kind === "brand-logo";
+  return { source, tint: tint ?? (isCameras ? picture.tint : undefined) };
 }
 
 function needOf(picture, ctx, style) {
@@ -442,11 +490,13 @@ function needOf(picture, ctx, style) {
 }
 
 // The logo a template has in a place on this photo, or the one the user chose for
-// it: { source, tint, variant, image }, the image null when there is none.
+// it: { source, tint, variant, own, image }, the image null when there is none; `own`, the
+// mark the template has there where the user chose one.
 function logoOf(picture, override, ctx, style) {
   const chosen = chosenPicture(picture, override);
   const need = needOf(chosen, ctx, style);
-  return { ...chosen, variant: need?.variant ?? null, image: logoImage(need, ctx.env) };
+  const own = override?.source ? needOf(picture, ctx, style)?.variant ?? null : null;
+  return { ...chosen, variant: need?.variant ?? null, own, image: logoImage(need, ctx.env) };
 }
 
 // ── What the user changed ────────────────────────────────────────────────────
@@ -463,7 +513,7 @@ function withOverride(node, override) {
   return {
     ...node,
     ...patch,
-    ...(place && node.type !== "shape" ? { place: { ...node.place, ...notNull(place) } } : null),
+    ...(place && !isWash(node) ? { place: { ...node.place, ...notNull(place) } } : null),
     ...(node.type === "text" && patch.fillColor !== undefined ? { autoColor: false } : null),
   };
 }
@@ -482,7 +532,8 @@ function onThePhoto(node, { env, layout, photo }) {
   const size = nodeSize(node, { measure: env.measure, aspect });
   const { x, y } = placedCentre(node, size, { x: 0, y: 0, ...layout.size });
   const [u, v] = affine.apply(photo.toS1n, [x, y]);
-  const { place: _place, height: _height, width: _width, children: _children, ...rest } = node;
+  const { place: _place, height: _height, width: _width, children: _children, ...others } = node;
+  const rest = isShape(node) ? { ...others, width: node.width, ...(node.height !== undefined && { height: node.height }) } : others;
   return {
     ...rest,
     ...scaledNodeSizes(rest, 1 / photo.unit),

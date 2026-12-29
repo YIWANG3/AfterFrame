@@ -139,7 +139,7 @@ test("an edit saved of a RAW's neutral render is that picture again when it is o
   expect(await call("openEditor", await rawRow("neutral-post.jpg"), {})).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await waitForEditor(window, { preview: true, previewTimeout: 60_000 });
   expect(await picture()).toMatch(/raw-edit-cache/);
-  expect(await rendered()).toMatchObject({ mode: "properties", page: null, panel: "image" });
+  expect(await rendered()).toMatchObject({ mode: "properties", page: null, panel: "photo" });
   await graded();
   expect((await saved("neutral-again.jpg")).equals(first)).toBe(true);
   await expect(overwrite).toBeDisabled();

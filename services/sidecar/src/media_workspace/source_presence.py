@@ -116,6 +116,21 @@ def failed_stat_state(path: str, error: OSError, root_present=None) -> str:
     return "missing"
 
 
+def folder_is_gone(folder: os.PathLike[str] | str) -> bool:
+    """The folder was deleted or moved away: its volume is there and says so.
+    One on a drive that isn't connected is not gone, nor is one that may not
+    be read, or whose share isn't answering."""
+    try:
+        os.stat(folder)
+    except (FileNotFoundError, NotADirectoryError) as error:
+        # With its separator: a folder that is itself the volume's root
+        # (/Volumes/NAS) is then told from one on the system disk.
+        return failed_stat_state(os.path.join(folder, ""), error) == "missing"
+    except OSError:
+        return False
+    return False
+
+
 def probe(
     paths, *, budget: float = BUDGET_S, workers: int = WORKERS, stalls: bool = True,
 ) -> dict[str, tuple[str, os.stat_result | None]]:

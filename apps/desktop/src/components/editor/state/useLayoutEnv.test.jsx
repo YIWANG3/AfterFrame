@@ -709,6 +709,39 @@ describe("prepare", () => {
   });
 });
 
+// A drag in the colour picker asks for one logo after another.
+describe("a logo in a colour the user chose", () => {
+  const inColor = (color, { id = "wordmark", own = true } = {}) => ({ key: `canon:${id}:${color}`, brandId: "canon", variant: { id }, own });
+  const image = (need) => env.env.logoImage(need)?.src ?? null;
+  const logo = (color) => `logo canon:wordmark:${color}`;
+
+  it("is drawn as it was until it has come", async () => {
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    expect(image(inColor("dark", { own: false }))).toBe(null);
+    await later();
+    expect(image(inColor("dark", { own: false }))).toBe(logo("dark"));
+    hooks().hold("logos", 1000);
+    expect([image(inColor("red")), image(inColor("blue"))]).toEqual([logo("dark"), logo("dark")]);
+    await later(1000);
+    expect([image(inColor("red")), image(inColor("blue"))]).toEqual([logo("red"), logo("blue")]);
+    expect(image(inColor("green"))).toBe(logo("blue"));
+  });
+
+  it("is none of another mark's, nor one before it where nobody chose, nor of the photo before", async () => {
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    image(inColor("red"));
+    await later();
+    expect(image(inColor("red"))).toBe(logo("red"));
+    hooks().hold("logos", 1000);
+    expect([image(inColor("white", { own: false })), image(inColor("red", { id: "symbol" }))]).toEqual([null, null]);
+    await show({ item: { asset_id: "b" }, itemKey: "b" });
+    await later();
+    expect(image(inColor("blue"))).toBe(null);
+  });
+});
+
 describe("logos read again", () => {
   // The brand given another logo: the frame asks for that one.
   const CHOSEN = { ...REGISTRY, registry: { byId: new Map(), chosen: "mine" } };

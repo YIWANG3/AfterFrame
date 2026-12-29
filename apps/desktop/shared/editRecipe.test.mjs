@@ -9,7 +9,7 @@ import {
 } from "./editDocument.mjs";
 import {
   FRAME_ID, MAX_RECIPE_BYTES, NOT_STORED, RECIPE_VERSION, RENDITIONS,
-  assetPathOf, checkRecipe, checkStoredDoc, createRecipe, isAnyBehind, mapPictures, picturesToKeep, readOnlyKind, readRecipe,
+  assetPathOf, checkRecipe, checkStoredDoc, createRecipe, isAnyBehind, lutsIn, mapLuts, mapPictures, picturesToKeep, readOnlyKind, readRecipe,
   refOfText, renditionOf, sameFile, sourceIdOf, storedDoc, versionsOf, viaOf,
 } from "./editRecipe.mjs";
 
@@ -235,6 +235,27 @@ test("a LUT's hash is stored, which finds it on another computer", () => {
   const doc = session();
   node(doc, "photo").adjustments[0].lut.hash = sha("k2383");
   assert.equal(node(stored(doc), "photo").adjustments[0].lut.hash, sha("k2383"));
+});
+
+test("the walk of the LUTs goes to the photo's first, then to each picture's, wherever that is, and writes in nothing", () => {
+  const doc = session();
+  const [ofPhoto] = node(doc, "photo").adjustments;
+  const graded = (id, patch) => createImageLayer({ id, source: { kind: "file", path: "/a.png" }, adjustments: [{ ...ofPhoto, ...patch, lut: { id } }] });
+  node(doc, "photo").children.push({ ...graded("on it", { strength: 0.2 }), anchor: ANCHOR });
+  doc.artboards[0].children.push(createGroup({ id: "g", children: [{ ...graded("in a group", { enabled: false }), place: PLACE }] }));
+  node(doc, "cat").adjustments = [{ id: "e", kind: "exposure", v: 1 }, { id: "empty", kind: "lut", v: 1 }];
+  deepFreeze(doc);
+  assert.deepEqual(lutsIn(doc).map(({ lut, strength, enabled, node: { id } }) => [id, lut.id, strength, enabled]), [
+    ["photo", ofPhoto.lut.id, ofPhoto.strength, true], ["on it", "on it", 0.2, true], ["in a group", "in a group", ofPhoto.strength, false],
+  ]);
+  const asked = [];
+  assert.equal(mapLuts(doc, ({ lut, at }) => { asked.push([at, lut?.id]); }), doc);
+  assert.deepEqual(asked.filter(([, id]) => !id).map(([at]) => at), [`${findNode(doc, "cat").path}.adjustments[1]`], "one that names none is asked about too");
+
+  const changed = mapLuts(doc, ({ lut }) => (lut?.id === "in a group" ? { ...lut, hash: sha("cube") } : undefined));
+  assert.deepEqual(node(changed, "in a group").adjustments, [{ ...ofPhoto, enabled: false, lut: { id: "in a group", hash: sha("cube") } }]);
+  assert.equal(node(changed, "photo"), node(doc, "photo"));
+  assert.equal(changed.sources, doc.sources);
 });
 
 test("opened, each asset has its path; stored again it is the same document", () => {

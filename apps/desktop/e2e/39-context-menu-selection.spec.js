@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards, importAndWait, escapeEditor } = require("./helpers/app");
 const { hasFileClipboard, comparablePath, readClipboardFiles, clearClipboard } = require("./helpers/clipboard");
 const { TINY_JPEG } = require("./helpers/images");
 
@@ -100,8 +100,7 @@ test("Edit… from the menu opens the editor", async () => {
   await ctx.window.getByText("Edit…", { exact: true }).click();
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(true);
   await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
-  await ctx.window.keyboard.press("Escape");
-  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+  await escapeEditor(ctx.window);
 });
 
 test("shift-click ranges, cmd-click toggles, arrows move, Space toggles the lightbox", async () => {

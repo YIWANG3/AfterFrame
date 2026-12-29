@@ -13,10 +13,11 @@ import { localFileUrl, stickerLabel } from "../../../src/utils/format";
 
 /**
  * @param {object} props
+ *   version: read again with another
  *   onPick(sticker): a press on one
  *   onEscape(): Escape in the search, which the editor leaves to its fields
  */
-export default function StickerLibrary({ onPick, onEscape }) {
+export default function StickerLibrary({ version = 0, onPick, onEscape }) {
   const { t } = useTranslation("sticker");
   const [stickers, setStickers] = useState(null); // null: not read yet
   const [query, setQuery] = useState("");
@@ -29,7 +30,7 @@ export default function StickerLibrary({ onPick, onEscape }) {
       console.error("[StickerLibrary] list failed", err);
     }
   }, []);
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh, version]);
 
   async function star(sticker) {
     await api.stickerToggleStar(sticker.id);
@@ -59,8 +60,7 @@ export default function StickerLibrary({ onPick, onEscape }) {
           leading={<Search className="h-3.5 w-3.5" />}
           value={query}
           onChange={setQuery}
-          // Not one held down from before, nor one of a dialog over the editor: the handwriting's
-          // leaves the focus here.
+          // Not one held down from before, nor one of a dialog over the editor.
           onKeyDown={(event) => {
             if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !ownsKeys()) return;
             event.preventDefault();

@@ -1,4 +1,4 @@
-// #707. The gallery and the lightbox send just one photo. The last test
+// #707. File Actions in the grid's menu sends just one photo. The last test
 // uses the OS clipboard and a real Chromium paste event, serialized by
 // playwright.config.js with the other clipboard specs.
 const fs = require("node:fs");
@@ -6,7 +6,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards, importAndWait, waitForEditor, closeEditor, dismissToasts } = require("./helpers/app");
-const { lightbox, clickLightboxControl, pinLightboxControls } = require("./helpers/lightbox");
+const { lightbox, pinLightboxControls } = require("./helpers/lightbox");
 const { turnHeifClockwise, writeExif, readExif } = require("./helpers/images");
 const { hasFileClipboard, readClipboardFiles, clearClipboard } = require("./helpers/clipboard");
 
@@ -15,11 +15,11 @@ const solid = (width, height, background) => sharp({ create: { width, height, ch
 const card = (w, name) => galleryCards(w).and(w.locator('[data-image-path$="' + name + '"]'));
 const toast = (w, text) => w.getByTestId("toast-card").filter({ hasText: text });
 
-async function command(w, name) {
+async function command(w, name, words = { files: "File Actions", copy: "Copy Small Image" }) {
   await card(w, name).click({ button: "right" });
   const menu = w.getByTestId("gallery-context-menu");
-  await menu.getByText("File Actions", { exact: true }).hover();
-  return menu.getByRole("button", { name: "Copy Small Image" });
+  await menu.getByText(words.files, { exact: true }).hover();
+  return menu.getByRole("button", { name: words.copy });
 }
 
 async function captureImages(app) {
@@ -46,7 +46,7 @@ async function menuShots(w) {
   }
 }
 
-test("a single image in the grid, a turned HEIC in the lightbox and a missing original", async () => {
+test("a single image, a missing original and a turned HEIC, in Chinese too", async () => {
   const { app, window: w, userDataDir, mcpPort } = await launchApp({ testName: "copy-grid", catalogFixture: "empty", lightboxGpu: false });
   try {
     await captureImages(app);
@@ -83,12 +83,8 @@ test("a single image in the grid, a turned HEIC in the lightbox and a missing or
     expect(await captured(app)).toHaveLength(1);
     await dismissToasts(w);
     await card(w, "phone.heic").click();
-    await w.keyboard.press("ControlOrMeta+a");
-    await w.keyboard.press("Space");
-    await expect(lightbox(w)).toBeVisible();
     await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
-    const button = lightbox(w).getByRole("button", { name: "复制小图", includeHidden: true });
-    await clickLightboxControl(w, button);
+    await (await command(w, "phone.heic", { files: "文件操作", copy: "复制小图" })).click();
     await expect(toast(w, "已复制 533 × 800 像素")).toBeVisible({ timeout: 20_000 });
     const images = await captured(app);
     expect(images).toHaveLength(2);
@@ -97,7 +93,7 @@ test("a single image in the grid, a turned HEIC in the lightbox and a missing or
   } finally { await closeApp(app, userDataDir); }
 });
 
-test("copy the saved edit in colour even with black and white preview on", async () => {
+test("the saved edit is copied in colour, also after a look at it in black and white, which has no copy of its own", async () => {
   const { app, window: w, userDataDir, mcpPort } = await launchApp({ testName: "copy-edit", catalogFixture: "empty", lightboxGpu: false });
   try {
     await captureImages(app);
@@ -122,7 +118,10 @@ test("copy the saved edit in colour even with black and white preview on", async
     await card(w, "saved.jpg").dblclick();
     await pinLightboxControls(w);
     await lightbox(w).getByRole("button", { name: "Black and white preview" }).click();
-    await lightbox(w).getByRole("button", { name: "Copy Small Image" }).click();
+    await expect(lightbox(w).getByRole("button", { name: "Copy Small Image" })).toHaveCount(0);
+    await w.keyboard.press("Escape");
+    await expect(lightbox(w)).toHaveCount(0);
+    await (await command(w, "saved.jpg")).click();
     await expect(toast(w, "Copied 600 × 400 px")).toBeVisible();
     const [image] = await captured(app);
     expect(await image.metadata()).toMatchObject({ width: 600, height: 400 });

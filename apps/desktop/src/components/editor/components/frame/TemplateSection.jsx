@@ -1,171 +1,121 @@
-// The templates in the artboard's and the instance's panel: a compact strip (it scrolls
-// sideways; the chevron expands it to a grid), the user's own first, in the cells of
-// TemplateCell. "Save as template" keeps the current look as one; Clear, there only while a
-// template is on, takes it off. Under the templates, while there is any, what of the one that
-// is on was changed and deleted (docs/edit-document.md 7.4, U2): how many changed, the deleted
-// ones to put back one by one, and Restore all. The changed ones are not listed: their rows
-// have a dot.
+// The templates in the frame's panel: one row that scrolls sideways, the first cell none, then
+// the user's own, then the built-in ones, so that what is under it stays in sight. All opens the
+// same cells in rows, in place. A cell has its name under it; one of the user's a "⋯" to rename,
+// duplicate or delete it. Saving the look as a template is the panel's menu's, and its name is
+// typed here.
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookmarkPlus, ChevronDown } from "lucide-react";
-import { pressedByKeys } from "../../../../ui/layers";
+import { Ban } from "lucide-react";
 import InlineEdit from "../../../InlineEdit";
+import { isUserTemplate } from "../../frameUserTemplates";
+import { Section } from "../../text/controls";
 import { showCell } from "../showCell";
-import MoreMenu from "./MoreMenu";
 import TemplateCell from "./TemplateCell";
+
+// One of each kind, which come first of the built-in ones: the row has two or three in sight.
+const PICKS = ["border-stack", "bar-dark", "blur-card", "camera-screen", "overlay-exif"];
+const rankOf = (template) => {
+  if (isUserTemplate(template)) return -1;
+  const at = PICKS.indexOf(template.id);
+  return at < 0 ? PICKS.length : at;
+};
 
 /**
  * @param {object} props
  *   templates: the user's and the built-in ones, in order; thumbs: their pictures, by id
- *   cellAspect: a cell's width over its height
  *   current: the id of the template that is on, or null: none is
- *   changed: how many of its elements are changed; removed: those deleted, [{ key, label }]
- *     (frameCommands.deletedElementsOf)
- *   onRestoreAll(), onRestoreRemoved(key): each one step
+ *   isNaming, onNamed(name | null): a name being typed for the look to be saved under, and what
+ *     came of it
+ *   onApply(template), onClear(), onRename(id, name), onDuplicate(id, name), onDelete(id)
  */
 export default function TemplateSection({
-  templates = [], thumbs, cellAspect, current = null, onApplyPreset, onClearPreset,
-  onSaveTemplate, onRenameTemplate, onDuplicateTemplate, onDeleteTemplate,
-  changed = 0, removed = [], onRestoreAll, onRestoreRemoved,
+  templates = [], thumbs, current = null, isNaming = false, onNamed,
+  onApply, onClear, onRename, onDuplicate, onDelete,
 }) {
   const { t } = useTranslation("editor");
-  // A name being typed: { id: null } saves the current look as a new template,
-  // { id } renames that one.
-  const [naming, setNaming] = useState(null);
-  const [expanded, setExpanded] = useState(false);
-
-  // Restore all, a deleted one put back, or Clear, from the keys: the button or the menu is
-  // gone with what it did, and the focus goes on to what is left of the row, else to the
-  // first template, not to the page (docs/focus-design.md, rule 1).
-  const rootRef = useRef(null);
-  const handOnRef = useRef(false);
-  const handOn = (target) => { handOnRef.current = pressedByKeys(target); };
-  useLayoutEffect(() => {
-    if (!handOnRef.current) return;
-    handOnRef.current = false;
-    const root = rootRef.current;
-    if (!root || root.contains(document.activeElement)) return;
-    (root.querySelector("[data-testid='instance-removed']") ?? root.querySelector("[data-frame-template] > button"))?.focus();
-  });
-
-  // The strip opens at the template that is on, and goes to it when another is, or the
-  // user's own have come in before it.
-  const at = templates.findIndex(({ id }) => id === current);
-  const showCurrent = useCallback((strip) => showCell(strip, at), [at]);
+  const [isExpanded, setExpanded] = useState(false);
+  // The id of the user's template whose name is being typed, in its own cell.
+  const [renamed, setRenamed] = useState(null);
 
   const cellOf = (template) => (
     <TemplateCell
       key={template.id}
       template={template}
       thumb={thumbs?.get?.(template.id)}
-      cellAspect={cellAspect}
       isOn={template.id === current}
-      onApply={onApplyPreset}
-      onRename={({ id, name }) => setNaming({ id, name })}
-      onDuplicate={onDuplicateTemplate}
-      onDelete={onDeleteTemplate}
+      nameField={template.id !== renamed ? null : (
+        <InlineEdit
+          initial={template.name}
+          onConfirm={(name) => {
+            setRenamed(null);
+            return onRename?.(template.id, name);
+          }}
+          onCancel={() => setRenamed(null)}
+        />
+      )}
+      onApply={onApply}
+      onRename={({ id }) => setRenamed(id)}
+      onDuplicate={onDuplicate}
+      onDelete={onDelete}
     />
   );
+  const none = (
+    <div className="relative" data-frame-none="true">
+      <button
+        type="button"
+        aria-pressed={current === null}
+        onClick={onClear}
+        className={[
+          "flex aspect-square w-full items-center justify-center rounded-app bg-[var(--fill)] text-muted2 transition hover:bg-[var(--fill-2)]",
+          current === null ? "ring-1 ring-inset ring-[rgb(var(--accent-color))]" : "",
+        ].join(" ")}
+      >
+        <Ban className="h-4 w-4" strokeWidth={1.5} />
+        <span className="sr-only">{t("frame.none")}</span>
+      </button>
+      <div aria-hidden="true" className="mt-0.5 h-4 truncate text-center text-[10px] leading-4 text-muted2">{t("frame.none")}</div>
+    </div>
+  );
+  const list = [...templates].sort((a, b) => rankOf(a) - rankOf(b));
+  // The one that is on is in sight, also one picked while all of them were.
+  const at = 1 + list.findIndex(({ id }) => id === current);
+  const showCurrent = useCallback((strip) => showCell(strip, at), [at]);
 
   return (
-    <div ref={rootRef} data-frame-templates="true">
-      <div className="mb-1.5 flex items-center justify-between text-[10px] text-muted2">
-        <span>{t("border.presets")}</span>
-        <div className="flex items-center gap-1">
-          {onSaveTemplate && (
-            <button
-              type="button"
-              data-save-frame-template="true"
-              title={t("border.saveTemplateHint")}
-              onClick={() => setNaming({ id: null, name: "" })}
-              className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted2 hover:bg-hover hover:text-text"
-            >
-              <BookmarkPlus className="h-3 w-3" />
-              {t("border.saveTemplate")}
-            </button>
-          )}
-          {current !== null && (
-            <button
-              type="button"
-              onClick={(event) => {
-                handOn(event.currentTarget);
-                onClearPreset?.();
-              }}
-              className="rounded px-1.5 py-0.5 text-[10px] text-muted2 hover:bg-hover hover:text-text"
-            >
-              {t("border.clear")}
-            </button>
-          )}
-          <button
-            type="button"
-            title={expanded ? t("border.collapse") : t("border.expand")}
-            onClick={() => setExpanded((v) => !v)}
-            className="flex h-5 w-5 items-center justify-center rounded hover:bg-hover hover:text-text"
-          >
-            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-          </button>
-        </div>
+    <Section
+      label={t("frame.templates")}
+      action={(
+        <button
+          type="button"
+          data-testid="frame-all-templates"
+          aria-expanded={isExpanded}
+          onClick={() => setExpanded((was) => !was)}
+          className="-my-1 -mr-1.5 rounded px-1.5 py-1 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
+        >
+          {t(isExpanded ? "border.collapse" : "frame.all")}
+        </button>
+      )}
+    >
+      <div data-frame-templates="true">
+        {isNaming && (
+          <div className="mb-2 rounded-md border border-border/70 bg-app text-[11px]" data-frame-template-name="true">
+            <InlineEdit initial="" placeholder={t("frame.templateName")} onConfirm={onNamed} onCancel={() => onNamed(null)} />
+          </div>
+        )}
+        {isExpanded ? (
+          <div className="grid grid-cols-3 gap-x-1.5 gap-y-1">
+            {none}
+            {list.map(cellOf)}
+          </div>
+        ) : (
+          // To the panel's edge: the cell cut there says that there are more.
+          <div ref={showCurrent} data-frame-strip="true" className="-mr-4 flex gap-1.5 overflow-x-auto pr-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[76px] [&>*]:flex-none">
+            {none}
+            {list.map(cellOf)}
+          </div>
+        )}
       </div>
-      {naming && (
-        <div className="mb-1.5 rounded-md border border-border/70 bg-app text-[11px]" data-frame-template-name="true">
-          <InlineEdit
-            initial={naming.name}
-            onConfirm={async (name) => {
-              const target = naming;
-              setNaming(null);
-              if (target.id) await onRenameTemplate?.(target.id, name);
-              else await onSaveTemplate?.(name);
-            }}
-            onCancel={() => setNaming(null)}
-          />
-        </div>
-      )}
-      {expanded ? (
-        <div className="grid grid-cols-3 gap-1.5">
-          {templates.map(cellOf)}
-        </div>
-      ) : (
-        // Compact strip: scroll horizontally; scrollbar hidden (drag/wheel to scroll).
-        <div ref={showCurrent} className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {templates.map((tpl) => (
-            <div key={tpl.id} className="w-[30%] shrink-0">{cellOf(tpl)}</div>
-          ))}
-        </div>
-      )}
-      {(changed > 0 || removed.length > 0) && (
-        <div className="mt-1.5 flex items-center gap-1 text-[10px] text-muted2">
-          {changed > 0 && <span data-testid="instance-changed" className="px-1.5">{t("instance.changed", { count: changed })}</span>}
-          {removed.length > 0 && (
-            <MoreMenu
-              title={t("instance.removed", { count: removed.length })}
-              data={{ "data-testid": "instance-removed" }}
-              className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
-              items={removed.map(({ key, label }) => ({
-                key, label, data: { "data-instance-removed": key },
-                onSelect: (event) => {
-                  handOn(event.currentTarget);
-                  onRestoreRemoved?.(key);
-                },
-              }))}
-            >
-              {t("instance.removed", { count: removed.length })}
-              <ChevronDown className="h-3 w-3" />
-            </MoreMenu>
-          )}
-          <button
-            type="button"
-            data-testid="instance-restore-all"
-            onClick={(event) => {
-              handOn(event.currentTarget);
-              onRestoreAll?.();
-            }}
-            className="ml-auto rounded px-1.5 py-0.5 text-[10px] text-muted2 hover:bg-hover hover:text-text"
-          >
-            {t("instance.restoreAll")}
-          </button>
-        </div>
-      )}
-    </div>
+    </Section>
   );
 }

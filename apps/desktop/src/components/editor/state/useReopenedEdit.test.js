@@ -9,9 +9,9 @@ vi.mock("../doc/layout", async (original) => ({ ...(await original()), needsReso
 // What of the document speaks against it: openRecipe.test.js.
 vi.mock("../openRecipe", async (original) => ({ ...(await original()), overwriteReasonOf: (recipe, { refused = null }) => refused }));
 
-import { createGroup } from "../../../../shared/editDocument.mjs";
+import { createGroup, createImageLayer } from "../../../../shared/editDocument.mjs";
 import { effectHost } from "../../../testing/effectHost";
-import { lutOf, setLut } from "../doc/canvasCommands";
+import { adjustmentsOf, lutOf, setLut } from "../doc/canvasCommands";
 import { photoOf } from "../doc/commands";
 import { newText } from "../doc/newNodes";
 import { withChildren } from "../doc/nodeTree";
@@ -244,6 +244,33 @@ describe("what is not on this computer", () => {
     expect(keptBack({ lut: { ...LUT, id: "another" } })).toBe(null);
     expect(keptBack({ library: { luts: [LUT] } })).toBe(null); // put back meanwhile
     expect((await begun({ recipe: recipeOf({ lut: { ...LUT, state: "same" } }), lut: LUT })).result.keptBack()).toBe(null);
+  });
+
+  it("is the LUT of a picture on the photo too: nothing is saved while that is seen", async () => {
+    const graded = (lut, more) => createImageLayer({
+      id: "cat", source: { kind: "file", path: "/cat.png" }, natural: { w: 9, h: 6 }, anchor: ANCHOR, adjustments: adjustmentsOf(lut), ...more,
+    });
+    const OTHER = { ...LUT, id: "other" };
+    // The answer names the first that is missing: here the photo's.
+    const { doc } = partsOf({ nodes: [graded(LUT)], lut: OTHER });
+    const recipe = recipeOf({ lut: { ...OTHER, state: "missing" }, doc });
+    const host = await begun({ recipe, nodes: [graded(LUT)], lut: OTHER });
+    const keptBack = (nodes, more) => host.render({ nodes, lut: null, offBoard: [], library: { luts: [] }, ...more }).keptBack();
+    const MISSING = "overlay.reedit.lutMissing";
+    expect(keptBack([graded(LUT)])).toBe(MISSING);
+    expect(keptBack([createGroup({ id: "g", children: [graded(LUT)] })])).toBe(MISSING);
+    expect(keptBack([graded(LUT)], { library: { luts: [OTHER] } })).toBe(MISSING);
+    for (const [what, args] of Object.entries({
+      "taken off": [[graded(null)]],
+      "at no strength": [[graded({ ...LUT, strength: 0 })]],
+      hidden: [[graded(LUT, { visible: false })]],
+      "in a hidden group": [[createGroup({ id: "g", visible: false, children: [graded(LUT)] })]],
+      "off the artboard": [[graded(LUT)], { offBoard: ["cat"] }],
+      "put back meanwhile": [[graded(LUT)], { library: { luts: [LUT] } }],
+      "one the file was not saved with": [[graded({ ...LUT, id: "another" })]],
+    })) expect(keptBack(...args), what).toBe(null);
+    // Not known which there are: the one the answer names is what is missing.
+    expect([LUT, OTHER].map((lut) => keptBack([graded(lut)], { library: null }))).toEqual([null, MISSING]);
   });
 
   it("keeps Overwrite back by the document there is by now", async () => {

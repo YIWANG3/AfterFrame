@@ -3,6 +3,7 @@
 // Their numbers over the save's corpus are drawables.test.js's.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { createTestHooks } from "../../../testing/createTestHooks";
 import { setFill, setMargins } from "../doc/canvasCommands";
 import { patchFeather, photoOf, setNodeFields } from "../doc/commands";
@@ -21,6 +22,7 @@ import { recorder } from "./testing/recordingContext";
 const INK = `data:image/png;base64,${"A".repeat(2000)}`;
 const NODES = [
   { id: "wash", type: "shape", mode: "gradient", opacity: 40, rotation: 30 },
+  { id: "star", type: "shape", shape: "star", anchor: { u: 0.3, v: 0.3 }, width: 200, height: 180, points: 5, inner: 0.4, fillColor: "#ffffff", strokeEnabled: true, strokeWidth: 4, shadow: true, shadowBlur: 9, occlusion: 0.5 },
   { id: "back", type: "text", text: "Behind", anchor: { u: 0.5, v: 0.4 }, fontSize: 90, occlusion: 0.5, bgMode: "solid", bgPadV: 10, strokeEnabled: true, strokeWidth: 2 },
   { id: "ink", type: "image", src: INK, natural: { w: 64, h: 48 }, anchor: { u: 0.55, v: 0.45 }, scale: 0.2, outlineWidth: 6, glow: true, shadow: true },
   { id: "line", type: "text", text: "On the margin", at: [0.5, 0.95], fontSize: 40, shadow: true, bgMode: "gradient" },
@@ -36,6 +38,8 @@ function edited() {
   return h;
 }
 const docOf = (h) => h.live.doc;
+// A drawn node's fields are its type's, but a wash's its own.
+const kindOf = (layer) => (isWash(layer) ? "wash" : layer.type);
 const shownOf = (h) => outputNodes(docOf(h), h.contextOf(docOf(h)));
 const planOf = (h) => planDocument(docOf(h), h.layoutOf(docOf(h)), { kind: "view", scale: 0.25 }, { sources: { [photoOf(docOf(h)).source.sid]: S1 } });
 
@@ -75,17 +79,17 @@ describe("a drawn node", () => {
   it("has the fields that are drawn, and no other", () => {
     const h = edited();
     const { nodes } = stageOf(h).nodesOf();
-    expect(nodes.map(({ id }) => id)).toEqual(["wash", "back", "ink", "line", "cat"]);
+    expect(nodes.map(({ id }) => id)).toEqual(["wash", "star", "back", "ink", "line", "cat"]);
     for (const { layer } of [...nodes, ...shownOf(h).map((layer) => ({ layer }))]) {
-      expect(Object.keys(layer).filter((field) => !DRAWN_FIELDS[layer.type].includes(field)), layer.id).toEqual([]);
+      expect(Object.keys(layer).filter((field) => !DRAWN_FIELDS[kindOf(layer)].includes(field)), layer.id).toEqual([]);
     }
   });
 
   it("says how deep it is only where it is on the photo and behind something: on the artboard nothing is", () => {
     const h = edited();
-    h.applyDoc((doc) => setNodeFields(doc, "line", { occlusion: photoOf(doc).children[1].children[0].occlusion }));
+    h.applyDoc((doc) => setNodeFields(doc, "line", { occlusion: photoOf(doc).children.at(-1).children[0].occlusion }));
     const depths = Object.fromEntries(stageOf(h).nodesOf().nodes.map(({ id, layer }) => [id, layer.z]));
-    expect(depths).toEqual({ wash: undefined, back: 0.5, ink: undefined, line: undefined, cat: undefined });
+    expect(depths).toEqual({ wash: undefined, star: 0.5, back: 0.5, ink: undefined, line: undefined, cat: undefined });
   });
 
   it("of a wash covers the photo's box, and is not turned, whatever its node says", () => {
@@ -105,8 +109,8 @@ describe("a drawn node", () => {
   // drawn node has, and would never be told.
   it("has all that is read of it to load, measure and draw it, on a file and on the stage", async () => {
     const h = edited();
-    const read = { text: new Set(), image: new Set(), shape: new Set() };
-    const watched = (layer) => new Proxy(layer, { get(on, field) { if (typeof field === "string") read[on.type].add(field); return on[field]; } });
+    const read = { text: new Set(), image: new Set(), shape: new Set(), wash: new Set() };
+    const watched = (layer) => new Proxy(layer, { get(on, field) { if (typeof field === "string") read[kindOf(on)].add(field); return on[field]; } });
     const { compositor, ctx, pictures, compose, nodesOf } = stageOf(h, watched);
     const { nodes, size } = nodesOf();
     const layers = nodes.map(({ layer }) => layer);
@@ -119,7 +123,7 @@ describe("a drawn node", () => {
     compose({ editing: "line", hold: new Set(["ink", "line"]) });
     // Asked of all of a list; or of a wash, which the layer renderer turns where it says so, and
     // none does, and which normalizeScrim takes a template's words for too.
-    const besides = { text: ["src", "rect"], image: ["rect", "text"], shape: ["src", "text", "rotation", "kind"] };
+    const besides = { text: ["src", "rect"], image: ["rect", "text"], shape: ["src", "text", "rect", "glow"], wash: ["src", "text", "rotation", "kind", "shape"] };
     for (const [type, fields] of Object.entries(read)) {
       expect(fields.size, type).toBeGreaterThan(5);
       expect([...fields].filter((field) => ![...DRAWN_FIELDS[type], ...besides[type]].includes(field)), type).toEqual([]);
@@ -189,14 +193,14 @@ describe("outputNodes", () => {
     // What goes by the background is of another colour on another one.
     h.command((doc) => setFill(doc, { kind: "solid", color: "#123456" }));
     const coloured = shownOf(h);
-    expect(coloured.map((node, i) => node === nodes[i])).toEqual([true, true, true, false, true]);
+    expect(coloured.map((node, i) => node === nodes[i])).toEqual([true, true, true, true, false, true]);
     drag(h, ["line"], { dx: 0.1 });
     const dragged = shownOf(h);
-    expect(dragged.map((node, i) => node === coloured[i])).toEqual([true, true, true, false, true]);
-    expect(dragged[3].x).toBeCloseTo(nodes[3].x + 0.1, 9);
+    expect(dragged.map((node, i) => node === coloured[i])).toEqual([true, true, true, true, false, true]);
+    expect(dragged[4].x).toBeCloseTo(nodes[4].x + 0.1, 9);
     h.command((doc) => setShown(doc, ["back"], false));
     const hidden = shownOf(h);
-    expect(hidden.map(({ id }) => id)).toEqual(["wash", "ink", "line", "cat"]);
+    expect(hidden.map(({ id }) => id)).toEqual(["wash", "star", "ink", "line", "cat"]);
     expect(hidden.every((node) => dragged.includes(node))).toBe(true);
   });
 
@@ -209,7 +213,7 @@ describe("outputNodes", () => {
 
   it("has the sizes that are stored where the output is the photo, and says nothing of one it has not", () => {
     const h = opened();
-    put(h, NODES.slice(1, 3).map((node) => ({ ...node, ...(node.type === "text" ? { fontSize: 90.1 } : null) })));
+    put(h, NODES.slice(2, 4).map((node) => ({ ...node, ...(node.type === "text" ? { fontSize: 90.1 } : null) })));
     h.applyDoc((doc) => ({ ...doc, ...setNodeFields(doc, "ink", { scale: undefined, glowBlur: undefined }) }));
     const [back, ink] = shownOf(h);
     expect([back.fontSize, back.strokeWidth]).toEqual([90.1, 2]);

@@ -35,6 +35,8 @@ function Menu({ anchor, onClose, children, testId }) {
     document.body,
   );
 }
+// A row's button that shows with the pointer, or the keys' focus, on the row.
+const ON_ROW = "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100";
 const ITEM = "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text";
 
 function SortDropdown({ sort, setSort }) {
@@ -251,7 +253,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 <span className="text-[11px] tabular-nums text-muted3">{items.length}</span>
                 {group && !group.ai_fill && <span className="rounded border border-border/60 px-1 text-[9.5px] text-muted2" title={t("tags.aiOff")}>{t("tags.aiOffShort")}</span>}
                 {group ? (
-                  <button type="button" data-tags-group-menu={group.group_id} className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text" onClick={(e) => openMenu("group", group.group_id, e)}>
+                  <button type="button" data-tags-group-menu={group.group_id} aria-label={t("tags.more")} className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text" onClick={(e) => openMenu("group", group.group_id, e)}>
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </button>
                 ) : (
@@ -264,15 +266,18 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 )}
               </div>
               {items.length === 0 && group && <div className="py-1 text-[11.5px] text-muted3">{t("tags.emptyGroup")}</div>}
-              <div className="flex flex-col">
+              {/* As many columns as there is room for: a tag's name and its count stay close. */}
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-x-4">
                 {items.map((entry) => {
                   const on = selected.has(entry.tag);
+                  const spellings = otherSpellings(entry, labelOf(entry.tag)).join(" · ");
+                  const photos = t("tags.photos", { count: entry.count });
                   return (
                     <div
                       key={entry.tag}
                       data-tag-row={entry.tag}
                       data-selected={on ? "true" : "false"}
-                      className={cx("group/row flex h-7 items-center gap-2 rounded-md px-1.5 text-[12.5px]", on ? "bg-selected" : "hover:bg-hover/60")}
+                      className={cx("group/row flex h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-[12.5px]", on ? "bg-selected" : "hover:bg-hover/60")}
                       onContextMenu={(e) => openMenu("tag", entry.tag, e)}
                     >
                       <button
@@ -286,7 +291,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                         {on && <Check className="h-2.5 w-2.5 text-accent" />}
                       </button>
                       {renaming === entry.tag ? (
-                        <div className="w-[220px]">
+                        <div className="min-w-0 flex-1">
                           <InlineEdit
                             initial={entry.tag}
                             onConfirm={(name) => { setRenaming(null); void edit(() => api.renameTag(entry.tag, name)); }}
@@ -294,25 +299,29 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                           />
                         </div>
                       ) : (
-                        <button type="button" data-tag-open={entry.tag} className="truncate text-left text-text hover:text-accent" onClick={() => onOpenTag?.(entry.tag)} title={t("tags.openHint")}>
+                        <button type="button" data-tag-open={entry.tag} className="max-w-[65%] shrink-0 truncate text-left text-text hover:text-accent" onClick={() => onOpenTag?.(entry.tag)} title={t("tags.openHint")}>
                           {labelOf(entry.tag)}
                         </button>
                       )}
-                      {otherSpellings(entry, labelOf(entry.tag)).length > 0 && <span className="truncate text-[11px] text-muted3">{otherSpellings(entry, labelOf(entry.tag)).join(" · ")}</span>}
-                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted2">{t("tags.photos", { count: entry.count })}</span>
+                      {/* Short of room, these go before the name does. */}
+                      {spellings && <span className="min-w-0 truncate text-[11px] text-muted3" title={spellings}>{spellings}</span>}
                       <button
                         type="button"
                         data-tag-pin={entry.tag}
                         aria-pressed={entry.pinned}
                         title={entry.pinned ? t("tags.unpin") : t("tags.pin")}
-                        className={cx("rounded p-0.5", entry.pinned ? "text-accent" : "text-muted3 opacity-0 hover:text-text group-hover/row:opacity-100")}
+                        className={cx("ml-auto shrink-0 rounded p-0.5", entry.pinned ? "text-accent" : cx("text-muted3 hover:text-text", ON_ROW))}
                         onClick={() => void edit(() => api.pinTag(entry.tag, !entry.pinned))}
                       >
                         <Pin className={cx("h-3 w-3", entry.pinned && "fill-current")} />
                       </button>
-                      <button type="button" data-tag-menu={entry.tag} className="rounded p-0.5 text-muted3 opacity-0 hover:text-text group-hover/row:opacity-100" onClick={(e) => openMenu("tag", entry.tag, e)}>
-                        <MoreHorizontal className="h-3.5 w-3.5" />
-                      </button>
+                      {/* The menu's button comes where the count is, so that no room is kept for it. */}
+                      <span className="relative -ml-1 min-w-[18px] shrink-0 text-right">
+                        <span className="text-[11px] tabular-nums text-muted2 transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0" title={photos} aria-label={photos}>{entry.count}</span>
+                        <button type="button" data-tag-menu={entry.tag} aria-label={t("tags.more")} className={cx("absolute right-0 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted3 hover:text-text", ON_ROW)} onClick={(e) => openMenu("tag", entry.tag, e)}>
+                          <MoreHorizontal className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
                     </div>
                   );
                 })}

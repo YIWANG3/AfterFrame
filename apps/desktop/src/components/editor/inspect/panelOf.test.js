@@ -32,16 +32,25 @@ describe("Properties' panel", () => {
     expect(kindsOf(doc, new Set(["gone", IDS.photo, `${FRAME_ID}/no-such`]))).toEqual(["photo"]);
   });
 
-  it("is the artboard's with nothing, the photo's, the instance's, a group's, a layer's, and multi for two", () => {
+  it("is the artboard's, the photo's, the frame's for the template on it, a group's, a layer's, and multi for two", () => {
     const panels = Object.fromEntries(KINDS.map((kind) => [kind, panelOf(doc, [IDS[kind]])]));
     expect(panels).toEqual({
-      artboard: "artboard", photo: "image", attached: "layer", placed: "layer", group: "group", instance: "instance", element: "layer",
+      artboard: "artboard", photo: "photo", attached: "layer", placed: "layer", group: "group", instance: "frame", element: "layer",
     });
-    expect(panelOf(doc, new Set())).toBe("artboard");
-    expect(panelOf(doc, new Set(["gone"]))).toBe("artboard");
     expect(panelOf(doc, new Set([IDS.attached, IDS.placed]))).toBe("multi");
     expect(panelOf(doc, new Set([IDS.photo, IDS.artboard]))).toBe("multi");
     expect(panelFor(["photo", "photo"])).toBe("multi");
     expect(panelOf(doc, ["g", IDS.placed])).toBe("multi");
+  });
+
+  it("is none with nothing selected, or what is there no more", () => {
+    expect([panelOf(doc, new Set()), panelOf(doc, new Set(["gone"])), panelFor([])]).toEqual([null, null, null]);
+  });
+
+  it("is the frame's with no template on, to put one on, and only of the frame alone", () => {
+    const bare = openBoard().add(ownText()).doc;
+    expect(frameOf(bare) ?? null).toBeNull();
+    expect([panelOf(bare, [FRAME_ID]), panelOf(bare, new Set([FRAME_ID]))]).toEqual(["frame", "frame"]);
+    expect(panelOf(doc, [FRAME_ID, IDS.photo])).toBe("multi");
   });
 });

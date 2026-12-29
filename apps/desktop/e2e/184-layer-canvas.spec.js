@@ -29,7 +29,9 @@
 //   counts, its boxes, the mask it hid by): 8, 9, 10, 11's counts, 12, 12b and 13's.
 //
 // Read off screenshots (webContents.capturePage, helpers/screenshot.js), in the screen's
-// pixels; each number measured goes into the test's annotations and to stdout.
+// pixels; each number measured goes into the test's annotations and to stdout. The numbers
+// quoted beside the limits were read on a stage 54 css px wider than a window gives with the
+// rail: what is fitted to its width is as much smaller here.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -37,7 +39,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, insert, openEditorOn, openTool, expectSoundDocument, sizeWindow, wideStage, layersPanelAsLaunched,
+  launchApp, closeApp, closeEditor, insertText, openEditorOn, openTool, expectSoundDocument, sizeWindow, atWindowSize, wideStage, layersPanelAsLaunched,
 } = require("./helpers/app");
 const { atPhoto, clearLayers, leafOf, putLayers: putNodes } = require("./helpers/document");
 const { captureElement } = require("./helpers/screenshot");
@@ -160,9 +162,10 @@ test.afterEach(async () => {
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-// Opened with the right card at `key` (openTool). `record`: opened on its catalog record, as
-// the grid opens it, which carries what a template and a bound text read (its camera).
-async function open(file, key = "inspect", { record = false } = {}) {
+// Opened with the right card at `key` (openTool): in Properties, nothing selected, unless it says
+// otherwise. `record`: opened on its catalog record, as the grid opens it, which carries what a
+// template and a bound text read (its camera).
+async function open(file, key = "none", { record = false } = {}) {
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   const item = record ? await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file) : file;
   await openEditorOn(ctx.window, item);
@@ -440,13 +443,10 @@ for (const framed of [false, true]) {
   const k = LARGE;
   test(`${name}: text and a sticker with a glow, a shadow and an outline: the stage against the file and the plan`, async () => {
     test.setTimeout(120_000);
+    await open(photos.large);
     if (framed) {
-      await open(photos.large, "artboard");
       await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
       await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(FRAMED_PAD);
-      await openTool(ctx.window, "inspect");
-    } else {
-      await open(photos.large);
     }
     const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
     // Mid's layers (C0's), each size `k` times as large on a photo as many times as large.
@@ -559,6 +559,7 @@ async function savedMagenta(name) {
 // (attached; 159); one of the user's own on an artboard with margins is the artboard's.
 for (const how of ["attached to the photo", "on the artboard"]) {
   test(`4: a text ${how}, dragged wholly off the artboard, is seen on the stage and is in no file`, async () => {
+    await wideStage(ctx.window); // its px are counted
     await open(photos.tall);
     const onBoard = how === "on the artboard";
     if (onBoard) {
@@ -613,6 +614,7 @@ for (const how of ["attached to the photo", "on the artboard"]) {
 // layer canvas cut it at the artboard's edge (none of it seen past it).
 test("4b: a text behind the subject dragged half off the artboard, then wholly, is seen off it on the stage and is in no file", async () => {
   test.setTimeout(90_000);
+  await wideStage(ctx.window); // its px are counted
   await open(photos.tall);
   await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
   await putLayers([text("behind-off", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, occlusion: 0.5 })]);
@@ -678,7 +680,7 @@ test("4b: a text behind the subject dragged half off the artboard, then wholly, 
 test("5: a hidden layer has no pixels on the stage", async () => {
   await open(photos.paper);
   await putLayers([text("hidden", { text: "Hidden", fontSize: 140, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5 })]);
-  // Beside the card, whose colours have a magenta of their own.
+  // Clear of the cards and the bars, whose colours are their own.
   const stage = await stageClear();
   const all = async () => {
     const shot = await viewShot();
@@ -695,17 +697,19 @@ test("5: a hidden layer has no pixels on the stage", async () => {
 
 // ── 6: a handwriting on the artboard ─────────────────────────────────────────
 
-// Through the modal, as a sticker of its own (24-handwriting's addHandwriting).
+// Through the modal, asked for from a text's panel, whose place it takes (24-handwriting's
+// addHandwriting).
 async function addHandwriting(words) {
   const before = (await state()).leaves.map(({ id }) => id);
-  await insert(ctx.window, "sticker");
-  await ctx.window.getByTestId("sticker-handwriting").click();
+  const added = async () => (await state()).leaves.filter(({ id }) => !before.includes(id));
+  await insertText(ctx.window);
+  await ctx.window.getByTestId("text-handwriting").click();
   await ctx.window.getByTestId("handwriting-text-input").fill(words);
   await ctx.window.getByTestId("handwriting-generate").click();
   await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
   await ctx.window.getByTestId("handwriting-add").click();
-  await expect.poll(async () => (await state()).leaves.length).toBe(before.length + 1);
-  return (await state()).leaves.find(({ id }) => !before.includes(id)).id;
+  await expect.poll(async () => (await added()).map(({ type }) => type)).toEqual(["image"]);
+  return (await added())[0].id;
 }
 
 // Its hit box is the box round its ink, as the picture it is drawn from is its ink (R4:
@@ -719,12 +723,13 @@ const MARGIN_OF_BOX = 0.15;
 
 test("6: a handwriting on the artboard is hit where its ink is", async () => {
   test.setTimeout(90_000);
+  await wideStage(ctx.window); // its strokes' thin ends are seen by their px
   await open(photos.paper, "artboard");
   await backdoor("setPad", { bottom: 0.3 });
   await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.3);
   await ctx.window.locator('[data-bg-color="#000000"]').click();
   await expect.poll(async () => (await state()).board.fill?.color ?? null).toBe("#000000");
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   const id = await addHandwriting("墨迹的框");
   await backdoor("waitForRender");
   // Into the middle of the black margin below the photo.
@@ -767,42 +772,54 @@ function inkOf(raw, area, is) {
 // file had a left-aligned block a whole block to the right of the stage's and a right-
 // aligned one to the left (alignOffsetX's sign, since c2fa1caa), and every line 0.06 to
 // 0.13 em higher. Each block's ink in its half of the output, in css px of the stage.
-// Across, this bites by about 142 css px. Up and down it bites in the default window only:
-// the lines drawn 0.068 em higher, about where C0 drew them, read 2.6 css px up there but
-// under 1.2 in CI's (DPR 1), inside the limit, where C1 itself reads up to 1.67. 28's
-// capitals hold the baseline.
-test("7: two lines aligned left and two aligned right: the stage's ink box against the file's within 2 css px", async () => {
+// Across, this bites by about 142 css px. Up and down the lines drawn 0.068 em higher, about
+// where C0 drew them, read 2.6 css px in the default window. 28's capitals hold the baseline.
+// The mean of the stage at five widths: the stage and the file each round the font's height and
+// each baseline to a whole px, and at DPR 1 what that comes to goes back and forth with the
+// width of the stage: over 34 windows 6 px apart, on Windows, between -1.24 and 2.31 css px at
+// one, between -0.14 and 1.52 in the mean of five.
+const WIDTHS = [0, 6, 12, 18, 24]; // px narrower than the window is
+test("7: two lines aligned left and two aligned right: the stage's ink box against the file's within 2 css px, over five widths of it", async () => {
   await open(photos.paper);
   await putLayers([
     text("left", { text: "Left\nside words", align: "left", fontWeight: 700, fillColor: MAGENTA, x: 0.3, y: 0.35 }),
     text("right", { text: "Right\nside words", align: "right", fontWeight: 700, fillColor: MAGENTA, x: 0.7, y: 0.7 }),
   ]);
-  const view = ctx.window.locator("[data-editor-viewport]");
-  const box = await view.boundingBox();
-  const shot = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const raw = { data: shot.data, width: shot.info.width, height: shot.info.height };
-  const k = raw.width / box.width;
-  const o = (await state()).outputRect;
   const file = path.join(tmp, "aligned.png");
   await backdoor("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
   const saved = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const fileRaw = { data: saved.data, width: saved.info.width, height: saved.info.height };
-  const f = o.width / fileRaw.width; // css px a file px
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const halves = { left: [0, 0.5], right: [0.5, 1] }; // each in its half of the output, across
+  const read = { left: [], right: [] };
+  const [width, height] = await (await ctx.app.browserWindow(ctx.window)).evaluate((win) => win.getSize());
+  for (const less of WIDTHS) {
+    await atWindowSize(ctx, [width - less, height], async () => {
+      await stageSettled();
+      const box = await view.boundingBox();
+      const shot = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const raw = { data: shot.data, width: shot.info.width, height: shot.info.height };
+      const k = raw.width / box.width;
+      const o = (await state()).outputRect;
+      const f = o.width / fileRaw.width; // css px a file px
+      for (const [id, half] of Object.entries(halves)) {
+        const stage = inkOf(raw, { x: Math.round((o.x + half[0] * o.width) * k), y: Math.round(o.y * k), w: Math.round(0.5 * o.width * k), h: Math.round(o.height * k) }, isMagenta);
+        const inFile = inkOf(fileRaw, { x: Math.round(half[0] * fileRaw.width), y: 0, w: Math.round(0.5 * fileRaw.width), h: fileRaw.height }, isMagenta);
+        expect(stage, `${id}: ink on the stage`).not.toBe(null);
+        expect(inFile, `${id}: ink in the file`).not.toBe(null);
+        read[id].push(Object.fromEntries(Object.keys(stage).map((s) => (
+          [s, inFile[s] * f - (stage[s] / k - (s === "left" || s === "right" ? o.x : o.y))]))));
+      }
+    });
+  }
   const problems = [];
-  for (const [id, half] of [["left", [0, 0.5]], ["right", [0.5, 1]]]) {
-    // Each in its half of the output, across.
-    const stage = inkOf(raw, { x: Math.round((o.x + half[0] * o.width) * k), y: Math.round(o.y * k), w: Math.round(0.5 * o.width * k), h: Math.round(o.height * k) }, isMagenta);
-    const inFile = inkOf(fileRaw, { x: Math.round(half[0] * fileRaw.width), y: 0, w: Math.round(0.5 * fileRaw.width), h: fileRaw.height }, isMagenta);
-    expect(stage, `${id}: ink on the stage`).not.toBe(null);
-    expect(inFile, `${id}: ink in the file`).not.toBe(null);
-    const css = {
-      stage: Object.fromEntries(Object.entries(stage).map(([s, v]) => [s, v / k - (s === "left" || s === "right" ? o.x : o.y)])),
-      file: Object.fromEntries(Object.entries(inFile).map(([s, v]) => [s, v * f])),
-    };
-    const apart = Object.fromEntries(Object.keys(css.stage).map((s) => [s, round(css.file[s] - css.stage[s])]));
-    note(`7 ${id}: the file's ink box from the stage's (css px)`, apart);
-    for (const [s, d] of Object.entries(apart)) if (Math.abs(d) > 2) problems.push(`${id}: ${s} ${d} css px apart`);
+  for (const [id, each] of Object.entries(read)) {
+    note(`7 ${id}: the file's ink box from the stage's at each width (css px)`, each.map((apart) => Object.values(apart).map((v) => round(v))));
+    for (const s of Object.keys(each[0])) {
+      const mean = round(each.reduce((sum, apart) => sum + apart[s], 0) / each.length);
+      if (Math.abs(mean) > 2) problems.push(`${id}: ${s} ${mean} css px apart`);
+    }
   }
   expect(problems).toEqual([]);
 });
@@ -1037,10 +1054,9 @@ const NODE_AT_HIT = 1; // css px
 
 test("9: a text dragged into a margin: at every frame drawn once, where its hit box is", async () => {
   test.setTimeout(90_000);
-  await open(photos.paper, "artboard");
+  await open(photos.paper);
   await backdoor("setPad", { bottom: 0.5 });
   await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.5);
-  await openTool(ctx.window, "inspect");
   await putLayers([text("words", { text: "Margin", fontSize: 90, fillColor: MAGENTA, x: 0.5, y: 0.85 })]);
   expect((await state()).attachedLayers).toEqual(["words"]);
   const s = await state();
@@ -1209,10 +1225,9 @@ test("11 with no frame: a text whose font comes late is drawn again when it come
 
 test("11: a text whose font comes late is drawn again when it comes; a font menu opened makes nothing again", async () => {
   test.setTimeout(90_000);
-  await open(photos.paper, "artboard");
+  await open(photos.paper);
   await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
   await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.05);
-  await openTool(ctx.window, "inspect");
   expect(await ctx.window.evaluate(() => document.fonts.check('100 90px "Inter"')), "the face not loaded yet").toBe(false);
   const before = (await layerCanvas())?.rasters ?? 0;
   const layer = text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_FONT });
@@ -1535,25 +1550,19 @@ function inkCount(raw, ground, over = false) {
   return count;
 }
 
-// What of the viewport is the stage's (css px of the page): left of the cards on the right
-// and right of the layers panel (or its button), which are over it, CHROME_SHADOW clear of
-// their shadows (read: the panel's shades the stage up to 41 screen px, 20.5 css px, left of
-// its box in the default window).
+// What of the viewport is the stage's (css px of the page): left of the panel, or of the rail
+// where none is open, right of the layers panel (or its button) and above the insert bar, which
+// are over it, CHROME_SHADOW clear of their shadows (read: the panel's shades the stage up to 41
+// screen px, 20.5 css px, left of its box in the default window).
 const CHROME_SHADOW = 40;
 function stageClear() {
   return ctx.window.evaluate((shade) => {
-    const view = document.querySelector("[data-editor-viewport]");
-    const childOf = (el) => {
-      let at = el;
-      while (at && at.parentElement !== view) at = at.parentElement;
-      return at;
-    };
-    const v = view.getBoundingClientRect();
-    const right = childOf(document.querySelector("[data-editor-panel]"))?.getBoundingClientRect();
-    const left = (document.querySelector('[data-testid="layers-panel"]') ?? document.querySelector('[data-testid="layers-panel-open"]'))?.getBoundingClientRect();
-    const x0 = left ? Math.max(v.left, left.right + shade) : v.left;
-    const x1 = right ? Math.min(v.right, right.left - shade) : v.right;
-    return { x: x0, y: v.top, width: x1 - x0, height: v.height };
+    const boxOf = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const v = boxOf("[data-editor-viewport]");
+    const left = boxOf('[data-testid="layers-panel"]') ?? boxOf('[data-testid="layers-panel-open"]');
+    const right = boxOf("[data-editor-panel]") ?? boxOf("[data-photo-rail]");
+    const [x0, x1] = [Math.max(v.left, left.right + shade), Math.min(v.right, right.left - shade)];
+    return { x: x0, y: v.top, width: x1 - x0, height: boxOf("[data-insert-bar]").top - shade - v.top };
   }, CHROME_SHADOW);
 }
 
@@ -1991,7 +2000,7 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
       return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
     }, { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-    await openTool(ctx.window, "inspect");
+    await openTool(ctx.window, "none");
   };
   await opened();
   await stageSettled();
@@ -2011,10 +2020,11 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
 
   // The photo's bottom edge on the bar at the stage's middle: as sharp as on the screen's px;
   // the window hidden, the canvas stretched, not. Its steps in it where the canvas under the
-  // window has them.
+  // window has them. (Down, the viewport's middle: at 20 × they reach some 275 css px above it.)
   await putLayers([]);
   const clear = await stageClear();
-  await bringEdgeTo({ x: clear.x + clear.width / 2, y: clear.y + clear.height / 2 });
+  const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  await bringEdgeTo({ x: clear.x + clear.width / 2, y: view.y + view.height / 2 });
   await stageSettled();
   plan = await backdoor("getPlanCanvas");
   expect(plan.window, "the window drawn for what is seen at the edge").toEqual(expect.objectContaining({ settled: true }));
@@ -2112,14 +2122,14 @@ const planWindow = () => ctx.window.evaluate(() => {
   const box = el.getBoundingClientRect();
   return { width: el.width, height: el.height, density: el.width / box.width };
 });
-// 13b's photo in bar-id, in Properties, the stage read by installStageReader.
+// 13b's photo in bar-id, nothing selected, the stage read by installStageReader.
 async function openFramedBig() {
   await open(photos.midCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await installStageReader();
   await stageSettled();
 }
@@ -2431,7 +2441,7 @@ async function openFramedPanel() {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
-  await openTool(ctx.window, "image");
+  await openTool(ctx.window, "photo");
   await expect(ctx.window.getByTestId("frame-photo-radius")).toBeVisible();
   await installStageReader();
   await stageSettled();
@@ -2717,14 +2727,15 @@ const SNAP_PX = 6; // as near as TextCanvas snaps from
 
 test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit box goes with the pointer, the snap line is on it, the words are drawn in it", async () => {
   test.setTimeout(120_000);
+  // Its words are a few css px high: the stage as wide as it gets for them.
+  await wideStage(ctx.window);
   await open(photos.tinyCamera, "artboard", { record: true });
   await expect.poll(async () => {
     await backdoor("applyFramePreset", "bar-id");
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await openTool(ctx.window, "inspect");
-  await backdoor("selectLayers", []);
+  await openTool(ctx.window, "none");
   await settle();
   const { id } = (await state()).artboardLayers.find(({ element }) => element === "model");
   const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
@@ -2781,9 +2792,12 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
   await settle();
   const hit = await hitBox(id);
   // The words the save's plan draws, in the hit box, and where the stage has its words:
-  // the model's ink (#1a1a1a), not the lens's (#9a9a9a) where the camera has one, on the
-  // bar's white, a css px in from the artboard's edge (the stage round it is dark).
-  const isInk = darkerThan(255, 160);
+  // the model's ink (#1a1a1a) on the bar's white, a css px in from the artboard's edge (the
+  // stage round it is dark), and no lens's, which would be ink too (#6e6e6e): the photo has
+  // none. Its faint strokes too: at 160 the last letter, a thin one at DPR 1, was read on the
+  // plan and not on the stage at some widths, 3 css px of it; at 110 both end where it does.
+  expect((await state()).artboardLayers.map(({ element }) => element), "no lens's words under them").not.toContain("lens");
+  const isInk = darkerThan(255, 110);
   const grown = { x: hit.x - HANG - 4, y: hit.y - HANG - 4, width: hit.width + 2 * (HANG + 4), height: hit.height + 2 * (HANG + 4) };
   const [x0, y0] = [Math.max(grown.x, board.left + 1), Math.max(grown.y, board.top + 1)];
   const area = {
@@ -2819,7 +2833,7 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
 // css px, half a screen px at DPR 1.
 test("15: a text on the photo bound to the camera, the EXIF late: the hit box and the editor have the words drawn", async () => {
   test.setTimeout(90_000);
-  await open(photos.camera, "inspect", { record: true });
+  await open(photos.camera, "none", { record: true });
   await putLayers([text("bound", {
     text: "Leica Q3", bind: { content: "{camera_model}", from: "driver", resolved: "Leica Q3" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4,
     bgMode: "solid", bgColor: BLOCK, bgOpacity: 100, bgPadTop: 0, bgPadRight: 0, bgPadBottom: 0, bgPadLeft: 0, bgRadius: 0,
@@ -2834,8 +2848,7 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   }, { timeout: 30_000 }).toBe(true);
   // The EXIF has come: the template's words read the camera.
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await openTool(ctx.window, "inspect");
-  await backdoor("selectLayers", []);
+  await openTool(ctx.window, "none");
   await settle();
   const words = (await box.innerText()).trim();
   const hit = await hitBox("bound");
@@ -2911,9 +2924,8 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
   await expect.poll(async () => (await state()).board.size.aspect).toBe("4:5");
   await ctx.window.locator('[data-bg-color="#000000"]').click();
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
-  await backdoor("selectLayers", []);
   await settle();
   const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
   const out = (await state()).outputRect;
@@ -3064,7 +3076,7 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
   }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await openTool(ctx.window, "inspect");
+  await openTool(ctx.window, "none");
   await putLayers([
     {
       id: "glowing", type: "image", src: await squareOf("#303030"), natural: { w: 64, h: 64 }, scale: 0.08, anchor: { u: 0.7, v: 0.4 },
@@ -3267,10 +3279,9 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     const big = path.join(tmp, "big.png");
     await sharp({ create: { width: 6000, height: 4000, channels: 3, background: { r: MID, g: MID, b: MID } } }).png().toFile(big);
     await registerPhoto(ctx.window, big);
-    await open(big, "artboard");
+    await open(big);
     await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
     await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(FRAMED_PAD);
-    await openTool(ctx.window, "inspect");
     await stageSettled();
     const at = await middleOfStage();
     const toWidth = async (W) => {
@@ -3326,7 +3337,7 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     const before = await stageNow();
     const first = await ctx.window.evaluate(() => new Promise((resolve, reject) => {
       const t = window.__afterframeTest;
-      t.openTool("inspect").catch(reject);
+      t.openTool("none").catch(reject);
       const tick = () => {
         const s = t.getState();
         if (s.mode === "properties" && s.stageLattice) return resolve({ W: s.stageLattice.W, settled: s.stageLattice.settled });

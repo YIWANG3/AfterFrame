@@ -165,7 +165,7 @@
   "229-repaint-source-version.spec.js": [239, 197],
   "23-map.spec.js": [1, 1],
   "230-annotation-provider.spec.js": [17, 27],
-  "230-no-rail.spec.js": [45, 50],
+  "230-editor-layout.spec.js": [45, 50],
   "24-handwriting.spec.js": [15, 12],
   "25-collage-batch.spec.js": [19, 16],
   "26-mcp-parity.spec.js": [8, 8],

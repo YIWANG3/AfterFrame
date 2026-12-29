@@ -15,10 +15,12 @@
 // keeps its `logoRef` (symbol / wordmark, colour) and is matched to the new
 // photo's camera. Its pixels, a data: URL, are never stored.
 
+import { makeFrames } from "../../../shared/editGeometry.mjs";
 import { refOfText } from "../../../shared/editRecipe.mjs";
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 import { clonePhotoStyle } from "./photoStyle";
+import { shapeSize } from "./shapes";
 import { fontWeightOf } from "./textState";
 
 export const USER_TEMPLATE_PREFIX = "user:";
@@ -60,6 +62,8 @@ export function logoRefOf(el) {
 export function logoElementOf(ref) {
   return {
     type: "logo", variant: ref.variant ?? undefined, kind: ref.kind ?? undefined, strict: !!ref.strict, color: ref.color ?? undefined,
+    // The colour is one the user chose, not the template's.
+    own: !!ref.own,
     // scope "brand": one of the brand's marks, placed from the brand row, not
     // the model's own logo (templates give the model's when it has one).
     brandOnly: ref.scope === "brand",
@@ -112,6 +116,8 @@ export function textBox(layer, fontPx, measure) {
   return { w, h: fontPx * (layer.lineHeight || 1.2) * lines };
 }
 
+const pinOf = (cx, cy, ew, eh, g) => ({ h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) });
+
 // Where a template has a sticker's picture, or null where it cannot have it: only the
 // library keeps its files for as long as the templates are there. Not pixels in a data: URL,
 // not a picture from a file, which may be moved, and not a file of edit-assets, which is
@@ -138,13 +144,15 @@ function lastingLogo({ asset: _asset, tintable: _tintable, ...logoRef }) {
  * @param {(text: string, font: object) => number} args.measure  rendered text width in px
  * @param {Array}  args.stickers the sticker library (api.stickerList): the pictures that are
  *   no logo and that a template can have
- * @returns {{ template: object, skipped: number }} skipped: the pictures that cannot travel
- *   in a template, being none of the library's (a handwriting sticker, a picture from a file)
+ * @returns {{ template: object, skipped: number, ungraded: number }} skipped: the pictures that
+ *   cannot travel in a template, being none of the library's (a handwriting sticker, a picture from
+ *   a file); ungraded: those that are in it without their LUT
  */
 export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = [] }) {
   const g = geom;
   const saved = [];
   let skipped = 0;
+  let ungraded = 0;
   for (const layer of layers || []) {
     // Where a layer came from is of this photo, not of the template it makes
     // (whose own layers are keyed when it is applied, doc/resolveInstance.js).
@@ -156,14 +164,17 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
     const cx = x * g.fullW - g.cropX + g.left;
     const cy = y * g.fullH - g.cropY + g.top;
     if (layer.type === "sticker") {
-      const { scale, stickerPath: path, naturalWidth, naturalHeight, ...style } = rest;
+      const { scale, stickerPath: path, naturalWidth, naturalHeight, isGraded, ...style } = rest;
       const stickerPath = lastingPath(path, stickers);
       if (!layer.logoRef && stickerPath === null) {
         skipped += 1;
         continue;
       }
+      if (isGraded) ungraded += 1;
       const widthPx = (scale ?? 0.4) * g.fullW;
-      const aspect = naturalWidth && naturalHeight ? naturalWidth / naturalHeight : 1;
+      const seen = style.geometry && naturalWidth && naturalHeight
+        ? makeFrames(style.geometry, { s1: { w: naturalWidth, h: naturalHeight } }).s3 : { w: naturalWidth, h: naturalHeight };
+      const aspect = seen.w && seen.h ? seen.w / seen.h : 1;
       const heightPx = widthPx / aspect;
       const { ew, eh } = extent(widthPx, heightPx, layer.rotation);
       saved.push({
@@ -172,17 +183,23 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
         ...(layer.logoRef ? { logoRef: lastingLogo(layer.logoRef) } : { stickerPath, naturalWidth, naturalHeight }),
         heightS: heightPx / g.short,
         sizeS: sizesInShorts(layer, g),
-        pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },
+        pin: pinOf(cx, cy, ew, eh, g),
       });
       continue;
     }
     const sizeS = sizesInShorts(layer, g);
+    if (layer.type === "shape") {
+      const { w, h } = shapeSize({ ...layer, ...sizeS });
+      const { ew, eh } = extent(w * g.short, h * g.short, layer.rotation);
+      saved.push({ ...rest, sizeS, pin: pinOf(cx, cy, ew, eh, g) });
+      continue;
+    }
     const { w, h } = textBox(layer, sizeS.fontSize * g.short, measure);
     const { ew, eh } = extent(w, h, layer.rotation);
     saved.push({
       ...rest,
       sizeS,
-      pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },
+      pin: pinOf(cx, cy, ew, eh, g),
     });
   }
   return {
@@ -198,5 +215,6 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
       layers: saved,
     },
     skipped,
+    ungraded,
   };
 }

@@ -50,18 +50,14 @@ from .db.tags import (  # noqa: F401 — the tag writes live in db/tags.py; re-e
     reuse_hints,
 )
 from .file_types import is_raw_file
+from .imaging import register_heif
 
 try:
     from PIL import Image, ImageOps  # noqa: F401 — needed for image preprocessing
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("Pillow is required for annotation. Install: pip install Pillow") from exc
 
-try:
-    from pillow_heif import register_heif_opener
-
-    register_heif_opener()  # lets PIL.Image.open handle HEIC/HEIF
-except ImportError:  # pragma: no cover — HEIC support is optional
-    pass
+register_heif()  # lets PIL.Image.open handle HEIC/HEIF, and importing imaging JPEG XL
 
 # Panoramas and stitched exports routinely exceed PIL's 89-megapixel
 # decompression-bomb default (a ~98 MP pano warns today and would hard-fail at

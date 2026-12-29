@@ -2,7 +2,7 @@
 // and a model choice must survive a delayed model refresh and reopening the
 // editor. A session that never uses AI shouldn't initialize providers at all.
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, galleryCards, insert, pickTool } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, insertText, pickTool } = require("./helpers/app");
 
 async function openPhoto(w) {
   await w.evaluate(async () => {
@@ -48,9 +48,10 @@ test("AI starts on first use and keeps Settings changes across a late model list
     };
 
     await openPhoto(w);
-    // The photo's panel, which AI Repaint is opened from, asks for no provider yet.
-    await pickTool(w, "image");
-    await expect(w.getByTestId("image-repaint")).toBeVisible();
+    // Neither the photo's panel nor the rail, whose button opens Repaint, asks for a provider yet.
+    await pickTool(w, "photo");
+    const button = w.getByTestId("tool-repaint");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
     await expect(w.getByPlaceholder("Enter a one-time prompt...")).toHaveCount(0);
     expect(await prefs()).toEqual({});
     expect(await lists()).toEqual([]);
@@ -59,7 +60,7 @@ test("AI starts on first use and keeps Settings changes across a late model list
     await expect(provider).toHaveValue("p_migrated_openai");
     await expect.poll(lists).toEqual(["p_migrated_openai"]);
     await prompt.fill("keep this draft");
-    await w.getByTestId("panel-back").click();
+    await panel.getByTestId("panel-done").click();
     await expect(panel).toHaveCount(0);
     await pickTool(w, "repaint");
     await expect(prompt).toHaveValue("keep this draft");
@@ -126,8 +127,8 @@ test("handwriting can migrate a legacy key without opening AI Repaint or listing
       await window.mediaWorkspace.setAiProviderToken("openai", "legacy-test-token");
     });
     await openPhoto(w);
-    await insert(w, "sticker");
-    await w.getByTestId("sticker-handwriting").click();
+    await insertText(w);
+    await w.getByTestId("text-handwriting").click();
     await expect(w.getByTestId("handwriting-provider-select")).toHaveValue("p_migrated_openai");
     expect(await w.evaluate(async () => (await window.mediaWorkspace.getAiProviderToken("p_migrated_openai")).token))
       .toBe("legacy-test-token");

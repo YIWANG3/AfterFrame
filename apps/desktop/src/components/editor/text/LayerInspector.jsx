@@ -1,12 +1,13 @@
-// The inspector of one layer: a text's, a sticker's or a wash's controls, which Properties
-// shows for the layer that is selected. Over a template's element, a
-// row to restore it as its template has it and to detach it, a node of the user's own
-// (docs/edit-document.md 3.9, U2), and beside each control a dot that puts back what it
-// changed. A text or a sticker on a photo with its depth has where it is in that depth (8.7).
+// The inspector of one layer: a text's, a sticker's, a shape's or a wash's controls, which
+// Properties shows for the layer that is selected. Over a template's element, a row to restore
+// it as its template has it and to detach it, a node of the user's own (docs/edit-document.md
+// 3.9, U2), and beside each control a dot that puts back what it changed. A text, a sticker or
+// a shape on a photo with its depth has where it is in that depth (8.7).
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RotateCcw, Unlink } from "lucide-react";
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { TextArea, Toggle, SliderRow } from "../../../ui";
 import { pressedByKeys } from "../../../ui/layers";
 import { fontWeightOf, getBgPadding, hasFill, toggledFill, toggledStroke } from "../textState";
@@ -14,8 +15,9 @@ import { dottedRow, Section, FieldCell, SegGroup, PairedFields } from "./control
 import FontSelect, { WeightSelect } from "./FontSelect";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
 import OverlayLayerInspector from "./OverlayLayerInspector";
+import ShapeLayerInspector from "./ShapeLayerInspector";
 import StickerLayerInspector from "./StickerLayerInspector";
-import DepthPositionSection from "./DepthPositionSection";
+import DepthSection from "./DepthSection";
 import GlowSection from "./GlowSection";
 import RestoreDot from "./RestoreDot";
 import { paintFromFields, paintToFields } from "./textPanelLogic";
@@ -49,8 +51,9 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *     null: none
  *   onPatchCoalesced(id, patch, signature): what is changed of it, a step with what follows of
  *     the same signature
- *   hasSceneDepth: whether a text or a sticker can be set in the photo's depth (one on the
- *     photo, with a depth map); onDepthPosition(id, z), onDepthCommit(): DepthPositionSection's
+ *   depth: DepthSection's props but the layer, of a text, a sticker or a shape on the photo, which can be
+ *     set behind something in it; null of any other
+ *   logoColor: a logo's colour (StickerLayerInspector)
  *   elementOf(id): of a template's element, { restorable, changed, detach: { ok, reason } },
  *     `changed` the groups of its fields that are (doc/overrides.js); null of any other layer
  *   onRestoreElement(id), onDetachElement(id): each one step; the latter says whether it was
@@ -59,7 +62,7 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
  *     the controls have no dots
  */
 export default function LayerInspector({
-  layer, onPatchCoalesced, hasSceneDepth = false, onDepthPosition, onDepthCommit,
+  layer, onPatchCoalesced, depth = null, logoColor = null,
   elementOf = () => null, onRestoreElement, onDetachElement, onRestoreField,
 }) {
   const { t } = useTranslation("editor");
@@ -122,7 +125,7 @@ export default function LayerInspector({
       </Section>
 
       {/* Depth: after the words, where it is seen without scrolling. */}
-      {hasSceneDepth && <DepthPositionSection layer={current} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} />}
+      {depth && <DepthSection layer={current} {...depth} />}
 
       {/* Font */}
       <Section label={t("text.font")} dot={dotOf("font", t("text.font"))}>
@@ -306,10 +309,11 @@ export default function LayerInspector({
         </div>
       )}
       {layer.type === "image" ? (
-        <StickerLayerInspector layer={layer} update={update} hasSceneDepth={hasSceneDepth} onDepthPosition={onDepthPosition} onDepthCommit={onDepthCommit} dotOf={dotOf} />
+        <StickerLayerInspector layer={layer} update={update} depth={depth} dotOf={dotOf} logoColor={logoColor} />
       )
-        : layer.type === "shape" ? <OverlayLayerInspector layer={layer} update={update} />
-          : textSections(layer)}
+        : isWash(layer) ? <OverlayLayerInspector layer={layer} update={update} />
+          : layer.type === "shape" ? <ShapeLayerInspector layer={layer} update={update} depth={depth} dotOf={dotOf} />
+            : textSections(layer)}
     </div>
   );
 }

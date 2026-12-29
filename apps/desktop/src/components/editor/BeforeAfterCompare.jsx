@@ -32,8 +32,23 @@ function ToolbarBtn({ active, icon: Icon, label, onClick }) {
 /**
  * Each cell renders its image with object-contain (browser handles aspect ratio),
  * then applies CSS transform for zoom & pan — no manual dimension math.
+ * `preview`: a small picture of the same photo, under it from the start, as in the
+ * lightbox: an original of 85 MP takes most of a second to decode. Until all of it
+ * is read it stays hidden, or its first rows would show alone.
  */
-function CompareCell({ src, label, zoom, pan, originPct, onWheel, onPointerDown, onPointerMove, onPointerUp }) {
+function CompareCell({ src, preview, label, zoom, pan, originPct, onWheel, onPointerDown, onPointerMove, onPointerUp }) {
+  const [loaded, setLoaded] = useState(null);
+  const under = preview && preview !== src ? preview : null;
+  const picture = {
+    draggable: false,
+    decoding: "async",
+    className: "absolute inset-0 h-full w-full object-contain",
+    style: {
+      transformOrigin: `${originPct.x}% ${originPct.y}%`,
+      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+      willChange: "transform",
+    },
+  };
   return (
     <div
       className="relative flex-1 overflow-hidden"
@@ -44,17 +59,14 @@ function CompareCell({ src, label, zoom, pan, originPct, onWheel, onPointerDown,
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
+      {under && <img {...picture} src={under} alt="" aria-hidden="true" data-testid="compare-preview" />}
       <img
+        {...picture}
         src={src}
         alt={label}
         data-testid="compare-image"
-        draggable={false}
-        className="absolute inset-0 h-full w-full object-contain"
-        style={{
-          transformOrigin: `${originPct.x}% ${originPct.y}%`,
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          willChange: "transform",
-        }}
+        onLoad={() => setLoaded(src)}
+        style={{ ...picture.style, visibility: under && loaded !== src ? "hidden" : undefined }}
       />
       <div className="absolute left-3 top-3 rounded bg-black/50 px-2 py-0.5 text-[10px] font-medium text-white/60 backdrop-blur-sm">
         {label}
@@ -64,10 +76,11 @@ function CompareCell({ src, label, zoom, pan, originPct, onWheel, onPointerDown,
 }
 
 // `labels`: what each side is called, the first one's first.
+// `previews`: a small picture of each side, or null, to show until the side's own is there.
 // `resetKey`: what counts as "other photos" for the zoom and pan; by default
 // the two paths, but the gallery passes asset ids, because a RAW's path
 // changes once its HD preview arrives and that must not reset the view.
-export default function BeforeAfterCompare({ beforePath, afterPath, layout: layoutProp, labels, resetKey, onClose, onLayoutChange }) {
+export default function BeforeAfterCompare({ beforePath, afterPath, previews = [], layout: layoutProp, labels, resetKey, onClose, onLayoutChange }) {
   const [rememberedLayout, rememberLayout] = usePref(LAYOUT_PREF, "side", checkLayout);
   const layout = checkLayout(layoutProp) || rememberedLayout;
   const chooseLayout = (next) => {
@@ -156,9 +169,9 @@ export default function BeforeAfterCompare({ beforePath, afterPath, layout: layo
 
         {/* Compare area */}
         <div className={`min-h-0 flex-1 flex ${horizontal ? "flex-row" : "flex-col"}`}>
-          <CompareCell src={beforeSrc} label={labels[0]} {...cellProps} />
+          <CompareCell src={beforeSrc} preview={localFileUrl(previews[0])} label={labels[0]} {...cellProps} />
           <div className={`${horizontal ? "w-[2px]" : "h-[2px]"} shrink-0 bg-white/8`} />
-          <CompareCell src={afterSrc} label={labels[1]} {...cellProps} />
+          <CompareCell src={afterSrc} preview={localFileUrl(previews[1])} label={labels[1]} {...cellProps} />
         </div>
 
         {/* Footer */}

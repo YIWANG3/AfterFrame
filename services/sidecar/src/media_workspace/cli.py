@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import formats
+from . import formats, raw_sources
 from .ai_repaint import list_provider_models
 from .catalog import ensure_catalog, resolve_catalog
 from .config import Thresholds
@@ -28,6 +28,7 @@ from .db import (
     delete_image_asset_from_catalog,
     description_fields,
     find_by_keywords,
+    forget_image_roots,
     gc_edit_assets,
     get_asset_location,
     get_edit_recipe,
@@ -385,6 +386,14 @@ def build_parser() -> argparse.ArgumentParser:
     reject.add_argument("--image-path", type=Path, required=True)
     reject.add_argument("--raw-asset-id", required=True)
 
+    # The RAW sources and what they are linked to (raw_sources.py)
+    subparsers.add_parser("raw-sources", parents=[common])
+    subparsers.add_parser("remove-raw-source", parents=[common]).add_argument("--path", required=True)
+    # {"asset_ids": [...]} or {"collection_id": ..., "dry_run": true}
+    subparsers.add_parser("unlink-raws", parents=[common]).add_argument("--request", required=True)
+    subparsers.add_parser("undo-unlink-raws", parents=[common]).add_argument("--batch", required=True)
+    subparsers.add_parser("rematch-raws", parents=[common]).add_argument("--request", required=True)
+
     # Collections
     subparsers.add_parser("list-collections", parents=[common])
 
@@ -544,6 +553,8 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser = subparsers.add_parser("register-roots", parents=[common])
     register_roots_parser.add_argument("--root-type", choices=["raw", "image"], required=True)
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
+    forget_roots_parser = subparsers.add_parser("forget-roots", parents=[common])
+    forget_roots_parser.add_argument("--path", action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
     create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "semantic", "local_ocr", "watched_scan", "verify"], required=True)
@@ -637,6 +648,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--respect-tombstones",
         action="store_true",
         help="skip files the user removed from the catalog but left on disk (auto imports: watched dirs / catch-up)",
+    )
+    run_import_job_parser.add_argument(
+        "--rescan",
+        choices=["images", "all"],
+        help="the folders (the image ones, or all) are the library's own, not picked for this import: "
+             "pass over those deleted since, and leave out files the user removed from the catalog",
     )
 
     run_enrichment_job_parser = subparsers.add_parser("run-enrichment-job", parents=[common])
@@ -1690,6 +1707,7 @@ def _cmd_run_import_job(args, connection, catalog, parser):
         generate_hd=args.generate_hd,
         analyze_colors=not args.skip_colors,
         respect_tombstones=args.respect_tombstones,
+        rescan=args.rescan,
     )
     print(json.dumps(payload, indent=2))
     return 0
@@ -2109,6 +2127,8 @@ def _browse_row_payload(row, catalog) -> dict:
         "match_status": row["match_status"],
         "score": row["score"],
         "raw_asset_id": row["raw_asset_id"],
+        "raw_linked": bool(row["raw_linked"]),
+        "raw_ruled_out": bool(row["raw_ruled_out"]),
         "raw_path": row["raw_path"],
         "raw_metadata": json.loads(row["raw_metadata_json"] or "{}") if row["raw_metadata_json"] else {},
         "pair_raw_asset_id": row["pair_raw_asset_id"],
@@ -2305,6 +2325,39 @@ def _cmd_confirm_match(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_raw_sources(args, connection, catalog, parser):
+    print(json.dumps(raw_sources.list_raw_sources(connection), ensure_ascii=False))
+    return 0
+
+
+def _cmd_remove_raw_source(args, connection, catalog, parser):
+    try:
+        result = raw_sources.remove_raw_source(connection, catalog.root, args.path)
+    except raw_sources.RawSourcesBusy:
+        result = {"path": args.path, "busy": True}
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _cmd_unlink_raws(args, connection, catalog, parser):
+    request = json.loads(args.request)
+    print(json.dumps(raw_sources.unlink_raws(
+        connection, asset_ids=request.get("asset_ids"), collection_id=request.get("collection_id"),
+        dry_run=bool(request.get("dry_run")),
+    )))
+    return 0
+
+
+def _cmd_undo_unlink_raws(args, connection, catalog, parser):
+    print(json.dumps(raw_sources.undo_unlink_raws(connection, args.batch)))
+    return 0
+
+
+def _cmd_rematch_raws(args, connection, catalog, parser):
+    print(json.dumps(raw_sources.rematch_raws(connection, json.loads(args.request)["asset_ids"])))
+    return 0
+
+
 def _cmd_list_repaint_history(args, connection, catalog, parser):
     from .db import list_repaint_history
     history = list_repaint_history(connection, str(args.asset_path.resolve()), catalog_root=catalog.root)
@@ -2470,6 +2523,11 @@ def _cmd_register_roots(args, connection, catalog, parser):
         for row in list_catalog_roots(connection)
     ]
     print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _cmd_forget_roots(args, connection, catalog, parser):
+    print(json.dumps({"forgotten": forget_image_roots(connection, args.path)}))
     return 0
 
 
@@ -2742,6 +2800,11 @@ COMMAND_HANDLERS = {
     "list-pending": _cmd_list_pending,
     "confirm-match": _cmd_confirm_match,
     "reject-match": _cmd_reject_match,
+    "raw-sources": _cmd_raw_sources,
+    "remove-raw-source": _cmd_remove_raw_source,
+    "unlink-raws": _cmd_unlink_raws,
+    "undo-unlink-raws": _cmd_undo_unlink_raws,
+    "rematch-raws": _cmd_rematch_raws,
     "list-repaint-history": _cmd_list_repaint_history,
     "quick-register": _cmd_quick_register,
     "get-edit-recipe": _cmd_get_edit_recipe,
@@ -2764,6 +2827,7 @@ COMMAND_HANDLERS = {
     "catalog-source": _cmd_catalog_source,
     "catalog-roots": _cmd_catalog_roots,
     "register-roots": _cmd_register_roots,
+    "forget-roots": _cmd_forget_roots,
     "summary": _cmd_summary,
     "scan-new-media": _cmd_scan_new_media,
     "changed-media": _cmd_changed_media,

@@ -13,7 +13,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards, openTool } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards, openTool, panelOf } = require("./helpers/app");
 const { isCameraLogo, isPersonalLogo, leafOf, onPhoto } = require("./helpers/document");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -63,12 +63,14 @@ const ownCameraLogos = () => window.evaluate(() => window.__afterframeTest.getDo
 // Where a node is drawn on the artboard, in fractions of it; null where it is not.
 const boxOf = async (id) => (await editorState()).artboardLayers.find((layer) => layer.id === id)?.box ?? null;
 const camera = () => window.locator("[data-camera-logos]");
-const brandRow = () => camera().locator('[data-camera-level="brand"]');
-const modelRow = () => camera().locator('[data-camera-level="model"]');
+// Its cells: a mark of the brand's or of the model's each, the one in the frame pressed.
+const cells = (level) => camera().locator(`[data-place-camera-logo="${level}"]`);
+const scopeTab = (scope) => camera().locator(`[data-camera-logo-scope="${scope}"]`);
+const chosenFor = (level, id) => expect(camera()).toHaveAttribute(`data-${level}-choice`, id);
 const customRow = () => window.locator("[data-my-logos]");
-// The artboard's panel of the photo `stem`, with a frame preset applied if given.
-async function openArtboardOn(stem, preset) {
-  await openEditorOn(window, await rowFor(stem), "artboard");
+// The frame's panel of the photo `stem`, with a frame preset applied if given.
+async function openFrameOn(stem, preset) {
+  await openEditorOn(window, await rowFor(stem), "frame");
   if (preset) await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), preset);
 }
 // A chooser (a popover in the editor, inline in Settings): a logo, or null
@@ -78,6 +80,13 @@ async function choose(scope, logoId) {
   await expect(picker).toBeVisible();
   await picker.locator(logoId ? `[data-pick-logo="${logoId}"]` : "[data-pick-default]").click();
   await expect(picker).toHaveCount(0);
+}
+// The panel's, at the brand's logo, or at this model's by its tab.
+async function openChooser(scope = "brand") {
+  await camera().locator("[data-change-camera-logo]").click();
+  await expect(camera().locator("[data-logo-picker]")).toBeVisible();
+  if (scope === "model") await scopeTab("model").click();
+  await expect(scopeTab(scope)).toHaveAttribute("aria-pressed", "true");
 }
 async function openWatermarkSettings() {
   await window.keyboard.press("ControlOrMeta+,");
@@ -119,7 +128,7 @@ test.afterAll(async () => {
 });
 
 test("Canon's brand logo becomes mine, holding its end of the bar; Default brings Canon's back", async () => {
-  await openArtboardOn(CANON, "bar-id");
+  await openFrameOn(CANON, "bar-id");
   await expect.poll(cameraLogoLayer).not.toBeNull();
   const canon = await cameraLogoLayer();
   expect(aspectOf(canon)).toBeGreaterThan(3); // the wordmark
@@ -129,23 +138,30 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   expect((await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
 
   await expect(camera()).toHaveAttribute("data-camera-logo", "canon");
-  await expect(brandRow().locator("[data-place-camera-logo] [data-logo-shape]")).toBeVisible(); // the built-in mark
-  await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("Canon EOS R6 Mark II");
-  await expect(modelRow().locator('[data-set-camera-logo="model"]')).toBeVisible(); // no model logo yet
+  await expect(cells("brand")).toHaveCount(1);
+  await expect(cells("brand").locator("[data-logo-shape]")).toBeVisible(); // the built-in mark
+  await expect(cells("brand")).toHaveAttribute("aria-pressed", "true"); // the one in the frame
+  await expect(cells("model")).toHaveCount(0); // no model logo yet
   // Camera logos are not custom ones.
+  await window.locator("[data-frame-my-logos]").click();
+  await expect(customRow().locator("[data-import-my-logo]")).toBeVisible();
   await expect(customRow().locator(`[data-my-logo="${round.id}"]`)).toHaveCount(0);
 
   // Esc closes a chooser, not the editor.
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
-  await expect(camera().locator("[data-logo-picker]")).toBeVisible();
+  await openChooser();
+  await expect(scopeTab("brand")).toHaveText("Canon");
+  await expect(scopeTab("model")).toHaveText("Canon EOS R6 Mark II");
   await window.keyboard.press("Escape");
   await expect(camera().locator("[data-logo-picker]")).toHaveCount(0);
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
+  expect(await panelOf(window)).toBe("frame");
 
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await expect(camera().locator("[data-logo-picker] [data-picker-import]")).toBeVisible();
   await choose(camera(), round.id);
-  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", round.id);
+  await chosenFor("brand", round.id);
+  await expect(cells("brand")).toHaveAttribute("data-mark", "mine");
+  await expect(cells("brand")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
   const mine = await cameraLogoLayer();
   expect(mine.box.x + mine.box.w).toBeCloseTo(rightEdge, 3); // same right end
@@ -156,19 +172,19 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   await window.evaluate(async (p) => { await window.__afterframeTest.saveAs(p); }, out);
   expect(await darkAt(out, { x: middle.x * 2400, y: middle.y * 1600 })).toBe(true); // dark on the white bar
 
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), null);
-  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", "");
+  await chosenFor("brand", "");
   await expect.poll(async () => aspectOf(await cameraLogoLayer())).toBeGreaterThan(3);
   expect((await profile()).brandLogos).toEqual({});
 
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), round.id); // mine again, for what follows
   await closeEditor(window);
 });
 
 test("every Canon photo gets the brand's logo, in the editor and through an agent's apply_frame", async () => {
-  await openArtboardOn(OTHER_CANON, "bar-id");
+  await openFrameOn(OTHER_CANON, "bar-id");
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
   const placed = await placeOf(await cameraLogoLayer());
   await closeEditor(window);
@@ -182,26 +198,39 @@ test("every Canon photo gets the brand's logo, in the editor and through an agen
   expect(await darkAt(result.path, { x: placed.x * width, y: placed.y * photoH })).toBe(true);
 });
 
-test("a model logo is that model's alone; a mark placed from the brand row stays the brand's", async () => {
-  await openArtboardOn(CANON, "bar-id"); // the R6m2
-  await modelRow().locator('[data-set-camera-logo="model"]').click();
+test("a model logo is that model's alone; the brand's in its place stays the brand's", async () => {
+  await openFrameOn(CANON, "bar-id"); // the R6m2
+  await expect.poll(cameraLogoLayer).not.toBeNull();
+  await openChooser("model");
   // A model's Default is the brand's.
   await expect(camera().locator("[data-logo-picker] [data-pick-default]")).toBeVisible();
   await choose(camera(), wide.id);
-  await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", wide.id);
+  await chosenFor("model", wide.id);
   await expect.poll(async () => aspectOf(await cameraLogoLayer())).toBeCloseTo(4, 0); // templates use the model's
   expect((await profile()).brandLogos).toEqual({ canon: round.id, [R6_KEY]: wide.id });
+  const isPressed = async (brand, model) => {
+    await expect(cells("brand")).toHaveAttribute("aria-pressed", String(brand));
+    await expect(cells("model")).toHaveAttribute("aria-pressed", String(model));
+  };
+  await isPressed(false, true);
 
-  await brandRow().locator("[data-place-camera-logo]").first().click();
-  await expect.poll(async () => (await cameraLogoLayers()).length).toBe(2);
-  const fromBrandRow = (await cameraLogoLayers())[1];
-  expect(fromBrandRow.source.logoRef.scope).toBe("brand");
-  expect(aspectOf(fromBrandRow)).toBeCloseTo(1, 1); // the brand's (round), not the model's
+  // Pressed, the other takes its place, in the frame it was in.
+  await cells("brand").click();
+  await isPressed(true, false);
+  const [fromBrand, ...others] = await cameraLogoLayers();
+  expect(others).toEqual([]);
+  expect(fromBrand).toMatchObject({ element: "logo", source: { logoRef: { scope: "brand" } } });
+  expect(aspectOf(fromBrand)).toBeCloseTo(1, 1); // the brand's (round), not the model's
+  await cells("model").click();
+  await isPressed(false, true);
+  expect(await cameraLogoLayers()).toHaveLength(1);
+  expect(aspectOf(await cameraLogoLayer())).toBeCloseTo(4, 0);
   await closeEditor(window);
 
-  await openArtboardOn(OTHER_CANON, "bar-id"); // the 6D: no model logo, the brand's
+  await openFrameOn(OTHER_CANON, "bar-id"); // the 6D: no model logo, the brand's
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(1, 1);
-  await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", "");
+  await chosenFor("model", "");
+  await expect(cells("model")).toHaveCount(0);
   await closeEditor(window);
 });
 
@@ -209,13 +238,13 @@ test("models named the same are one camera: they share a model logo, and frame t
   await window.evaluate(([a, b]) => Promise.all([
     window.mediaWorkspace.setCameraName(a, "Twin"), window.mediaWorkspace.setCameraName(b, "Twin"),
   ]), [R6_KEY, SIXD_KEY]);
-  await openArtboardOn(OTHER_CANON, "bar-id"); // the 6D, now named like the R6m2
-  await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("Twin");
+  await openFrameOn(OTHER_CANON, "bar-id"); // the 6D, now named like the R6m2
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(4, 0); // the R6m2's
-  await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", wide.id);
+  await chosenFor("model", wide.id);
   await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Twin");
   // Default on one takes it off both.
-  await modelRow().locator('[data-change-camera-logo="model"]').click();
+  await openChooser("model");
+  await expect(scopeTab("model")).toHaveText("Twin");
   await choose(camera(), null);
   await expect.poll(async () => (await profile()).brandLogos).toEqual({ canon: round.id });
   await closeEditor(window);
@@ -227,63 +256,64 @@ test("models named the same are one camera: they share a model logo, and frame t
 
 test("a drone's two cameras, one to the name table: frame text names the drone, one model logo serves both", async () => {
   const lens = await importLogo({ filePath: svgFile("Air.svg", 'viewBox="0 0 200 100"><rect width="90" height="100" fill="#fff"/><rect x="110" width="90" height="100" fill="#fff"/>'), kind: "camera", brand: "dji" });
-  await openArtboardOn(AIR_WIDE, "bar-id");
-  await expect(modelRow().locator('[data-change-camera-logo="model"]')).toContainText("DJI Air 3S");
+  await openFrameOn(AIR_WIDE, "bar-id");
   await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("DJI Air 3S");
-  await modelRow().locator('[data-set-camera-logo="model"]').click();
+  await openChooser("model");
+  await expect(scopeTab("model")).toHaveText("DJI Air 3S");
   await choose(camera(), lens.id);
   await expect.poll(async () => aspectOf(await cameraLogoLayer())).toBeCloseTo(2, 0);
   expect((await profile()).brandLogos).toMatchObject({ "dji#fc9113": lens.id }); // kept on the one it was chosen on
   await closeEditor(window);
 
-  await openArtboardOn(AIR_TELE, "bar-id"); // the other camera
-  await expect(modelRow()).toHaveAttribute("data-camera-logo-choice", lens.id);
+  await openFrameOn(AIR_TELE, "bar-id"); // the other camera
+  await chosenFor("model", lens.id);
   await expect.poll(async () => (await cameraLogoLayer()) && aspectOf(await cameraLogoLayer())).toBeCloseTo(2, 0);
   // Default here takes it off the drone.
-  await modelRow().locator('[data-change-camera-logo="model"]').click();
+  await openChooser("model");
   await choose(camera(), null);
   await expect.poll(async () => Object.keys((await profile()).brandLogos).filter((key) => key.startsWith("dji"))).toEqual([]);
   await closeEditor(window);
 });
 
 test("a camera with no built-in logo is given one of its own; Canon's are not offered", async () => {
-  await openArtboardOn(UNKNOWN, "bar-id");
+  await openFrameOn(UNKNOWN, "bar-id");
   await expect.poll(async () => (await editorState()).leaves.length).toBeGreaterThan(0);
   expect(await cameraLogoLayer()).toBeNull();
-  await expect(brandRow().locator('[data-change-camera-logo="brand"]')).toContainText("Acme Optics"); // its make, as written
-  await brandRow().locator('[data-set-camera-logo="brand"]').click();
+  await expect(cells("brand")).toHaveCount(0);
+  await openChooser();
+  await expect(scopeTab("brand")).toHaveText("Acme Optics"); // its make, as written
   await expect(camera().locator(`[data-logo-picker] [data-pick-logo="${round.id}"]`)).toHaveCount(0);
   await choose(camera(), drone.id);
-  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", drone.id);
-  await expect.poll(cameraLogoLayer).not.toBeNull(); // a frame without one gets it placed
+  await chosenFor("brand", drone.id);
+  await expect.poll(cameraLogoLayer).not.toBeNull(); // the template's, which has a picture now
   expect(aspectOf(await cameraLogoLayer())).toBeCloseTo(drone.width / drone.height, 1);
   // Default (none) takes it out of the frame.
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), null);
   await expect.poll(cameraLogoLayer).toBeNull();
   // The template's logo, not drawn but still the frame's: the next choice shows it again,
   // and puts no other in.
   await window.evaluate(() => window.__afterframeTest.waitForRender());
   expect(await cameraLogoLayer()).toBeNull();
-  await brandRow().locator('[data-set-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), drone.id);
   await expect.poll(async () => (await cameraLogoLayers()).length).toBe(1);
   expect(await ownCameraLogos()).toEqual([]);
   await closeEditor(window);
 });
 
-test("custom logos: uploaded from their row, several at once, for every photo, never a camera's", async () => {
+test("custom logos: uploaded from the frame's panel, several at once, for every photo, never a camera's", async () => {
   const sig = svgFile("Signature.svg", 'viewBox="0 0 300 100"><path d="M20 70 C60 10 90 90 130 40 S200 80 280 30" stroke="#111" stroke-width="8" fill="none"/>');
   await stubDialog([sig]);
   const before = (await profile()).brandLogos;
-  await openArtboardOn(CANON);
+  await openFrameOn(CANON);
+  await window.locator("[data-frame-my-logos]").click();
   await customRow().locator("[data-import-my-logo]").click();
   await expect.poll(async () => (await editorState()).leaves.filter(isPersonalLogo).length).toBe(1); // placed
   signature = (await window.evaluate(() => window.mediaWorkspace.listPersonalLogos())).logos.find((l) => l.name === "Signature");
   expect(signature).toMatchObject({ kind: "custom" });
-  await openTool(window, "artboard"); // what was placed is selected
   await expect(customRow().locator(`[data-my-logo="${signature.id}"]`)).toBeVisible();
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await expect(camera().locator(`[data-logo-picker] [data-pick-logo="${signature.id}"]`)).toHaveCount(0);
   await window.keyboard.press("Escape");
   expect((await profile()).brandLogos).toEqual(before);
@@ -298,23 +328,28 @@ test("custom logos: uploaded from their row, several at once, for every photo, n
   await closeEditor(window);
 });
 
-test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the frame", async () => {
-  await openArtboardOn(HASSELBLAD);
-  await expect(brandRow().locator("[data-place-camera-logo]")).toHaveCount(3);
-  await brandRow().locator('[data-place-camera-logo][data-mark="symbol"]').click();
+test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the frame, one in the place of the other", async () => {
+  await openFrameOn(HASSELBLAD);
+  await expect(cells("brand")).toHaveCount(3);
+  const mark = (id) => camera().locator(`[data-place-camera-logo][data-mark="${id}"]`);
+  await mark("symbol").click();
   await expect.poll(async () => (await cameraLogoLayer())?.source.logoRef.variant).toBe("symbol");
   expect(aspectOf(await cameraLogoLayer())).toBeLessThan(2); // the H
-  await window.keyboard.press("Delete");
-  await brandRow().locator('[data-place-camera-logo][data-mark="wordmark"]').click();
-  await expect.poll(async () => (await cameraLogoLayer())?.source.logoRef.variant).toBe("wordmark");
+  const { id } = await cameraLogoLayer();
+  // It is there once, whichever of them it is.
+  const isNow = async (variant) => {
+    await expect.poll(async () => (await cameraLogoLayers()).map((l) => [l.id, l.source.logoRef.variant])).toEqual([[id, variant]]);
+    for (const one of ["symbol", "wordmark", "christmas"]) await expect(mark(one), one).toHaveAttribute("aria-pressed", String(one === variant));
+  };
+  await isNow("symbol");
+  await mark("wordmark").click();
+  await isNow("wordmark");
   expect(aspectOf(await cameraLogoLayer())).toBeGreaterThan(5); // HASSELBLAD
-  await window.keyboard.press("Delete");
-  const christmas = brandRow().getByRole("button", { name: "Hasselblad Christmas watermark" });
+  const christmas = camera().getByRole("button", { name: "Hasselblad Christmas watermark" });
   await expect(christmas).toHaveAttribute("data-mark", "christmas");
   await christmas.click();
-  await expect.poll(async () => (await cameraLogoLayer())?.source.logoRef.variant).toBe("christmas");
+  await isNow("christmas");
   expect(aspectOf(await cameraLogoLayer())).toBeCloseTo(1.718, 2);
-  await openTool(window, "artboard"); // what was placed is selected
   const pixels = await christmas.locator("img").evaluate(async (img) => {
     await img.decode();
     const canvas = document.createElement("canvas");
@@ -341,7 +376,7 @@ test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the 
   const at = (y * info.width + x) * info.channels;
   expect(data[at]).toBeGreaterThan(150);
   expect(data[at] - data[at + 2]).toBeGreaterThan(55);
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await expect(camera().locator("[data-pick-default] [data-logo-shape]")).toHaveCount(2);
   await expect(camera().locator('[data-pick-default] [data-more-marks="1"]')).toBeVisible();
   await window.keyboard.press("Escape");
@@ -349,16 +384,16 @@ test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the 
 });
 
 test("a choice changed where nothing announced it (a settings import) shows once the panel is opened again after Crop", async () => {
-  await openArtboardOn(OTHER_CANON);
-  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", round.id);
+  await openFrameOn(OTHER_CANON);
+  await chosenFor("brand", round.id);
   await window.evaluate(() => window.mediaWorkspace.setBrandLogo("canon", null));
   // The logos are kept from one panel to the next, and read again after Crop. The
   // two switches are separate renders only once the first has shown, which openTool
   // waits for: back to back on a slow machine React folds them into one, and Crop
   // was never there.
   await openTool(window, "crop");
-  await openTool(window, "artboard");
-  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", "");
+  await openTool(window, "frame");
+  await chosenFor("brand", "");
   await window.evaluate((id) => window.mediaWorkspace.setBrandLogo("canon", id), round.id);
   await closeEditor(window);
 });
@@ -433,13 +468,12 @@ test("a brand with four marks: every one gets a cell, wrapping; previews show tw
   await expect(galleryCards(window).first()).toBeVisible({ timeout: 15_000 });
   await window.waitForFunction(() => !!window.__afterframeTest, null, { timeout: 10_000 });
 
-  await openArtboardOn(HASSELBLAD);
-  const cells = brandRow().locator("[data-place-camera-logo]");
-  await expect(cells).toHaveCount(4);
-  const boxes = await Promise.all([0, 1, 2, 3].map((i) => cells.nth(i).boundingBox()));
+  await openFrameOn(HASSELBLAD);
+  await expect(cells("brand")).toHaveCount(4);
+  const boxes = await Promise.all([0, 1, 2, 3].map((i) => cells("brand").nth(i).boundingBox()));
   expect(boxes[3].y).toBeGreaterThan(boxes[0].y + boxes[0].height / 2); // the fourth wraps
   for (const box of boxes) expect(box.width).toBeCloseTo(boxes[0].width, 0); // all one size
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await expect(camera().locator('[data-pick-default] [data-more-marks="2"]')).toBeVisible();
   await window.keyboard.press("Escape");
   await closeEditor(window);
@@ -451,7 +485,7 @@ test("a brand with four marks: every one gets a cell, wrapping; previews show tw
 
 test("a camera named with an α keeps to the frame font: its own a, not an α from another face", async () => {
   await window.evaluate((key) => window.mediaWorkspace.setCameraName(key, "α7C II"), R6_KEY);
-  await openArtboardOn(CANON, "bar-id");
+  await openFrameOn(CANON, "bar-id");
   await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("a7C II");
   expect((await editorState()).leaves.some((l) => String(l.text || "").includes("α"))).toBe(false);
   await closeEditor(window);
@@ -461,20 +495,19 @@ test("a camera named with an α keeps to the frame font: its own a, not an α fr
 test("a camera logo of mine from the panel follows the camera's choice, as heavy, from the edge it is pinned to", async () => {
   const squat = await importLogo({ filePath: svgFile("Squat.svg", 'viewBox="0 0 120 100"><ellipse cx="60" cy="50" rx="60" ry="50" fill="#111"/>'), kind: "camera", brand: UNKNOWN_KEY });
   const long = await importLogo({ filePath: svgFile("Long.svg", 'viewBox="0 0 600 100"><ellipse cx="300" cy="50" rx="300" ry="50" fill="#111"/>'), kind: "camera", brand: UNKNOWN_KEY });
-  await openArtboardOn(UNKNOWN, "bar-id");
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  // A margin and no template: chosen for the brand, the logo is put in, the user's own.
+  await openFrameOn(UNKNOWN);
+  await window.evaluate(() => window.__afterframeTest.setPad({ bottom: 0.122 }));
+  await openChooser();
   await choose(camera(), squat.id);
-  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", squat.id);
-  await expect.poll(async () => (await cameraLogoLayers()).length).toBe(1); // the template's
-  await brandRow().locator("[data-place-camera-logo]").first().click();
+  await chosenFor("brand", squat.id);
   await expect.poll(async () => (await ownCameraLogos()).length).toBe(1);
   const [mine] = await ownCameraLogos();
   const layerOf = async () => leafOf(await editorState(), mine.id) ?? null;
   await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(1.2, 1);
   const before = await boxOf(mine.id);
 
-  await openTool(window, "artboard"); // what was placed is selected
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), long.id);
   await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(6, 0);
   const after = await boxOf(mine.id);
@@ -488,14 +521,14 @@ test("a camera logo of mine from the panel follows the camera's choice, as heavy
   expect(after.y + after.h / 2).toBeCloseTo(before.y + before.h / 2, 4);
 
   // With no logo for the camera it is not drawn, and is still there for the next one.
-  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), null);
   await expect.poll(cameraLogoLayers).toEqual([]);
   expect(await boxOf(mine.id)).toBeNull();
   expect(await ownCameraLogos()).toHaveLength(1);
-  await brandRow().locator('[data-set-camera-logo="brand"]').click();
+  await openChooser();
   await choose(camera(), long.id);
-  await expect.poll(async () => (await cameraLogoLayers()).length).toBe(2);
+  await expect.poll(async () => (await cameraLogoLayers()).map(({ id }) => id)).toEqual([mine.id]);
   const back = await boxOf(mine.id);
   for (const key of ["x", "y", "w", "h"]) expect(back[key], key).toBeCloseTo(after[key], 6);
   await closeEditor(window);

@@ -18,7 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, pickTool } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, pickTool, wideStage, layersPanelAsLaunched } = require("./helpers/app");
 const { leafOf, putLayers } = require("./helpers/document");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
@@ -116,7 +116,7 @@ async function open() {
     await closeEditor(window());
   }
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
-  await openEditorOn(window(), item, "inspect");
+  await openEditorOn(window(), item, "none");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await call("loadTestDepth", depth);
   return rendered();
@@ -202,6 +202,7 @@ test.beforeAll(async () => {
 
 test.afterEach(async () => {
   if (await call("getEditorOpen")) await expectSoundDocument(window());
+  await layersPanelAsLaunched(window());
 });
 
 test.afterAll(async () => {
@@ -360,6 +361,7 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
 // The photo's are under the artboard's, the template's lines among them (plan 2 #11): half
 // in the bar it is under the camera's name, and wholly in it over that.
 test("a text over a template's line is under it while it is the photo's, and over it once it is the artboard's", async () => {
+  await wideStage(window()); // room for the text in the bar in a small window
   await open();
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-id"));
@@ -468,6 +470,7 @@ test("wholly past the artboard's edge a text stays the photo's: not among the ar
 // Through bar-full's bar and on past the artboard's bottom in one drag: the artboard's while
 // it is in the bar, and the photo's again where it is let go of, as deep as it was.
 test("through the bar and on past the artboard's edge in one drag a text is the photo's at the end: behind the subject, one step", async () => {
+  await wideStage(window()); // room for the text in the bar in a small window
   await open();
   await put([words()]);
   await step(() => call("applyFramePreset", "bar-full"));
@@ -544,8 +547,9 @@ test("Save as template keeps a photo text dragged into the margin, and not one l
   await step(() => dragTo("words", bottomMargin(screen)));
   expect((await rendered()).attachedLayers).toEqual(["stays"]);
 
-  await pickTool(window(), "artboard");
+  await pickTool(window(), "frame");
   const had = (await templates()).length;
+  await window().getByTestId("frame-more").click();
   await window().locator("[data-save-frame-template]").click();
   const name = window().locator("[data-frame-template-name] input");
   await name.fill("Words in the margin");
@@ -565,9 +569,9 @@ test("a copy of the user's own text whose colour was picked keeps that colour on
   const own = async () => (await state()).artboardLayers.filter(({ kind }) => kind === "own").map(({ id }) => id);
 
   // Two of the user's own texts: one keeps the colour the app gives it.
+  await pickTool(window(), "frame");
   await step(() => window().locator("[data-frame-text]").click());
   const [picked] = await own();
-  await pickTool(window(), "artboard");
   await step(() => window().locator("[data-frame-text]").click());
   const auto = (await own()).find((id) => id !== picked);
   const ink = async (id) => lightness(leafOf(await rendered(), id).fillColor);

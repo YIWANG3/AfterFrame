@@ -17,6 +17,12 @@
   with a single keyframe, the poster's seek to 0.5 s found no frame at all.
 - tone.opus: three seconds of a pulsing tone in an Ogg container, with a title
   and an artist. For 178-audio, 223-catalog-sources and the Python tests.
+- turned.jxl / clear.jxl (237-jpeg-xl): a red, green, blue and yellow corner on
+  grey, 900×600. Pillow, sips and this ffmpeg write no JPEG XL, so this script
+  doesn't make them: libjxl did, from its C API at distance 1. `turned` is
+  Display P3 in a container, with the camera, date and ISO in its EXIF and the
+  orientation 6 (600×900 upright: blue, red, yellow, green from the top left).
+  `clear` is sRGB and goes from transparent at the top to opaque at the bottom.
 
 The HEIF-family files the spec imports (.HIF, .heif) are the HEIC fixture
 copied under those names at test time: the bytes are the same format.

@@ -194,7 +194,6 @@
     },
     "filters": "筛选",
     "status": "状态",
-    "statusAll": "全部",
     "statusEmpty": "空的",
     "statusRecent": "30 天内有变化",
     "count": "张数",
@@ -312,7 +311,23 @@
     "openInManager": "在管理页打开",
     "hideSection": "在侧栏隐藏",
     "copyFilesTo": "拷贝文件到…",
-    "moveFilesTo": "移动文件到…"
+    "moveFilesTo": "移动文件到…",
+    "unlinkRaws": "解绑此合集的 RAW…"
+  },
+  "rawLinks": {
+    "unlinked_other": "已解绑 {{count}} 张照片的 RAW",
+    "undo": "撤销",
+    "cancel": "取消",
+    "unlinkFailed": "RAW 没有解绑成功",
+    "undoFailed": "没有撤销成功",
+    "collectionNone": "“{{name}}”里没有关联 RAW 的照片",
+    "collectionTitle": "解绑“{{name}}”里的 RAW？",
+    "collectionMessage_other": "{{count}} 张照片会和 RAW 解绑，子合集里的也算在内。磁盘上的文件不动。",
+    "collectionAction": "解绑",
+    "rematched_other": "已为 {{count}} 张照片找到 RAW",
+    "rematchedPending_other": "其中 {{count}} 张待确认",
+    "rematchedNone": "没有找到匹配的 RAW",
+    "rematchFailed": "没有重新匹配成功"
   },
   "people": {
     "title": "人物与宠物",
@@ -802,7 +817,11 @@
       "exportPickList": "导出选片清单（CSV）…",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
-      "removeTags_other": "移除标签…"
+      "removeTags_other": "移除标签…",
+      "unlinkRaw": "解绑 RAW",
+      "unlinkRaws_other": "解绑 {{count}} 张照片的 RAW",
+      "rematchRaw": "重新匹配 RAW",
+      "rematchRaws_other": "为 {{count}} 张照片重新匹配 RAW"
     }
   },
   "map": {
@@ -840,6 +859,7 @@
   },
   "tags": {
     "title": "标签",
+    "more": "更多",
     "search": "搜索标签",
     "sort": {
       "usage": "按用量",

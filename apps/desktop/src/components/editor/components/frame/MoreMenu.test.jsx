@@ -90,6 +90,20 @@ describe("the ⋯ menu", () => {
     expect(chosen).toEqual([event]);
   });
 
+  it("keeps one that can't be chosen in its place, greyed, its title why, and stays open under a press of it", () => {
+    const onSelect = vi.fn();
+    const host = hookHost(MoreMenu, { title: "border.more", items: [{ key: "detach", label: "Detach", disabled: true, title: "Around a camera", onSelect }] });
+    const byRole = (role) => elementsOf(host.tree).filter((el) => el.props?.role === role);
+    elementsOf(host.tree).find((el) => el.props["aria-haspopup"]).props.onClick(press);
+    host.render();
+    const [{ props }] = byRole("menuitem");
+    // Not `disabled`: it is still one of those the arrows go through, and its title shows.
+    expect([props["aria-disabled"], props.disabled, props.title]).toEqual([true, undefined, "Around a camera"]);
+    props.onClick({});
+    host.render();
+    expect([onSelect.mock.calls, byRole("menuitem").length]).toEqual([[], 1]);
+  });
+
   // Opened from the keys, its items are gone through with the arrows, Home and End, round;
   // Tab closes it (and its button has the focus again, which only the page can show).
   it("goes through its items with the arrows, Home and End, round, and Tab closes it", () => {

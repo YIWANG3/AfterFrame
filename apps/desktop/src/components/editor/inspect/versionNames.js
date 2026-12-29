@@ -1,5 +1,5 @@
-// What a version of the photo is called, wherever one is named: in the photo's panel, in the
-// AI Repaint panel's list and over a comparison. And which of them can be compared.
+// What a version of the photo is called, wherever one is named: in the card under the photo's
+// name, in the AI Repaint panel and over a comparison. And which of them can be compared.
 import { fileName } from "../../../utils/format";
 
 const MADE = { repaint: "image.versions.repaint", flatten: "image.versions.saved" };

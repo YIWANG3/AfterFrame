@@ -24,7 +24,7 @@ from .visual import decode_helper_vector, hash_pixels, helper_path_from_env, pac
 
 MAX_BYTES = 32 * 1024 * 1024
 MAX_PIXELS = 64_000_000
-_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "TIFF", "BMP", "AVIF", "HEIF")
+_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "TIFF", "BMP", "AVIF", "HEIF", "JXL")
 
 
 def _print(preview: bytes) -> tuple[bytes | None, str | None]:

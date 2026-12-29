@@ -30,7 +30,7 @@ const EXPOSURE = { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "40
 const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: EXPOSURE };
 const NIKON = { IFD0: { Make: "NIKON CORPORATION", Model: "NIKON Z 6_2" }, IFD2: EXPOSURE };
 
-// The built-in templates, as the artboard's panel lists them (frameTemplates.js).
+// The built-in templates, as the frame's panel lists them (frameTemplates.js).
 const TEMPLATES = [
   "bar-id", "bar-dark", "bar-inner-gold", "bar-exif", "bar-full",
   "camera-screen", "camera-screen-plain", "camera-screen-stack", "camera-screen-stack-plain",
@@ -259,7 +259,7 @@ function compareLeaves(key, a, b, { output, short, note }) {
 // photo; `name`: what KNOWN calls it.
 async function expectLaidOutAsToday(id, name = id) {
   await call("layOutTheEdit");
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await rendered();
   await call("applyFramePreset", id);
   const s = await rendered();
@@ -327,9 +327,9 @@ test.afterAll(async () => {
 
 // ── Every template ───────────────────────────────────────────────────────────
 
-test("the templates compared are the ones the artboard's panel has", async () => {
+test("the templates compared are the ones the frame's panel has", async () => {
   await on("dark");
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   const cells = ctx.window.locator("[data-frame-template]");
   await expect(cells.first()).toBeVisible();
   const ids = await cells.evaluateAll((all) => all.map((cell) => cell.dataset.frameTemplate));
@@ -359,9 +359,10 @@ for (const id of FROM_THE_PHOTO) {
 
 test("a template of the user's own is laid out from a document as today's tools lay it out", async () => {
   await on("dark");
-  await openTool(ctx.window, "artboard");
+  await openTool(ctx.window, "frame");
   await call("applyFramePreset", "bar-id");
   await rendered();
+  await ctx.window.getByTestId("frame-more").click();
   await ctx.window.locator("[data-save-frame-template]").click();
   const name = ctx.window.locator("[data-frame-template-name] input");
   await name.fill("Mine");

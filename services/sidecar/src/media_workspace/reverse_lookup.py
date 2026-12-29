@@ -764,6 +764,7 @@ def resolve_image_batch(
     skip_unchanged: bool = False,
     require_sources: bool = False,
     sources: ImportSources | None = None,
+    rescan: bool = False,
 ) -> dict[str, Any]:
     """Index every media file under `image_dirs`. With `batch_callback`, the
     files are committed and handed on in batches as they are indexed
@@ -783,7 +784,13 @@ def resolve_image_batch(
     A caller that supplies `sources` wants independent sources (#518):
     record a missing or disconnected root and continue with the others. Other
     callers still fail fast. A watched root already absent at the start is
-    silently skipped unless `require_sources` is set."""
+    silently skipped unless `require_sources` is set.
+
+    `rescan`: these are folders the library already knows (Add RAW Sources
+    and Run Import go over all of them), not ones the user just picked. One
+    that was deleted since is passed over without a word, and a file the user
+    took out of the library stays out (#789). One on a drive that isn't
+    connected is still reported."""
     thresholds = thresholds or Thresholds()
     counts: dict[str, int] = {
         "auto_bound": 0,
@@ -822,6 +829,10 @@ def resolve_image_batch(
     # os.path.exists, not Path.exists: a dropped share answers "Socket is not
     # connected", which Path.exists raises.
     absent = {root: None for root in image_dirs if not os.path.exists(root)}
+    if rescan:
+        gone = {root for root in absent if source_presence.folder_is_gone(root)}
+        image_dirs = [root for root in image_dirs if root not in gone]
+        absent = {root: None for root in absent if root not in gone}
     if require_sources and absent and sources is None:
         raise ImportSourceUnavailable(next(iter(absent)))
     sidecars_by_dir: dict[Path, dict[str, Path]] = {}
@@ -937,7 +948,7 @@ def resolve_image_batch(
                 # Metadata is read one file at a time below; ExifTool reads the next
                 # few meanwhile.
                 for path in exiftool.read_ahead(files, wanted=wanted):
-                    if respect_tombstones or validate_sources:
+                    if respect_tombstones or validate_sources or rescan:
                         if _is_tombstoned(connection, tombstones, path):
                             processed += 1
                             skipped_deleted += 1
@@ -1223,7 +1234,7 @@ def index_clip_file(connection, path: Path, kind: str, commit: bool = True) -> M
 # Image exports, RAWs, videos and audio share the "import an image folder" scan; the
 # batch loop branches by kind (videos skip RAW matching). The registry says
 # what counts.
-MEDIA_EXTENSIONS = formats.IMPORTABLE_EXTENSIONS
+MEDIA_EXTENSIONS = formats.IMPORTABLE_HERE
 
 
 def new_skip_counts() -> dict[str, Counter[str]]:

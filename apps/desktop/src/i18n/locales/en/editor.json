@@ -138,7 +138,6 @@
     "failed": "Split export failed",
     "notReady": "Not exported: something the photo is shown with hasn’t loaded yet. Try again in a moment.",
     "reveal": "Show in Finder",
-    "custom": "Custom",
     "customWidth": "Custom ratio width",
     "customHeight": "Custom ratio height",
     "subfolder": "Create a subfolder for the panels",
@@ -182,9 +181,8 @@
     "size": "Size",
     "transform": "Transform",
     "depthPosition": "Depth Position",
-    "reset": "Reset",
     "clear": "Clear",
-    "noStickers": "No stickers yet. Select the photo and choose Cut Out Subject.",
+    "noStickers": "No stickers yet. Make one with Cut Out on the right.",
     "linkTopBottom": "Link top/bottom",
     "unlinkTopBottom": "Unlink top/bottom",
     "linkLeftRight": "Link left/right",
@@ -201,16 +199,14 @@
     },
     "depth": {
       "title": "Scene Depth",
-      "generate": "Generate scene depth",
+      "generate": "Generate",
+      "again": "Regenerate",
+      "position": "Position",
       "inferring": "Inferring depth…",
-      "ready": "Depth ready — regenerate",
       "photoChanged": "The photo changed on disk. Close the editor and open it again to make its depth.",
       "showMap": "Show depth map",
-      "model": "Advanced depth settings",
       "customModel": "Custom",
-      "selectModel": "Select a CoreML depth model",
-      "modelBundled": "Built-in",
-      "modelCustom": "Custom file…"
+      "modelBundled": "Built-in"
     },
     "underline": "Underline",
     "strikethrough": "Strikethrough",
@@ -242,11 +238,9 @@
     "hint": "Scroll to zoom · Drag to pan · Esc to close"
   },
   "border": {
-    "title": "Border",
     "margin": "Margin",
     "linked": "Edges linked — drag any to move all",
     "unlinked": "Edges independent",
-    "aspect": "Ratio",
     "aspectPhoto": "Photo",
     "background": "Background",
     "bg": {
@@ -261,14 +255,6 @@
     "shadow": "Shadow",
     "innerBorder": "Border",
     "innerBorderColor": "Border color",
-    "innerBorderSide": {
-      "top": "Border on top",
-      "bottom": "Border at the bottom",
-      "left": "Border on the left",
-      "right": "Border on the right"
-    },
-    "presets": "Presets",
-    "clear": "Clear",
     "collapse": "Collapse",
     "expand": "Expand",
     "top": "Top",
@@ -287,6 +273,7 @@
     "templateSaved": "Saved as template",
     "templateSkipped": "{{count}} layer(s) exist only as pixels or as a file of yours and were left out",
     "templateOnPhoto": "{{count}} layer(s) on the photo were left out. Detach them from the photo to keep them in the template",
+    "templateUngraded": "{{count}} picture(s) are in the template without their LUT",
     "templateFailed": "Could not save the template",
     "placeLogo": "Put in the frame",
     "dropLogo": "Drop to add as my logo",
@@ -388,9 +375,8 @@
   },
   "frame": {
     "templates": "Templates",
-    "canvas": "Artboard",
-    "add": "Add to the frame",
-    "info": "Photo info",
+    "canvas": "Layout",
+    "info": "Info",
     "freeText": "Text",
     "newText": "Text",
     "placeCameraLogo": "Put in the frame",
@@ -399,8 +385,6 @@
     "logoNone": "None",
     "cameraLogos": "Camera logo",
     "customLogos": "Custom",
-    "levelBrand": "Brand",
-    "levelModel": "Model",
     "brandLogoFor": "{{name}} logo, for every model",
     "modelLogoFor": "{{name}} logo, for this model only",
     "followBrand": "Brand's",
@@ -408,11 +392,16 @@
     "uploadCustomHint": "Upload a signature, a studio mark… (SVG or PNG, several at once) to use on every photo",
     "uploadCamera": "Upload",
     "uploadCameraHint": "Upload an SVG or PNG as this camera's logo",
-    "yours": "Yours"
+    "title": "Frame",
+    "back": "Back to Frame",
+    "none": "None",
+    "all": "All",
+    "myLogo": "My logo",
+    "remove": "Remove {{name}}",
+    "style": "How {{name}} looks",
+    "templateName": "Template name"
   },
   "artboard": {
-    "rotate": "Swap orientation",
-    "rotateCamera": "Turn the camera with Holding",
     "export": "Export size",
     "exportNative": "Original",
     "exportLongEdge": "Long edge {{px}}",
@@ -426,7 +415,6 @@
   },
   "image": {
     "lut": "LUT",
-    "lutNone": "None",
     "cutOut": "Cut Out Subject",
     "unavailable": "Unavailable",
     "repainting": "Repainting…",
@@ -445,27 +433,24 @@
         "notInLibrary": "Not in library",
         "changed": "Changed"
       }
-    },
-    "styleNeedsFrame": "Needs a margin, a ratio or a camera around the photo",
-    "styleNeedsMargin": "Needs a margin around the photo"
+    }
   },
   "instance": {
-    "changed": "Changed {{count}}",
-    "removed": "Removed {{count}}",
-    "restoreAll": "Restore all",
+    "restoreAll": "Reset to the Template",
     "restore": "Restore",
     "restoreNone": "Not changed",
     "detach": "Detach",
     "detachScrim": "A scrim can’t be detached",
     "detachLogo": "A logo on the photo can’t be detached",
     "detachNotReady": "Not laid out yet",
-    "switch": "Change template",
     "restoreField": "Restore {{field}}"
   },
   "layers": {
     "title": "Layers",
     "artboard": "Artboard",
     "photo": "Photo",
+    "mainPhoto": "Main Photo",
+    "mainPhotoHint": "Main photo: it sets the artboard’s size and stays at the bottom",
     "names": {
       "empty": "Empty",
       "logo": "Logo",
@@ -488,7 +473,8 @@
       "depth": "Depth",
       "lut": "LUT",
       "z": "Depth position {{value}}%",
-      "changed": "Changed"
+      "changed": "Changed",
+      "main": "Main"
     },
     "menu": {
       "rename": "Rename",
@@ -516,19 +502,40 @@
         "camera": "A camera frame can’t be grouped or detached",
         "deep": "Groups can’t nest any deeper"
       }
-    }
+    },
+    "selected": "{{count}} layers"
   },
   "insert": {
-    "label": "Insert",
+    "label": "Add",
     "text": "Text",
-    "frame": "Frame",
     "sticker": "Sticker",
     "image": "Image",
     "shape": "Shape",
     "imageFailed": "That picture could not be read",
     "imageNotKept": "That picture could not be saved to the library"
   },
-  "panel": {
-    "back": "Back"
+  "rail": {
+    "label": "Photo tools",
+    "crop": "Crop",
+    "frame": "Frame",
+    "lut": "LUT",
+    "cutout": "Cut Out",
+    "repaint": "Repaint",
+    "split": "Split"
+  },
+  "shape": {
+    "rect": "Rectangle",
+    "ellipse": "Ellipse",
+    "triangle": "Triangle",
+    "polygon": "Polygon",
+    "star": "Star",
+    "line": "Line",
+    "arrow": "Arrow",
+    "wash": "Overlay",
+    "appearance": "Appearance",
+    "cornerRadius": "Radius",
+    "sides": "Sides",
+    "points": "Points",
+    "inner": "Inner %"
   }
 }

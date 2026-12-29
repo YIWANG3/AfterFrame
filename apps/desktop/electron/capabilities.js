@@ -8,6 +8,9 @@
 // failing on click. Video is not locked: it imports, and H.264 plays in
 // Chromium; only posters and the HEVC proxy need the macOS helper.
 //
+// JPEG XL is decoded by macOS itself, from macOS 14 on, whichever build runs
+// there (services/sidecar/src/media_workspace/jxl_image.py).
+//
 // On a Mac the same two need macOS 14 (Core ML models), so the macOS 12
 // builds (mac-builds.cjs) leave their helpers out: a feature whose helper
 // isn't in native/bin is locked.
@@ -19,20 +22,25 @@
 // manifests. The table below is for the features that have not moved yet;
 // the two must not overlap (capabilities.test.js).
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { capabilitiesFromFeatures } = require("./features");
 
 const MAC_HELPERS = { depth: "compute-depth", people: "people-worker" };
 
-function handWrittenCapabilities(platform, hasHelper) {
+const MACOS_14 = 23; // as os.release() has it, the Darwin version
+
+function handWrittenCapabilities(platform, hasHelper, osRelease) {
   if (platform === "darwin") {
-    return Object.fromEntries(Object.entries(MAC_HELPERS).filter(([, helper]) => !hasHelper(helper)).map(([flag]) => [flag, false]));
+    const missing = Object.entries(MAC_HELPERS).filter(([, helper]) => !hasHelper(helper)).map(([flag]) => flag);
+    if (Number.parseInt(osRelease, 10) < MACOS_14) missing.push("jxl");
+    return Object.fromEntries(missing.map((flag) => [flag, false]));
   }
-  return { depth: false, people: false };
+  return { depth: false, people: false, jxl: false };
 }
 
-function desktopCapabilities(platform, { hasHelper = () => true } = {}) {
-  return { ...capabilitiesFromFeatures(platform, { hasHelper }), ...handWrittenCapabilities(platform, hasHelper) };
+function desktopCapabilities(platform, { hasHelper = () => true, osRelease = os.release() } = {}) {
+  return { ...capabilitiesFromFeatures(platform, { hasHelper }), ...handWrittenCapabilities(platform, hasHelper, osRelease) };
 }
 
 /** Those of this computer, by the helpers that are in `nativeBin`: the one answer the

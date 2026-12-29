@@ -3,6 +3,7 @@
 // newNodes.js). For a test of what goes from the photo to the artboard or back, or stays where it
 // is while the photo is turned and cut. Only tests import this.
 
+import { isWash } from "../../../../../shared/editDocument.mjs";
 import { affine } from "../../../../../shared/editGeometry.mjs";
 import { attachedAt, contentPoint, newPicture, placeOfAnchor, placeOfContent, turnedWidth } from "../newNodes";
 import { scaledNodeSizes } from "../nodeSizes";
@@ -63,7 +64,7 @@ export function placeOver(h, point) {
  *  `ctx`: the frames of its photo and, of one on the artboard, its layout. */
 export function overPhoto(node, { frames, layout }) {
   const depth = node.occlusion?.z ?? 1;
-  if (node.type === "shape") return { ...node, depth };
+  if (isWash(node)) return { ...node, depth };
   if (node.anchor) {
     const k = 1 / turnedWidth(frames);
     return { ...node, ...(k === 1 ? null : scaledNodeSizes(node, k)), ...placeOfAnchor(node.anchor, frames), depth };

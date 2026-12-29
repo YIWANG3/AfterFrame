@@ -2,6 +2,7 @@
 // name where it has one, else what it shows, else what kind of thing it is. `t` is the
 // editor's translation; without one, the words are today's English.
 
+import { isShape } from "../../../../shared/editDocument.mjs";
 import { mockupById } from "../mockups";
 
 const ENGLISH = {
@@ -14,6 +15,13 @@ const ENGLISH = {
   "layers.names.group": "Group",
   "layers.artboard": "Artboard",
   "layers.photo": "Photo",
+  "shape.rect": "Rectangle",
+  "shape.ellipse": "Ellipse",
+  "shape.triangle": "Triangle",
+  "shape.polygon": "Polygon",
+  "shape.star": "Star",
+  "shape.line": "Line",
+  "shape.arrow": "Arrow",
 };
 
 /** The English of these keys, as `t` gives them; else the default asked for, as `t` does. */
@@ -35,7 +43,7 @@ export function nodeLabel(node, t = englishLabels, text = node.text) {
   if (name) return name;
   if (node.type === "text") return firstLine(text) || t("layers.names.empty");
   if (node.type === "image") return t(isLogo(node) ? "layers.names.logo" : "layers.names.image");
-  if (node.type === "shape") return t("layers.names.overlay");
+  if (node.type === "shape") return t(isShape(node) ? `shape.${node.shape}` : "layers.names.overlay");
   if (node.type === "group") return t("layers.names.group");
   return t("layers.names.layer");
 }

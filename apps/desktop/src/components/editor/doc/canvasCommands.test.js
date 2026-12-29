@@ -548,7 +548,7 @@ describe("outputs of one shape", () => {
     expect(sameOutputShape(base, setPhotoStyle(setFill(base, SOLID), { radius: 10, shadow: 10 }))).toBe(true);
   });
 
-  // Turned, an artboard has its ratio in numbers (doc/artboardCommands.js rotateArtboard).
+  // One an older edit turned has its ratio in numbers (artboardCommands.followTurn).
   it("a ratio in words is that one in numbers, and another the other way round", () => {
     const of = (aspect) => patchBoard(blank, { size: { ...boardOf(blank).size, aspect } });
     for (const [words, numbers] of [["4:5", { w: 4, h: 5 }], ["1:1.5", { w: 1, h: 1.5 }], [`${4004 / 4000}:1`, { w: 4004 / 4000, h: 1 }]]) {

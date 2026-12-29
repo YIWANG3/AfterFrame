@@ -242,3 +242,85 @@ describe("a built-in's text over the photo's pixels", () => {
     for (const t of photoBg) expect(isOverPhoto(t, true)).toBe(true);
   });
 });
+
+// A brand's mark of several lines, picked in the place of one the template has: as large as there
+// is room for, so that its name can be read. Hasselblad has one.
+describe("a mark of several lines picked for a template's logo", () => {
+  const HASSELBLAD = { make: "Hasselblad", camera_model: "X2D 100C", lens_model: "XCD 55V", focal_length: 55, aperture: 2.5, shutter_speed: 0.01, iso: 64 };
+  const picked = (variant) => ({ logo: { source: { kind: "brand-logo", logoRef: { variant, kind: null, strict: false, scope: "brand", brandOnly: true }, bind: "driver" } } });
+  // Its box and those of the lines, up and down, and the artboard's; as it is, or as `variant`.
+  function laidOut(component, variant = null, exif = HASSELBLAD) {
+    const { layout, nodes, centreOf } = framed(component, { exif, overrides: variant ? picked(variant) : {} });
+    const boxOf = (key) => {
+      const [a, b, , c, d] = layout.boxes[`frame/${key}`].matrix;
+      const [x, y] = centreOf(key);
+      return { x, y, w: Math.hypot(a, c), h: Math.hypot(b, d) };
+    };
+    return { ...boxOf("logo"), boxOf, nodes, layout };
+  }
+  const topOf = ({ y, h }) => y - h / 2;
+  const bottomOf = ({ y, h }) => y + h / 2;
+
+  it("is as tall as a bar with nothing above or below it has room for, a tenth of it kept free at either edge", () => {
+    const { layout: { size, bands }, ...own } = laidOut(builtin("bar-dark"));
+    const large = laidOut(builtin("bar-dark"), "christmas");
+    expect(large.h).toBeGreaterThan(own.h);
+    expect(large.h).toBeCloseTo(0.8 * bands.bottom, 9);
+    expect(large.y).toBeCloseTo(size.h - bands.bottom / 2, 9);
+  });
+
+  it("has the room to the line under it: 0.4 of the way there from the mark the template has", () => {
+    const own = laidOut(builtin("margin-logo"));
+    const large = laidOut(builtin("margin-logo"), "christmas");
+    const { bands, size } = own.layout;
+    const line = own.boxOf("exif");
+    expect(large.boxOf("exif")).toEqual(line);
+    expect(large.h).toBeGreaterThan(own.h);
+    expect(topOf(large)).toBeCloseTo(size.h - 0.9 * bands.bottom, 9);
+    expect(bottomOf(large)).toBeCloseTo(bottomOf(own) + 0.4 * (line.y - bottomOf(own)), 9);
+  });
+
+  it("has as much under a line over it", () => {
+    const component = builtin("margin-logo");
+    const elements = component.def.elements.map((el) => ({ ...el, anchor: { ...el.anchor, dy: -el.anchor.dy } }));
+    const under = laidOut({ ...component, def: { ...component.def, elements } }, "christmas");
+    const over = laidOut(component, "christmas");
+    const middle = over.layout.size.h - over.layout.bands.bottom / 2;
+    expect(under.boxOf("exif").y).toBeLessThan(under.y);
+    expect(under.h).toBeCloseTo(over.h, 9);
+    expect(under.y - middle).toBeCloseTo(middle - over.y, 9);
+  });
+
+  it("grows away from a line under it where it needs less than the room there is, as on the photo", () => {
+    const own = laidOut(builtin("overlay-exif"));
+    const large = laidOut(builtin("overlay-exif"), "christmas");
+    expect(large.h / own.h).toBeCloseTo(1.9 / 0.578, 6);
+    expect(bottomOf(large)).toBeCloseTo(bottomOf(own), 9);
+    expect(bottomOf(large)).toBeLessThan(topOf(large.boxOf("exif")));
+  });
+
+  it("goes by the lines there are: with none on this photo it has the room of them", () => {
+    const noLine = { make: "Hasselblad", camera_model: "X2D 100C" };
+    const alone = laidOut(builtin("margin-logo"), "christmas", noLine);
+    const { bands, size } = alone.layout;
+    expect(alone.nodes.has("exif")).toBe(false);
+    expect(alone.h).toBeGreaterThan(laidOut(builtin("margin-logo"), "christmas").h);
+    expect(bottomOf(alone)).toBeLessThanOrEqual(size.h - 0.1 * bands.bottom + 1e-9);
+  });
+
+  it("is no wider than a strip beside the photo has room for, turned along it", () => {
+    const large = laidOut(builtin("vbar-right"), "christmas");
+    const { bands, size } = large.layout;
+    expect(large.nodes.get("logo").rotation).toBe(90);
+    expect(large.h).toBeCloseTo(0.8 * bands.right, 9);
+    expect(large.x).toBeCloseTo(size.w - bands.right / 2, 9);
+  });
+
+  it("is not so of a mark of one line: it stays about the same middle", () => {
+    for (const id of ["bar-dark", "margin-logo", "overlay-exif"]) {
+      const [own, wordmark] = [laidOut(builtin(id)), laidOut(builtin(id), "wordmark")];
+      expect(wordmark.nodes.get("logo").source.logoRef.variant, id).toBe("wordmark");
+      expect(wordmark.y, id).toBeCloseTo(own.y, 9);
+    }
+  });
+});

@@ -37,12 +37,16 @@ export const RESTORE_GROUPS = Object.freeze({
   fill: /^(fill|gradient|autoColor$)/,
   opacity: /^opacity$/,
   stroke: /^stroke/,
+  corner: /^cornerRadius$/,
+  corners: /^(sides|points)$/,
+  inner: /^inner$/,
   background: /^bg/,
   shadow: /^shadow/,
   glow: /^glow/,
   height: /^height$/,
   outline: /^outline/,
-  logo: /^(source|tint|pixels|natural)$/,
+  logo: /^(source|pixels|natural)$/,
+  logoColor: /^tint$/,
 });
 
 /** The fields of a group that are changed of an element. */

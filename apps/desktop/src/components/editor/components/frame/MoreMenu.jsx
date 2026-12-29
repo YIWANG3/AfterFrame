@@ -23,8 +23,8 @@ const MORE = "flex h-4 w-4 shrink-0 items-center justify-center rounded text-mut
 /**
  * @param {object} props
  *   title: the button's name (border.more)
- *   items: [{ key, icon, label, onSelect(event), data }], in order: `icon` may be left out,
- *     `data` are the item's own attributes
+ *   items: [{ key, icon, label, onSelect(event), data, disabled, title }], in order: `icon` may be
+ *     left out, `data` are the item's own attributes, a `disabled` one's `title` says why
  *   data: the button's own attributes (data-frame-template-more, data-my-logo-more)
  *   children, className: what the button shows and its classes, if not a "⋯"
  */
@@ -114,18 +114,24 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
           className="fixed min-w-[140px] max-w-[260px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
           style={{ left: at?.x ?? anchor.left, top: at?.y ?? anchor.bottom + 4, zIndex: Z.popover, visibility: at ? "visible" : "hidden" }}
         >
-          {items.map(({ key, icon: Icon, label, onSelect, data: own = {} }) => (
+          {items.map(({ key, icon: Icon, label, onSelect, data: own = {}, disabled = false, title: hint }) => (
             <button
               key={key}
               type="button"
               role="menuitem"
               data-menu-item={key}
+              title={hint}
+              aria-disabled={disabled || undefined}
               {...own}
               onClick={(event) => {
+                if (disabled) return;
                 close();
                 onSelect(event);
               }}
-              className="flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-text"
+              className={[
+                "flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-[12px] transition-colors",
+                disabled ? "cursor-default text-muted2/50" : "text-muted hover:bg-hover hover:text-text",
+              ].join(" ")}
             >
               {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
               <span className="min-w-0 truncate">{label}</span>

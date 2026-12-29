@@ -12,7 +12,7 @@
 //   platform              process.platform (a parameter so tests can pick)
 //   getShortcuts          the user's shortcut overrides (shared/shortcuts.mjs);
 //                         the menu's accelerators follow them
-//   stepUiScale           View ▸ Zoom In / Out / Actual Size: +1, -1, 0 (uiScale.js)
+//   stepUiScale           View ▸ Interface Scale ▸ Larger / Smaller / Reset: +1, -1, 0 (uiScale.js)
 
 const { windowChromeOptions, WIN_SYMBOL_COLOR } = require("./windowChrome");
 const { splitsImport } = require("./importDialog");
@@ -265,10 +265,16 @@ function createAppShell({
           { label: t("menu.refresh"), accelerator: keys("view:refresh"), click: () => sendMenuAction("view:refresh") },
           { label: t("menu.toggleTheme"), click: () => sendMenuAction("view:toggle-theme") },
           { type: "separator" },
-          // Interface scale, like VS Code's ⌘= / ⌘- / ⌘0 (Ctrl elsewhere).
-          { id: "view-zoom-in", label: t("menu.zoomIn"), accelerator: keys("view:zoom-in"), click: () => stepUiScale(1) },
-          { id: "view-zoom-out", label: t("menu.zoomOut"), accelerator: keys("view:zoom-out"), click: () => stepUiScale(-1) },
-          { id: "view-zoom-reset", label: t("menu.actualSize"), accelerator: keys("view:zoom-reset"), click: () => stepUiScale(0) },
+          // The picture in front, which the renderer knows (App.jsx, zoomPictures).
+          { id: "view-zoom-in", label: t("menu.zoomIn"), accelerator: keys("view:zoom-in"), click: () => sendMenuAction("view:zoom-in") },
+          { id: "view-zoom-out", label: t("menu.zoomOut"), accelerator: keys("view:zoom-out"), click: () => sendMenuAction("view:zoom-out") },
+          { id: "view-actual-size", label: t("menu.actualSize"), accelerator: keys("view:actual-size"), click: () => sendMenuAction("view:actual-size") },
+          { type: "separator" },
+          { label: t("menu.uiScale"), submenu: [
+            { id: "view-ui-larger", label: t("menu.uiLarger"), accelerator: keys("view:ui-larger"), click: () => stepUiScale(1) },
+            { id: "view-ui-smaller", label: t("menu.uiSmaller"), accelerator: keys("view:ui-smaller"), click: () => stepUiScale(-1) },
+            { id: "view-ui-reset", label: t("menu.uiReset"), accelerator: keys("view:ui-reset"), click: () => stepUiScale(0) },
+          ] },
           { type: "separator" },
           { label: t("menu.devTools"), role: "toggleDevTools", accelerator: "Alt+CommandOrControl+I" },
           { type: "separator" },

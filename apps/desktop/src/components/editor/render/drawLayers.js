@@ -1,4 +1,4 @@
-// Layer renderer — turns drawn nodes (drawables.js: texts, pictures and washes) into pixels
+// Layer renderer — turns drawn nodes (drawables.js: texts, pictures, shapes and washes) into pixels
 // on a canvas context. Pure: takes everything it needs as args, no React, no globals
 // (loadLayerFonts, which a caller awaits before drawing, and missingFonts read
 // document.fonts, and layerDrawer's loadLayerPictures loads pictures).
@@ -8,11 +8,13 @@
 // picture past what a canvas draws is drawn as the part of it that lands on the canvas, or
 // not at all (layerCut.js): never as a canvas that draws nothing.
 
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { fontFamilyAvailable } from "../fontFamilies";
 import { applyTextCase } from "../textState";
 import { beginLayer, drawWash, fileCutOf, finishLayer, layerFont, pictureOf, rasterLayer } from "./layerRaster";
+import { drawShape } from "./drawShape";
 import { isEmptyCut } from "./layerCut";
-import { loadStickers } from "./stickerPictures";
+import { asForFile, loadStickers } from "./stickerPictures";
 
 export { TEXT_RENDERING, lineBaselines } from "./layerRaster";
 
@@ -32,7 +34,8 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
   const leftOut = [];
   for (const layer of layersToRender) {
     if (layer.type === "shape") {
-      drawWash(ctx, layer, canvasWidth, canvasHeight);
+      if (isWash(layer)) drawWash(ctx, layer, canvasWidth, canvasHeight);
+      else drawShape(ctx, layer, canvasWidth, layer.x * canvasWidth, layer.y * canvasHeight);
       continue;
     }
     const picture = layer.type === "image" ? pictureOf(layer, stickerImageCache) : null;
@@ -66,22 +69,27 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
  *  that was just added, or whose layer an undo brought back, may not be in the
  *  cache yet, or not loaded: what is drawn is waited for (loadLayerPictures),
  *  the cache's where it has come to it since, else loaded for this alone.
+ *  A picture's LUT is applied to all of its pixels for this, and kept by it
+ *  (editedPicture.forFile): it is to be let go of with the file.
  *  missing() is what all of it so far was drawn without: { stickers: the ids of
- *  those left out }. */
+ *  those left out }. another(): one more of the same, for another file, or
+ *  drawing, by itself. */
 export function layerDrawer(stickerImageCache) {
-  const pictures = new Map(stickerImageCache);
+  const pictures = new Map();
+  for (const [src, picture] of stickerImageCache) pictures.set(src, asForFile(picture));
   const leftOut = new Set(); // by their ids: a layer is drawn once for each strip or slice
   return {
     loadLayerPictures(layers) {
       for (const { src } of layers) {
-        if (!pictures.has(src) && stickerImageCache.has(src)) pictures.set(src, stickerImageCache.get(src));
+        if (!pictures.has(src) && stickerImageCache.has(src)) pictures.set(src, asForFile(stickerImageCache.get(src)));
       }
-      return loadStickers(layers, pictures);
+      return loadStickers(layers, pictures, { full: true });
     },
     drawLayersToCtx(ctx, width, height, layers) {
       for (const { id } of drawLayersOnCanvas(ctx, width, height, layers, pictures)) leftOut.add(id);
     },
     missing: () => ({ stickers: [...leftOut] }),
+    another: () => layerDrawer(stickerImageCache),
   };
 }
 

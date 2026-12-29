@@ -10,11 +10,11 @@
 //   kind: "artboard", a node's type ("image", "text", "shape", "instance", "group") or
 //     "element"; type: the node's type, an element's too (null for the artboard)
 //   icon: what kind of thing it shows ("artboard", "photo", "text", "image", "logo",
-//     "overlay", "frame", "group")
+//     "overlay", "frame", "group"), a shape's its kind ("rect", "line", …)
 //   name: the node's own, null without one; label: what the row says; auto: what it
 //     says without a name of its own (what a name cleared goes back to)
-//   marks: { lut, depth } of the photo, { z } of what is attached to it and goes behind
-//     its subject (null where it does not), { changed } of a template's element the user
+//   marks: { lut, depth } of the photo, { lut } of a picture, { z } of what is attached to the
+//     photo and goes behind its subject (null where it does not), { changed } of a template's element the user
 //     changed and of its instance where one is changed or deleted (doc/overrides.js)
 //   lockedBy: the id of what is locked with this in it (lockedIds): an element's instance,
 //     the nearest such group around a node; else null
@@ -22,7 +22,7 @@
 //     what is drawn last in it, listed or not, null for nothing in it (but the artboard's
 //     photo, which nothing goes under)
 
-import { walkNodes } from "../../../../shared/editDocument.mjs";
+import { isShape, walkNodes } from "../../../../shared/editDocument.mjs";
 import { lutOf } from "../doc/canvasCommands";
 import { boardOf } from "../doc/commands";
 import { componentOf } from "../doc/frameCommands";
@@ -32,12 +32,14 @@ import { artboardLabel, englishLabels, instanceLabel, isLogo, nodeLabel, photoLa
 
 const NO_MARKS = Object.freeze({ lut: false, depth: false, z: null, changed: false });
 const NONE = Object.freeze(new Set());
+const marksOf = ({ occlusion, adjustments }) => (occlusion || adjustments?.length
+  ? { ...NO_MARKS, z: occlusion?.z ?? null, lut: !!lutOf(adjustments ?? []) } : NO_MARKS);
 
 // What a node shows, for its row's icon: one for every picture that is no logo, whether
 // it is a sticker or a photo from a file. An element's has no source: a picture in a
 // template is a logo.
 const ICONS = { text: "text", shape: "overlay", instance: "frame", group: "group" };
-const iconOf = (node) => (node.type === "image" ? (!node.source || isLogo(node) ? "logo" : "image") : ICONS[node.type] ?? "group");
+const iconOf = (node) => (node.type === "image" ? (!node.source || isLogo(node) ? "logo" : "image") : isShape(node) ? node.shape : ICONS[node.type] ?? "group");
 
 // The artboard's children as the panel lists them: the last drawn first, its photo last.
 function listed(board) {
@@ -77,7 +79,7 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
       row({
         ...own(node, parentId, level), label: nodeLabel(node, t, text), auto: nodeLabel(unnamed(node), t, text), lockedBy, draggable: true,
         ...(isGroup ? { hasChildren: node.children.length > 0, expanded: open, top: node.children.at(-1)?.id ?? null } : null),
-        marks: node.occlusion ? { ...NO_MARKS, z: node.occlusion.z } : NO_MARKS,
+        marks: marksOf(node),
       });
       if (open) listNodes(node.children, node.id, level + 1, node.locked === true ? node.id : lockedBy);
     }

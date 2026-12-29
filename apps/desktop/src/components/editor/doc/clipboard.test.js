@@ -1,11 +1,11 @@
 // What is copied and pasted (clipboard.js, by the history's copyNodes and paste): where a copy
 // goes, what it takes along, and the groups it is in.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { carriedNodes } from "../state/cropGestures";
 import { PICTURE_LOOK, TEXT_LOOK, WASH_LOOK, newGroupId } from "../textState";
-import { setBackground, setCrop } from "./canvasCommands";
+import { adjustmentsOf, setBackground, setCrop } from "./canvasCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
 import { regroupOf, regrouped, treesOf } from "./copiedTrees";
 import { setHidden, setOverride } from "./frameCommands";
@@ -218,7 +218,8 @@ describe("a copy", () => {
     put(h, [onPhoto("t", look), cat("s", { anchor: { u: 0.3, v: 0.4 }, scale: 0.2, ...look }), onBoard("b", [0.3, 0.9], look), cat("p", { at: [0.6, 0.9], height: 0.1, ...look })]);
     const ids = ["t", "s", "b", "p"];
     const before = ids.map(nodeOf);
-    const other = { blend: "multiply", fit: "contain", style: { radius: 0.1 }, masks: [], process: [], matte: { kind: "luminance" }, adjustments: { lut: null } };
+    // A style that is no corners' is drawn of neither.
+    const other = { blend: "multiply", fit: "contain", style: { shadow: 10 }, masks: [], process: [], matte: { kind: "luminance" }, adjustments: { lut: null } };
     run(...ids.map((id) => set(id, other)));
     pasteOf(...ids);
     for (const [i, id] of ids.entries()) {
@@ -227,6 +228,21 @@ describe("a copy", () => {
       for (const field of Object.keys(other)) expect(copy[field], `${id} ${field}`).toEqual(before[i][field]);
     }
     expect(nodeOf("p+").height).toBeCloseTo(0.1, 12);
+  });
+
+  it.each([
+    ["crop", { geometry: { ...DEFAULT_GEOMETRY, crop: { cx: 0.25, cy: 0.5, w: 0.5, h: 1 } } }],
+    ["LUT", { adjustments: adjustmentsOf({ id: "k", name: "K", strength: 70 }) }],
+    ["corners", { style: { radius: 12 } }],
+  ])("of a picture has its %s, on the photo and on the artboard, and of a text it is none", (_what, edit) => {
+    margins(h, { bottom: 0.5 });
+    put(h, [cat("s", { anchor: { u: 0.3, v: 0.4 }, scale: 0.2 }), cat("p", { at: [0.6, 0.9], height: 0.1 }), onPhoto("t")]);
+    const fields = { ...edit, process: 2 };
+    const text = nodeOf("t");
+    run(...["s", "p", "t"].map((id) => set(id, fields)));
+    pasteOf("s", "p", "t");
+    for (const id of ["s+", "p+"]) expect(nodeOf(id), id).toMatchObject(fields);
+    for (const field of Object.keys(fields)) expect(nodeOf("t+")[field], field).toEqual(text[field]);
   });
 
   // A library sticker's entry has its size without the outline, which its file has too.

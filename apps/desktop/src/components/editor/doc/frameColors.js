@@ -65,7 +65,7 @@ export function withColors(doc, layout, env) {
 
   function ofOwn(node) {
     if (!node.place) return null; // attached to a photo
-    if (isCameraLogo(node)) return node.autoColor === false ? null : logoColors(node, lightBehind(node.id));
+    if (isCameraLogo(node)) return node.autoColor === false || node.tint?.own ? null : logoColors(node, lightBehind(node.id));
     return node.type === "text" && node.autoColor ? textColors(node, lightBehind(node.id)) : null;
   }
 

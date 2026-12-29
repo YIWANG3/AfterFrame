@@ -1,10 +1,10 @@
-// "Custom" in the artboard's panel: my logos that belong to no camera (a
-// signature, a studio mark), for every photo. Click one to put it in the
-// frame (the editor decides where and in what colour: logoPlacement.js); the
-// "⋯" under it renames or deletes it. The last cell uploads more, several at a
-// time; a single one is placed at once. Camera logos are the row above
-// (CameraLogosBlock) and never show here. Settings › Watermark › Custom
-// lists the same logos.
+// My logos that belong to no camera (a signature, a studio mark), for every
+// photo: in the frame's panel, opened by its "My logo" (FrameInfo). Click one
+// to put it in the frame (the editor decides where and in what colour:
+// logoPlacement.js); the "⋯" under it renames or deletes it. The last cell
+// uploads more, several at a time; a single one is placed at once. Camera
+// logos are a row of their own (CameraLogosBlock) and never show here.
+// Settings › Watermark › Custom lists the same logos.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";

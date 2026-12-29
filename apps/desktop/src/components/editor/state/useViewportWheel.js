@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { wheelZoomFactor } from "../../../utils/wheelZoom";
-import { setCrop } from "../doc/canvasCommands";
 import { editOf, panCrop, wheelZoom } from "./cropGestures";
 import { movesView } from "./editorView";
 
@@ -25,11 +24,13 @@ export function wheelAction(event, kind, pageHeight) {
 // Wires native wheel events on the editor viewport (wheelAction). `view`: what the
 // stage shows and how to move it, { kind, pan(dx, dy), zoom(factor) }. Not `open` (in
 // Split), the wheel does nothing: the event is only kept from the page. `geometryRef`,
-// `apply`, `commitCurrent`: useEditDocument's, for the pan that is an edit.
+// `apply`, `commitCurrent`: useEditDocument's, for the pan that is an edit; `crops`: how that is
+// written (useCropTool).
 //
 // Wheel events over a card on the stage (data-editor-wheel-scope: the panels, the
 // insert bar) are excluded: they scroll that card, or nothing.
 export function useViewportWheel({
+  crops,
   viewportRef,
   open,
   transformedPreview,
@@ -44,7 +45,7 @@ export function useViewportWheel({
   // Hold the latest preview+placement+view in a ref so the wheel handler closes
   // over fresh values without us having to re-attach on every render.
   const ctxRef = useRef(null);
-  ctxRef.current = { transformedPreview, placement, view };
+  ctxRef.current = { crops, geometryRef, cropViewRef, setCropView, apply, transformedPreview, placement, view };
   const commitTimerRef = useRef(null);
 
   function scheduleCommit() {
@@ -97,16 +98,17 @@ export function useViewportWheel({
         shown.zoom(action.factor);
         return;
       }
-      const geometry = geometryRef.current;
-      const edit = editOf(geometry, cropViewRef.current);
+      const now = ctxRef.current;
+      const geometry = now.geometryRef.current;
+      const edit = editOf(geometry, now.cropViewRef.current);
       if (action.type === "zoom-crop") {
         const zoom = wheelZoom(edit, action.factor, tp, pl);
-        if (zoom !== edit.zoom) setCropView({ zoom });
+        if (zoom !== edit.zoom) now.setCropView({ zoom });
         return;
       }
       // Horizontal trackpad scroll = pan image inside crop.
       const { crop } = panCrop(edit, action.dx, action.dy, tp, pl);
-      apply((doc, { head }) => setCrop(doc, { ...geometry, crop }, { head }));
+      now.apply((doc, { head }) => now.crops.crop(doc, { ...geometry, crop }, { head }));
       scheduleCommit();
     }
     el.addEventListener("wheel", onWheel, { passive: false });

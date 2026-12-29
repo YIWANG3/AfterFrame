@@ -46,7 +46,7 @@ const CASES = [
   {
     builder: "importJob",
     minimal: { jobId: "j1", mode: "combined" },
-    full: { jobId: "j1", mode: "combined", rawDirs: ["/r"], imageDirs: ["/i"], generateHd: true, respectTombstones: true, analyzeColors: false },
+    full: { jobId: "j1", mode: "combined", rawDirs: ["/r"], imageDirs: ["/i"], generateHd: true, respectTombstones: true, rescan: "images", analyzeColors: false },
   },
   {
     builder: "previewJob",

@@ -10,15 +10,17 @@ import { FORMATS } from "../../../shared/formats.mjs";
 import { showCatalogSources } from "../CatalogSources";
 import { showCatalogHistory } from "../CatalogHistory";
 import CatalogStorage from "./CatalogStorage";
+import RawSourcesGroup from "./RawSourcesGroup";
 import { setRawPairsMode } from "../../hooks/rawPairsNotice";
 
 // What the import takes, from the format registry (the sidecar's
 // media_workspace/formats.py through shared/formats.generated.mjs): one line
 // of extensions per kind. Not a document: this is where the import summary's
-// "Supported formats" lands, and it can't go stale.
+// "Supported formats" lands, and it can't go stale. JPEG XL only where this
+// computer decodes it: elsewhere an import skips it.
 const EXTENSIONS_BY_KIND = Object.fromEntries(["image", "raw", "video", "audio"].map((kind) => [
   kind,
-  FORMATS.filter((format) => format.kind === kind).flatMap((format) => format.extensions).map((ext) => ext.slice(1)).sort(),
+  FORMATS.filter((format) => format.kind === kind && (format.family !== "jxl" || api.can("jxl"))).flatMap((format) => format.extensions).map((ext) => ext.slice(1)).sort(),
 ]));
 
 function FormatList({ kind }) {
@@ -117,7 +119,7 @@ function OpenFolderButton({ kind, label }) {
   return <FinderButton onClick={() => void api.openCacheDir(kind)} label={label} />;
 }
 
-export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose }) {
+export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose, rawSources }) {
   const { t } = useTranslation("settings");
   const [generateHd, setGenerateHd] = useState(false);
   const [analyzeColors, setAnalyzeColors] = useState(true);
@@ -248,6 +250,7 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
           </SecondaryButton>
         </div>
       </Group>
+      {rawSources && catalogPath && <RawSourcesGroup key={catalogPath} {...rawSources} />}
       <Group title={t("library.formatsTitle")} subtitle={t("library.formatsSubtitle")}>
         <FieldRow label={t("library.formatsPhotos")} stack><FormatList kind="image" /></FieldRow>
         <FieldRow label={t("library.formatsRaw")} stack><FormatList kind="raw" /></FieldRow>

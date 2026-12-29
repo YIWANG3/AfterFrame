@@ -8,7 +8,7 @@ const sharp = require("sharp");
 const { createRecipeFiles, createRecipeReader, fingerprintOf, isUnchanged, lutOf, writtenAs } = require("./editRecipes");
 const { fileIdentity } = require("./ipc/renditionInfo");
 const EXAMPLES = require("../shared/fixtures/edit-document.json");
-const { findNode } = require("../shared/editDocument.mjs");
+const { createGroup, createImageLayer, findNode } = require("../shared/editDocument.mjs");
 const { assetPathOf, checkRecipe, createRecipe } = require("../shared/editRecipe.mjs");
 
 const sha1 = (...parts) => {
@@ -284,6 +284,48 @@ test("a LUT is found by its id, or by its content where it was moved, and says w
   assert.equal((await read()).lut.state, "same");
   const without = await setup(t, { change: (doc) => { findNode(doc, "photo").node.adjustments = []; } });
   assert.equal((await without.read()).lut, null);
+});
+
+// A picture put on the photo or beside it has a LUT of its own, as the photo has.
+test("the LUTs of the pictures added to the photo are found as the photo's is, and what is wrong with any of them is said", async (t) => {
+  const look = { id: "look", name: "Look", hash: sha1("look"), input: "display" };
+  const faded = { id: "faded", name: "Faded", hash: null, input: "display" }; // saved before its hash was kept
+  const change = (doc) => {
+    const [item] = findNode(doc, "photo").node.adjustments;
+    findNode(doc, "k1").node.adjustments = [{ ...item, lut: look }];
+    const place = { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" };
+    const beside = createImageLayer({ id: "beside", source: INK, height: 0.1, place, adjustments: [{ ...item, lut: faded }] });
+    doc.artboards[0].children.push(createGroup({ id: "group", children: [beside] }));
+  };
+  const all = { [LUT.id]: LUT.hash, look: look.hash, faded: sha1("faded") };
+  // By the files the library has, { [id]: hash }.
+  const reading = async (files) => {
+    const luts = () => ({ read: async (id) => ({ hash: files[id] ?? null }), idOfHash: async (hash) => Object.keys(files).find((id) => files[id] === hash) ?? null });
+    const { lut, doc } = await (await setup(t, { change, deps: { luts } })).read();
+    return { said: [lut.id, lut.name, lut.state], now: ["photo", "k1", "beside"].map((id) => findNode(doc, id).node.adjustments[0].lut) };
+  };
+  assert.deepEqual(await reading(all), { said: [LUT.id, LUT.name, "same"], now: [LUT, look, { ...faded, hash: all.faded }] });
+  assert.deepEqual(await reading({ ...all, look: null, elsewhere: look.hash }), {
+    said: [LUT.id, LUT.name, "same"], now: [LUT, { ...look, id: "elsewhere" }, { ...faded, hash: all.faded }],
+  });
+  const other = sha1("another look");
+  assert.deepEqual(await reading({ ...all, look: other }), { said: ["look", "Look", "changed"], now: [LUT, { ...look, hash: other }, { ...faded, hash: all.faded }] });
+  // One that is gone stays as it was, and is said before one that is another, the photo's too.
+  assert.deepEqual(await reading({ ...all, [LUT.id]: other, faded: null }), { said: ["faded", "Faded", "missing"], now: [{ ...LUT, hash: other }, look, faded] });
+});
+
+test("a LUT that several pictures have is looked for once, and one of a picture is no LUT of the photo", async (t) => {
+  const asked = [];
+  const library = { read: async (id) => { asked.push(id); return { hash: LUT.hash }; }, idOfHash: async () => null };
+  const alone = (doc) => {
+    const [item] = findNode(doc, "photo").node.adjustments;
+    findNode(doc, "photo").node.adjustments = [];
+    findNode(doc, "photo").node.children.push({ ...findNode(doc, "k1").node, id: "k3", adjustments: [item] });
+    findNode(doc, "k1").node.adjustments = [item];
+  };
+  const { read } = await setup(t, { change: alone, deps: { luts: () => library } });
+  const answer = await read();
+  assert.deepEqual([answer.lut, lutOf(answer.doc), asked], [{ id: LUT.id, name: LUT.name, state: "same" }, null, [LUT.id]]);
 });
 
 // ── On its way to the sidecar ────────────────────────────────────────────────

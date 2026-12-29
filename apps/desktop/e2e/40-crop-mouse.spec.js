@@ -152,6 +152,34 @@ test("dragging inside the crop pans the photo and leaves the crop where it is", 
   expect(after.s.historyLength).toBe(before.s.historyLength + 1);
 });
 
+test("beside the crop's box a drag pans the photo, and a click is done with Crop; at its edge a click is neither", async () => {
+  // Smaller than the photo, as above: some of the photo shows beside the box.
+  const full = await geometry();
+  const corner = full.handle("se");
+  await drag(corner, { x: corner.x - full.r.width * 0.2, y: corner.y - full.r.height * 0.2 });
+  const before = await geometry();
+  const beside = (px) => before.page(before.r.x + before.r.width + px, before.r.y + before.r.height / 2);
+  await drag(beside(40), { x: beside(40).x - 20, y: beside(40).y - 10 });
+  const panned = await geometry();
+  expect(panned.r).toEqual(before.r);
+  expect(before.s.imageOffsetX - panned.s.imageOffsetX).toBeGreaterThan(10);
+  expect([panned.s.mode, panned.s.historyLength]).toEqual(["crop", before.s.historyLength + 1]);
+
+  // Its handles are what is meant so near the box.
+  const { x, y } = beside(8);
+  await ctx.window.mouse.click(x, y);
+  await ctx.window.waitForTimeout(100);
+  expect((await state()).mode).toBe("crop");
+
+  await ctx.window.mouse.click(beside(40).x, beside(40).y);
+  await expect.poll(async () => (await state()).mode).toBe("properties");
+  const left = await state();
+  expect(left).toMatchObject({ panel: null, selectedIds: [] });
+  expect(left.photo.geometry).toEqual(panned.s.photo.geometry);
+  expect(await history()).toEqual([panned.s.historyIndex, panned.s.historyLength]);
+  await openTool(ctx.window, "crop");
+});
+
 test("the angle ruler straightens by drag and double-click resets to 0°", async () => {
   const ruler = ctx.window.getByTestId("angle-ruler");
   await expect(ruler).toBeVisible();
@@ -169,6 +197,7 @@ test("the angle ruler straightens by drag and double-click resets to 0°", async
   await ctx.window.mouse.dblclick(centre.x, centre.y);
   await expect.poll(async () => (await state()).photo.geometry.angle, { timeout: 5_000 }).toBe(0);
   expect((await state()).historyLength).toBe(before.historyLength + 2);
+  expect((await state()).mode, "a press on the ruler is none beside the box").toBe("crop");
 
   // Undo walks the same timeline back to the straightened state.
   await ctx.window.evaluate(() => window.__afterframeTest.undo());
@@ -428,9 +457,10 @@ test("Redo in the middle of a zoom slider drag keeps the drag", async () => {
   expect(after.historyLength).toBe(after.historyIndex + 1);
 });
 
-// It closes and reopens the editor. A drag cut off by Esc (the editor
-// closes before the slider sees the mouse let go) leaves nothing behind for
-// the next photo. A wheel zoom is no step, and what the slider's step is undone to
+// It closes and reopens the editor. A drag cut off by Esc (the first leaves
+// Crop, with the drag so far a step, and the second closes the editor before
+// the slider sees the mouse let go) leaves nothing behind for the next photo.
+// A wheel zoom is no step, and what the slider's step is undone to
 // has it. A pan by the wheel still waiting to be recorded (160 ms) when the slider
 // moves is recorded as its own step first, so the slider step after it can be
 // undone alone.
@@ -439,7 +469,12 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   let box = await slider.boundingBox();
   await ctx.window.mouse.move(box.x + 4, box.y + box.height / 2);
   await ctx.window.mouse.down();
+  const { historyIndex } = await state();
   await ctx.window.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2, { steps: 5 });
+  expect((await state()).historyIndex).toBe(historyIndex);
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(async () => (await state()).mode).toBe("properties");
+  expect(await state()).toMatchObject({ panel: null, historyIndex: historyIndex + 1 });
   await expectSoundDocument(ctx.window);
   await ctx.window.keyboard.press("Escape");
   await ctx.window.mouse.up();

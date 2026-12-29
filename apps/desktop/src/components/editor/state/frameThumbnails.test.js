@@ -104,7 +104,6 @@ describe("a template's thumbnail", () => {
     expect([...made.thumbs.keys()]).toEqual(TEMPLATES.map(({ id }) => id));
     const [first] = runs;
     expect(made.thumbs.get("bar-id")).toBe(`image/jpeg 0.82 ${first.plan.size.w}×${first.plan.size.h}`);
-    expect(made.aspect).toBe(first.plan.size.w / first.plan.size.h);
   });
 
   it("is of the template as the panel puts it on, the user's own ones too", async () => {

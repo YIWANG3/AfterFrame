@@ -7,6 +7,8 @@ import { fileName } from "../utils/format";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import { compareSource } from "./lightboxView";
 
+const smallPreview = (item) => item.preview_path ?? item.image_preview_path ?? item.raw_preview_path;
+
 export default function GalleryCompare({ items, catalogKey, layout, onClose, onLayoutChange }) {
   const [before, after] = items;
   const beforeHd = useOnDemandHdPreview({ current: before, catalogKey });
@@ -15,6 +17,7 @@ export default function GalleryCompare({ items, catalogKey, layout, onClose, onL
     <BeforeAfterCompare
       beforePath={compareSource(before, { onDemandHd: beforeHd })}
       afterPath={compareSource(after, { onDemandHd: afterHd })}
+      previews={items.map(smallPreview)}
       labels={[fileName(before.image_path) || before.stem, fileName(after.image_path) || after.stem]}
       resetKey={`${before.asset_id}|${after.asset_id}`}
       layout={layout}

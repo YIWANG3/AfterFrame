@@ -107,7 +107,7 @@ async function select(...ids) {
 }
 
 // Out of Crop, nothing selected: no handles in the picture.
-const showLayers = () => pickTool(window, "artboard");
+const showLayers = () => pickTool(window, "none");
 
 const press = (name) => step(() => button(name).click());
 
@@ -431,7 +431,7 @@ test.afterAll(async () => {
 });
 
 async function open(photo) {
-  await openEditorOn(window, photo, "inspect");
+  await openEditorOn(window, photo, "none");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   return rendered();
 }
@@ -552,7 +552,7 @@ test("a crop is kept by turns and mirrors, one step each, and undo and redo go t
 const frameLayers = (s) => s.leaves.filter(ofFrame);
 
 async function frameIt() {
-  await pickTool(window, "artboard");
+  await showLayers();
   const s = await step(() => hook("applyFramePreset", "bar-id"));
   expect(s.board.size.pad.bottom).toBeGreaterThan(0.05);
   expect(frameLayers(s).length).toBeGreaterThan(0);
@@ -753,7 +753,7 @@ test("an undo of a turn is another size of a text on the panel, and no look to r
   await expect.poll(shownSize).toBeCloseTo(112, 0);
   await pickTool(window, "crop");
   await press("90° R");
-  await pickTool(window, "inspect");
+  await showLayers();
   await select(TEXT);
   // As large on the photo, which is narrower now.
   await expect.poll(shownSize).toBeCloseTo((112 * W) / H, 0);
@@ -772,7 +772,7 @@ test("nor is one in a square crop, where the turned size is off in its last digi
   await pickTool(window, "crop");
   await step(() => hook("setAspect", "1:1"));
   await press("90° R");
-  await pickTool(window, "inspect");
+  await showLayers();
   await select(TEXT);
   await drawn();
   await undoAndRedo({ undone: { when: turnsNow, is: 0 }, redone: { when: turnsNow, is: 1 } });
@@ -804,7 +804,7 @@ test("nor is an undo of a straightening of a turned photo", async () => {
   await pickTool(window, "crop");
   const straightened = await straighten(5);
   expect(straightened.photo.geometry.crop).toEqual(cropped.photo.geometry.crop); // there is room for it in the photo
-  await pickTool(window, "inspect");
+  await showLayers();
   await select(TEXT);
   await drawn();
   const angleNow = async () => (await state()).photo.geometry.angle;

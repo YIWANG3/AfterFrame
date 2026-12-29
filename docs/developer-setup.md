@@ -277,8 +277,8 @@ taken by then):
 | `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (Windows, the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). The engine is the build's own again once the editor closes. |
 | `getLastEncode(by)`, `getWorkerReads(by)` | The canvases encoded so far and how the last one was, `{ count, path, format }`, and how many canvases a worker read back. Both of all callers together, or of one: `by` is `"save"` or `"sticker"` for an encode, and `"frame-thumbs"` (the templates' thumbnails), `"layer-thumb"` (the photo's row in the layers panel), `"layout-samples"` (what is under a frame's text), `"palette"` (the photo's colours) or `"other"` for a read. |
 | `getFrameThumbsMade()` | How many sets of the templates' thumbnails were made and shown: one more each time they are all drawn again. |
-| `openTool(key)` | Takes the editor's right card to `key` as the user's own buttons do, and resolves `{ mode, page, panel }` once that panel is on the page. The keys: `crop` and `split`, the card's modes; `lut`, `cutout`, `repaint`, the photo's pages, which select the photo; `frames` and `stickers`, the insert bar's pages, over what is selected; `inspect`, the panel of what is selected, left as it is; `image`, the photo selected and its panel; `artboard`, nothing selected and the artboard's panel. It first waits until the edit has begun. It throws on a key it does not know, on one of a tool there was (`text`, `frame`, `sticker`, `ai`), naming what does it now, on a page this build lacks, where nothing can switch (something is dragged), and after 5 s, naming the mode, the page and the panel there are then. `setTool(key)` is the same switch without the two waits: it throws before the edit has begun. |
-| `getState().mode`, `.page`, `.panel` | What the right card is at: its mode, `properties`, `crop` or `split`; the page open in Properties, or null; and the panel it shows, by its `data-editor-panel`: the mode, the page, or the panel of what is selected (`artboard`, `image`, `instance`, `layer`, `group`, `multi`). `isEntered` says whether Crop or Split was gone into from a panel, not what the photo was opened in: then Escape goes back. |
+| `openTool(key)` | Takes the editor's right card to `key` as the user's own buttons do, and resolves `{ mode, page, panel }` once that panel is on the page. The keys: `crop` and `split`, the card's modes; `lut`, `cutout`, `repaint`, the photo's pages, which select the photo (`lut` leaves an added picture that is selected: it is of that then); `stickers`, the insert bar's page, over what is selected; `inspect`, the panel of what is selected, left as it is; `photo`, `artboard`, `frame`, each selected and its panel, the frame's with no template on too; `none`, nothing selected and no panel. It first waits until the edit has begun. It throws on a key it does not know, on one of a tool there was (`text`, `frames`, `image`, `sticker`, `ai`), naming what does it now, on a page this build lacks, where nothing can switch (something is dragged), and after 5 s, naming the mode, the page and the panel there are then. `setTool(key)` is the same switch without the two waits: it throws before the edit has begun. |
+| `getState().mode`, `.page`, `.panel` | What the right card is at: its mode, `properties`, `crop` or `split`; the page open in Properties, or null; and the panel it shows, by its `data-editor-panel`: the mode, the page, or the panel of what is selected (`photo`, `artboard`, `frame`, `layer`, `group`, `multi`), null where none is shown. |
 | `getLayout()` | The layout of the edit (in R): `size`, `pad`, `bands`, the photo's box and every node's box. |
 | `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
 | `getLutThumbCount()` | How many LUTs have a thumbnail kept, the list open or left (`lut/thumbStore.js`). |
@@ -309,11 +309,12 @@ A selection made through `selectLayers` leaves the mode as it is: in Properties
 the panel is that of what is selected, and a page opened over another selection
 closes. In `e2e/helpers/app.js`, `openTool(window, key)` and `panelOf(window)`
 wrap the first two; `openEditorOn(window, item, key)` opens a photo and takes the
-card there; `pickTool(window, key)` goes as the user does, by the row in the
-photo's or the artboard's panel, for a spec that is about the click;
-`insert(window, key)` presses a button of the insert bar (`text`, `frame`,
-`sticker`, `image`, `shape`), and `insertText(window, words)` puts a text on the
-photo with it and types its words.
+card there; `pickTool(window, key)` goes as the user does, by the button on the rail
+(`crop`, `frame`, `lut`, `cutout`, `repaint`, `split`; it is not pressed where its
+panel is open, which would close it), and any other key through `openTool`;
+`insert(window, key, kind = "wash")` presses a button of the insert bar (`text`,
+`sticker`, `image`, `shape`), `kind` being the shape picked in the last one's menu,
+and `insertText(window, words)` puts a text on the photo with it and types its words.
 
 `openEditor(path)` gives the frame layout no EXIF, so a template has no
 camera and its texts and logo come out empty (`bar-id`'s bar is blank on the
@@ -564,7 +565,9 @@ because macOS 26 is the last macOS for Intel Macs, so an Intel Mac takes the mac
 How the builds differ:
 - **macOS 12 builds.** People, sticker cut-outs and depth need macOS 14 (Core ML models, Vision's
   subject request). These builds leave out those helpers and models, and `electron/capabilities.js`
-  locks any feature whose helper is missing. numpy is its OpenBLAS build there; Accelerate needs 14.
+  locks any feature whose helper is missing. JPEG XL goes by the macOS it runs on instead: from 14
+  on macOS decodes it, whichever build this is; elsewhere an import leaves the files out. numpy is its
+  OpenBLAS build there; Accelerate needs 14.
 - **Intel builds.** They use rawpy 0.25.1, the last release with Intel Mac wheels. Its LibRaw 0.21
   can't open JPEG XL DNGs.
 - **Checking every build.** After packaging, `scripts/after-pack.cjs` runs `check-macos-minimum.mjs`

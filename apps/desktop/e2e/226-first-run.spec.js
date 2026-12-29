@@ -4,7 +4,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards, showContactSheet, sizeWindow, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, showContactSheet, sizeWindow, waitForEditor, escapeEditor } = require("./helpers/app");
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const radio = (page, name) => page.getByRole("radio", { name, exact: true });
@@ -253,8 +253,7 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     await w.keyboard.press("e");
     await waitForEditor(w, { preview: true, timeout: 30_000, previewTimeout: 30_000 });
     await expect(spot).toHaveCount(0);
-    await w.keyboard.press("Escape");
-    await expect(w.locator("[data-layer='editor']")).toHaveCount(0);
+    await escapeEditor(w);
     await expect(tour).toHaveCount(0);
 
     await button(w, "Quick tour").click();
@@ -341,7 +340,7 @@ test("the sample spotlight follows the visible photo and lets clicks through to 
     await expect(edit).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await edit.click();
     await waitForEditor(w, { preview: true, timeout: 30_000, previewTimeout: 30_000 });
-    await w.keyboard.press("Escape");
+    await escapeEditor(w);
     await expect(spot).toHaveCount(0);
 
     await button(w, "Quick tour").click();

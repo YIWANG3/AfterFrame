@@ -1,6 +1,6 @@
-// Putting things INTO the frame from the artboard's panel: my logos, the camera's
-// logo, photo info / free text, a logo dropped in from Finder, a picture from a
-// file, and saving the look as a template. Each is one of the user's own on the
+// Putting things INTO the frame: from its panel (FrameInfo) my logos, the camera's
+// logo, what the photo says of itself and free text; a logo dropped in from Finder,
+// a picture from a file; and saving the look as a template. Each is one of the user's own on the
 // artboard, pinned to the edges it is nearest (doc/frameCommands.addPlaced), as a step
 // of its own. Where it lands comes from logoPlacement (a picture from a file: the
 // middle), on the artboard as it is laid out (the margins with the ratio's and a
@@ -10,7 +10,9 @@
 
 import { useRef, useState } from "react";
 import api from "../../../api";
+import { isWash } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { newPictureId, newTextId } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
@@ -22,13 +24,21 @@ import { marginLightness } from "../render/sampleBase";
 import { withLaidOutWords } from "../doc/bindings";
 import { backgroundMode, isOfPhoto } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
-import { frameOf, hasCameraLogo } from "../doc/frameCommands";
+import { frameOf, hasCameraLogo, setHidden } from "../doc/frameCommands";
+import { cameraLogoAs } from "../doc/logoCommands";
 import { exportScaleOf } from "../doc/layout";
 import { anchorFrames, newPicture, newText, placeNew, placedAt, seenAttached } from "../doc/newNodes";
 import { scaledNodeSizes } from "../doc/nodeSizes";
 import { isShownIn, leavesOn } from "../doc/nodeTree";
+import { lockupGrowth } from "../render/frameLogos";
 import { logoPicture, pictureRef } from "../doc/pictures";
 import { until } from "./until";
+
+// A camera's logo, by the mark it is: { level: "brand" | "model", variant: a built-in mark's id },
+// the logo of mine the brand or the model was given with none.
+const cameraLogoRef = ({ level = "brand", variant } = {}) => ({
+  variant: variant || "wordmark", kind: null, strict: false, ...(level === "brand" ? { scope: "brand" } : {}),
+});
 
 // A layer's sizes are of 1920 px across the photo it is stored on.
 const TEXT_SIZE_BASIS = 1920;
@@ -50,13 +60,13 @@ function insideBands(geom, bands) {
 // would collide with, and what is hidden is not drawn (the layout has a box for it all the
 // same). `s1`: the photo's size, or its shape, that its layout is made with.
 export function occupiedOn(geom, { doc, layout, s1, measure }) {
-  const covering = (side) => leavesOn(doc, side).filter(({ id, type }) => type !== "shape" && isShownIn(doc, id));
+  const covering = (side) => leavesOn(doc, side).filter((node) => !isWash(node) && isShownIn(doc, node.id));
   const frames = anchorFrames(photoOf(doc).geometry, s1);
   const attached = covering("photo").map((node) => ({ ...withLaidOutWords(node, layout.texts), ...seenAttached(node, frames) }));
   const frame = frameOf(doc);
   const elements = frame?.visible ? layout.resolved[frame.id] ?? [] : [];
   const ids = [
-    ...elements.filter(({ type, visible }) => type !== "shape" && visible !== false).map(({ id }) => id),
+    ...elements.filter((node) => !isWash(node) && node.visible !== false).map(({ id }) => id),
     ...covering("board").map(({ id }) => id),
   ];
   const boxes = ids.flatMap((id) => {
@@ -130,29 +140,29 @@ export function useFramePlacement({
   // `spot` is (px of `g.geom`), pinned to the edges it is nearest. A step of its own, and what is
   // selected. `make()`: the node of this id, made in the command: the store lets go of a picture's
   // pixels where no document has them (newNodes.js).
-  function put(id, make, { cx, cy }, { geom: { fullW, short }, size }) {
+  function put(id, make, { cx, cy }, { geom: { fullW, short }, size }, how) {
     command((doc) => {
       const node = make();
       const sized = { ...node, ...scaledNodeSizes(node, fullW / short) };
       return placeNew(doc, placedAt(sized, { x: cx / short, y: cy / short }, size, { width: sized.scale, measure, pictureSize }));
     });
-    setSelectedIds(new Set([id]));
+    setSelectedIds(new Set([id]), how);
   }
 
   // Where a logo goes (placeLogo), with the geometry it was worked out in; null
   // without a picture.
-  function spotForLogo(aspect) {
+  function spotForLogo(aspect, growth = 1) {
     const g = currentGeometry();
     if (!g) return null;
-    return { g, spot: placeLogo({ geom: g.around, pad: g.bands, aspect, occupied: g.occupied }) };
+    return { g, spot: placeLogo({ geom: g.around, pad: g.bands, aspect, growth, occupied: g.occupied }) };
   }
   // The same, and whether what is behind it there is dark; null when dropped, too.
   // Only where that is the photo, or made of it, is there a LUT to wait for.
-  async function spotForTintedLogo(aspect, dropped) {
-    let placed = spotForLogo(aspect);
+  async function spotForTintedLogo(aspect, dropped, growth = 1) {
+    let placed = spotForLogo(aspect, growth);
     if (placed && (placed.spot.region === "photo" || isOfPhoto(boardOf(editRef.current.doc).fill))) {
       await whenGraded();
-      placed = dropped() ? null : spotForLogo(aspect);
+      placed = dropped() ? null : spotForLogo(aspect, growth);
     }
     if (!placed) return null;
     const { g, spot } = placed;
@@ -189,22 +199,35 @@ export function useFramePlacement({
   // "brand": Sony's "symbol" α or its "wordmark", or the brand's logo of mine)
   // or the model row (its own logo), placed like my logos and coloured for
   // what is behind it. It follows the photo's camera, and the logo chosen for it.
-  async function addCameraLogo({ level = "brand", variant } = {}, dropped) {
+  async function addCameraLogo(mark, dropped) {
     const tool = frameToolRef.current;
     if (!tool?.cameraLogo) return;
-    const ref = { variant: variant || "wordmark", kind: null, strict: false, color: "#141414", ...(level === "brand" ? { scope: "brand" } : {}) };
+    const ref = { ...cameraLogoRef(mark), color: "#141414" };
     const probe = await tool.brandLogoFor(ref);
     if (!probe) return;
-    const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped);
+    const growth = lockupGrowth(tool.cameraMarkOf(ref)?.variant);
+    const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped, growth);
     if (!placed) return;
     if (placed.dark) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
-    const name = await tool.cameraLogoLabel(level);
+    const name = await tool.cameraLogoLabel(mark?.level ?? "brand");
     if (dropped()) return;
     stickerImageCache.set(img.src, img);
     putLogo(ref, img, name, placed);
   }
-  const placeCameraLogo = (mark) => inTurn((dropped) => addCameraLogo(mark, dropped));
+  // `id`: the camera's logo there is, which is that mark from then on, where it is and in the
+  // colour it has; `gone`: the key of one deleted of the template, back as that. Neither: a new one.
+  const placeCameraLogo = (mark, { gone = null, id = gone && `${FRAME_ID}/${gone}` } = {}) => inTurn(async (dropped) => {
+    if (!id) return addCameraLogo(mark, dropped);
+    const tool = frameToolRef.current;
+    const ref = cameraLogoRef(mark);
+    const image = await tool?.brandLogoFor(ref);
+    if (!image || dropped()) return undefined;
+    return command((doc, { head }) => {
+      const there = gone === null ? doc : setHidden(doc, gone, false);
+      return cameraLogoAs(there, id, ref, { contextOf, head, image, markOf: tool.cameraMarkOf });
+    });
+  });
 
   // Give the camera's brand, or just its model, one of my logos (null: take
   // that choice back). No step: the camera's logos on the artboard are laid out with
@@ -223,7 +246,7 @@ export function useFramePlacement({
     });
   }
 
-  // Photo info or free text into the frame: a bar's left end (then its
+  // A text of the photo's or a free one into the frame: a bar's left end (then its
   // centre, its right end), dark on a light background and light on a dark
   // one; with no bar, the photo's bottom-left corner. Gives whether there was
   // anything to add (a photo without a lens has no lens line).
@@ -264,7 +287,7 @@ export function useFramePlacement({
     const width = Math.min(w / 2, (h / 2) * (naturalWidth / naturalHeight), naturalWidth / exportScaleOf(doc, layout, s1));
     const id = newPictureId();
     const make = () => newPicture({ source: pictureRef(path, blobs), natural: { w: naturalWidth, h: naturalHeight }, name }, { scale: width / fullW }, { id });
-    put(id, make, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size });
+    put(id, make, { cx: w / 2, cy: h / 2 }, { geom: { fullW, short: 1 }, size: layout.size }, { isListed: false });
   }
 
   // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
@@ -329,6 +352,7 @@ export function useFramePlacement({
       const leftOut = [
         res.skipped && t("border.templateSkipped", { count: res.skipped }),
         res.leftOnPhoto && t("border.templateOnPhoto", { count: res.leftOnPhoto }),
+        res.ungraded && t("border.templateUngraded", { count: res.ungraded }),
       ].filter(Boolean);
       pushToast?.({
         title: t("border.templateSaved"),

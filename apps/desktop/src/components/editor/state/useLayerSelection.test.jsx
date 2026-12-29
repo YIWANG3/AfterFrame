@@ -100,6 +100,20 @@ describe("useLayerSelection", () => {
     expect(selected()).toEqual(["photo"]);
   });
 
+  // The frame's panel is where a template is picked: it stays while there is none.
+  it("keeps the frame alone with no template on, taken off or not there yet, and lets go of it beside another", () => {
+    const h = opened();
+    mount(edit(h));
+    act(() => selection.selectLayers(["frame"]));
+    h.removeFrame();
+    show(edit(h));
+    expect(selected()).toEqual(["frame"]);
+    act(() => selection.selectLayers(["frame", "photo"]));
+    h.command((doc) => setShown(doc, ["a"], false));
+    show(edit(h));
+    expect(selected()).toEqual(["photo"]);
+  });
+
   it("is rendered by the time the test api's selectLayers returns, as after a click: a key pressed next goes by it", () => {
     mount(edit(opened()));
     const { selectLayers } = createEditorTestApi(() => selection, createTestHooks());

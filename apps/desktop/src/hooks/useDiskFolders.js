@@ -247,6 +247,9 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
           pushToast?.({ title: t(DELETED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
         }
       }
+      // The photos are out either way: only a later import would notice.
+      await workspaceRef.current.forgetFolders(chosen.map((folder) => folder.path))
+        .catch((error) => console.warn("[folders] still on the import list:", error?.message || error));
       // The folder on screen is gone from the tree: back to the library.
       if (chosen.some((folder) => isWithin(workspaceRef.current.activeFolderPath, folder.path))) workspaceRef.current.clearCollection();
       await refresh();

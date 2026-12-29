@@ -5,7 +5,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { rotateArtboard } from "./artboardCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
@@ -18,6 +17,7 @@ import { seenLeaves } from "./seenNodes";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { carryOver, copiedOf, movedTo, numbersOf, onTurned, put, settingsOf, withGeometry } from "./testing/edit";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { turnedBoard } from "./testing/turnedBoard";
 
 const S1 = { w: 6000, h: 4000 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };
@@ -222,7 +222,7 @@ describe("what goes by the photo's shape", () => {
   });
 
   it("the photo's own ratio, turned, is the new one's", () => {
-    h.command((doc) => rotateArtboard(doc, h.layoutOf(doc)));
+    h.command((doc) => turnedBoard(doc, h.layoutOf));
     expect(boardOf(h.live.doc).size.aspect).toEqual({ w: 1, h: 1.5 });
     take(4 / 3);
     expect(boardOf(h.live.doc).size.aspect).toEqual({ w: 1, h: expect.closeTo(4 / 3, 9) });

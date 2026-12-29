@@ -4,6 +4,7 @@
 
 import { normalizeScrim } from "../canvasHelpers";
 import { PICTURE_LOOK, TEXT_LOOK } from "../../textState";
+import { lookOfKind } from "../../shapes";
 import { DRAWN_FIELDS } from "../drawables";
 
 const { preset: _preset, ...TEXT } = TEXT_LOOK; // a style's name draws nothing
@@ -12,6 +13,10 @@ export const drawnText = (fields) => ({ id: "text", type: "text", text: "New Tex
 
 export const drawnPicture = (fields) => ({
   id: "picture", type: "image", src: "/s.png", natural: { w: 64, h: 48 }, x: 0.5, y: 0.5, ...PICTURE_LOOK, ...fields,
+});
+
+export const drawnShape = ({ shape = "rect", width = 400, ...fields } = {}) => ({
+  id: "shape", type: "shape", shape, x: 0.5, y: 0.5, ...lookOfKind(shape, width), ...fields,
 });
 
 /** Over the whole target where it is given no `rect`. */
@@ -28,5 +33,5 @@ export function drawnOfLayer({ stickerPath, naturalWidth, naturalHeight, zPositi
     ...layer, type: TYPES[layer.type], src: stickerPath, natural: { w: naturalWidth ?? 0, h: naturalHeight ?? 0 }, rect: overlayRect,
     z: zPosition < 1 ? zPosition : undefined,
   };
-  return Object.fromEntries(DRAWN_FIELDS[named.type].filter((field) => named[field] !== undefined).map((field) => [field, named[field]]));
+  return Object.fromEntries(DRAWN_FIELDS[layer.type === "overlay" ? "wash" : named.type].filter((field) => named[field] !== undefined).map((field) => [field, named[field]]));
 }

@@ -702,7 +702,9 @@ class PreviewService:
         a HEIF ten times sooner), and whatever it declines or fails on goes
         on to Pillow. A file Pillow can't read falls back to sips where it
         exists (macOS's Image I/O reads a few formats Pillow doesn't), so
-        nothing that rendered before fails."""
+        nothing that rendered before fails. Not a JPEG XL: sips is what
+        Pillow has read it with (jxl_image.py), and of one cut short it
+        makes a black picture."""
         helper_path = image_io_previews.helper_for(source_path)
         if helper_path is not None:
             try:
@@ -718,7 +720,7 @@ class PreviewService:
         except SourceNotReadyError:
             raise
         except Exception as error:
-            if _full(error) or not has_image_io():
+            if _full(error) or not has_image_io() or source_path.suffix.lower() == ".jxl":
                 raise
             return self._render_with_sips(source_path, output_path, size, validate=validate)
 

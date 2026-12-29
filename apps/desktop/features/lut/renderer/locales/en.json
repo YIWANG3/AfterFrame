@@ -5,8 +5,6 @@
   "addFolderShort": "Add a LUT folder…",
   "addFolderHint": "Read in place, nothing copied; unreadable while the folder is moved or its drive unplugged",
   "importing": "Importing…",
-  "undo": "Undo",
-  "redo": "Redo",
   "base": {
     "apple": "Graded on: Apple's RAW rendering (without the camera's look)",
     "libraw": "Graded on: a LibRaw rendering (Apple's failed for this file)",

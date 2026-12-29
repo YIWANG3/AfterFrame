@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RotateCcw, Shuffle, X } from "lucide-react";
 import ColorPickerPopover from "./ColorPickerPopover";
+import AspectChoice, { ASPECTS, RatioInputs } from "../AspectChoice";
 import { Checkbox, Chip, SliderRow, cx } from "../../ui";
 import { fileName, localFileUrl } from "../../utils/format";
 
@@ -10,13 +11,10 @@ import { fileName, localFileUrl } from "../../utils/format";
 // settings that are identical in both modes.
 
 export const ASPECT_OPTIONS = [
-  { value: 1, label: "1:1" },
-  { value: 3 / 4, label: "3:4" },
-  { value: 4 / 3, label: "4:3" },
-  { value: 2 / 3, label: "2:3" },
-  { value: 3 / 2, label: "3:2" },
-  { value: 16 / 9, label: "16:9" },
-  { value: 9 / 16, label: "9:16" },
+  ...ASPECTS.map((key) => {
+    const [w, h] = key.split(":").map(Number);
+    return { value: w / h, label: key };
+  }),
   // A phone screen's shape: named, not numbered (collage.json ratioFull).
   { value: 9 / 19.5, label: "Full", labelKey: "ratioFull" },
 ];
@@ -118,14 +116,15 @@ export function Section({ label, action = null, children }) {
 }
 
 // A remembered ratio that is none of the presets came from the W:H inputs:
-// show it there again (as the smallest whole pair) rather than leave them empty.
-function ratioParts(ratio) {
-  if (ASPECT_OPTIONS.some((opt) => Math.abs(ratio - opt.value) < 0.01)) return ["", ""];
+// show it there again (as the smallest whole pair, or its number to 1) rather than leave them empty.
+const presetOf = (ratio) => ASPECT_OPTIONS.find((opt) => Math.abs(ratio - opt.value) < 0.01) ?? null;
+export function customRatio(ratio) {
+  if (presetOf(ratio)) return null;
   for (let h = 1; h <= 50; h++) {
     const w = Math.round(ratio * h);
-    if (w > 0 && Math.abs(w / h - ratio) < 0.0005) return [String(w), String(h)];
+    if (w > 0 && Math.abs(w / h - ratio) < 0.0005) return { width: w, height: h };
   }
-  return ["", ""];
+  return { width: Number(ratio.toFixed(4)), height: 1 };
 }
 
 // Template thumbnail SVG — solid fill style like Meitu
@@ -197,8 +196,7 @@ export function CanvasSection({ canvas, exportWidth }) {
     onReset,
   } = canvas;
   const { t } = useTranslation("collage");
-  const [customRatioW, setCustomRatioW] = useState(() => ratioParts(canvasRatio)[0]);
-  const [customRatioH, setCustomRatioH] = useState(() => ratioParts(canvasRatio)[1]);
+  const custom = customRatio(canvasRatio);
   const [showColorPicker, setShowColorPicker] = useState(false);
   const customColorBtnRef = useRef(null);
 
@@ -210,7 +208,7 @@ export function CanvasSection({ canvas, exportWidth }) {
       data-testid="collage-canvas-reset"
       className="-my-0.5 flex h-4 items-center gap-1 rounded px-1 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
       title={t("resetCanvasHint")}
-      onClick={() => { onReset(); setCustomRatioW(""); setCustomRatioH(""); setShowColorPicker(false); }}
+      onClick={() => { onReset(); setShowColorPicker(false); }}
     >
       <RotateCcw className="h-3 w-3" />
       {t("resetCanvas")}
@@ -222,45 +220,20 @@ export function CanvasSection({ canvas, exportWidth }) {
       <div className="space-y-3">
         <div>
           <div className="text-[11px] text-muted">{t("aspectRatio")}</div>
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {ASPECT_OPTIONS.map((opt) => (
-              <Chip
-                key={opt.label}
-                variant="option"
-                on={Math.abs(canvasRatio - opt.value) < 0.01}
-                onClick={() => { onCanvasRatioChange(opt.value); setCustomRatioW(""); setCustomRatioH(""); }}
-              >
-                {opt.labelKey ? t(opt.labelKey) : opt.label}
-              </Chip>
-            ))}
-          </div>
-          <div className="mt-1.5 flex items-center gap-1.5">
-            <input
-              type="number"
-              min={1}
-              placeholder="3"
-              value={customRatioW}
-              onChange={(e) => {
-                setCustomRatioW(e.target.value);
-                const w = Number(e.target.value);
-                const h = Number(customRatioH);
-                if (w > 0 && h > 0) onCanvasRatioChange(w / h);
-              }}
-              className="collage-ratio-input w-16 px-2 text-center text-[11px] text-text"
+          <div className="mt-1.5">
+            <AspectChoice
+              label={t("aspectRatio")}
+              options={ASPECT_OPTIONS.map(({ label, labelKey }) => ({ key: label, label: labelKey ? t(labelKey) : label }))}
+              value={presetOf(canvasRatio)?.label ?? null}
+              onPick={(key) => onCanvasRatioChange(ASPECT_OPTIONS.find(({ label }) => label === key).value)}
             />
-            <span className="text-[11px] text-muted2">:</span>
-            <input
-              type="number"
-              min={1}
-              placeholder="4"
-              value={customRatioH}
-              onChange={(e) => {
-                setCustomRatioH(e.target.value);
-                const w = Number(customRatioW);
-                const h = Number(e.target.value);
-                if (w > 0 && h > 0) onCanvasRatioChange(w / h);
-              }}
-              className="collage-ratio-input w-16 px-2 text-center text-[11px] text-text"
+            <RatioInputs
+              value={custom}
+              isOn={!!custom}
+              isValid={({ width, height }) => width > 0 && height > 0}
+              onCommit={({ width, height }) => onCanvasRatioChange(width / height)}
+              labels={{ width: t("editor:split.customWidth"), height: t("editor:split.customHeight") }}
+              testId="collage-ratio"
             />
           </div>
         </div>

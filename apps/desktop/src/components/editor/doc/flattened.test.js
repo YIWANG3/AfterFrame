@@ -4,7 +4,7 @@
 // the step it is in the history. Pixels: render/saveSources.test.js.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createGroup, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, createGroup, deepFreeze, validateDoc } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, makeFrames, mirrorGeometry } from "../../../../shared/editGeometry.mjs";
 import { checkStoredDoc, storedDoc } from "../../../../shared/editRecipe.mjs";
 import { drawablesOf } from "../render/drawables";
@@ -254,6 +254,12 @@ describe("what a new version is made of", () => {
     const sticker = (outlineWidth) => placed(pictureOf({ src: "/s.png", natural: { w: 100, h: 100 } }, { scale: 0.1, outlineWidth }, { id: "a" }), { y: 0.1 });
     const outlined = (width) => partOf(opened({ lut: LUT, pad: PAD, things: [sticker(width)] })).live;
     expect([outlined(5), outlined(40)]).toEqual([[], ["a"]]);
+    // As wide as it is drawn, which goes by the px of the picture that the crop keeps.
+    const cropped = (outlineWidth) => {
+      const node = sticker(outlineWidth);
+      return partOf(opened({ lut: LUT, pad: PAD, things: [{ ...node, natural: { w: 400, h: 100 }, geometry: { ...DEFAULT_GEOMETRY, crop: { cx: 0.5, cy: 0.5, w: 0.25, h: 1 } } }] })).live;
+    };
+    expect([cropped(5), cropped(40)]).toEqual([[], ["a"]]);
   });
 
   // A thing's reach past its box is added up in 1/1920 of the photo's width as it is turned, a
