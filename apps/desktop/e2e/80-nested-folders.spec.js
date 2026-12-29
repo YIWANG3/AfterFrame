@@ -117,7 +117,8 @@ test("a subfolder is made from a row; the tree opens and closes", async () => {
   // Move to… (e2e/119), Delete, and local OCR where supported.
   const menu = w().getByTestId("sidebar-folder-menu");
   const withOcr = ["darwin", "win32"].includes(process.platform);
-  await expect(menu.locator("[data-menu-item]")).toHaveCount(withOcr ? 10 : 9);
+  await expect(menu.locator("[data-menu-item]")).toHaveCount(withOcr ? 11 : 10);
+  await expect(menu.locator("[data-menu-item='unlink-raws']")).toHaveText("Unlink RAWs…");
   await expect(menu.locator("[data-menu-item='export-tree']")).toHaveText("Export Collection as Folders…");
   await expect(menu.locator("[data-menu-item='export-csv']")).toHaveText("Export Collection as CSV…");
   await expect(menu.locator("[data-menu-item='local-text']")).toHaveCount(withOcr ? 1 : 0);

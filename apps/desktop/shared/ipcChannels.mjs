@@ -83,6 +83,14 @@ export const CORE_IPC_METHODS = [
   // A RAW source matching left to confirm: the Inspector's Confirm / Not this one.
   ["confirmRawSource", "workspace:confirm-raw-source", 2],
   ["rejectRawSource", "workspace:reject-raw-source", 2],
+  // The way back from Add RAW Sources (docs/raw-source-management.md):
+  // unlink photos ({ assetIds } or { collectionId, dryRun }), undo that,
+  // match photos again, and the sources themselves.
+  ["unlinkRaws", "workspace:unlink-raws", 1],
+  ["undoUnlinkRaws", "workspace:undo-unlink-raws", 1],
+  ["rematchRaws", "workspace:rematch-raws", 1],
+  ["rawSources", "workspace:raw-sources", 0],
+  ["removeRawSource", "workspace:remove-raw-source", 1],
   ["relinkFromFolder", "workspace:relink-from-folder", 1],
   // Folders on disk, a read-only mirror (docs/collections-and-folders-design.md §5).
   ["listFolders", "workspace:list-folders", 0],

@@ -8,7 +8,9 @@
     "pending": "To confirm",
     "confirm": "Confirm",
     "reject": "Not this one",
-    "failed": "Couldn't change the RAW source"
+    "failed": "Couldn't change the RAW source",
+    "unlink": "Unlink RAW",
+    "rematch": "Match RAW Again"
   },
   "editedFrom": {
     "title": "Edited from {{name}}",

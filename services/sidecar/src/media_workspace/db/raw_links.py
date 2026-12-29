@@ -1,0 +1,23 @@
+"""What a photo's link to a RAW is, in SQL: shared by the queries that show
+photos and the ones that change the link (reverse_lookup.py matches them,
+raw_sources.py unlinks them)."""
+from __future__ import annotations
+
+# The user's "this RAW is not where the photo came from" (reject_match):
+# matching again never offers that RAW for that photo.
+NOT_SOURCE_OF = "not_source_of"
+
+# The photo was made in the app from that RAW itself (derived.register_image_file:
+# the editor, a split, an AI repaint), so its RAW was recorded, not matched:
+# certain, and with no candidates. Unlinking leaves it alone. Needs the
+# `registry` alias.
+MADE_FROM_RAW = "(registry.match_status = 'manual_confirmed' AND registry.score = 1.0 AND registry.candidate_json = '[]')"
+# For a gallery or detail row (needs `assets` too): whether its RAW was found
+# by matching, so it can be unlinked; and whether, without a RAW, one was
+# ruled out for it, so matching from scratch could find it again.
+RAW_LINK_COLUMNS = f"""\
+            (registry.raw_asset_id IS NOT NULL AND NOT {MADE_FROM_RAW}) AS raw_linked,
+            (registry.raw_asset_id IS NULL AND EXISTS (
+                SELECT 1 FROM asset_links AS ruled_out
+                WHERE ruled_out.child_asset_id = assets.asset_id AND ruled_out.relation_type = '{NOT_SOURCE_OF}'
+            )) AS raw_ruled_out"""

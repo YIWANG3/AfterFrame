@@ -27,6 +27,7 @@ import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
 import useEditedFrom from "./hooks/useEditedFrom";
 import usePickList from "./hooks/usePickList";
+import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
 import Sidebar from "./components/Sidebar";
@@ -649,6 +650,7 @@ export default function App() {
       pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
     }
   }
+  const rawLinks = useRawLinks({ workspaceRef, itemById, pushToast });
   const { exportPickList, exportCollectionList } = usePickList({ workspaceRef, itemById, pushToast });
   const { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
 
@@ -2021,6 +2023,7 @@ export default function App() {
     onSelectAsset: selectRelatedAsset,
     onRelinked: () => workspace.refreshAll(),
     onRawSourceChanged: () => workspace.refreshAll(),
+    rawLinks,
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),
     onJumpToLocation: mapDrawer.jumpToAssetLocation,
@@ -2100,6 +2103,7 @@ export default function App() {
           onTransferCollection={transferCollection}
           onExportPickList={exportCollectionList}
           onExportTree={onExportTree}
+          onUnlinkRaws={rawLinks?.unlinkCollection}
           onAddToCollection={workspace.addToCollection}
           onMoveToCollection={workspace.moveToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
@@ -2455,6 +2459,7 @@ export default function App() {
                   onTransferFiles={transferAssets}
                   onExport={api.can("fileSystem") ? openPhotoExport : undefined}
                   onExportPickList={exportPickList}
+                  rawLinks={rawLinks}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
@@ -2605,6 +2610,7 @@ export default function App() {
         info={workspace.info}
         summary={workspace.summary}
         onSwitchCatalog={workspace.switchCatalog}
+        rawSources={rawLinks ? { revision: workspace.catalogRevision, onAdd: workspace.addSources, onRemove: rawLinks.removeSource } : null}
       />
       {exportCollection && (
         <CollectionExportDialog collection={exportCollection} onClose={() => setExportCollection(null)} />

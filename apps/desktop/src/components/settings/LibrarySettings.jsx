@@ -10,6 +10,7 @@ import { FORMATS } from "../../../shared/formats.mjs";
 import { showCatalogSources } from "../CatalogSources";
 import { showCatalogHistory } from "../CatalogHistory";
 import CatalogStorage from "./CatalogStorage";
+import RawSourcesGroup from "./RawSourcesGroup";
 import { setRawPairsMode } from "../../hooks/rawPairsNotice";
 
 // What the import takes, from the format registry (the sidecar's
@@ -118,7 +119,7 @@ function OpenFolderButton({ kind, label }) {
   return <FinderButton onClick={() => void api.openCacheDir(kind)} label={label} />;
 }
 
-export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose }) {
+export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose, rawSources }) {
   const { t } = useTranslation("settings");
   const [generateHd, setGenerateHd] = useState(false);
   const [analyzeColors, setAnalyzeColors] = useState(true);
@@ -249,6 +250,7 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
           </SecondaryButton>
         </div>
       </Group>
+      {rawSources && catalogPath && <RawSourcesGroup key={catalogPath} {...rawSources} />}
       <Group title={t("library.formatsTitle")} subtitle={t("library.formatsSubtitle")}>
         <FieldRow label={t("library.formatsPhotos")} stack><FormatList kind="image" /></FieldRow>
         <FieldRow label={t("library.formatsRaw")} stack><FormatList kind="raw" /></FieldRow>

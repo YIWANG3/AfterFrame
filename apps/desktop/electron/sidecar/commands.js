@@ -50,6 +50,8 @@ function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
   return argv;
 }
 
+const REMATCH_BATCH = 200;
+
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
 // recipeFiles: { write, remove } (../editRecipes.js), for the commands that take a recipe.
@@ -435,6 +437,42 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     // candidate worth confirming, or to none. { status, raw_asset_id }.
     rejectMatch({ imagePath, rawAssetId } = {}) {
       return callJson(["reject-match", "--image-path", String(imagePath), "--raw-asset-id", String(rawAssetId)]);
+    },
+
+    // These photos did not come from the RAW they are linked to (assetIds, or
+    // everything in a collection): { unlinked, linked, batch }. dryRun only
+    // counts. `batch` is what undoUnlinkRaws takes.
+    unlinkRaws({ assetIds, collectionId, dryRun = false } = {}) {
+      const request = collectionId ? { collection_id: String(collectionId) } : { asset_ids: (assetIds || []).map(String) };
+      return callJson(["unlink-raws", "--request", JSON.stringify(dryRun ? { ...request, dry_run: true } : request)], 120_000);
+    },
+
+    undoUnlinkRaws(batch) {
+      return callJson(["undo-unlink-raws", "--batch", String(batch)], 120_000);
+    },
+
+    // Matched again from scratch, so many at a time: each batch may read
+    // files, and the window waits on the same process.
+    async rematchRaws(assetIds) {
+      const ids = (assetIds || []).map(String);
+      const total = { photos: 0, linked: 0, pending: 0 };
+      for (let start = 0; start < ids.length; start += REMATCH_BATCH) {
+        const request = JSON.stringify({ asset_ids: ids.slice(start, start + REMATCH_BATCH) });
+        const part = await callJson(["rematch-raws", "--request", request], 120_000);
+        for (const key of Object.keys(total)) total[key] += part?.[key] || 0;
+      }
+      return total;
+    },
+
+    // The folders RAWs are matched from: [{ path, state, raws, photos, unlinks, inside }].
+    rawSources() {
+      return callJson(["raw-sources"]).then((rows) => rows || []);
+    },
+
+    // { raws, unlinked, relinked }, or { busy: true } while an import runs.
+    // A process of its own: it matches every photo that had one of its RAWs.
+    removeRawSource(sourcePath) {
+      return callJsonOneShot(["remove-raw-source", "--path", String(sourcePath)], 3_600_000);
     },
 
     scanNewMedia(imageDirs) {

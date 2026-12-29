@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, MapPinOff, Pencil, ScanSearch } from "lucide-react";
+import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, MapPinOff, Pencil, ScanSearch, Unlink, RefreshCw } from "lucide-react";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
 import { coordinatesLabel, placeLabel } from "../utils/place";
@@ -185,7 +185,7 @@ function ignoreSelectionClick(event) {
   }
 }
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onRequestAnnotation, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onSetLocation, onClearLocation, onAudition, pushToast, editedFrom, onEdit }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onRequestAnnotation, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, rawLinks, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onSetLocation, onClearLocation, onAudition, pushToast, editedFrom, onEdit }) {
   const { t, i18n } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -491,8 +491,37 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 <Images className="h-3 w-3" />
               </button>
             ) : null}
+            {/* One to confirm has Not This One instead. */}
+            {rawLinks && detail.raw_linked && detail.match_status !== "pending_confirmation" ? (
+              <button
+                type="button"
+                className="mt-px shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                onClick={() => void rawLinks.unlink([detail.asset_id])}
+                title={t("rawSource.unlink")}
+                aria-label={t("rawSource.unlink")}
+                data-testid="inspector-unlink-raw"
+              >
+                <Unlink className="h-3 w-3" />
+              </button>
+            ) : null}
           </span>
-        ) : t("notLinked")}
+        ) : (
+          <span className="inline-flex max-w-full items-start justify-end gap-1.5">
+            {t("notLinked")}
+            {rawLinks && detail.raw_ruled_out ? (
+              <button
+                type="button"
+                className="mt-px shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                onClick={() => void rawLinks.rematch([detail.asset_id])}
+                title={t("rawSource.rematch")}
+                aria-label={t("rawSource.rematch")}
+                data-testid="inspector-rematch-raw"
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            ) : null}
+          </span>
+        )}
       </DetailRow>
       )}
       {detail.raw_path && detail.match_status === "pending_confirmation" ? (

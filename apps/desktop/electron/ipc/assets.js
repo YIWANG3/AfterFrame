@@ -78,6 +78,11 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     commands.confirmMatch({ imagePath, rawAssetId })));
   ipcMain.handle("workspace:reject-raw-source", withCatalog(getCatalogState, null, (_event, imagePath, rawAssetId) =>
     commands.rejectMatch({ imagePath, rawAssetId })));
+  ipcMain.handle("workspace:unlink-raws", withCatalog(getCatalogState, null, (_event, request) => commands.unlinkRaws(request || {})));
+  ipcMain.handle("workspace:undo-unlink-raws", withCatalog(getCatalogState, null, (_event, batch) => commands.undoUnlinkRaws(batch)));
+  ipcMain.handle("workspace:rematch-raws", withCatalog(getCatalogState, null, (_event, assetIds) => commands.rematchRaws(assetIds)));
+  ipcMain.handle("workspace:raw-sources", withCatalog(getCatalogState, null, () => commands.rawSources()));
+  ipcMain.handle("workspace:remove-raw-source", withCatalog(getCatalogState, null, (_event, sourcePath) => commands.removeRawSource(sourcePath)));
 
   // Relink a missing asset to a new on-disk location. With no newPath we open a
   // native file picker. Returns the sidecar result verbatim, including the
