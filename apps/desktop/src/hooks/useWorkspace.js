@@ -505,6 +505,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // A later refresh may supersede one still awaiting its IDs. Until an
   // answer lands, keep every changed ID. null invalidates the whole scope.
   const pendingChangesRef = useRef(new Set());
+  // The same for how the photos show, which was read off their thumbnails.
+  const pendingShapesRef = useRef(false);
 
   // A browse goes by the view as it is when the browse starts, not as it was
   // in the render its caller comes from. Many a refresh waits for something
@@ -518,7 +520,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     return browseViewRef.current(options);
   }
 
-  async function browseView({ scope: target, append = false, preserveView = false, changedIds = null }) {
+  async function browseView({ scope: target, append = false, preserveView = false, changedIds = null, reshaped = false }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -562,7 +564,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         else if (pendingChangesRef.current) {
           for (const id of changedIds) pendingChangesRef.current.add(id);
         }
+        if (reshaped) pendingShapesRef.current = true;
       }
+      // The contact sheet reads the whole index for the shapes.
+      const changes = dense && pendingShapesRef.current ? null : pendingChangesRef.current;
       const isCurrent = () => browserRequestIdRef.current === requestId;
       // Trace one logical person search, including any follow-up reads for
       // missing rows, without logging the selected people or other filters.
@@ -570,7 +575,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const result = await readGalleryRows(browse, {
         limit: pageLimit, pageSize: PAGE_SIZE, expanded, dense, isCurrent,
         previous: refresh && !expanding ? {
-          items: itemsRef.current, shownIds: shownIdsRef.current, changes: pendingChangesRef.current,
+          items: itemsRef.current, shownIds: shownIdsRef.current, changes, reshaped: pendingShapesRef.current,
         } : null,
       });
       if (activeFilters?.person_group) {
@@ -579,10 +584,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (!isCurrent() || !result) return;
       const { served, complete } = result;
       let payload = result.rows;
-      if (expanding && pendingChangesRef.current) {
+      if (expanding && changes) {
         // A write can arrive before or during the first index read. Only
         // unchanged cards can safely replace the fresh rows.
-        const known = unchangedGalleryRows(itemsRef.current, pendingChangesRef.current);
+        const known = unchangedGalleryRows(itemsRef.current, changes);
         payload = payload.map((row) => known.get(row.asset_id) ?? row);
       }
       payload = sourcePresenceRef.current.overlay(payload);
@@ -607,6 +612,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         // An appended page cannot satisfy pending changes on earlier pages.
         setItems(rows);
         pendingChangesRef.current = new Set();
+        pendingShapesRef.current = false;
         const activeSelectedId = selectedAssetIdRef.current;
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
         // selection through setSelectedAssetId above.
@@ -1169,7 +1175,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // one before it, so there is no "force": a refresh always refetches.
   // `recheckSources`: with preserveView, ask about the originals in view
   // again all the same (the end of Verify Files, which keeps the place).
-  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null } = {}) {
+  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null, reshaped = false } = {}) {
     // A reveal in flight (show_in_app, a related photo) is loading the place
     // it shows. Browsing now would supersede it and leave its selection
     // undone, while the agent was told the photo is shown (an import's
@@ -1187,7 +1193,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (browse && (!preserveView || recheckSources)) sourcePresenceRef.current.forget();
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
-    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, changedIds }) : Promise.resolve();
+    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, changedIds, reshaped }) : Promise.resolve();
     const [nextInfo, nextSummary, nextRoots] = await Promise.all([
       api.getInfo(),
       api.getSummary(),

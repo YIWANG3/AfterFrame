@@ -90,7 +90,8 @@ export default function useJobs(bridgeRef) {
       if (!cancelled) await bridge.refreshAll({ preserveView: true, recheckSources: true });
     } else if (meta.jobType === "orientation") {
       // The shapes reach the grid: the orientation filter and the layouts.
-      if (!cancelled) await bridge.refreshAll({ preserveView: true });
+      // Nothing else of the photos changed, so their rows aren't built again.
+      if (!cancelled) await bridge.refreshAll({ preserveView: true, changedIds: [], reshaped: true });
     } else if (meta.jobType === "ai_repaint") {
       // The job runner registers the repainted file as a new version asset —
       // reload so it appears in the grid without a manual refresh.
