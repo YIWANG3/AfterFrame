@@ -361,6 +361,34 @@ select {
   100% { background-position: -200% 0; }
 }
 
+/* Icons (lucide). One line width, 1px whatever the icon's size, and a wash of the icon's own
+   colour in the shapes that are closed; an arrow, a scissor's blade or a scan's corners stay a
+   line. Where an icon is used only its size is said: h-4 (16px), h-3 (12px) for the small ones,
+   and from h-5 up also `stroke-[1.5]`, as for a check mark in its box (icons.test.jsx). :where,
+   so that a class on the icon wins; an icon that is given a fill (a rated star, a picked flag)
+   keeps it.
+   A path is closed when it ends in z. The ones listed after it are closed too, by coming back
+   to where they began or by another line of the icon (the lid of the bin); from .lucide-flag on
+   they are bodies with a gap in the line, for a badge, a slash or a pole. Bodies pieced together
+   from several lines are in ui/washedIcons.js. */
+:where(svg.lucide) { stroke-width: 1px; flex-shrink: 0; }
+:where(svg.lucide) > :where(*) { vector-effect: non-scaling-stroke; }
+:where(svg.lucide[fill="none"]:not([class*="fill-"])) > :where(
+  rect, circle, ellipse, polygon, path[d$="z" i],
+  .lucide-eye > path, .lucide-moon > path, .lucide-settings > path, .lucide-triangle-alert > path:first-of-type,
+  .lucide-wand-sparkles > path:first-of-type,
+  .lucide-trash > path[d^="M19 6"], .lucide-trash-2 > path[d^="M19 6"],
+  .lucide-flip-horizontal-2 > path:nth-of-type(-n + 2), .lucide-flip-vertical-2 > path:nth-of-type(-n + 2),
+  :is(.lucide-flag, .lucide-folder-open, .lucide-folder-input, .lucide-folder-cog, .lucide-folder-sync, .lucide-folder-search,
+    .lucide-image-up, .lucide-image-minus, .lucide-file-plus-2, .lucide-file-input, .lucide-history,
+    .lucide-stamp, .lucide-github) > path:first-of-type,
+  .lucide-file-search > path:nth-of-type(2),
+  :is(.lucide-image-plus, .lucide-external-link, .lucide-brush) > path:nth-of-type(3),
+  :is(.lucide-swatch-book, .lucide-map-pin-off) > path:nth-of-type(even),
+  .lucide-eye-off > path:nth-of-type(odd), .lucide-image-off > path:nth-of-type(n + 2),
+  :is(.lucide-pin-off, .lucide-star-off) > path
+):where(:not([fill])) { fill: currentColor; fill-opacity: 0.2; }
+
 /* The editor's "Saving…" spinner (EditorHeader): lucide's Loader, eight spokes clockwise from
    the top, the one in front full and those behind it fainter, turned a spoke at a time, as the
    macOS activity wheel. Not a smooth turn: an animation that changes every frame has the GPU

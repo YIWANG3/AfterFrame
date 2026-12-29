@@ -61,7 +61,7 @@ function ColorAnalysisRow() {
   return (
     <FieldRow label={t("library.colors")} hint={hint}>
       <SecondaryButton onClick={() => start(false)} disabled={!status || status.running || !(status.missing > 0 || status.stale)}>
-        <span className="inline-flex items-center gap-1.5"><Palette className="h-3.5 w-3.5" />{t("library.colorsAnalyzeMissing")}</span>
+        <span className="inline-flex items-center gap-1.5"><Palette className="h-4 w-4" />{t("library.colorsAnalyzeMissing")}</span>
       </SecondaryButton>
       <SecondaryButton icon={RefreshCw} onClick={() => start(true)} disabled={!status || status.running || total === 0}>
         {t("library.colorsReanalyze")}
@@ -108,7 +108,7 @@ function FinderButton({ onClick, label }) {
   return (
     <SecondaryButton onClick={onClick}>
       <span className="inline-flex items-center gap-1.5">
-        <FolderOpen className="h-3.5 w-3.5" />
+        <FolderOpen className="h-4 w-4" />
         {label}
       </span>
     </SecondaryButton>
@@ -219,13 +219,13 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
           {api.has("catalogHistory") && <SecondaryButton onClick={showCatalogHistory}>{t("app:history.title")}</SecondaryButton>}
           <SecondaryButton onClick={openCatalog} disabled={switching}>
             <span className="inline-flex items-center gap-1.5">
-              <FolderInput className="h-3.5 w-3.5" />
+              <FolderInput className="h-4 w-4" />
               {t("library.openCatalog")}
             </span>
           </SecondaryButton>
           <SecondaryButton onClick={newCatalog} disabled={switching}>
             <span className="inline-flex items-center gap-1.5">
-              <FolderPlus className="h-3.5 w-3.5" />
+              <FolderPlus className="h-4 w-4" />
               {t("library.newCatalog")}
             </span>
           </SecondaryButton>
@@ -244,7 +244,7 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
         <div className="py-3">
           <SecondaryButton onClick={addWatchedDir}>
             <span className="inline-flex items-center gap-1.5">
-              <FolderPlus className="h-3.5 w-3.5" />
+              <FolderPlus className="h-4 w-4" />
               {t("library.addFolder")}
             </span>
           </SecondaryButton>

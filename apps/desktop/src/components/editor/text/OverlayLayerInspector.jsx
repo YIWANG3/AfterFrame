@@ -57,7 +57,7 @@ export default function OverlayLayerInspector({ layer, update }) {
                   className={edgeBtn(s.edge === edge)}
                   onClick={() => update(layer.id, { edge })}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" />
                 </button>
               );
             })}

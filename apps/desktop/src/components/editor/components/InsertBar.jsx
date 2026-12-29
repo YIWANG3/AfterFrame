@@ -8,13 +8,13 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Cannabis, Image as ImageIcon, Plus, Shapes, Type } from "lucide-react";
+import { Sticker, Image as ImageIcon, Plus, Shapes, Type } from "lucide-react";
 import { INSERT_BAR_EDGE, INSERT_BAR_HEIGHT } from "../imageMath";
 import ShapeMenu from "./ShapeMenu";
 
 const BUTTONS = [
   { key: "text", icon: Type },
-  { key: "sticker", icon: Cannabis, page: "stickers" },
+  { key: "sticker", icon: Sticker, page: "stickers" },
   { key: "image", icon: ImageIcon },
   { key: "shape", icon: Shapes },
 ];
@@ -73,8 +73,8 @@ export default function InsertBar({
             ].filter(Boolean).join(" ")}
           >
             <span className="relative flex-none pr-[5px]">
-              <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <Plus className="absolute -right-px -top-1 h-2 w-2" strokeWidth={3} />
+              <Icon className="h-4 w-4" />
+              <Plus className="absolute -right-px -top-1 h-2 w-2" />
             </span>
             <span className="whitespace-nowrap">{label}</span>
           </button>

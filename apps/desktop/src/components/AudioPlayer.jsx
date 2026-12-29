@@ -127,7 +127,7 @@ function Track({ item, ref, dark, volume, onVolume, onClose }) {
       </div>
       <button type="button" className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-text text-app transition-transform hover:scale-105 active:scale-95 disabled:opacity-40 disabled:hover:scale-100" onClick={toggle}
         disabled={error} aria-label={t(playing ? "audio.pause" : "audio.play")}>
-        {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="translate-x-px" />}
+        {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="translate-x-px" />}
       </button>
       {error ? (
         <div role="alert" className="min-w-0 flex-1 truncate text-[12px] text-muted">{t(original ? "audio.failed" : "audio.missing")}</div>
@@ -158,7 +158,7 @@ function Track({ item, ref, dark, volume, onVolume, onClose }) {
             aria-label={t("audio.volume")} value={volume} onChange={(event) => onVolume(event.target.valueAsNumber)} />
         </label>
         <button type="button" className="ml-1 grid h-7 w-7 place-items-center rounded-full text-muted hover:bg-hover hover:text-text" aria-label={t("audio.close")} onClick={onClose}>
-          <X size={15} />
+          <X size={16} />
         </button>
       </div>
     </section>

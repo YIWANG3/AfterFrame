@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, ImagePlus, ScanSearch, X } from "lucide-react";
+import { ImagePlus, ScanSearch, X } from "lucide-react";
+import { ClipboardPaste } from "../ui/washedIcons";
 import { useTranslation } from "react-i18next";
 import api from "../api";
 import { Button, Modal, Spinner, cx } from "../ui";
@@ -87,7 +88,7 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
         <div className="mb-3 flex items-center gap-2">
           <ScanSearch size={16} className="text-accent" />
           <h2 className="flex-1 text-sm font-semibold text-text">{t("title")}</h2>
-          <Button size="xs" variant="icon" aria-label={t("cancel")} onClick={close}><X size={15} /></Button>
+          <Button size="xs" variant="icon" aria-label={t("cancel")} onClick={close}><X size={16} /></Button>
         </div>
         <input type="file" hidden ref={picker} data-testid="reference-file"
           accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heif,.heic,.avif,.jxl"
@@ -98,7 +99,7 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
         <button type="button" autoFocus disabled={busy} onClick={() => picker.current.click()}
           className={cx("flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed px-4 py-6 transition-colors",
             over ? "border-accent bg-accent/10" : "border-border bg-app hover:border-accent hover:bg-hover")}>
-          {busy ? <Spinner className="mb-1 h-6 w-6" /> : <ImagePlus size={26} strokeWidth={1.5} className="mb-1 text-accent" />}
+          {busy ? <Spinner className="mb-1 h-6 w-6" /> : <ImagePlus size={26} className="mb-1 text-accent stroke-[1.5]" />}
           <span className="text-[13px] font-medium text-text">{t(busy ? "busy" : "choose")}</span>
           <span className="text-[11px] text-muted">{t("private")}</span>
         </button>
@@ -106,7 +107,7 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
         <div className="mt-3 flex items-center justify-between gap-3">
           <span className="text-[11px] leading-relaxed text-muted">{t(api.platform === "darwin" ? "vision" : "hash")}</span>
           <Button size="sm" disabled={busy} className="shrink-0 gap-1.5" onClick={() => void search(null)}>
-            <ClipboardPaste size={13} />{t("paste")}
+            <ClipboardPaste size={16} />{t("paste")}
             <kbd className="ml-1 text-[10px] text-muted">{t(api.platform === "darwin" ? "macKey" : "winKey")}</kbd>
           </Button>
         </div>

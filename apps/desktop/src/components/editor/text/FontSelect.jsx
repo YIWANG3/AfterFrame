@@ -149,7 +149,7 @@ export default function FontSelect({ value, onChange }) {
         {/* Name in the UI font: rendering it in the chosen font shifts the baseline with each font's metrics; the "Aa" sample carries the preview. */}
         <span className="flex-1 truncate text-left text-[11px] leading-none text-text">{value}</span>
         <span className="text-[11px] text-muted" style={{ fontFamily: value }}>Aa</span>
-        <ChevronDown className="h-3.5 w-3.5 text-muted2 flex-shrink-0" />
+        <ChevronDown className="h-4 w-4 text-muted2 flex-shrink-0" />
       </button>
       {open && (
         <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-md border border-border bg-chrome shadow-lg">

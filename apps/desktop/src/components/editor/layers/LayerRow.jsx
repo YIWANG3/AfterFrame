@@ -85,7 +85,7 @@ export default function LayerRow({
   const hover = useRef(onHover);
   useEffect(() => { hover.current = onHover; });
   useEffect(() => () => hover.current?.(false), []);
-  const glyph = <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />;
+  const glyph = <Icon className={`h-4 w-4 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} />;
   return (
     <div
       role="treeitem"
@@ -152,7 +152,7 @@ export default function LayerRow({
           }}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          <ChevronDown className={`h-3 w-3 transition-transform ${row.expanded ? "" : "-rotate-90"}`} strokeWidth={2} />
+          <ChevronDown className={`h-3 w-3 transition-transform ${row.expanded ? "" : "-rotate-90"}`} />
         </button>
       ) : <span className="w-3 flex-none" />}
       {/* One width for what a row is, so the names line up: the photo's picture is
@@ -200,7 +200,7 @@ export default function LayerRow({
       )}
       {row.marks.depth && (
         <span className="flex-none text-muted" title={t("layers.marks.depth")} aria-label={t("layers.marks.depth")}>
-          <Layers className="h-2.5 w-2.5" strokeWidth={2} />
+          <Layers className="h-3 w-3" />
         </span>
       )}
       {z != null && (
@@ -221,7 +221,7 @@ export default function LayerRow({
             title={frozen ? t("layers.lockedInSplit") : t(row.visible ? "layers.hide" : "layers.show", { name: row.label })}
             onClick={onShow}
           >
-            {row.visible ? <Eye className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <EyeOff className="h-[13px] w-[13px]" strokeWidth={1.75} />}
+            {row.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
           </RowButton>
           <RowButton
             testId="layer-lock"
@@ -231,7 +231,7 @@ export default function LayerRow({
             title={frozen ? t("layers.lockedInSplit") : t(locked ? "layers.unlock" : "layers.lock", { name: row.label })}
             onClick={onLock}
           >
-            {locked ? <Lock className="h-[13px] w-[13px]" strokeWidth={1.75} /> : <LockOpen className="h-[13px] w-[13px]" strokeWidth={1.75} />}
+            {locked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
           </RowButton>
         </>
       )}

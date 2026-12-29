@@ -176,7 +176,7 @@ describe("a row", () => {
   // names line up.
   it("has 20 px for what it is: the photo's picture where it is given, its icon until then; an icon in the middle elsewhere", () => {
     const slot = (tree) => elementsOf(tree).find((el) => el.type === "span" && /(^| )w-5( |$)/.test(el.props.className ?? ""));
-    const icon = (el) => expect(el.props.className).toMatch(/^h-3\.5 w-3\.5 flex-none /);
+    const icon = (el) => expect(el.props.className).toMatch(/^h-4 w-4 flex-none /);
     const thumb = { key: "k", ready: true, make: () => null, onDrawn: vi.fn() };
     const picture = slot(shown({ row: PHOTO, thumb, dimmed: true })).props.children;
     expect(picture.type).toBe(PhotoThumb);

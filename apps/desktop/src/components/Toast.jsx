@@ -99,7 +99,7 @@ function ToastItem({ toast, onDismiss }) {
           className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
           aria-label={t("dismiss")}
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
       {toast.actions?.length ? (

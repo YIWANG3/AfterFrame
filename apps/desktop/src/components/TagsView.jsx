@@ -184,7 +184,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 (index.css, `.app-toolbar > button`) and would clip the label. */}
             <div className="relative shrink-0">
               <Button variant="ghost" size="sm" data-testid="tags-new-group" onClick={() => setCreating(true)} className="shrink-0 gap-1 whitespace-nowrap">
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4" />
                 {t("tags.newGroup")}
               </Button>
             </div>
@@ -215,7 +215,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
           )}
           <Button variant="ghost" size="xs" data-testid="tags-bulk-delete" className="hover:text-red-400" onClick={() => void deleteTags(picked)}>{t("tags.delete")}</Button>
           <button type="button" className="ml-auto rounded p-0.5 text-muted2 hover:text-text" onClick={clearSelection} title={t("tags.clearSelection")}>
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
@@ -254,7 +254,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 {group && !group.ai_fill && <span className="rounded border border-border/60 px-1 text-[9.5px] text-muted2" title={t("tags.aiOff")}>{t("tags.aiOffShort")}</span>}
                 {group ? (
                   <button type="button" data-tags-group-menu={group.group_id} aria-label={t("tags.more")} className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text" onClick={(e) => openMenu("group", group.group_id, e)}>
-                    <MoreHorizontal className="h-3.5 w-3.5" />
+                    <MoreHorizontal className="h-4 w-4" />
                   </button>
                 ) : (
                   items.length > 0 && (
@@ -288,7 +288,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                         onClick={() => toggle(entry.tag)}
                         className={cx("flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border", on ? "border-accent/70 bg-accent/15" : "border-border")}
                       >
-                        {on && <Check className="h-2.5 w-2.5 text-accent" />}
+                        {on && <Check className="h-2.5 w-2.5 text-accent stroke-[1.5]" />}
                       </button>
                       {renaming === entry.tag ? (
                         <div className="min-w-0 flex-1">
@@ -319,7 +319,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                       <span className="relative -ml-1 min-w-[18px] shrink-0 text-right">
                         <span className="text-[11px] tabular-nums text-muted2 transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0" title={photos} aria-label={photos}>{entry.count}</span>
                         <button type="button" data-tag-menu={entry.tag} aria-label={t("tags.more")} className={cx("absolute right-0 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted3 hover:text-text", ON_ROW)} onClick={(e) => openMenu("tag", entry.tag, e)}>
-                          <MoreHorizontal className="h-3.5 w-3.5" />
+                          <MoreHorizontal className="h-4 w-4" />
                         </button>
                       </span>
                     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownToLine, CheckCircle2, Database, LoaderCircle, X } from "lucide-react";
+import { ArrowDownToLine, CheckCircle2, LoaderCircle, X } from "lucide-react";
+import { Database } from "../ui/washedIcons";
 import api from "../api";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
@@ -86,7 +87,7 @@ export default function CatalogSources({ target, onApplied, onShow }) {
     <Modal portal backdrop="app" size="w-full max-w-[560px]" onClose={close}
       cardProps={{ role: "dialog", "aria-label": t("title") }} className="flex max-h-[84vh] flex-col gap-4 overflow-auto p-5 text-xs text-muted">
       <div className="flex items-center gap-2">
-        {preview?.done ? <CheckCircle2 className="text-accent" size={18} /> : <Database className="text-accent" size={17} />}
+        {preview?.done ? <CheckCircle2 className="text-accent" size={16} /> : <Database className="text-accent" size={16} />}
         <h2 className="flex-1 text-[15px] font-semibold text-text">{t(preview?.done ? "done" : preview ? "preview" : "title")}</h2>
         <Button variant="icon" aria-label={t("close")} disabled={!!busy} onClick={close}><X size={16} /></Button>
       </div>
@@ -97,7 +98,7 @@ export default function CatalogSources({ target, onApplied, onShow }) {
         <div className="flex gap-3">
           {offered.map(([kind, name]) => (
             <Button key={kind} variant="tint" className="min-h-12 flex-1" disabled={!!busy} onClick={() => request("preview", { kind })}>
-              <ArrowDownToLine size={15} /> {name}
+              <ArrowDownToLine size={16} /> {name}
             </Button>
           ))}
         </div>
@@ -156,7 +157,7 @@ export default function CatalogSources({ target, onApplied, onShow }) {
           </>}
         </div>
       </>}
-      {busy && <div role="status" className="flex items-center gap-2"><LoaderCircle size={14} className="animate-spin" />
+      {busy && <div role="status" className="flex items-center gap-2"><LoaderCircle size={16} className="animate-spin" />
         {t(busy === "apply" ? "applying" : "reading")}</div>}
     </Modal>
   );

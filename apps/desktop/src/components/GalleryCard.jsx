@@ -4,7 +4,8 @@
 
 import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Unlink, Unplug, ScanFace, Flag, FlagOff, AudioLines, Play } from "lucide-react";
+import { Unlink, Unplug, ScanFace, Flag, AudioLines, Play } from "lucide-react";
+import { FlagOff } from "../ui/washedIcons";
 import api from "../api";
 import { fileName, formatDuration, galleryInfoLabel, localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
@@ -167,7 +168,7 @@ const GalleryCard = memo(function GalleryCard({
             title={item.source_offline ? t("gallery.offlineTip") : t("gallery.missingTip")}
             data-source-state={item.source_offline ? "offline" : "missing"}
           >
-            {item.source_offline ? <Unplug className="h-2.5 w-2.5" /> : <Unlink className="h-2.5 w-2.5" />}
+            {item.source_offline ? <Unplug className="h-3 w-3" /> : <Unlink className="h-3 w-3" />}
             {item.source_offline ? t("gallery.offline") : t("gallery.missing")}
           </div>
         ) : null}
@@ -211,7 +212,7 @@ const GalleryCard = memo(function GalleryCard({
         {isAudio ? <AuditionButton item={item} /> : null}
         {isVideo || (isAudio && (cardPath || duration || audition)) ? (
           <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
-            {isVideo && <Play className="h-2.5 w-2.5 fill-current" />}
+            {isVideo && <Play className="h-3 w-3 fill-current" />}
             {isAudio && (audition ? <NowPlayingBars status={audition} /> : cardPath && <AudioLines size={12} />)}
             {isVideo || duration ? formatDuration(duration) : null}
           </div>

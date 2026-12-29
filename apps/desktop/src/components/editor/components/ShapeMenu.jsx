@@ -100,7 +100,7 @@ export default function ShapeMenu({ anchor, onPick, onClose }) {
               }}
               className="flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-text"
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <Icon className="h-4 w-4 shrink-0" />
               <span className="min-w-0 truncate">{t(`shape.${kind}`)}</span>
             </button>
           </Fragment>

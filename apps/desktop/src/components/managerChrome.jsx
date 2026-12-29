@@ -60,7 +60,7 @@ export function ToolbarSortDropdown({ value, onChange, options, title, testId })
 export function ManagerEmptyState({ icon: Icon, title, hint, action = null, testId }) {
   return (
     <div data-testid={testId} className="flex h-[260px] flex-col items-center justify-center gap-3 rounded-[18px] bg-[var(--fill)] text-center">
-      <Icon className="h-8 w-8 stroke-[1.4] text-muted2" />
+      <Icon className="h-8 w-8 text-muted2 stroke-[1.5]" />
       <div className="text-[13px] text-text">{title}</div>
       {hint && <div className="max-w-[360px] text-[12px] text-muted2">{hint}</div>}
       {action && <Button variant="secondary" size="sm" onClick={action.onClick}>{action.label}</Button>}
@@ -75,7 +75,7 @@ export function CoverMosaic({ paths, className = "", icon: Icon = Album }) {
   if (!n) {
     return (
       <div className={cx("flex items-center justify-center bg-[var(--fill-2)] text-muted2", className)}>
-        <Icon className="h-6 w-6 stroke-[1.4]" />
+        <Icon className="h-6 w-6 stroke-[1.5]" />
       </div>
     );
   }
@@ -135,7 +135,7 @@ export function ManagerSelectionBar({ label, onClear, clearLabel, testId, childr
       <span className="whitespace-nowrap">{label}</span>
       {children}
       <ToolbarIconButton size="sm" title={clearLabel} aria-label={clearLabel} onClick={onClear}>
-        <X className="h-3.5 w-3.5" />
+        <X className="h-4 w-4" />
       </ToolbarIconButton>
     </div>
   );
@@ -150,12 +150,12 @@ export function ManagerToolbar({ tabs, onNew, newLabel, query, setQuery, placeho
     <div className="app-toolbar library-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5">
       {onNew && (
         <ToolbarIconButton title={newLabel} aria-label={newLabel} data-testid="manager-new" onClick={onNew}>
-          <Plus className="h-4 w-4 stroke-[1.8]" />
+          <Plus className="h-4 w-4" />
         </ToolbarIconButton>
       )}
       <div className="ml-2 mr-2 min-w-0 flex-1">{tabs}</div>
       <label className="relative block min-w-[96px] max-w-[176px] flex-1">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -177,10 +177,10 @@ export function ManagerToolbar({ tabs, onNew, newLabel, query, setQuery, placeho
       {extra}
       <div className="toolbar-group flex items-center gap-0.5">
         <ToolbarIconButton title={t("folders.viewGrid")} aria-label={t("folders.viewGrid")} aria-pressed={view === "grid"} className={view === "grid" ? "bg-selected text-accent" : ""} onClick={() => setView("grid")}>
-          <LayoutGrid className="h-3.5 w-3.5 stroke-[1.6]" />
+          <LayoutGrid className="h-4 w-4" />
         </ToolbarIconButton>
         <ToolbarIconButton title={t("folders.viewList")} aria-label={t("folders.viewList")} aria-pressed={view === "list"} className={view === "list" ? "bg-selected text-accent" : ""} onClick={() => setView("list")}>
-          <List className="h-3.5 w-3.5 stroke-[1.6]" />
+          <List className="h-4 w-4" />
         </ToolbarIconButton>
       </div>
     </div>

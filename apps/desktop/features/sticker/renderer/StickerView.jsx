@@ -3,7 +3,7 @@ import useDismiss from "../../../src/ui/useDismiss";
 import { Z } from "../../../src/ui";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
-import { Star, Trash2, FolderOpen, Cannabis, Eye } from "lucide-react";
+import { Star, Trash2, FolderOpen, Sticker, Eye } from "lucide-react";
 import { localFileUrl, fileName, stickerLabel } from "../../../src/utils/format";
 import LibraryToolbar from "../../../src/components/LibraryToolbar";
 import { DetailRow, Section } from "../../../src/components/inspector/InspectorPrimitives";
@@ -25,7 +25,7 @@ export function StickerToolbar({ count, query, setQuery }) {
   const { t } = useTranslation("sticker", { keyPrefix: "view" });
   return (
     <LibraryToolbar
-      icon={Cannabis}
+      icon={Sticker}
       title={t("title")}
       count={count}
       query={query}
@@ -179,7 +179,7 @@ function MenuItem({ icon: Icon, label, onClick, danger }) {
           : "text-muted hover:bg-hover hover:text-text",
       ].join(" ")}
     >
-      <Icon className="h-3.5 w-3.5" />
+      <Icon className="h-4 w-4" />
       {label}
     </button>
   );
@@ -250,7 +250,7 @@ export function StickerInspector({ sticker, onStar }) {
                 title={sticker.starred ? t("unstar") : t("star")}
               >
                 <Star
-                  className={`h-3.5 w-3.5 ${sticker.starred ? "fill-[rgb(225,180,105)] text-[rgb(225,180,105)]" : "text-muted2/40 hover:text-muted2/60"}`}
+                  className={`h-4 w-4 ${sticker.starred ? "fill-[rgb(225,180,105)] text-[rgb(225,180,105)]" : "text-muted2/40 hover:text-muted2/60"}`}
                 />
               </button>
             </DetailRow>

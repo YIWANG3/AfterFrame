@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Contrast, Flag, ImageOff, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, X } from "lucide-react";
+import { FlagOff } from "../ui/washedIcons";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -186,11 +187,11 @@ function Filmstrip({ items, index, onPick, hidden, motion }) {
                 src={localFileUrl(src, item.modified_time)}
                 alt=""
                 eager={Boolean(item.preview_path) && Math.abs(i - index) <= STRIP_EAGER}
-                placeholderLabel={<ImageOff size={14} data-filmstrip-placeholder="true" />}
+                placeholderLabel={<ImageOff size={16} data-filmstrip-placeholder="true" />}
               />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-muted">
-                <ImageOff size={14} data-filmstrip-placeholder="true" />
+                <ImageOff size={16} data-filmstrip-placeholder="true" />
               </span>
             )}
           </button>
@@ -1012,7 +1013,7 @@ export default function Lightbox({
             onClose();
           }}
         >
-          <ChevronLeft className="h-5 w-5" />
+          <ChevronLeft className="h-5 w-5 stroke-[1.5]" />
         </OverlayButton>
       ) : null}
       <div
@@ -1123,7 +1124,7 @@ export default function Lightbox({
           }}
           className="pointer-events-auto absolute left-6 top-1/2 z-10 -translate-y-1/2"
         >
-          <ChevronLeft className="h-5 w-5" />
+          <ChevronLeft className="h-5 w-5 stroke-[1.5]" />
         </OverlayButton>
       ) : null}
 
@@ -1138,7 +1139,7 @@ export default function Lightbox({
           className="pointer-events-auto absolute top-1/2 z-10 -translate-y-1/2"
           style={{ right: "calc(var(--lightbox-info, 0px) + 1.5rem)" }}
         >
-          <ChevronRight className="h-5 w-5" />
+          <ChevronRight className="h-5 w-5 stroke-[1.5]" />
         </OverlayButton>
       ) : null}
 
@@ -1280,7 +1281,7 @@ export default function Lightbox({
             data-testid="lightbox-pass-on"
             onClick={onPassOn}
           >
-            <Monitor className="h-3.5 w-3.5" />
+            <Monitor className="h-4 w-4" />
             {t("lightbox.editOnComputer")}
           </button>
         </div>
@@ -1302,7 +1303,7 @@ export default function Lightbox({
               zoomFromCenter((viewRef.current?.scale || 1) / WHEEL_ZOOM_STEP);
             }}
           >
-            <Minus className="h-3.5 w-3.5" />
+            <Minus className="h-4 w-4" />
           </button>
           <input
             type="range"
@@ -1322,7 +1323,7 @@ export default function Lightbox({
               zoomFromCenter((viewRef.current?.scale || 1) * WHEEL_ZOOM_STEP);
             }}
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
           </button>
           <button
             type="button"

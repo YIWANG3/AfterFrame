@@ -236,7 +236,7 @@ export default function LayersPanel({
         style={{ left: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE }}
         onClick={pressButton(onOpen)}
       >
-        <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
+        <PanelLeftOpen className="h-4 w-4" />
       </button>
     );
   }
@@ -374,7 +374,7 @@ export default function LayersPanel({
           className="flex h-6 w-6 items-center justify-center rounded-md text-muted2 transition-colors hover:bg-hover hover:text-text"
           onClick={pressButton(onCollapse)}
         >
-          <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <PanelLeftClose className="h-4 w-4" />
         </button>
       </div>
       <div

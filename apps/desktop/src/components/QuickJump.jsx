@@ -129,7 +129,7 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
       rootClassName="!items-start pt-[14dvh]"
       cardProps={{ role: "dialog", "aria-modal": true, "aria-label": title, "data-testid": "quick-jump" }}>
       <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3">
-        <Search className="h-5 w-5 shrink-0 text-muted" />
+        <Search className="h-5 w-5 shrink-0 text-muted stroke-[1.5]" />
         <input ref={input} role="combobox" aria-label={title} aria-expanded="true" aria-autocomplete="list"
           aria-controls={listId} aria-activedescendant={results.length ? `${listId}-${index}` : undefined}
           autoComplete="off" spellCheck={false} placeholder={t("quickJump.placeholder")}

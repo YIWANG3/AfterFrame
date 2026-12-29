@@ -69,7 +69,7 @@ export default function FacetChooser({ shown, unavailable = [], onToggle, slotLa
           on ? "border-accent/70 bg-accent/15" : "border-border",
         ].join(" ")}
         >
-          {on && <Check className="h-2.5 w-2.5 text-accent" />}
+          {on && <Check className="h-2.5 w-2.5 text-accent stroke-[1.5]" />}
         </span>
         <span className="truncate">{slotLabel(id)}</span>
         {none && <span className="ml-auto shrink-0 pl-2 text-[10px] text-muted2">{t("filter.noneHere")}</span>}

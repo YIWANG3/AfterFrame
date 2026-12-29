@@ -19,7 +19,7 @@ export function formatSize(bytes) {
 export function ErrorNote({ message }) {
   return (
     <div role="alert" className="mb-3 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-rose-500">
-      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{message}
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{message}
     </div>
   );
 }
@@ -39,8 +39,8 @@ function ModelRow({ model, active, busy, onActivate, onRemove, t }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-[12px] font-medium text-text">{model.name}</span>
-          {active && <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-label={t("people.active")} />}
-          {!model.available && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-400" aria-label={t("people.modelMissing")} />}
+          {active && <Check className="h-4 w-4 shrink-0 text-accent" aria-label={t("people.active")} />}
+          {!model.available && <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-label={t("people.modelMissing")} />}
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted2">
           {builtIn && `${t("people.builtIn")} · `}
@@ -59,7 +59,7 @@ function ModelRow({ model, active, busy, onActivate, onRemove, t }) {
           className="rounded p-1 text-muted2 transition-colors hover:bg-hover hover:text-red-400 disabled:opacity-40"
           title={t("people.removeModel")}
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <Trash2 className="h-4 w-4" />
         </button>
       )}
     </div>
@@ -98,7 +98,7 @@ export function ModelOptions({ settings, busy, perform, pet = false }) {
       <FieldRow label={t("people.installModel")} hint={t(pet ? "people.petInstallModelHint" : "people.installModelHint")}>
         <SecondaryButton disabled={!!busy} onClick={() => perform(install, () => pet ? api.pickPetModel() : api.pickPeopleModel())}>
           <span className="inline-flex items-center gap-1.5">
-            {busy === install ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}
+            {busy === install ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FolderPlus className="h-4 w-4" />}
             {busy === install ? t("people.validating") : t("people.chooseModel")}
           </span>
         </SecondaryButton>
@@ -229,7 +229,7 @@ export default function PeopleSettings({ onModels }) {
               const started = await api.startPeopleIndex({ priority: 5 });
               window.dispatchEvent(new CustomEvent("people-index:started", { detail: started }));
             })}>
-              <span className="inline-flex items-center gap-1.5"><Play className="h-3.5 w-3.5" />{t("people.startIndex")}</span>
+              <span className="inline-flex items-center gap-1.5"><Play className="h-4 w-4" />{t("people.startIndex")}</span>
             </PrimaryButton>
           </FieldRow>
         )}

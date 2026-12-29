@@ -93,9 +93,9 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
       cardProps={{ role: "dialog", "aria-label": t("title"), "data-testid": "semantic-dialog", [TOP_LAYER_ATTR]: "true" }}>
       <div className="max-h-[90vh] overflow-y-auto p-4">
         <div className="mb-3 flex items-center gap-2">
-          <TextSearch size={17} className="text-accent" />
+          <TextSearch size={16} className="text-accent" />
           <h2 className="flex-1 text-sm font-semibold text-text">{t("title")}</h2>
-          <Button size="xs" variant="icon" aria-label={t("close")} onClick={close}><X size={15} /></Button>
+          <Button size="xs" variant="icon" aria-label={t("close")} onClick={close}><X size={16} /></Button>
         </div>
         <div className="flex items-center gap-2">
           <input type="text" autoFocus aria-label={t("title")} placeholder={t("placeholder")} maxLength={512}

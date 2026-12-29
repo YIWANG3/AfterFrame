@@ -57,7 +57,7 @@ export default function CropPanel({
                 className={ACTION_BUTTON}
                 onClick={() => onTurn(-1)}
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <RotateCcw className="h-4 w-4" />
                 {t("overlay.rotateLeft")}
               </button>
               <button
@@ -65,7 +65,7 @@ export default function CropPanel({
                 className={ACTION_BUTTON}
                 onClick={() => onTurn(1)}
               >
-                <RotateCw className="h-3.5 w-3.5" />
+                <RotateCw className="h-4 w-4" />
                 {t("overlay.rotateRight")}
               </button>
               <button
@@ -73,7 +73,7 @@ export default function CropPanel({
                 className={ACTION_BUTTON}
                 onClick={() => onMirror("h")}
               >
-                <FlipHorizontal2 className="h-3.5 w-3.5" />
+                <FlipHorizontal2 className="h-4 w-4" />
                 {t("overlay.flipH")}
               </button>
               <button
@@ -81,7 +81,7 @@ export default function CropPanel({
                 className={ACTION_BUTTON}
                 onClick={() => onMirror("v")}
               >
-                <FlipVertical2 className="h-3.5 w-3.5" />
+                <FlipVertical2 className="h-4 w-4" />
                 {t("overlay.flipV")}
               </button>
             </div>
