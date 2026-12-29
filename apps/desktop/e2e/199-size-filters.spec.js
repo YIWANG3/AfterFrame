@@ -43,7 +43,7 @@ async function start(w) {
   // Done with the search box: its suggestions close. Where the fonts put Add
   // filter right under it (Windows, a wide window), they cover the button.
   await w.locator("[data-toolbar-search]").blur();
-  await expect(w.getByTestId("search-tag-suggestions")).toHaveCount(0);
+  await expect(w.getByTestId("search-suggestions")).toHaveCount(0);
 }
 
 test("apply dimensions, ratio and size together, then reopen them as a smart collection", async () => {

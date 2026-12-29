@@ -20,7 +20,7 @@ let lastStamp = 0;
 //     alone, and the second wrote over the first. The random end is for another process.
 //   - Digits, never letters: an edit is matched to a RAW by its name without the "edit" and
 //     the numbers after it (the sidecar's metadata.py, stem_key), and letters would stay.
-//   - In twos: Find by List looks for a client's file number anywhere in a name, from three
+//   - In twos: the search box looks for a client's file number anywhere in a name, from three
 //     digits on (pickList.js), and the time's first ones are in every name.
 function nameSuffix() {
   lastStamp = Math.max(Date.now(), lastStamp + 1);

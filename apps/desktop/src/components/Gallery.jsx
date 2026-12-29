@@ -11,7 +11,7 @@ import { useGalleryZoom } from "./useGalleryZoom";
 import { sidebarSlide } from "./sidebarSlide";
 import { useSidebarReflow } from "./useSidebarReflow";
 import ContextMenu from "./GalleryContextMenu";
-import { CAPTION_HEIGHT, VIEW_PADDING, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
+import { CAPTION_HEIGHT, VIEW_PADDING, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout, stackSections } from "./galleryLayout";
 
 const OVERSCAN_PX = 800;
 const LAYOUTS = { grid: buildGalleryGridLayout, tiles: buildTileLayout, justified: buildJustifiedGalleryLayout, waterfall: buildWaterfallLayout };
@@ -37,6 +37,11 @@ export default function Gallery({
   onLoadMore,
   // Shown above the photos, scrolling with them (SubcollectionStrip).
   header = null,
+  // The items in runs ([{ key, items, foot }], together all of `items`), each
+  // under a line of its own: renderSection(key, "head" | "foot"). The contact
+  // sheet shows the photos alone.
+  sections = null,
+  renderSection,
   emptySearch = null,
   displayMode,
   thumbSize,
@@ -331,14 +336,19 @@ export default function Gallery({
     }
   }
 
+  function layOut(width, extra) {
+    const build = (some) => LAYOUTS[displayMode](some, width, thumbSize, extra);
+    return sections ? stackSections(sections, build) : build(items);
+  }
+
   // One layout at a time. Every size uses these same positions for
   // navigation, marquee, scroll anchoring and drawing.
   const runs = useMemo(() => dense ? groupRuns(items, sort) : null, [dense, items, sort]);
   const layout = useMemo(() => {
     if (!containerWidth) return null;
     if (dense) return contactLayout(items, containerWidth, viewportHeight - insets.top - insets.bottom, thumbSize, sort, runs);
-    return LAYOUTS[displayMode](items, containerWidth, thumbSize, gained);
-  }, [dense, displayMode, containerWidth, gained, viewportHeight, insets.top, insets.bottom, items, thumbSize, sort, runs]);
+    return layOut(containerWidth, gained);
+  }, [dense, displayMode, containerWidth, gained, viewportHeight, insets.top, insets.bottom, items, sections, thumbSize, sort, runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const layoutItems = useMemo(() => (layout?.positions || []).map((entry, index) => ({
     assetId: entry.item.asset_id, imagePath: entry.item.image_path, index, left: entry.left,
     top: entry.top, width: entry.width, height: (entry.height ?? entry.imgHeight) + (entry.captionHeight ?? CAPTION_HEIGHT),
@@ -372,7 +382,7 @@ export default function Gallery({
       const width = containerWidth - gained + sidebarSlide.gained();
       setPane({ width, gained: sidebarSlide.gained(), sheet: Math.max(width, containerWidth) });
     },
-    layoutAt: (width) => LAYOUTS[displayMode](items, containerWidth - gained + width, thumbSize, width) });
+    layoutAt: (width) => layOut(containerWidth - gained + width, width) });
 
   const prevSelectedRef = useRef(null);
   const handledRevealRef = useRef(null);
@@ -532,19 +542,22 @@ export default function Gallery({
     );
   }
   if (!items.length && emptySearch) {
-    const { query, place, filtered, onClear, onWiden } = emptySearch;
+    const { query, place, filtered, busy, onClear, onWiden, onPictures } = emptySearch;
     return (
       <div data-testid="gallery-scroll" className="flex h-full flex-col overflow-y-auto bg-app p-2">
         {header && <div ref={headerRef}>{header}</div>}
         <div data-testid="gallery-empty-search" className="my-auto flex shrink-0 flex-col items-center px-4 py-6 text-center">
-          <SearchX aria-hidden="true" className="mb-3 h-7 w-7 text-muted2 stroke-[1.5]" />
+          {busy
+            ? <LoaderCircle aria-hidden="true" className="mb-3 h-7 w-7 animate-spin text-muted2 stroke-[1.5]" />
+            : <SearchX aria-hidden="true" className="mb-3 h-7 w-7 text-muted2 stroke-[1.5]" />}
           <div role="status" className="max-w-full">
-            <div className="line-clamp-2 break-words text-[13px] font-semibold text-text" title={query}>{t("gallery.noSearchResults", { query })}</div>
+            <div className="line-clamp-2 break-words text-[13px] font-semibold text-text" title={query}>{t(busy ? "search.looking" : "gallery.noSearchResults", { query })}</div>
             <div className="mt-1 truncate text-[12px] text-muted" title={place}>{filtered ? t("gallery.filteredPlace", { place }) : place}</div>
           </div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button onClick={onClear}>{t("gallery.clearSearch")}</Button>
-            {onWiden && <Button variant="primary" onClick={onWiden}>{t("gallery.searchAll")}</Button>}
+            {onWiden && <Button variant={onPictures ? "secondary" : "primary"} onClick={onWiden}>{t("gallery.searchAll")}</Button>}
+            {onPictures && <Button variant="primary" data-testid="empty-search-pictures" onClick={onPictures}>{t("search.inPictures")}<kbd aria-hidden="true" className="ml-1.5 opacity-70">⏎</kbd></Button>}
           </div>
         </div>
       </div>
@@ -644,6 +657,12 @@ export default function Gallery({
             </div>
           );
         })}
+        {!dense && layout?.lines?.map((line, index) => ["head", "foot"].map((part) => (part === "head" || line.foot != null) && (
+          <div key={`${line.key}:${part}`} data-section={line.key} data-section-line={index} data-section-part={part} className="absolute inset-x-0"
+            style={{ top: `${part === "head" ? line.top : line.foot}px` }} onPointerDown={(event) => event.stopPropagation()}>
+            {renderSection(line.key, part)}
+          </div>
+        )))}
         {marquee && marquee.moved && (
           <div
             data-testid="gallery-marquee"

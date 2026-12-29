@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_KEYWORDS, parsePickList, pickStatus, pickedAssetIds } from "./pickList";
+import { MAX_KEYWORDS, listedNames, looksLikePickList, onOneLine, parsePickList, pickStatus, pickedAssetIds } from "./pickList";
 
 describe("parsePickList", () => {
   it("reads the numbers whatever separates them", () => {
@@ -58,6 +58,31 @@ describe("parsePickList", () => {
   });
 });
 
+describe("telling a list from words to search for", () => {
+  it("takes two numbers or file names, however they come", () => {
+    for (const text of [
+      "1723 1746", "1723，1746、1754", "002 003", "001-red 002", "IMG_0695 B0016108.JPG",
+      "这几张：B0016108.JPG 6707 | 0695，还有9999 和 001", "20240512_103355 20240512_103401",
+      // Numbers that could be years, among numbers and nothing else.
+      "1723 2024", "2001 2002 2003",
+    ]) expect(looksLikePickList(text), text).toBe(true);
+  });
+
+  it("leaves words, years, cameras and lenses to the search", () => {
+    for (const text of [
+      "", "red", "1723", "DSC_0012 夜景", "京都 Blue Moon DSC_0012 100%! --status",
+      "2024 2025", "2024年到2025年的照片", "summer of 2023, 2024 and 2025",
+      "Canon R5M2 2025", "Fixture X2D 2025", "R5M2 X2D", "2025年用哈苏拍的四星以上的蓝色夜空下的铁塔",
+      "100-400mm", "RF 100-400 2024", "sigma 150 - 600", "iPhone15 2024",
+    ]) expect(looksLikePickList(text), text).toBe(false);
+  });
+
+  it("puts a pasted column on one line", () => {
+    expect(onOneLine(" 1723\n1746\r\n\t1754 \n")).toBe("1723, 1746, 1754");
+    expect(onOneLine("snow  at night")).toBe("snow  at night");
+  });
+});
+
 describe("what a lookup found", () => {
   const match = (id) => ({ asset_id: id, file_name: `${id}.jpg` });
   const entries = [
@@ -77,8 +102,9 @@ describe("what a lookup found", () => {
     expect(pickedAssetIds(entries, 50)).toEqual(["a", "b", "c"]);
   });
 
-  it("leaves out the keywords the user unticked", () => {
-    expect(pickedAssetIds(entries, 50, new Set(["1746"]))).toEqual(["a"]);
-    expect(pickedAssetIds(entries, 50, new Set(["1723", "b0001723", "1746"]))).toEqual([]);
+  it("narrows the grid to the names that found photos, and to nothing when none did", () => {
+    expect(listedNames(entries, 50)).toEqual(["1723", "1746", "B0001723"]);
+    expect(listedNames(entries.slice(2, 4), 50)).toEqual(["1999", "100"]);
+    expect(listedNames([], 50)).toEqual([]);
   });
 });

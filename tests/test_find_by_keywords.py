@@ -104,6 +104,20 @@ class FindByKeywordsTests(unittest.TestCase):
         with_children = self.find("1723", collection_id=parent["collection_id"], include_descendants=True)[0]
         self.assertEqual((with_children["count"], self.names(with_children)), (2, ["B0001723.JPG", "B0011723.JPG"]))
 
+    def test_the_other_conditions_narrow_what_a_keyword_counts(self):
+        # What the grid shows is the list inside the other filters: the counts
+        # say the same, in the library and in a folder.
+        folder = create_collection(self.connection, "Trip")
+        add_collection_items(self.connection, folder["collection_id"], ["image_B0011723", "image_B0001723"])
+        self.connection.execute("UPDATE assets SET app_rating = 4 WHERE asset_id = 'image_B0001723'")
+        self.connection.execute("UPDATE assets SET app_rating = 0 WHERE asset_id = 'image_B0011723'")
+        for place in ({}, {"collection_id": folder["collection_id"]}):
+            with self.subTest(place=place):
+                self.assertEqual(self.find("1723", **place)[0]["count"], 2)
+                rated = self.find("1723", filters={"rating_min": 4}, **place)[0]
+                self.assertEqual((rated["count"], self.names(rated)), (1, ["B0001723.JPG"]))
+                self.assertEqual(self.find("1723", filters={"annotated": "with"}, **place)[0]["count"], 0)
+
     def test_a_photo_answers_to_its_raws_name_too(self):
         # The JPEG was renamed on export; the client reads the number off the RAW.
         raw_path = self.root / "A7R05521.ARW"

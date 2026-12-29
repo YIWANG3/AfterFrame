@@ -3,7 +3,7 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launchApp, closeApp, galleryCards, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, callToolOk, importAndWait, atWindowSize } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 const { directory } = require("../electron/semanticModel");
 
@@ -25,7 +25,17 @@ async function pick(app, w, folder) {
   await model.getByRole("button", { name: "Import folder…", exact: true }).click();
 }
 
-test("strong matches can be empty and the wider search remains available", async () => {
+const box = (w) => w.locator("[data-toolbar-search]");
+const words = (w) => w.getByTestId("search-section-words");
+const pictures = (w) => w.getByTestId("search-section-pictures");
+// Enter in the search box, and the photos that look like it.
+async function look(w, text) {
+  await box(w).fill(text);
+  await box(w).press("Enter");
+  await expect(w.getByTestId("search-busy")).toHaveCount(0, { timeout: 30_000 });
+}
+
+test("strong matches show first, and the nearest there are when there is none", async () => {
   test.skip(!weights, "Supply the optional model folder to run real offline inference.");
   test.setTimeout(120_000);
   const { app, window: w, userDataDir } = await launchApp({ testName: "semantic-strong" });
@@ -34,39 +44,26 @@ test("strong matches can be empty and the wider search remains available", async
     await settings(w);
     await pick(app, w, weights);
     await w.keyboard.press("Escape");
-    const open = w.getByTestId("semantic-open");
-    const dialog = w.getByTestId("semantic-dialog");
-    const input = dialog.getByRole("textbox");
-    const toggle = dialog.getByRole("checkbox", { name: "Only show strong matches" });
-    await open.click();
-    await expect(toggle).not.toBeChecked();
-    await toggle.check();
-    await input.fill("梵高自画像");
-    await input.press("Enter");
-    await expect(dialog.getByTestId("search-preparation")).toContainText("Prepare 13 photos in this library");
-    expect((await w.evaluate(() => window.mediaWorkspace.semanticStatus(true))).job.active).toBe(false);
-    await w.keyboard.press("Escape");
-    await settings(w);
+    // Installed, but nothing is prepared: one line that leads to where it is.
+    await box(w).fill("梵高自画像");
+    await expect(w.getByTestId("search-set-up")).toContainText("No photos are ready");
+    await box(w).press("Enter");
+    await expect(w.getByTestId("search-busy")).toHaveCount(0);
+    await w.getByTestId("search-set-up").click();
     await w.getByRole("button", { name: "Build index" }).click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
     await w.keyboard.press("Escape");
-    await open.click();
-    await toggle.check();
-    await input.fill("梵高自画像");
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches", { timeout: 30_000 });
+    await look(w, "梵高自画像");
+    await expect(pictures(w)).toBeVisible();
     await expect(galleryCards(w)).toHaveCount(1);
     await expect(galleryCards(w).first()).toContainText("B0016108");
-    await open.click();
-    await expect(toggle).toBeChecked();
-    await input.fill("snowy mountains over a lake");
-    await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No strong matches", { timeout: 30_000 });
+    await w.getByTestId("search-weaker").click();
+    await expect(galleryCards(w)).toHaveCount(13);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await expect(w.getByTestId("search-weaker")).toHaveCount(0);
+    await look(w, "snowy mountains over a lake");
+    await expect(pictures(w)).toContainText("No strong matches. These are the closest.");
     if (shot) await w.screenshot({ path: path.join(shot, "relevance.png") });
-    await toggle.uncheck();
-    await expect(dialog.getByRole("alert")).toHaveCount(0);
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
     await expect(galleryCards(w)).toHaveCount(13);
   } finally {
     await closeApp(app, userDataDir);
@@ -86,13 +83,10 @@ test("conversational descriptions keep the user's wording and find the same subj
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
     await w.keyboard.press("Escape");
     const request = "Could you please show me all my pictures of a self portrait of Van Gogh?";
-    await w.getByTestId("semantic-open").click();
-    const dialog = w.getByTestId("semantic-dialog");
-    await dialog.getByRole("checkbox", { name: "Only show strong matches" }).check();
-    await dialog.getByRole("textbox").fill(request);
-    await dialog.getByRole("textbox").press("Enter");
-    await expect(w.getByTestId("gallery-title")).toHaveText("“" + request + "”", { timeout: 30_000 });
-    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches");
+    await look(w, request);
+    await expect(pictures(w)).toBeVisible();
+    await expect(box(w)).toHaveValue(request);
+    await expect(pictures(w)).not.toContainText("No strong matches");
     await expect(galleryCards(w).first()).toContainText("B0016108");
     const rank = async (semantic) => {
       const result = await callToolOk(mcpPort, "search_assets", { semantic });
@@ -112,12 +106,9 @@ test("conversational descriptions keep the user's wording and find the same subj
     await w.getByRole("button", { name: "Update index" }).click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 14 of 14", { timeout: 45_000 });
     await w.keyboard.press("Escape");
-    await w.getByTestId("semantic-open").click();
-    await dialog.getByRole("checkbox", { name: "Only show strong matches" }).check();
-    await dialog.getByRole("textbox").fill("能不能帮我找一下图库里所有海上的浮标的照片？");
-    await dialog.getByRole("textbox").press("Enter");
-    await expect(galleryCards(w).first()).toContainText("buoy", { timeout: 30_000 });
-    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches");
+    await look(w, "能不能帮我找一下图库里所有海上的浮标的照片？");
+    await expect(galleryCards(w).first()).toContainText("buoy");
+    await expect(pictures(w)).not.toContainText("No strong matches");
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -142,8 +133,10 @@ test("keyword search still works with no model and a failed or cancelled offline
     }
     expect(fs.existsSync(directory(userDataDir))).toBe(false);
     await w.keyboard.press("Escape");
-    await expect(w.getByTestId("semantic-open")).toHaveCount(status.available ? 1 : 0);
-    await w.locator("[data-toolbar-search]").fill("B0016108");
+    await box(w).fill("B0016108");
+    await expect(w.getByTestId("search-set-up")).toHaveCount(status.available ? 1 : 0);
+    await box(w).press("Enter");
+    await expect(w.getByTestId("search-busy")).toHaveCount(0);
     await expect(galleryCards(w)).toHaveCount(1);
     await expect(galleryCards(w).first()).toContainText("B0016108");
     expect(sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT count(*) FROM jobs WHERE job_type='semantic'")).toBe("0");
@@ -152,7 +145,7 @@ test("keyword search still works with no model and a failed or cancelled offline
   }
 });
 
-test("description filters narrow the index and can be bypassed or used without a scene", async () => {
+test("the conditions in a description become filters that can be taken off", async () => {
   test.skip(!weights, "Supply the optional model folder to run real offline inference.");
   test.setTimeout(120_000);
   const { app, window: w, userDataDir } = await launchApp({
@@ -170,43 +163,41 @@ test("description filters narrow the index and can be bypassed or used without a
     await w.getByRole("button", { name: "Build index" }).click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
     await w.keyboard.press("Escape");
-    await w.locator("[data-toolbar-search]").fill("red");
-    await expect(galleryCards(w)).toHaveCount(1);
-    await expect(galleryCards(w).first()).not.toContainText("IMG_0695");
-    await w.getByTestId("semantic-open").click();
-    const dialog = w.getByTestId("semantic-dialog");
-    const input = dialog.getByRole("textbox");
-    const toggle = dialog.getByRole("checkbox", { name: "Apply recognized filters" });
-    // The camera isn't in the narrowed view. It still belongs to the library.
-    await input.fill("用哈苏 Fixture X2D拍的照片");
-    await expect(dialog.getByTestId("semantic-filters")).toContainText("Fixture X2D");
-    await expect(dialog).toContainText("newest first");
-    await input.fill("2025年用哈苏拍的四星以上的蓝色夜空下的铁塔");
-    await expect(dialog).toContainText("Scene · 蓝色夜空下的铁塔");
-    await expect(dialog).toContainText("≥4★");
-    await toggle.uncheck();
-    await expect(dialog).not.toContainText("≥4★");
-    await toggle.check();
+    const bar = w.locator("[data-filter-bar]");
+    await look(w, "2025年用哈苏拍的四星以上的蓝色夜空下的铁塔");
+    // What is left of the text is what the pictures were compared with.
+    await expect(box(w)).toHaveValue("蓝色夜空下的铁塔");
+    await expect(bar).toContainText("2025");
     if (shot) await w.screenshot({ path: path.join(shot, "language.png") });
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
-    // The fixture already includes a newer five-star Hasselblad photo of a framed portrait.
-    await expect(galleryCards(w)).toHaveCount(2);
+    // The fixture's other five-star Hasselblad photo is of a framed portrait:
+    // inside the conditions, but not what was described.
+    await expect(galleryCards(w)).toHaveCount(1);
     await expect(galleryCards(w).first()).toContainText("IMG_0695");
-    await expect(galleryCards(w).last()).toContainText("B0016108");
-    await w.getByTestId("semantic-open").click();
-    await input.fill("in 1991 rated 5 stars");
-    await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No photos match");
-    await input.fill("Could you please show me all my photos from 2025?");
-    await expect(dialog).toContainText("newest first");
-    await input.fill("Photos shot on a Hasselblad in 2025 rated 5 stars");
-    await expect(dialog).toContainText("newest first");
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first");
+    await w.getByTestId("search-weaker").click();
     await expect(galleryCards(w)).toHaveCount(2);
-    await expect(galleryCards(w).first()).toContainText("B0016108");
-    await expect(galleryCards(w).last()).toContainText("IMG_0695");
+    await expect(galleryCards(w).last()).toContainText("B0016108");
+    // Take them all off: the same words again, in the whole library. The
+    // text goes with them only when the user clears it.
+    await w.getByTitle("Rating ≥ 4").click();
+    await expect(box(w)).toHaveValue("蓝色夜空下的铁塔");
+    await expect(w.getByTestId("search-busy")).toHaveCount(0, { timeout: 30_000 });
+    await expect(galleryCards(w).first()).toContainText("IMG_0695");
+    await w.locator("[data-filter-actions]").getByRole("button", { name: /^Clear/ }).click();
+    await expect(box(w)).toHaveValue("");
+    await expect(galleryCards(w)).toHaveCount(14);
+
+    // Conditions and no scene: the filters answer alone.
+    await box(w).fill("Photos shot on a Hasselblad in 2025 rated 5 stars");
+    await box(w).press("Enter");
+    await expect(galleryCards(w)).toHaveCount(2);
+    await expect(box(w)).toHaveValue("");
+    await expect(pictures(w)).toHaveCount(0);
+    await expect(bar).toContainText("2025");
+    await w.locator("[data-filter-actions]").getByRole("button", { name: /^Clear/ }).click();
+    await box(w).fill("in 1991 rated 5 stars");
+    await box(w).press("Enter");
+    await expect(bar).toContainText("1991");
+    await expect(galleryCards(w)).toHaveCount(0);
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -218,39 +209,38 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
   const ctx = await launchApp({ testName: "semantic-offline" });
   const { app, window: w, catalogDir, userDataDir } = ctx;
   const db = path.join(catalogDir, "catalog.sqlite3");
-  const open = w.getByTestId("semantic-open");
-  const dialog = w.getByTestId("semantic-dialog");
   const button = (name) => w.getByRole("button", { name, exact: true });
   try {
     await expect(galleryCards(w).first()).toBeVisible();
     await settings(w);
     await pick(app, w, weights);
     await expect(w.getByTestId("semantic-model")).toContainText("Installed");
-    await w.keyboard.press("Escape");
-    await open.click();
-    await dialog.getByRole("textbox").fill("海狮");
-    await dialog.getByRole("textbox").press("Enter");
-    await expect(dialog.getByTestId("search-preparation")).toContainText("Prepare 13 photos in this library");
+    // Installing the model never starts reading the library by itself.
     expect((await w.evaluate(() => window.mediaWorkspace.semanticStatus(true))).job.active).toBe(false);
-    await w.keyboard.press("Escape");
-    await settings(w);
     await button("Build index").click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
     await expect(button("Update index")).toBeDisabled();
     if (shot) await w.screenshot({ path: path.join(shot, "semantic-settings.png") });
     await w.keyboard.press("Escape");
-    const keyword = w.locator("[data-toolbar-search]");
+    const keyword = box(w);
     await keyword.fill("red");
     await expect(galleryCards(w)).toHaveCount(1);
-    await open.click();
-    const input = dialog.getByRole("textbox");
-    await input.fill("蓝色夜空下的铁塔");
-    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
-    await expect(dialog.getByRole("button", { name: "Search" })).toBeEnabled();
+    await expect(w.getByTestId("search-pictures")).toBeVisible();
+    // Enter that only ends a Chinese input method's word is not a search.
+    await keyword.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    await expect(w.getByTestId("search-busy")).toHaveCount(0);
     if (shot) await w.screenshot({ path: path.join(shot, "semantic-search.png") });
-    await input.press("Enter");
-    await expect(w.getByTestId("gallery-title")).toHaveText("“蓝色夜空下的铁塔”", { timeout: 30_000 });
-    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning");
+    await look(w, "red");
+    // The photo with the word first, then the ones that look it.
+    await expect(words(w)).toContainText("Text matches");
+    await expect(pictures(w)).toContainText("Similar pictures");
+    await expect(galleryCards(w).first()).toContainText("001-red");
+    expect((await words(w).boundingBox()).y).toBeLessThan((await galleryCards(w).first().boundingBox()).y);
+    expect((await galleryCards(w).first().boundingBox()).y).toBeLessThan((await pictures(w).boundingBox()).y);
+    await look(w, "蓝色夜空下的铁塔");
+    await expect(words(w)).toHaveCount(0);
+    await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
+    await expect(keyword).toHaveValue("蓝色夜空下的铁塔");
     await expect(galleryCards(w).first()).toContainText("IMG_0695");
     await expect(w.getByTestId("reference-thumbnail")).toHaveCount(0);
     if (shot) {
@@ -259,6 +249,12 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
         await w.screenshot({ path: path.join(shot, "semantic-" + theme + ".png") });
       }
     }
+    // Typing on is the keyword search again; so is one step back.
+    await keyword.fill("red");
+    await expect(pictures(w)).toHaveCount(0);
+    await expect(galleryCards(w)).toHaveCount(1);
+    await look(w, "red");
+    await expect(pictures(w)).toBeVisible();
     await button("Back to previous search").click();
     await expect(keyword).toHaveValue("red");
     await expect(galleryCards(w)).toHaveCount(1);
@@ -281,10 +277,9 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
     await expect(w.getByTestId("semantic-index")).toHaveCount(0);
     expect(sqlite(db, "SELECT count(*) FROM asset_semantic")).toBe("0");
     await w.keyboard.press("Escape");
-    await open.click();
-    await expect(dialog.getByTestId("search-preparation")).toContainText("191 MB");
-    await w.keyboard.press("Escape");
     await expect(keyword).toHaveValue("red");
+    await keyword.click();
+    await expect(w.getByTestId("search-set-up")).toContainText("isn’t set up");
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -359,11 +354,8 @@ test("a standalone RAW with a thumbnail is eligible even with its original offli
     await w.getByRole("button", { name: "Build index", exact: true }).click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 1 of 1", { timeout: 40_000 });
     await w.keyboard.press("Escape");
-    await w.getByTestId("semantic-open").click();
-    const input = w.getByTestId("semantic-dialog").getByRole("textbox");
-    await input.fill("月亮");
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
+    await look(w, "月亮");
+    await expect(pictures(w)).toBeVisible();
     await expect(galleryCards(w).first()).toContainText("alone");
     expect(sqlite(path.join(catalogDir, "catalog.sqlite3"),
       "SELECT COUNT(*) FROM preview_entries WHERE kind='preview-hd'")).toBe("0");
@@ -400,318 +392,202 @@ test("current view and MCP rank within the scope before taking the nearest 100",
     expect(global.assets.some((a) => a.stem === "001-red")).toBe(false);
     const scoped = await callToolOk(ctx.mcpPort, "search_assets", { semantic, query: "001-red" });
     expect(scoped.assets.map((a) => a.stem)).toEqual(["001-red"]);
-    const keyword = w.locator("[data-toolbar-search]");
-    await keyword.fill("001-red");
+    // The box looks in the place on screen, as its keywords do, and says so
+    // with a way out: all of the library.
+    await w.evaluate(async () => {
+      const bridge = window.mediaWorkspace;
+      const one = await bridge.createCollection("One photo", "manual");
+      const [red] = await bridge.browseImages({ search: "001-red" });
+      await bridge.collectionAddItems(one.collection_id, [red.asset_id]);
+    });
+    await w.getByRole("button", { name: "Refresh" }).first().click();
+    await w.getByRole("button", { name: /^One photo/ }).click();
     await expect(galleryCards(w)).toHaveCount(1);
-    await w.getByTestId("semantic-open").click();
-    const dialog = w.getByTestId("semantic-dialog");
-    const within = dialog.getByRole("checkbox", { name: "Search only in the current view" });
-    await expect(within).not.toBeChecked();
-    await within.check();
-    await dialog.getByRole("textbox").fill(semantic);
-    if (shot) await w.screenshot({ path: path.join(shot, "scope.png") });
-    await dialog.getByRole("button", { name: "Search" }).click();
-    await expect(w.getByTestId("reference-ranking")).toBeVisible({ timeout: 30_000 });
+    await look(w, semantic);
+    await expect(w.getByTestId("gallery-title")).toHaveText("One photo");
     await expect(galleryCards(w)).toHaveCount(1);
     await expect(galleryCards(w).first()).toContainText("001-red");
+    if (shot) await w.screenshot({ path: path.join(shot, "scope.png") });
+    await w.getByTestId("search-everywhere").click();
+    await expect(w.getByTestId("gallery-title")).toHaveText("All Assets", { timeout: 30_000 });
+    await expect(galleryCards(w).first()).toContainText(/IMG_0695|towercopy/);
+    await expect(pictures(w)).toContainText("100");
+    await expect(w.getByTestId("search-everywhere")).toHaveCount(0);
     await w.getByRole("button", { name: "Back to previous search" }).click();
-    await expect(keyword).toHaveValue("001-red");
+    await expect(w.getByTestId("gallery-title")).toHaveText("One photo");
+    await expect(box(w)).toHaveValue(semantic);
   } finally {
     await closeApp(app, userDataDir);
   }
 });
 
-test("automatic indexing, current view, description filters and strong matches work together", async () => {
-  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
-  test.setTimeout(120_000);
-  const { app, window: w, userDataDir } = await launchApp({ testName: "semantic-integrated" });
+// The box around the visual search, with the search itself stubbed: no
+// runtime, no weights and no network needed.
+async function stubSearch(app, w, catalogPath, answers) {
+  await app.evaluate(({ ipcMain }, { catalogPath, answers }) => {
+    const state = globalThis.search = { calls: [], cancelled: [], answers, held: {}, info: {
+      catalogPath, available: true, installed: true, present: true, indexed: 5, total: 13, job: {},
+    } };
+    const handle = (channel, handler) => {
+      ipcMain.removeHandler("workspace:" + channel);
+      ipcMain.handle("workspace:" + channel, handler);
+    };
+    handle("semantic-status", () => state.info);
+    handle("cancel-semantic", (_, id) => { state.cancelled.push(id); });
+    handle("semantic-search", async (_, { query, scope }) => {
+      state.calls.push({ query, scope });
+      if (state.hold) await new Promise((resolve) => { state.held[query] = resolve; });
+      if (state.fail) throw new Error("no");
+      return { hasIndex: true, ids: [], strong: 0, ...state.answers[query] };
+    });
+  }, { catalogPath, answers });
+  await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+}
+
+test("words and pictures are two runs of one page: narrowed, widened and left from the box", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-both" });
   try {
     await expect(galleryCards(w).first()).toBeVisible();
-    await settings(w);
-    await pick(app, w, weights);
-    await w.getByTestId("semantic-auto").getByRole("switch").click();
-    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
-    await w.keyboard.press("Escape");
-    const keyword = w.locator("[data-toolbar-search]");
-    await keyword.fill("B0016108");
+    const id = (stem) => sqlite(path.join(catalogDir, "catalog.sqlite3"), `SELECT asset_id FROM assets WHERE stem LIKE '${stem}%' LIMIT 1`);
+    const [red, orange, tower, painting] = ["001-red", "002-orange", "IMG_0695", "B0016108"].map(id);
+    const set = (values) => app.evaluate((_, data) => { Object.assign(globalThis.search, data); }, values);
+    const calls = () => app.evaluate(() => globalThis.search.calls);
+    const order = () => galleryCards(w).evaluateAll((cards) => cards.map((card) => card.dataset.assetId));
+    await stubSearch(app, w, catalogDir, {
+      red: { ids: [red, orange, tower, painting], strong: 2 },
+      sunset: { ids: [tower, painting], strong: 0 },
+    });
+
+    await box(w).fill("red");
+    await expect(w.getByTestId("search-prepared")).toHaveText("5 / 13 photos ready");
     await expect(galleryCards(w)).toHaveCount(1);
-    const open = w.getByTestId("semantic-open");
-    await open.click();
-    const dialog = w.getByTestId("semantic-dialog");
-    const within = dialog.getByRole("checkbox", { name: "Search only in the current view" });
-    const strong = dialog.getByRole("checkbox", { name: "Only show strong matches" });
-    const input = dialog.getByRole("textbox");
-    await within.check();
-    await input.fill("2025年用佳能拍的五星照片");
-    await expect(strong).toHaveCount(0);
-    await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No photos match these filters. Try widening the search", { timeout: 30_000 });
-    await input.fill("2025年用佳能拍的五星城市天际线");
-    await strong.check();
-    await input.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("No strong matches in this selection", { timeout: 30_000 });
-    await input.fill("2025年用哈苏拍的四星以上的梵高自画像");
-    await expect(dialog).toContainText("Scene · 梵高自画像");
-    await expect(strong).toBeChecked();
-    if (shot) await w.screenshot({ path: path.join(shot, "combined.png") });
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches", { timeout: 30_000 });
-    await expect(galleryCards(w)).toHaveCount(1);
-    await expect(galleryCards(w).first()).toContainText("B0016108");
-    await w.getByRole("button", { name: "Back to previous search" }).click();
-    await expect(keyword).toHaveValue("B0016108");
-    await open.click();
-    await input.fill("2025年用佳能拍的五星照片");
-    await input.press("Enter");
-    await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first", { timeout: 30_000 });
-    await expect(galleryCards(w)).toHaveCount(1);
-    await expect(galleryCards(w).first()).toContainText("0Y1A6707");
+    await w.getByTestId("search-pictures").click();
+    // Found by the word and by its look: once, with the words.
+    await expect(pictures(w)).toBeVisible();
+    await expect.poll(order).toEqual([red, orange]);
+    await expect(words(w)).toContainText("1");
+    await expect(pictures(w)).toContainText("5 / 13 photos ready");
+    await expect(w.getByTestId("search-weaker")).toHaveText("Show 2 weaker matches");
+    await w.getByTestId("search-weaker").click();
+    await expect.poll(order).toEqual([red, orange, tower, painting]);
+    // Every layout has the lines; they stay clear of the photos.
+    // The Layout button is hidden in a toolbar of 640px or less: give it room.
+    await atWindowSize({ app, window: w }, [1440, 900], async () => {
+      for (const mode of ["tiles", "justified", "waterfall", "grid"]) {
+        await w.getByTestId("display-mode-trigger").click();
+        await w.getByTestId(`display-mode-${mode}`).click();
+        await expect.poll(order).toEqual([red, orange, tower, painting]);
+        expect((await words(w).boundingBox()).y).toBeLessThan((await pictures(w).boundingBox()).y);
+      }
+    });
+
+    // A filter searches again inside it; the text stays as it was.
+    await w.getByTitle("Rating ≥ 4").click();
+    await expect.poll(async () => (await calls()).at(-1)).toEqual({ query: "red", scope: { filters: { rating_min: 4 } } });
+    await expect(box(w)).toHaveValue("red");
+    await w.getByTitle("Rating ≥ 4").click();
+    await expect.poll(async () => (await calls()).length).toBe(3);
+
+    // Nothing but weak matches: shown, and said to be.
+    await look(w, "sunset");
+    await expect(words(w)).toHaveCount(0);
+    await expect(pictures(w)).toContainText("No strong matches. These are the closest.");
+    await expect.poll(order).toEqual([tower, painting]);
+    // Nothing at all: the page for no matches stays, with one line below the box.
+    await look(w, "zzz nothing");
+    await expect(w.getByTestId("search-error")).toContainText("Nothing found");
+    await expect(w.getByTestId("gallery-empty-search")).toBeVisible();
+
+    // A search still out is dropped by typing on, and by Escape.
+    await set({ hold: true });
+    await box(w).fill("red");
+    await box(w).press("Enter");
+    await expect(w.getByTestId("search-busy")).toBeVisible();
+    await box(w).fill("orange");
+    await expect(w.getByTestId("search-busy")).toHaveCount(0);
+    await box(w).press("Enter");
+    await expect(w.getByTestId("search-busy")).toBeVisible();
+    await box(w).press("Escape");
+    await expect(w.getByTestId("search-busy")).toHaveCount(0);
+    expect(await app.evaluate(() => globalThis.search.cancelled.length)).toBe(2);
+    await app.evaluate(() => { Object.values(globalThis.search.held).forEach((release) => release()); });
+    await expect.poll(order).toEqual([orange]);
+    await expect(pictures(w)).toHaveCount(0);
+    await set({ hold: false, fail: true });
+    await box(w).press("Enter");
+    await expect(w.getByTestId("search-error")).toContainText("Couldn’t search the pictures");
+    await expect.poll(order).toEqual([orange]);
   } finally {
     await closeApp(app, userDataDir);
   }
 });
 
-// Exercise the real gallery, search and consent dialog even in a build without
-// the optional runtime. No downloads or external requests leave the test.
-test("a keyword becomes a visual search only on confirmation, with retry and a single library job", async () => {
+test("without the model Enter stays a keyword search, and one line leads to its settings", async () => {
   const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-setup" });
   try {
     await expect(galleryCards(w).first()).toBeVisible();
-    const asset = sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT asset_id FROM assets WHERE stem LIKE 'IMG_0695%' LIMIT 1");
-    await app.evaluate(({ ipcMain }, { catalogPath, asset }) => {
-      const state = globalThis.searchSetup = { calls: [], info: {
-        catalogPath, available: true, installed: false, present: false, indexed: 0, total: 13, job: {},
-      } };
-      const handle = (channel, handler) => {
-        ipcMain.removeHandler("workspace:" + channel);
-        ipcMain.handle("workspace:" + channel, handler);
-      };
-      handle("semantic-status", () => state.info);
-      handle("semantic-action", async (_, { action, expectedTotal }) => {
-        state.calls.push(action);
-        if (action === "download") {
-          if (state.outcome === "full") throw new Error("ENOSPC");
-          if (state.outcome === "offline") throw new Error("Network offline");
-          if (state.outcome !== "success") {
-            state.info.progress = 0.3;
-            return new Promise((resolve) => { state.release = resolve; });
-          }
-          state.info.installed = state.info.present = true;
-          return { installed: true };
-        }
-        if (action === "cancel") {
-          state.info.progress = null;
-          state.release();
-        }
-        if (action === "index" && expectedTotal === 13) {
-          state.info.job = { jobId: "fixture-search", active: true };
-          state.info.indexed = 3;
-          return state.info.job;
-        }
-      });
-      handle("semantic-search", (_, args) => {
-        state.calls.push(args.query);
-        if (state.info.job.active) return new Promise((resolve) => {
-          state.endPartial = () => resolve({ hasIndex: true, ids: [] });
-        });
-        return { hasIndex: true, ids: [asset] };
-      });
-    }, { catalogPath: catalogDir, asset });
-    const calls = () => app.evaluate(() => globalThis.searchSetup.calls);
-    const refresh = () => w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
-    await refresh();
-    const input = w.locator("[data-toolbar-search]");
-    const query = "雪地里的小狗";
-    await input.fill(query);
-    await expect(galleryCards(w)).toHaveCount(0);
-    await w.getByTestId("semantic-suggestion").click();
-    const dialog = w.getByTestId("semantic-dialog");
-    const setup = dialog.getByTestId("search-preparation");
-    const download = setup.getByRole("button", { name: "Download and prepare" });
-    await expect(dialog.getByRole("textbox")).toHaveValue(query);
-    await expect(setup).toContainText("191 MB");
-    await expect(setup).toContainText("Prepare 13 photos in this library");
-    await expect(setup).toContainText("No photos are uploaded");
-    await expect(setup).toContainText("won’t turn on automatic updates");
-    await dialog.getByRole("textbox").press("Enter");
-    expect(await calls()).toEqual([]);
-    if (shot) {
-      await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
-      await expect(setup).toContainText("只在本机分析");
-      for (const theme of ["light", "dark"]) {
-        await w.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-        await w.screenshot({ path: path.join(shot, "prepare-" + theme + ".png"), animations: "disabled" });
-      }
-      await w.evaluate(() => window.__afterframeTest.setLocale("en"));
-    }
-    await download.click();
-    await expect(setup).toContainText("30%");
-    await setup.getByRole("button", { name: "Cancel" }).click();
-    await expect(download).toBeVisible();
-    expect(await calls()).toEqual(["download", "cancel"]);
-    for (const [outcome, message] of [["full", "Not enough disk space"], ["offline", "Check your connection"]]) {
-      await app.evaluate((_, value) => { globalThis.searchSetup.outcome = value; }, outcome);
-      await download.click();
-      await expect(setup.getByRole("alert")).toContainText(message);
-      await expect(dialog.getByRole("textbox")).toHaveValue(query);
-    }
-    await app.evaluate(() => { globalThis.searchSetup.outcome = "success"; });
-    await download.click();
-    await expect(setup).toContainText("3 of 13");
-    await expect(dialog.getByRole("button", { name: "Search ready photos" })).toBeEnabled();
-    await expect(download).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Search ready photos" }).click();
-    await expect.poll(() => app.evaluate(() => !!globalThis.searchSetup.endPartial)).toBe(true);
-    // A stale terminal snapshot cannot consume the job we just started.
-    await app.evaluate(() => {
-      globalThis.searchSetup.info.job = { jobId: "old", status: "cancelled", active: false };
-    });
-    await refresh();
-    await expect(setup).toContainText("Prepare 10 photos in this library");
-    await expect(setup.getByRole("alert")).toHaveCount(0);
-    await app.evaluate(() => {
-      const { info } = globalThis.searchSetup;
-      info.job = { jobId: "fixture-search", active: false, status: "succeeded" };
-      info.indexed = 13;
-    });
-    await refresh();
-    await expect(setup).toHaveCount(0);
-    await app.evaluate(() => globalThis.searchSetup.endPartial());
-    await expect(w.getByTestId("gallery-title")).toHaveText("“" + query + "”");
-    await expect(galleryCards(w).first()).toContainText("IMG_0695");
-    await w.getByRole("button", { name: "Back to previous search" }).click();
-    await expect(input).toHaveValue(query);
-    expect(await calls()).toEqual(["download", "cancel", "download", "download", "download", "index", query, query]);
+    await stubSearch(app, w, catalogDir, {});
+    await app.evaluate(() => { Object.assign(globalThis.search.info, { installed: false, present: false, indexed: 0 }); });
+    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    await box(w).fill("red");
+    await expect(w.getByTestId("search-set-up")).toContainText("Picture search isn’t set up");
+    await box(w).press("Enter");
+    await expect(galleryCards(w)).toHaveCount(1);
+    expect(await app.evaluate(() => globalThis.search.calls)).toEqual([]);
+    // Enter leaves the line where it is: it is the answer.
+    await w.getByTestId("search-set-up").click();
+    await expect(w.getByTestId("semantic-model")).toBeVisible();
   } finally {
     await closeApp(app, userDataDir);
   }
 });
 
-test("missing previews don't invite a download, incomplete files need confirmation and stopping keeps ready photos", async () => {
-  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-recovery" });
+// The rows and the line for an error lie over the filter bar, where a search
+// just typed can be saved: that button stays in reach of the pointer.
+test("in a small window nothing that drops from the box covers Save as smart collection", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-small" });
   try {
     await expect(galleryCards(w).first()).toBeVisible();
-    await app.evaluate(({ ipcMain }, catalogPath) => {
-      const info = globalThis.recovery = { catalogPath, available: true, total: 0, indexed: 0, waitingForPreview: 1, calls: [] };
-      ipcMain.removeHandler("workspace:semantic-status");
-      ipcMain.handle("workspace:semantic-status", () => info);
-      ipcMain.removeHandler("workspace:semantic-action");
-      ipcMain.handle("workspace:semantic-action", (_, { action, jobId }) => {
-        info.calls.push(action);
-        if (action === "remove-incomplete") info.present = false;
-        if (action === "stop" && jobId === "partial") info.job = { active: false, status: "cancelled" };
-      });
-    }, catalogDir);
-    const update = async (values) => {
-      await app.evaluate((_, data) => { Object.assign(globalThis.recovery, data); }, values);
+    const save = w.locator("[data-filter-actions]").getByRole("button", { name: /^(Save as smart collection|存为智能合集)$/ });
+    // Save can be clicked, and no words of `drop` are cut off at its side.
+    const clear = async (drop) => {
+      await expect(drop).toBeVisible();
+      await save.click({ trial: true, timeout: 5_000 });
+      expect(await drop.evaluate((el) => {
+        const { right } = el.getBoundingClientRect();
+        return [...el.querySelectorAll("span")].filter((part) => part.getBoundingClientRect().right > right || part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent);
+      })).toEqual([]);
+    };
+    const rows = w.getByTestId("search-suggestions");
+    const setUp = async (info) => {
+      await app.evaluate((_, values) => { Object.assign(globalThis.search.info, values); }, info);
       await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
     };
-    await update({});
-    await w.getByTestId("semantic-open").click();
-    const panel = w.getByTestId("search-preparation");
-    await expect(panel).toContainText("1 RAW photo is waiting for a thumbnail");
-    await expect(panel.getByRole("button", { name: /Download/ })).toHaveCount(0);
-    await update({ total: 4, waitingForPreview: 0, present: true });
-    const remove = panel.getByRole("button", { name: "Remove incomplete files" });
-    await remove.click();
-    await expect(panel).toContainText("all libraries on this device");
-    await panel.getByRole("button", { name: "Cancel" }).click();
-    expect(await app.evaluate(() => globalThis.recovery.calls)).toEqual([]);
-    await remove.click();
-    await remove.click();
-    await expect(panel.getByRole("button", { name: "Use offline files…" })).toBeEnabled();
-    await update({ present: true, installed: true, indexed: 2, job: { active: true, jobId: "partial" } });
-    await panel.getByRole("button", { name: "Stop" }).click();
-    await expect(panel).toContainText("Prepare 2 photos in this library");
-    await expect(panel).not.toContainText("191 MB");
-    expect(await app.evaluate(() => globalThis.recovery.calls)).toEqual(["remove-incomplete", "stop"]);
-  } finally {
-    await closeApp(app, userDataDir);
-  }
-});
-
-test("an offline restore searches the latest description and choices when the library is already prepared", async () => {
-  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-restore" });
-  try {
-    await expect(galleryCards(w).first()).toBeVisible();
-    await app.evaluate(({ ipcMain }, catalogPath) => {
-      const restore = globalThis.restore = { catalogPath, available: true, installed: false, indexed: 13, total: 13, job: {} };
-      for (const key of ["status", "action", "search"]) ipcMain.removeHandler("workspace:semantic-" + key);
-      ipcMain.handle("workspace:semantic-status", () => ({ ...restore, release: undefined }));
-      ipcMain.handle("workspace:semantic-action", async (_, { action }) => {
-        if (action === "import") {
-          await new Promise((resolve) => { restore.release = resolve; });
-          restore.installed = true;
-          return { installed: true };
-        }
-        if (action === "index") return { ready: true };
+    await stubSearch(app, w, catalogDir, {});
+    await setUp({ installed: false, present: false, indexed: 0 });
+    for (const locale of ["en", "zh-CN"]) {
+      await w.evaluate((lang) => window.__afterframeTest.setLocale(lang), locale);
+      for (const size of [[1024, 684], [1200, 760]]) {
+        await atWindowSize({ app, window: w }, size, async () => {
+          await box(w).fill("red");
+          await expect(w.getByTestId("search-set-up")).toBeVisible();
+          await clear(rows);
+          await box(w).fill("");
+        });
+      }
+    }
+    await setUp({ installed: true, present: true, indexed: 5 });
+    for (const locale of ["zh-CN", "en"]) {
+      await w.evaluate((lang) => window.__afterframeTest.setLocale(lang), locale);
+      await atWindowSize({ app, window: w }, [1024, 684], async () => {
+        await box(w).fill("red");
+        await expect(w.getByTestId("search-prepared")).toBeVisible();
+        await clear(rows);
+        await look(w, "zzz nothing");
+        await clear(w.getByTestId("search-error"));
+        await box(w).fill("");
       });
-      ipcMain.handle("workspace:semantic-search", (_, { query, scope }) => {
-        restore.query = query;
-        restore.strong = scope?.strongOnly;
-        return { ids: [], hasIndex: true, scored: true };
-      });
-    }, catalogDir);
-    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
-    await w.locator("[data-toolbar-search]").fill("first query");
-    await w.getByTestId("semantic-suggestion").click();
-    const dialog = w.getByTestId("semantic-dialog");
-    await dialog.getByRole("button", { name: "Use offline files…" }).click();
-    await expect(dialog).toContainText("Checking offline files");
-    await dialog.getByRole("textbox").fill("snowy mountains");
-    await dialog.getByRole("checkbox", { name: "Only show strong matches" }).check();
-    await app.evaluate(() => globalThis.restore.release());
-    await expect(dialog.getByRole("alert")).toContainText("No strong matches");
-    expect(await app.evaluate(() => [globalThis.restore.query, globalThis.restore.strong])).toEqual(["snowy mountains", true]);
-  } finally {
-    await closeApp(app, userDataDir);
-  }
-});
-
-test("switching libraries while downloading drops the old search and requires fresh consent", async () => {
-  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-switch" });
-  try {
-    await expect(galleryCards(w).first()).toBeVisible();
-    const other = path.join(userDataDir, "Second.afcatalog");
-    fs.mkdirSync(other);
-    sqlite(path.join(catalogDir, "catalog.sqlite3"), `VACUUM INTO '${path.join(other, "catalog.sqlite3").replaceAll("'", "''")}'`);
-    await app.evaluate(({ ipcMain }, other) => {
-      const status = ipcMain._invokeHandlers.get("workspace:semantic-status");
-      const state = globalThis.switchSearch = { calls: [] };
-      ipcMain.removeHandler("workspace:pick-catalog");
-      ipcMain.handle("workspace:pick-catalog", () => other);
-      ipcMain.removeHandler("workspace:semantic-status");
-      ipcMain.handle("workspace:semantic-status", async (e, counts) => {
-        const info = await status(e, counts);
-        return { ...info, available: true, present: !!state.installed, installed: !!state.installed };
-      });
-      ipcMain.removeHandler("workspace:semantic-action");
-      ipcMain.handle("workspace:semantic-action", async (_, { action, catalogPath }) => {
-        state.calls.push([action, catalogPath]);
-        if (action === "download") {
-          await new Promise((resolve) => { state.release = resolve; });
-          state.installed = true;
-          return { installed: true };
-        }
-      });
-    }, other);
-    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
-    await w.getByTestId("semantic-open").click();
-    const dialog = w.getByTestId("semantic-dialog");
-    await dialog.getByRole("textbox").fill("old library");
-    await dialog.getByRole("button", { name: "Download and prepare" }).click();
-    await expect(dialog).toContainText("Downloading");
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:open"));
-    await expect(dialog).toHaveCount(0);
-    await expect.poll(() => w.evaluate(async () => (await window.mediaWorkspace.getInfo()).catalogPath)).toBe(other);
-    // Even a transfer completing too late to cancel must never start a job in B.
-    await app.evaluate(() => globalThis.switchSearch.release());
-    await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
-    await w.getByTestId("semantic-open").click();
-    await expect(dialog.getByRole("textbox")).toHaveValue("");
-    await expect(dialog.getByRole("button", { name: "Prepare photos" })).toBeEnabled();
-    await expect(dialog).not.toContainText("191 MB");
-    expect(await app.evaluate(() => globalThis.switchSearch.calls)).toEqual([["download", catalogDir], ["cancel", catalogDir]]);
+    }
   } finally {
     await closeApp(app, userDataDir);
   }

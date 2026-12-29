@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { contactLayout, groupRuns, LABEL_WIDTH } from "./contactLayout";
 import {
-  CAPTION_HEIGHT, GAP, VIEW_PADDING,
-  buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout,
+  CAPTION_HEIGHT, GAP, SECTION_FOOT, SECTION_HEAD, VIEW_PADDING,
+  buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout, stackSections,
 } from "./galleryLayout";
 
 const photo = (id, width, height, shape) => ({ asset_id: id, image_metadata: { width, height }, display_shape: shape });
@@ -137,5 +137,34 @@ describe("the width a hidden sidebar leaves", () => {
     expect(first.at(-1).left + first.at(-1).width).toBeCloseTo(narrow + gained - VIEW_PADDING * 2, 0);
     for (let i = 1; i < after.rowTops.length; i += 1) expect(after.rowTops[i]).toBeGreaterThanOrEqual(after.rowBottoms[i - 1]);
     expect(after.containerHeight).toBeGreaterThanOrEqual(after.rowBottoms.at(-1));
+  });
+});
+
+describe("runs of photos under lines of their own", () => {
+  const words = Array.from({ length: 3 }, (_, i) => landscape(`w${i}`));
+  const pictures = Array.from({ length: 7 }, (_, i) => (i % 2 ? portrait : landscape)(`p${i}`));
+
+  it.each([["grid", buildGalleryGridLayout], ["tiles", buildTileLayout], ["justified", buildJustifiedGalleryLayout], ["waterfall", buildWaterfallLayout]])(
+    "%s lays each run out below its line, in the items' order",
+    (_, build) => {
+      const { positions, lines, totalHeight } = stackSections(
+        [{ key: "words", items: words }, { key: "pictures", items: pictures, foot: true }], (items) => build(items, 900, 200));
+      expect(positions.map((entry) => entry.item.asset_id)).toEqual([...words, ...pictures].map((item) => item.asset_id));
+      const [first, second] = lines;
+      expect(first).toEqual({ key: "words", top: 0 });
+      const bottom = (entries) => Math.max(...entries.map((entry) => entry.top + (entry.imgHeight ?? entry.height)));
+      expect(Math.min(...positions.slice(0, 3).map((entry) => entry.top))).toBeGreaterThanOrEqual(SECTION_HEAD);
+      expect(second.top).toBeGreaterThanOrEqual(bottom(positions.slice(0, 3)));
+      expect(Math.min(...positions.slice(3).map((entry) => entry.top))).toBeGreaterThanOrEqual(second.top + SECTION_HEAD);
+      expect(second.foot).toBeGreaterThanOrEqual(bottom(positions.slice(3)));
+      expect(totalHeight).toBe(second.foot + SECTION_FOOT);
+    },
+  );
+
+  it("keeps the line of a run without photos", () => {
+    const { positions, lines, totalHeight } = stackSections([{ key: "pictures", items: [] }], () => { throw new Error("nothing to lay out"); });
+    expect(positions).toEqual([]);
+    expect(lines).toEqual([{ key: "pictures", top: 0 }]);
+    expect(totalHeight).toBe(SECTION_HEAD);
   });
 });

@@ -12,7 +12,7 @@ const { devPython } = require("../electron/sidecar/transport");
 const ORIGINAL = "image_1f9dab80c352819829ab31a8";
 const COPY = "image_lookalike_copy";
 let ctx, w, db, source;
-const modal = () => w.getByTestId("reference-dialog");
+const box = () => w.getByTestId("search-box");
 const back = () => w.getByRole("button", { name: "Back to previous search" });
 const query = () => w.locator("[data-toolbar-search]");
 const snapshot = () => sqlite(db, `
@@ -38,74 +38,67 @@ test.beforeAll(async () => {
 test.afterAll(async () => { if (ctx) await closeApp(ctx.app, ctx.userDataDir); });
 
 async function matches() {
-  await expect(modal().getByRole("alert")).toHaveCount(0);
   await expect(w.getByTestId("gallery-title")).toHaveText("Matches", { timeout: 50_000 });
   await expect.poll(() => w.getByTestId("reference-thumbnail").locator("img").evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
   await expect.poll(async () => galleryCards(w).evaluateAll((cards) =>
     cards.slice(0, 2).map((card) => card.dataset.assetId).sort())).toEqual([ORIGINAL, COPY].sort());
 }
 
-// Supply the browser's default paste action without consulting the host
-// clipboard. If the dialog swallows the shortcut, the paste will not fire.
-async function paste(copiedFile = null) {
-  await w.evaluate((data) => {
-    window.addEventListener("keydown", function onPasteShortcut(event) {
-      if (event.key.toLowerCase() !== "v") return;
-      window.removeEventListener("keydown", onPasteShortcut);
-      const prevented = event.defaultPrevented;
-      event.preventDefault();
-      if (prevented) return;
-      const dt = new DataTransfer();
-      if (data) dt.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "copied.jpg", { type: "image/jpeg" }));
-      event.target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
-    });
-  }, copiedFile);
-  await w.keyboard.press("ControlOrMeta+v");
+// The browser's default paste action, without consulting the host clipboard.
+async function paste({ file = null, text = "" } = {}) {
+  await query().focus();
+  await query().evaluate((input, data) => {
+    const dt = new DataTransfer();
+    if (data.file) dt.items.add(new File([Uint8Array.from(atob(data.file), (c) => c.charCodeAt(0))], "copied.jpg", { type: "image/jpeg" }));
+    if (data.text) dt.setData("text/plain", data.text);
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+  }, { file, text });
 }
 
-test("a rotated drop matches both exports, can be narrowed and returns to the prior search", async () => {
+test("a rotated drop on the box matches both exports, can be narrowed and returns to the prior search", async () => {
   test.setTimeout(90_000);
   const before = snapshot();
   const original = fs.readFileSync(source);
-  // Search has a single pill, with both buttons outside the typing area.
+  // One pill: the text, then the one button beside it.
   await expect(query()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  const overlap = await query().evaluate((input) => {
-    const area = input.getBoundingClientRect();
-    const textStart = area.left + parseFloat(getComputedStyle(input).paddingLeft);
-    const button = input.parentNode.querySelector('[data-testid="reference-open"]');
-    return button.getBoundingClientRect().right - textStart;
-  });
-  expect(overlap).toBeLessThanOrEqual(0);
   await query().fill("001-red");
   await expect(galleryCards(w)).toHaveCount(1);
-  await w.getByTestId("reference-open").click();
-  await expect(modal()).toBeVisible();
+  const [area, button] = [await query().boundingBox(), await w.getByTestId("reference-open").boundingBox()];
+  expect(button.x).toBeGreaterThanOrEqual(area.x + area.width);
+  await expect(w.locator(".toolbar-search > button:visible")).toHaveCount(2); // clear, image
+
   const rotated = await sharp(original).rotate(90).jpeg().toBuffer();
   const transfer = await w.evaluateHandle((data) => {
     const dt = new DataTransfer();
     dt.items.add(new File([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], "outside.jpg", { type: "image/jpeg" }));
     return dt;
   }, rotated.toString("base64"));
-  await modal().dispatchEvent("dragover", { dataTransfer: transfer });
+  await box().dispatchEvent("dragenter", { dataTransfer: transfer });
+  await box().dispatchEvent("dragover", { dataTransfer: transfer });
+  await expect(box()).toHaveAttribute("data-over", "true");
   if (process.env.AF_REF_SHOTS) await w.screenshot({ path: path.join(process.env.AF_REF_SHOTS, "reference-drop.png") });
-  await modal().dispatchEvent("drop", { dataTransfer: transfer });
+  await box().dispatchEvent("drop", { dataTransfer: transfer });
   await transfer.dispose();
   await matches();
+  await expect(box()).not.toHaveAttribute("data-over", "true");
   await expect(query()).toHaveValue("");
+  // Words beside the image narrow what it found.
   await query().fill("B0016108-copy");
   await expect(galleryCards(w)).toHaveCount(1);
   await expect(galleryCards(w).first()).toHaveAttribute("data-asset-id", COPY);
+  await expect(w.getByTestId("reference-thumbnail")).toBeVisible();
   await query().clear();
   await matches();
   await back().click();
   await expect(query()).toHaveValue("001-red");
   await expect(galleryCards(w)).toHaveCount(1);
   await expect(w.getByTestId("reference-thumbnail")).toHaveCount(0);
+  // Compared, not imported: the drop never reached the grid behind the box.
   expect(snapshot()).toBe(before);
   expect(fs.readFileSync(source).equals(original)).toBe(true);
 });
 
-test("an explicit paste uses the clipboard image and a file can replace it", async () => {
+test("a pasted picture is searched for, another file replaces it, and its cross goes back", async () => {
   test.setTimeout(120_000);
   await query().clear();
   await expect(galleryCards(w).nth(3)).toBeVisible();
@@ -113,43 +106,49 @@ test("an explicit paste uses the clipboard image and a file can replace it", asy
   await ctx.app.evaluate(({ clipboard, nativeImage }, file) => {
     clipboard.readImage = () => nativeImage.createFromPath(file);
   }, source);
-  await w.getByTestId("reference-open").click();
   await paste();
   await matches();
   if (process.env.AF_REF_SHOTS) await w.screenshot({ path: path.join(process.env.AF_REF_SHOTS, "reference-results.png") });
-  await w.getByTestId("reference-thumbnail").click();
-  await w.getByTestId("reference-file").setInputFiles(source);
-  await expect(modal()).toHaveCount(0, { timeout: 50_000 });
-  await matches();
-  await back().click();
+  const thumbnail = w.getByTestId("reference-thumbnail").locator("img");
+  const first = await thumbnail.getAttribute("src");
+  await w.getByTestId("reference-file").setInputFiles(path.join(__dirname, "fixtures/pet-images/sealions_01.jpg"));
+  await expect(thumbnail).not.toHaveAttribute("src", first, { timeout: 50_000 });
+  // Still one step back, however many pictures were tried.
+  await w.getByTestId("reference-clear").click();
   await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
+  await expect(w.getByTestId("reference-thumbnail")).toHaveCount(0);
   expect(snapshot()).toBe(before);
 });
 
-test("a copied file takes precedence over an empty native bitmap", async () => {
+test("a copied file is searched for as a picture, words and numbers as text", async () => {
   const before = snapshot();
   await ctx.app.evaluate(({ clipboard, nativeImage }) => { clipboard.readImage = () => nativeImage.createEmpty(); });
-  await w.getByTestId("reference-open").click();
-  await paste(fs.readFileSync(source).toString("base64"));
+  // Finder puts the file's name beside it.
+  await paste({ file: fs.readFileSync(source).toString("base64"), text: "copied.jpg" });
   await matches();
   await back().click();
   await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
+  // A spreadsheet puts a picture of the cells beside their text.
+  await query().evaluate((input) => { input.value = ""; });
+  await paste({ file: fs.readFileSync(source).toString("base64"), text: "001-red\n002-orange" });
+  await expect(query()).toHaveValue("001-red, 002-orange");
+  await expect(w.getByTestId("pick-list-summary")).toBeVisible();
+  await query().fill("");
+  await expect(w.getByTestId("pick-list-summary")).toHaveCount(0);
   expect(snapshot()).toBe(before);
 });
 
 test("empty clipboard, corrupt input and Escape leave the gallery unchanged", async () => {
   test.setTimeout(60_000);
   const before = snapshot();
+  const alert = w.getByTestId("search-error");
   await ctx.app.evaluate(({ clipboard, nativeImage }) => { clipboard.readImage = () => nativeImage.createEmpty(); });
-  await w.getByTestId("reference-open").click();
-  await modal().getByRole("button", { name: /Paste image/ }).click();
-  await expect(modal().getByRole("alert")).toContainText("Copy an image");
-  await w.getByTestId("reference-file").setInputFiles({ name: "bad.jpg", mimeType: "image/jpeg", buffer: Buffer.from("bad") });
-  await expect(modal().getByRole("alert")).toContainText("JPEG or PNG", { timeout: 15_000 });
-  // After a failed comparison, focus must stay in the dialog so a
-  // keyboard paste retries there, never in the gallery behind it.
   await paste();
-  await expect(modal().getByRole("alert")).toContainText("Copy an image");
+  await expect(alert).toContainText("Copy an image");
+  await w.getByTestId("reference-file").setInputFiles({ name: "bad.jpg", mimeType: "image/jpeg", buffer: Buffer.from("bad") });
+  await expect(alert).toContainText("JPEG or PNG", { timeout: 15_000 });
+  await query().press("Escape");
+  await expect(alert).toHaveCount(0);
   // Hold the file read until after Escape so even a fast machine exercises
   // the in-flight cancel. The pending bytes must not start a new search.
   await w.evaluate(() => {
@@ -160,11 +159,12 @@ test("empty clipboard, corrupt input and Escape leave the gallery unchanged", as
     };
   });
   await w.getByTestId("reference-file").setInputFiles(source);
-  await expect(modal()).toContainText("Finding similar photos");
-  await w.keyboard.press("Escape");
-  await expect(modal()).toHaveCount(0);
+  await expect(w.getByTestId("search-busy")).toBeVisible();
+  await query().press("Escape");
+  await expect(w.getByTestId("search-busy")).toHaveCount(0);
   await w.evaluate(() => window.finishReferenceRead());
   await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
+  await expect(alert).toHaveCount(0);
   expect(snapshot()).toBe(before);
 });
 
@@ -175,7 +175,6 @@ test("a library with only standalone RAW previews indexed can return matches", a
               UPDATE assets SET asset_type='raw' WHERE asset_id='${ORIGINAL}';`);
   const before = snapshot();
   try {
-    await w.getByTestId("reference-open").click();
     await w.getByTestId("reference-file").setInputFiles(source);
     await expect(w.getByTestId("gallery-title")).toHaveText("Matches", { timeout: 50_000 });
     await expect(galleryCards(w)).toHaveCount(1);
@@ -192,11 +191,8 @@ test("a catalog without an index explains why it has no matches and does not imp
   // Only the private catalog in this test is emptied of its visual index.
   sqlite(db, "DELETE FROM asset_visual;");
   const before = snapshot();
-  await w.getByTestId("reference-open").click();
   await w.getByTestId("reference-file").setInputFiles(source);
-  await expect(modal().getByRole("alert")).toContainText("No indexed photos", { timeout: 50_000 });
-  await modal().getByRole("button", { name: "Cancel" }).click();
-  await expect(modal()).toHaveCount(0);
+  await expect(w.getByTestId("search-error")).toContainText("No indexed photos", { timeout: 50_000 });
   await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
   expect(snapshot()).toBe(before);
 });
