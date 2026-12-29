@@ -560,10 +560,11 @@ def find_by_keywords(
     collection_id: str | None = None,
     include_descendants: bool = False,
     base: dict | None = None,
+    filters: dict | None = None,
 ) -> dict:
     """Per keyword, the photos whose file name contains it, inside one place:
-    a status view, a smart collection (`base`) or a folder. The place only —
-    the search box and the filter bar do not narrow it. A keyword matches the
+    a status view, a smart collection (`base`) or a folder, narrowed by the
+    filter bar's other conditions (`filters`) when given. A keyword matches the
     photo's own file name or its RAW's, case-insensitively, as the search box
     matches a name; nothing else (a caption or a folder on disk holding the
     same digits is not what the client meant)."""
@@ -583,14 +584,17 @@ def find_by_keywords(
 
     if collection_id:
         members_sql, params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
+        facet_clause, facet_params = _facet_clauses(filters)
+        params = [*params, *facet_params]
         source = f"""
             FROM assets
             {members_sql}
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
             LEFT JOIN assets AS raw_assets ON raw_assets.asset_id = registry.raw_asset_id
-            WHERE assets.asset_type IN ('image', 'video', 'raw', 'audio')"""
+            LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
+            WHERE assets.asset_type IN ('image', 'video', 'raw', 'audio') {facet_clause}"""
     else:
-        where, params = _view_where(status, None, None, base)
+        where, params = _view_where(status, None, filters, base)
         source = f"""
             FROM image_lookup_registry AS registry
             JOIN assets ON assets.asset_id = registry.image_asset_id

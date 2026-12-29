@@ -102,7 +102,7 @@ class SemanticTests(unittest.TestCase):
                 SELECT ?,model,vector,fingerprint,file_size,modified_time FROM asset_semantic WHERE asset_id='a'""", (key,))
         self.assertNotIn("c", semantic.search(self.db, "orange"))
         self.assertEqual(semantic.search_result(self.db, "orange", scope={"search": "no-such-file"}),
-                         {"ids": [], "hasIndex": True, "scored": False})
+                         {"ids": [], "hasIndex": True, "strong": 0})
         view = {"collectionId": "root", "base": {"status": "rated"}}
         self.assertEqual(semantic.search(self.db, "orange", scope=view), ["c"])
         self.assertEqual(semantic.search(self.db, "orange", scope={**view, "includeDescendants": False}), [])
@@ -116,17 +116,12 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("""UPDATE assets SET metadata_json=json_set(coalesce(metadata_json, '{}'),
                            '$.camera_model', 'X2D', '$.lens_model', 'XCD 55')""")
         names = semantic.vocabulary(self.db)
-        self.assertEqual(names["cameras"], [{"value": "X2D"}])
+        self.assertEqual(names["cameras"], [{"value": "X2D", "make": ""}])
+        # The make is in no column of its own, and a description may name only that.
+        self.db.execute("UPDATE assets SET metadata_json=json_set(metadata_json, '$.camera_make', 'Hasselblad AB ')")
+        self.assertEqual(semantic.vocabulary(self.db)["cameras"], [{"value": "X2D", "make": "Hasselblad AB"}])
         self.assertEqual(names["lenses"], [{"value": "XCD 55"}])
         self.assertTrue(names["cities"][0]["value"])
-
-    def test_invalid_intent_never_falls_back_to_all_photos(self):
-        for intent in (None, [], {"filters": None}, {"scene": None}, {"make": 1}, {"scene": ""},
-                       {"filters": {"rating_min": True}}, {"filters": {"rating_max": "4"}},
-                       {"filters": {"asset_type": "other"}}, {"filters": {"camera": []}}):
-            with self.assertRaises(ValueError):
-                semantic.search(self.db, "sky", scope={"intent": intent})
-        self.factory.assert_not_called()
 
     def test_encode_visual_description_without_the_request(self):
         self.index()
@@ -155,26 +150,20 @@ class SemanticTests(unittest.TestCase):
         ):
             self.assertEqual(semantic._visual_query(scene), scene)
 
-    def test_description_filters_intersect_before_ranking_and_only_encode_the_scene(self):
+    def test_filters_intersect_before_ranking(self):
         from media_workspace.db.locations import set_manual_asset_location
         self.index()
         set_manual_asset_location(self.db, "a", 47.37, 8.54)
         self.db.execute("""UPDATE assets SET app_rating=5, metadata_json=json_set(
-            coalesce(metadata_json, '{}'), '$.camera_make', 'Hasselblad AB',
+            coalesce(metadata_json, '{}'), '$.camera_model', 'X2D',
             '$.capture_time', '2025-03-15T10:42:00') WHERE asset_id IN ('a', 'b')""")
-        filters = {"country": "CH", "rating_min": 4, "date_from": "2025-01-01", "date_to": "2025-12-31"}
-        intent = {"filters": filters, "make": "Hasselblad", "scene": "雪山日落"}
-        self.assertEqual(semantic.search(self.db, "去年在瑞士用哈苏拍的四星以上雪山日落", scope={"intent": intent}), ["a"])
+        filters = {"country": "CH", "rating_min": 4, "date_from": "2025-01-01", "date_to": "2025-12-31", "camera": ["X2D"]}
+        self.assertEqual(semantic.search(self.db, "雪山日落", scope={"filters": filters}), ["a"])
         self.encoder.text.assert_called_once_with("雪山日落")
         self.factory.reset_mock()
-        for key, value in (("country", "JP"), ("date_to", "2024-12-31"), ("rating_max", 3), ("asset_type", "raw")):
-            changed = {**intent, "filters": {**filters, key: value}}
-            self.assertEqual(semantic.search(self.db, "sunset", scope={"intent": changed}), [])
-        self.assertEqual(semantic.search(self.db, "sunset", scope={"intent": {**intent, "make": "Canon"}}), [])
-        self.db.execute("""UPDATE assets SET metadata_json=json_set(metadata_json, '$.capture_time', '2025-05-04')
-                           WHERE asset_id='b'""")
-        self.assertEqual(semantic.search(self.db, "Hasselblad", scope={"intent": {
-            "make": "Hasselblad", "scene": ""}}), ["b", "a"])
+        for key, value in (("country", "JP"), ("date_to", "2024-12-31"), ("rating_max", 3), ("camera", "R5")):
+            self.assertEqual(semantic.search(self.db, "sunset", scope={"filters": {**filters, key: value}}), [])
+        # Nothing to rank, so no model is loaded.
         self.factory.assert_not_called()
 
     def test_semantic_scope_input_must_be_bounded_and_structured(self):
@@ -184,31 +173,28 @@ class SemanticTests(unittest.TestCase):
         for raw in (b"[]", b"{}", b'{"scope":[],"query":"a"}', b'{"scope":{},"query":9}'):
             with self.assertRaises(ValueError):
                 cli._read_semantic_scope(BytesIO(raw))
-        payload = b'{"scope":{"strongOnly":true},"query":"cat"}'
-        self.assertEqual(cli._read_semantic_scope(BytesIO(payload)), ("cat", {"strongOnly": True}))
+        payload = b'{"scope":{"status":"rated"},"query":"cat"}'
+        self.assertEqual(cli._read_semantic_scope(BytesIO(payload)), ("cat", {"status": "rated"}))
         with patch.object(cli, "_MAX_SEMANTIC_INPUT", 20), self.assertRaisesRegex(ValueError, "too large"):
             cli._read_semantic_scope(BytesIO(payload))
 
-    def test_strong_search_reports_empty_index_and_rejects_bad_options(self):
-        self.assertEqual(semantic.search_result(self.db, "sky", scope={"strongOnly": True}),
-                         {"ids": [], "hasIndex": False, "scored": False})
-        for scope in ({"strong_only": True}, {"strongOnly": 1}, {"strongOnly": "true"}, []):
+    def test_a_scoped_search_reports_an_empty_index_and_rejects_unknown_options(self):
+        self.assertEqual(semantic.search_result(self.db, "sky", scope={"status": "all"}),
+                         {"ids": [], "hasIndex": False, "strong": 0})
+        for scope in ({"strongOnly": True}, {"intent": {"scene": "sky"}}, {"folder": "/x"}, []):
             with self.assertRaises(ValueError):
                 semantic.search(self.db, "sky", scope=scope)
         self.factory.assert_not_called()
 
-    def test_strong_only_keeps_the_rank_and_can_return_no_matches(self):
+    def test_strong_counts_the_matches_at_the_front_that_are_close(self):
         self.index()
         self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
                             [(vector(4, 9), "a"), (vector(4, 10), "b"), (vector(9, 1), "c")])
-        self.assertEqual(semantic.search(self.db, "橙色"), ["c", "a", "b"])
-        self.assertEqual(semantic.search(self.db, "橙色", scope={"strongOnly": True}), ["c", "a"])
+        self.assertEqual(semantic.search_result(self.db, "橙色"), {"ids": ["c", "a", "b"], "hasIndex": True, "strong": 2})
         self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 1),))
-        self.assertEqual(semantic.search(self.db, "orange", scope={"strongOnly": True}), [])
-        self.assertEqual(semantic.search(self.db, "orange"), ["a", "b", "c"])
-        self.assertTrue(semantic.search_result(self.db, "orange", scope={"strongOnly": True})["scored"])
+        self.assertEqual(semantic.search_result(self.db, "orange"), {"ids": ["a", "b", "c"], "hasIndex": True, "strong": 0})
         self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 0),))
-        self.assertFalse(semantic.search_result(self.db, "orange", scope={"strongOnly": True})["scored"])
+        self.assertEqual(semantic.search_result(self.db, "orange"), {"ids": [], "hasIndex": True, "strong": 0})
 
     def test_cosine_rank_invalid_rows_and_reference_order(self):
         self.index()
@@ -271,7 +257,9 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(semantic.search(self.db, "orange"), ["a", "c"])
         self.assertEqual(semantic.status(self.db, True)["total"], 2)
         self.assertEqual(semantic.status(self.db, True)["waitingForPreview"], 0)
-        raw = {"intent": {"filters": {"asset_type": "raw"}, "scene": ""}}
+        # "RAW" in a description, as the search box asks it: a RAW of its own,
+        # or the JPEG that stands for a merged pair.
+        raw = {"filters": {"any_of": [{"asset_type": "raw"}, {"has_raw": "with"}]}}
         self.assertEqual(semantic.search(self.db, "RAW", scope=raw), ["a"])
         self.db.execute("UPDATE raw_pairs SET state='split'")
         self.assertEqual(semantic.search(self.db, "RAW", scope=raw), ["b"])

@@ -1,4 +1,4 @@
-// Settings, the confirm and the Add Tags and Find by List dialogs mark their
+// Settings, the confirm and the Add Tags dialog mark their
 // root with this attribute: they open over the lightbox too (⌘,, Delete, T),
 // and on macOS a video's picture is a native layer above the whole page, which
 // hides while any of them is open (hooks/useNativeVideo.js).

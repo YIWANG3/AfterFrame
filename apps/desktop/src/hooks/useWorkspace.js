@@ -17,7 +17,9 @@ import { isEmptyValue,
   rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
+  filtersBesideList, leaveList, listPlaceOf, searchedText,
 } from "./workspaceLogic";
+import { listedNames, looksLikePickList, parsePickList } from "../utils/pickList";
 
 const PAGE_SIZE = 180;
 // How long the sidebar counts wait after a rating for the next one.
@@ -320,9 +322,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadedRowsRef.current = { query, rows, offset };
     setLoadedBrowse({ key, query, token: ++loadedBrowseTokenRef.current });
   }
-  const projecting = typedQuery.trim() !== (loadedBrowse?.query ?? "");
+  const liveQuery = searchedText(scope, typedQuery);
+  const projecting = liveQuery.trim() !== (loadedBrowse?.query ?? "");
   const filteredItems = useMemo(() => projecting
-    ? filterItemsByQuery(items, typedQuery) : items, [items, typedQuery, projecting]);
+    ? filterItemsByQuery(items, liveQuery) : items, [items, liveQuery, projecting]);
 
   // Typed search → scope.query after 250ms. Programmatic scope changes set
   // both at once (browseTo, reveals), so this only fires for keystrokes. The
@@ -330,11 +333,44 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // version while the search is still debouncing must not be overridden by
   // that search landing 200 ms later.
   const searchTimerRef = useRef(null);
+  // A text the user called a list, although it doesn't look like one.
+  const calledListRef = useRef(null);
   useEffect(() => {
-    if (typedQuery.trim() === scopeRef.current.query.trim()) return undefined;
-    searchTimerRef.current = setTimeout(() => updateScope({ query: typedQuery }), 250);
+    const { asked, query } = scopeRef.current;
+    if (typedQuery === asked || (asked == null && typedQuery.trim() === query.trim())) return undefined;
+    searchTimerRef.current = setTimeout(() => {
+      // Answered in the meantime (Enter).
+      if (scopeRef.current.asked === typedQuery) return;
+      if (looksLikePickList(typedQuery) || calledListRef.current === typedQuery) void findList(typedQuery);
+      else updateScope({ ...leaveList(scopeRef.current), query: typedQuery });
+    }, 250);
     return () => clearTimeout(searchTimerRef.current);
-  }, [typedQuery, updateScope]);
+  }, [typedQuery, updateScope]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A list of numbers or file names in the box: each one is looked up on its
+  // own, in the place on screen and inside its other conditions, so that the
+  // user reads which of them found nothing. The grid shows the ones that did.
+  const listRequestRef = useRef(0);
+  async function findList(text) {
+    const place = listPlaceOf(scopeRef.current);
+    const key = JSON.stringify(place);
+    const request = ++listRequestRef.current;
+    const found = await Promise.resolve(api.findByKeywords({ keywords: parsePickList(text), ...place })).catch(() => null);
+    const now = scopeRef.current;
+    if (request !== listRequestRef.current || typedQueryRef.current !== text) return undefined;
+    if (JSON.stringify(listPlaceOf(now)) !== key) return findList(text);
+    if (!found?.keywords?.length) return updateScope({ ...leaveList(now), query: text });
+    const names = listedNames(found.keywords, found.limit);
+    return updateScope({
+      query: "", asked: text, list: { key, limit: found.limit, keywords: found.keywords },
+      filters: { ...now.filters, name_contains: names.length === 1 ? names[0] : names },
+    });
+  }
+  // Another condition, or the subfolders shown or hidden: what each number
+  // finds is counted again.
+  useEffect(() => {
+    if (scope.list && scope.asked === typedQueryRef.current && scope.list.key !== JSON.stringify(listPlaceOf(scope))) void findList(scope.asked);
+  }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The one place a scope change turns into a browse. Runs after the render
   // that committed the new scope, so it always browses what the user sees in
@@ -805,7 +841,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadedScopeRef.current = scopeKeyOf(next);
     if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
-    setTypedQuery(next.query);
+    setTypedQuery(next.asked ?? next.query);
     replaceScope(next);
   }
 
@@ -834,7 +870,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // debounce from browsing on its own behind this reveal.
     clearTimeout(searchTimerRef.current);
     const requestId = ++browserRequestIdRef.current;
-    const startScope = { ...scopeRef.current, query: typedQuery };
+    const startText = typedQuery;
+    const startScope = { ...scopeRef.current, query: liveQuery };
     const startKey = scopeKeyOf(scopeRef.current);
     // Superseded by a newer reveal, a newer browse, a scope the user changed,
     // or a search typed since: installing would put back the search this
@@ -843,7 +880,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const isCurrent = () => navigationId === relatedNavigationRef.current
       && requestId === browserRequestIdRef.current
       && scopeKeyOf(scopeRef.current) === startKey
-      && typedQueryRef.current === startScope.query;
+      && typedQueryRef.current === startText;
     const releaseReveal = holdReveal(navigationId);
     setBrowserLoading(true);
     setBrowserLoadingMore(false);
@@ -878,7 +915,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const shown = () => {
         if (inAllAssets) return loadedItems;
         if (drawn) return filteredItems;
-        return typedQuery.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, typedQuery);
+        return liveQuery.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, liveQuery);
       };
       if (sameLoadedScope && shown().some((item) => item.asset_id === assetId)) {
         log("already loaded");
@@ -1057,7 +1094,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       loadedScopeRef.current = null;
       setNavigation((count) => count + 1);
     }
-    setTypedQuery(full.query);
+    setTypedQuery(full.asked ?? full.query);
     setScopeState(full);
   }
 
@@ -1127,12 +1164,33 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     goTo({ similarTo: assetId });
   }
 
-  // A reference is a temporary view. Keep only its small thumbnail and the
-  // ordered result IDs, never the original bytes. Replacing the reference
-  // keeps the same way back instead of building a stack of thumbnails.
-  function showReference({ ids, thumbnail, vision, description, metadataOnly, strongOnly }, personGroup) {
-    const searchOrigin = scope.reference && canReturn ? origin : { scope: { ...scope, query: typedQuery }, personGroup };
-    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision, description, metadataOnly, strongOnly }, searchOrigin });
+  // A reference is a temporary view: an image searched by (`thumbnail`), or a
+  // search of words and pictures (`query`; hooks/usePhotoSearch.js). Keep only
+  // a small thumbnail and the ordered result IDs, never the original bytes.
+  // The next one keeps the same way back instead of building a stack.
+  const searchOrigin = (personGroup) => (scope.reference && canReturn ? origin : { scope: { ...scope, query: liveQuery }, personGroup });
+
+  function showReference({ ids, thumbnail, vision }, personGroup) {
+    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision }, searchOrigin: searchOrigin(personGroup) });
+  }
+
+  // The photos a search of words and pictures found, in `ids`' order. The same
+  // search again (another condition, the weaker matches too) keeps the grid
+  // and its scroll position until its photos are here.
+  function showResults({ ids, reference, filters }, personGroup) {
+    const results = { base: { visual_ids: ids }, reference, filters, query: "", asked: reference.query };
+    if (scope.reference?.query === reference.query && scope.reference.placeKey === reference.placeKey) updateScope(results);
+    else goTo({ ...results, searchOrigin: searchOrigin(personGroup) });
+  }
+
+  // Out of those results, to the place they were searched in: with other text
+  // in the box, or with the same text for its keyword matches alone. The
+  // conditions stay, also the ones read out of the text.
+  function leaveResults(text, filters = scope.filters) {
+    const back = canReturn ? origin.scope : {};
+    const list = looksLikePickList(text);
+    goTo({ ...back, ...leaveList(back), asked: null, query: list ? "" : text, filters });
+    if (list) setTypedQuery(text);
   }
 
   // Open the gallery as a fresh destination: collection, status, query and
@@ -1146,28 +1204,45 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // A single detour. The origin is local to this destination, so another
   // sidebar selection or a catalog switch drops it along with the search.
   function searchAllAssets(personGroup) {
-    const searchOrigin = canReturn ? origin : { scope: { ...scope, searchOrigin: null }, personGroup };
-    goTo({ query: typedQuery, searchOrigin });
+    const detour = canReturn ? origin : { scope: { ...scope, searchOrigin: null }, personGroup };
+    // A list keeps showing what it found while all of it is looked up again.
+    const list = scope.list && { list: { ...scope.list, key: null }, asked: scope.asked, filters: { name_contains: scope.filters.name_contains } };
+    goTo({ query: liveQuery, ...list, searchOrigin: detour });
   }
 
-  const setQuery = useCallback((text) => {
+  function setQuery(text) {
+    const now = scopeRef.current;
+    if (now.reference?.query != null) {
+      if (text !== now.asked) leaveResults(text);
+      return;
+    }
     setTypedQuery(text);
     if (!text.trim()) {
       clearTimeout(searchTimerRef.current);
-      updateScope({ query: "", searchOrigin: scopeRef.current.reference ? scopeRef.current.searchOrigin : null });
+      updateScope({ ...leaveList(now), query: "", searchOrigin: now.reference ? now.searchOrigin : null });
     }
-  }, [updateScope]);
+  }
 
   function applyFilters(nextFilters) {
-    updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
+    const filters = nextFilters && typeof nextFilters === "object" ? nextFilters : {};
+    // Filters written anew, without the list: it is not what narrows any more.
+    if (scopeRef.current.list && filters.name_contains === undefined) {
+      setTypedQuery("");
+      updateScope({ ...leaveList(scopeRef.current), filters });
+    } else updateScope({ filters });
   }
 
   // The filter bar's Clear: every condition and the search text, in one scope
   // change (one browse), with a search still debouncing called off.
   function clearRefinement() {
     clearTimeout(searchTimerRef.current);
+    const now = scopeRef.current;
+    if (now.reference?.query != null) {
+      leaveResults("", {});
+      return;
+    }
     setTypedQuery("");
-    updateScope({ filters: {}, query: "", searchOrigin: scopeRef.current.reference ? scopeRef.current.searchOrigin : null });
+    updateScope({ ...leaveList(now), filters: {}, query: "", searchOrigin: now.reference ? now.searchOrigin : null });
   }
 
   // Status/summary/roots/collections, then the gallery. `scope` is
@@ -1404,6 +1479,23 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // Keep labels in the order of the displayed rows while the next sort loads.
     reference: scope.reference,
     showReference,
+    showResults,
+    leaveResults,
+    // The list of names the box holds: { keywords, limit } as looked up.
+    list: scope.list,
+    // The box as a list although it doesn't look like one, or as the list it
+    // is with one name less.
+    findAsList: (text = typedQuery) => {
+      calledListRef.current = text;
+      setTypedQuery(text);
+      clearTimeout(searchTimerRef.current);
+      typedQueryRef.current = text;
+      void findList(text);
+    },
+    otherFilters: filtersBesideList(scope),
+    // Where a search looks: the place, without what narrows it (`filters`).
+    searchPlace: { ...facetScopeOf({ ...scope, query: "", filters: {} }), similarTo: scope.similarTo || undefined },
+    inPlace: isNarrowedScope({ ...scope, query: "", filters: {} }),
     gallerySort: ((indexedScope ?? scope).similarTo || (indexedScope ?? scope).reference) ? "similar" : (indexedScope ?? scope).sort,
     findSimilarTo,
     sort: scope.sort,
@@ -1413,14 +1505,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (LIBRARY_SORTS.includes(sort)) writePref(SORT_PREF, sort);
     },
     query: typedQuery,
-    mapSearch: searchScopeOf(scope, typedQuery),
-    semanticScope: isNarrowedScope({ ...scope, query: typedQuery })
-      ? { ...facetScopeOf(scope), ...searchScopeOf(scope, typedQuery), similarTo: scope.similarTo }
-      : null,
+    mapSearch: searchScopeOf(scope, liveQuery),
     // Never offer to widen a provisional miss. The database may yet return
     // an alias or a match outside the pages in memory.
-    searchPending: typedQuery.trim() !== scope.query.trim(),
-    searchSettled: !projecting && loadedBrowse?.key === scopeKey && !!typedQuery.trim(),
+    searchPending: typedQuery !== scope.asked && typedQuery.trim() !== scope.query.trim(),
+    searchSettled: !projecting && loadedBrowse?.key === scopeKey && !!liveQuery.trim(),
     searchAllAssets: !scope.editingRules && isNarrowedScope({ ...scope, query: "" }) ? searchAllAssets : null,
     returnToSearch: canReturn ? () => {
       goTo(origin.scope);
@@ -1448,14 +1537,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // Filter bar: "Save as smart collection" when there is something to save,
     // "Update" when an open smart collection's conditions were changed.
     // Filter bar: what it offers depends on the layer the user is working in.
-    hasRefinement: hasRefinement(scope),
+    // A search's results are narrowed by its text as well (scope.asked).
+    hasRefinement: hasRefinement(scope) || scope.reference?.query != null,
     // Less than the whole library on screen, counting what is typed in the
     // search box before its debounce lands.
     narrowed: isNarrowedScope({ ...scope, query: typedQuery }),
     editingSmartCollection: !!scope.editingRules,
     canSaveSmartCollection: !!rulesFromScope(scope),
     smartCollectionDirty: !!activeSmartCollection && rulesDirty(scope, activeSmartCollection.rules),
-    activeBase: scope.collectionId ? null : scope.base,
     facetValues,
     facetsReady: facetsFor === scopeKey,
     browserLoading,

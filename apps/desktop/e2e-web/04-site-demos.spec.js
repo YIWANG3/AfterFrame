@@ -10,7 +10,7 @@ test.use({ viewport: { width: 1120, height: 700 } });
 // Where each tour starts: in the feature, with nothing left to open.
 const STARTS = {
   tags: (page) => page.locator("button[title]", { hasText: /^fog$/ }),
-  "find-by-list": (page) => page.getByTestId("find-list-input"),
+  "find-by-list": (page) => page.locator("[data-toolbar-search]"),
   collage: (page) => page.getByTestId("collage-canvas"),
   tools: (page) => page.getByRole("button", { name: "Stacked" }),
   ai: (page) => page.getByRole("button", { name: "Generate", exact: true }),

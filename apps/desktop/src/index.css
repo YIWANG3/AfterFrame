@@ -738,7 +738,9 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .library-toolbar .toolbar-title-action, .app-toolbar > :is(label, .toolbar-search) {
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
-.gallery-toolbar > .toolbar-search { background: var(--fill); }
+/* No blur of its own, like the pills beside it: the rows that drop from the
+   box could not blur what is under them from inside another blur. */
+.gallery-toolbar > .toolbar-search { background: var(--fill); backdrop-filter: none; -webkit-backdrop-filter: none; }
 /* Keep display on the layout groups under the container queries' control. */
 .app-toolbar > :is(label, .toolbar-search), .app-toolbar > .relative:not(.min-w-0) { display: flex; }
 .app-toolbar button.rounded-md, .app-toolbar button.h-8 { height: 28px; min-width: 28px; border-radius: 999px; }

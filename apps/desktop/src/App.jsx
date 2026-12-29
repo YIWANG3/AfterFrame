@@ -88,10 +88,11 @@ import LocationDialog from "./components/LocationDialog";
 import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
-import FindByListDialog from "./components/FindByListDialog";
-import SemanticSearch from "./components/SemanticSearch";
+import PickListStrip from "./components/PickListStrip";
+import SearchSection from "./components/SearchSection";
 import useSemanticStatus from "./hooks/useSemanticStatus";
-import ReferenceSearch from "./components/ReferenceSearch";
+import usePhotoSearch from "./hooks/usePhotoSearch";
+import { sectionsOf } from "./hooks/photoSearchLogic";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
@@ -271,12 +272,9 @@ export default function App() {
   if (jump && workspace.info && (!workspace.info.catalogPath || jump.catalog !== workspace.info.catalogPath)) {
     setJump(workspace.info.catalogPath && !jump.catalog ? { catalog: workspace.info.catalogPath } : null);
   }
-  const [findListOpen, setFindListOpen] = useState(false);
-  const [referenceCatalog, setReferenceCatalog] = useState(null);
-  const [semanticCatalog, setSemanticCatalog] = useState(null);
-  const semantic = useSemanticStatus(workspace.info?.catalogPath);
-  if (semanticCatalog && semanticCatalog !== workspace.info?.catalogPath) setSemanticCatalog(null);
-  if (referenceCatalog && referenceCatalog !== workspace.info?.catalogPath) setReferenceCatalog(null);
+  // How far the visual search is prepared, counted only while someone searches.
+  const [searchActive, setSearchActive] = useState(false);
+  const semantic = useSemanticStatus(workspace.info?.catalogPath, searchActive || workspace.reference?.query != null);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
   // The lightbox's details pane: left as it was, in or out.
@@ -1323,7 +1321,6 @@ export default function App() {
       case "person": openPersonGroup(row.group); break;
       case "tag": openDiscoverTarget({ filters: { tag: row.id } }); break;
       case "action":
-        if (row.id === "findList") setFindListOpen(true);
         if (row.id === "newSmart") newSmartCollection();
         break;
     }
@@ -1336,7 +1333,7 @@ export default function App() {
     setSettingsOpen(true);
   }
 
-  // "Find by List…": the photos a client's list names go into a folder, an
+  // The photos a client's list names (PickListStrip) go into a folder, an
   // existing one or a new one (made inside the folder on screen, when there
   // is one), and that folder is where the user lands to look them over.
   async function addPickList({ assetIds, folderId, newFolderName }) {
@@ -1346,7 +1343,6 @@ export default function App() {
         : await workspace.createCollection(newFolderName, workspace.activeCollectionId || null);
       if (!folder?.collection_id) throw new Error("folder not found");
       await workspace.addToCollection(folder.collection_id, assetIds);
-      setFindListOpen(false);
       pushToast({ title: tNav("findList.added", { count: assetIds.length, name: folder.name }), ttl: 5000 });
       goToGallery();
       clearPeopleGroupFilter();
@@ -1354,17 +1350,6 @@ export default function App() {
     } catch (error) {
       pushToast({ title: tNav("findList.failed"), message: String(error?.message || error), tone: "error", ttl: 6000 });
     }
-  }
-
-  // …or the grid shows them, in the place on screen: the list replaces the
-  // search text and the other filters, so what the dialog counted is what
-  // shows. The filter bar keeps the list as a chip (and cannot be hidden
-  // while it filters).
-  function filterByPickList(keywords) {
-    setFindListOpen(false);
-    workspace.setQuery("");
-    workspace.setFilters({ name_contains: keywords.length === 1 ? keywords[0] : keywords });
-    setShowFilters(true);
   }
 
   function openTagDialog(ids, mode = "add") {
@@ -1686,14 +1671,36 @@ export default function App() {
   const activeSmartCollection = workspace.activeSmartCollectionId
     ? (workspace.collections || []).find((c) => c.collection_id === workspace.activeSmartCollectionId) || null
     : null;
-  const galleryTitle = workspace.activeCollectionId
+  // A search keeps the name of the place it looks in: what it is for is in
+  // the search box.
+  const galleryTitle = workspace.reference?.query != null ? workspace.reference.title
+    : workspace.activeCollectionId
     ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
     : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
-    : workspace.reference?.description ? tNav("semantic.results", { query: workspace.reference.description })
     : workspace.reference ? tNav("reference.results")
     : (activeSmartCollection?.name
       || (workspace.similarTo ? tNav("browse.similar")
         : peopleGroup ? (peopleGroup.name?.trim() || tNav("filter.person")) : tNav(`browse.${workspace.status}`, filterTitle(workspace.status))));
+  // The search box: what it can do here, and what it found.
+  const canSearch = !!workspace.info?.catalogPath && !workspace.editingSmartCollection;
+  const pictures = canSearch && semantic?.available ? semantic : null;
+  const canSearchImages = canSearch && api.has("searchReference");
+  const search = usePhotoSearch({
+    workspaceRef, workspace, catalogPath: workspace.info?.catalogPath, title: galleryTitle, libraryTitle: tNav("browse.all"), personGroup: peopleGroup,
+    ready: pictures?.installed && pictures.indexed !== 0 ? pictures : null,
+    onShown: () => {
+      setSelectedIds([]);
+      setSelectionAnchorId(null);
+    },
+  });
+  const moreBelow = !!search.showWeaker && !workspace.browserHasMore;
+  const searchSections = useMemo(() => sectionsOf(currentItems, workspace.reference, { foot: moreBelow }),
+    [currentItems, workspace.reference, moreBelow]);
+  function returnToSearch() {
+    const { scope, personGroup } = workspace.returnToSearch();
+    setPeopleGroup(personGroup);
+    if (scope.filters.geo && !scope.filters.geo.label && !mapExpanded) mapDrawer.restoreViewport(scope.filters.geo);
+  }
   // A view of missing originals (the filter bar's Missing files, in any
   // place, or a smart collection saved with it): its bar relinks or removes
   // them in bulk.
@@ -2275,25 +2282,28 @@ export default function App() {
                   : null}
                 onOpenTrail={(id) => workspace.selectCollection(id)}
                 title={galleryTitle}
-                onReturnToSearch={workspace.returnToSearch ? () => {
-                  const { scope, personGroup } = workspace.returnToSearch();
-                  setPeopleGroup(personGroup);
-                  if (scope.filters.geo && !scope.filters.geo.label && !mapExpanded) mapDrawer.restoreViewport(scope.filters.geo);
-                } : null}
-                query={workspace.query}
-                setQuery={workspace.setQuery}
-                onFindByList={() => setFindListOpen(true)}
+                onReturnToSearch={workspace.returnToSearch ? returnToSearch : null}
                 reference={workspace.reference}
-                onSemanticSearch={semantic?.available && workspace.info?.catalogPath && !workspace.editingSmartCollection
-                  ? () => setSemanticCatalog(workspace.info.catalogPath) : null}
-                onSearchReference={api.has("searchReference") && workspace.info?.catalogPath && !workspace.editingSmartCollection
-                  ? () => setReferenceCatalog(workspace.info.catalogPath) : null}
-                onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
-                onPickTag={(tag) => {
-                  workspace.setQuery("");
-                  workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
-                  setShowFilters(true);
+                searchBox={{
+                  query: workspace.query,
+                  setQuery: workspace.setQuery,
+                  search,
+                  pictures,
+                  canSearchImages,
+                  reference: workspace.reference,
+                  onClearReference: returnToSearch,
+                  list: workspace.list,
+                  onFindAsList: () => workspace.findAsList(),
+                  onPickTag: (tag) => {
+                    workspace.setQuery("");
+                    workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
+                    setShowFilters(true);
+                  },
+                  onSetUp: () => openSettings("models"),
+                  onActive: setSearchActive,
+                  onImageOver: () => setDropActive(false),
                 }}
+                onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 sort={workspace.sort}
                 inFolder={!!workspace.activeCollectionId}
                 inDiskFolder={!!workspace.activeFolderPath}
@@ -2320,7 +2330,7 @@ export default function App() {
                 onToggleMap={mapDrawer.toggleMap}
                 showFilters={filterBarVisible}
                 onToggleFilters={() => setShowFilters((v) => !v)}
-                filterCount={refinementCount({ filters: workspace.filters, query: workspace.query })}
+                filterCount={refinementCount({ filters: workspace.otherFilters, query: workspace.query })}
                 activityJobs={workspace.jobs}
                 lastFinishedJob={workspace.lastFinishedJob}
                 onCancelJob={workspace.cancelJob}
@@ -2340,7 +2350,12 @@ export default function App() {
                   facetScope={workspace.facetScope}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}
-                  onEditNames={() => setFindListOpen(true)}
+                  // A list of names is in the search box, or goes back there.
+                  hideNames={!!workspace.list}
+                  onEditNames={(names) => {
+                    workspace.setQuery(names.join(", "));
+                    focusSearch();
+                  }}
                   smart={{
                     canSave: workspace.canSaveSmartCollection,
                     dirty: workspace.smartCollectionDirty,
@@ -2423,12 +2438,29 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
-                  emptySearch={!currentItems.length && workspace.searchSettled ? {
+                  emptySearch={!currentItems.length && (workspace.searchSettled || workspace.reference?.query != null) ? {
                     query: workspace.query.trim(), place: galleryTitle, filtered: activeFilterCount(workspace.filters) > 0,
+                    busy: search.busy === "text",
                     onClear: () => workspace.setQuery(""),
-                    onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
+                    onWiden: search.searchEverywhere || (workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null),
+                    onPictures: search.canSubmit && !search.busy && !search.error ? search.submit : null,
                   } : null}
-                  header={workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
+                  sections={searchSections}
+                  renderSection={(section, part) => (
+                    <SearchSection section={section} part={part} reference={workspace.reference} search={search}
+                      count={workspace.browserHasMore ? workspace.reference[workspace.reference.weaker ? "pictureIds" : "strongIds"].length
+                        : searchSections.find((entry) => entry.key === section).items.length}
+                      prepared={semantic?.indexed < semantic?.total ? { indexed: semantic.indexed, total: semantic.total } : null} />
+                  )}
+                  header={workspace.list ? (
+                    <PickListStrip key={workspace.query} list={workspace.list} folders={manualFolders} onApply={addPickList}
+                      onRemove={(keyword) => {
+                        const left = workspace.list.keywords.map((entry) => entry.keyword).filter((name) => name !== keyword);
+                        if (left.length) workspace.findAsList(left.join(", "));
+                        else workspace.setQuery("");
+                      }}
+                      onSearchAll={workspace.inPlace && workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null} />
+                  ) : workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
                     <SubcollectionStrip
                       collections={workspace.collections}
                       parentId={workspace.activeCollectionId}
@@ -2667,58 +2699,6 @@ export default function App() {
             setJump(null);
             jumpOrigin.current?.focus?.({ preventScroll: true });
           }}
-        />
-      )}
-      {semanticCatalog && (
-        <SemanticSearch
-          key={`semantic:${semanticCatalog}`}
-          catalogPath={semanticCatalog}
-          initial={workspace.query || workspace.reference?.description || ""}
-          scope={workspace.semanticScope}
-          initialStrong={workspace.reference?.strongOnly}
-          onClose={() => setSemanticCatalog(null)}
-          onFound={(result) => {
-            if (workspaceRef.current.info?.catalogPath !== semanticCatalog) return;
-            setSemanticCatalog(null);
-            goToGallery();
-            setSelectedIds([]);
-            setSelectionAnchorId(null);
-            workspace.showReference(result, peopleGroup);
-          }}
-        />
-      )}
-      {referenceCatalog && (
-        <ReferenceSearch
-          catalogPath={referenceCatalog}
-          onClose={() => setReferenceCatalog(null)}
-          onFound={(result) => {
-            if (workspaceRef.current.info?.catalogPath !== referenceCatalog) return;
-            setReferenceCatalog(null);
-            goToGallery();
-            setSelectedIds([]);
-            setSelectionAnchorId(null);
-            workspace.showReference(result, peopleGroup);
-          }}
-        />
-      )}
-      {findListOpen && (
-        <FindByListDialog
-          // The place alone: the search box and the filter bar do not narrow a list lookup.
-          place={{
-            status: workspace.status,
-            collectionId: workspace.activeCollectionId || undefined,
-            includeDescendants: workspace.activeCollectionId ? workspace.includeDescendants : undefined,
-            base: workspace.activeBase || undefined,
-          }}
-          placeName={workspace.reference ? galleryTitle : workspace.activeCollectionId
-            ? (pathOf(workspace.collections, workspace.activeCollectionId) || "")
-            : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
-            : (activeSmartCollection?.name || tNav(`browse.${workspace.status}`, filterTitle(workspace.status)))}
-          initialKeywords={[workspace.filters?.name_contains ?? []].flat().map(String)}
-          folders={manualFolders}
-          onFilter={filterByPickList}
-          onApply={addPickList}
-          onClose={() => setFindListOpen(false)}
         />
       )}
       <ConfirmHost />

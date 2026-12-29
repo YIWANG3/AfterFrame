@@ -422,7 +422,7 @@ module.exports = (ctx) => {
       name: "find_by_list",
       effect: "read",
       description:
-        "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's Find by List does: each " +
+        "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's search box does: each " +
         "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively, and the " +
         "answer says per keyword how many photos it found. `not_found` are the keywords no photo holds (typos, or photos " +
         "not in the library), `several` those naming more than one photo, `too_broad` those matching more than `limit` " +

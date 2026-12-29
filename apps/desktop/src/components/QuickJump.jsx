@@ -18,7 +18,7 @@ const keyOf = (row) => row.kind + ":" + row.id;
 
 // `ready`: the catalog's own rows (its collections) are in. Quick Jump opens before, as the
 // app starts, with what doesn't need them.
-function useDestinations({ ready, collections, folders, summary, gallery }) {
+function useDestinations({ ready, collections, folders, summary }) {
   const { t, i18n } = useTranslation("nav");
   const [extra, setExtra] = useState(null);
   const [dictionary, setDictionary] = useState(null);
@@ -56,7 +56,6 @@ function useDestinations({ ready, collections, folders, summary, gallery }) {
     for (const { id, labelKey, cap } of sidebarViews) {
       if (api.can(cap)) rows.push({ kind: "view", id, name: t(labelKey) });
     }
-    if (gallery) rows.push({ kind: "action", id: "findList", name: t("toolbar.findList") });
     rows.push({ kind: "action", id: "newSmart", name: t("sidebar.newSmart") });
     rows.push({ kind: "settings", id: "home", name: t("settings:title") });
     for (const tab of SETTINGS_TABS) {
@@ -71,7 +70,7 @@ function useDestinations({ ready, collections, folders, summary, gallery }) {
       rows.push({ kind: "tag", id: tag, name: tagLabel(tag, i18n.language), aliases: [tag, ...(aliases || [])] });
     }
     return quickJumpSearch(rows, dictionary?.pinyin);
-  }, [collections, folders, summary, gallery, extra, dictionary, i18n.language, t]);
+  }, [collections, folders, summary, extra, dictionary, i18n.language, t]);
   const warning = dictionary === false ? t("quickJump.pinyinError") : extra?.partial && t("quickJump.unavailable");
   return { search, loading: !ready || !extra || dictionary === null, warning };
 }
