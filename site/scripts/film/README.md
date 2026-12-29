@@ -15,6 +15,7 @@ the `.cjs` scripts need `apps/desktop`'s dependencies and Chrome.
 | `hero-4-layers.py` | the above | `work/fg.png`, `work/bg.png`, `work/P2.png`: rock and sky |
 | `hero-5-encode.py <out>` | the above | `05-fg`, `05-bg`, `05-2000`, `05` `.webp` |
 | `bokeh.py` | `docs/assets/film/NN.webp` | `blur-a-NN.webp`, `blur-b-NN.webp` |
+| `open.cjs` | the try page's photos (`apps/desktop/web-photos/`) | `open-07.webp`, the photo the film opens on; `open-near.webp`, `open-far.webp`, the ones round the window's own as it goes back (prints their shapes, `SPARE` in `film.js`) |
 | `frames.cjs` | photos, the app's frame templates | the framed photos (`frame-N.webp`, after encoding) |
 | `handwriting-order-golden-hour.py <sample> <out> <work>` | the app's `brushScript` sample | `hw-brushScript-order.webp`: the ink and when each pixel of it is laid down (and the plain sticker, which the film does not use) |
 | `repaint-align.py <photo>` | `rep/a.png` the photo, `rep/b.png` its repaint | `rep/repaint-before.webp`, `rep/repaint-after.webp` |

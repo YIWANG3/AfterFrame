@@ -52,9 +52,9 @@ const rectMix = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: l
 export const END = 28.02;
 const PACE = .9;
 const T = {
-  headOut: [.12, .4],
-  land: [.02, 1.28], flight: .66, pullBack: [.24, 1.34],
-  plate: [.5, .92], side: [.82, 1.12], tool: [.9, 1.18], insp: [.94, 1.24], names: [1.1, 1.32],
+  headOut: [.05, .28],
+  back: [.04, 1.16], fold: [.28, .92], spread: [.86, 1.2], gone: [.82, 1.02], pullBack: [.24, 1.34], settled: [1.28, 1.34],
+  plate: [.9, 1.08], side: [1.06, 1.22], tool: [1.04, 1.2], insp: [1.06, 1.22], names: [1.12, 1.3],
   rest1: [1.36, 1.72],
   push: [1.72, 2.02], bar: [1.78, 2], stars: 2.24,
   leave1: [2.28, 2.54], close1: [2.4, 2.76], rows: [2.54, 2.9], barScroll: [2.56, 2.8],
@@ -96,23 +96,10 @@ const RATE = [['14', '13', '12', '04', '03', '01'], ['09', '08', '07', '06', '02
 const slot = (i, top, cols = 4) => ({ x: GAL.x + 8 + (i % cols) * COL, y: GAL.y + top + Math.floor(i / cols) * ROW, w: TW, h: TH });
 const LIGHTBOX = { x: 0, y: 61.25, w: 880, h: 577.5 };
 
-// Where the photos are to start with: round the words, the hero under them.
-// [x, y] of the middle in fractions of the stage, width as one of its width.
-const PILE = {
-  '14': [.0, .16, .29, 1], '13': [.015, .9, .31, 1], '12': [.8, .36, .105, .5],
-  '11': [.115, .53, .17, 0], '10': [.9, .165, .19, 0], '09': [.215, .68, .07, 1], '08': [.995, .89, .31, 1],
-  '07': [.8, .625, .155, 0], '06': [.3, .085, .065, 1], '04': [.965, .5, .165, .5], '03': [.7, .075, .06, 1],
-  '02': [.25, .84, .13, .5], '01': [.765, .86, .09, 1],
-};
-// Upright: over the words and under them, as at the end. y is how far down the
-// room there is over the words, or (from 1 on) the room under them; the three
-// past the edge have it as END_PILE_PHONE does.
-const PILE_PHONE = {
-  '14': [-.03, .015, .46, 1], '06': [.49, .1, .13, 1], '11': [.79, .34, .27, 0], '10': [.2, .7, .28, 0],
-  '01': [.485, .7, .17, .5], '12': [.885, 1, .17, .5], '09': [.64, .96, .11, 1],
-  '02': [.1, 1.2, .14, 1], '03': [.9, 1.12, .13, 1], '07': [.19, 1.92, .25, 0], '04': [.82, 1.98, .27, 0],
-  '13': [0, .985, .5, 1], '08': [1.02, .985, .46, 1],
-};
+// The photo that fills the screen to start with, and the shapes of the ones
+// round the window's own, in the order of their sheets, the nearest first.
+const FIRST = '07', FIRST_AR = 2400 / 1641, NEAR = 12;
+const SPARE = [1.27, 2.71, 1.49, 1.5, 1.49, 1.33, 1.33, 1.33, 1.52, 1.29, 1.51, 1.78, 1.5, 1.33, 1.5, 1.33, 1.3, 1.5, 1.5, 1.33, 1.5, 1.51, 1.73, 1.5, 1.33, 1.49, 1.5, 1.16, 1.29, 1.5, 2.71, .99, .74, 1.28, 1.33, 2.71, 1.5, 1.48, 1.57, 1.46, 2.71, 1.5, 1.81];
 
 const PEOPLE = ['breeze', 'suit', 'fan', 'shade'];
 const COVER_N = { breeze: 1, suit: 1, fan: 1, shade: 1 };
@@ -463,36 +450,20 @@ export function layout(W, H, m = {}) {
   const framed = { x: (W - fw) / 2, y: fy, w: fw, h: fh }, frameAt = { x: W / 2 - 218 * tk, y: fy + fh + bandOf(fw) + tgap, k: tk };
   const ik = Math.min(aw / 320, 1.3, (H - foot - solo.y - solo.h - 14) / 186), infoAt = { x: W / 2 - 160 * ik, y: solo.y + solo.h + 14, k: ik };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
-  // Upright, the words are in the middle of it and the photos round them.
-  // Wide, they are in the middle too, and the picture takes what is left under
-  // them, down to the bar: no less than a sixth of the screen.
-  const gapH = clamp(H * .05, 30, 56), bar = Math.max(78, H * .09);
-  const headY = up ? H * HEAD_MID - headH / 2 : short ? m.headY ?? 18 : Math.max(28, Math.min(H * HEAD_WIDE - headH / 2, H - bar - H * .165 - gapH - headH));
-  const wideH = Math.min(H * .345, W * .31 / HERO_AR, H - bar - headY - headH - gapH);
-  const room = H - (headY + headH + 36) - 24;
-  // Upright: the room over the words, and under them to the bar.
-  const over = [H * .02, headY - 24], under = [headY + headH + 22, H - 62], unit = Math.min(W, H * .56);
-  const hw = up ? Math.min(unit * .46, (under[1] - under[0]) * .56 * HERO_AR) : short ? Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR)) : wideH * HERO_AR;
-  const hero = { x: W / 2 - hw / 2, y: up ? lerp(under[0], under[1] - hw / HERO_AR, .07) : short ? Math.max(H * .72 - hw / HERO_AR / 2, headY + headH + 36) : headY + headH + gapH, w: hw, h: hw / HERO_AR };
-  if (short) hero.y = Math.min(hero.y, Math.max(headY + headH + 30, H - 40 - hero.h));
-  const pile = {};
-  for (const [id, [x, y, w, b = 0]] of Object.entries(up ? PILE_PHONE : PILE)) {
-    const [a, z] = y < 1.01 ? over : under;
-    const near = b === 1 && w > .25, pw = up ? w * unit * (near ? 1 : clamp((z - a) / 190, .74, 1)) : w * Math.min(W, H * 1.75);
-    const r = { x: x * W - pw / 2, y: y * H - pw * .375, w: pw, h: pw * .75, b };
-    if (near) { /* past the edge, over everything */ } else if (up) r.y = lerp(a, z - r.h, y < 1.01 ? y : y - 1);
-    else if (r.y < headY + headH + 10) {
-      // Nothing behind the words: pushed out to its side.
-      const half = (m.headW || 560) / 2 + 22;
-      if (x < .5) r.x = Math.min(r.x, W / 2 - half - pw); else r.x = Math.max(r.x, W / 2 + half);
-    } else {
-      const half = hw / 2 - pw * .12;
-      if (x < .5) r.x = Math.min(r.x, W / 2 - half - pw); else r.x = Math.max(r.x, W / 2 + half);
-    }
-    if (!near && !up) r.y = Math.min(r.y, H - 58 - r.h);
-    pile[id] = r;
+  // The words of the first screen are in the middle of it, a little high.
+  const headY = up ? H * HEAD_MID - headH / 2 : short ? Math.max(14, (H - 40 - headH) / 2) : Math.max(28, H * HEAD_WIDE - headH / 2);
+  // What hangs round the window's own photos to start with: by column and row,
+  // the nearest to the first photo first; when they run out, the one whose
+  // like is furthest away.
+  const at = ORDER.indexOf(FIRST), home = { col: at % cols, row: Math.floor(at / cols) }, spare = [];
+  for (let row = -5; row < 10; row++) for (let col = -8; col < 14; col++) if (col < 0 || col >= cols || row < 0 || row * cols + col >= ORDER.length) spare.push({ col, row });
+  const far = ({ col, row }) => Math.hypot(col - home.col, (row - home.row) * .85);
+  const hung = SPARE.map(() => []);
+  for (const it of spare.sort((a, b) => far(a) - far(b))) {
+    const room = hung.map((all) => Math.min(99, ...all.map((q) => Math.hypot(q.col - it.col, q.row - it.row))));
+    it.id = room.indexOf(Math.max(...room)); hung[it.id].push(it);
   }
-  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, frameAt, infoAt, hero, pile, headY, place, chips: m.chips || [], barScroll: m.barScroll ?? 243, sideW: m.sideW || 192, tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
+  const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, frameAt, infoAt, home, spare, lvh: Math.max(H, m.lvh || H), headY, place, chips: m.chips || [], barScroll: m.barScroll ?? 243, sideW: m.sideW || 192, tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
   L.zoomCard = place(1, 300, 28).card;
   L.zoomCard.y = H - foot - 28 * L.zoomCard.k;
   const area = { y: top, h: L.zoomCard.y - top - (wide ? 24 : 18) * clamp(H / 900, .7, 1.4) };
@@ -516,6 +487,31 @@ const camMix = (a, b, t) => {
   const u = Math.abs(b.s - a.s) < 1e-6 ? t : (1 / s - 1 / a.s) / (1 / b.s - 1 / a.s);
   return { s, cx: lerp(a.cx, b.cx, u), cy: lerp(a.cy, b.cy, u), ax: lerp(a.ax, b.ax, u), ay: lerp(a.ay, b.ay, u) };
 };
+// The opening: one photo fills the screen, and the camera goes back from it
+// until it is one of all of them. The others hang nearer and further to start
+// with, in their own shapes, and fall into line as they come into view.
+function opening(U, L, cam) {
+  const { W, H, home } = L, p = (k, e) => e(seg(U, T[k][0], T[k][1]));
+  const back = p('back', smooth), fold = p('fold', smoother), spread = p('spread', smoother), gone = p('gone', smooth);
+  const end = toStage(cam, slot(ORDER.indexOf(FIRST), 60, L.cols)), rad = 8 * cam.s;
+  const w = W * (end.w / W) ** back, h = L.lvh * (end.h / L.lvh) ** back, sx = w / end.w, sy = h / end.h;
+  const t = (end.w / w - end.w / W) / (1 - end.w / W), X = lerp(W / 2, end.x + end.w / 2, t), Y = lerp(L.lvh / 2, end.y + end.h / 2, t);
+  const box = (x, y, bw, bh) => ({ x: x - bw / 2, y: y - bh / 2, w: bw, h: bh, rad: rad * Math.min(Math.sqrt(sx), 2.4) });
+  const stepX = COL * cam.s * sx, stepY = lerp(end.h + COL * cam.s - end.w, ROW * cam.s, spread) * sy;
+  const hung = (i, col, row, shape) => {
+    const deep = (i * 37 % 23 / 11 - 1) * (1 - fold), size = 1 + deep * .2, own = w / h;
+    const ar = L.wide ? lerp(clamp(shape, .74, 2.2), own, smoother(clamp(fold * 1.15))) : own, bw = Math.min(w, h * ar) * size;
+    return { ...box(X + (col - home.col) * stepX * size, Y + (row - home.row) * stepY * size + deep * h * (row === home.row ? .1 : .05), bw, bw / ar), deep, b: L.ru * 17 * Math.abs(deep) * Math.min(sx / 3, 1.3), dim: .18 * Math.max(0, -deep), lit: 1 - fold };
+  };
+  const first = { ...box(X, Y, w, h), deep: 9, b: 0, dim: 0, lit: 0 }, photos = {}, spare = [];
+  first.rad *= smooth(clamp(t * 40));
+  ORDER.forEach((id, i) => { photos[id] = id === FIRST ? first : hung(i + 3, i % L.cols, Math.floor(i / L.cols), 1.5); });
+  if (gone < 1) L.spare.forEach(({ id, col, row }, i) => {
+    const q = hung(i, col, row, SPARE[id]);
+    if (q.x < W + 40 && q.x + q.w > -40 && q.y < L.lvh + 40 && q.y + q.h > -40) spare.push({ ...q, id, o: 1 - gone });
+  });
+  return { first, photos, spare, o: 1 - p('settled', smooth), over: first.y + first.h > H - 24 };
+}
 const toStage = (c, r) => ({ x: c.ax + (r.x - c.cx) * c.s, y: c.ay + (r.y - c.cy) * c.s, w: r.w * c.s, h: r.h * c.s });
 
 export function state(U, L) {
@@ -529,7 +525,7 @@ export function state(U, L) {
   for (const k of ['rest1', 'rest2', 'rest3']) breath += .015 * Math.sin(Math.PI * seg(U, ...T[k])) ** 2;
   cam = { ...cam, s: cam.s * breath };
   const bar = p('bar'), top = 60 + 40 * bar, grow = p('grow', smoother);
-  const S = { U, cam, bar, tiles: {}, slots: {}, hero: null };
+  const S = { U, cam, bar, tiles: {}, slots: {}, hero: null, open: U < T.settled[1] ? opening(U, L, cam) : null };
   const stag = (i, n, [a, b], len, e = smoother) => { const s = a + (b - a - len) * (n > 1 ? i / (n - 1) : 0); return e(seg(U, s, s + len)); };
   ORDER.forEach((id, i) => {
     const k1 = KEEP1.indexOf(id), k2 = KEEP2.indexOf(id);
@@ -545,20 +541,18 @@ export function state(U, L) {
     S.slots[id] = { x: w.x, y: w.y, o: o * (1 - p('black')) };
     const inWin = toStage(cam, w);
     if (id !== '05') {
-      const order = (i * 5 + 10) % 14, e = stag(order, 14, T.land, T.flight), a = L.pile[id];
-      const q = rectMix(a, inWin, e), lift = Math.sin(Math.PI * e) * L.H * .03;
-      const b = a.b * (1 - smooth(clamp(e * 1.6))), drift = (a.w / L.W - .12) * Math.min(U, .6) * L.H * .5 * (1 - e);
-      S.tiles[id] = { ...q, y: q.y - lift - drift, b, r: lerp(28, 25.4, e), o: o * (1 - grow) * (1 - p('black')), sc: sc * (1 - .04 * grow) };
+      const own = { o: o * (1 - grow) * (1 - p('black')), b: 0 };
+      S.tiles[id] = S.open ? { ...cover(S.open.photos[id], 4 / 3), rad: S.open.photos[id].rad, ...own, sc: 1 } : { ...inWin, r: 25.4, ...own, sc: sc * (1 - .04 * grow) };
       return;
     }
-    // The hero: the pile, its tile, the lightbox, by itself, framed. One
+    // The hero: its tile, the lightbox, by itself, framed. One
     // element all the way. `crop` is what the tile cuts off each side.
-    const e = stag(13, 14, T.land, T.flight);
+    if (S.open) { const q = S.open.photos[id], f = cover(q, HERO_AR); S.hero = { ...f, crop: f.cx, cropY: f.cy, cropB: f.cb, rad: q.rad, slot: w }; return; }
     const CROP = (1 - 4 / 3 / HERO_AR) / 2, box = L.wide ? toStage(cam, LIGHTBOX) : L.solo;
-    let crop = CROP * e, rad = lerp(17 * L.ru, 8 * cam.s, e);
+    let crop = CROP, rad = 8 * cam.s;
     const full = (r, c) => { const d = r.w / (1 - 2 * c); return { x: r.x - d * c, y: r.y, w: d, h: r.h }; };
-    let q = full(rectMix(L.hero, inWin, e), crop);
-    if (grow > 0) { q = rectMix(full(inWin, CROP), box, grow); crop *= 1 - grow; rad *= 1 - grow * (L.wide ? 1 : 0); }
+    let q = full(inWin, crop);
+    if (grow > 0) { q = rectMix(q, box, grow); crop *= 1 - grow; rad *= 1 - grow * (L.wide ? 1 : 0); }
     const solo = p('solo', smoother), f = p('frame', smoother);
     if (solo > 0) q = rectMix(box, rectMix(rectMix(L.solo, L.framed, f), L.fin, p('centre', smoother)), solo);
     rad = lerp(rad, 13 * L.ru, L.wide ? solo : grow) * (1 - smooth(seg(U, 6.2, 6.3)));
@@ -566,7 +560,7 @@ export function state(U, L) {
   });
   S.ring = p('names') * (1 - smooth(seg(U, 3.5, 3.62)));
   S.head = { o: 1 - p('headOut'), y: -24 * p('headOut') };
-  S.chrome = { plate: p('plate'), side: p('side', out3), tool: p('tool', out3), insp: p('insp', out3), names: p('names'), lib: 1 - p('black') };
+  S.chrome = { plate: p('plate'), side: p('side'), tool: p('tool'), insp: p('insp'), names: p('names'), lib: 1 - p('black') };
   S.stars = U >= T.stars ? 4 : 0;
   S.pop = U >= T.popOpen && U < T.popShut;
   S.picked = U >= T.pick;
@@ -653,7 +647,7 @@ export function state(U, L) {
     y: (Math.cos(U * f * .85 + a) - Math.cos(a)) * L.H * .05,
     o: 1 - .16 * (1 - Math.cos(U * f * 1.1)) / 2,
   }));
-  S.glow = Math.max(1 - S.chrome.plate, .6 * (1 - S.black), .6 * smooth(seg(U, 4.5, 4.9)), smooth(seg(U, P.end, P.end + .5)));
+  S.glow = Math.max(.6 * (1 - S.black), .6 * smooth(seg(U, 4.5, 4.9)), smooth(seg(U, P.end, P.end + .5)));
   let drag = null;
   if (U > P.stack && U < P.drop + .3) {
     // The pointer stays where it let go.
@@ -662,7 +656,7 @@ export function state(U, L) {
     S.badgeAt = { x: hr.x + hr.w - 14, y: hr.y - 14 };
   }
   S.cap = CAPS.findIndex(([a, b]) => U >= a && U < b);
-  S.scrim = Math.max(1 - smooth(seg(U, 4.06, 4.18)), smooth(seg(U, P.end, P.end + .3)));
+  S.scrim = Math.max(smooth(seg(U, .2, .4)) * (1 - smooth(seg(U, 4.06, 4.18))), smooth(seg(U, P.end, P.end + .3)));
   // The pointer, in the window's own pixels, then on the panel's slider.
   const C = (pts) => { for (let i = 1; i < pts.length; i++) if (U <= pts[i][0]) { const t = smooth(seg(U, pts[i - 1][0], pts[i][0])); return { x: lerp(pts[i - 1][1], pts[i][1], t), y: lerp(pts[i - 1][2], pts[i][2], t) }; } const l = pts.at(-1); return { x: l[1], y: l[2] }; };
   const tip = toStage(cam, { ...C([[1.9, 430, 330], [2.2, 303, 83], [2.4, 303, 83], [2.76, LENS_X + 26, 83], [2.82, LENS_X + 26, 83], [2.92, LENS_X + 133.5, 172], [2.96, LENS_X + 133.5, 172], [3, LENS_X + 133.5, 202], [3.06, LENS_X + 133.5, 202], [3.3, 700, 260]]), w: 0, h: 0 });
@@ -803,6 +797,79 @@ export function yearTiles(Y, count) {
   });
   return tiles;
 }
+// The first photo and those that hang round it: each cut to its own shape, out
+// of focus by how far it is from where the first one hangs, with its shadow.
+const HUNG_VERT = `#version 300 es
+in vec2 a; uniform vec2 uSize, uAt, uBox; uniform float uPad; out vec2 vP;
+void main() { vP = a * (uBox / 2. + uPad); vec2 s = (uAt + vP) / uSize * 2. - 1.; gl_Position = vec4(s.x, -s.y, 0, 1); }`;
+const HUNG_FRAG = `#version 300 es
+precision highp float;
+in vec2 vP; out vec4 color; uniform sampler2D uPic; uniform vec2 uBox, uCut; uniform vec3 uBack; uniform float uTex, uR, uB, uO, uDim, uLit, uShade;
+float edge(vec2 p, vec2 h, float r) { vec2 q = max(abs(p) - h + r, 0.) / r; return (pow(pow(q.x, 2.6) + pow(q.y, 2.6), 1. / 2.6) - 1.) * r; }
+void main() {
+  if (uShade > 0.) { color = vec4(0, 0, 0, (1. - smoothstep(-uShade, uShade, edge(vP, uBox / 2., uR + uShade))) * uO); return; }
+  float d = edge(vP, uBox / 2., uR), soft = max(uB, fwidth(d) * .75), a = 1. - smoothstep(-soft, soft, d);
+  if (a <= 0.) discard;
+  vec2 per = (1. - 2. * uCut) / uBox, uv = vP * per + .5; vec3 c = vec3(0);
+  if (uB < .6) c = texture(uPic, clamp(uv, .002, .998)).rgb;
+  else { // a round, even blur, brighter where it is bright, as a lens has it
+    float lod = log2(max(uB * per.x * uTex * .32, 1.)), sum = 0.;
+    for (int i = 0; i < 28; i++) {
+      float t = float(i) * 2.39996, r = sqrt((float(i) + .5) / 28.);
+      vec3 s = textureLod(uPic, clamp(uv + vec2(cos(t), sin(t)) * r * uB * per, .002, .998), lod).rgb;
+      float w = 1. + 5. * pow(max(s.r, max(s.g, s.b)), 5.); c += s * w; sum += w;
+    }
+    c /= sum;
+  }
+  color = vec4(mix(c * mix(1., mix(1.03, .95, vP.y / uBox.y + .5), uLit), uBack, uDim) * a, a) * uO;
+}`;
+function hungPainter(canvas, photos, near, far) {
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
+  if (!gl) return null;
+  const pr = gl.createProgram();
+  for (const [type, text] of [[gl.VERTEX_SHADER, HUNG_VERT], [gl.FRAGMENT_SHADER, HUNG_FRAG]]) { const it = gl.createShader(type); gl.shaderSource(it, text); gl.compileShader(it); gl.attachShader(pr, it); }
+  gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
+  gl.useProgram(pr); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+  const u = Object.fromEntries(['uSize', 'uAt', 'uBox', 'uPad', 'uCut', 'uBack', 'uTex', 'uR', 'uB', 'uO', 'uDim', 'uLit', 'uShade'].map((k) => [k, gl.getUniformLocation(pr, k)]));
+  const texture = (pic, ar, side) => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, pic); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, wrap, gl.CLAMP_TO_EDGE);
+    return { t, ar, side };
+  };
+  const own = {}, cell = document.createElement('canvas'), ctx = cell.getContext('2d');
+  for (const id in photos) own[id] = texture(photos[id], photos[id].naturalWidth / photos[id].naturalHeight, photos[id].naturalWidth);
+  const spare = SPARE.map((ar, i) => {
+    const [sheet, k, across] = i < NEAR ? [near, i, 4] : [far, i - NEAR, 8], side = sheet.naturalWidth / across;
+    cell.width = cell.height = side; ctx.drawImage(sheet, k % across * side, Math.floor(k / across) * side, side, side, 0, 0, side, side);
+    return texture(cell, ar, side);
+  });
+  return (O, W, H, light) => {
+    const dpr = Math.min(devicePixelRatio || 1, 2), w = Math.round(W * dpr), h = Math.round(H * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(u.uSize, W, H); gl.uniform3f(u.uBack, ...(light ? [1, 1, 1] : [.03, .03, .035]));
+    const all = [...O.spare.map((q) => [q, spare[q.id]]), ...Object.entries(O.photos).map(([id, q]) => [q, own[id]])];
+    for (const [q, pic] of all.sort(([p], [q]) => p.deep - q.deep)) {
+      const x = q.x + q.w / 2, y = q.y + q.h / 2, o = q.o ?? 1, ar = q.w / q.h;
+      gl.uniform2f(u.uBox, q.w, q.h); gl.uniform1f(u.uR, Math.max(q.rad * 1.25, .01));
+      if (q.lit > 0) {
+        const s = q.w * .11;
+        gl.uniform2f(u.uAt, x, y + q.h * .07 * q.lit); gl.uniform1f(u.uShade, s); gl.uniform1f(u.uPad, s * 1.2); gl.uniform1f(u.uO, o * q.lit * (light ? .2 : .5));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, pic.t); gl.uniform1f(u.uTex, pic.side);
+      gl.uniform2f(u.uAt, x, y); gl.uniform1f(u.uShade, 0); gl.uniform1f(u.uPad, q.b + 2); gl.uniform1f(u.uB, q.b); gl.uniform1f(u.uO, o); gl.uniform1f(u.uDim, q.dim); gl.uniform1f(u.uLit, q.lit);
+      gl.uniform2f(u.uCut, ar < pic.ar ? (1 - ar / pic.ar) / 2 : 0, ar < pic.ar ? 0 : (1 - pic.ar / ar) / 2);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  };
+}
+
 function wallPainter(canvas, sheet) {
   const side = sheet.naturalWidth / 8, count = 57;
   return ({ year: Y }, color) => {
@@ -830,7 +897,7 @@ function start() {
   const byId = (s, key = 'id') => Object.fromEntries($$(s).map((el) => [el.dataset[key], el]));
   const pin = $('.film-pin');
   const E = {
-    world: $('.film-world'), over: $('.film-over'), lib: $('.film-lib .lib'), overLib: $('.film-over .lib'), hero: $('.film-hero'),
+    hung: $('.film-hung'), cover: $('.film-cover'), shade: $('.film-shade'), world: $('.film-world'), over: $('.film-over'), lib: $('.film-lib .lib'), overLib: $('.film-over .lib'), hero: $('.film-hero'),
     plate: $('.film-plate'), dark: $('.film-dark'), rail: $('.film-rail'), side: $('.lib-side'), gallery: $('.lib-gallery'), insp: $('.lib-insp'),
     bar: $('.lib-bar'), row: $('.lib-bar__row'), ring: $('.film-ring'), lights: $('.lib-lights'), libBox: $('.film-lib'),
     tools: $$('.lib-tool, .lib-title'), d3: $('.film-3d'), bg: $('.film-bg'), fg: $('.film-fg'), word: $('.film-word'), flat: $$('.film-flat'), cut: $$('.film-flat, .film-bg, .film-fg'),
@@ -885,18 +952,26 @@ function start() {
   }
   // The details, on the panel under the photo where there's no room beside it.
   for (const sec of [...$$('.film-rail .ed-sec')].slice(0, 3)) E.cardInfo.append(sec.cloneNode(true));
-  let layers = false, draw = null, drawMap = null, drawWall = null;
+  let layers = false, draw = null, drawMap = null, drawWall = null, drawHung = null;
   const ready = (el) => { el.src = el.dataset.src; return el.decode().catch(() => {}); };
   const later = async () => {
-    await Promise.all([...$$('.film-ph img')].map((img) => img.decode().catch(() => {})));
+    // The opening first: without its sheets, or without WebGL, the window's own photos come by themselves.
+    const load = async (src) => { const img = new Image(); img.src = src; await img.decode(); return img; };
+    const own = Object.fromEntries([...ORDER.filter((id) => id !== FIRST && id !== '05').map((id) => [id, soft[id][0]]), ['05', $('.film-hero img.film-flat')], [FIRST, E.cover.firstElementChild]]);
+    await Promise.all(Object.values(own).map((img) => img.decode().catch(() => {})));
+    await Promise.all([load(E.hung.dataset.src), load(E.hung.dataset.farSrc)]).then(([near, far]) => {
+      drawHung = hungPainter(E.hung, own, near, far);
+      E.hung.addEventListener('webglcontextlost', () => { drawHung = null; clock.put(); });
+      clock.put();
+    }).catch(() => {});
     await Promise.all([ready(E.bg), ready(E.fg)]);
     layers = E.bg.naturalWidth > 0 && E.fg.naturalWidth > 0;
     clock.put();
     // Everything else in the order the film comes to it.
     const full = $('.film-flat--full');
-    const first = [full, ...$$('.film-fr, .film-hand img, .mk-hand img, .film-rep img, .film-lut img, .mk-lut img, .film-part img, .film-side img, .film-pors img')].filter((el) => !el.src);
+    const first = [full, ...$$('.film-fr, .film-hand img, .mk-hand img, .film-rep img, .film-lut img, .mk-lut img, .film-part img, .film-side img, .film-pors img, .film-ph .film-soft')].filter((el) => !el.src);
     full.decode && ready(full).then(() => full.classList.add('is-ready'));
-    for (const el of first.slice(1)) { if (el.closest('.film-pors')) el.fetchPriority = 'low'; el.src = el.dataset.src; }
+    for (const el of first.slice(1)) { if (el.closest('.film-pors, .film-ph')) el.fetchPriority = 'low'; el.src = el.dataset.src; }
     draw = await writeOn($('.film-hand canvas'));
     clock.put();
     const [land, sheet] = await Promise.all([fetch(E.map.dataset.src).then((r) => r.json()), (async () => { const img = new Image(); img.src = E.wall.dataset.src; await img.decode(); return img; })()]);
@@ -967,17 +1042,24 @@ function start() {
     }
     css(E.over, 'visibility', U > T.popOpen - .1 && U < T.popShut + .3 ? 'visible' : 'hidden');
     // the grid's photos end with the panel
-    for (const box of E.phs) css(box, 'clipPath', U > T.land[1] && U < T.grow[0] ? `inset(-200px -200px ${n(L.H - (c.ay + (L.winH - 8 - c.cy) * c.s))}px -200px)` : 'none');
+    for (const box of E.phs) css(box, 'clipPath', U > T.settled[0] && U < T.grow[0] ? `inset(-200px -200px ${n(L.H - (c.ay + (L.winH - 8 - c.cy) * c.s))}px -200px)` : 'none');
     if (see(E.glow, S.glow * (L.wide ? 1 : .68))) E.lights5.forEach((el, i) => { css(el, 'transform', `translate(${n(S.lights[i].x)}px, ${n(S.lights[i].y)}px)`); css(el, 'opacity', n(S.lights[i].o)); });
+    // ── the opening ──
+    const O = S.open, hung = O && drawHung;
+    if (see(E.cover, O && !hung ? O.o : 0)) put(E.cover, { ...cover(O.first, FIRST_AR), rad: O.first.rad }, 1200);
+    see(E.shade, S.head.o);
+    if (see(E.hung, hung ? O.o : 0)) once('hung', `${n5(U)},${L.W},${L.lvh},${root.dataset.theme}`, () => drawHung(O, L.W, L.lvh, root.dataset.theme === 'light')); else prev.hung = null;
+    once('over', !!O?.over, (v) => root.classList.toggle('film-over-photo', v));
     // ── the photos ──
+    const away = hung && U < T.settled[0]; // drawn above, for now
     for (const id in photos) {
       const q = S.tiles[id], el = photos[id];
-      if (!see(el, q.o)) continue;
+      if (!see(el, away ? 0 : q.o)) continue;
       // Out of focus: the first blur comes over the sharp one, which goes; then the second.
       const b = q.b || 0, [sharp, a1, b1] = soft[id];
       css(a1, 'opacity', n(clamp(b * 4) * (1 - clamp(b * 4 - 3)))); css(b1, 'opacity', n(clamp(b * 4 - 2)));
       css(sharp, 'opacity', n(1 - clamp(b * 4 - 1)));
-      if (S.p2) put(el, q, 480, sharp);
+      if (S.p2 || S.open) put(el, q, 480, sharp);
       else {
         const k = q.w * q.sc / 480;
         css(el, 'transform', `translate(${n(q.x + q.w * (1 - q.sc) / 2)}px, ${n(q.y + q.h * (1 - q.sc) / 2)}px) scale(${n5(k)})`);
@@ -986,7 +1068,7 @@ function start() {
     }
     for (const box of E.phs) css(box, '--num', n(S.num));
     const h = S.hero, k = h.w / 1320, d = S.d3, d3 = d.on && layers;
-    if (see(E.hero, S.heroO)) {
+    if (see(E.hero, away ? 0 : S.heroO)) {
       css(E.hero, 'transform', `translate(${n(h.x)}px, ${n(h.y)}px) scale(${n5(k)})`);
       const flatNow = !d.on || (d.rx === 0 && d.fg === 0);
       // Cut and rounded on each layer: the box itself has to keep its depth.
@@ -1137,7 +1219,7 @@ function start() {
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
     E.head.style.top = '';
-    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, headW: E.head.offsetWidth > 560 ? 560 : E.head.offsetWidth, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
+    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, lvh: E.glow.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
     E.head.style.top = L.wide ? `${n(L.headY)}px` : `${HEAD_MID * 100}svh`;
     E.head.style.translate = L.wide ? '-50%' : '-50% -50%';
