@@ -139,6 +139,39 @@ describe("the grid's refresh while an import runs", () => {
     expect(second.rows[1]).toBe(updated);
   });
 
+  it("takes how photos show from the index, and keeps the rest of the cards off screen", async () => {
+    const calls = [];
+    const items = [item("a", { tags: ["x"], display_shape: null }), item("b", { display_shape: "landscape" }), ...grid.slice(2)];
+    const previous = { items, shownIds: ids(grid.slice(600, 660)), changes: new Set(["p5"]), reshaped: true };
+    const card = item("p600", { tags: ["fresh"], display_shape: "portrait" });
+    const index = (id, display_shape) => item(id, { indexed: true, display_shape });
+    const browse = async (options) => {
+      calls.push(options);
+      if (options.ids) return options.ids.map((id) => item(id, { filled: true }));
+      return [index("new", "square"), index("a", "portrait"), index("b", "landscape"), index("p5", null), index("p6", null), card];
+    };
+    const result = await readGalleryRows(browse, { ...read, expanded: false, dense: false, previous });
+    expect(calls).toEqual([
+      { limit: 1000, galleryIndex: true, fullWindow: { start: 510, count: 240 } },
+      { ids: ["new", "p5"], limit: 2, offset: 0, galleryIndex: false },
+    ]);
+    expect(ids(result.rows)).toEqual(["new", "a", "b", "p5", "p6", "p600"]);
+    expect(result.rows[1]).toEqual({ ...items[0], display_shape: "portrait" });
+    expect(result.rows[2]).toBe(items[1]); // as it was: the same object
+    expect(result.rows[3].filled).toBe(true);
+    expect(result.rows[4]).toBe(items[6]);
+    expect(result.rows[5]).toBe(card);
+    expect(ids(result.complete)).toEqual(["p600", "new", "p5"]);
+  });
+
+  it("asks for one page whole, whatever changed", async () => {
+    const calls = [];
+    const previous = { items: grid.slice(0, 180), shownIds: ["p0"], changes: new Set(), reshaped: true };
+    const browse = async (options) => { calls.push(options); return grid.slice(0, 180); };
+    await readGalleryRows(browse, { ...read, limit: 180, expanded: false, dense: false, previous });
+    expect(calls).toEqual([{ limit: 180, galleryIndex: false, fullWindow: null }]);
+  });
+
   it("stops filling IDs as soon as another browse supersedes the view", async () => {
     const previous = { items: grid, shownIds: [], changes: new Set() };
     let calls = 0;
