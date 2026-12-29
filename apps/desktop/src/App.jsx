@@ -2060,6 +2060,7 @@ export default function App() {
         ) : null}
         <Sidebar
           info={workspace.info}
+          library={api.has("catalogHistory") ? { onSwitch: workspace.switchCatalog, onCreate: handleCreateCatalog, onOpen: workspace.openCatalog } : null}
           summary={workspace.summary}
           status={workspace.status}
           setStatus={(next) => {

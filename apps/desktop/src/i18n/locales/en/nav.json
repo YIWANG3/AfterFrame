@@ -313,6 +313,18 @@
     "assetsCount_one": "{{count}} asset",
     "assetsCount_other": "{{count}} assets",
     "updated": "updated {{time}}",
+    "library": {
+      "title": "Library",
+      "count_one": "{{count}} item",
+      "count_other": "{{count}} items",
+      "opening": "Opening…",
+      "switchTo": "Switch to “{{name}}”",
+      "reveal": "Show in Finder",
+      "missing": "Not found. Click to locate it",
+      "new": "New",
+      "open": "Open…",
+      "all": "All…"
+    },
     "webLibrary": "Browser Library",
     "webWelcomeHint": "Browse sample photos or drag in your own",
     "smartCollections": "Smart collections",
