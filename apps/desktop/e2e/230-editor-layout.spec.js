@@ -522,8 +522,8 @@ test.describe("Escape with a slider held", () => {
         const [was, { historyIndex }] = [await value(), await state()];
 
         const letGo = await hold(button(testId));
+        await expect.poll(value).not.toBe(was);
         const held = await value();
-        expect(held).not.toBe(was);
         expect((await state()).historyIndex, "live, and no step yet").toBe(historyIndex);
 
         await ctx.window.keyboard.press("Escape");
