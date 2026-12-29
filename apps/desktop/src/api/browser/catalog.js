@@ -168,7 +168,7 @@ export const catalogMethods = {
   browseImages,
   // Find by list: each keyword against the file names in one place, as the
   // sidecar's find-by-keywords answers (50 is its FIND_MATCH_LIMIT).
-  findByKeywords: async ({ keywords = [], status = "all", collectionId, includeDescendants, base } = {}) => {
+  findByKeywords: async ({ keywords = [], status = "all", collectionId, includeDescendants, base, filters } = {}) => {
     let list = assets;
     if (collectionId) {
       const member = new Set(folderAssetIds(collectionId, includeDescendants));
@@ -176,6 +176,7 @@ export const catalogMethods = {
     } else if (base) list = list.filter((a) => matchesRules(a, base));
     else if (status === "rated") list = list.filter((a) => a.app_rating > 0);
     else if (status === "matched" || status === "missing") list = [];
+    if (filters) list = list.filter((a) => matchesFacetFilters(a, filters));
     const limit = 50;
     const seen = new Set();
     const found = [];

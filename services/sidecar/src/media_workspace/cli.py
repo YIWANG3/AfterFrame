@@ -302,6 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
     find_kw.add_argument("--collection-id", default=None)
     find_kw.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
     find_kw.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed")
+    find_kw.add_argument("--filters", default=None, help="JSON object of facet filters that narrow the place")
 
     # Lightweight location points for the map. Mirrors the gallery scope
     # (status/collection/search/facets) but ignores filters.geo — the map needs
@@ -734,7 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     semantic_status_parser.add_argument("--changes", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
     semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
-    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and search options (view, intent, strongOnly) on stdin")
+    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and the view to search in on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -2047,6 +2048,7 @@ def _cmd_find_by_keywords(args, connection, catalog, parser):
         status=args.status, collection_id=args.collection_id,
         include_descendants=bool(args.include_descendants),
         base=json.loads(args.base) if args.base else None,
+        filters=json.loads(args.filters) if args.filters else None,
     ), ensure_ascii=False))
     return 0
 

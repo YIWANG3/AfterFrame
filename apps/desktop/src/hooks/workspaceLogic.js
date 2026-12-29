@@ -6,6 +6,7 @@
 // lived in exactly this logic.
 
 import { matchesTerms, needsSearchMode, searchTerms } from "../../shared/searchTerms.mjs";
+import { looksLikePickList } from "../utils/pickList";
 
 export const browseScopeKey = ({ status, collectionId, includeDescendants, search, sort, filters, base, similarTo }) => JSON.stringify({
   status, collectionId: collectionId || null, search: search || "", sort, filters: filters || {}, base: base || null,
@@ -33,10 +34,42 @@ export const browseScopeKey = ({ status, collectionId, includeDescendants, searc
 // `editingRules`: the filter bar is showing that collection's OWN conditions
 // for editing, instead of a refinement on top of them; `base` is then only
 // the nested part of its rules, which the bar cannot show.
+// `asked`: text in the search box that this scope is already the answer to, by
+// other means than `query`: a list of file names (`list`, held in
+// filters.name_contains) or a search of words and pictures (`reference.query`,
+// held in base.visual_ids). Until the box says something else, it stays there
+// and searches for nothing more.
 export const DEFAULT_SCOPE = Object.freeze({
   status: "all", collectionId: null, includeDescendants: true, smartCollectionId: null, base: null, editingRules: false, similarTo: null,
   folderPath: null,
   query: "", filters: {}, sort: "imported-desc",
+  asked: null, list: null,
+});
+
+// The text the grid is searched for while `typed` is in the box. A list of
+// names is looked up before the grid moves: until then it keeps what it has,
+// where "1723 1746" as two words would empty it.
+export function searchedText(scope, typed) {
+  if (typed === scope.asked) return "";
+  return typed.trim() !== scope.query.trim() && looksLikePickList(typed) ? scope.query : typed;
+}
+
+// The filter bar's conditions apart from the list in the search box.
+export function filtersBesideList(scope) {
+  if (!scope.list) return scope.filters || {};
+  const { name_contains: _names, ...others } = scope.filters || {};
+  return others;
+}
+// The scope's change when the box goes on to say something else.
+export const leaveList = (scope) => (scope.list ? { asked: null, list: null, filters: filtersBesideList(scope) } : {});
+
+// Where a list's names are looked up: the place, inside the other conditions.
+export const listPlaceOf = (scope) => ({
+  status: scope.collectionId ? undefined : scope.status,
+  collectionId: scope.collectionId || undefined,
+  includeDescendants: scope.collectionId ? scope.includeDescendants !== false : undefined,
+  base: searchScopeOf(scope, "").base,
+  filters: filtersBesideList(scope),
 });
 
 // A folder on disk as a place (docs/collections-and-folders-design.md §5):

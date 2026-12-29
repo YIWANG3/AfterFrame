@@ -25,6 +25,7 @@ export const hooks = {
   useMemo: (make) => make(),
   useEffect: () => {},
   useLayoutEffect: () => {},
+  useSyncExternalStore: (_subscribe, read) => read(),
 };
 
 export function hookHost(Component, props) {

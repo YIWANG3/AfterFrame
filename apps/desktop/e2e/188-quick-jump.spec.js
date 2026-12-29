@@ -141,12 +141,10 @@ test.describe("Jump within an isolated catalog", () => {
     await palette(w).locator('[data-jump-kind="folder"]').first().click();
     await expect(w.getByTestId("gallery-title")).toContainText("test-images");
     await expect(galleryCards(w).nth(1)).toBeVisible();
-    await find(w, "find by list");
+    await find(w, "new smart");
     await field(w).press("Enter");
-    await expect(w.getByTestId("find-list-dialog")).toBeVisible();
-    await w.keyboard.press("ControlOrMeta+k");
-    await expect(palette(w)).toHaveCount(0);
-    await w.keyboard.press("Escape");
+    await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
+    await expect(w.locator("[data-filter-bar]")).toBeVisible();
   });
 
   test("Chinese Quick Jump explains its scope and settings are searchable by pinyin", async () => {

@@ -8,6 +8,7 @@
 // (source-in).
 
 import { HANDWRITING_MATTE } from "../../../../shared/editDocument.mjs";
+import { onGraphicsBack } from "../../../graphicsLoss";
 import { angledLinearGradient } from "./canvasHelpers";
 
 // Gemini outputs photographed paper (grey-ish, textured) rather than digital
@@ -125,6 +126,7 @@ export function colorizeHandwriting(alphaCanvas, fill) {
 // the next edit.
 const alphaCache = new Map();
 const ALPHA_CACHE_MAX = 8;
+onGraphicsBack(() => alphaCache.clear()); // blank
 export async function handwritingAlphaFromUrl(url) {
   if (alphaCache.has(url)) return alphaCache.get(url);
   const img = await loadHandwritingImage(url);

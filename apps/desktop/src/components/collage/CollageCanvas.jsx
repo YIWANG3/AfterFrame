@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { onGraphicsBack } from "../../graphicsLoss";
 import { Z } from "../../ui";
 import { useLayer, useOwnsKeys } from "../../ui/layers";
 import { useTranslation } from "react-i18next";
@@ -320,6 +321,7 @@ const CollageCanvas = forwardRef(function CollageCanvas(
 
   // Redraw on selection changes / guide changes / drag feedback
   useEffect(() => { scheduleRedraw(); }, [selectedIdx, snapGuides.x, snapGuides.y, highlightCell, dimCell, showGaps, scheduleRedraw]);
+  useEffect(() => onGraphicsBack(scheduleRedraw), [scheduleRedraw]); // its canvas is blank
 
   // Load images. Only the best candidate per cell is fetched, but every
   // candidate stays "needed" so a thumbnail that is already decoded survives

@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
+import { useGraphicsBack } from "../graphicsLoss";
 import { LABEL_HEIGHT, LABEL_WIDTH } from "./contactLayout";
 
 // Sticky labels share the grid's native scroll. The next section pushes
@@ -85,6 +86,7 @@ export default function ContactSheet({ layout, entries, width, height, scroll, o
   const size = pitch <= 6 ? 8 : pitch <= 12 ? 16 : pitch <= 24 ? 32 : pitch <= 64 ? 64 : 128;
   const visible = useMemo(() => new Map(entries.map((e) => [e.item.asset_id, e])), [entries]);
   const previews = useRef(new Map());
+  const graphics = useGraphicsBack(); // drawn again where it was lost
   useLayoutEffect(() => {
     if (width <= 0 || height <= 0) return;
     const node = canvas.current;
@@ -203,7 +205,7 @@ export default function ContactSheet({ layout, entries, width, height, scroll, o
       hitBoxes.current = null;
       cache.paint = null;
     };
-  }, [bust, catalog, entries, height, hitBoxes, offset, pitch, primary, scroll, selected, size, tiles, transition, visible, width]);
+  }, [bust, catalog, entries, height, hitBoxes, offset, pitch, primary, scroll, selected, size, tiles, transition, visible, width, graphics]);
 
   // Selection and animation change where to paint, not what to fetch.
   // Stop scheduling offscreen batches, but keep an outstanding response

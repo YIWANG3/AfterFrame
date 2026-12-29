@@ -2,6 +2,7 @@
 // the stage.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { onGraphicsBack } from "../../../graphicsLoss";
 import { NotWanted } from "./loadPicture";
 import { createPhotoPictures } from "./photoPictures";
 
@@ -27,6 +28,7 @@ export function usePhotoPictures({ stay, describes, onLetGo }) {
   const [, setTold] = useState(0);
   useLayoutEffect(() => pictures.subscribe(() => setTold((n) => n + 1)), [pictures]);
   useEffect(() => () => pictures.clear(), [pictures]);
+  useLayoutEffect(() => onGraphicsBack(() => pictures.drawAgain()), [pictures]);
   return pictures;
 }
 

@@ -25,6 +25,7 @@ if (/Electron/i.test(navigator.userAgent)) {
 import "./ui/scrollFlag";
 import "./ui/pointerFocus";
 import api from "./api";
+import { watchGraphics } from "./graphicsLoss";
 
 // <html lang> follows the UI language (index.html ships "en"), so Chinese
 // renders with Chinese glyph forms rather than a Japanese fallback face.
@@ -43,6 +44,7 @@ if (import.meta.env.DEV && !document.getElementById("__vibepin_loader")) {
   document.head.appendChild(s);
 }
 
+watchGraphics();
 renderWithTestApi(api.testApi, () => ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <App />

@@ -33,6 +33,7 @@
 // copies it onto a canvas its size first.
 
 import { testHooks } from "../../../testHooks";
+import { GraphicsLost, graphicsMark, throwIfLost } from "../../../graphicsLoss";
 import { canvasToBlob, encodeQuality, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
 import { workerPool } from "./workerPool";
 
@@ -122,19 +123,24 @@ async function encodeOnMainThread(canvas, mimeType, quality, rect) {
 }
 
 // Resolves to an ArrayBuffer of the encoded file. `canvas` is left as it is:
-// the caller releases it. `quality`: 0..1, the editor's where it is not given
+// the caller releases it. Rejects with GraphicsLost where the canvas was lost, before or
+// meanwhile: it is blank then (graphicsLoss.js). `quality`: 0..1, the editor's where it is not given
 // (encodeQuality), as toBlob takes it. `rect`: { left, top, width, height } in
 // whole pixels inside the canvas, the block of it the file is of; the whole
 // canvas where it is not given. `by`: what it is encoded for, as the tests count them.
 export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null, { by = "save" } = {}) {
+  const mark = graphicsMark();
+  if (canvas.getContext?.("2d")?.isContextLost?.()) throw new GraphicsLost();
   const counted = (path) => testHooks()?.encoded({ by, path, format: formatOf(mimeType) });
   for (let tries = 1; tries <= WORKER_TRIES && canUseWorker(); tries += 1) {
     try {
       const bitmap = await snapshotCanvas(canvas, rect);
       const buffer = await encodeInWorker(bitmap, mimeType, quality, colorSpaceOf(canvas));
+      await throwIfLost(mark);
       counted("worker");
       return buffer;
     } catch (error) {
+      if (error instanceof GraphicsLost) throw error;
       // "failed": a worker that had worked failed (another takes its place), or its
       // answer could not be read (workerPool.js). Anything else (no worker can start,
       // an `ok: false`, no snapshot) is the main thread's.
@@ -144,6 +150,7 @@ export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mim
     }
   }
   const blob = await encodeOnMainThread(canvas, mimeType, quality, rect);
+  await throwIfLost(mark);
   counted("main");
   return blob.arrayBuffer();
 }

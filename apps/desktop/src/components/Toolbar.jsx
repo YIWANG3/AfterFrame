@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import useDismiss from "../ui/useDismiss";
 import api from "../api";
-import { groupLabel, tagLabel, useTagGroups } from "./annotation/tagStore";
 import { useTranslation } from "react-i18next";
 import ActivityCenter from "./ActivityCenter";
+import SearchBox from "./SearchBox";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
@@ -14,11 +14,8 @@ import {
   Plus,
   RotateCw,
   Search,
-  ScanSearch,
-  TextSearch,
   X,
   ArrowUpDown,
-  ListChecks,
   LayoutGrid,
   Grid2x2,
   LayoutDashboard,
@@ -33,7 +30,6 @@ import {
   Tags,
   SlidersHorizontal,
   Map as MapIcon,
-  Tag,
   FolderTree,
   Trash2,
 } from "lucide-react";
@@ -210,12 +206,10 @@ export default function Toolbar({
   titleTrail = null,
   onOpenTrail,
   onReturnToSearch,
-  query,
-  setQuery,
-  // Opens "Find by List…" (FindByListDialog): a client's list of picks.
-  onFindByList,
-  onSearchReference,
-  onSemanticSearch,
+  // The search box's props (SearchBox.jsx), as App.jsx makes them.
+  searchBox,
+  // What the grid shows is a search's answer (useWorkspace `reference`): in
+  // its own order, so there is nothing to sort by.
   reference,
   sort,
   setSort,
@@ -244,8 +238,6 @@ export default function Toolbar({
   showFilters,
   onToggleFilters,
   filterCount = 0,
-  // Typing in the search box offers matching tags; picking one filters by it.
-  onPickTag,
   // While photos are selected: removes them, as ⌫ does (App.jsx's
   // photo.delete), for a hand that stays on the mouse. Left out otherwise.
   onDeleteSelected,
@@ -255,25 +247,11 @@ export default function Toolbar({
   onPauseJob,
   onResumeJob,
 }) {
-  const { t, i18n } = useTranslation("nav");
-  const tagGroups = useTagGroups();
+  const { t } = useTranslation("nav");
   const dragStartSize = useRef(null);
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [tagHits, setTagHits] = useState([]);
-  useEffect(() => {
-    if (!onPickTag) return undefined;
-    const term = String(query || "").trim();
-    if (!term) { setTagHits([]); return undefined; }
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const found = (await Promise.resolve(api.searchFacet({ field: "tag", q: term, limit: 6 })).catch(() => [])) || [];
-      if (!cancelled) setTagHits(found);
-    }, 200);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, onPickTag]);
   const { t: tc } = useTranslation("common");
   const [searchOpen, setSearchOpen] = useState(false);
-  const searchShown = !compact || searchOpen || Boolean(query);
+  const searchShown = !compact || searchOpen || Boolean(searchBox.query);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
   useDismiss(menuRef, () => setMenuOpen(false), { enabled: menuOpen, z: Z.dropdown });
@@ -342,13 +320,7 @@ export default function Toolbar({
       )}
 
       {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
-        {reference?.thumbnail && (
-          <button type="button" className="mr-2 shrink-0 overflow-hidden rounded-md border border-border hover:border-accent"
-            data-testid="reference-thumbnail" onClick={onSearchReference} title={t("reference.replace")} aria-label={t("reference.replace")}>
-            <img className="h-7 w-7 object-cover" src={"data:image/jpeg;base64," + reference.thumbnail} alt="" />
-          </button>
-        )}
-        <div data-testid="gallery-title" title={reference?.description} className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
+        <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
               <span key={step.id}>
@@ -419,90 +391,10 @@ export default function Toolbar({
         ) : null}
       </div>
 
-      {onSemanticSearch && (
-        <IconButton data-testid="semantic-open" title={t("semantic.title")} aria-label={t("semantic.title")}
-          onClick={onSemanticSearch} className={reference?.description ? "bg-selected text-accent" : ""}>
-          <TextSearch className="h-4 w-4" />
-        </IconButton>
-      )}
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
-        }}>
-        {onSearchReference ? (
-          <button
-            type="button"
-            onClick={(e) => { e.preventDefault(); onSearchReference(); }}
-            title={t("reference.title")}
-            aria-label={t("reference.title")}
-            data-testid="reference-open"
-            className="absolute left-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
-          >
-            <ScanSearch className="h-4 w-4" />
-          </button>
-        ) : (
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-        )}
-        <input
-          value={query}
-          autoFocus={compact}
-          onChange={(e) => setQuery(e.target.value)}
-          onFocus={() => setSearchFocused(true)}
-          // ⌘F (src/shortcuts) focuses this box.
-          data-toolbar-search="true"
-          aria-label={t("toolbar.search")}
-          placeholder={t("toolbar.search")}
-          title={t("toolbar.searchHint")}
-          className={cx(
-            "h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50",
-            onFindByList ? "pr-7" : "pr-2",
-          )}
-        />
-        {/* A whole list of names at once, where one name is typed. */}
-        {onFindByList && (
-          <button
-            type="button"
-            onClick={(e) => { e.preventDefault(); onFindByList(); }}
-            title={t("toolbar.findList")}
-            aria-label={t("toolbar.findList")}
-            data-testid="find-list-open"
-            className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
-          >
-            <ListChecks className="h-4 w-4" />
-          </button>
-        )}
-        {/* The tags the text matches: one click turns the word into a tag filter. */}
-        {searchFocused && ((onPickTag && tagHits.length > 0) || (onSemanticSearch && query.trim())) && (
-          <div data-testid="search-tag-suggestions" className="absolute left-0 right-0 top-full z-50 mt-1 min-w-40 rounded-md border border-border/60 bg-chrome py-1 shadow-overlay">
-            {onSemanticSearch && query.trim() && (
-              <button type="button" data-testid="semantic-suggestion"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => { setSearchFocused(false); onSemanticSearch(); }}
-                className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs text-text hover:bg-hover">
-                <TextSearch size={16} className="shrink-0 text-accent" />
-                {t("semantic.title")}
-              </button>
-            )}
-            {onPickTag && tagHits.map((hit) => (
-              <button
-                key={hit.value}
-                type="button"
-                data-search-tag={hit.value}
-                onMouseDown={(e) => { e.preventDefault(); onPickTag(hit.value); setSearchFocused(false); }}
-                className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[11px] text-muted hover:bg-hover hover:text-text"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Tag className="h-3 w-3 shrink-0 text-muted2" />
-                  <span className="truncate">{tagLabel(hit.value, i18n.language)}</span>
-                  {hit.group_id && <span className="shrink-0 text-[9.5px] text-muted2">{groupLabel(tagGroups.find((g) => g.group_id === hit.group_id), t)}</span>}
-                </span>
-                <span className="shrink-0 text-[10px] tabular-nums text-muted2">{hit.count}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div> : (
+      {searchShown ? (
+        <SearchBox {...searchBox} autoFocus={compact} className={cx("min-w-[132px]", compact ? "flex-1" : "max-w-[320px] flex-[1.6]")} />
+      ) : (
         <IconButton aria-label={t("toolbar.search")} data-testid="toolbar-search-open" onClick={() => setSearchOpen(true)}>
           <Search className="h-4 w-4" />
         </IconButton>
@@ -511,7 +403,7 @@ export default function Toolbar({
         <IconButton
           aria-label={t("toolbar.closeSearch")}
           data-testid="toolbar-search-close"
-          onClick={() => { setSearchOpen(false); setQuery(""); }}
+          onClick={() => { setSearchOpen(false); searchBox.setQuery(""); }}
         >
           <X className="h-4 w-4" />
         </IconButton>
@@ -528,10 +420,11 @@ export default function Toolbar({
           <FolderTree className="h-4 w-4" />
         </IconButton>
       )}
-      {reference ? (
+      {/* Words and pictures have their own order, each under its own line. */}
+      {reference ? reference.query == null && (
         <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
-          title={t(reference.metadataOnly ? "semantic.latest" : reference.strongOnly ? "semantic.strongHint" : reference.description ? "semantic.hint" : reference.vision ? "reference.vision" : "reference.hash")}>
-          {t(reference.metadataOnly ? "semantic.timeOrder" : reference.strongOnly ? "semantic.strongOrder" : reference.description ? "semantic.order" : "reference.order")}
+          title={t(reference.vision ? "reference.vision" : "reference.hash")}>
+          {t("reference.order")}
         </span>
       ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
 

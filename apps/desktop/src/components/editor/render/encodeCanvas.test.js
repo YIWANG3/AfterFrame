@@ -395,4 +395,31 @@ describe("encodeCanvas", () => {
       expect(lastEncode().path).toBe("main");
     });
   }
+
+  it("a canvas that is lost, before or while it is read, gives no file", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    const { GraphicsLost } = await import("../../../graphicsLoss");
+    const workers = stubWorker({ silent: true });
+    let isLost = true;
+    const canvas = { ...fakeCanvas(), getContext: () => ({ isContextLost: () => isLost }) };
+    await expect(encodeCanvas(canvas, "image/png")).rejects.toBeInstanceOf(GraphicsLost);
+    expect(workers).toHaveLength(0);
+
+    isLost = false;
+    let sentinel;
+    vi.stubGlobal("document", {
+      createElement: () => {
+        sentinel = Object.assign(new EventTarget(), { getContext: () => ({ fillRect() {} }) });
+        return sentinel;
+      },
+    });
+    (await import("../../../graphicsLoss")).watchGraphics();
+    const encoding = encodeCanvas(canvas, "image/png");
+    await vi.waitFor(() => expect(workers[0]?.posted).toHaveLength(1));
+    sentinel.dispatchEvent(new Event("contextlost"));
+    workers[0].answer({ ok: true, buffer: "blank" });
+    await expect(encoding).rejects.toBeInstanceOf(GraphicsLost);
+    expect(canvas.toBlob).not.toHaveBeenCalled(); // nor on the main thread
+    expect(lastEncode()).toEqual({ count: 0, path: null, format: null });
+  });
 });

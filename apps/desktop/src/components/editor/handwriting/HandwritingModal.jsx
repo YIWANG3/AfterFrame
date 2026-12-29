@@ -27,6 +27,7 @@ import { dedupeModels } from "../../../utils/aiModels";
 import { matteHandwriting, colorizeHandwriting, loadHandwritingImage } from "../render/handwritingMatte";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
 import { usePref } from "../../../hooks/usePref";
+import { onGraphicsBack } from "../../../graphicsLoss";
 import { fields, hexColor, intIn, numberIn, oneOf, recordOf, text as textOf } from "../../../utils/prefs";
 
 const MAX_WORDS = 40; // characters
@@ -221,6 +222,16 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
     () => (candidate ? colorizeHandwriting(candidate.alphaCanvas, effectiveFill) : null),
     [candidate, effectiveFill]
   );
+  // What was generated is blank on its canvas (graphicsLoss.js): of its file again.
+  useEffect(() => {
+    if (!candidate) return undefined;
+    return onGraphicsBack(() => {
+      loadHandwritingImage(mediaUrlFor(candidate.rawPath)).then((image) => {
+        const alphaCanvas = matteHandwriting(image);
+        setCandidate((now) => (now === candidate && alphaCanvas ? { ...candidate, alphaCanvas } : now));
+      }).catch((error) => console.error("[handwriting] not drawn again:", error));
+    });
+  }, [candidate]);
   const previewCanvasRef = useRef(null);
   useEffect(() => {
     const el = previewCanvasRef.current;

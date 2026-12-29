@@ -25,6 +25,7 @@ import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
 import { depthOnTarget } from "../render/planOnTarget";
+import { onGraphicsBack } from "../../../graphicsLoss";
 import { onLutsReplaced } from "../render/editedPicture";
 import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
@@ -823,6 +824,11 @@ export function LayerCanvas({
   // A LUT's file replaced: a picture drawn with it says it is pending again (editedPicture.js),
   // and is drawn as it is until its grade by the file there is by now has come.
   useLayoutEffect(() => onLutsReplaced(() => latest.current?.draw()), []);
+  // Every canvas is blank (graphicsLoss.js), the compositor's too: all made again.
+  useLayoutEffect(() => onGraphicsBack(() => {
+    compositor.dispose();
+    latest.current?.draw({ fresh: true });
+  }), [compositor]);
   // The draft of a text no longer typed in let go of (one the document did not catch up
   // with: Esc, Crop, the text taken out while it is typed in, an agent's, its editor
   // with it: R5's C7f), before it is drawn (the effect below).

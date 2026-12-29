@@ -12,6 +12,7 @@
 // `rect`). Where the main process cannot, the canvas does (D9).
 
 import api from "../../../api";
+import { graphicsMark, throwIfLost } from "../../../graphicsLoss";
 import { testHooks } from "../../../testHooks";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
 import { lutOf } from "../doc/canvasCommands";
@@ -176,6 +177,7 @@ export async function saveDocument(doc, env, target) {
   // one of its own timers firing (55-personal-logos, 2026-12-01): the last one says where.
   const log = testHooks()?.takeSaveLog();
   const limit = takeCanvasLimit();
+  const graphics = graphicsMark();
   const started = performance.now();
   const trace = (step) => log?.(`${step} +${Math.round(performance.now() - started)}ms`);
   trace("start");
@@ -238,7 +240,7 @@ export async function saveDocument(doc, env, target) {
   if (slices) {
     return await saveSlices({
       doc, layout, slices, output, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace,
-      bridge, capabilities, res: { ...res, view: { palette: grade ? null : palette } },
+      bridge, capabilities, graphics, res: { ...res, view: { palette: grade ? null : palette } },
     });
   }
 
@@ -259,11 +261,13 @@ export async function saveDocument(doc, env, target) {
     let saved = null;
     try {
       if (from) return await overSaved(over, made);
+      trace("handed to the main process");
       saved = await bridge.processAndSave({
         sourcePath: pixelPath, savePath, ...output, ...sharp.transform, quality: sharp.quality,
         ...(sharp.metadataPath ? { metadataPath: sharp.metadataPath } : null),
       });
       written = true;
+      trace("written");
     } catch (nativeError) {
       if (nativeError?.spaceError || nativeError instanceof OverwriteRefused) throw nativeError;
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
@@ -290,6 +294,7 @@ export async function saveDocument(doc, env, target) {
   // process writes the file, and encodes a WebP itself (encodeOutput).
   const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
   const { bytes } = await executor.run(drawn, { ...res, view: { palette } }, sink);
+  await throwIfLost(graphics);
   // A smaller picture of the photo than its file is planned at its own pixels:
   // at the photo's own size the file is smaller than the photo, at a size in px it is not.
   const smaller = drawn !== plan || (picture.downsampled && isNativeScale(plan.exportScale)) ? { w: drawn.size.w, h: drawn.size.h } : null;
@@ -333,7 +338,7 @@ function heldToPicture(doc, plan) {
  *   `missing`, `unregistered` where one of them is, `recipe` the first that was not stored
  */
 async function saveSlices(on) {
-  const { doc, layout, output, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace, bridge, capabilities, res } = on;
+  const { doc, layout, output, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace, bridge, capabilities, graphics, res } = on;
   // What the caller greys out first (the Export button); here, so that no file is half a set.
   if (!picture) throw new Error("Image not loaded");
   const { region, count } = resolveSlices(doc, layout);
@@ -400,6 +405,7 @@ async function saveSlices(on) {
       // The main process writes each file, and encodes a WebP itself (encodeOutput); the
       // EXIF of the file it is a version of, as Save As.
       const bytes = await encodeOutput(canvas, { ...encode, mainEncodes: bridge.has("processAndSave"), rect });
+      await throwIfLost(graphics);
       const saved = await bridge.saveImage(savePaths[i], bytes, pixelPath, {
         ...output, quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
       });

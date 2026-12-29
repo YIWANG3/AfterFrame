@@ -7,10 +7,16 @@
 // worked out from it (a LUT's grade, the colours of a background, the layout's samples) is
 // kept by that object.
 
-import { buildTransformedCanvas, releaseCanvasImage } from "../render/canvasHelpers";
+import { buildPreviewSource, buildTransformedCanvas, releaseCanvasImage } from "../render/canvasHelpers";
 import { NotWanted, askRendition, loadPicture } from "./loadPicture";
 
 const HELD = 4;
+
+// A picture with a preview of its own again: the last one is blank (graphicsLoss.js).
+// Another object, by which all that is made of a preview is made again.
+function drawnAgain(picture) {
+  return { ...picture, preview: buildPreviewSource(picture.image) };
+}
 
 /**
  * @param {object} options
@@ -124,6 +130,24 @@ export function createPhotoPictures({ describes, onLetGo }) {
         if (entries.size <= HELD) return;
         if (spare(path)) drop(path);
       }
+    },
+    /** Every canvas is blank (graphicsLoss.js): the previews are made again, from pictures
+     *  that are not on one. One too large to be decoded whole is on a canvas itself, and is
+     *  read again: loading until it is there. */
+    drawAgain() {
+      for (const [path, entry] of [...entries]) {
+        const { picture } = entry;
+        if (!picture) continue;
+        if (picture.downsampled) {
+          drop(path);
+          load(path).isDressed = entry.isDressed;
+          continue;
+        }
+        onLetGo(picture.preview);
+        entry.picture = drawnAgain(picture);
+        entry.whole = entry.whole.then(() => entry.picture);
+      }
+      tell();
     },
     /** The photo is closed, or another is open: all of them go, once nothing reads them. */
     clear() {

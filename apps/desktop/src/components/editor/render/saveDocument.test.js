@@ -520,7 +520,7 @@ describe("the steps of a save", () => {
     expect(steps).toHaveLength(7);
     hooks().traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
     await saveDocument(bare.doc, envOf(bare), AS);
-    expect(steps.slice(7)).toEqual(["start"]);
+    expect(steps.slice(7)).toEqual(["start", "handed to the main process", "written"]);
   });
 });
 

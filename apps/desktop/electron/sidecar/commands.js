@@ -133,12 +133,13 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     // Find by list: each keyword looked up by file name inside one place (a
     // status, a smart collection's `base`, or a folder); db/browse.py
     // find_by_keywords. One JSON argument: a client's list runs to hundreds.
-    findByKeywords({ keywords = [], status = "all", collectionId, includeDescendants, base } = {}) {
+    findByKeywords({ keywords = [], status = "all", collectionId, includeDescendants, base, filters } = {}) {
       const argv = ["find-by-keywords", "--keywords", JSON.stringify(keywords.map(String))];
       if (collectionId) argv.push("--collection-id", String(collectionId));
       else argv.push("--status", String(status));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
       if (base && !collectionId) argv.push("--base", JSON.stringify(base));
+      if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       return callJson(argv);
     },
 
@@ -952,8 +953,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     async semanticSearch(query, signal, scope) {
       if (scope !== undefined && (!scope || typeof scope !== "object" || Array.isArray(scope) ||
           Object.keys(scope).some((key) => !["status", "search", "filters", "base", "collectionId", "includeDescendants",
-            "similarTo", "intent", "strongOnly"].includes(key)) ||
-          ("strongOnly" in scope && typeof scope.strongOnly !== "boolean"))) throw new Error("Invalid semantic search scope");
+            "similarTo"].includes(key)))) throw new Error("Invalid semantic search scope");
       if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
       const controller = new AbortController();
       searches.add(controller);

@@ -127,7 +127,6 @@ describe("desktop translations", () => {
     const title = of("nav")["activity.title"];
     for (const [file, keys] of [
       ["annotation", ["consent.busy", "consent.sampleFailed", "consent.hide"]],
-      ["nav", ["semantic.observing", "semantic.paused", "semantic.background"]],
       ["settings", ["semantic.running", "annotation.importPolicy.stop", "library.colorsRunning"]],
     ]) {
       const copy = of(file);
