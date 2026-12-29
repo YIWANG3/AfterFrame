@@ -13,7 +13,7 @@ async function fixture(t, overrides = {}) {
   const file = (name) => path.join(dir, name);
   const exporter = createPhotoExporter({
     isAllowed: async () => true, getCatalogState: () => ({ currentCatalogPath: dir }),
-    getUserDataPath: () => dir, encodeCopy, ...overrides,
+    getUserDataPath: () => dir, encodeCopy, fileLocation: async () => null, ...overrides,
   });
   async function request(name, options = {}) {
     const source = file(name);

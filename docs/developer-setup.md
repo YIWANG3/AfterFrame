@@ -673,7 +673,9 @@ city on every location are derived from them; bump
 redo those fields on their next open. `places.idx` is the gazetteer's
 localities cut into tiles, so placing a photo reads only the places near it:
 rebuild it with `python -m media_workspace.place_index` whenever the gazetteer
-changes (`test_place_index.py` fails until you do).
+changes (`test_place_index.py` fails until you do). `place_names.idx` is its
+cities and landmarks by name, which Set Location… searches: rebuild that one
+with `python -m media_workspace.place_search`.
 
 ## Notes
 

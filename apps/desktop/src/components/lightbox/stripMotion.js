@@ -13,7 +13,10 @@ const RESISTANCE = 0.3;
 // The push at the end of the list, in pages a second.
 const BUMP = 4;
 const DRAG_SLOP = 5;
-// A trackpad's swipe turns the page this far along; let go, less will do.
+// Held still this long before it was let go: no speed left.
+const STILL_MS = 80;
+// A swipe whose end nobody tells turns the page this far along; left alone,
+// less will do.
 const SWIPE_FAR = 0.3;
 const SWIPE_LET_GO = 0.16;
 const SWIPE_IDLE_MS = 90;
@@ -28,7 +31,7 @@ export default class StripMotion {
   // Set by the hook: { track, box, stack, viewport, canGo, onStep, onRest, waiting }.
   now = null;
   hand = null;
-  wheel = { axis: null, at: 0, base: null, lock: 0, timer: 0 };
+  wheel = { axis: null, at: 0, base: null, lock: 0, timer: 0, v: 0 };
   frame = 0;
   last = 0;
   claim = 0;
@@ -189,6 +192,17 @@ export default class StripMotion {
     this.emit("start");
   }
 
+  // Let go at v pixels a second.
+  release(v, width) {
+    const { pos } = this;
+    const by = pos.x - this.track.page;
+    pos.v = v / width;
+    let way = Math.abs(by) > SWIPE_SHARE ? Math.sign(by) : 0;
+    // A flick turns the page however short it was. One the other way takes it back.
+    if (Math.abs(v) > FLICK * 1000 && Math.abs(by * width) > FLICK_MIN) way = Math.sign(v) === Math.sign(by) ? Math.sign(by) : 0;
+    this.turn(way);
+  }
+
   // Let go, to turn a page `way` or to come back.
   turn(way) {
     const { page } = this.track;
@@ -230,21 +244,15 @@ export default class StripMotion {
   }
 
   up(event) {
-    const { hand, pos } = this;
+    const { hand } = this;
     if (!hand || hand.id !== event.pointerId) return;
     this.hand = null;
     if (!hand.on) return;
     const { viewport } = this.now;
     viewport.style.cursor = "";
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
-    // Held still before it was let go: no speed left.
-    const v = event.timeStamp - hand.time > 80 ? 0 : -hand.v;
-    const by = pos.x - this.track.page;
-    pos.v = v / hand.width;
-    let way = Math.abs(by) > SWIPE_SHARE ? Math.sign(by) : 0;
-    // A flick turns the page however short it was. One the other way takes it back.
-    if (Math.abs(v) > FLICK * 1000 && Math.abs(by * hand.width) > FLICK_MIN) way = Math.sign(v) === Math.sign(by) ? Math.sign(by) : 0;
-    this.turn(event.type === "pointercancel" ? 0 : way);
+    if (event.type === "pointercancel") this.turn(0);
+    else this.release(event.timeStamp - hand.time > STILL_MS ? 0 : -hand.v, hand.width);
   }
 
   endSwipe() {
@@ -252,7 +260,43 @@ export default class StripMotion {
     this.wheel.base = null;
   }
 
-  // Two fingers going sideways. Whether the wheel event was theirs.
+  // Takes the strip for two fingers, unless they have it.
+  startSwipe() {
+    const { wheel } = this;
+    if (wheel.base !== null) return;
+    wheel.base = this.track.page;
+    wheel.width = this.width();
+    this.take();
+    wheel.x = this.pos.x;
+    wheel.v = 0;
+  }
+
+  // Two fingers on a Mac's trackpad took the photos dx pixels along. When they
+  // lift is told (useTrackpadSwipe.js), so until then they have them.
+  carry(dx, time) {
+    if (!this.track) return;
+    const { wheel, pos } = this;
+    const fresh = wheel.base === null;
+    this.startSwipe();
+    const dt = time - wheel.at;
+    if (!fresh && dt > 0) wheel.v += ((dx / dt) * 1000 - wheel.v) * 0.6;
+    wheel.at = time;
+    wheel.x -= dx / wheel.width;
+    pos.set(this.held(wheel.x));
+    this.paint();
+  }
+
+  // They have lifted, or something else took over from them.
+  letGo(time, cancelled) {
+    const { wheel } = this;
+    if (wheel.base === null || !this.track) return;
+    this.endSwipe();
+    if (cancelled) this.turn(0);
+    else this.release(time - wheel.at > STILL_MS ? 0 : -wheel.v, wheel.width);
+  }
+
+  // Two fingers going sideways where nobody tells when they lift: Windows and
+  // the web. Whether the wheel event was theirs.
   swipe(event) {
     const { wheel, pos } = this;
     const far = Math.abs(event.deltaX);
@@ -267,12 +311,7 @@ export default class StripMotion {
       wheel.lock = 0;
     }
     if (!event.deltaX) return true;
-    if (wheel.base === null) {
-      wheel.base = this.track.page;
-      wheel.width = this.width();
-      this.take();
-      wheel.x = pos.x;
-    }
+    this.startSwipe();
     wheel.x += event.deltaX / wheel.width;
     pos.set(this.held(wheel.x));
     this.paint();

@@ -18,6 +18,7 @@ from .db import (
     asset_detail,
     assign_faces_to_group,
     browse_collection,
+    clear_asset_locations,
     collection_contents,
     confirm_match,
     connect,
@@ -45,6 +46,7 @@ from .db import (
     list_person_groups,
     list_similar_person_groups,
     locate_image_asset,
+    manual_location_of_file,
     merge_person_groups,
     missing_from_collection,
     move_collection,
@@ -62,9 +64,11 @@ from .db import (
     request_job_resume,
     resolve_ai_locations,
     row_tags,
+    selection_locations,
     set_asset_description,
     set_asset_flag,
     set_asset_location,
+    set_asset_locations,
     set_asset_rating,
     set_catalog_path,
     set_person_group_cover,
@@ -73,6 +77,7 @@ from .db import (
     set_person_groups_state,
     split_shared_asset_ids,
     summary,
+    undo_asset_locations,
     undo_move_collection_items,
     update_collection,
     upsert_catalog_root,
@@ -344,6 +349,23 @@ def build_parser() -> argparse.ArgumentParser:
     set_location_p.add_argument("--lng", type=float)
     set_location_p.add_argument("--clear", action="store_true",
                                 help="Remove the stored location; EXIF GPS (if the file has any) is re-derived")
+
+    # Several photos at one place, by name or by coordinates, in one write.
+    set_locations_p = subparsers.add_parser("set-asset-locations", parents=[common])
+    set_locations_p.add_argument("--asset-id", action="append", default=[])
+    set_locations_p.add_argument("--place-id", default=None, help="A place search-places found")
+    set_locations_p.add_argument("--lat", type=float)
+    set_locations_p.add_argument("--lng", type=float)
+    set_locations_p.add_argument("--keep-gps", action="store_true", help="Leave the photos with a camera's GPS where they are")
+    set_locations_p.add_argument("--clear", action="store_true", help="Take manual and AI locations away; a file's own GPS comes back")
+    set_locations_p.add_argument("--undo", default=None, help="JSON `undo` of an earlier answer: put those photos back")
+    selection_locations_p = subparsers.add_parser("selection-locations", parents=[common])
+    selection_locations_p.add_argument("--asset-id", action="append", required=True)
+    file_location_p = subparsers.add_parser("file-location", parents=[common], help="Where the user put the photo of this file, for the GPS of a copy")
+    file_location_p.add_argument("--path", type=Path, required=True)
+    search_places_p = subparsers.add_parser("search-places", parents=[common], help="Cities and sights by name, or typed coordinates")
+    search_places_p.add_argument("--query", required=True)
+    search_places_p.add_argument("--limit", type=int, default=10)
 
     facet_values_p = subparsers.add_parser("facet-values", parents=[common])
     facet_values_p.add_argument("--collection-id", default=None, help="Describe this folder instead of the library")
@@ -1067,6 +1089,12 @@ def _cmd_read_image_metadata(args) -> int:
     return 0
 
 
+def _cmd_search_places(args) -> int:
+    from .place_search import search_places
+    print(json.dumps(search_places(args.query, max(1, min(args.limit, 50))), ensure_ascii=False))
+    return 0
+
+
 # The commands that need no catalog (no DB connection): they run before
 # ensure_catalog(), so providers can be configured and files decoded with
 # no catalog open. Normal catalog commands go through COMMAND_HANDLERS.
@@ -1079,6 +1107,7 @@ CATALOG_FREE_HANDLERS = {
     "annotation-list-models": _cmd_annotation_list_models,
     "transcode-image": _cmd_transcode_image,
     "read-image-metadata": _cmd_read_image_metadata,
+    "search-places": _cmd_search_places,
 }
 
 
@@ -2208,6 +2237,31 @@ def _cmd_set_asset_location(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_set_asset_locations(args, connection, catalog, parser):
+    if args.undo is not None:
+        result = undo_asset_locations(connection, json.loads(args.undo))
+    elif args.clear:
+        result = clear_asset_locations(connection, args.asset_id)
+    elif args.place_id is not None or (args.lat is not None and args.lng is not None):
+        result = set_asset_locations(
+            connection, args.asset_id, place_id=args.place_id, latitude=args.lat, longitude=args.lng, keep_gps=args.keep_gps,
+        )
+    else:
+        parser.error("--place-id, or --lat and --lng, are required unless --clear or --undo is given")
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _cmd_selection_locations(args, connection, catalog, parser):
+    print(json.dumps(selection_locations(connection, args.asset_id)))
+    return 0
+
+
+def _cmd_file_location(args, connection, catalog, parser):
+    print(json.dumps(manual_location_of_file(connection, str(args.path))))
+    return 0
+
+
 def _cmd_discover_collections(args, connection, catalog, parser):
     from .db.locations import list_map_points
     from .discover import build_discover_collections, load_reverse_geocoder
@@ -2800,6 +2854,9 @@ COMMAND_HANDLERS = {
     "catalog-stats": _cmd_catalog_stats,
     "get-asset-location": _cmd_get_asset_location,
     "set-asset-location": _cmd_set_asset_location,
+    "set-asset-locations": _cmd_set_asset_locations,
+    "selection-locations": _cmd_selection_locations,
+    "file-location": _cmd_file_location,
     "clear-ai-location": _cmd_clear_ai_location,
     "asset-detail": _cmd_asset_detail,
     "list-pending": _cmd_list_pending,

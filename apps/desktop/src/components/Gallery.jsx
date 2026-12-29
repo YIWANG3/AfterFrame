@@ -85,6 +85,7 @@ export default function Gallery({
   onReadText,
   onFlag,
   onAddTags,
+  onSetLocation,
   onRemoveTags,
   // Fingers (usePhoneLayout): a tap opens the photo, so nothing is selected,
   // dragged out or asked about by holding it.
@@ -694,6 +695,7 @@ export default function Gallery({
           onAnnotate={(ids, opts) => onAnnotate?.(ids, opts)}
           onFlag={onFlag ? (flag) => onFlag(flag, contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onAddTags={onAddTags ? () => onAddTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
+          onSetLocation={onSetLocation && !contextMenu.hasAudio ? () => onSetLocation(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onRemoveTags={onRemoveTags ? () => onRemoveTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           rawLinks={rawLinks}
           onClose={closeContextMenu}

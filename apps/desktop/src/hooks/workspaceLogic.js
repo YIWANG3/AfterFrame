@@ -184,8 +184,8 @@ export const scopeSelectsByRating = (scope) => !!scope && (
   (!scope.collectionId && scope.status === "rated") || filtersUseRating(scope.filters) || rulesUseRating(scope.base)
 );
 
-// The same question for the flag and for tags: setting a flag or adding a tag
-// in a view that selects by it can move photos in or out.
+// The same question for the flag, tags and the location: setting one in a view
+// that selects by it can move photos in or out.
 const filtersNaming = (keys) => {
   const names = (filters) => !!filters && (
     keys.some((key) => !isEmptyValue(filters[key])) || listOf(filters.any_of).some(names)
@@ -203,6 +203,7 @@ const scopeNaming = (keys) => {
 };
 export const scopeSelectsByFlag = scopeNaming(["flag"]);
 const hasTagFilter = scopeNaming(["tag", "tag_group"]);
+export const scopeSelectsByLocation = scopeNaming(["location_source", "country", "city", "geo"]);
 const rulesSearch = (rules) => !!rules && (!!rules.search || rulesSearch(rules.base));
 export const scopeSearchesText = (scope) => !!scope && (!!scope.query?.trim() || rulesSearch(scope.base));
 export const scopeSelectsByTag = (scope) => hasTagFilter(scope) || scopeSearchesText(scope);

@@ -7,7 +7,7 @@
 // Extracted from main.js (review 2026-09-16 §2) so it can be unit-tested.
 
 const sharp = require("./sharp");
-const { describingExif, exifTags, withExifText, withPngExif } = require("./exifBlock");
+const { describingExif, exifTags, withExifText, withoutGps, withPngExif } = require("./exifBlock");
 const { withJpegExif } = require("./jpegSegments");
 
 // The tag of each field buildExifPayload writes, by sharp's names for the directories.
@@ -182,10 +182,31 @@ async function readSourceExif(readImageMetadata, file) {
   return await composeExif(structured.value ?? null, own);
 }
 
+// `exif` (composeExif's; null: what `file`, the pixels' file, has itself) with `gps`
+// ({ latitude, longitude }, where the user put the photo) for its position.
+async function withPosition(exif, gps, file) {
+  const own = exif?.block ?? (await sharp(file, { limitInputPixels: false }).metadata()).exif ?? null;
+  const { IFD3 } = buildExifPayload({ gps_latitude: gps.latitude, gps_longitude: gps.longitude });
+  const placed = { block: null, text: null, ...exif, fields: { ...exif?.fields, IFD3 } };
+  if (!exifTags(own).IFD3.size) return placed;
+  return { ...placed, block: withExifText(withoutGps(own), placed.text), text: null };
+}
+
+// An XMP packet without the position it says too, or null where it says none.
+function xmpWithoutGps(xmp) {
+  const packet = xmp ? xmp.toString("utf8") : "";
+  const cleaned = packet
+    .replace(/\s+exif:GPS\w+\s*=\s*(?:"[^"]*"|'[^']*')/g, "")
+    .replace(/<exif:(GPS\w+)\b[^>]*?(?:\/>|>[\s\S]*?<\/exif:\1>)/g, "");
+  return cleaned === packet ? null : cleaned;
+}
+
 module.exports = {
   buildExifPayload,
   composeExif,
   readSourceExif,
+  withPosition,
+  xmpWithoutGps,
   withExifBlock,
   withExifText,
   formatExifDateTime,

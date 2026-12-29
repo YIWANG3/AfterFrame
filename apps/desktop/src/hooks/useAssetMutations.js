@@ -17,7 +17,7 @@
 import api from "../api";
 import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
-import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
+import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByLocation, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
   deletedFromDisk, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
@@ -146,6 +146,15 @@ export default function useAssetMutations(bridgeRef) {
     bridge.bumpCatalogRevision();
   }
 
+  // Photos were put somewhere, or their location cleared (usePhotoLocation).
+  function locationsChanged(targetIds) {
+    const bridge = bridgeRef.current;
+    bridge.loadFacetValues();
+    if (bridge.hasSmartCollections()) void bridge.loadCollections();
+    if (scopeSelectsByLocation(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
+    bridge.bumpCatalogRevision();
+  }
+
   // The rows just left the list the server pages through (deleted, or taken
   // out of the folder on screen). Paging is by offset, so the offset falls by
   // every one of them that was loaded; otherwise the next page starts that
@@ -254,6 +263,7 @@ export default function useAssetMutations(bridgeRef) {
     applyTagShortcut,
     addTagsToAssets,
     removeTagsFromAssets,
+    locationsChanged,
     dropLoadedItems,
     deleteImageAssets,
     deleteImageAssetsFromDisk,

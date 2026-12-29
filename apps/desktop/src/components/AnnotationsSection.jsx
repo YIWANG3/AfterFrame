@@ -8,7 +8,7 @@ import api from "../api";
 import { activeAnnotationProvider } from "../../shared/annotationProviders.mjs";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { Sparkles, RotateCcw, ChevronRight, Wand2, MapPinOff, LoaderCircle } from "lucide-react";
+import { Sparkles, RotateCcw, ChevronRight, Wand2, MapPinOff, Pencil, LoaderCircle } from "lucide-react";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import {
   subscribe,
@@ -96,6 +96,8 @@ export default function AnnotationsSection({
   onRequestAnnotation,
   onJumpToLocation,
   onLocationChanged,
+  onSetLocation, // opens the place picker; none on the web
+  setByHand = false, // the user put the photo somewhere: the guess gives way to it
   onAnnotated,
   pushToast,
 }) {
@@ -267,7 +269,7 @@ export default function AnnotationsSection({
 
   const loc = annotation.location || null;
   const gpsLocation = loc?.source === "exif";
-  const hasLoc = loc && (gpsLocation || loc.country || loc.admin1 || loc.locality || loc.region || loc.landmark);
+  const hasLoc = loc && !setByHand && (gpsLocation || loc.country || loc.admin1 || loc.locality || loc.region || loc.landmark);
 
   return (
     <>
@@ -333,6 +335,18 @@ export default function AnnotationsSection({
                 >
                   {running ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
                 </button>
+                {onSetLocation && (
+                  <button
+                    type="button"
+                    onClick={() => onSetLocation([assetId])}
+                    disabled={running}
+                    title={t("loc.setTip")}
+                    className="rounded p-1 text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40"
+                    data-testid="annotation-set-location"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void clearLocation()}

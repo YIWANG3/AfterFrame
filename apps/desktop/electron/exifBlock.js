@@ -88,6 +88,22 @@ function describingExif(block) {
   return Buffer.concat([PREFIX, tiff]);
 }
 
+// A copy of the block with no GPS directory, for a photo put somewhere else: its altitude
+// and bearing are of the old place too. The bytes go as describingExif's do.
+function withoutGps(block) {
+  const exif = openExif(Buffer.isBuffer(block) ? Buffer.from(block) : null);
+  const all = exif?.entries(exif.ifd0);
+  if (!all) return null;
+  const { tiff, u16, u32, set16, set32, ifd0 } = exif;
+  const kept = all.filter((entry) => u16(entry) !== TAG.gpsIfd);
+  const after = ifd0 + 2 + all.length * 12;
+  const next = after + 4 <= tiff.length ? u32(after) : 0;
+  kept.forEach((entry, k) => tiff.copyWithin(ifd0 + 2 + k * 12, entry, entry + 12));
+  set16(kept.length, ifd0);
+  if (kept.length < all.length) set32(next, ifd0 + 2 + kept.length * 12);
+  return Buffer.concat([PREFIX, tiff]);
+}
+
 // The block with the author and the copyright in it, `text` { artist, copyright }, where
 // it has none itself; a new one without a block. The same block (or null) where there is
 // nothing to add. For a file whose EXIF comes as fields (a RAW, a TIFF).
@@ -148,4 +164,4 @@ function withPngExif(png, block) {
   return Buffer.concat([png.subarray(0, PNG_IHDR_END), length, typed, checksum, png.subarray(PNG_IHDR_END)]);
 }
 
-module.exports = { openExif, exifTags, describingExif, withExifText, withPngExif };
+module.exports = { openExif, exifTags, describingExif, withoutGps, withExifText, withPngExif };

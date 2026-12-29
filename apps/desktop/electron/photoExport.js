@@ -26,7 +26,7 @@ async function photoVersion(source) {
   return stat ? [identity, stat.ino, stat.ctimeNs, stat.mtimeNs].join("|") : null;
 }
 
-function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encodeCopy, transcodeImage, getUserDataPath, readSharingFields }) {
+function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encodeCopy, transcodeImage, getUserDataPath, readSharingFields, fileLocation }) {
   // Check again at write time: a source can be replaced while the dialog is open.
   async function inspect(source) {
     if (!path.isAbsolute(source) || !["image", "raw"].includes(kindOf(source)) || !await isAllowed(source)) {
@@ -94,10 +94,12 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     return withPixels(source, info, (pixels) => dimensions(info, pixels));
   }
 
-  async function encode(options, pixels, info, cancelled, original, keepMiss) {
+  // `gps`: where the user put the photo ({ latitude, longitude }). The file doesn't say it,
+  // so a copy that does isn't the file's bytes.
+  async function encode(options, gps, pixels, info, cancelled, original, keepMiss) {
     const { source, format, size, background, compression, metadata } = options;
     const target = photoSize(original, size);
-    const unchanged = metadata === "keep" && info.upright && info.format === format && source === pixels.sourcePath &&
+    const unchanged = metadata === "keep" && !gps && info.upright && info.format === format && source === pixels.sourcePath &&
       original.width === target.width && original.height === target.height && !(format === "jpeg" && info.alpha);
     const limit = compression.mode === "limit";
     if (unchanged && (compression.optimize || (limit && (await fs.stat(source)).size <= compression.bytes))) {
@@ -119,7 +121,7 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     // for WebP. Read allowed fields from the original even for RAW and HEIC.
     const base = policy
       ? sharp(pixels.sourcePath, { limitInputPixels: false, autoOrient: info.format !== "webp" }).withIccProfile("srgb")
-      : await encodeCopy({ ...pixels, quality: compression.quality ?? DEFAULT_QUALITY }, format);
+      : await encodeCopy({ ...pixels, gps, quality: compression.quality ?? DEFAULT_QUALITY }, format);
     async function render(dim, quality) {
       const pipeline = base.clone();
       if (dim.width !== original.width || dim.height !== original.height) {
@@ -191,12 +193,13 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
       if (info.problem) return info;
       if (!catalog || info.version !== version) return { problem: "changed" };
       if (cancelled()) return { problem: "cancelled" };
-      const key = previewKey(options, catalog, owner);
+      const gps = options.metadata === "keep" ? await fileLocation(source) : null;
+      const key = previewKey(options, gps, catalog, owner);
       const reuse = !sample && current?.result && current.id === options.previewId && current.key === key;
       let before;
       const result = reuse ? current.result : await withPixels(source, info, async (pixels) => {
         const original = await dimensions(info, pixels);
-        const output = await encode(options, pixels, info, cancelled, original, !!sample);
+        const output = await encode(options, gps, pixels, info, cancelled, original, !!sample);
         if (sample && output.data && !cancelled()) {
           before = await sampleSource(source, pixels, original, output);
           if (!before) return { problem: "previewLarge" };
