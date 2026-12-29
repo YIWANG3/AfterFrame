@@ -56,11 +56,9 @@ def _geo_filter_clause(geo: object) -> tuple[str, list[object]] | None:
     viewport crosses the antimeridian (west > east) the longitude test is
     split into two ranges. place mode (Phase 2 UI) matches place_id.
 
-    Matches against the asset's EFFECTIVE location: the paired RAW's
-    (registry.raw_asset_id) first, or — only when no paired RAW has one — the
-    image's own row. RAW is the authoritative capture metadata; same order as
-    list_map_points and the Inspector's rawMeta-first GPS display. (Phase 3
-    note: a future 'manual' source on the image row must win over RAW exif.)
+    Matches against the asset's EFFECTIVE location (_LOCATION_OWNER): one the
+    user set on the image, else the paired RAW's (registry.raw_asset_id), else
+    the image's own row. Same order as list_map_points.
     """
     if not isinstance(geo, dict):
         return None
@@ -106,25 +104,10 @@ def _geo_filter_clause(geo: object) -> tuple[str, list[object]] | None:
     else:
         return None
 
-    clause = f"""(
-        EXISTS (
-            SELECT 1 FROM image_lookup_registry reg
-            JOIN asset_locations loc ON loc.asset_id = reg.raw_asset_id
-            WHERE reg.image_asset_id = assets.asset_id AND {location_conditions}
-        )
-        OR (
-            NOT EXISTS (
-                SELECT 1 FROM image_lookup_registry reg2
-                JOIN asset_locations raw_loc ON raw_loc.asset_id = reg2.raw_asset_id
-                WHERE reg2.image_asset_id = assets.asset_id
-            )
-            AND EXISTS (
-                SELECT 1 FROM asset_locations loc
-                WHERE loc.asset_id = assets.asset_id AND {location_conditions}
-            )
-        )
+    clause = f"""EXISTS (
+        SELECT 1 FROM asset_locations loc WHERE loc.asset_id = {_LOCATION_OWNER} AND {location_conditions}
     )"""
-    return clause, [*location_params, *location_params]
+    return clause, location_params
 
 
 
@@ -504,10 +487,12 @@ def _in_folder(filters: dict) -> list[Clause]:
     return [folder_clause(path, descendants)]
 
 
-# The asset whose location row counts for a photo: the paired RAW's when it has
-# one, else the photo's own (the same RAW-first rule as _geo_filter_clause, the
-# map and the Inspector).
+# The asset whose location row counts for a photo: the photo itself where the
+# user set its location, else the paired RAW when it has one, else the photo
+# (the same rule as the map and the Inspector, locations._RAW_LOCATES).
 _LOCATION_OWNER = """COALESCE(
+    (SELECT own_loc.asset_id FROM asset_locations own_loc
+     WHERE own_loc.asset_id = assets.asset_id AND own_loc.source = 'manual'),
     (SELECT reg.raw_asset_id FROM image_lookup_registry reg
      JOIN asset_locations raw_loc ON raw_loc.asset_id = reg.raw_asset_id
      WHERE reg.image_asset_id = assets.asset_id LIMIT 1),

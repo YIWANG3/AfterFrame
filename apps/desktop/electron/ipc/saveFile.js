@@ -19,7 +19,7 @@ const { writeWhole, writeNew } = require("../atomicReplace");
 const { exportSetTargets } = require("../exportSet");
 const { writtenAs } = require("../editRecipes");
 const { savePickList } = require("../pickList");
-const { readSourceExif, withExifBlock, withExifText } = require("../exif");
+const { readSourceExif, withExifBlock, withExifText, withPosition, xmpWithoutGps } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
 
@@ -299,7 +299,7 @@ function register({
   // `keepSource` (Overwrite): the source is about to go, so what a saved copy
   // does without is kept too: its own colour profile.
   async function encodeRegion(options, format) {
-    const { quality = DEFAULT_QUALITY, exif, keepSource = false } = options || {};
+    const { quality = DEFAULT_QUALITY, exif, gps, keepSource = false } = options || {};
     const region = await buildRegionPipeline(options, { pixels: exif ? await withExifOf(options.sourcePath, exif) : null });
     // Keep EXIF and XMP, but the pixels are upright now: a surviving
     // orientation tag (6 on every portrait phone shot) makes each viewer turn
@@ -308,6 +308,8 @@ function register({
       ? withMetadataOf(region.pipeline, region.meta)
       : region.pipeline.keepMetadata().withMetadata({ orientation: 1 });
     if (exif) pipeline = pipeline.withExifMerge({ ...exif.fields, IFD0: { ...exif.fields.IFD0, Orientation: "1" } });
+    const xmp = gps ? xmpWithoutGps(region.meta.xmp) : null;
+    if (xmp) pipeline = pipeline.withXmp(xmp);
 
     if (format === "png") return pipeline.png();
     if (format === "webp") return pipeline.webp({ quality });
@@ -337,9 +339,13 @@ function register({
   }
 
   // A Save As's encode, whose metadata may be another file's (exifOf): the fast path's,
-  // and Overwrite's of a saved file that is edited again (./overwrite.js).
+  // and Overwrite's of a saved file that is edited again (./overwrite.js). `gps`: where the
+  // user put the photo, for an exported copy to say (the catalog's file-location).
   async function encodeCopy(options, format) {
-    return await encodeRegion({ ...options, exif: await exifOf(options), keepSource: false }, format);
+    const exif = await exifOf(options);
+    return await encodeRegion({
+      ...options, keepSource: false, exif: options.gps ? await withPosition(exif, options.gps, options.sourcePath) : exif,
+    }, format);
   }
 
   // Sharp-based "fast path" — bypasses canvas entirely and works at the

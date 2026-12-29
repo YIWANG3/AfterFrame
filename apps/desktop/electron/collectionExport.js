@@ -177,7 +177,7 @@ function collectionExporter({ getCatalogState, commands, processAndSave, rawEdit
         if (job.render) {
           await requireSpace(job.parent.target);
           await processAndSave({
-            sourcePath: source, metadataPath: job.source, savePath: job.target, unique: true, exactName: true, quality: preset.quality,
+            sourcePath: source, metadataPath: job.source, gps: await commands.fileLocation(job.source), savePath: job.target, unique: true, exactName: true, quality: preset.quality,
           });
         } else {
           await copyExclusive(source, job.target, { keepTimes: true, sync: true });

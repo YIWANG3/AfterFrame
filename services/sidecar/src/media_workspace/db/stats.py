@@ -317,17 +317,19 @@ def _storage(connection: sqlite3.Connection) -> dict:
 
 
 def _places(connection: sqlite3.Connection) -> dict:
-    """A paired RAW's location wins over its JPEG's, as the country and city
-    facets read it (facets._LOCATION_OWNER). A city is what those facets can
-    ask for — its country and English name — so a row opens exactly its
-    photos; one without an English name groups by its key and opens nothing."""
+    """A paired RAW's location wins over its JPEG's, unless that was set by
+    hand, as the country and city facets read it (facets._LOCATION_OWNER). A
+    city is what those facets can ask for — its country and English name — so a
+    row opens exactly its photos; one without an English name groups by its key
+    and opens nothing."""
+    raw = "rl.location_id IS NOT NULL AND COALESCE(il.source, '') != 'manual'"
     located = f"""
         SELECT s.asset_id,
-               CASE WHEN rl.location_id IS NOT NULL THEN rl.country_code ELSE il.country_code END AS country,
-               CASE WHEN rl.location_id IS NOT NULL THEN rl.city_key ELSE il.city_key END AS city_key,
-               CASE WHEN rl.location_id IS NOT NULL THEN rl.city_en ELSE il.city_en END AS city_en,
-               CASE WHEN rl.location_id IS NOT NULL THEN rl.city_zh ELSE il.city_zh END AS city_zh,
-               CASE WHEN rl.location_id IS NOT NULL THEN rl.source ELSE il.source END AS source
+               CASE WHEN {raw} THEN rl.country_code ELSE il.country_code END AS country,
+               CASE WHEN {raw} THEN rl.city_key ELSE il.city_key END AS city_key,
+               CASE WHEN {raw} THEN rl.city_en ELSE il.city_en END AS city_en,
+               CASE WHEN {raw} THEN rl.city_zh ELSE il.city_zh END AS city_zh,
+               CASE WHEN {raw} THEN rl.source ELSE il.source END AS source
         FROM {_SCOPE} AS s
         LEFT JOIN asset_locations AS rl ON rl.asset_id = s.raw_id
         LEFT JOIN asset_locations AS il ON il.asset_id = s.asset_id

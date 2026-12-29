@@ -26,6 +26,8 @@ const SIDECAR_QUERIES = [
   ["workspace:discover-collections", "discoverCollections", { places: [], memories: [] }, noArgs],
   ["workspace:catalog-stats", "catalogStats", null],
   ["workspace:get-asset-location", "getAssetLocation", null, idArg],
+  ["workspace:search-places", "searchPlaces", [], (query) => (String(query || "").trim() ? [String(query).trim()] : null)],
+  ["workspace:selection-locations", "selectionLocations", null, (assetIds) => (assetIds?.length ? [assetIds] : null)],
   ["workspace:resolve-ai-locations", "resolveAiLocations", null, noArgs],
   ["workspace:facet-values", "facetValues", null],
   ["workspace:camera-makes", "cameraMakes", [], noArgs],

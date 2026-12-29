@@ -74,6 +74,7 @@
     "locality": "城市",
     "jumpTip": "在地图上查看这个位置",
     "hintTip": "位置不对？提示 AI 重新分析",
+    "setTip": "设置位置…",
     "clearTip": "清除位置",
     "hintLabel": "给 AI 一点位置提示，重新分析这张照片",
     "hintPlaceholder": "如：加州一号公路（可留空）",

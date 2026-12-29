@@ -76,15 +76,25 @@ def _country_for(row: sqlite3.Row | tuple, fields: dict[str, str | None]) -> str
     return fields["country_code"]
 
 
+def _city_picked(source: str, place_id: str | None) -> dict[str, str | None]:
+    """The city the user put the photo in by name is its city, whatever
+    bigger one its coordinates are next to."""
+    if source != "manual" or not place_id:
+        return {}
+    from ..place_search import city_fields
+
+    return city_fields(place_id) or {}
+
+
 def _write_place_fields(connection: sqlite3.Connection, location_id: int) -> None:
     """Fill country/city for one row from its coordinates."""
     row = connection.execute(
-        "SELECT latitude, longitude, precision_level, source, country_code FROM asset_locations WHERE location_id = ?",
+        "SELECT latitude, longitude, precision_level, place_id, source, country_code FROM asset_locations WHERE location_id = ?",
         (location_id,),
     ).fetchone()
     if row is None:
         return
-    fields = place_fields(float(row[0]), float(row[1]), row[2])
+    fields = {**place_fields(float(row[0]), float(row[1]), row[2]), **_city_picked(row[4], row[3])}
     connection.execute(
         "UPDATE asset_locations SET country_code = ?, city_key = ?, city_en = ?, city_zh = ? WHERE location_id = ?",
         (_country_for(row, fields), fields["city_key"], fields["city_en"], fields["city_zh"], location_id),
@@ -101,7 +111,7 @@ def backfill_place_fields(connection: sqlite3.Connection) -> int:
         return 0
     cache: dict[tuple[float, float, str], dict[str, str | None]] = {}
     rows = connection.execute(
-        "SELECT location_id, latitude, longitude, precision_level, source, country_code FROM asset_locations"
+        "SELECT location_id, latitude, longitude, precision_level, place_id, source, country_code FROM asset_locations"
     ).fetchall()
     for row in rows:
         precision = row[3] or "exact"
@@ -109,6 +119,7 @@ def backfill_place_fields(connection: sqlite3.Connection) -> int:
         fields = cache.get(key)
         if fields is None:
             fields = cache[key] = place_fields(key[0], key[1], precision)
+        fields = {**fields, **_city_picked(row[5], row[4])}
         connection.execute(
             "UPDATE asset_locations SET country_code = ?, city_key = ?, city_en = ?, city_zh = ? WHERE location_id = ?",
             (_country_for(row, fields), fields["city_key"], fields["city_en"], fields["city_zh"], row[0]),
@@ -147,7 +158,7 @@ def upsert_asset_location_from_metadata(
     """Sync the exif-source location with the GPS in an asset's metadata dict.
 
     Called from the asset upsert paths (import, metadata re-read). A manual
-    location (future feature) always wins and is never touched; an ai location
+    location always wins and is never touched; an ai location
     is upgraded to exif when real GPS appears. When GPS disappears from the
     file, only a stale exif row is dropped — ai rows don't derive from file
     metadata, so they stay.
@@ -354,19 +365,26 @@ def delete_asset_location(connection: sqlite3.Connection, asset_id: str) -> None
     connection.execute("DELETE FROM asset_locations WHERE asset_id = ?", (asset_id,))
 
 
+# Whose location counts for a photo that has a RAW, of `loc_raw` (the RAW's row)
+# and `loc_img` (the photo's own): the RAW's, the authoritative capture
+# metadata, unless the user put the photo somewhere else by hand. The same rule
+# as facets._LOCATION_OWNER, which has no joins to go by.
+_RAW_LOCATES = "loc_raw.location_id IS NOT NULL AND COALESCE(loc_img.source, '') != 'manual'"
+
+
 def get_asset_location(connection: sqlite3.Connection, asset_id: str) -> sqlite3.Row | None:
-    """Effective location for one image asset — RAW-first, the same rule as
+    """Effective location for one image asset (_RAW_LOCATES), the same rule as
     list_map_points. No precision floor: the Inspector's jump-to-map wants
     coarse (admin1/country) points too — they fly to a low zoom instead of
     being hidden the way the map markers are."""
     return connection.execute(
-        """
+        f"""
         SELECT
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.latitude ELSE loc_img.latitude END AS latitude,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.longitude ELSE loc_img.longitude END AS longitude,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.source ELSE loc_img.source END AS source,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.precision_level ELSE loc_img.precision_level END AS precision_level,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.place_id ELSE loc_img.place_id END AS place_id
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.latitude ELSE loc_img.latitude END AS latitude,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.longitude ELSE loc_img.longitude END AS longitude,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.source ELSE loc_img.source END AS source,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.precision_level ELSE loc_img.precision_level END AS precision_level,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.place_id ELSE loc_img.place_id END AS place_id
         FROM assets
         LEFT JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
         LEFT JOIN asset_locations loc_img ON loc_img.asset_id = assets.asset_id
@@ -397,13 +415,11 @@ def list_map_points(
     IGNORES filters.geo: the map must keep showing clusters outside the current
     viewport or the user can't navigate away from their own filter.
 
-    Effective location per asset: the paired RAW's (registry.raw_asset_id)
-    first, else the image's own — RAW is the authoritative capture metadata
-    (exports may strip or rewrite it), and the Inspector displays GPS in the
-    same rawMeta-first order. Whole-ROW selection: every column comes from the
-    one chosen location, never mixed across the two. (Phase 3 note: a future
-    'manual' source on the image row must win over RAW exif — revisit the
-    predicate then.)
+    Effective location per asset: one the user set on the image, else the
+    paired RAW's (registry.raw_asset_id), else the image's own (_RAW_LOCATES) —
+    RAW is the authoritative capture metadata (exports may strip or rewrite
+    it). Whole-ROW selection: every column comes from the one chosen location,
+    never mixed across the two.
 
     Collection scope swaps the status clause for folder membership and then
     applies the same search and facets browse_collection does — the map must
@@ -452,12 +468,12 @@ def list_map_points(
         f"""
         SELECT
             assets.asset_id,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.latitude ELSE loc_img.latitude END AS latitude,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.longitude ELSE loc_img.longitude END AS longitude,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.source ELSE loc_img.source END AS source,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.accuracy_m ELSE loc_img.accuracy_m END AS accuracy_m,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.precision_level ELSE loc_img.precision_level END AS precision_level,
-            CASE WHEN loc_raw.location_id IS NOT NULL THEN loc_raw.place_id ELSE loc_img.place_id END AS place_id,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.latitude ELSE loc_img.latitude END AS latitude,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.longitude ELSE loc_img.longitude END AS longitude,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.source ELSE loc_img.source END AS source,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.accuracy_m ELSE loc_img.accuracy_m END AS accuracy_m,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.precision_level ELSE loc_img.precision_level END AS precision_level,
+            CASE WHEN {_RAW_LOCATES} THEN loc_raw.place_id ELSE loc_img.place_id END AS place_id,
             assets.app_rating,
             assets.meta_capture_time AS capture_time,
             preview_entries.relative_path AS preview_relative_path
@@ -474,7 +490,7 @@ def list_map_points(
            AND preview_entries.status = 'ready'
         WHERE {scope_clause}
           AND (loc_img.location_id IS NOT NULL OR loc_raw.location_id IS NOT NULL)
-          AND (CASE WHEN loc_raw.location_id IS NOT NULL
+          AND (CASE WHEN {_RAW_LOCATES}
                     THEN loc_raw.precision_level ELSE loc_img.precision_level END)
               IN ({precision_placeholders})
           {search_clause}
@@ -510,6 +526,217 @@ def set_asset_location(
         set_manual_asset_location(connection, asset_id, latitude, longitude)
     connection.commit()
     return get_asset_location(connection, asset_id)
+
+
+_SNAPSHOT_COLUMNS = (
+    "latitude", "longitude", "min_latitude", "max_latitude", "min_longitude", "max_longitude",
+    "source", "accuracy_m", "precision_level", "confidence", "place_id",
+    "country_code", "admin1", "locality", "landmark", "resolver_version",
+)
+
+
+def _chunks(ids: list[str], size: int = 500):
+    for start in range(0, len(ids), size):
+        chunk = ids[start:start + size]
+        yield chunk, ",".join("?" * len(chunk))
+
+
+def _insert_location(connection: sqlite3.Connection, asset_id: str, row: dict) -> None:
+    """One whole row, in the place of any the photo has, with its R*Tree entry."""
+    delete_asset_location(connection, asset_id)
+    cursor = connection.execute(
+        f"INSERT INTO asset_locations (asset_id, {', '.join(_SNAPSHOT_COLUMNS)}) "
+        f"VALUES (?, {', '.join('?' * len(_SNAPSHOT_COLUMNS))})",
+        (asset_id, *(row.get(column) for column in _SNAPSHOT_COLUMNS)),
+    )
+    location_id = int(cursor.lastrowid or 0)
+    connection.execute(
+        "INSERT INTO asset_location_rtree (location_id, min_longitude, max_longitude, min_latitude, max_latitude) VALUES (?, ?, ?, ?, ?)",
+        (location_id, row["min_longitude"], row["max_longitude"], row["min_latitude"], row["max_latitude"]),
+    )
+    _write_place_fields(connection, location_id)
+
+
+def selection_locations(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[str, int]:
+    """What the photos of a selection have for a location (the effective one):
+    {"total", "exif", "manual", "ai", "none"}."""
+    from .facets import _LOCATION_OWNER
+
+    counts = {"total": 0, "exif": 0, "manual": 0, "ai": 0, "none": 0}
+    for chunk, marks in _chunks(list(dict.fromkeys(asset_ids))):
+        for source, count in connection.execute(
+            f"""
+            SELECT COALESCE(loc.source, 'none'), COUNT(*) FROM assets
+            LEFT JOIN asset_locations loc ON loc.asset_id = {_LOCATION_OWNER}
+            WHERE assets.asset_id IN ({marks}) GROUP BY 1
+            """,
+            chunk,
+        ):
+            counts[source] += count
+            counts["total"] += count
+    return counts
+
+
+def _with_gps(connection: sqlite3.Connection, asset_ids: list[str]) -> set[str]:
+    """Those of these photos that are where a camera's GPS says."""
+    from .facets import _LOCATION_OWNER
+
+    found: set[str] = set()
+    for chunk, marks in _chunks(asset_ids):
+        found.update(str(row[0]) for row in connection.execute(
+            f"SELECT assets.asset_id FROM assets JOIN asset_locations loc ON loc.asset_id = {_LOCATION_OWNER} "
+            f"WHERE assets.asset_id IN ({marks}) AND loc.source = 'exif'",
+            chunk,
+        ))
+    return found
+
+
+def _location_snapshot(connection: sqlite3.Connection, asset_ids: list[str]) -> dict:
+    """What undo needs to put these photos back: their manual and AI rows and
+    the AI's guess. A GPS row comes back from the file's own metadata, and most
+    photos had none, so for them the id alone will do."""
+    rows: dict[str, dict] = {}
+    guesses: dict[str, str] = {}
+    for chunk, marks in _chunks(asset_ids):
+        for row in connection.execute(
+            f"SELECT asset_id, {', '.join(_SNAPSHOT_COLUMNS)} FROM asset_locations WHERE source != 'exif' AND asset_id IN ({marks})", chunk,
+        ):
+            rows[str(row["asset_id"])] = {column: row[column] for column in _SNAPSHOT_COLUMNS if row[column] is not None}
+        for row in connection.execute(
+            f"SELECT asset_id, location_json FROM asset_ai_annotations WHERE location_json IS NOT NULL AND asset_id IN ({marks})", chunk,
+        ):
+            guesses[str(row["asset_id"])] = str(row["location_json"])
+    return {"asset_ids": asset_ids, "rows": rows, "guesses": guesses}
+
+
+def _back_to_file_gps(connection: sqlite3.Connection, asset_ids: list[str]) -> None:
+    for chunk, marks in _chunks(asset_ids):
+        stored = connection.execute(f"SELECT asset_id, metadata_json FROM assets WHERE asset_id IN ({marks})", chunk).fetchall()
+        for row in stored:
+            delete_asset_location(connection, str(row["asset_id"]))
+            upsert_asset_location_from_metadata(connection, str(row["asset_id"]), json.loads(row["metadata_json"] or "{}"))
+
+
+def set_asset_locations(
+    connection: sqlite3.Connection,
+    asset_ids: list[str],
+    *,
+    place_id: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    keep_gps: bool = False,
+) -> dict:
+    """Put photos at one place, picked by name (place_search) or given as
+    coordinates, as one change. `keep_gps` leaves those with a camera's GPS
+    where they are. A merged RAW+JPG pair is one photo: both get the location.
+    Returns {"updated", "kept", "undo"}; `undo` is undo_asset_locations'."""
+    from ..place_search import resolve_place
+    from .raw_pairs import expand_ids
+
+    if place_id is not None:
+        place = resolve_place(place_id)
+        if place is None:
+            raise ValueError(f"unknown place {place_id}")
+        location = {
+            "latitude": place.latitude, "longitude": place.longitude,
+            "min_latitude": place.min_latitude, "max_latitude": place.max_latitude,
+            "min_longitude": place.min_longitude, "max_longitude": place.max_longitude,
+            "precision_level": place.precision_level, "place_id": place.place_id,
+        }
+    else:
+        coordinates = _valid_coordinates(latitude, longitude)
+        if coordinates is None:
+            raise ValueError(f"invalid coordinates: {latitude}, {longitude}")
+        lat, lon = coordinates
+        location = {
+            "latitude": lat, "longitude": lon, "min_latitude": lat, "max_latitude": lat,
+            "min_longitude": lon, "max_longitude": lon, "precision_level": "exact",
+        }
+    known = _known_assets(connection, asset_ids)
+    kept = _with_gps(connection, known) if keep_gps else set()
+    photos = [asset_id for asset_id in known if asset_id not in kept]
+    targets = expand_ids(connection, photos)
+    undo = _location_snapshot(connection, targets)
+    undo["guesses"] = {}  # the AI's guess stays, under the location that outranks it
+    for asset_id in targets:
+        _insert_location(connection, asset_id, {**location, "source": "manual"})
+    connection.commit()
+    return {"updated": len(photos), "kept": len(kept), "undo": undo}
+
+
+def _known_assets(connection: sqlite3.Connection, asset_ids: list[str]) -> list[str]:
+    wanted = list(dict.fromkeys(str(asset_id) for asset_id in asset_ids if asset_id))
+    present: set[str] = set()
+    for chunk, marks in _chunks(wanted):
+        present.update(str(row[0]) for row in connection.execute(f"SELECT asset_id FROM assets WHERE asset_id IN ({marks})", chunk))
+    return [asset_id for asset_id in wanted if asset_id in present]
+
+
+def clear_asset_locations(connection: sqlite3.Connection, asset_ids: list[str]) -> dict:
+    """Take away the locations that aren't a camera's: the ones set by hand and
+    the AI's, its guess too, or opening the map would place the photo by it
+    again (resolve_ai_locations). A file's own GPS comes back. Returns
+    {"updated", "undo"}, `updated` the photos that had one to take away."""
+    from .raw_pairs import expand_ids
+
+    known = _known_assets(connection, asset_ids)
+    targets = expand_ids(connection, known)
+    undo = _location_snapshot(connection, targets)
+    # A guess under a camera's GPS shows nowhere: it can stay.
+    hidden = _with_gps(connection, targets)
+    changed = [
+        asset_id for asset_id in targets
+        if asset_id in undo["rows"] or (asset_id in undo["guesses"] and asset_id not in hidden)
+    ]
+    undo["asset_ids"] = changed
+    _back_to_file_gps(connection, changed)
+    for chunk, marks in _chunks(changed):
+        connection.execute(
+            f"UPDATE asset_ai_annotations SET location_json = NULL, updated_at = CURRENT_TIMESTAMP "
+            f"WHERE location_json IS NOT NULL AND asset_id IN ({marks})", chunk,
+        )
+    connection.commit()
+    shown = set(known)
+    return {"updated": sum(asset_id in shown for asset_id in changed), "undo": undo}
+
+
+def undo_asset_locations(connection: sqlite3.Connection, undo: dict) -> dict[str, int]:
+    """Put back what set_asset_locations or clear_asset_locations changed."""
+    asset_ids = _known_assets(connection, undo.get("asset_ids") or [])
+    rows, guesses = undo.get("rows") or {}, undo.get("guesses") or {}
+    _back_to_file_gps(connection, [asset_id for asset_id in asset_ids if asset_id not in rows])
+    for asset_id in asset_ids:
+        if asset_id in rows:
+            _insert_location(connection, asset_id, rows[asset_id])
+        if asset_id in guesses:
+            connection.execute("UPDATE asset_ai_annotations SET location_json = ? WHERE asset_id = ?", (guesses[asset_id], asset_id))
+    connection.commit()
+    return {"updated": len(asset_ids)}
+
+
+def location_detail(connection: sqlite3.Connection, asset_id: str) -> dict | None:
+    """The effective location as the Inspector shows it. Only one set by hand
+    is named: a GPS fix shows its coordinates, an AI one its own words."""
+    row = get_asset_location(connection, asset_id)
+    if row is None:
+        return None
+    detail = {key: row[key] for key in ("source", "latitude", "longitude", "precision_level")}
+    if detail["source"] == "manual":
+        from ..place_search import describe_location
+
+        detail["place"] = describe_location(row["place_id"], row["latitude"], row["longitude"])
+    return detail
+
+
+def manual_location_of_file(connection: sqlite3.Connection, path: str) -> dict[str, float] | None:
+    """Where the user put the photo of this file, for the GPS of a copy made
+    from it (the file itself never gets it). None for any other location: a
+    camera's is in the file already, and an AI's is a guess."""
+    row = connection.execute("SELECT asset_id FROM assets WHERE canonical_path = ?", (path,)).fetchone()
+    location = get_asset_location(connection, str(row["asset_id"])) if row else None
+    if location is None or location["source"] != "manual":
+        return None
+    return {"latitude": location["latitude"], "longitude": location["longitude"]}
 
 
 def resolve_ai_locations(connection: sqlite3.Connection) -> dict[str, int | str]:
