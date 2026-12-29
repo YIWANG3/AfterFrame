@@ -37,7 +37,7 @@ function PickTag({ assigned, onPick, onCancel }) {
   return (
     <div className="pb-3 pt-1">
       <div className="flex items-center gap-2 rounded-md border border-border bg-app px-2 focus-within:border-accent">
-        <Search className="h-3.5 w-3.5 text-muted2" />
+        <Search className="h-4 w-4 text-muted2" />
         <input
           autoFocus
           data-testid="shortcut-tag-search"
@@ -53,7 +53,7 @@ function PickTag({ assigned, onPick, onCancel }) {
           }}
         />
         <button type="button" onClick={onCancel} aria-label={t("close")} className="text-muted2 hover:text-text">
-          <X className="h-3.5 w-3.5" />
+          <X className="h-4 w-4" />
         </button>
       </div>
       <div className="mt-2 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
@@ -110,7 +110,7 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
         return (
           <div key={tag} data-shortcut-tag={tag} className="border-b border-border/50 py-2">
             <div className="flex min-h-7 items-center gap-2.5">
-              <Tag className="h-3.5 w-3.5 shrink-0 text-muted2" />
+              <Tag className="h-4 w-4 shrink-0 text-muted2" />
               <span className="min-w-0 flex-1 truncate text-[12px] text-text" title={tag}>{labelOf(tag)}</span>
               {pending?.tag === tag ? (
                 <KeyCaps binding={binding} muted />
@@ -129,7 +129,7 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
                     disabled={!!pending}
                     onClick={() => void save(tag, null)}
                     className="rounded p-1 text-muted2 hover:bg-hover hover:text-text">
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-4 w-4" />
                   </button>
                 </>
               )}
@@ -145,7 +145,7 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
       ) : (
         <button type="button" disabled={!!pending} data-testid="add-tag-shortcut" onClick={() => setPicking(true)}
           className="inline-flex items-center gap-1.5 py-3 text-[12px] text-accent hover:underline">
-          <Plus className="h-3.5 w-3.5" />{t("shortcuts.chooseTag")}
+          <Plus className="h-4 w-4" />{t("shortcuts.chooseTag")}
         </button>
       )}
     </Group>

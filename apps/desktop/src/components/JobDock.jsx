@@ -33,7 +33,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
             className="floating-status-card relative overflow-hidden p-3"
           >
             <div className="flex items-center gap-2">
-              <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
+              <Icon className="h-4 w-4 shrink-0 text-accent" />
               <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-text">
                 {t(`activity.jobs.${job.jobType}`, meta.label)}
                 {isImport && job.phaseCount > 1 ? ` · ${job.phaseIndex}/${job.phaseCount}` : ""}

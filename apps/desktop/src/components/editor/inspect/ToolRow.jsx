@@ -27,10 +27,10 @@ export default function ToolRow({ icon: Icon = null, label, value = null, testId
           : "border-border/60 bg-app text-text hover:border-border hover:bg-hover",
       ].join(" ")}
     >
-      {Icon && <Icon className="h-3.5 w-3.5 flex-none text-muted2" />}
+      {Icon && <Icon className="h-4 w-4 flex-none text-muted2" />}
       <span className="flex-none">{label}</span>
       <span className={`min-w-0 flex-1 truncate text-right ${locked ? "" : "text-muted2"}`}>{value}</span>
-      <ChevronRight className={`h-3.5 w-3.5 flex-none ${locked ? "" : "text-muted2"}`} />
+      <ChevronRight className={`h-4 w-4 flex-none ${locked ? "" : "text-muted2"}`} />
     </button>
   );
 }

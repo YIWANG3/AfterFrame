@@ -93,7 +93,7 @@ function UpdateRows({ update, openExternal }) {
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[12px] text-text">
-              <Download className="h-3.5 w-3.5 text-muted2" />
+              <Download className="h-4 w-4 text-muted2" />
               {t("about.softwareUpdate")}
             </div>
             {line && <div className="mt-1 pl-[22px] text-[11px] text-muted2" data-update-line="">{line}</div>}
@@ -150,7 +150,7 @@ export default function AboutSettings() {
         {!update?.supported && (
           <div className="flex items-center justify-between border-b border-border/50 py-3 last:border-b-0">
             <span className="flex items-center gap-2 text-[12px] text-text">
-              <Download className="h-3.5 w-3.5 text-muted2" />
+              <Download className="h-4 w-4 text-muted2" />
               {t("about.checkUpdates")}
             </span>
             <LinkButton onClick={() => openExternal(RELEASES_URL)}>{t("about.openReleases")}</LinkButton>
@@ -161,7 +161,7 @@ export default function AboutSettings() {
           return (
             <div key={link.labelKey} className="flex items-center justify-between border-b border-border/50 py-3 last:border-b-0">
               <span className="flex items-center gap-2 text-[12px] text-text">
-                <Icon className="h-3.5 w-3.5 text-muted2" />
+                <Icon className="h-4 w-4 text-muted2" />
                 {t(`about.${link.labelKey}`)}
               </span>
               <LinkButton onClick={() => openExternal(link.target)}>

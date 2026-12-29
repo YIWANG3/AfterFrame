@@ -94,7 +94,7 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
                       cantCompare ? "cursor-default text-muted2/50" : "text-muted2 hover:bg-hover hover:text-text",
                     ].join(" ")}
                   >
-                    <Columns2 className="h-3.5 w-3.5" />
+                    <Columns2 className="h-4 w-4" />
                   </button>
                 ) : <span className="w-[22px] flex-none" />}
               </div>

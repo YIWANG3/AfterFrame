@@ -94,7 +94,7 @@ function AgentClientRow({ client, busy, note, onSet }) {
       {(client.state === "absent" || client.state === "partial") && action(true, addLabel, addCopy)}
       {client.state === "added" && (
         <span className="inline-flex items-center gap-1 text-[11px] text-muted">
-          <Check className="h-3.5 w-3.5 text-success" />
+          <Check className="h-4 w-4 text-success" />
           {t("integrations.agentClients.added")}
         </span>
       )}
@@ -212,7 +212,7 @@ export default function McpConnectionGroup() {
             onClick={() => setManual((open) => !open)}
             className="inline-flex items-center gap-1 text-[12px] text-text"
           >
-            <ChevronRight className={`h-3.5 w-3.5 text-muted transition-transform ${manual ? "rotate-90" : ""}`} />
+            <ChevronRight className={`h-4 w-4 text-muted transition-transform ${manual ? "rotate-90" : ""}`} />
             {t("integrations.mcpManual")}
           </button>
         </div>

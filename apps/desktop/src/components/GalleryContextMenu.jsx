@@ -4,7 +4,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, MapPin, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files, Unlink } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, MapPin, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, Tag, X, Copy, Images, ScanText, ScanSearch, Album, Settings2, Files, Unlink } from "lucide-react";
+import { FlagOff } from "../ui/washedIcons";
 import api from "../api";
 import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
 import { Z } from "../ui";
@@ -54,7 +55,7 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, disabl
           onClick={enterItem}
         >
           <span className="flex items-center gap-2.5">
-            {Icon && <Icon className="h-3.5 w-3.5" />}
+            {Icon && <Icon className="h-4 w-4" />}
             {label}
           </span>
           <ChevronRight className="h-3 w-3 text-muted2" />
@@ -89,7 +90,7 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, disabl
       onClick={locked || disabled ? undefined : onClick}
     >
       <span className="flex items-center gap-2.5">
-        {Icon && <Icon className="h-3.5 w-3.5" />}
+        {Icon && <Icon className="h-4 w-4" />}
         {label}
       </span>
       {!locked && shortcut && <span className="ml-4 text-[10px] text-muted2">{shortcut}</span>}
@@ -107,7 +108,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
       {...rest}
     >
       <span className="flex items-center gap-2.5">
-        {Icon && <Icon className="h-3.5 w-3.5" />}
+        {Icon && <Icon className="h-4 w-4" />}
         {label}
       </span>
       {shortcut ? <span className="text-[10px] text-muted2">{shortcut}</span> : null}
@@ -170,7 +171,7 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
       style={{ paddingLeft: `${12 + depth * 14}px` }}
       onClick={() => { onPick(col.collection_id); onClose(); }}
     >
-      <Album className="h-3.5 w-3.5 shrink-0" />
+      <Album className="h-4 w-4 shrink-0" />
       <span className="truncate">{col.name}</span>
     </button>
   ));
@@ -280,7 +281,7 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
               onClick={() => { onAddTo(targetFolder.collection_id); onClose(); }}
             >
-              <Album className="h-3.5 w-3.5 shrink-0" />
+              <Album className="h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{targetFolder.name}</span>
               {/* A visual hint only: the button's name stays the folder's. */}
               <span className="text-[10px] text-muted2" aria-hidden="true">{shortcutLabel("folder.addToTarget")}</span>

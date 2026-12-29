@@ -322,7 +322,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
             </div>
           </div>
           <Button variant="icon" size="xs" className="text-muted2" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
 
@@ -353,7 +353,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
                   )}
                   onClick={() => { setSource(s.id); setShowDropdown(false); }}
                 >
-                  <Images className="h-3.5 w-3.5 shrink-0 text-muted2" />
+                  <Images className="h-4 w-4 shrink-0 text-muted2" />
                   {t(s.labelKey)}
                 </button>
               ))}
@@ -377,7 +377,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
                       style={{ paddingLeft: `${12 + (col.depth || 0) * 14}px` }}
                       onClick={() => { setSource(col.collection_id); setShowDropdown(false); }}
                     >
-                      <Album className="h-3.5 w-3.5 shrink-0 text-muted2" />
+                      <Album className="h-4 w-4 shrink-0 text-muted2" />
                       <span className="truncate">{col.name}</span>
                     </button>
                   ))}
@@ -509,7 +509,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
                           : "border-text/55 bg-app/70 opacity-75 group-hover:opacity-100",
                       )}
                     >
-                      {used || selected ? <Check className="h-3.5 w-3.5" /> : null}
+                      {used || selected ? <Check className="h-4 w-4" /> : null}
                     </span>
                   </button>
                 );
@@ -1110,13 +1110,13 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
             onClick={exportCurrent}
             disabled={!canExport}
           >
-            {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             {choosing ? t("exports.waiting", { ns: "settings" }) : exporting
               ? (exportProgress ? t("exportingProgress", exportProgress) : t("exporting"))
               : (mode === "batch" ? t("exportBatch", { n: groups.length }) : t("export"))}
           </Button>
           <Button variant="icon" size="sm" className="text-muted2" onClick={onClose} title={t("close")}>
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
       </div>
@@ -1195,7 +1195,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
                         )}
                         onClick={(e) => { e.stopPropagation(); setLayoutPopoverPage(popoverOpen ? -1 : gi); }}
                       >
-                        <LayoutGrid className="h-3.5 w-3.5" />
+                        <LayoutGrid className="h-4 w-4" />
                       </button>
                     </div>
                     {popoverOpen && (

@@ -1,7 +1,8 @@
 // The orientation and flag facets: a row of icon toggles each.
 
 import { useTranslation } from "react-i18next";
-import { Flag, FlagOff, RectangleHorizontal, RectangleVertical, Square } from "lucide-react";
+import { Flag, RectangleHorizontal, RectangleVertical, Square } from "lucide-react";
+import { FlagOff } from "../../ui/washedIcons";
 import { setOrDelete, toList } from "./filterValues";
 
 // Landscape / portrait / square as the photo shows (the sidecar reads it off

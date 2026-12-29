@@ -32,15 +32,15 @@ export default function LocalTextSection({ detail, onRead, onClear, busy, pushTo
           </p>
         )}
         <div className="flex flex-wrap items-center gap-1">
-          {text && <button type="button" className={action} onClick={copy}><Copy size={13} />{t("copy")}</button>}
+          {text && <button type="button" className={action} onClick={copy}><Copy size={16} />{t("copy")}</button>}
           {onRead && (
             <button type="button" disabled={busy} className={action} data-testid="local-text-read"
               onClick={() => onRead({ assetIds: [detail.asset_id], force: !!record })}>
-              <ScanText size={14} />{t(record ? "again" : "read")}
+              <ScanText size={16} />{t(record ? "again" : "read")}
             </button>
           )}
           {record && <button type="button" aria-label={t("clear")} title={t("clear")} disabled={busy}
-            className={action + " ml-auto text-muted"} onClick={() => onClear(detail.asset_id)}><Trash2 size={13} /></button>}
+            className={action + " ml-auto text-muted"} onClick={() => onClear(detail.asset_id)}><Trash2 size={16} /></button>}
         </div>
         {busy && <p className="text-[11px] leading-relaxed text-muted">{t("locked")}</p>}
         {record && <div className="text-[10px] leading-normal text-muted2">

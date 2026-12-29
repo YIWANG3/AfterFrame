@@ -24,13 +24,13 @@ export default function MissingFilesBar({ selected = 0, busy = false, checking =
         ) : null}
         {onRelink ? (
           <Button type="button" variant="primary" className="gap-1.5" disabled={busy || checking} onClick={onRelink}>
-            <FolderSearch className="h-3.5 w-3.5" />
+            <FolderSearch className="h-4 w-4" />
             {selected ? t("missingView.relinkSome", { count: selected }) : t("missingView.relinkAll")}
           </Button>
         ) : null}
         {onRemove ? (
           <Button type="button" variant="soft" className="gap-1.5" disabled={busy || checking} onClick={onRemove}>
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-4 w-4" />
             {selected ? t("missingView.removeSome", { count: selected }) : t("missingView.removeAll")}
           </Button>
         ) : null}

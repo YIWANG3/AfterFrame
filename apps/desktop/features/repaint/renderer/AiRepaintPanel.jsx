@@ -142,7 +142,7 @@ function StyleCard({ style, active, onSelect, onEdit, onDelete }) {
             }}
             title={t("editStyle")}
           >
-            <Pencil className="h-3.5 w-3.5" />
+            <Pencil className="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -153,7 +153,7 @@ function StyleCard({ style, active, onSelect, onEdit, onDelete }) {
             }}
             title={t("deleteStyle")}
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -213,7 +213,7 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
           <div className="flex items-center justify-between gap-3">
             <PanelLabel>{title}</PanelLabel>
             <Button variant="icon" size="xs" className="text-muted2" onClick={onClose}>
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </Button>
           </div>
           <TextInput
@@ -489,7 +489,7 @@ export default function AiRepaintPanel({
               onClick={() => setProviderModalState({ mode: "new" })}
               title={t("addProvider")}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" />
             </button>
             {activeProviderId && (
               <button
@@ -498,7 +498,7 @@ export default function AiRepaintPanel({
                 onClick={() => setProviderModalState({ mode: "edit", instanceId: activeProviderId })}
                 title={t("editProvider")}
               >
-                <KeyRound className="h-3.5 w-3.5" />
+                <KeyRound className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -601,7 +601,7 @@ export default function AiRepaintPanel({
               className="mt-2 flex h-8 items-center gap-1.5 rounded-md border border-dashed border-border/70 bg-app px-2.5 text-[11px] text-muted transition-colors hover:border-border hover:bg-hover hover:text-text"
               data-testid="repaint-pick-ref"
             >
-              <ImagePlus className="h-3.5 w-3.5" />
+              <ImagePlus className="h-4 w-4" />
               {hasReferences ? t("referenceAddMore") : t("referencePick")}
             </button>
           ) : null}
@@ -679,7 +679,7 @@ export default function AiRepaintPanel({
           <div className={cx("max-h-[200px] overflow-y-auto", compactStyles ? "space-y-0.5" : "space-y-2", hasReferences && "opacity-40 pointer-events-none")}>
             {!styles ? (
               <div className="flex items-center gap-2 py-4 text-[11px] text-muted2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 {t("loadingStyles")}
               </div>
             ) : styles.map((style) => compactStyles ? (
@@ -734,7 +734,7 @@ export default function AiRepaintPanel({
             }}
           >
             <span className="inline-flex items-center gap-1.5">
-              {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {generating ? t("generating") : t("generate")}
             </span>
           </button>

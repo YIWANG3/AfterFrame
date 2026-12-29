@@ -98,7 +98,7 @@ export default function ListPopover({ label, value, options, onSelect, searchabl
                   on ? "border-accent/70 bg-accent/15" : "border-border",
                 ].join(" ")}
                 >
-                  {on && <Check className="h-2.5 w-2.5 text-accent" />}
+                  {on && <Check className="h-2.5 w-2.5 text-accent stroke-[1.5]" />}
                 </span>
                 <span className="truncate">{labelOf(opt.value, opt)}</span>
               </span>

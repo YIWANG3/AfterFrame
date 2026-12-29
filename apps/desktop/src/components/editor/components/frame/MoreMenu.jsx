@@ -133,7 +133,7 @@ export default function MoreMenu({ title, items, data = {}, children = null, cla
                 disabled ? "cursor-default text-muted2/50" : "text-muted hover:bg-hover hover:text-text",
               ].join(" ")}
             >
-              {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
+              {Icon && <Icon className="h-4 w-4 shrink-0" />}
               <span className="min-w-0 truncate">{label}</span>
             </button>
           ))}

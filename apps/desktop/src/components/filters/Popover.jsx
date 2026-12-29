@@ -63,7 +63,7 @@ export default function Popover({ label, active, summary, children, width = 220,
       >
         {active && <Marker aria-hidden="true" className="filter-marker hidden h-3 w-3 shrink-0" />}
         <span className="max-w-[160px] truncate">{active ? summary : label}</span>
-        <ChevronDown className="h-2.5 w-2.5 shrink-0 text-muted2" />
+        <ChevronDown className="h-3 w-3 shrink-0 text-muted2" />
       </button>
       {open && createPortal(
         <div

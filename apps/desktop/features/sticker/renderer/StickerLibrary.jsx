@@ -57,7 +57,7 @@ export default function StickerLibrary({ version = 0, onPick, onEscape }) {
         </div>
         <TextInput
           size="md"
-          leading={<Search className="h-3.5 w-3.5" />}
+          leading={<Search className="h-4 w-4" />}
           value={query}
           onChange={setQuery}
           // Not one held down from before, nor one of a dialog over the editor.

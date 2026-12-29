@@ -258,12 +258,12 @@ function CreateNew({
               disabled={!ready}
               className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-text transition-colors hover:border-[rgb(var(--accent-color))] hover:bg-hover disabled:opacity-50"
             >
-              <Sparkles className="h-3.5 w-3.5" /> {t("detectSubjects")}
+              <Sparkles className="h-4 w-4" /> {t("detectSubjects")}
             </button>
           )}
           {phase === "detecting" && (
             <div className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-muted">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("detecting")}
+              <Loader2 className="h-4 w-4 animate-spin" /> {t("detecting")}
             </div>
           )}
 
@@ -330,7 +330,7 @@ function CreateNew({
               aria-disabled={busy || undefined}
               className="mb-4 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-text transition-colors hover:border-[rgb(var(--accent-color))] hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-60"
             >
-              {phase === "placing" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {phase === "placing" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {phase === "placing" ? t("placing") : t("placeOnPhoto")}
             </button>
 
@@ -372,7 +372,7 @@ function CreateNew({
                   disabled={busy}
                   className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-3 text-[11px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-60"
                 >
-                  {phase === "saving" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {phase === "saving" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                   {phase === "saving" ? t("saving") : t("saveSticker")}
                 </button>
               </div>

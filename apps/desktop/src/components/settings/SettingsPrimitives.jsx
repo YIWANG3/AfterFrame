@@ -93,7 +93,7 @@ export function IconActionButton({ onClick, title, children, danger = false, dis
       aria-label={title}
       disabled={disabled}
       className={[
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors [&>svg]:h-3.5 [&>svg]:w-3.5",
+        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors [&>svg]:h-4 [&>svg]:w-4",
         danger ? "hover:bg-error/15 hover:text-error" : "hover:bg-hover hover:text-text",
         disabled ? "cursor-not-allowed opacity-50" : "",
       ].join(" ")}
@@ -139,7 +139,7 @@ export function SecondaryButton({ onClick, children, disabled, className = "", i
         className,
       ].join(" ")}
     >
-      {Icon && <Icon aria-hidden="true" className="mr-2 h-3.5 w-3.5 shrink-0" />}
+      {Icon && <Icon aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />}
       {children}
     </button>
   );

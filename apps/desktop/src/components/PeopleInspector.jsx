@@ -127,7 +127,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
     return (
       <aside className="flex h-full items-center justify-center overflow-y-auto border-l border-border/40 bg-chrome px-6">
         <div className="text-center text-muted2">
-          <UsersRound className="mx-auto h-7 w-7 stroke-[1.25]" />
+          <UsersRound className="mx-auto h-7 w-7 stroke-[1.5]" />
           <div className="mt-3 text-[12px] leading-5">{t("peoplePanel.empty")}</div>
         </div>
       </aside>
@@ -176,7 +176,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
               onClick={() => onOpenGroup(selectedGroup)}
               className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-medium text-app transition hover:bg-accent/90"
             >
-              <Images className="h-3.5 w-3.5" />
+              <Images className="h-4 w-4" />
               {t("peoplePanel.viewPhotos")}
             </button>
             <button
@@ -188,7 +188,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
               }}
               className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/65 px-3 text-[12px] text-muted transition hover:bg-hover hover:text-text disabled:cursor-wait disabled:opacity-55"
             >
-              <FolderPlus className="h-3.5 w-3.5" />
+              <FolderPlus className="h-4 w-4" />
               {t("peoplePanel.createAlbum")}
             </button>
             <button
@@ -197,7 +197,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
               onClick={() => void confirmDeleteGroup()}
               className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-red-500/25 px-3 text-[12px] text-red-400 transition hover:border-red-500/40 hover:bg-red-500/10 disabled:cursor-wait disabled:opacity-55"
             >
-              {deleteBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              {deleteBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               {navT("people.deleteGroup")}
             </button>
           </div>
@@ -256,7 +256,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
                     )}
                     {detail?.cover_face_id === face.face_id && (
                       <span className="absolute left-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-app shadow-sm" title={t("people.coverCurrent")}>
-                        <ImageUp className="h-2.5 w-2.5 stroke-[2.2]" />
+                        <ImageUp className="h-3 w-3" />
                       </span>
                     )}
                   </button>
@@ -272,7 +272,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
               className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 text-[11px] text-muted transition hover:bg-hover hover:text-text disabled:cursor-wait disabled:opacity-55"
             >
               {loadingMoreFaces
-                ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                ? <LoaderCircle className="h-4 w-4 animate-spin" />
                 : t("peoplePanel.showMoreFaces", { count: Number(detail.face_count) - detail.faces.length })}
             </button>
           )}
@@ -291,7 +291,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             onClick={(e) => setPicking({ faceIds: [...selectedFaces], anchorRect: e.currentTarget.getBoundingClientRect() })}
             className="flex h-7 items-center gap-1.5 rounded-md border border-border/65 px-2 text-[11px] text-muted transition hover:bg-hover hover:text-text"
           >
-            <UserRoundPen className="h-3.5 w-3.5" />
+            <UserRoundPen className="h-4 w-4" />
             {t("peoplePanel.reassignShort")}
           </button>
           <button
@@ -300,7 +300,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             onClick={() => removeFaces([...selectedFaces])}
             className="flex h-7 items-center gap-1.5 rounded-md border border-border/65 px-2 text-[11px] text-muted transition hover:bg-hover hover:text-text"
           >
-            <UserRoundX className="h-3.5 w-3.5" />
+            <UserRoundX className="h-4 w-4" />
             {t("peoplePanel.removeShort")}
           </button>
           <Button
@@ -310,7 +310,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             title={t("peoplePanel.clearSelection")}
             onClick={() => setSelectedFaces(new Set())}
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
       )}

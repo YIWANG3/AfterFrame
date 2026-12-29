@@ -78,7 +78,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
           aria-pressed={searching}
           onClick={() => { if (searching) closeSearch(); else { if (!open) toggleOpen(); setSearching(true); } }}
         >
-          <Search className="h-3.5 w-3.5" />
+          <Search className="h-4 w-4" />
         </button>
         {onImport && (
           <button
@@ -88,7 +88,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
             aria-label={t("diskFolders.import")}
             onClick={onImport}
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-4 w-4" />
           </button>
         )}
         <SectionMoreMenu
@@ -178,10 +178,10 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
                 <span className="flex min-w-0 items-center gap-2.5 overflow-hidden">
                   {showSyncIcon ? (
                     <span data-auto-synced="true" role="img" aria-label={syncHint} title={syncHint} className="inline-flex shrink-0">
-                      <FolderSync aria-hidden="true" className={`h-4 w-4 stroke-[1.6] ${active ? "text-accent" : "text-text"}`} />
+                      <FolderSync aria-hidden="true" className={`h-4 w-4 ${active ? "text-accent" : "text-text"}`} />
                     </span>
                   ) : (
-                    <Icon className={`h-4 w-4 shrink-0 stroke-[1.6] ${active ? "text-accent" : ""} ${folder.exists ? "" : "text-muted2"}`} />
+                    <Icon className={`h-4 w-4 shrink-0 ${active ? "text-accent" : ""} ${folder.exists ? "" : "text-muted2"}`} />
                   )}
                   <span className={`min-w-0 truncate text-[13px] ${folder.exists ? "" : "text-muted2"}`}>{folder.name}</span>
                 </span>

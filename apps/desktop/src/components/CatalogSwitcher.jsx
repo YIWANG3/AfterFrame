@@ -27,7 +27,7 @@ const nameOf = (path) => fileName(path).replace(/\.afcatalog$/i, "");
 function Cover({ src, className }) {
   return (
     <span className={cx("relative grid shrink-0 place-items-center overflow-hidden bg-hover text-muted2", className)}>
-      {src ? <img src={src} alt="" draggable={false} decoding="async" className="absolute inset-0 h-full w-full object-cover" /> : <Images className="h-[45%] w-[45%] stroke-[1.6]" />}
+      {src ? <img src={src} alt="" draggable={false} decoding="async" className="absolute inset-0 h-full w-full object-cover" /> : <Images className="h-[45%] w-[45%] stroke-[1.5]" />}
     </span>
   );
 }
@@ -164,7 +164,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
           <span className="block truncate text-[13px] font-semibold tracking-[0.01em] text-text">{nameOf(shown)}</span>
           <span className="block truncate text-[11px] text-muted2">{pending ? amount(rowOf(pending)?.count) || t("opening") : detail}</span>
         </span>
-        <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted2" />
+        <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted2" />
       </button>
       {open && createPortal(
         <div
@@ -187,7 +187,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
             {api.has("revealPath") ? (
               <button type="button" title={t("reveal")} aria-label={t("reveal")} onClick={() => void api.revealPath(current)}
                 className="grid h-7 w-7 shrink-0 place-items-center self-start rounded-full text-muted transition-colors hover:bg-hover hover:text-text">
-                <FolderSearch className="h-3.5 w-3.5" />
+                <FolderSearch className="h-4 w-4" />
               </button>
             ) : null}
           </div>
@@ -221,7 +221,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
             {[["new", Plus, onCreate], ["open", FolderOpen, onOpen], ["all", History, showCatalogHistory]].map(([key, Icon, action]) => (
               <button key={key} type="button" data-testid={`library-${key}`} onClick={close(action)}
                 className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12px] text-muted transition-colors hover:bg-hover hover:text-text">
-                <Icon className="h-3.5 w-3.5 stroke-[1.7]" />{t(key)}
+                <Icon className="h-4 w-4" />{t(key)}
               </button>
             ))}
           </div>

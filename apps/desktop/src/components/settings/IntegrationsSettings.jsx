@@ -89,12 +89,12 @@ export default function IntegrationsSettings({ editors = [], onEditorsChange }) 
         ))}
         <div className="flex flex-wrap items-center gap-2 py-3">
           <SecondaryButton disabled={busy} onClick={() => changeEditor(api.addEditor)}>
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
+            <Plus className="mr-1.5 h-4 w-4" />
             {t("integrations.addEditor")}
           </SecondaryButton>
           {hidden.map((ed) => (
             <SecondaryButton key={ed.appPath} disabled={busy} onClick={() => changeEditor(() => api.setEditorVisible(ed.appPath, true))}>
-              <Undo2 className="mr-1.5 h-3.5 w-3.5" />
+              <Undo2 className="mr-1.5 h-4 w-4" />
               {t("integrations.restoreEditor", { name: ed.label })}
             </SecondaryButton>
           ))}

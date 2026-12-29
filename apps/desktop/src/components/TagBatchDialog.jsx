@@ -121,7 +121,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                     onClick={() => setTags((current) => current.filter((existing) => existing !== tag))}
                     className="text-accent/70 hover:text-accent"
                   >
-                    <X className="h-2.5 w-2.5" />
+                    <X className="h-3 w-3" />
                   </button>
                 </span>
               ))}
@@ -163,7 +163,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                       className="inline-flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-[2px] text-[11px] text-muted transition-colors hover:border-border hover:text-text"
                       data-tag-suggestion={entry.value}
                     >
-                      {entry.pinned && <Pin className="h-2.5 w-2.5 text-muted2" />}
+                      {entry.pinned && <Pin className="h-3 w-3 text-muted2" />}
                       {labelOf(entry.value)}
                       {entry.group_id && <span className="text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
                       <span className="text-[9.5px] tabular-nums text-muted2">{entry.count}</span>
@@ -191,7 +191,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                     on ? "border-red-400/60 bg-red-400/10 text-text" : "border-border/60 text-muted hover:border-border hover:text-text",
                   ].join(" ")}
                 >
-                  {on && <Check className="h-2.5 w-2.5 text-red-400" />}
+                  {on && <Check className="h-2.5 w-2.5 text-red-400 stroke-[1.5]" />}
                   {labelOf(entry.tag)}
                   {entry.group_id && <span className="text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
                   <span className="text-[9.5px] tabular-nums text-muted2">{entry.count}</span>

@@ -40,7 +40,7 @@ export default function SelectionSection({ t, align = null, opacity = null }) {
                 className="flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted2"
                 onClick={() => align.onAlign(how)}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-4 w-4" />
               </button>
             )),
           ])}

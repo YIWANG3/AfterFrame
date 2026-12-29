@@ -52,7 +52,7 @@ export default function Slideshow({ show, onStart, onClose }) {
           aria-label={t("slideshow.stop")}
           onClick={onClose}
         >
-          <Square className="h-3.5 w-3.5 fill-current" />
+          <Square className="h-4 w-4 fill-current" />
           <Tip label={t("slideshow.stop")} />
         </button>
       )}

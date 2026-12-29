@@ -197,7 +197,7 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
   const cover = (row, className) => {
     const path = row.collection.cover_preview_paths?.[0];
     return path ? <img src={localFileUrl(path)} alt="" draggable={false} loading="lazy" className={className} />
-      : <span className={cx(className, "flex items-center justify-center bg-[var(--fill-2)] text-muted2")}><Album className="h-4 w-4 stroke-[1.6]" /></span>;
+      : <span className={cx(className, "flex items-center justify-center bg-[var(--fill-2)] text-muted2")}><Album className="h-4 w-4" /></span>;
   };
   const countOf = (row) => row.collection.subtree_count ?? row.collection.item_count ?? 0;
   const beyond = rows.slice(NEAR);

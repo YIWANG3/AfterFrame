@@ -58,7 +58,7 @@ function WelcomeLanguage({ disabled }) {
               <button key={locale} type="button" role="menuitemradio" aria-checked={selected} lang={locale}
                 autoFocus={selected} tabIndex={-1} onClick={() => select(locale)}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-text hover:bg-hover focus-visible:bg-hover">
-                <span className="w-3.5">{selected && <Check className="h-3.5 w-3.5" />}</span>
+                <span className="w-3.5">{selected && <Check className="h-4 w-4" />}</span>
                 {t(`setup.languages.${locale}`)}
               </button>
             );

@@ -71,7 +71,7 @@ export default function TemplateSection({
           current === null ? "ring-1 ring-inset ring-[rgb(var(--accent-color))]" : "",
         ].join(" ")}
       >
-        <Ban className="h-4 w-4" strokeWidth={1.5} />
+        <Ban className="h-4 w-4" />
         <span className="sr-only">{t("frame.none")}</span>
       </button>
       <div aria-hidden="true" className="mt-0.5 h-4 truncate text-center text-[10px] leading-4 text-muted2">{t("frame.none")}</div>
