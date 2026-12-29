@@ -28,6 +28,8 @@ let logDir;
 let logFile;
 const cards = () => galleryCards(ctx.window);
 const selected = () => ctx.window.locator("[data-gallery-item='true'][data-selected='true']");
+// The question in front of the app. A job's card in the corner may still be there, with a Cancel of its own.
+const question = () => ctx.window.locator("[data-layer='confirm']");
 const pathOf = (card) => card.getAttribute("data-image-path");
 const sorted = (list) => [...list].sort();
 
@@ -128,7 +130,7 @@ test("the whole library, from a few folders: every photo, no question", async ()
   expect(byFolder(files).length, "the fixture's photos are in more than one folder").toBeGreaterThan(1);
 
   expectEvery(await revealBy(() => ctx.window.keyboard.press("ControlOrMeta+Enter")), files);
-  await expect(ctx.window.getByRole("dialog")).toHaveCount(0);
+  await expect(question()).toHaveCount(0);
 });
 
 test("photos from more than ten folders ask first, since each opens a window", async () => {
@@ -156,7 +158,7 @@ test("photos from more than ten folders ask first, since each opens a window", a
     await ctx.window.keyboard.press("ControlOrMeta+Enter");
     await expect(title).toBeVisible();
     await expect(ctx.window.getByText(`These photos are in 11 folders, and ${FILE_VIEWER} opens a window for each.`, { exact: true })).toBeVisible();
-    await ctx.window.getByRole("button", { name: "Cancel", exact: true }).click();
+    await question().getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(title).toHaveCount(0);
     // Cancelled: nothing reached main.
     await ctx.window.waitForTimeout(500);
@@ -164,7 +166,7 @@ test("photos from more than ten folders ask first, since each opens a window", a
 
     expectEvery(await revealBy(async () => {
       await ctx.window.keyboard.press("ControlOrMeta+Enter");
-      await ctx.window.getByRole("button", { name: "Show All", exact: true }).click();
+      await question().getByRole("button", { name: "Show All", exact: true }).click();
     }), files);
     expect(byFolder(files)).toHaveLength(11);
 
