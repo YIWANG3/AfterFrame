@@ -616,7 +616,7 @@
     "colorHexPlaceholder": "Hex, e.g. #3A7BD5",
     "colorAdd": "Add",
     "colorRemove": "Remove {{hex}}",
-    "colorShare": "At least this much of the photo",
+    "colorShare": "Covers at least",
     "colorTolerance": {
       "strict": "Strict",
       "normal": "Normal",
