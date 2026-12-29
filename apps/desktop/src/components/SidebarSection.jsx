@@ -3,7 +3,8 @@
 // remembered per section.
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Search, X } from "lucide-react";
+import { TextInput } from "../ui/fields";
 
 const OPEN_KEY = "sidebar.sectionOpen";
 
@@ -64,6 +65,41 @@ export function SectionHeading({ id, label, open, onToggle, holdsActive = false,
         {!open && holdsActive && <span data-section-active="true" className="ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
       </button>
       {children && <span className="ml-1 flex shrink-0 items-center gap-0.5">{children}</span>}
+    </div>
+  );
+}
+
+// The field a section's search opens under its heading, one for the three
+// sections: the app's own (ui/fields.jsx) with a magnifier, and an X once
+// something is typed. `label` is its placeholder and its name; Escape closes
+// the search.
+export function SectionSearch({ value, onChange, onClose, label, testId }) {
+  const { t } = useTranslation("nav");
+  return (
+    <div className="relative mx-2.5 mb-1.5">
+      <TextInput
+        autoFocus
+        size="md"
+        leading={<Search className="h-3 w-3" />}
+        className={value ? "w-full pr-7" : "w-full"}
+        value={value}
+        onChange={onChange}
+        onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}
+        placeholder={label}
+        aria-label={label}
+        data-testid={testId}
+      />
+      {value && (
+        <button
+          type="button"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted2 hover:text-text"
+          title={t("sidebar.clearFolderSearch")}
+          aria-label={t("sidebar.clearFolderSearch")}
+          onClick={() => onChange("")}
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
     </div>
   );
 }

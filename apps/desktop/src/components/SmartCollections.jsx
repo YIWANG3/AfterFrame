@@ -6,12 +6,12 @@
 import { coverImagePath } from "./galleryRepair";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { EyeOff, FolderCog, Download, FileSpreadsheet, FolderInput, Image as ImageIcon, List, ListFilter, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { EyeOff, FolderCog, Download, FileSpreadsheet, FolderInput, Funnel, Image as ImageIcon, List, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import api from "../api";
 import { localFileUrl } from "../utils/format";
 import FaceMenu from "./FaceMenu";
 import InlineEdit from "./InlineEdit";
-import { SectionHeading, useRevealRow, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, SectionSearch, useRevealRow, useSectionOpen } from "./SidebarSection";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
 
@@ -120,26 +120,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
           ].filter((item) => item !== false && item !== undefined)}
         />
       </SectionHeading>
-      {open && searching && (
-        <div className="relative mx-2.5 mb-1.5">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted2" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
-            placeholder={t("sidebar.searchSmart")}
-            aria-label={t("sidebar.searchSmart")}
-            data-testid="smart-collection-search"
-            className="h-7 w-full rounded-md bg-[var(--fill-2)] pl-6 pr-6 text-[12px] text-text outline-none placeholder:text-muted2/60"
-          />
-          {query && (
-            <button type="button" className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted2 hover:text-text" aria-label={t("sidebar.clearFolderSearch")} title={t("sidebar.clearFolderSearch")} onClick={() => setQuery("")}>
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      )}
+      {open && searching && <SectionSearch value={query} onChange={setQuery} onClose={closeSearch} label={t("sidebar.searchSmart")} testId="smart-collection-search" />}
       {open && (
       <div ref={listRef}>
       {!smart.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("sidebar.noSmart")}</div>}
@@ -187,7 +168,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
                   />
                 ) : (
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill-2)]">
-                    <ListFilter className="h-4 w-4 text-muted2" />
+                    <Funnel className="h-4 w-4 text-muted2" />
                   </span>
                 )}
                 <span className="min-w-0">
@@ -197,7 +178,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
               </span>
             ) : (
               <span className="flex min-w-0 items-center gap-2.5">
-                <ListFilter className={`h-4 w-4 shrink-0 ${active ? "text-accent" : ""}`} />
+                <Funnel className={`h-4 w-4 shrink-0 ${active ? "text-accent" : ""}`} />
                 <span className="min-w-0 truncate text-[13px]">{col.name}</span>
               </span>
             )}

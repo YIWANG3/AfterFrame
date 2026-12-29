@@ -70,6 +70,27 @@ test.describe("customizing the sidebar", () => {
     await expect(w().getByTestId("disk-folder-search")).toHaveCount(0);
   });
 
+  test("the three sections open the same search field", async () => {
+    const fields = [["smart", "smart-collection-search"], ["folders", "collection-search"], ["diskFolders", "disk-folder-search"]];
+    const looks = [];
+    for (const [section, testId] of fields) {
+      await w().locator(`[data-sidebar-section-toggle='${section}']`).locator("..").getByRole("button", { name: /^Search / }).click();
+      const field = w().getByTestId(testId);
+      await expect(field).toBeFocused();
+      looks.push(await field.evaluate((input) => {
+        const box = input.parentElement;
+        const { backgroundColor, borderTopWidth, borderRadius, boxShadow } = getComputedStyle(box);
+        const { width, height } = box.getBoundingClientRect();
+        return { backgroundColor, borderTopWidth, borderRadius, boxShadow, width, height, placeholder: getComputedStyle(input, "::placeholder").color };
+      }));
+      await field.press("Escape");
+      await expect(field).toHaveCount(0);
+    }
+    expect(looks[0].backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(looks[1]).toEqual(looks[0]);
+    expect(looks[2]).toEqual(looks[0]);
+  });
+
   test("the smart section's + starts a new one in the filter bar", async () => {
     await w().locator("[data-smart-collections]").getByRole("button", { name: "New smart collection" }).click();
     await expect(w().locator("[data-filter-bar]")).toBeVisible();

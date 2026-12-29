@@ -9,9 +9,9 @@
 // their order come from components/diskFolderTree.js.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Album, ChevronDown, ChevronRight, EyeOff, Folder, FolderCog, FolderSearch, FolderUp, FolderX, HardDrive, Plus, RefreshCw, Search, Trash2, FolderSync, Eye, X } from "lucide-react";
+import { Album, ChevronDown, ChevronRight, EyeOff, Folder, FolderCog, FolderSearch, FolderUp, FolderX, HardDrive, Plus, RefreshCw, Search, Trash2, FolderSync, Eye } from "lucide-react";
 import FaceMenu from "./FaceMenu";
-import { SectionHeading, useRevealRow, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, SectionSearch, useRevealRow, useSectionOpen } from "./SidebarSection";
 import { DISK_FOLDER_SORTS, ancestorsOf, canHideLevel, folderName, isSynced, isWithin, showsAutoSync, syncedBy, visibleRows } from "./diskFolderTree";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
@@ -106,26 +106,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
           ].filter((item) => item !== false && item !== undefined)}
         />
       </SectionHeading>
-      {open && searching && (
-        <div className="relative mx-2.5 mb-1.5">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted2" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
-            placeholder={t("diskFolders.search")}
-            aria-label={t("diskFolders.search")}
-            data-testid="disk-folder-search"
-            className="h-7 w-full rounded-md bg-[var(--fill-2)] pl-6 pr-6 text-[12px] text-text outline-none placeholder:text-muted2/60"
-          />
-          {query && (
-            <button type="button" className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted2 hover:text-text" aria-label={t("sidebar.clearFolderSearch")} onClick={() => setQuery("")}>
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      )}
+      {open && searching && <SectionSearch value={query} onChange={setQuery} onClose={closeSearch} label={t("diskFolders.search")} testId="disk-folder-search" />}
       {open && (
         <div ref={listRef}>
           {!folders?.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("diskFolders.empty")}</div>}
