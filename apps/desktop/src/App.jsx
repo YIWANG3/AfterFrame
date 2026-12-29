@@ -264,9 +264,13 @@ export default function App() {
   if (exportItems && exportItems.catalog !== workspace.info?.catalogPath) setExportItems(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
-  const [jumpCatalog, setJumpCatalog] = useState(null);
+  // Quick Jump while it is open, with the catalog it is over. As the app starts that one
+  // is still being read, for seconds on a slow disk: null until it is in.
+  const [jump, setJump] = useState(null);
   const jumpOrigin = useRef(null);
-  if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
+  if (jump && workspace.info && (!workspace.info.catalogPath || jump.catalog !== workspace.info.catalogPath)) {
+    setJump(workspace.info.catalogPath && !jump.catalog ? { catalog: workspace.info.catalogPath } : null);
+  }
   const [findListOpen, setFindListOpen] = useState(false);
   const [referenceCatalog, setReferenceCatalog] = useState(null);
   const [semanticCatalog, setSemanticCatalog] = useState(null);
@@ -1303,11 +1307,11 @@ export default function App() {
     // activated. Space should still open the selected photo after Escape.
     const origin = document.activeElement;
     jumpOrigin.current = origin?.hasAttribute(POINTER_FOCUS_ATTR) && origin.matches(BUTTON_LIKE) ? null : origin;
-    setJumpCatalog(workspace.info?.catalogPath || null);
+    setJump({ catalog: workspace.info?.catalogPath || null });
   }
 
   function chooseJump(row) {
-    setJumpCatalog(null);
+    setJump(null);
     closeDrawer();
     switch (row.kind) {
       case "settings": openSettings(row.id === "home" ? null : row.id); break;
@@ -1327,7 +1331,7 @@ export default function App() {
 
   function openSettings(tab = null, connect = null) {
     setConnection(connect);
-    setJumpCatalog(null);
+    setJump(null);
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -1897,7 +1901,8 @@ export default function App() {
     if (keyPressesControl(event)) return;
     // Available across library pages, including from the toolbar search.
     // Leave text editing, composition and every overlay to their own keys.
-    if (!owner && !lightboxOpen && workspace.info?.catalogPath && !event.defaultPrevented &&
+    // Also before the catalog is in: a press then is not made again.
+    if (!owner && !lightboxOpen && !noCatalog && !event.defaultPrevented &&
       !event.isComposing && event.keyCode !== 229 &&
       (!typing || ((event.metaKey || event.ctrlKey) && event.target?.hasAttribute?.("data-toolbar-search"))) &&
       matchShortcut(event, ["gallery"])?.id === "view.quickJump") {
@@ -2650,15 +2655,16 @@ export default function App() {
           onClose={photoLocation.close}
         />
       )}
-      {jumpCatalog && (
+      {jump && (
         <QuickJump
+          ready={workspace.catalogRevision > 0}
           collections={workspace.collections}
           folders={diskFolders.folders}
           summary={workspace.summary}
           gallery={viewMode === "assets"}
           onChoose={chooseJump}
           onClose={() => {
-            setJumpCatalog(null);
+            setJump(null);
             jumpOrigin.current?.focus?.({ preventScroll: true });
           }}
         />

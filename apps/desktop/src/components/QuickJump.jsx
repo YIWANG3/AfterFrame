@@ -16,7 +16,9 @@ const ICONS = { status: Images, view: Compass, manual: Album, smart: Sparkles, f
 const PAGE = 50;
 const keyOf = (row) => row.kind + ":" + row.id;
 
-function useDestinations({ collections, folders, summary, gallery }) {
+// `ready`: the catalog's own rows (its collections) are in. Quick Jump opens before, as the
+// app starts, with what doesn't need them.
+function useDestinations({ ready, collections, folders, summary, gallery }) {
   const { t, i18n } = useTranslation("nav");
   const [extra, setExtra] = useState(null);
   const [dictionary, setDictionary] = useState(null);
@@ -71,7 +73,7 @@ function useDestinations({ collections, folders, summary, gallery }) {
     return quickJumpSearch(rows, dictionary?.pinyin);
   }, [collections, folders, summary, gallery, extra, dictionary, i18n.language, t]);
   const warning = dictionary === false ? t("quickJump.pinyinError") : extra?.partial && t("quickJump.unavailable");
-  return { search, loading: !extra || dictionary === null, warning };
+  return { search, loading: !ready || !extra || dictionary === null, warning };
 }
 
 export default function QuickJump({ onChoose, onClose, ...sources }) {
