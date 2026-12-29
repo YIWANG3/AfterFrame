@@ -8,7 +8,9 @@
     "pending": "待确认",
     "confirm": "确认",
     "reject": "不是这张",
-    "failed": "RAW 源没有改成功"
+    "failed": "RAW 源没有改成功",
+    "unlink": "解绑 RAW",
+    "rematch": "重新匹配 RAW"
   },
   "editedFrom": {
     "title": "由 {{name}} 编辑而来",

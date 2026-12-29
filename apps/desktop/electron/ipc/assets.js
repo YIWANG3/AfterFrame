@@ -78,6 +78,11 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     commands.confirmMatch({ imagePath, rawAssetId })));
   ipcMain.handle("workspace:reject-raw-source", withCatalog(getCatalogState, null, (_event, imagePath, rawAssetId) =>
     commands.rejectMatch({ imagePath, rawAssetId })));
+  ipcMain.handle("workspace:unlink-raws", withCatalog(getCatalogState, null, (_event, request) => commands.unlinkRaws(request || {})));
+  ipcMain.handle("workspace:undo-unlink-raws", withCatalog(getCatalogState, null, (_event, batch) => commands.undoUnlinkRaws(batch)));
+  ipcMain.handle("workspace:rematch-raws", withCatalog(getCatalogState, null, (_event, assetIds) => commands.rematchRaws(assetIds)));
+  ipcMain.handle("workspace:raw-sources", withCatalog(getCatalogState, null, () => commands.rawSources()));
+  ipcMain.handle("workspace:remove-raw-source", withCatalog(getCatalogState, null, (_event, sourcePath) => commands.removeRawSource(sourcePath)));
 
   // Relink a missing asset to a new on-disk location. With no newPath we open a
   // native file picker. Returns the sidecar result verbatim, including the
@@ -180,6 +185,10 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
       throw err;
     }
   }));
+
+  // Folders taken out of the library: imports stop going over them (#789).
+  ipcMain.handle("workspace:forget-roots", withCatalog(getCatalogState, null, (_event, paths) =>
+    (Array.isArray(paths) && paths.length ? commands.forgetRoots(paths.map(String)) : null)));
 
   // Folders on disk (docs/collections-and-folders-design.md §5): the tree,
   // and a moved one located. Locate asks where it went unless `folder` says.

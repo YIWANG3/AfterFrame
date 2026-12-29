@@ -183,6 +183,31 @@ test("Verify asks about the photos given, patiently when told to, or about the w
   ]);
 });
 
+test("Match RAW Again goes to the sidecar so many photos at a time, and adds up what each found", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => {
+    asked.push(JSON.parse(argv[argv.indexOf("--request") + 1]).asset_ids.length);
+    return { photos: 1, linked: 1, pending: 0 };
+  });
+  const ids = Array.from({ length: 450 }, (_, index) => `photo-${index}`);
+  assert.deepEqual(await commands.rematchRaws(ids), { photos: 3, linked: 3, pending: 0 });
+  assert.deepEqual(asked, [200, 200, 50]);
+});
+
+test("Unlink takes photos or a collection, and removing a source runs in a process of its own", async () => {
+  const asked = [];
+  const alone = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return {}; }, async (argv) => { alone.push(argv); return {}; });
+  await commands.unlinkRaws({ assetIds: ["a", "b"] });
+  await commands.unlinkRaws({ collectionId: "trip", dryRun: true });
+  await commands.removeRawSource("/nas/RAW");
+  assert.deepEqual(asked, [
+    ["unlink-raws", "--request", '{"asset_ids":["a","b"]}'],
+    ["unlink-raws", "--request", '{"collection_id":"trip","dry_run":true}'],
+  ]);
+  assert.deepEqual(alone, [["remove-raw-source", "--path", "/nas/RAW"]]);
+});
+
 test("only whole gallery indexes opt into unparsed text across the desktop bridge", async () => {
   const normal = async () => [];
   const commands = createSidecarCommands(normal, normal, async (argv) => {

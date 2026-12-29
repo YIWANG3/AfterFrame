@@ -292,17 +292,33 @@ module.exports = (ctx) => {
       name: "raw_pairing",
       effect: "modify",
       description:
-        "Manual RAW↔JPEG pairing. Actions: 'list_pending' — processed images whose RAW match is ambiguous " +
+        "RAW sources (the folders photos are matched to RAW files from) and which RAW each photo is linked to. " +
+        "Nothing here touches a file. Actions: 'list_pending' — processed images whose RAW match is ambiguous " +
         "(each with candidate RAW assets); 'confirm_match' (image_path, raw_asset_id) — confirm which RAW " +
         "belongs to an image; 'reject_match' (image_path, raw_asset_id) — that RAW is not the image's: it is " +
-        "never offered for it again, and the image moves on to its next candidate worth confirming, or to none. " +
-        "To register new RAW folders, use import_directory with raw_dirs.",
+        "never offered for it again, and the image moves on to its next candidate worth confirming, or to none; " +
+        "'unlink' (asset_ids, or collection_id for everything in a collection and the ones inside it) — these " +
+        "photos did not come from the RAW they are linked to: each is left without one and never linked to that " +
+        "RAW again, though another can still match (dry_run: true only counts; returns a batch); 'undo_unlink' " +
+        "(batch) — put an unlink back; 'rematch' (asset_ids) — match photos without a RAW again from scratch, " +
+        "ruled-out RAWs included; 'list_sources' — each source folder with its RAWs, the photos linked to them, " +
+        "and how many would be unlinked if it were removed; 'remove_source' (path) — stop matching from a source: " +
+        "its photos are unlinked, then matched among the sources left. Ask the user before unlinking a collection " +
+        "or removing a source. To add a source, use import_directory with raw_dirs.",
       inputSchema: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list_pending", "confirm_match", "reject_match"] },
+          action: {
+            type: "string",
+            enum: ["list_pending", "confirm_match", "reject_match", "unlink", "undo_unlink", "rematch", "list_sources", "remove_source"],
+          },
           image_path: { type: "string", description: "For confirm_match and reject_match" },
           raw_asset_id: { type: "string", description: "For confirm_match and reject_match" },
+          asset_ids: { type: "array", items: { type: "string" }, description: "For unlink and rematch" },
+          collection_id: { type: "string", description: "For unlink: instead of asset_ids" },
+          dry_run: { type: "boolean", description: "For unlink: only count the photos that have a RAW" },
+          batch: { type: "string", description: "For undo_unlink: what unlink returned" },
+          path: { type: "string", description: "For remove_source: a path list_sources returned" },
         },
         required: ["action"],
       },
@@ -321,6 +337,32 @@ module.exports = (ctx) => {
         if (args.action === "reject_match") {
           if (!args.image_path || !args.raw_asset_id) throw new Error("image_path and raw_asset_id are required.");
           const result = await commands.rejectMatch({ imagePath: String(args.image_path), rawAssetId: String(args.raw_asset_id) });
+          deps.broadcastCatalogChanged?.("assets");
+          return result;
+        }
+        if (args.action === "unlink") {
+          if (!args.asset_ids?.length === !args.collection_id) throw new Error("Give asset_ids or collection_id, one of the two.");
+          const result = await commands.unlinkRaws({ assetIds: args.asset_ids, collectionId: args.collection_id, dryRun: !!args.dry_run });
+          if (result?.unlinked) deps.broadcastCatalogChanged?.("assets");
+          return result;
+        }
+        if (args.action === "undo_unlink") {
+          if (!args.batch) throw new Error("batch is required.");
+          const result = await commands.undoUnlinkRaws(args.batch);
+          deps.broadcastCatalogChanged?.("assets");
+          return result;
+        }
+        if (args.action === "rematch") {
+          if (!args.asset_ids?.length) throw new Error("asset_ids is required.");
+          const result = await commands.rematchRaws(args.asset_ids);
+          deps.broadcastCatalogChanged?.("assets");
+          return result;
+        }
+        if (args.action === "list_sources") return { sources: await commands.rawSources() };
+        if (args.action === "remove_source") {
+          if (!args.path) throw new Error("path is required.");
+          const result = await commands.removeRawSource(args.path);
+          if (result?.busy) throw new Error("An import is running, or RAW metadata is still being read. Try again when it is done.");
           deps.broadcastCatalogChanged?.("assets");
           return result;
         }

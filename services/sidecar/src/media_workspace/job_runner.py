@@ -57,6 +57,7 @@ from .preview_service import PreviewService
 from .processes import no_window
 from .reverse_lookup import ImportSources, ImportSourceUnavailable, resolve_image_batch
 from .scanner import enrich_raw_assets, scan_raw_directory
+from .source_presence import folder_is_gone
 
 
 class JobCancelled(Exception):
@@ -878,7 +879,11 @@ def run_import_job(
     analyze_colors: bool = True,
     respect_tombstones: bool = False,
     persist_roots: bool = True,
+    rescan: str | None = None,
 ) -> dict[str, Any]:
+    """`rescan`: which folders are the library's own, gone over again, rather
+    than picked for this import (resolve_image_batch): "images" (Add RAW
+    Sources matches the photos already here) or "all" (Run Import)."""
     thresholds = Thresholds()
     phase_results: list[dict[str, Any]] = []
     changed_paths: list[Path] = []
@@ -1002,7 +1007,7 @@ def run_import_job(
 
                 for raw_dir in raw_dirs:
                     if not os.path.exists(raw_dir):
-                        if not respect_tombstones:
+                        if not (respect_tombstones or (rescan == "all" and folder_is_gone(raw_dir))):
                             raw_sources.failed.append(raw_dir)
                         continue
                     last_scan = {}
@@ -1113,6 +1118,7 @@ def run_import_job(
                 # An automatic import silently skips already absent roots.
                 require_sources=not respect_tombstones,
                 sources=image_sources,
+                rescan=rescan is not None,
             )
             # Empty paths means the whole catalog to the preview service.
             # Keep the original selection in the job payload for retry.

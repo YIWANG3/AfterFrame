@@ -36,9 +36,10 @@ export function buildLightboxSources(item, { onDemandHd = null, layerRawHd = fal
     item.raw_preview_path,
   ];
   const hdPreviews = [item.preview_hd_path, item.image_preview_hd_path];
-  // A RAW usually opens straight on its cached HD. After a burst, keep
-  // the thumbnail as the base and layer the HD like an on-demand preview.
-  // Leave the HD in the fallback order in case the thumbnail is broken.
+  // A RAW usually opens straight on its cached HD. One that came up on its
+  // thumbnail (opensOnThumbnail) keeps it as the base, and the HD is layered
+  // like an on-demand preview. Leave the HD in the fallback order in case the
+  // thumbnail is broken.
   const cachedDetail = isRaw && layerRawHd ? hdPreviews.find(Boolean) : null;
   const detail = cachedDetail || original;
   const previewSources = isRaw && !cachedDetail
@@ -52,6 +53,14 @@ export function buildLightboxSources(item, { onDemandHd = null, layerRawHd = fal
     // while the view moves. With no preview it remains the single base layer.
     detailPath: detail && baseSources[0] !== detail ? detail : null,
   };
+}
+
+// Whether a RAW comes up on its thumbnail: the gallery has no HD preview of it
+// yet, or it is only being paged past.
+export function opensOnThumbnail(item, { previewOnly = false } = {}) {
+  if (item?.asset_type !== "raw") return false;
+  if (!item.image_preview_path && !item.preview_path && !item.raw_preview_path) return false;
+  return previewOnly || !(item.preview_hd_path || item.image_preview_hd_path);
 }
 
 // What Compare shows for one photo. An <img> can't decode a RAW (or a TIFF,

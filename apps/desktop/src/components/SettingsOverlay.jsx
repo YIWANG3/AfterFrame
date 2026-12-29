@@ -61,6 +61,8 @@ const rememberedTab = () => readPref(TAB_PREF, "general", oneOf(TABS.map((entry)
 
 export default function SettingsOverlay({
   open,
+  // The RAW sources group's { revision, onAdd, onRemove } (RawSourcesGroup.jsx).
+  rawSources = null,
   initialTab = null,
   initialConnection,
   tagShortcuts,
@@ -158,7 +160,7 @@ export default function SettingsOverlay({
                 {tab === "people" && <PeopleSettings onModels={() => selectTab("models")} />}
                 {tab === "watermark" && <WatermarkSettings />}
                 {tab === "library" && (
-                  <LibrarySettings onModels={() => selectTab("models")} info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} />
+                  <LibrarySettings onModels={() => selectTab("models")} info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} rawSources={rawSources} />
                 )}
                 {tab === "integrations" && <IntegrationsSettings editors={editors} onEditorsChange={onEditorsChange} />}
                 {tab === "about" && <AboutSettings />}

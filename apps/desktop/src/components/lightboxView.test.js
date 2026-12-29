@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildLightboxSources, compareSource, needsRawDetail, rawRegion, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, compareSource, needsRawDetail, opensOnThumbnail, rawRegion, resolveLightboxLogicalSize } from "./lightboxView";
 
 it("waits until the displayed RAW outgrows its HD, including on a Retina display", () => {
   const hd = { naturalWidth: 2918, naturalHeight: 3888 };
@@ -91,6 +91,24 @@ describe("lightbox source selection", () => {
       baseSources: ["/catalog/source-small.jpg", "/catalog/hd/source.jpg"],
       detailPath: "/catalog/hd/source.jpg",
     });
+  });
+
+  it("has the same layers once the gallery's row brings the HD preview itself", () => {
+    const raw = { asset_type: "raw", image_path: "/photos/source.cr3", preview_path: "/catalog/source-small.jpg" };
+    const hd = "/catalog/hd/source.jpg";
+    expect(buildLightboxSources({ ...raw, preview_hd_path: hd }, { layerRawHd: true }))
+      .toEqual(buildLightboxSources(raw, { onDemandHd: hd, layerRawHd: true }));
+  });
+
+  it("knows a RAW that comes up on its thumbnail", () => {
+    const raw = { asset_type: "raw", image_path: "/photos/source.cr3", preview_path: "/catalog/source-small.jpg" };
+    const cached = { ...raw, preview_hd_path: "/catalog/hd/source.jpg" };
+    expect(opensOnThumbnail(raw)).toBe(true);
+    expect(opensOnThumbnail(cached)).toBe(false);
+    expect(opensOnThumbnail(cached, { previewOnly: true })).toBe(true);
+    expect(opensOnThumbnail({ ...raw, preview_path: null }, { previewOnly: true })).toBe(false);
+    expect(opensOnThumbnail({ ...raw, asset_type: "image" })).toBe(false);
+    expect(opensOnThumbnail(null)).toBe(false);
   });
 });
 
