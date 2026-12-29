@@ -18,7 +18,7 @@ features/
   manifests.mjs            # the one static list of every manifest, validated at import; both processes import it
   i18n.js                  # the features' locale files, one namespace per manifest id, for src/i18n/index.js
   index.js                 # the renderer's registry: manifest id → renderer/index.js exports,
-                           # plus the pages of the photo's panel, Settings groups and tabs,
+                           # plus the editor's pages of the photo, Settings groups and tabs,
                            # sidebar views and layer sources the manifests contribute
   <id>/
     manifest.mjs           # pure data: id, capability, platforms, what it contributes, entry path
@@ -42,11 +42,11 @@ How the host reads a manifest:
   it with the host (`registerFeatures(host)` in main.js), and turns
   `platforms` / `helper` into capability flags (`electron/capabilities.js`):
   a feature whose helper (a `native/bin` name) is missing is off.
-- An `editorTool` is a page of the photo's panel in the editor's right card
+- An `editorTool` is a page of the photo in the editor's right card
   (`src/components/editor/state/useRightCard.js` lists them in `PHOTO_PAGES`):
-  `ImageInspector.jsx` has the row that opens it, and EditorOverlay mounts its
-  `Panel` under a row with its title and the way back, and its `Overlay` over
-  the canvas when the manifest says `overlay: true` (props `{ imageRect, tool }`,
+  the rail beside the card (`components/PhotoRail.jsx`) has the button that opens
+  and closes it, and EditorOverlay mounts its `Panel` under a row with its title
+  (`components/PanelHeader.jsx`), and its `Overlay` over the canvas when the manifest says `overlay: true` (props `{ imageRect, tool }`,
   `tool` being what the feature's `useTool` returned). What the page has of its
   own in the row over it is the export `PanelActions`; `SettingsOverlay.jsx` places the
   `settingsTab` rows among its own; `LibrarySettings.jsx` renders the
@@ -60,7 +60,7 @@ How the host reads a manifest:
   (`electron/mcp/tools/app.js` builds its enum from the manifests).
 - A `layerSource` has a page of its own in the same card (`Page`, lazy), which
   the insert bar's Sticker opens: EditorOverlay mounts it with
-  `{ handwritingHint, libraryHint, onHandwriting(button), onPick(sticker), onBack() }`.
+  `{ onPick(sticker), onBack() }`.
 - `electron/mcp/tools/index.js` appends each manifest's `mcpTools` group
   (a module exporting `(ctx) => tools[]`, the shape of `mcp/tools/*.js`).
 - What two features (or a feature and the core) share stays in the host: the
@@ -144,7 +144,7 @@ platform hint, `"hidden"`: not shown).
 
 | Contribution | Fields | Unique across manifests | Placed by | Renderer exports it needs |
 |---|---|---|---|---|
-| `editorTool` | `key` (`^[a-z][a-z0-9-]*$`), `unavailable`, optional `overlay` (boolean, default false) | `key` | a page of the photo's panel in the editor: `key` is its name in `PHOTO_PAGES` (`src/components/editor/state/useRightCard.js`; `features/index.test.js` holds the two together), `ImageInspector.jsx` has its row, EditorOverlay mounts `Panel`, and `Overlay` over the canvas when `overlay` is true, with props `{ imageRect, tool }` (`tool` = what the feature's `useTool` returned) | `Panel`; `Overlay` when `overlay`; by convention `useTool` when the page has state and `PanelActions` for what it has in the row over it (EditorOverlay imports them by name) |
+| `editorTool` | `key` (`^[a-z][a-z0-9-]*$`), `unavailable`, optional `overlay` (boolean, default false) | `key` | a page of the photo in the editor's right card: `key` is its name in `PHOTO_PAGES` (`src/components/editor/state/useRightCard.js`; `features/index.test.js` holds the two together), `PhotoRail.jsx` has its button, EditorOverlay mounts `Panel`, and `Overlay` over the canvas when `overlay` is true, with props `{ imageRect, tool }` (`tool` = what the feature's `useTool` returned) | `Panel`; `Overlay` when `overlay`; by convention `useTool` when the page has state and `PanelActions` for what it has in the row over it (EditorOverlay imports them by name) |
 | `settingsGroup` | `tab` (`"library"`: the only tab that renders groups so far) | — | `LibrarySettings.jsx` renders `settingsGroups("library")`, each gated by the capability | `SettingsGroup` |
 | `settingsTab` | `id` (`^[a-z][a-z0-9-]*$`), `labelKey` (`<id>:<key>`) | `id` | `SettingsOverlay.jsx` places it per its `TAB_ORDER` | `SettingsTab`, `settingsTabIcon` |
 | `sidebarView` | `id` (`^[a-z][a-z0-9-]*$`), `labelKey` (`<id>:<key>`), `unavailable` | `id` | `Sidebar.jsx` lists it below the browse rows; `App.jsx` hosts the active one (`View` centre pane, `Inspector` right pane) and holds its state from `useView({ lightboxOpen, setLightboxOpen })`, which must offer `refresh`, `selected`, `lightboxItems`, `lightboxIndex`, `onLightboxIndexChange`, `handleKey`; the agent's `show_in_app` reaches it by `id` (`electron/mcp/tools/app.js` builds its enum from the manifests) | `View`, `Inspector`, `useView`, `sidebarIcon` |

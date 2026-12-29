@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createGroup, createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, createGroup, createImageLayer, createShapeLayer, createTextLayer, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
+import { lookOfPicture } from "../render/editedPicture";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { addAttached, patchBoard, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
@@ -312,6 +313,39 @@ describe("a template saved of what is seen", () => {
     expect(template.layers.filter(({ type }) => type === "sticker").map(({ logoRef }) => logoRef.color)).toEqual(["#ffffff", "#ffffff"]);
     expect(keptInk(template.layers)).toEqual(drawn(was).map(inkOf).map(withoutPicture));
     expect(JSON.stringify(template)).not.toMatch(/On it|RF50mm/);
+  });
+});
+
+// A library's picture on the artboard, cropped, turned or with round corners, is as large and as
+// it was seen once the template is put on again.
+describe("a template saved with a picture that was edited", () => {
+  const crop = { cx: 0.6, cy: 0.5, w: 0.2, h: 1 };
+  const LUT = { id: "l", v: 1, kind: "lut", enabled: true, strength: 100, lut: { id: "gold", name: "Gold" } };
+  it.each([
+    ["cropped, with round corners", { geometry: { ...DEFAULT_GEOMETRY, crop }, style: { radius: 50 } }, 0],
+    ["turned", { geometry: { ...DEFAULT_GEOMETRY, orient: { q: 1, flop: false } } }, 0],
+    ["graded, which is left out", { adjustments: [LUT] }, 1],
+    ["as it is", {}, 0],
+  ])("%s", (_name, edits, ungraded) => {
+    const s1 = { w: 6000, h: 4000 };
+    const picture = createImageLayer({
+      id: "cat", source: { kind: "file", path: "/cat.png" }, natural: { w: 900, h: 300 }, height: 0.1, ...edits,
+      place: { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" },
+    });
+    const ground = { s1, exif: CANON, bg: { mode: "solid", color: "#000000" }, light: 0.9 };
+    const was = onGround(componentFromBuiltin({ id: "bar-id" }), { ...ground, change: (doc) => addPlaced(doc, picture) });
+    const saved = userTemplateFromArtboard(was.doc, was.layout, given);
+    expect(saved).toMatchObject({ skipped: 0, ungraded });
+    const now = onGround(componentFromUserTemplate(saved.template), ground);
+    const seen = ({ layout }, id) => {
+      const [[a, b, c, d]] = [layout.boxes[id].matrix];
+      return [Math.hypot(a, b), Math.hypot(c, d)];
+    };
+    const element = now.layout.resolved.frame.find(({ source }) => source?.path === "/cat.png");
+    seen(now, element.id).forEach((side, i) => expect(side).toBeCloseTo(seen(was, "cat")[i], 6));
+    const { adjustments: _lut, ...kept } = edits;
+    expect(lookOfPicture(element)).toEqual(lookOfPicture(kept));
+    expect(validateDoc(now.doc, { forWrite: true })).toEqual([]);
   });
 });
 

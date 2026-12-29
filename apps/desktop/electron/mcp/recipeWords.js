@@ -2,12 +2,13 @@
 // shared/editDocument.mjs's (validateDoc, normalizeDoc) and shared/editRecipe.mjs's, made for
 // the app's own documents: few of them say what should have been there.
 
-const { BIND_EXIF_FIELDS, BIND_TOKENS, MAX_GLOWS } = require("../../shared/editDocument.mjs");
+const { BIND_EXIF_FIELDS, BIND_TOKENS, MAX_GLOWS, SHAPE_CORNERS, SHAPE_KINDS } = require("../../shared/editDocument.mjs");
 
 const WHAT_ONE_IS = "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone";
 const PHOTO = "the artboard hugs one photo, its driver, whose source is { kind: \"source\", sid }";
 const VERSIONS = "the photo's sourceVersions are the pictures made of it, each once and as it was read; s1, the photo itself, is none of them";
-const LAYER = "a layer is a text, an image (a sticker is one) or a group of them; on the photo, a wash too";
+const SHAPES = SHAPE_KINDS.filter((kind) => kind !== "wash").map((kind) => `"${kind}"`).join(", ");
+const LAYER = `a layer is a text, an image (a sticker is one), a shape (its shape one of ${SHAPES}) or a group of them; on the photo, a wash too`;
 const NESTED = "only the photo and a group have layers in them";
 const GROUP = "a group's kind is \"group\": it is as large as what is in it, and cuts nothing off";
 const PICTURE = "a picture is { kind: \"file\", path } or { kind: \"asset\", sha1, ext }";
@@ -40,6 +41,7 @@ const WORDS = {
   "not-a-list": "it is a list",
   "font-weight": "it is a number from 100 to 900, or a word CSS has for one",
   "too-deep": "it is nested too deep",
+  "shape-corners": `it is a whole number from ${SHAPE_CORNERS[0]} to ${SHAPE_CORNERS[1]}`,
 
   // The photo, and the artboard around it.
   sources: "it is of one photo: its source s1, and beside that each picture made of it that the photo has in its sourceVersions, and no other",
@@ -76,7 +78,7 @@ const WORDS = {
   "attached-type": LAYER,
   "unknown-group": GROUP,
   "clip-size": GROUP,
-  layer: "over the photo are texts, images, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group",
+  layer: "over the photo are texts, images, shapes, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group",
   "attached-children": `${NESTED}: leave children out, an empty list too`,
   children: NESTED,
   anchor: "a layer on the photo is at anchor: { u, v }, its middle, 0 to 1 across the photo and down it",

@@ -9,7 +9,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, callTool, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait,
+  launchApp, closeApp, callTool, openEditorOn, openTool, pickTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, importAndWait,
   lacks,
 } = require("./helpers/app");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
@@ -260,14 +260,20 @@ async function repainted(picture, prompt = "make it dusk") {
   return sidNow();
 }
 
-// The photo's panel, and one of the versions there.
+// The photo's panel, and over the stage the card of its versions, under its name in the top bar.
+// Until closeVersions, or a press elsewhere, the editor's keys do nothing.
+const versionsCard = () => ctx.window.locator("[data-header-popover='versions-menu']");
 async function openVersions() {
-  await call("selectLayers", ["photo"]);
-  await openTool(ctx.window, "inspect");
-  await expect(ctx.window.locator("[data-editor-panel='image'] [data-version]").first()).toBeVisible();
+  await openTool(ctx.window, "photo");
+  if (!(await versionsCard().count())) await ctx.window.getByTestId("versions-menu").click();
+  await expect(versionsCard().locator("[data-version]").first()).toBeVisible();
 }
-const versionRow = (sid) => ctx.window.locator(`[data-editor-panel='image'] [data-version='${sid}']`);
-const versionsListed = () => ctx.window.locator("[data-editor-panel='image'] [data-version]").evaluateAll((rows) => rows.map((row) => row.dataset.version));
+async function closeVersions() {
+  await ctx.window.keyboard.press("Escape");
+  await expect(versionsCard()).toHaveCount(0);
+}
+const versionRow = (sid) => versionsCard().locator(`[data-version='${sid}']`);
+const versionsListed = () => versionsCard().locator("[data-version]").evaluateAll((rows) => rows.map((row) => row.dataset.version));
 const useVersion = (sid) => versionRow(sid).getByTestId("version-use").click();
 
 // The LUT that swaps red and blue, as the photo has it on; null where there are none.
@@ -443,7 +449,7 @@ test("undo and redo show the other picture in the very next frame, under its LUT
     await call("waitForRender");
   }
 
-  // From the photo's panel, where it is pressed.
+  // From the list of its versions, where it is pressed.
   await openVersions();
   await watch();
   await useVersion("s1");
@@ -453,6 +459,7 @@ test("undo and redo show the other picture in the very next frame, under its LUT
   await expect.poll(sidNow).toBe("s2");
   await isSeen(graded(BLUE));
   expect(looksIn(await stopWatching(), looks)).toEqual(["repaint", "photo", "repaint"]);
+  await closeVersions();
 
   // A LUT taken off on the repaint is a step of its own: back over it, and over the picture.
   if (!lut) return;
@@ -569,8 +576,7 @@ test("the photo goes back to its original and on to its repaint again from both 
   expect(await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }))).toBe("s2");
   // The AI Repaint page's, which is open still: the original, then its repaint, which is in use.
   const rows = aiPanel().getByTestId("repaint-version");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText("Original");
+  await expect(rows).toHaveText(["Original", "Repaint 1"]);
   await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
   await rows.nth(0).click();
   await expect.poll(sidNow).toBe("s1");
@@ -581,7 +587,7 @@ test("the photo goes back to its original and on to its repaint again from both 
   await repaint(ctx.window, "make it noon");
   expect(provider.requests.at(-1).picture.equals(fs.readFileSync(photo))).toBe(true);
 
-  // The photo's panel's.
+  // The one under its name.
   await openVersions();
   await expect(versionRow("s1").getByTestId("version-use")).toHaveAttribute("aria-pressed", "true");
   await expect(versionRow("s1")).toContainText("1200 × 900");
@@ -596,7 +602,7 @@ test("the photo goes back to its original and on to its repaint again from both 
   // Compared with the photo itself, whichever is in use, over the whole window: the toasts
   // are in its corner again, and not beside a card that is covered, over the comparison's keys.
   const toasts = ctx.window.getByTestId("corner-cards");
-  await expect(toasts).toHaveCSS("right", "316px");
+  await expect(toasts).toHaveCSS("right", "370px");
   await versionRow("s2").getByTestId("version-compare").click();
   await expect(toasts).toHaveCSS("right", "16px");
   const [before, after] = [0, 1].map((i) => ctx.window.getByTestId("compare-image").nth(i));
@@ -605,7 +611,7 @@ test("the photo goes back to its original and on to its repaint again from both 
   expect([await named(before), await named(after)].map((name) => name.replace(/\?.*$/, ""))).toEqual(["ferry.jpg", path.basename(made)]);
   await expect(ctx.window.getByText("Repaint 1", { exact: true }).last()).toBeVisible();
   await ctx.window.getByTestId("compare-close").click();
-  await expect(toasts).toHaveCSS("right", "316px");
+  await expect(toasts).toHaveCSS("right", "370px");
 });
 
 test("repaints of the photo that only the library has are put in use from its list, which has the newest first and stays as it is", async () => {
@@ -621,25 +627,30 @@ test("repaints of the photo that only the library has are put in use from its li
   await openEditorOn(ctx.window, await detailOf(photo), "repaint");
   expect(await sidsNow()).toEqual(["s1"]);
   const rows = aiPanel().getByTestId("repaint-version");
-  // Called by when they were made, one of another year by its day; in full by the row's title,
-  // with the file's name.
+  const pressedOnes = () => rows.evaluateAll((all) => all.map((row) => row.getAttribute("aria-pressed")));
+  // Called by when they were made, one of another year by its day; in full by its title, with
+  // the file's name.
   const made = (await repaintsOf(photo)).map(({ finished_at: at, output_path: file }) => ({ at: new Date(`${at.replace(" ", "T")}Z`), file: path.basename(file) }));
   const day = { month: "short", day: "numeric" };
   const names = [{ ...day, hour: "numeric", minute: "2-digit" }, { ...day, year: "numeric" }].map((format, i) => `Repaint ${made[i].at.toLocaleString("en", format)}`);
-  await expect(rows).toHaveText(["OriginalIn use", ...names]);
-  expect(await rows.evaluateAll((all) => all.map((row) => row.title))).toEqual(["", ...made.map(({ at, file }) => `${at.toLocaleString("en")}\n${file}`)]);
-  // So are they over a comparison.
-  await aiPanel().getByRole("button", { name: `Compare ${names[0]} side-by-side` }).click();
-  await expect(ctx.window.getByTestId("compare-header")).toBeVisible();
-  for (const name of ["Original", names[0]]) await expect(ctx.window.getByText(name, { exact: true }).last()).toBeVisible();
-  await ctx.window.getByTestId("compare-close").click();
+  await expect(rows).toHaveText(["Original", ...names]);
+  expect(await pressedOnes()).toEqual(["true", "false", "false"]);
+  expect(await rows.evaluateAll((all) => all.map((row) => row.title))).toEqual(["Original", ...made.map(({ at, file }) => `${at.toLocaleString("en")}\n${file}`)]);
+  // What is compared with the original is the one in use: with that, there is nothing to compare.
+  const compares = aiPanel().getByRole("button", { name: /^Compare / });
+  await expect(compares).toHaveCount(0);
   await rows.nth(1).click();
   await expect.poll(sidNow).toBe("s2");
   await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
   // The document names it before it is drawn.
   await expect.poll(async () => near(await call("sampleSourcePixel"), RED)).toBe(true);
   expect(await stepsNow()).toEqual([1, 2]);
-  await expect(rows).toHaveText(["Original", "Repaint 1In use", names[1]]);
+  await expect(rows).toHaveText(["Original", "Repaint 1", names[1]]);
+  await expect(compares).toHaveCount(2);
+  await aiPanel().getByRole("button", { name: "Compare Repaint 1 side-by-side", exact: true }).click();
+  await expect(ctx.window.getByTestId("compare-header")).toBeVisible();
+  for (const name of ["Original", "Repaint 1"]) await expect(ctx.window.getByText(name, { exact: true }).last()).toBeVisible();
+  await ctx.window.getByTestId("compare-close").click();
 
   // The one that was made first is the last also where it is used after the other.
   await rows.nth(2).click();
@@ -666,7 +677,6 @@ test("one of those whose file is gone says so once it is pressed, and nothing el
   await expect(ctx.window.getByTestId("toast-card").filter({ hasText: "That picture can’t be read. The photo stays as it is." })).toHaveCount(1);
   await expect(row).toContainText("Missing");
   await expect(row).toHaveAttribute("aria-disabled", "true");
-  await expect(aiPanel().getByRole("button", { name: /^Compare Repaint / })).toHaveCount(0); // and its name has the room
   expect([await sidNow(), await stepsNow()]).toEqual(["s1", [0, 1]]);
   await dismissToasts(ctx.window);
 });
@@ -738,7 +748,8 @@ test("an agent's repaint of the photo that is open is said on its AI Repaint pag
   await expect(aiPanel().getByRole("button", { name: "Generating…", exact: true })).toHaveAttribute("aria-disabled", "true");
   provider.release();
   await expect(rows).toHaveCount(2, { timeout: 30_000 });
-  await expect(rows.nth(0)).toHaveText("OriginalIn use");
+  await expect(rows.nth(0)).toHaveText("Original");
+  await expect(rows.nth(0)).toHaveAttribute("aria-pressed", "true");
   await expect(running).toHaveCount(0);
   await expect(ctx.window.getByRole("button", { name: "Generate", exact: true })).toBeVisible();
   expect(await editNow()).toEqual(before);
@@ -879,7 +890,7 @@ test("of five repaints the first is let go of, and is there again for an undo", 
 
   // Pressed one right after the other, the last one is what stays, in one step.
   await ctx.window.evaluate(() => {
-    for (const sid of ["s5", "s3"]) document.querySelector(`[data-editor-panel='image'] [data-version='${sid}'] [data-testid='version-use']`).click();
+    for (const sid of ["s5", "s3"]) document.querySelector(`[data-header-popover] [data-version='${sid}'] [data-testid='version-use']`).click();
   });
   await expect.poll(sidNow).toBe("s3");
   expect(await stepsNow()).toEqual([6, 7]);
@@ -904,15 +915,16 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
   for (const [i, ground] of [BLUE, RED, GREEN, [100, 20, 110], [20, 100, 110]].entries()) {
     await repainted(await repaintPicture({ width: 1024 + i * 64, height: 1024, ground }), `take ${i + 1}`);
   }
-  await openVersions();
+  await openTool(ctx.window, "photo");
   for (let i = 0; i < 3; i += 1) {
     await call("undo");
     await call("waitForRender");
   }
   await dismissToasts(ctx.window);
+  await openVersions();
 
-  // The photo on the stage, where it is and what is said over it; the header's words, and where
-  // all that is in the panel is but for what a version's row says.
+  // The photo on the stage, where it is and what is said over it; the header's words, where
+  // all that is in the panel is, and in the versions' card but for what a row of it says.
   const seen = () => ctx.window.evaluate(() => {
     const boxOf = (element) => {
       const { x, y, width, height } = element.getBoundingClientRect();
@@ -922,11 +934,18 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
     const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     if (stage) dot.drawImage(stage, stage.width * 0.02, stage.height * 0.02, 1, 1, 0, 0, 1, 1);
     const said = document.querySelector("[data-testid='editor-loading-label']");
+    const card = document.querySelector("[data-header-popover]");
+    const { x: left, y: top } = card.getBoundingClientRect();
     return {
       ground: [...dot.getImageData(0, 0, 1, 1).data], photo: stage && boxOf(stage),
       says: said?.innerText ?? null, saidAt: said && boxOf(said),
       header: document.querySelector(".editor-header-title").innerText,
-      panel: [...document.querySelectorAll("[data-editor-panel] *")].filter((element) => !element.closest("svg, [data-testid='version-use'] > *")).map(boxOf),
+      panel: [...document.querySelectorAll("[data-editor-panel] *")].filter((element) => !element.closest("svg")).map(boxOf),
+      // From the card's corner: it is opened about the middle of the name, which goes with the header's words.
+      versions: [...card.querySelectorAll("*")].filter((element) => !element.closest("svg, [data-testid='version-use'] > *")).map((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return [x - left, y - top, width, height].map(Math.round);
+      }),
     };
   });
   const middleOf = ([x, y, width, height]) => [x + width / 2, y + height / 2];
@@ -938,7 +957,8 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
   await expect(versionRow("s2")).toHaveAttribute("data-version-state", "preparing");
   await expect(ctx.window.getByTestId("editor-loading-label")).toHaveText("Loading…");
   const held = await seen();
-  expect({ ...held, says: null, saidAt: null, header: null, panel: null }).toEqual({ ...before, header: null, panel: null });
+  const onStage = (one) => ({ ...one, says: null, saidAt: null, header: null, panel: null, versions: null });
+  expect(onStage(held)).toEqual(onStage(before));
   middleOf(held.saidAt).forEach((at, i) => expect(Math.abs(at - middleOf(held.photo)[i])).toBeLessThan(2));
   // It is only to be looked at: the text on it is not taken hold of.
   const [{ id }] = (await call("getState")).leaves;
@@ -948,13 +968,16 @@ test("an undo to a picture that is read again keeps the stage as it is until tha
   await mouse.down();
   await mouse.move(box.x + box.width / 4 + 60, box.y + box.height / 2, { steps: 4 });
   await mouse.up();
+  // (The press put the card of the versions away.)
+  await openVersions();
+  await expect(versionRow("s2")).toHaveAttribute("data-version-state", "preparing");
   await readOn();
   await expect.poll(async () => near((await seen()).ground, BLUE)).toBe(true);
   await call("waitForRender");
   const after = await seen();
   expect(after.says).toBe(null);
   expect(after.header).toContain("1024 × 1024");
-  expect([held.header, held.panel]).toEqual([after.header, after.panel]);
+  expect([held.header, held.panel, held.versions]).toEqual([after.header, after.panel, after.versions]);
   expect([await sidNow(), await stepsNow()]).toEqual(["s2", [2, 7]]);
 
   // A photo that is opened has nothing on the stage before.
@@ -990,6 +1013,7 @@ test("an undo or a redo to a picture that is read again is the one there was, th
     await isSeen(sid);
     looks[sid] = await restNow();
   }
+  await closeVersions();
   await openTool(ctx.window, "artboard");
   await isSeen("s6");
 
@@ -1133,9 +1157,7 @@ test("a subject found in the repaint in use is placed on the photo, over itself 
   await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><circle cx="${r + 1}" cy="${r + 1}" r="${r}" fill="rgb(${rgb})"/></svg>`)).png().toFile(file);
   await standInForDetect(ctx.app, { scratchDir: null, instances: [{ index: 1, absolutePath: file, width: size, height: size, bbox: { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r } }] });
 
-  await call("selectLayers", ["photo"]);
-  await openTool(ctx.window, "inspect");
-  await ctx.window.getByTestId("image-cutout").click();
+  await pickTool(ctx.window, "cutout");
   await ctx.window.getByRole("button", { name: "Detect subjects", exact: true }).click();
   await ctx.window.getByTestId("place-cutout").click();
   await expect.poll(async () => (await call("getState")).leaves.length, { timeout: 15_000 }).toBe(2);
@@ -1172,16 +1194,17 @@ test("a layer behind the subject is behind the repaint's from the frame that sho
     id: "behind", type: "image", src: `data:image/png;base64,${red.toString("base64")}`, natural: { w: 64, h: 64 },
     scale: 1, anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, occlusion: 0.5,
   }]);
-  await openTool(ctx.window, "image");
-  await ctx.window.getByRole("button", { name: /Generate scene depth/i }).click();
-  await expect(ctx.window.getByRole("button", { name: /Depth ready/i })).toBeVisible({ timeout: 90_000 });
+  await openTool(ctx.window, "none");
+  await call("selectLayers", ["behind"]);
+  await ctx.window.getByTestId("depth-make").click();
+  await expect(ctx.window.getByTestId("depth-position")).toBeVisible({ timeout: 90_000 });
   // The repaint is asked for, and is back while the photo's panel is open: the AI Repaint page's
   // stage has no layers. Then what is hidden of the layer, instead of the photo's and the ground's pixels.
   provider.answer(picture);
   provider.hold();
   await openTool(ctx.window, "repaint");
   await startRepaint(ctx.window, "the other way round");
-  await openTool(ctx.window, "image");
+  await openTool(ctx.window, "photo");
   await ctx.window.evaluate(() => { window.__look = () => window.__afterframeTest.getLayerMask("behind").then((mask) => mask?.url ?? null); });
   await expect.poll(restNow).not.toBe(null);
   const ofPhoto = await restNow();
@@ -1255,6 +1278,7 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
   await isSeen(swapped(render));
   looks.gradedRender = await restNow();
   expect(looksIn(await stopWatching(), looks)).toEqual(["gradedRepaint", "gradedRender"]);
+  await closeVersions();
   for (const [redo, name] of [[false, "gradedRepaint"], [true, "gradedRender"]]) {
     expect(looksIn(await framesOf(redo), looks)).toEqual([name]);
     await call("waitForRender");
@@ -1263,7 +1287,7 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
   // Opened again it has the repaint from the library, though it is in no stack with it.
   await closeEditor(ctx.window);
   await openEditorOn(ctx.window, await detailOf(photo), "repaint");
-  await expect(aiPanel().getByTestId("repaint-version")).toHaveText(["OriginalIn use", /^Repaint \w+ \d+, /]);
+  await expect(aiPanel().getByTestId("repaint-version")).toHaveText(["Original", /^Repaint \w+ \d+, /]);
 });
 
 // The camera's picture is 16:9, and so is its repaint; the RAW's own render, which a LUT asks

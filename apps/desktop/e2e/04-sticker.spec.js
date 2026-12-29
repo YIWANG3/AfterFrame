@@ -46,11 +46,16 @@ test.describe("Cut Out Subject", () => {
     await expect(window.getByText("Detects the whole image. Drag a box on the canvas to limit it.")).toBeVisible();
   });
 
-  test("the library is on the insert bar's page, and is empty initially", async () => {
+  test("the library is under the cut-out and on the insert bar's page, and is empty initially", async () => {
+    const isEmptyIn = async (key) => {
+      const panel = window.locator(`[data-editor-panel="${key}"]`);
+      await expect(panel.getByRole("heading", { name: /^Library$/i })).toBeVisible();
+      // Empty state shows because we're in a fresh userData
+      await expect(panel.getByText(/No stickers yet/i)).toBeVisible();
+    };
+    await isEmptyIn("cutout");
     await insert(window, "sticker");
-    await expect(window.getByRole("heading", { name: /^Library$/i })).toBeVisible();
-    // Empty state shows because we're in a fresh userData
-    await expect(window.getByText(/No stickers yet/i)).toBeVisible();
+    await isEmptyIn("stickers");
     await pickTool(window, "cutout");
   });
 
@@ -150,7 +155,7 @@ test.describe("Sticker detection (real extract-sticker run)", () => {
       const { stickers } = JSON.parse(fs.readFileSync(path.join(library, "library.json"), "utf8"));
       expect(stickers).toHaveLength(1);
       const { data, info } = await sharp(path.join(library, stickers[0].filename)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      // A disc, outline and all, and red in its middle.
+      // A disc, and red in its middle.
       expect(Math.abs(info.width / info.height - 1)).toBeLessThan(0.15);
       const sums = [0, 0, 0, 0];
       let count = 0;
@@ -557,7 +562,7 @@ test.describe("Cut Out Subject: what the detection is given", () => {
     await pickTool(ctx.window, "crop");
     const cropped = await cropTo(0.5);
     await ctx.window.getByTestId("crop-done").click();
-    await expect.poll(async () => (await state()).panel).toBe("image");
+    await expect.poll(async () => { const { mode, panel } = await state(); return [mode, panel]; }).toEqual(["properties", null]);
     const s = await pickTool(ctx.window, "cutout");
     expect(s.historyLength).toBe(cropped.historyLength);
     // The whole photo, where Crop has it.

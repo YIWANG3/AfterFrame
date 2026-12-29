@@ -97,7 +97,8 @@ function leftOut(pictures) {
  *     for each save
  *   grade: ({ id, name, strength }) => the LUT's step, or null for one of no strength
  *     (useLutTool's grader): an edit with a LUT is not saved without its step. Its `hash()`,
- *     where it has one: prepareRecipe's lutHash
+ *     where it has one: prepareRecipe's lutHash. Of a LUT of a picture added to the photo it is
+ *     only asked for that: such a picture is graded as it is drawn (editedPicture.js)
  *   palette: the colours the stage has a palette background in, { top, bottom }, for the
  *     file to have the same: two hues of about the same strength are told apart by one level
  *     of a pixel, and the stage's picture of the photo is not the file's. Null where they are
@@ -211,7 +212,7 @@ export async function saveDocument(doc, env, target) {
   // Every new file goes to the catalog by this: `made` is its size, its fingerprint, the way
   // it was made and, of the slices, which it is.
   const prepared = recipe && bridge.has("prepareEditRecipe")
-    ? prepareRecipe(bridge, doc, { blobs, sources: recipe.sources, lutHash: grade?.hash }) : null;
+    ? prepareRecipe(bridge, doc, { blobs, sources: recipe.sources, lutHash: grade?.hash, grade: grader }) : null;
   const field = isBehind ? depth[sid] : null;
   const maskKeys = field && { [sid]: { renditionKey: field.renditionKey, modelKey: field.modelKey } };
   const record = (path, { route, ...made }) => (prepared

@@ -9,7 +9,7 @@
 // What the document would keep without a word, and nothing would draw, throws: a field of the
 // v1 layers, a size of the other side, a layer as getState reads one.
 
-import { createImageLayer, createShapeLayer, createTextLayer, isSoundId, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
+import { createImageLayer, createShapeLayer, createTextLayer, isSoundId, isShape, isWash, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
 import { FRAME_ID } from "../../../../../shared/editRecipe.mjs";
 import { nodeSize, pinsAt } from "../boxes";
 import { DEPTH_MASK_ID, addAttached, featherOf, patchFeather, photoOf, removeNode } from "../commands";
@@ -42,14 +42,16 @@ function sideOf(node) {
   const read = fieldOf(OF_A_LEAF);
   if (read) throw wrong(`has ${read}: it is a layer as getState reads it, and a node is the document's (getDocument)`);
 
-  const side = type === "shape" || node.anchor !== undefined ? "photo" : fieldOf(["at", "place"]) && "board";
+  const side = isWash(node) || node.anchor !== undefined ? "photo" : fieldOf(["at", "place"]) && "board";
   if (!side) throw wrong("is nowhere: it has an anchor on the photo, or at or place on the artboard");
-  const other = fieldOf(NOT_ON[side]);
+  // A shape's width and height are its sizes on either side.
+  const other = fieldOf(NOT_ON[side].filter((field) => !(isShape(node) && ["width", "height"].includes(field))));
   if (other) throw wrong(`has ${other}, which nothing on the ${side === "photo" ? "photo" : "artboard"} has`);
   if (side === "board" && node.at !== undefined && node.place !== undefined) throw wrong("has both at and place");
   if (side === "board" && node.occlusion != null) throw wrong("has an occlusion, and only what is on the photo is behind its subject");
   if (typeof node.occlusion === "number" && !(node.occlusion >= 0 && node.occlusion <= 1)) throw wrong(`has an occlusion of ${node.occlusion}, not from 0 to 1`);
   if (type === "image" && !node.src && !node.source) throw wrong("has no picture: it has a src, or a source");
+  if (isShape(node) && !(node.width > 0)) throw wrong("has no width");
   if (type === "image") for (const field of [SIZE_ON[side], "natural"]) if (node[field] === undefined) throw wrong(`has no ${field}`);
   return side;
 }
@@ -66,7 +68,7 @@ function deep({ occlusion, ...node }) {
   if (occlusion === undefined) return node;
   const given = typeof occlusion !== "number" ? occlusion : occlusion < 1 ? { mask: DEPTH_MASK_ID, invert: false, z: occlusion } : null;
   // A wash in front of the subject says nothing of it.
-  return node.type === "shape" && !given ? node : { ...node, occlusion: given };
+  return isWash(node) && !given ? node : { ...node, occlusion: given };
 }
 
 // A text on the artboard goes by what is behind it, as one the user puts there does, unless it

@@ -1,5 +1,4 @@
-import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Images, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
-import { useSmallImageAvailable } from "../hooks/useCopySmallImage";
+import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -19,8 +18,10 @@ import { AuditionGlyph } from "./AuditionControl";
 import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
+import ProofIcon from "./lightbox/ProofIcon";
 import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
+import Tip from "./lightbox/Tip";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
@@ -47,16 +48,17 @@ function OverlayButton({ children, className = "", ...props }) {
   );
 }
 
-function HeaderAction({ icon: Icon, label, shortcut, isBusy = false, ...props }) {
+// `tip`: what a press does now, where the name alone does not say.
+function HeaderAction({ icon: Icon, label, tip = label, shortcut, isBusy = false, ...props }) {
   return (
     <button
       type="button"
       aria-label={label}
-      title={shortcut ? [label, shortcut].join(" ") : label}
       aria-busy={isBusy || undefined}
       {...props}
     >
       {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+      <Tip label={tip} shortcut={shortcut} />
     </button>
   );
 }
@@ -206,7 +208,6 @@ export default function Lightbox({
   onToggleProof,
   onAudition,
   onEdit,
-  onCopySmallImage,
   onLeave = undefined, // the user closes it: before it has faded, which onClose is called after
   onClose,
   closeRef,
@@ -294,7 +295,6 @@ export default function Lightbox({
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
-  const canCopySmall = useSmallImageAvailable(currentItem, open && !deferDetail && !onPassOn && onCopySmallImage);
   // While paging, keep the base image moving. Drop the previous RAW demand
   // and wait to request detail until we know which photo the user kept.
   const thumbnail = currentItem?.image_preview_path || currentItem?.preview_path || currentItem?.raw_preview_path;
@@ -981,14 +981,6 @@ export default function Lightbox({
             {isPicture && onStartSlideshow && (
               <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
             )}
-            {onCopySmallImage && isPicture && !onPassOn && (
-              <HeaderAction
-                icon={Images}
-                label={t("gallery.menu.copySmallImage")}
-                disabled={!canCopySmall}
-                onClick={() => onCopySmallImage(currentItem)}
-              />
-            )}
             {onEdit && isPicture && !onPassOn && (
               <HeaderAction
                 icon={Pencil}
@@ -1000,7 +992,7 @@ export default function Lightbox({
             )}
             {onToggleProof && isPicture && !touch && (
               <HeaderAction
-                icon={SwatchBook}
+                icon={ProofIcon}
                 label={t("lightbox.proof")}
                 shortcut={shortcutLabel("lightbox.proof")}
                 aria-pressed={proofMode}
@@ -1011,7 +1003,7 @@ export default function Lightbox({
               <HeaderAction
                 icon={Contrast}
                 label={t("lightbox.monochrome")}
-                title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
+                tip={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
                 aria-pressed={monochrome}
                 onClick={() => setMonochrome((active) => !active)}
               />
@@ -1030,7 +1022,7 @@ export default function Lightbox({
               <HeaderAction
                 icon={Pin}
                 label={t("lightbox.pinControls")}
-                title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
+                tip={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
                 aria-pressed={controlsPinned}
                 onClick={() => {
                   if (controlsPinned) setControlsRevealed(true);

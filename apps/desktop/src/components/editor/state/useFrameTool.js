@@ -4,7 +4,7 @@
 // they are made with (the EXIF, the profile, the logo registry …) is read by
 // useFrameResources.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import api from "../../../api";
 import { testHooks } from "../../../testHooks";
 import { FRAME_TEMPLATES } from "../frameTemplates";
@@ -14,11 +14,13 @@ import { collectLogoNeeds } from "../render/frameRender";
 import { USER_TEMPLATE_PREFIX, logoElementOf, resolveSource } from "../frameUserTemplates";
 import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
+import { EditedPicture, lutVersionOf, onLutsReplaced } from "../render/editedPicture";
 import { createStickerPictures } from "../render/stickerPictures";
 import { thumbPhoto } from "../render/thumbPhoto";
 import { mockupMatchFor } from "../mockups";
 import { createFrameResources } from "../doc/frameResources";
 import { leavesOn } from "../doc/nodeTree";
+import { lutsOfPictures } from "../doc/pictureEdits";
 import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { stableHash } from "../../../../shared/editGeometry.mjs";
@@ -45,7 +47,6 @@ export function useFrameTool({
   const { exif, exifKey, profile, userTemplates, logos, loadLogos, frame } = resources;
 
   const [thumbs, setThumbs] = useState(new Map()); // templateId -> dataURL
-  const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
   const logoCacheRef = useRef(new Map());
   const thumbsKeyRef = useRef(null);
   // A set of thumbnails made is counted once React has put it in the panel (a test's
@@ -117,6 +118,13 @@ export function useFrameTool({
     return logoCacheRef.current.get(need.key) || null;
   }
 
+  /** Which of the camera's logos a brand logoRef is drawn as on this photo: a mark's id, or one of
+   *  my logos' (`mine`); null when the camera has none, or they are not read yet. */
+  function cameraMarkOf(ref) {
+    const need = logos && collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, logos.registry, { outH: 1600 })[0];
+    return need ? { id: need.personal ? null : need.variant.id, mine: need.personal, variant: need.variant } : null;
+  }
+
   /** The layer-list name of this camera's logo as it stands now (`level`
    *  "brand": of the brand's, whatever the model has). */
   async function cameraLogoLabel(level) {
@@ -144,10 +152,13 @@ export function useFrameTool({
 
   // What a set of thumbnails is of, besides the photo as it is seen (plainKey): the edit
   // but for the template on it (thumbnailKey), the EXIF, the profile and the user's
-  // templates, by what they are; the logos by which read of them it is.
+  // templates, by what they are; the logos by which read of them it is; and which version of its
+  // file each LUT of the pictures added to it is.
   const docKey = useMemo(() => (doc ? thumbnailKey(doc) : null), [doc]);
+  const pictureLuts = useMemo(() => (doc ? lutsOfPictures(doc) : []), [doc]);
+  const lutsKey = useSyncExternalStore(onLutsReplaced, useCallback(() => pictureLuts.map((id) => `${id}:${lutVersionOf(id)}`).join("|"), [pictureLuts]));
   const dataKey = useMemo(() => stableHash({ profile, userTemplates }), [profile, userTemplates]);
-  const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}`;
+  const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}|${lutsKey}`;
   // The depth, by which field it is, where something on the photo is behind the subject:
   // without one, another field draws them the same.
   const behind = useMemo(() => !!doc && leavesOn(doc, "photo").some(({ occlusion }) => occlusion && occlusion.z < 1), [doc]);
@@ -190,6 +201,8 @@ export function useFrameTool({
         pictures.clear();
         loaded.forget("stickers");
       }
+      // One that is edited is another with every change of that, and has pixels of its own.
+      for (const [src, image] of pictures) if (image instanceof EditedPicture && !stickerImageCache?.has(src)) pictures.delete(src);
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
       const made = await drawThumbnails({
         doc, small, photoKey: plainKey, templates: [...FRAME_TEMPLATES, ...userTemplates],
@@ -199,9 +212,6 @@ export function useFrameTool({
       thumbsKeyRef.current = { key: thumbsKey, logos, depth: thumbsDepth };
       setThumbs(made.thumbs);
       performance.mark("frame-thumbs:done");
-      // Cells as the first (dominant "bar") template comes out, so they adapt to the
-      // photo orientation and waste little space.
-      setCellAspect(made.aspect ?? small.width / small.height);
     })();
     }, 200);
     return () => { alive = false; clearTimeout(timer); };
@@ -227,9 +237,9 @@ export function useFrameTool({
     if (!transformedPreview) return null;
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
     const stickers = await stickersFor(doc);
-    const { template, skipped, leftOnPhoto } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
+    const { template, ...left } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
     await persistTemplates([template, ...userTemplates]);
-    return { template, skipped, leftOnPhoto };
+    return { template, ...left };
   }
   // The id never changes: an agent holding it keeps working after a rename.
   const renameTemplate = (id, name) => persistTemplates(userTemplates.map((t) => (t.id === id ? { ...t, name } : t)));
@@ -244,12 +254,12 @@ export function useFrameTool({
 
   return {
     templates,
-    thumbs, cellAspect,
+    thumbs,
     saveTemplate, renameTemplate, duplicateTemplate, deleteTemplate,
     // A token source ({camera_model}, an EXIF row, {author}) for this photo.
     resolveSource: (source) => resolveSource(source, labelledExif(exif, logos), profile),
     logosReady: !!logos,
-    cameraLogo, brandLogoFor, cameraLogoLabel, setCameraLogo,
+    cameraLogo, brandLogoFor, cameraMarkOf, cameraLogoLabel, setCameraLogo,
     mockupMissing,
     // Which of my logos cameras use ({ brand or brand#model: logo id }).
     brandLogos: logos?.brandLogos || null,

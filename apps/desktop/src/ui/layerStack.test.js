@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { escapeTarget, insertLayer, keyOwner, modalScope, removeLayer } from "./layerStack";
+import { escapeTarget, insertLayer, isWorking, keyOwner, modalScope, removeLayer } from "./layerStack";
 
 const layer = (options = {}, parent = null) => ({ parent, options });
+
+describe("isWorking", () => {
+  it("is a view that is open, with nothing over it but cards of its own", () => {
+    const editor = layer({ kind: "surface" });
+    const card = layer({ kind: "popover", isOwn: true }, editor);
+    expect([[], [editor], [layer(), editor], [editor, card]].map((list) => isWorking(list, editor))).toEqual([false, true, true, true]);
+    expect([[editor, layer({ kind: "popover" }, editor)], [editor, card, layer({ kind: "modal" })]].map((list) => isWorking(list, editor))).toEqual([false, false]);
+  });
+});
 
 describe("insertLayer", () => {
   it("stacks layers in the order they open", () => {

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fixture from "../../../../shared/fixtures/edit-document.json";
-import { createGroup, createImageLayer, createInstance, createTextLayer, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, createGroup, createImageLayer, createInstance, createTextLayer, normalizeDoc, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, d4FromLegacy, d4SwapsAxes, geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
@@ -1454,7 +1454,7 @@ describe("a document that is sound", () => {
     const saved = JSON.parse(JSON.stringify(componentFromUserTemplate(savedTemplate())));
     saved.def.layers[1].fontWeight = "bold";
     saved.def.layers[3].tokenSource = { exif: { fields: ["iso"], labeled: true, sep: " " } };
-    saved.def.layers[6].geometry = { angle: 5 };
+    saved.def.layers[6].geometry = { ...DEFAULT_GEOMETRY, angle: 5 };
     inMine.components = { [componentId(saved.def)]: saved };
     Object.assign(inMine.artboards[0].children[1], { component: componentId(saved.def), overrides: {}, hidden: [] });
   }

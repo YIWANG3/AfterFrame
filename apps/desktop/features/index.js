@@ -1,7 +1,7 @@
 // The renderer's registry of feature modules: each manifest's id to what its
 // renderer/index.js exports (Panel, useTool, Overlay, SettingsGroup,
 // SettingsTab, View, …), and the tables the host UI reads from the
-// manifests — the pages of the photo's panel, the Settings groups and tabs, the
+// manifests — the editor's pages of the photo, the Settings groups and tabs, the
 // sidebar views, the layer sources. Hooks are not called from here: EditorOverlay and
 // App import a feature's hooks themselves (rules of hooks), see
 // docs/feature-modules-plan.md §6 and §8.
@@ -22,8 +22,8 @@ for (const manifest of manifests) {
   if (missing.length) throw new Error(`features/index.js: ${manifest.id}/renderer/index.js does not export ${missing.join(", ")}`);
 }
 
-// The pages of the photo's panel in the editor (src/components/editor/state/useRightCard.js
-// PHOTO_PAGES), in manifest order: ImageInspector.jsx has a row for each, EditorOverlay
+// The editor's pages of the photo (src/components/editor/state/useRightCard.js PHOTO_PAGES), in
+// manifest order: the rail (components/PhotoRail.jsx) has a button for each, EditorOverlay
 // mounts them.
 export const editorToolFeatures = manifests
   .filter((manifest) => manifest.contributes?.editorTool)

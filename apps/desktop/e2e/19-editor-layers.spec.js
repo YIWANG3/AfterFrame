@@ -41,7 +41,7 @@ test.describe("Depth-mask layer stacking", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), await ensureFixture());
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
     textLayer = await window.evaluate(() => window.__afterframeTest.addTextLayer("MMMM"));
     await window.evaluate((p) => window.__afterframeTest.loadTestDepth(p), "data:image/png;base64," + fs.readFileSync(depthPath).toString("base64"));
   });
@@ -113,8 +113,8 @@ test.describe("Depth-mask layer stacking", () => {
 // A glow is as big against the photo as the text and stickers it is around,
 // whatever the output is: the whole photo, a crop not applied yet, or the
 // photo with margins.
-// Beside no layers panel: a px of the 404 css px it leaves the stage in CI's window is 4 of
-// the photo's, more than the 3 past the sticker's edge that are looked at.
+// Beside no layers panel: a px of the 350 css px it leaves the stage in CI's window is nearly 5
+// of the photo's, more than the 3 past the sticker's edge that are looked at.
 test.describe("Glow sizes", () => {
   const fs = require("node:fs");
   const os = require("node:os");
@@ -135,7 +135,7 @@ test.describe("Glow sizes", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
   });
   test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => {
@@ -195,7 +195,7 @@ test.describe("Glow sizes", () => {
     await openTool(window, "crop");
     await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
     await expect.poll(async () => !!(await state(window)).cropRectRendered).toBe(true);
-    await openTool(window, "inspect");
+    await openTool(window, "none");
     await expect.poll(async () => (await sampleComposedPixel(app, window, 0.5, STICKER_Y))[0]).toBeGreaterThan(200);
     const inCrop = { x: -0.3, y: 0, width: 1.6, height: 1 };
     const cropped = await measure("cropped", inCrop);
@@ -237,7 +237,7 @@ test.describe("Golden: text layers", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window);
-    await openTool(window, "inspect");
+    await openTool(window, "none");
   });
   test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
@@ -291,7 +291,7 @@ test.describe("Overlay layers", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
   });
   test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
@@ -313,8 +313,9 @@ test.describe("Overlay layers", () => {
     const beforePixel = await sourcePixel();
     await pickTool(window, "crop");
     await window.getByTestId("crop-done").click();
-    await expect.poll(async () => (await state(window)).panel).toBe("image");
+    await expect.poll(async () => (await state(window)).panel).toBe("layer");
     const kept = await state(window);
+    expect(kept.selectedIds, "what was selected before Crop").toEqual([beforeOrder[1]]);
     expect(kept.leaves.map((layer) => layer.id)).toEqual([beforeOrder[1], beforeOrder[0]]);
     await expect.poll(async () => (await washes(window)).length).toBe(2);
     expect(await sourcePixel()).toEqual(beforePixel);
@@ -357,7 +358,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
   });
   test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
@@ -508,7 +509,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     await closeEditor(window);
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-    await openEditorOn(window, row, "artboard");
+    await openEditorOn(window, row, "frame");
     const frame = async () => (await state(window)).leaves.filter(ofFrame);
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
     await expect.poll(async () => (await frame()).map((l) => l.type)).toEqual(["shape", "image", "text"]);
@@ -523,7 +524,7 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     const [edited] = await frame();
     expect(edited.id).toBe(scrim.id);
 
-    await openTool(window, "artboard");
+    await openTool(window, "frame");
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state(window)).board.size.aspect).toBe("1:1");
     expect((await frame()).map(unplaced)).toEqual([unplaced(edited)]);
@@ -546,7 +547,7 @@ test.describe("Unified undo/redo (transform + layers, one timeline)", () => {
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
-    await openTool(window, "inspect");
+    await openTool(window, "none");
   });
   test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });

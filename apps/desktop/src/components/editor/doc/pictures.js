@@ -51,12 +51,13 @@ export function handwritingOf({ generation, tint }) {
  */
 export const inkFields = ({ dataUrl, natural, handwriting }, blobs) => ({ ...handwritingPicture(handwriting, pictureRef(dataUrl, blobs)), natural });
 
-/** A logo's source and tint. One of the user's comes with the picture a recipe kept of it,
+/** A logo's source and tint, `own` in it where the user chose that colour (it is over a camera's
+ *  mark's own then). One of the user's comes with the picture a recipe kept of it,
  *  if any: another computer has no logo of that key. */
-export function logoPicture({ color, ...ref }) {
+export function logoPicture({ color, own = false, ...ref }) {
   return {
     source: isPersonalLogoRef(ref) ? { kind: "personal-logo", key: ref.id, ...keptOf(ref) } : { kind: "brand-logo", logoRef: ref, bind: "driver" },
-    ...(color ? { tint: { color } } : null),
+    ...(color ? { tint: { color, ...(own ? { own: true } : null) } } : null),
   };
 }
 
@@ -67,9 +68,9 @@ export const isHandwriting = ({ generation }) => generation?.kind === "handwriti
 
 /** And back: the logoRef of an image that is one, else null. */
 export function logoRefOfPicture({ source, tint }) {
-  const color = tint?.color ?? null;
-  if (source?.kind === "personal-logo") return { source: "personal", id: source.key, color, ...keptOf(source) };
-  return source?.kind === "brand-logo" ? { ...source.logoRef, color } : null;
+  const colored = { color: tint?.color ?? null, ...(tint?.own ? { own: true } : null) };
+  if (source?.kind === "personal-logo") return { source: "personal", id: source.key, ...colored, ...keptOf(source) };
+  return source?.kind === "brand-logo" ? { ...source.logoRef, ...colored } : null;
 }
 
 /** What a picture is drawn of, as a path or a data: URL (pictureRef is the way back). */

@@ -2550,7 +2550,6 @@ export default function App() {
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
         onEdit={featureView ? undefined : openEditor}
-        onCopySmallImage={featureView ? undefined : copySmallImage}
         touch={touch}
         sheet={phoneLayout.sheet}
         onPassOn={phoneLayout.phone ? async () => {

@@ -5,8 +5,6 @@
   "addFolderShort": "添加 LUT 文件夹…",
   "addFolderHint": "直接读原来的位置，不复制；文件夹移走或硬盘没接上时读不到",
   "importing": "正在导入…",
-  "undo": "撤销",
-  "redo": "重做",
   "base": {
     "apple": "底图：Apple RAW 渲染（不含相机风格）",
     "libraw": "底图：LibRaw 渲染（这张图 Apple 渲染失败）",

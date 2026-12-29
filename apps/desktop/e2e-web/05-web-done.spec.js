@@ -30,7 +30,7 @@ async function dropPhoto(page, name) {
   }, { name, ...SIZE });
 }
 
-test("Done shows the crop, sharp, with the photo's panel, and the download is the crop", async ({ page }) => {
+test("Done shows the crop, sharp, and no panel, nothing being selected, and the download is the crop", async ({ page }) => {
   await page.goto("/web.html");
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
   await dropPhoto(page, "columns");
@@ -43,7 +43,7 @@ test("Done shows the crop, sharp, with the photo's panel, and the download is th
   await expect(page.getByText("Crop 1800 × 1800")).toBeVisible();
 
   await page.getByTestId("crop-done").click();
-  await expect(page.locator("[data-editor-panel='image']")).toBeVisible();
+  await expect(page.locator("[data-editor-panel]")).toHaveCount(0);
   await expect(page.getByText("Edited", { exact: true })).toBeVisible();
   const content = page.locator("[data-editor-photo-pan-hotspot='true']");
   const { width, height } = await content.boundingBox();

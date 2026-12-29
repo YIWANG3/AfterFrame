@@ -9,11 +9,13 @@ import {
 } from "lucide-react";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
+import { SHAPE_ICONS } from "../shapeIcons";
 import PhotoThumb from "./PhotoThumb";
 import { opens } from "./treeKeys";
 
 const ICONS = {
   artboard: RectangleHorizontal, photo: Image, logo: Image, text: Type, image: Image, overlay: Blend, frame: PhotoFrame, group: Group,
+  ...SHAPE_ICONS,
 };
 
 export const ROW_HEIGHT = 30;
@@ -54,8 +56,7 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
 /**
  * @param {object} props
  *   row: layerTree's; selected; dimmed: hidden, or in what is hidden; position: { at, of },
- *     which one it is of those in its parent; size: the artboard's export size
- *     ("3000 × 2000"), on its row
+ *     which one it is of those in its parent
  *   thumb: the photo's picture in place of its icon (PhotoThumb's source and onDrawn),
  *     on its row only
  *   focusable: the tree's one Tab stop
@@ -70,7 +71,7 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
  *   onDragStart(event), onDragOver(event), onDragLeave(event), onDrop(event), onDragEnd()
  */
 export default function LayerRow({
-  row, selected = false, dimmed = false, position = null, size = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
+  row, selected = false, dimmed = false, position = null, thumb = null, focusable = false, locked = row.locked, frozen = false, t,
   renaming = false, dropLine = null,
   onSelect, onToggleOpen, onShow, onLock, onHover, onBeginRename, onRename, onCancelRename, onMenu,
   onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd,
@@ -187,7 +188,11 @@ export default function LayerRow({
           aria-label={t("layers.marks.changed")}
         />
       )}
-      {size && <span className="flex-none text-[10px] tabular-nums text-muted2">{size}</span>}
+      {row.icon === "photo" && (
+        <span data-testid="layer-main" className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.mainPhotoHint")}>
+          {t("layers.marks.main")}
+        </span>
+      )}
       {row.marks.lut && (
         <span className="flex-none rounded bg-[var(--fill)] px-[5px] py-px text-[10px] text-muted" title={t("layers.marks.lut")}>
           {t("layers.marks.lut")}

@@ -81,7 +81,7 @@ async function open() {
     await closeEditor(window());
   }
   const item = await window().evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo);
-  await openEditorOn(window(), item, "inspect");
+  await openEditorOn(window(), item, "none");
   await expect.poll(async () => (await state()).stageBounds.width).toBeGreaterThan(200);
   await step(() => call("putLayers", [square("left", 0.3), square("right", 0.7)]));
   await call("selectLayers", ["right"]);
@@ -159,9 +159,10 @@ test("an arrow moves what is selected a screen pixel, ten with Shift; held down 
   expect(at.y - (await placeOf("right")).y).toBeCloseTo(1 / start.height, 6);
   expect(await selected()).toEqual(["right"]);
 
-  // Both selected, with the frames' page open too.
+  // Both selected, with the stickers open too, which leave them selected.
   await call("selectLayers", ["left", "right"]);
-  await openTool(window(), "frames");
+  await openTool(window(), "stickers");
+  expect(await selected()).toEqual(["left", "right"]);
   const before = [await placeOf("left"), await placeOf("right")];
   await step(() => press("ArrowRight"));
   const after = [await placeOf("left"), await placeOf("right")];
@@ -233,7 +234,9 @@ test("with the photo's LUTs open the arrows go through them, and nothing is nudg
   fs.writeFileSync(path.join(pack, "Swap RB.cube"), cube((r, g, b) => [b, g, r]));
   expect((await window().evaluate((p) => window.mediaWorkspace.importLuts([p]), pack)).failed).toEqual([]);
 
+  // With a picture selected they are that picture's; with nothing, the photo's.
   await open();
+  await call("selectLayers", []);
   await openTool(window(), "lut");
   await call("refreshLuts");
   const cells = window().locator("[data-lut-cell]");

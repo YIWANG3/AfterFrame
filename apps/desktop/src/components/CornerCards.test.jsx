@@ -1,5 +1,5 @@
 // Where the jobs and the toasts stand: in the window's corner, and while the editor is open
-// left of its card, or on it, over its footer, where the stage has a box with handles. There
+// left of its cards, or on one, over its footer, where the stage has a box with handles. There
 // the card's list ends over them.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ vi.mock("react", async (original) => ({ ...(await original()), ...(await import(
 
 import { effectHost } from "../testing/effectHost";
 import CornerCards, { CornerRoom, useEditorCorner } from "./CornerCards";
-import { LAYERS_PANEL_EDGE, PANEL_WIDTH } from "./editor/imageMath";
+import { INSERT_BAR_EDGE, INSERT_BAR_HEIGHT, LAYERS_PANEL_EDGE, PANEL_WIDTH, RAIL_WIDTH, RIGHT_CARDS_WIDTH } from "./editor/imageMath";
 
 let cards;
 let resized; // what the stack's observer calls
@@ -36,10 +36,11 @@ function place() {
   return [right, bottom, maxWidth];
 }
 const IN_CORNER = [16, 16, undefined];
-// The editor's card is 8 from the window's edges: the same again to the stack beside it, and
-// around the stack on it.
-const BESIDE = [PANEL_WIDTH + 2 * LAYERS_PANEL_EDGE, 16, undefined];
-const ON_CARD = [16, 65, PANEL_WIDTH - 16];
+// The editor's cards are 8 from the window's edges, the photo's rail the outer one: the same again
+// to the stack beside them, which is over the bar at the foot of the stage; and around the stack
+// on the card, over its footer.
+const BESIDE = [RIGHT_CARDS_WIDTH + 2 * LAYERS_PANEL_EDGE, INSERT_BAR_HEIGHT + 2 * INSERT_BAR_EDGE, undefined];
+const ON_CARD = [LAYERS_PANEL_EDGE + RAIL_WIDTH + LAYERS_PANEL_EDGE + 8, LAYERS_PANEL_EDGE + 49 + 8, PANEL_WIDTH - 16];
 
 describe("the stack of jobs and toasts", () => {
   it("stands in the corner without the editor", () => {
@@ -48,7 +49,7 @@ describe("the stack of jobs and toasts", () => {
     expect(place()).toEqual(IN_CORNER);
   });
 
-  it("stands left of the editor's card, on it in Crop and Split, and is back in the corner when it closes", () => {
+  it("stands left of the editor's cards, on one in Crop and Split, and is back in the corner when it closes", () => {
     const host = effectHost(useEditorCorner, { isOpen: true, mode: "crop" }, { strict: true });
     expect(place()).toEqual(ON_CARD);
     host.render({ mode: "properties" });
@@ -57,6 +58,15 @@ describe("the stack of jobs and toasts", () => {
     expect(place()).toEqual(ON_CARD);
     host.render({ isOpen: false });
     expect(place()).toEqual(IN_CORNER);
+  });
+
+  it("on the card stays within it, clear of the rail and of the footer", () => {
+    const host = effectHost(useEditorCorner, { isOpen: true, mode: "crop" });
+    const [right, , width] = place();
+    // The card's own right edge, and its left one.
+    const cardRight = LAYERS_PANEL_EDGE + RAIL_WIDTH + LAYERS_PANEL_EDGE;
+    expect([right > cardRight, right + width < cardRight + PANEL_WIDTH]).toEqual([true, true]);
+    host.unmount();
   });
 
   it("is back in the corner when the editor goes without closing", () => {

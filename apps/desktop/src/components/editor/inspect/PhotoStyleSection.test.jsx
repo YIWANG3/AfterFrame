@@ -1,77 +1,81 @@
-// The photo's corners, shadow and inner border: which are live is what the file would show of
-// them, and what is greyed says what it takes; the inner border's rows, and what they write.
+// The photo's corners, shadow and inner border: each is there once the file would show it; what
+// they write; and the inner border's width of each side and its colour.
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { SliderRow } from "../../../ui";
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
+import EdgeInputs from "../components/frame/EdgeInputs";
 import InnerBorderRows from "../components/frame/InnerBorderRows";
-import { canvasActive, hasPad, resolveCanvasPad } from "../imageMath";
+import { hasPad, resolveCanvasPad } from "../imageMath";
 import { MOCKUPS } from "../mockups";
-import { SegGroup } from "../text/controls";
 import PhotoStyleSection from "./PhotoStyleSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
-const opened = (props) => elementsOf(hookHost(PhotoStyleSection, { style: null, isDrawn: true, hasMargin: true, onStyle() {}, ...props }).tree);
-const NAMES = ["corners", "shadow", "border"];
-/** What each of the three needs before the file shows it (its row's title), null of one that is live. */
-const needs = (props) => {
-  const rows = opened(props).filter((el) => el.type === "fieldset");
-  const drawn = rows.map((row) => elementsOf(row.props.children).find(({ type }) => typeof type !== "string"));
-  expect(drawn.map(({ type, props: { testId } }) => testId ?? type))
-    .toEqual(["frame-photo-radius", "frame-photo-shadow", InnerBorderRows]);
-  return Object.fromEntries(rows.map(({ props: { disabled, title } }, i) => {
-    expect(disabled).toBe(title !== undefined);
-    return [NAMES[i], title ?? null];
-  }));
-};
+const opened = (props) => elementsOf(hookHost(PhotoStyleSection, { style: null, hasMargin: true, onStyle() {}, ...props }).tree);
+const NAMES = new Map([["frame-photo-radius", "corners"], ["frame-photo-shadow", "shadow"], [InnerBorderRows, "border"]]);
+/** Which of the three there are, in order. */
+const rowsOf = (props) => opened(props).map(({ type, props: { testId } }) => NAMES.get(testId ?? type)).filter(Boolean);
 
-describe("what of the photo's style is live", () => {
-  // A 3:2 photo in a canvas, as the editor asks its layout.
-  const around = (canvas) => ({ isDrawn: canvasActive(canvas), hasMargin: hasPad(resolveCanvasPad(canvas, 6000, 4000)) });
-  const FRAME = "image.styleNeedsFrame";
-  const MARGIN = "image.styleNeedsMargin";
+describe("what there is of the photo's style", () => {
+  // A 3:2 photo on an artboard, as the editor asks its layout.
+  const around = (canvas) => ({ hasMargin: hasPad(resolveCanvasPad(canvas, 6000, 4000)) });
+  const bare = around({ pad: { top: 0, right: 0, bottom: 0, left: 0 } });
 
-  it("is none of it with nothing around the photo, round corners stored or not", () => {
-    for (const style of [null, { radius: 20, shadow: 40, innerBorderWidth: 10 }]) {
-      expect(needs({ style, ...around({ pad: { top: 0, right: 0, bottom: 0, left: 0 } }) })).toEqual({ corners: FRAME, shadow: FRAME, border: FRAME });
-    }
+  it("is the corners with nothing around the photo, and the shadow behind them once they are round", () => {
+    expect(bare).toEqual({ hasMargin: false });
+    expect(rowsOf(bare)).toEqual(["corners"]);
+    expect(rowsOf({ ...bare, style: { radius: 0, shadow: 40, innerBorderWidth: 10 } })).toEqual(["corners"]);
+    expect(rowsOf({ ...bare, style: { radius: 20, shadow: 0 } })).toEqual(["corners", "shadow"]);
   });
 
-  it("is the corners in a ratio that leaves no strip, and the shadow behind them once they are round", () => {
+  it("is the same in a ratio that leaves no strip", () => {
     const strip = around({ aspect: "3:2" });
-    expect(strip).toEqual({ isDrawn: true, hasMargin: false });
-    expect(needs(strip)).toEqual({ corners: null, shadow: MARGIN, border: MARGIN });
-    expect(needs({ ...strip, style: { radius: 0, shadow: 40 } })).toEqual({ corners: null, shadow: MARGIN, border: MARGIN });
-    expect(needs({ ...strip, style: { radius: 20, shadow: 0 } })).toEqual({ corners: null, shadow: null, border: MARGIN });
+    expect(strip).toEqual({ hasMargin: false });
+    expect([rowsOf(strip), rowsOf({ ...strip, style: { radius: 20, shadow: 0 } })]).toEqual([["corners"], ["corners", "shadow"]]);
   });
 
   it("is all of it with a margin on one side, a ratio with a strip, or a camera", () => {
     const camera = { mockup: { id: MOCKUPS[0].id, layout: "stack" } };
     for (const canvas of [{ pad: { bottom: 0.1 } }, { aspect: "1:1" }, camera]) {
-      expect(needs(around(canvas)), JSON.stringify(canvas)).toEqual({ corners: null, shadow: null, border: null });
+      expect(rowsOf(around(canvas)), JSON.stringify(canvas)).toEqual(["corners", "shadow", "border"]);
     }
   });
 
-  it("greys a row without taking the pointer from its title, and shows what it is set to all the same", () => {
-    const elements = opened({ style: { radius: 20, shadow: 40 }, isDrawn: false, hasMargin: false });
-    for (const row of elements.filter((el) => el.type === "fieldset")) {
-      expect(row.props.className).toContain("disabled:opacity-35");
-      expect(row.props.className).not.toContain("pointer-events-none");
+  it("shows each as it is set, what it was while it could not be drawn too", () => {
+    const values = (props) => opened(props).filter((el) => el.type === SliderRow).map((el) => el.props.value);
+    expect([values({}), values({ style: { radius: 20, shadow: 40 } })]).toEqual([[0, 0], [20, 40]]);
+    expect(values({ ...bare, style: { radius: 0, shadow: 40 } })).toEqual([0]);
+    expect(values({ style: { radius: 0, shadow: 40 } })).toEqual([0, 40]);
+  });
+
+  // Dragged from 0 it brings the shadow's row: the drag goes on in the slider it began in.
+  it("keeps the corners' slider where it is as the rows under it come and go", () => {
+    const host = hookHost(PhotoStyleSection, { style: null, onStyle() {}, ...bare });
+    const place = () => host.tree.props.children.findIndex((child) => child?.props?.testId === "frame-photo-radius");
+    const before = place();
+    for (const props of [{ style: { radius: 5, shadow: 0 } }, { hasMargin: true }]) {
+      host.render(props);
+      expect(place()).toBe(before);
     }
-    expect(elements.filter((el) => el.type === SliderRow).map((el) => el.props.value)).toEqual([20, 40]);
   });
 });
 
-// A row that came into a flex fieldset ended the drag of its slider (80-frame-backgrounds
-// drags it in the app).
-it("lays its rows out in a box inside the fieldset, not by the fieldset", () => {
-  for (const { props: { className, children } } of opened({}).filter((el) => el.type === "fieldset")) {
-    expect(className.split(" ")).not.toContain("flex");
-    expect(elementsOf(children)[0].props.className.split(" ")).toContain("flex");
-  }
+it("the corners and the shadow are live as they are dragged, a step let go of, and leave the inner border", () => {
+  const styles = [];
+  const onStyleCommit = vi.fn();
+  const line = { innerBorderWidths: { top: 0, right: 0, bottom: 20, left: 0 } };
+  const elements = opened({ style: line, onStyle: (next) => styles.push(next), onStyleCommit });
+  const slider = (testId) => elements.find((el) => el.props.testId === testId).props;
+  slider("frame-photo-radius").onChange(30);
+  slider("frame-photo-shadow").onChange(40);
+  expect(styles).toEqual([{ radius: 30, shadow: 0, ...line }, { radius: 0, shadow: 40, ...line }]);
+  expect(onStyleCommit).not.toHaveBeenCalled();
+  slider("frame-photo-radius").onCommit();
+  slider("frame-photo-shadow").onCommit();
+  expect(onStyleCommit).toHaveBeenCalledTimes(2);
 });
 
 describe("the photo's inner border", () => {
@@ -82,51 +86,45 @@ describe("the photo's inner border", () => {
     const { type, props } = opened({ style, onStyle: (next) => { at.style = next; }, onStyleCommit: () => steps.push(at.style) })
       .find((el) => el.type === InnerBorderRows);
     const host = hookHost(type, props);
-    const render = () => host.render({ style: at.style });
-    const find = (kind) => elementsOf(render()).find((el) => el.type === kind)?.props ?? null;
+    const render = () => elementsOf(host.render({ style: at.style }));
     return {
       steps, at,
-      slider: () => find(SliderRow),
-      sides: () => find(SegGroup)?.options ?? null,
-      swatch: () => elementsOf(render()).find((el) => el.props?.title === "border.innerBorderColor")?.props ?? null,
-      picker: () => find(ColorPickerPopover),
+      edges: () => render().find((el) => el.type === EdgeInputs).props,
+      swatch: () => render().find((el) => el.props?.title === "border.innerBorderColor")?.props ?? null,
+      picker: () => render().find((el) => el.type === ColorPickerPopover)?.props ?? null,
     };
   }
-  const litSides = (panel) => panel.sides().filter(({ active }) => active).map(({ key }) => key);
+  const all = (width) => ({ top: width, right: width, bottom: width, left: width });
 
-  it("is a width, and once there is one the sides, in the margins' order, and a colour", () => {
+  it("is a width of each side, and a colour once one of them has any", () => {
     const panel = rows();
-    expect(panel.slider()).toMatchObject({ value: 0, min: 0, max: 100, testId: "frame-photo-inner-border" });
-    expect([panel.sides(), panel.swatch()]).toEqual([null, null]);
-    panel.slider().onChange(20);
-    expect(panel.at.style).toEqual({ innerBorderWidth: 20 });
-    expect(panel.sides().map(({ key, title }) => [key, title])).toEqual(
-      ["top", "bottom", "left", "right"].map((side) => [side, `border.innerBorderSide.${side}`]));
-    expect(litSides(panel)).toEqual(["top", "bottom", "left", "right"]);
+    expect(panel.edges()).toMatchObject({ label: "border.innerBorder", values: all(0) });
+    expect(panel.swatch()).toBeNull();
+    panel.edges().onChange(all(20));
+    expect([panel.at.style, panel.edges().values]).toEqual([{ innerBorderWidth: 20 }, all(20)]);
     expect(panel.swatch().style.background).toBe("#000000");
+    panel.edges().onChange({ top: 0, left: 0, right: 0 });
+    expect(panel.at.style).toEqual({ innerBorderWidths: { ...all(0), bottom: 20 } });
+    expect(panel.swatch()).not.toBeNull();
+    panel.edges().onChange({ bottom: 0 });
+    expect([panel.at.style, panel.swatch()]).toEqual([null, null]);
   });
 
-  it("is one step for a drag of the width, and the style there was where it ends as it began", () => {
+  it("of some of the sides, as a template of the app's has it, is shown and changed as widths", () => {
+    const panel = rows({ innerBorderWidth: 20, innerBorderSides: ["bottom"] });
+    expect(panel.edges().values).toEqual({ ...all(0), bottom: 20 });
+    panel.edges().onChange({ top: 5 });
+    expect(panel.at.style).toEqual({ innerBorderWidths: { ...all(0), top: 5, bottom: 20 } });
+  });
+
+  it("is one step for a drag of a width, and the style there was where it ends as it began", () => {
     for (const before of [null, { radius: 15, shadow: 45 }]) {
       const panel = rows(before);
-      for (const width of [5, 30, 12, 0]) panel.slider().onChange(width);
+      for (const width of [5, 30, 12, 0]) panel.edges().onChange(all(width));
       expect(panel.steps).toEqual([]);
-      panel.slider().onCommit(0);
+      panel.edges().onCommit(0);
       expect(panel.steps).toEqual([before]);
     }
-  });
-
-  it("turns a side off and on, each a step", () => {
-    const panel = rows({ innerBorderWidth: 20 });
-    const press = (side) => panel.sides().find(({ key }) => key === side).onClick();
-    for (const side of ["top", "left", "right"]) press(side);
-    expect(litSides(panel)).toEqual(["bottom"]);
-    press("top");
-    expect(panel.steps.map(({ innerBorderSides }) => innerBorderSides)).toEqual([["right", "bottom", "left"], ["right", "bottom"], ["bottom"], ["top", "bottom"]]);
-    press("bottom");
-    press("top");
-    expect(panel.at.style).toEqual({ innerBorderWidth: 20, innerBorderSides: [] });
-    expect(litSides(panel)).toEqual([]);
   });
 
   it("is one step for a drag in the colour picker, or for closing it", () => {
@@ -141,15 +139,5 @@ describe("the photo's inner border", () => {
     panel.picker().onClose();
     expect(panel.picker()).toBeNull();
     expect(panel.steps).toHaveLength(2); // the same again: no step in the history
-  });
-
-  it("stays under the corners and the shadow", () => {
-    const styles = [];
-    const line = { innerBorderWidth: 20, innerBorderSides: ["bottom"] };
-    const elements = opened({ style: line, onStyle: (next) => styles.push(next) });
-    const slider = (testId) => elements.find((el) => el.props.testId === testId).props;
-    slider("frame-photo-radius").onChange(30);
-    slider("frame-photo-shadow").onChange(40);
-    expect(styles).toEqual([{ radius: 30, shadow: 0, ...line }, { radius: 0, shadow: 40, ...line }]);
   });
 });

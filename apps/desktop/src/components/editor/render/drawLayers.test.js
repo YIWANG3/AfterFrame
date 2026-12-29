@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas, layerDrawer, lineBaselines, loadLayerFonts, missingFonts, TEXT_RENDERING } from "./drawLayers";
 import { loadSystemFontFamilies } from "../fontFamilies";
+import { EditedPicture, editedSrc, gradePicturesWith } from "./editedPicture";
 import { drawnText, drawnWash } from "./testing/drawn";
 import { recorder } from "./testing/recordingContext";
 
@@ -135,6 +136,65 @@ describe("layerDrawer", () => {
     cache.delete("data:recoloured");
     drawLayersToCtx(context(), 100, 100, LAYERS);
     expect(drawn).toContain(picture);
+  });
+
+  // One picture put there four times, a LUT for each: more than are kept of a picture. The last of
+  // them comes to the cache since, and another picture never does.
+  describe("of a picture that is graded", () => {
+    const BASE = "/stickers/large.png";
+    const looks = ["a", "b", "c", "d"].map((id) => ({ geometry: null, lut: { id, strength: 1 }, radius: 0 }));
+    const srcs = [...looks.map((look) => editedSrc(BASE, look)), editedSrc("/stickers/other.png", { ...looks[0], lut: { id: "e", strength: 1 } })];
+    const layers = srcs.map((src, i) => ({ ...LAYERS[0], id: src, src, x: i / 4 }));
+    const all = ["a", "b", "c", "d", "e"];
+    let gradings;
+    let cache;
+    beforeEach(() => {
+      gradings = [];
+      class Large { complete = true; naturalWidth = 6000; naturalHeight = 3000; }
+      vi.stubGlobal("Image", Large);
+      const picture = new Large();
+      cache = new Map(looks.map((look, i) => [srcs[i], new EditedPicture(picture, look, async () => true)]));
+      gradePicturesWith(async (copy, id, { full }) => {
+        if (id === "gone") throw new Error("no such file");
+        gradings.push([id, full]);
+        copy.of = id;
+        return {};
+      });
+    });
+    afterEach(() => gradePicturesWith(null));
+    const drawnOf = (drawer) => {
+      drawn = [];
+      drawer.drawLayersToCtx(context(), 100, 100, layers);
+      return drawn.map(({ of }) => of).filter(Boolean);
+    };
+
+    it("draws each by its own LUT, on all of its pixels, and the stage's have none of that", async () => {
+      const last = cache.get(srcs[3]);
+      cache.delete(srcs[3]);
+      const drawer = layerDrawer(cache);
+      cache.set(srcs[3], last);
+      await drawer.loadLayerPictures(layers);
+      expect(gradings).toEqual(all.map((id) => [id, true]));
+      expect(drawnOf(drawer)).toEqual(all);
+      // What is made of them for a file goes with it: past the last three there is none.
+      expect(srcs.slice(0, 4).map((src) => cache.get(src).isPending)).toEqual([true, false, false, false]);
+      for (const id of ["x", "y", "z"]) await new EditedPicture(last.picture, { ...looks[0], lut: { id, strength: 1 } }, async () => true).ready();
+      expect(last.isPending).toBe(true);
+    });
+
+    it("has them made for another drawing by itself, whatever there is of this one's", async () => {
+      const drawer = layerDrawer(cache);
+      await drawer.loadLayerPictures(layers);
+      const other = drawer.another();
+      expect(() => drawnOf(other)).toThrow("not been applied");
+      await other.loadLayerPictures(layers);
+      expect(drawnOf(other)).toEqual(all);
+    });
+
+    it("is not drawn at all where one can't be applied", async () => {
+      const gone = { ...layers[0], src: editedSrc(BASE, { ...looks[0], lut: { id: "gone", strength: 1 } }) };
+      await expect(layerDrawer(cache).loadLayerPictures([...layers, gone])).rejects.toThrow("no such file");
+    });
   });
 });
 

@@ -21,7 +21,7 @@ const WHY = {
   sourceChanged: "its original has changed since it was saved",
   outputChanged: "the file has changed since it was saved",
   pictures: "a picture its edit was drawn with is gone",
-  lut: "the LUT its edit was drawn with is gone or is another one now",
+  lut: "a LUT its edit was drawn with is gone or is another one now",
   ownMargins: "its margins, or what is placed beside the photo, are not a template's, and are kept",
   framedOriginal: "the photo it was made from has a frame of its own",
 };

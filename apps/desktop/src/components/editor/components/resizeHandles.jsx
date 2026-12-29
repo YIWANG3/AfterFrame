@@ -5,6 +5,7 @@
 export const HANDLE_LENGTH = 24;
 const HANDLE_THICKNESS = 3;
 const HAIRLINE = "0 0 0 1px rgba(0,0,0,0.35)";
+const CORNER = `M0 0H${HANDLE_LENGTH}V${HANDLE_THICKNESS}H${HANDLE_THICKNESS}V${HANDLE_LENGTH}H0Z`;
 
 export const HANDLE_SPECS = [
   { key: "nw", type: "corner", style: { left: -1, top: -1 }, cursor: "nwse-resize" },
@@ -19,11 +20,11 @@ export const HANDLE_SPECS = [
 
 export function HandleVisual({ type }) {
   if (type === "corner") {
+    // One shape: of two bars, the hairline of the one would cut through the other.
     return (
-      <>
-        <div className="absolute left-0 top-0 bg-white" style={{ width: `${HANDLE_LENGTH}px`, height: `${HANDLE_THICKNESS}px`, boxShadow: HAIRLINE }} />
-        <div className="absolute left-0 top-0 bg-white" style={{ width: `${HANDLE_THICKNESS}px`, height: `${HANDLE_LENGTH}px`, boxShadow: HAIRLINE }} />
-      </>
+      <svg className="absolute left-0 top-0 overflow-visible" width={HANDLE_LENGTH} height={HANDLE_LENGTH} aria-hidden="true">
+        <path d={CORNER} fill="#fff" stroke="rgba(0,0,0,0.35)" strokeWidth="2" style={{ paintOrder: "stroke" }} />
+      </svg>
     );
   }
   if (type === "edge-x") {

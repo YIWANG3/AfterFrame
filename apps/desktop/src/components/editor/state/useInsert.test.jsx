@@ -1,5 +1,5 @@
 // What the insert bar and the stickers page put in, with the right card's own hook and the
-// edit's own history: out of Crop first, one layer, selected; the two pages; and what belongs
+// edit's own history: out of Crop first, one layer, selected; the stickers page; and what belongs
 // to one opening. Where a layer goes, and how large it is there, is doc/newNodes.test.js's.
 
 import { act, StrictMode, useState } from "react";
@@ -9,8 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fonts = vi.hoisted(() => ({ load: null }));
 vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: () => fonts.load(), fontFamilyAvailable: () => true }));
 
+import { createGroup } from "../../../../shared/editDocument.mjs";
 import { useLayer } from "../../../ui/layers";
 import { photoOf, setNodeFields } from "../doc/commands";
+import { gathered, placeIn } from "../doc/nodeTree";
 import { drawnPath } from "../doc/pictures";
 import { opened } from "../doc/testing/edit";
 import { stubbedDocument } from "../doc/testing/todaysFrame";
@@ -27,8 +29,8 @@ class Button {
   closest(selector) { return selector === "[data-editor-panel]" && this.isInPanel ? this : null; }
 }
 const TEXT = new Button("insert-text");
-const FRAME = new Button("insert-frame");
-const ROW = new Button("sticker-handwriting", true);
+const STICKER = new Button("insert-sticker");
+const ROW = new Button("text-handwriting", true);
 const LEAF = { path: "/stickers/leaf.png", width: 300, height: 200, name: "Leaf" };
 const INK = "data:image/png;base64,AA";
 const WRITTEN = { dataUrl: INK, natural: { w: 90, h: 40 }, name: "hi", handwriting: { rawPath: "/h/raw.png" } };
@@ -60,6 +62,7 @@ let isDragging;
 let idle;
 let prefs;
 let presses; // what the document listens to
+let handed; // where the right card handed the focus
 // The last thing pressed: "pointerdown", or "keydown".
 const pressed = (type) => presses.filter(([what]) => what === type).forEach(([, listener]) => listener({ key: "Tab" }));
 function Host({ owner, opensIn, canInsert }) {
@@ -68,7 +71,7 @@ function Host({ owner, opensIn, canInsert }) {
   selectedIds = ids;
   const hand = (target, press) => log.push(["hand", target.testId ?? target.panel, press]);
   card = useRightCard({
-    owner, opensIn, photoId: "photo", selectedIds: ids, setSelectedIds: setIds, hand: () => {},
+    owner, opensIn, photoId: "photo", selectedIds: ids, setSelectedIds: setIds, hand: (...given) => handed.push(given),
     switchRef: { current: { canSwitch: !isDragging, land: () => log.push("landed") } },
   });
   insert = useInsert({
@@ -98,6 +101,7 @@ beforeEach(() => {
   props = { owner: "photo 1", opensIn: PROPERTIES, canInsert: true };
   h = opened();
   log = [];
+  handed = [];
   isDragging = false;
 });
 afterEach(() => {
@@ -109,7 +113,9 @@ afterEach(() => {
 const MIDDLE = { u: 0.5, v: 0.5 };
 const THINGS = [
   ["a text", ({ onText }) => onText(TEXT), { type: "text", text: "frame.newText", anchor: MIDDLE }],
-  ["a shape", ({ onShape }) => onShape(), { type: "shape", shape: "wash", name: "text.overlayLayer" }],
+  ["a wash", ({ onShape }) => onShape("wash"), { type: "shape", shape: "wash", name: "text.overlayLayer" }],
+  ["a shape", ({ onShape }) => onShape("star"), { type: "shape", shape: "star", name: null, anchor: MIDDLE, points: 5, fillColor: "#ffffff" }],
+  ["a line", ({ onShape }) => onShape("line"), { type: "shape", shape: "line", anchor: MIDDLE, strokeColor: "#ffffff" }],
   ["a sticker", ({ placeSticker }) => placeSticker(LEAF), {
     ...PICTURE_LOOK, type: "image", source: { kind: "file", path: LEAF.path }, natural: { w: 300, h: 200 }, name: "Leaf", anchor: MIDDLE,
   }],
@@ -219,31 +225,42 @@ describe("a new text", () => {
   });
 });
 
-describe("the bar's pages", () => {
-  it.each([["frames", ({ onFrame }) => onFrame(FRAME)], ["stickers", ({ onSticker }) => onSticker(FRAME)]])("%s: opened over what is selected, closed by a second press", (page, press) => {
+describe("the stickers page", () => {
+  const press = ({ onSticker }) => onSticker(STICKER);
+
+  it("opens over what is selected, and closes with a second press, the keys' focus with its button", () => {
     show();
     act(() => { card.pick(new Set(["words"])); });
     does(press);
-    expect([card.page, card.pageRef.current.from, [...selectedIds]]).toEqual([page, "insert-frame", ["words"]]);
+    expect([card.page, [...selectedIds], handed]).toEqual(["stickers", ["words"], []]);
     does(press);
     expect([card.page, [...selectedIds]]).toEqual([null, ["words"]]);
+    expect(handed).toEqual([[{ testId: "insert-sticker" }, { button: STICKER }]]);
   });
 
-  it("are opened over the photo from Crop, as from its panel", () => {
+  it("opens with nothing selected, out of Crop too, and selects nothing", () => {
     show({ opensIn: CROP });
-    does(({ onFrame }) => onFrame(FRAME));
-    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", "frames", ["photo"]]);
+    does(press);
+    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", "stickers", []]);
+    does(press);
+    expect([card.mode, card.page, [...selectedIds]]).toEqual(["properties", null, []]);
   });
 
-  it("open neither during a drag on the crop, nor where the edit takes nothing", () => {
+  it("takes the place of another page", () => {
+    show();
+    act(() => { card.openPage("cutout"); });
+    does(press);
+    expect([card.mode, card.page]).toEqual(["properties", "stickers"]);
+  });
+
+  it("opens neither during a drag on the crop, nor where the edit takes nothing", () => {
     isDragging = true;
     show({ opensIn: CROP });
-    does(({ onFrame }) => onFrame(FRAME));
-    expect([card.mode, card.page]).toEqual(["crop", null]);
+    does(press);
     isDragging = false;
     show({ canInsert: false });
-    does(({ onFrame }) => onFrame(FRAME));
-    expect([card.mode, card.page]).toEqual(["crop", null]);
+    does(press);
+    expect([card.mode, card.page, log]).toEqual(["crop", null, []]);
   });
 });
 
@@ -281,10 +298,51 @@ describe("handwriting's dialog", () => {
     expect(insert.handwriting.isOpen).toBe(false);
   });
 
+  // Asked for from a text's panel, which is of the one there is.
+  const written = (text) => ({ ...WRITTEN, handwriting: { ...WRITTEN.handwriting, text } });
+  const asked = (words) => {
+    show();
+    does(({ onText }) => onText(TEXT));
+    const [{ id }] = added();
+    h.command((doc) => setNodeFields(doc, id, { ...(words && { text: words }), anchor: { u: 0.2, v: 0.7 }, rotation: 30 }));
+    does(({ handwriting }) => handwriting.open(ROW, placeIn(h.live.doc, id).node));
+    return id;
+  };
+  const onPhoto = () => photoOf(h.live.doc).children;
+
+  it.each([
+    ["the words it starts from", "good\nmorning", "good morning", "good morning"],
+    ["any, of a text nobody wrote in", null, "", "good night"],
+  ])("takes the place of its text with %s, in one step", (_name, words, startsFrom, made) => {
+    const id = asked(words);
+    expect(insert.handwriting.words).toBe(startsFrom);
+    const { index } = h;
+    does(({ placeHandwriting }) => placeHandwriting(written(made)));
+    expect(onPhoto()).toEqual([expect.objectContaining({ type: "image", anchor: { u: 0.2, v: 0.7 }, rotation: 30 })]);
+    expect([h.index - index, [...selectedIds], onPhoto()[0].id === id]).toEqual([1, [onPhoto()[0].id], false]);
+  });
+
+  it("is where its text was in the order, and in its group", () => {
+    const id = asked("good morning");
+    does(({ onText }) => onText(TEXT));
+    does(({ onText }) => onText(TEXT));
+    const [, beside, over] = added().map((node) => node.id);
+    h.command((doc) => gathered(doc, [id, beside], createGroup({ id: "g", opacity: 50 })));
+    does(({ placeHandwriting }) => placeHandwriting(written("good morning")));
+    const [group, top, ...more] = onPhoto();
+    expect([group.id, group.opacity, group.children.map(({ type, id: is }) => (type === "image" ? type : is)), top.id, more]).toEqual(["g", 50, ["image", beside], over, []]);
+  });
+
+  it("is one more, in the middle, with other words than its text's", () => {
+    const id = asked("good morning");
+    does(({ placeHandwriting }) => placeHandwriting(written("good night")));
+    expect(onPhoto()).toEqual([expect.objectContaining({ id, text: "good morning" }), expect.objectContaining({ type: "image", anchor: MIDDLE })]);
+  });
+
   const KEYS = "keydown";
   const POINTER = "pointerdown";
   const [WORDS, BODY, SEARCH] = [new Button("handwriting-text-input"), new Button("body"), new Button("search", true)];
-  const BACK = [["hand", "sticker-handwriting", { byKeys: true }]];
+  const BACK = [["hand", "text-handwriting", { byKeys: true }]];
   it.each([
     ["asked for and closed by the keys gives them back to its row", KEYS, WORDS, KEYS, BACK],
     ["does too where nothing has them", KEYS, BODY, KEYS, BACK],

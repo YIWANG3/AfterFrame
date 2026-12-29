@@ -47,6 +47,13 @@ async function dismissResults(w) {
 
 const exportKey = "ControlOrMeta+Shift+e";
 const picker = (w) => w.getByRole("combobox", { name: "Export preset", exact: true });
+// The editor's is in the card under the size in its top bar.
+async function editorPicker(w) {
+  const card = w.locator("[data-header-popover='export-menu']");
+  if (!(await card.count())) await w.getByTestId("export-menu").click();
+  await expect(card).toBeVisible();
+  return card.getByRole("combobox", { name: "Export preset", exact: true });
+}
 async function registered(w, file, format) {
   await expect.poll(() => w.evaluate(
     (p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.image_path ?? null, () => null), file,
@@ -67,7 +74,11 @@ test("Save As and Split share an export folder, keep existing files and report a
     await w.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), source);
     await w.evaluate((p) => window.__afterframeTest.openEditor(p), source);
     await waitForEditor(w, { preview: true });
-    await expect(picker(w).locator("option:checked")).toHaveText("Prints");
+    // The top bar says which one the files go by.
+    await expect(w.getByTestId("export-menu")).toHaveText("Original · Prints");
+    await expect((await editorPicker(w)).locator("option:checked")).toHaveText("Prints");
+    await w.keyboard.press("Escape");
+    await expect(w.locator("[data-header-popover]")).toHaveCount(0);
     const saveAs = w.getByRole("button", { name: "Save As…", exact: true });
     const existing = path.join(out, "panorama_edited.png");
     fs.writeFileSync(existing, "keep this");
@@ -102,7 +113,9 @@ test("Save As and Split share an export folder, keep existing files and report a
         return { canceled: false, filePaths: [dir] };
       };
     }, missing);
-    await picker(w).selectOption("manage");
+    await (await editorPicker(w)).selectOption("manage");
+    // It is put away as Settings opens over the editor.
+    await expect(w.locator("[data-header-popover]")).toHaveCount(0);
     const settings = w.locator("[data-settings-overlay]");
     await settings.getByText("Change folder…").click();
     await expect(settings.getByText(missing, { exact: true })).toBeVisible();
@@ -113,7 +126,7 @@ test("Save As and Split share an export folder, keep existing files and report a
     expect(fs.existsSync(missing)).toBe(false);
     await dismissResults(w);
 
-    await picker(w).selectOption("manage");
+    await (await editorPicker(w)).selectOption("manage");
     await settings.getByRole("button", { name: "New preset" }).click();
     await settings.getByLabel("Preset name").fill("Local JPEG");
     await settings.getByLabel("Destination").selectOption("source");
@@ -125,11 +138,13 @@ test("Save As and Split share an export folder, keep existing files and report a
     await registered(w, path.join(path.dirname(source), "Deliveries", "panorama_edited.jpg"), "jpeg");
     await expect(saveAs).toBeEnabled();
     await dismissResults(w);
-    await picker(w).selectOption({ label: "Prints" });
-    await picker(w).selectOption("manage");
+    await (await editorPicker(w)).selectOption({ label: "Prints" });
+    await expect(w.getByTestId("export-menu")).toHaveText("Original · Prints");
+    await (await editorPicker(w)).selectOption("manage");
     await settings.getByRole("button", { name: "Delete preset" }).click();
     await w.keyboard.press("Escape");
-    await expect(picker(w)).toHaveValue("");
+    await expect(await editorPicker(w)).toHaveValue("");
+    await expect(w.getByTestId("export-menu")).toHaveText("Original");
     expect(await app.evaluate(() => globalThis.__exportDialogs)).toEqual(["folder", "folder"]);
   } finally {
     await closeApp(app, userDataDir);

@@ -196,7 +196,7 @@ export function builtInModelMarks(brand, model) {
 
 // ── A camera brand's logo, chosen by the user ─────────────────────────────
 // watermarkProfile.brandLogos maps a brand to one of my logos (Settings ›
-// Watermark, or the artboard's panel): a built-in brand by its id, a camera with no
+// Watermark, or the frame's panel): a built-in brand by its id, a camera with no
 // built-in logo by "make:<its EXIF make>". One camera model of a brand can
 // have its own: "<brand key>#<model>" (DJI's FC9184 apart from other DJI).
 // Frames then use that logo wherever they would show the brand's mark, the
@@ -255,13 +255,22 @@ export function logoHeightFactor(aspect) {
   return h * LOGO_SCALE;
 }
 
-/** The height factor a template's logo element gives `variant`. */
-export function logoHeightFor(variant, el) {
+/** The height factor a template's logo element gives `variant`. `isPicked`: the user picked it
+ *  in place of the mark the slot was made for (`picked` in logos.json). */
+export function logoHeightFor(variant, el, { isPicked = false } = {}) {
+  if (isPicked && variant?.picked) return variant.picked;
   const h = variant?.h ?? 1;
   const wantsWordmark = el?.variant === "wordmark" || el?.kind === "wordmark";
   const compact = variant?.kind === "symbol" || variant?.kind === "mine";
   return compact && wantsWordmark ? Math.min(h, SYMBOL_IN_WORDMARK_SLOT) : h;
 }
+
+/** How tall a mark is beside the others of its camera that could be in its place. */
+export const markHeight = (variant) => variant?.picked ?? variant?.h ?? logoHeightFactor(variant?.aspect);
+
+/** How much taller than a compact mark one of several lines is, 1 of any other: put in by itself
+ *  it is that much taller, for its name to be read. */
+export const lockupGrowth = (variant) => (variant?.kind === "lockup" ? Math.max(1, markHeight(variant) / (SQUARE_MARK * LOGO_SCALE)) : 1);
 
 function myLogoVariant(logo, model) {
   const aspect = logo.width && logo.height ? logo.width / logo.height : 1;

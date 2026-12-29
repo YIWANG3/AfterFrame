@@ -5,7 +5,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
-import { lutOf } from "../doc/canvasCommands";
 import { boardOf, featherOf, photoOf, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { resetSliceRegion, setSliceCount, setSliceRegion } from "../doc/slices";
@@ -47,7 +46,7 @@ function Host() {
   const { depthFeather, depthFeatherRef, layout, layoutRef, offBoard, offBoardRef, ...edits } = useEditDocument(view, hostRefs);
   const savedOf = (doc, parts) => savedEdit({
     ...edits.contextOf(doc), ...parts, doc, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain: false }),
-    lutRevision: lutOf(photoOf(doc).adjustments) && "v2",
+    versionOf: () => "v2",
   });
   editor = {
     ...edits,
@@ -146,7 +145,7 @@ describe("a save asked for in the tick of an edit", () => {
     expect(save.env.layout).toBe(layout);
     expect(layout).toEqual(editor.layoutOf(doc));
     const { depthField, ...drawn } = edit;
-    expect(savedEdit({ ...editor.contextOf(doc), doc, offBoard: [], depthFeather: featherOf(doc), lutRevision: "v2" })).toEqual(drawn);
+    expect(savedEdit({ ...editor.contextOf(doc), doc, offBoard: [], depthFeather: featherOf(doc), versionOf: () => "v2" })).toEqual(drawn);
     expect(depthField).toBe(FIELD);
     expect(featherOf(doc)).toBe(0.2);
   });
@@ -346,6 +345,7 @@ describe("what goes into the file", () => {
     }],
     ["a margin", canvasWith({ pad: { top: 0.1, right: 0, bottom: 0, left: 0 } })],
     ["the canvas's ratio", canvasWith({ aspect: "4:5" })],
+    ["the photo's corners without a margin", canvasWith({ style: { radius: 12, shadow: 0 } })],
     // Without the template's margins and background: the camera alone.
     ["a camera around it", () => {
       editor.applyTemplate(CAMERA);
@@ -392,7 +392,8 @@ describe("what goes into the file", () => {
     ["the crop's ratio, with the crop it was", () => editor.record(having({ geometry: { aspect: "1:1" } }))],
     ["a LUT of no strength", () => editor.record(having({ lut: { ...LUT, strength: 0 } }))],
     ["a background without a margin", canvasWith({ fill: { kind: "solid", color: "#ffffff" } })],
-    ["the photo's corners without a margin", canvasWith({ style: { radius: 12, shadow: 0 } })],
+    ["the photo's shadow without a margin", canvasWith({ style: { radius: 0, shadow: 12 } })],
+    ["the photo's inner border without a margin", canvasWith({ style: { innerBorderWidth: 12 } })],
     ["the split tool's panels", sliced((doc, layout) => setSliceCount(doc, 2, layout))],
     ["the split tool's region", sliced((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ];

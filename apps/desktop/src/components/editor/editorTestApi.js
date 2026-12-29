@@ -14,7 +14,8 @@ import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
 import { editorToolFeatures } from "../../../features/index.js";
 import { affine, makeFrames } from "../../../shared/editGeometry.mjs";
-import { validateDoc } from "../../../shared/editDocument.mjs";
+import { FRAME_ID, PHOTO_ID } from "../../../shared/editRecipe.mjs";
+import { isWash, validateDoc } from "../../../shared/editDocument.mjs";
 import { docFromAgentRecipe, recipeLayers } from "./doc/agentRecipe";
 import { isLayer, quadOfBox } from "./doc/boardLayers";
 import { boxAbout, nodeSize } from "./doc/boxes";
@@ -513,7 +514,7 @@ export function nodesOf(doc, env) {
 // it. A wash covers the photo.
 function attachedQuad(node, { frames, layout, measure, pictureSize }) {
   const { box } = layout.photo;
-  if (node.type === "shape") return quadOfBox(box);
+  if (isWash(node)) return quadOfBox(box);
   const { s3 } = frames;
   const toTarget = affine.mul(affine.translate(box.x, box.y), affine.scale(1 / Math.min(s3.w, s3.h)));
   const { x, y, ...shown } = projectAttached(node, { frames, toTarget, target: { w: 1, h: 1 } });
@@ -675,17 +676,19 @@ async function until(latest, isThere, caller, timeoutMs = 5000) {
 
 // What the right card can be opened at, by key (state/useRightCard.js): its modes; Properties'
 // pages; and Properties with the panel of what is selected, that being left as it is, the
-// photo, or nothing. (The artboard selected has an outline on the stage as well.)
+// photo, the artboard, the frame (with a template on or none), or nothing, which has no panel.
 const MODES = ["crop", "split"];
-const PAGES = ["lut", "cutout", "repaint", "frames", "stickers"];
+const PAGES = ["lut", "cutout", "repaint", "stickers"];
 const PANELS = {
   inspect: null,
-  image: (doc) => [photoOf(doc).id],
-  artboard: () => [],
+  photo: () => [PHOTO_ID],
+  artboard: (doc) => [boardOf(doc).id],
+  frame: () => [FRAME_ID],
+  none: () => [],
 };
 // The keys of the tools there were, and what does it now.
 const GONE = {
-  text: "inspect, or insert-text", frame: "artboard or frames", sticker: "cutout or stickers", ai: "repaint",
+  text: "inspect, or insert-text", frames: "frame", image: "photo", sticker: "cutout or stickers", ai: "repaint",
 };
 
 // The right card at `key`, as the user's own buttons switch it. A key that is none throws, and
@@ -707,6 +710,7 @@ function switchTo(h, key, caller) {
 // Whether the right card is at `key` by now, and its panel on the page: of one with a row over
 // it (TITLES) what is under the row too, which some load by themselves.
 function isAt({ card: { mode, page }, panel, editRef, selectedIds }, key) {
+  if (key === "none") return mode === "properties" && !page && !panel;
   const parts = document.querySelector(`[data-editor-panel="${panel}"]`)?.childElementCount ?? 0;
   if (parts < (page || mode === "split" ? 2 : 1)) return false;
   if (MODES.includes(key)) return mode === key;
@@ -840,9 +844,10 @@ export function createEditorTestApi(latest, hooks) {
       releaseCanvasImage(canvas);
       return { url, width, height };
     },
-    // The right card at `key`: crop, split; lut, cutout, repaint, frames, stickers, the pages;
-    // inspect, image, artboard, Properties with what is selected as it is, with the photo, with
-    // nothing. As the user's own buttons switch it, so what waits is a step first. Any other
+    // The right card at `key`: crop, split; lut, cutout, repaint, stickers, the pages; inspect,
+    // photo, artboard, frame, none, Properties with what is selected as it is, with the photo,
+    // the artboard, the frame, nothing. As the user's own buttons switch it, so what waits is a
+    // step first. Any other
     // key throws, and one this version lacks. setTool does not wait for it: openTool gives
     // { mode, page, panel } once its panel is on the page.
     setTool: (h, key) => switchTo(h, key, "setTool"),
@@ -860,12 +865,10 @@ export function createEditorTestApi(latest, hooks) {
         // What was drawn on them by the last render (drawnLeavesOf).
         leaves: shownDoc ? drawnLeavesOf(shownDoc, h.contextOf(shownDoc)) : [],
         // What the right card is at (state/useRightCard.js): "properties", "crop" or "split",
-        // and whether that was gone into from a panel, not what the photo was opened in; the
-        // page open in Properties, or null; and what it shows (its data-editor-panel): the
-        // mode, the page, or the panel of what is selected ("artboard", "image", "instance",
-        // "layer", "group", "multi").
+        // the page open in Properties, or null; and what it shows (its data-editor-panel): the
+        // mode, the page, or the panel of what is selected ("frame", "layer", "group", "multi"),
+        // null for none.
         mode: h.card?.mode,
-        isEntered: !!h.card?.isEntered,
         page: h.card?.page ?? null,
         panel: h.panel,
         // Whether the layers are locked (useRightCard.locksLayers: in Split).

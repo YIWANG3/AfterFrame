@@ -372,7 +372,7 @@ function atCiWindow(ctx, check) {
 }
 
 // The stage as wide as it gets, for a test that zooms far into it or counts its px: the open
-// layers panel leaves it 404 css px in CI's window. After the test, layersPanelAsLaunched.
+// layers panel leaves it 350 css px in CI's window. After the test, layersPanelAsLaunched.
 const wideStage = (window) => leaveLayersPanel(window, "collapsed");
 const layersPanelAsLaunched = (window) => leaveLayersPanel(window, DEFAULT_LAYERS_PANEL);
 // As the user left it: at once in an open editor (whose method it is), and for the next photo.
@@ -653,33 +653,32 @@ async function openEditorOn(window, item, key) {
 // The editor's right card taken to `key`, whatever it shows now, once the edit has begun and
 // the panel is there (src/components/editor/editorTestApi.js): { mode, page, panel }.
 //   crop, split              its two modes, with what is selected as it is
-//   lut, cutout, repaint     the photo's pages, the photo selected
-//   frames, stickers         the insert bar's pages, with what is selected as it is
-//   inspect                  the panel of what is selected, as it is (the artboard's: nothing)
-//   image, artboard          the photo's panel; the artboard's, nothing selected
+//   lut, cutout, repaint     the photo's pages, the photo selected (lut: or an added picture)
+//   stickers                 the insert bar's page, with what is selected as it is
+//   inspect                  the panel of what is selected, as it is
+//   photo, artboard, frame   the panel of each, it selected; the frame's with no template on too
+//   none                     nothing selected: no panel
 // One this build lacks, or any other key, throws.
 async function openTool(window, key) {
   return window.evaluate((k) => window.__afterframeTest.openTool(k), key);
 }
-// The same as a user goes there: by the photo's row in its panel, by the artboard's for Split.
-// So what was selected is let go of for the photo, or for nothing: where it has to stay,
-// openTool. No row leads to a panel of what is selected (inspect, image, artboard): openTool
-// again. Gives getState() once the panel is there and the edit rendered; with
-// `rendered: false`, which is for a look at what is still on its way, once the panel is there.
-const ROWS = {
-  crop: ["image", "image-crop"],
-  lut: ["image", "image-lut"],
-  cutout: ["image", "image-cutout"],
-  repaint: ["image", "image-repaint"],
-  split: ["artboard", "artboard-split"],
-};
+// The same as a user goes there: by its button on the rail beside the card (PhotoRail.jsx), which
+// is not pressed where its panel is open already: that would close it. Crop and LUT are of the
+// added picture that is selected, else of the photo; the other pages select the photo. No button
+// leads to the other panels (inspect, photo, artboard, stickers): openTool again. Gives
+// getState() once the panel is there and the edit rendered; with `rendered: false`, which is
+// for a look at what is still on its way, once the panel is there.
+const ON_RAIL = new Set(["crop", "frame", "lut", "cutout", "repaint", "split"]);
 async function pickTool(window, key, { rendered = true } = {}) {
-  const [panel, row] = ROWS[key] ?? [key];
   // The editor can be there a moment before the backdoor's methods are.
   await waitForEditor(window);
-  await openTool(window, panel);
-  if (row) {
-    await window.getByTestId(row).click();
+  if (!ON_RAIL.has(key)) {
+    await openTool(window, key);
+  } else {
+    const button = window.getByTestId(`tool-${key}`);
+    // Greyed until the edit has begun, when a press does nothing.
+    await expect(button).not.toHaveAttribute("aria-disabled", "true");
+    if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
     await expect.poll(() => panelOf(window)).toBe(key);
   }
   return window.evaluate(async (wait) => {
@@ -687,9 +686,11 @@ async function pickTool(window, key, { rendered = true } = {}) {
     return window.__afterframeTest.getState();
   }, rendered);
 }
-// A button of the insert bar, over the right card: "text", "frame", "sticker", "image", "shape".
-async function insert(window, key) {
+// A button of the insert bar, at the bottom of the stage: "text", "sticker", "image", "shape".
+// "shape" asks which in a menu: `kind` is picked there, a wash over the photo unless given.
+async function insert(window, key, kind = "wash") {
   await window.getByTestId(`insert-${key}`).click();
+  if (key === "shape") await window.getByTestId(`shape-${kind}`).click();
 }
 // A text put on the photo by the insert bar, which is typed in at once: over with Escape,
 // which keeps its words, `words` or the ones it came with. It is selected. The text is one
@@ -709,6 +710,16 @@ async function panelOf(window) {
 async function closeEditor(window) {
   await window.evaluate(() => window.__afterframeTest.closeEditor());
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
+}
+// The way back by the keys, from an editor that was just opened: the first Escape is out of the
+// Crop a photo opens in, the next closes the editor (docs/edit-document.md, 8.11).
+async function escapeEditor(window) {
+  await waitForEditor(window, { preview: true });
+  await window.keyboard.press("Escape");
+  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).mode).toBe("properties");
+  await expect(window.locator('[data-layer="editor"]')).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(window.locator('[data-layer="editor"]')).toHaveCount(0);
 }
 
 // Save As, Split and AI Repaint say they are done in a card at the bottom right. It stays
@@ -755,6 +766,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, sizeWindow, wideStage, layersPanelAsLaunched, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, wideStage, layersPanelAsLaunched, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, pickTool, insert, insertText, panelOf, closeEditor, escapeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

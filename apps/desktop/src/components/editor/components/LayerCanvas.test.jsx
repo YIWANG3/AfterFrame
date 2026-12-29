@@ -12,6 +12,7 @@ vi.mock("../render/stickerPictures", () => ({
 }));
 
 import { affine } from "../../../../shared/editGeometry.mjs";
+import { lutsReplaced } from "../render/editedPicture";
 import { recorder } from "../render/testing/recordingContext";
 import { LAYER_TRACE_MOST } from "../../../testing/createTestHooks";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
@@ -251,6 +252,19 @@ describe("LayerCanvas", () => {
     await act(async () => { loads[0].resolve(); });
     expect(comp.calls.pictureLoaded).toEqual(["/later.png"]);
     expect(views()).toHaveLength(drawn + 1);
+  });
+
+  it("asks for a picture again once the file of its LUT was replaced, drawn as it is until that has come", async () => {
+    await show({ nodes: [{ id: "p", layer: plain(0.2) }] });
+    expect([loads.length, views().length]).toEqual([0, 1]);
+    comp.answer({ waiting: ["/p.png"] });
+    await act(async () => lutsReplaced());
+    expect([views().length, loads.map(({ layers }) => layers)]).toEqual([2, [[{ type: "image", src: "/p.png" }]]]);
+    await act(async () => { loads[0].resolve(); });
+    expect([views().length, comp.calls.pictureLoaded]).toEqual([3, ["/p.png"]]);
+    await act(async () => root.render(null));
+    await act(async () => lutsReplaced());
+    expect(views()).toHaveLength(3);
   });
 
   it("draws again in the next frame while there are pictures to make", async () => {

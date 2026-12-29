@@ -19,6 +19,9 @@ export { stableHash };
 export const DOC_SCHEMA = "afterframe.edit";
 export const DOC_VERSION = 2; // 1 is editorState and its layers, which were never written anywhere
 export const PROCESS_VERSION = 1; // what a layer's adjustments look like, section 3.6
+// A picture added to the photo that is cropped, graded or has round corners says it is of this
+// one: an app that only draws the photo so opens the edit to look at, and draws none of it wrong.
+export const EDITED_PICTURE_PROCESS = 2;
 export const DEFAULT_FEATHER = 0.08; // a depth mask's softness until the user changes it
 export const HANDWRITING_MATTE = /* @__PURE__ */ deepFreeze({ noiseCut: 18, gain: 1.1, alphaFloor: 8 }); // render/handwritingMatte.js
 
@@ -80,7 +83,14 @@ const FRAME_FORMATS = [BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT];
 const TEMPLATE_PARTS = /* @__PURE__ */ Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
 export const COMPONENT_FORMATS = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.keys(TEMPLATE_PARTS));
 export const GROUP_KINDS = /* @__PURE__ */ Object.freeze(["group", "clip"]);
-export const SHAPE_KINDS = /* @__PURE__ */ Object.freeze(["wash"]);
+// A wash covers what it is in (the photo, or the artboard) and is of no size; the others are
+// put somewhere as a text and a picture are, and are as large as they say (docs/edit-document.md 3.7).
+const WASH = "wash";
+// A line has a length and is as thick as its stroke: it has nothing inside.
+export const LINE_KINDS = /* @__PURE__ */ Object.freeze(["line", "arrow"]);
+export const SHAPE_KINDS = /* @__PURE__ */ Object.freeze([WASH, "rect", "ellipse", "triangle", "polygon", "star", ...LINE_KINDS]);
+// How many corners a polygon has, and a star points: the panel goes as far.
+export const SHAPE_CORNERS = /* @__PURE__ */ Object.freeze([3, 60]);
 export const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
 // The ratios a slice may be given by name (the split tool's presets); "custom" is
 // one of `custom`'s own.
@@ -103,8 +113,8 @@ const SCALE_MODES = ["native", "width", "long-edge", "factor"];
 const FITS = ["crop", "fill"];
 const MATTE_KINDS = ["luminance"];
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
-// The sides a photo's inner border can be on (style.innerBorderSides), in the order they
-// are written in.
+// The sides of a photo, each with an inner border as wide as it likes (style.innerBorderWidths),
+// in the order they are written in.
 export const PHOTO_SIDES = /* @__PURE__ */ Object.freeze(["top", "right", "bottom", "left"]);
 
 // Layers nest about four deep. Nothing is read further down than this, where a
@@ -118,13 +128,41 @@ export const MAX_GLOWS = 4;
 // The sizes in a layer's style, all in one unit: 1/1920 of the width of what the
 // layer is laid out on (a photo it is attached to), or of R on the artboard. An
 // image's own size is `scale`, `width` or `height`, and its outline is in pixels
-// of its picture, so neither is here. Whatever moves a layer from one basis to
-// another reads this one table, a stored template's layers too
+// of its picture, so neither is here; a shape's own size is. Whatever moves a layer from
+// one basis to another reads this one table, by sizeFieldsOf, a stored template's layers too
 // (src/components/editor/layerSizeFields.js).
 export const LAYER_SIZE_FIELDS = /* @__PURE__ */ deepFreeze({
   text: ["fontSize", "strokeWidth", "shadowX", "shadowY", "shadowBlur", "glowBlur"],
   image: ["shadowX", "shadowY", "shadowBlur", "glowBlur"],
+  shape: ["width", "height", "cornerRadius", "strokeWidth", "shadowX", "shadowY", "shadowBlur"],
 });
+// What a kind of shape has not: a line's height is its stroke's, and an ellipse has no corners.
+const NOT_OF_A_LINE = ["height", "cornerRadius"];
+const NOT_OF_AN_ELLIPSE = ["cornerRadius"];
+
+/** Whether a node is a wash: a shape that covers what it is in, and has no place, size or
+ *  outline of its own. (One of a kind this app does not know is taken for one, as it was
+ *  before there were others: a document with it is only shown.) */
+export const isWash = (node) => node?.type === "shape" && !isShape(node);
+
+/** Whether a node is a shape put somewhere: a rectangle, an ellipse, a line. A wash is none. */
+export const isShape = (node) => node?.type === "shape" && node.shape !== WASH && SHAPE_KINDS.includes(node.shape);
+
+/** Whether a node is a line, with an arrow's head or without. */
+export const isLine = (node) => node?.type === "shape" && LINE_KINDS.includes(node.shape);
+
+/** Whether a node is a picture put on the photo or on the artboard, which can be cropped, graded
+ *  and rounded as the photo is: no photo, no logo and no handwriting. */
+export const isAddedPicture = (node) => node?.type === "image" && !!node.source
+  && !["source", "brand-logo", "personal-logo"].includes(node.source.kind) && node.generation?.kind !== "handwriting";
+
+/** The sizes a node has (LAYER_SIZE_FIELDS): none for a wash, a group or a frame. */
+export function sizeFieldsOf(node) {
+  if (node?.type !== "shape") return own(LAYER_SIZE_FIELDS, node?.type) ?? [];
+  if (!isShape(node)) return [];
+  const not = isLine(node) ? NOT_OF_A_LINE : node.shape === "ellipse" ? NOT_OF_AN_ELLIPSE : [];
+  return LAYER_SIZE_FIELDS.shape.filter((field) => !not.includes(field));
+}
 
 export function deepFreeze(value) {
   for (const member of Object.values(value)) if (isObject(member)) deepFreeze(member);
@@ -227,9 +265,11 @@ export function createTextLayer(patch = {}) {
   };
 }
 
-// A wash covers what it is in: the photo it is attached to, or the artboard.
+// A wash covers what it is in: the photo it is attached to, or the artboard. Any other shape
+// is attached or placed as a text is, and may be hidden behind the subject.
 export function createShapeLayer(patch = {}) {
-  return { ...layerCommon(patch), type: "shape", shape: patch.shape ?? "wash", rotation: patch.rotation ?? 0 };
+  const node = { ...layerCommon(patch), type: "shape", shape: patch.shape ?? WASH, rotation: patch.rotation ?? 0 };
+  return isShape(node) ? { ...node, ...attachable(patch) } : node;
 }
 
 export function createGroup(patch = {}) {
@@ -417,7 +457,7 @@ function* unsupportedInImage(layer, path, capabilities) {
   }
   if (!FITS.includes(layer.fit)) yield { reason: "unsupported", at: `${path}.fit` };
   if (layer.matte != null && !MATTE_KINDS.includes(layer.matte.kind)) yield { reason: "unsupported", at: `${path}.matte.kind` };
-  if (isNewer(layer.process, PROCESS_VERSION)) yield { reason: "newer-process", at: `${path}.process` };
+  if (isNewer(layer.process, EDITED_PICTURE_PROCESS)) yield { reason: "newer-process", at: `${path}.process` };
   if (layer.geometry?.warp != null) yield { reason: "warp", at: `${path}.geometry.warp` };
   for (const [i, adjustment] of list(layer.adjustments).entries()) {
     const at = `${path}.adjustments[${i}]`;
@@ -610,7 +650,12 @@ function checkSavedLayer(layer, path, add) {
   checkStrings(layer, ["stickerPath"], path, add);
   checkStrings(layer.logoRef, ["id", "color"], `${path}.logoRef`, add);
   checkBind(layer.tokenSource, `${path}.tokenSource`, add);
-  checkNumbers(layer.sizeS, LAYER_SIZE_FIELDS.text, `${path}.sizeS`, add);
+  checkNumbers(layer.sizeS, ALL_SIZES, `${path}.sizeS`, add);
+  if (layer.type === "shape") checkShape(layer, path, add);
+  if (layer.type === "sticker") {
+    if (layer.geometry != null && !isSoundGeometry(layer.geometry)) add(`${path}.geometry`, "geometry");
+    checkPhotoStyle(layer.style, `${path}.style`, add);
+  }
   if (layer.pin != null) for (const axis of AXES) if (layer.pin[axis] != null && !isSoundPin(layer.pin[axis], axis)) add(`${path}.pin.${axis}`, "place");
   if (layer.type === "overlay") checkStops(layer, path, add);
 }
@@ -651,6 +696,21 @@ function checkWeight(holder, field, path, add) {
   if (isObject(own(holder, field))) add(`${path}.${field}`, "font-weight");
 }
 
+// Every size a layer can have, once.
+const ALL_SIZES = /* @__PURE__ */ Object.freeze([...new Set([...LAYER_SIZE_FIELDS.text, ...LAYER_SIZE_FIELDS.shape])]);
+
+// What only a shape has. A template's (checkSavedLayer) says its size in `sizeS`.
+function checkShape(node, path, add) {
+  if (!isShape(node)) return;
+  checkNumbers(node, ["cornerRadius", "strokeWidth"], path, add, { least: 0 });
+  const [least, most] = SHAPE_CORNERS;
+  for (const field of ["sides", "points"]) {
+    const value = own(node, field);
+    if (value != null && !(Number.isInteger(value) && value >= least && value <= most)) add(`${path}.${field}`, "shape-corners");
+  }
+  checkNumbers(node, ["inner"], path, add, { least: 0, most: 1 });
+}
+
 // What a layer's box is worked out from, and its sizes. A picture may be of no size.
 function checkMeasures(layer, path, add, { turned = true } = {}) {
   checkNumbers(layer, [...(turned ? ["rotation"] : []), "tracking", "lineHeight", ...LAYER_SIZE_FIELDS.text], path, add);
@@ -686,7 +746,9 @@ function checkPhotoStyle(style, path, add) {
   checkNumbers(style, ["radius", "shadow"], path, add);
   checkNumbers(style, ["innerBorderWidth"], path, add, { least: 0 });
   checkStrings(style, ["innerBorderColor"], path, add);
-  const sides = style.innerBorderSides;
+  const { innerBorderWidths: widths, innerBorderSides: sides } = style;
+  if (isPlain(widths)) checkNumbers(widths, PHOTO_SIDES, `${path}.innerBorderWidths`, add, { least: 0 });
+  else if (widths != null) add(`${path}.innerBorderWidths`, "not-an-object");
   if (sides == null) return;
   if (!Array.isArray(sides)) add(`${path}.innerBorderSides`, "not-a-list");
   else sides.forEach((side, i) => { if (!PHOTO_SIDES.includes(side) || sides.indexOf(side) !== i) add(`${path}.innerBorderSides[${i}]`, "side"); });
@@ -828,6 +890,7 @@ function checkNode(node, parent, path, context) {
   // The photo to hug has a rule of its own for how it is turned.
   if (["image", "text", "shape"].includes(node.type)) checkMeasures(node, path, add, { turned: node !== context.driver });
   if (node.type === "text") checkBind(node.bind, `${path}.bind`, add);
+  if (node.type === "shape") checkShape(node, path, add);
   if (node.type === "image") checkImage(node, path, context);
   if (node.type === "instance") checkInstance(node, path, context);
   if (node.type === "group" && node.kind === "group") checkNumbers(node, ["opacity"], path, add, { least: 0, most: 100 });
@@ -954,7 +1017,7 @@ function checkAttached(node, photo, path, { add }) {
   }
   if (node.children !== undefined) add(`${path}.children`, "attached-children");
   checkMaskRef(node.occlusion, photo.masks, `${path}.occlusion`, add);
-  if (node.type === "shape") return;
+  if (isWash(node)) return;
   // It may be off the photo: what hangs over an edge is still the photo's.
   const { u, v } = isPlain(node.anchor) ? node.anchor : {};
   if (!isNumber(u) || !isNumber(v)) add(`${path}.anchor`, "anchor");
@@ -977,7 +1040,7 @@ function checkPlaced(node, parent, path, { images, slotted, driver, add }) {
   if (clip && !(isPositive(node.width) && isPositive(node.height))) add(path, "clip-size");
   // What has no place of its own: the photo the artboard hugs, one an instance
   // shows, a wash (it covers its parent), a group and an instance.
-  const positioned = node.type === "text" || clip
+  const positioned = node.type === "text" || clip || isShape(node)
     || (node.type === "image" && node !== driver && !(images.get(node.id) === node && slotted.has(node.id)));
   if (positioned && !isSoundPlace(node.place)) add(`${path}.place`, "place");
 }

@@ -10,13 +10,15 @@ import { RESTORE_GROUPS } from "../doc/overrides";
 import { seenLeaves, shownNode } from "../doc/seenNodes";
 import { having, opened as openedEdit, put } from "../doc/testing/edit";
 import { pictureOf } from "../doc/testing/overPhoto";
+import { lookOfKind } from "../shapes";
 import { PRESETS } from "../textState";
 import { PresetPreview, Section } from "./controls";
-import DepthPositionSection from "./DepthPositionSection";
+import DepthSection from "./DepthSection";
 import LayerInspector from "./LayerInspector";
 import OverlayLayerInspector from "./OverlayLayerInspector";
 import { PaintRow } from "./PaintRow";
 import RestoreDot from "./RestoreDot";
+import ShapeLayerInspector from "./ShapeLayerInspector";
 import StickerLayerInspector from "./StickerLayerInspector";
 
 // The layout effects of a render, run by a test that asks for them (`commit`).
@@ -26,10 +28,12 @@ vi.mock("react", async (original) => ({
   useLayoutEffect: (effect) => { layout.effects.push(effect); },
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
 const TEXT = newText({ text: "a" }, { id: "a" });
 const STICKER = { ...pictureOf({ src: "/s.png", natural: { w: 9, h: 6 }, name: "s" }, {}, { id: "s" }), width: 0.4 };
 const WASH = newWash({}, { id: "w", name: "w" });
+const RECT = { id: "r", type: "shape", ...lookOfKind("rect", 200), shape: "rect" };
 
 const opened = (props) => elementsOf(hookHost(LayerInspector, { onPatchCoalesced() {}, ...props }).tree);
 const sections = (layer) => opened({ layer }).filter((el) => el.type === Section).map((el) => el.props.label);
@@ -37,44 +41,42 @@ const ofType = (props, type) => opened(props).find((el) => el.type === type);
 const byTestId = (elements, testId) => elements.find((el) => el.props?.["data-testid"] === testId);
 
 describe("the inspector of a layer", () => {
-  it("is a text's sections for a text, a sticker's or a wash's inspector for those, nothing for none", () => {
+  it("is a text's sections for a text, a sticker's, a shape's or a wash's inspector for those, nothing for none", () => {
     expect(sections(TEXT)).toEqual(["text.content", "text.font", "text.fill", "text.stroke", "text.background", "text.shadow"]);
     expect(opened({ layer: STICKER }).map((el) => el.type)).toEqual(["div", StickerLayerInspector]);
+    expect(opened({ layer: RECT }).map((el) => el.type)).toEqual(["div", ShapeLayerInspector]);
     expect(opened({ layer: WASH }).map((el) => el.type)).toEqual(["div", OverlayLayerInspector]);
     expect(opened({ layer: TEXT })[0].props["data-layer-inspector"]).toBe("a");
     expect(opened({ layer: null })).toEqual([]);
   });
 
-  it("lets a sticker be set in the depth only as it is told", () => {
-    const of = (hasSceneDepth) => ofType({ layer: STICKER, hasSceneDepth }, StickerLayerInspector).props.hasSceneDepth;
-    expect([of(true), of(false), ofType({ layer: STICKER }, StickerLayerInspector).props.hasSceneDepth]).toEqual([true, false, false]);
-    const [onDepthPosition, onDepthCommit] = [() => {}, () => {}];
-    expect(ofType({ layer: STICKER, hasSceneDepth: true, onDepthPosition, onDepthCommit }, StickerLayerInspector).props)
-      .toMatchObject({ onDepthPosition, onDepthCommit });
-    const sticker = (hasSceneDepth) => elementsOf(hookHost(StickerLayerInspector, { layer: STICKER, update() {}, hasSceneDepth, onDepthPosition }).tree);
-    expect(sticker(true).find((el) => el.type === DepthPositionSection).props).toEqual({ layer: STICKER, onDepthPosition, onDepthCommit: undefined });
-    expect(sticker(false).some((el) => el.type === DepthPositionSection)).toBe(false);
+  // Where it is on the photo, as whoever shows the inspector says: not by whether this version
+  // can make a depth, one loaded counts.
+  it("has the depth of the photo for a text, a sticker or a shape, as it is told, and none for a wash", () => {
+    const depth = { hasSceneDepth: true, onDepthPosition() {}, onDepthCommit() {} };
+    const inspectors = { text: LayerInspector, sticker: StickerLayerInspector, shape: ShapeLayerInspector };
+    const sectionOf = (kind, layer, props) => {
+      const elements = opened({ layer, ...props });
+      const own = kind === "text" ? elements : elementsOf(hookHost(inspectors[kind], elements.find((el) => el.type === inspectors[kind]).props).tree);
+      return own.filter((el) => el.type === DepthSection).map((el) => el.props);
+    };
+    for (const [kind, layer] of [["text", TEXT], ["sticker", STICKER], ["shape", RECT]]) {
+      expect(sectionOf(kind, layer, { depth }), kind).toEqual([{ layer, ...depth }]);
+      expect([sectionOf(kind, layer, { depth: null }), sectionOf(kind, layer)], kind).toEqual([[], []]);
+    }
+    expect(Object.keys(ofType({ layer: WASH, depth }, OverlayLayerInspector).props).sort()).toEqual(["layer", "update"]);
   });
 
-  // Where the photo has its depth and the text is on it, as whoever shows the inspector says
-  // (hasSceneDepth): not by whether this version can make one, a depth loaded counts.
-  it("has a text's place in the depth after its words, as it is told", () => {
-    const withDepth = opened({ layer: TEXT, hasSceneDepth: true }).filter((el) => el.type === Section || el.type === DepthPositionSection);
-    expect(withDepth.map((el) => (el.type === Section ? el.props.label : "depth"))).toEqual([
+  it("has a text's after its words, where it is seen without scrolling", () => {
+    const order = opened({ layer: TEXT, depth: {} }).filter((el) => el.type === Section || el.type === DepthSection);
+    expect(order.map((el) => (el.type === Section ? el.props.label : "depth"))).toEqual([
       "text.content", "depth", "text.font", "text.fill", "text.stroke", "text.background", "text.shadow",
     ]);
-    expect(opened({ layer: TEXT, hasSceneDepth: false }).some((el) => el.type === DepthPositionSection)).toBe(false);
-    expect(opened({ layer: WASH, hasSceneDepth: true }).some((el) => el.type === DepthPositionSection)).toBe(false);
   });
 
-  it("writes a place in the depth by the layer's id, from 0 to 1, a drag one step its release ends", () => {
-    const [onDepthPosition, onDepthCommit] = [vi.fn(), () => {}];
-    const at = (occlusion) => elementsOf(hookHost(DepthPositionSection, { layer: { ...TEXT, occlusion }, onDepthPosition, onDepthCommit }).tree)
-      .find((el) => el.type === SliderRow).props;
-    expect(at({ z: 0.4 })).toMatchObject({ min: 0, max: 100, value: 40, suffix: "%", testId: "depth-position", ariaLabel: "text.depthPosition", onCommit: onDepthCommit });
-    expect([at(null).value, at({ z: 0 }).value]).toEqual([100, 0]);
-    at({ z: 1 }).onChange(25);
-    expect(onDepthPosition.mock.calls).toEqual([["a", 0.25]]);
+  it("gives a picture what a logo's colour is set with", () => {
+    const logoColor = { colorOf: () => null, onColor() {} };
+    expect([ofType({ layer: STICKER, logoColor }, StickerLayerInspector).props.logoColor, ofType({ layer: STICKER }, StickerLayerInspector).props.logoColor]).toEqual([logoColor, null]);
   });
 
   it("writes a field of its one layer as one step with what follows of the same fields", () => {
@@ -187,6 +189,7 @@ describe("the dots of a template's element", () => {
   const LOGO = { ...STICKER, id: "frame/logo" };
   const TEXT_GROUPS = ["words", "font", "weight", "decoration", "size", "tracking", "lineHeight", "fill", "opacity", "stroke", "background", "shadow", "glow"];
   const LOGO_GROUPS = ["logo", "height", "opacity", "outline", "shadow", "glow"];
+  const SHAPE_GROUPS = { rect: ["fill", "stroke", "corner", "opacity", "shadow"], star: ["fill", "stroke", "corner", "corners", "inner", "opacity", "shadow"], line: ["stroke", "opacity", "shadow"] };
   const element = (changed) => () => ({ restorable: true, changed, detach: { ok: true, reason: null } });
   // The dots in a tree, in a heading, a label or a row's end too.
   const dotsIn = (node) => {
@@ -196,18 +199,23 @@ describe("the dots of a template's element", () => {
   };
   const dotsOf = (props) => {
     const { tree } = hookHost(LayerInspector, { onPatchCoalesced() {}, onRestoreField() {}, ...props });
-    const sticker = elementsOf(tree).find((el) => el.type === StickerLayerInspector);
-    return dotsIn(sticker ? hookHost(StickerLayerInspector, sticker.props).tree : tree);
+    const own = elementsOf(tree).find((el) => [StickerLayerInspector, ShapeLayerInspector].includes(el.type));
+    return dotsIn(own ? hookHost(own.type, own.props).tree : tree);
   };
   const groups = (dots) => dots.map(({ group }) => group);
   const drawn = (props) => hookHost(RestoreDot, { group: "size", field: "Size", isShown: true, onRestore() {}, ...props }).tree;
 
   beforeEach(() => { layout.effects = []; });
 
-  it("has one for each group of its fields: a text's by its controls, a logo's by its", () => {
-    expect([...new Set([...TEXT_GROUPS, ...LOGO_GROUPS])].sort()).toEqual(Object.keys(RESTORE_GROUPS).sort());
+  it("has one for each group of its fields: a text's by its controls, a logo's and a shape's by theirs", () => {
     for (const layer of [TEXT, { ...TEXT, fillEnabled: false }]) expect(groups(dotsOf({ layer, elementOf: element([]) }))).toEqual(TEXT_GROUPS);
     expect(groups(dotsOf({ layer: LOGO, elementOf: element([]) }))).toEqual(LOGO_GROUPS);
+    for (const [shape, own] of Object.entries(SHAPE_GROUPS)) {
+      expect(groups(dotsOf({ layer: { id: "frame/shape", type: "shape", ...lookOfKind(shape, 200), shape }, elementOf: element([]) })), shape).toEqual(own);
+    }
+    // A logo's colour is put back by the first of its colours (LogoColors).
+    const all = new Set([...TEXT_GROUPS, ...LOGO_GROUPS, ...SHAPE_GROUPS.star, "logoColor"]);
+    expect([...all].sort()).toEqual(Object.keys(RESTORE_GROUPS).sort());
   });
 
   it("shows those of what is changed, and says which field each puts back", () => {

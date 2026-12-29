@@ -15,7 +15,7 @@
 //   blobs: the documents' pixels
 //   crossings: how far behind the subject it was (crossings.js)
 
-import { createImageLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import { createImageLayer, createShapeLayer, createTextLayer, isShape, isWash } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { logoImage, logoNeed, naturalSize, withLaidOutWords } from "./bindings";
 import { nodeSize, pinsAt } from "./boxes";
@@ -56,14 +56,15 @@ function toBoard(node, ctx) {
   const keepsColour = node.type === "text" || isCameraLogo(own);
   const made = { ...own, ...scaledNodeSizes(own, unit), ...(keepsColour ? { autoColor: false } : null) };
   const width = scale * unit;
-  const size = nodeSize({ ...withLaidOutWords(made, layout.texts), width }, { measure: env.measure, aspect: aspectOf(node, env) });
+  const size = nodeSize(isShape(made) ? made : { ...withLaidOutWords(made, layout.texts), width }, { measure: env.measure, aspect: aspectOf(node, env) });
   const [x, y] = affine.apply(affine.invert(toS1n), [anchor.u, anchor.v]);
   const place = pinsAt({ x, y }, size, node.rotation, { x: 0, y: 0, ...layout.size });
+  if (isShape(made)) return createShapeLayer({ ...made, place });
   return node.type === "text" ? createTextLayer({ ...made, place }) : createImageLayer({ ...made, place, height: size.h });
 }
 
 /** How wide to its height a picture is seen that the layout has no box of, as it has none of what
- *  is attached to the photo; undefined of a text. A logo's is the logo's, which `natural` is:
+ *  is attached to the photo; undefined of a text and a shape. A logo's is the logo's, which `natural` is:
  *  attached, it is no other than it was drawn with. */
 export const aspectOf = (node, env) => (node.type === "image" ? seenAspect(node, isLogo(node) ? node.natural : pictureShapeOf(node, env)) : undefined);
 
@@ -101,9 +102,13 @@ const SAME_SHAPE = 0.01;
 function toPhoto(node, { layout, blobs }) {
   const { unit, toS1n } = layout.photo;
   const { matrix } = layout.boxes[node.id];
+  const [u, v] = affine.apply(toS1n, affine.apply(matrix, [0.5, 0.5]));
+  if (isShape(node)) {
+    const { place: _pins, ...shape } = node;
+    return createShapeLayer({ ...shape, ...scaledNodeSizes(shape, 1 / unit), anchor: { u, v }, occlusion: null });
+  }
   const { place: _place, width: _width, height: _height, children: _children, autoColor: _auto, ...own } = node;
   const { src: colored, ...colors } = layout.colors?.[node.id] ?? {};
-  const [u, v] = affine.apply(toS1n, affine.apply(matrix, [0.5, 0.5]));
   const made = { ...own, ...scaledNodeSizes(own, 1 / unit), ...colors, anchor: { u, v }, occlusion: null };
   if (node.type === "text") return createTextLayer({ ...made, ...wordsOf(node, layout), autoColor: false });
   const logo = layout.logos[node.id];
@@ -153,8 +158,8 @@ export function canConvert(doc, id, to, ctx) {
 
 // `to` is null where it is there already: that it cannot be anywhere else is all there is to say.
 function refusalOf(leaf, to, { photo, boxes, logos, colors }) {
-  if (leaf.type === "shape") return "wash";
-  if (leaf.type !== "text" && (leaf.type !== "image" || leaf.source?.kind === "source")) return "none";
+  if (isWash(leaf)) return "wash";
+  if (leaf.type !== "text" && !isShape(leaf) && (leaf.type !== "image" || leaf.source?.kind === "source")) return "none";
   if (!to) return null;
   if (!photo) return "notLaidOut";
   if (to === "board") return null;
@@ -196,7 +201,7 @@ export function placeOnPhoto(doc) {
  *  photo is null. */
 export function placeOnBoard(doc) {
   const { id, driver, children } = boardOf(doc);
-  const isUsers = (node) => node.id !== driver && node.type !== "instance" && node.type !== "shape" && shownLeaves([node]).length > 0;
+  const isUsers = (node) => node.id !== driver && node.type !== "instance" && !isWash(node) && shownLeaves([node]).length > 0;
   const lowest = children.findIndex(isUsers);
   const under = lowest < 0 ? children.at(-1) : children[lowest - 1];
   return { parentId: id, above: under && under.id !== driver ? under.id : null };

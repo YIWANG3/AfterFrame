@@ -194,7 +194,6 @@
     },
     "filters": "筛选",
     "status": "状态",
-    "statusAll": "全部",
     "statusEmpty": "空的",
     "statusRecent": "30 天内有变化",
     "count": "张数",
@@ -860,6 +859,7 @@
   },
   "tags": {
     "title": "标签",
+    "more": "更多",
     "search": "搜索标签",
     "sort": {
       "usage": "按用量",

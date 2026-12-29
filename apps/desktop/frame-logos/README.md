@@ -58,7 +58,9 @@ Where each file comes from and how it was edited: `TRADEMARKS.md`.
 
 Variant fields: `id`, `kind` (`symbol`|`wordmark`|`lockup`), `orientation`
 (`h`|`v`, lockups), `file` (relative to this dir), `aspect` (w/h, for layout),
-`colorLocked` (optional `true` → don't tint, keep original colors), `models`
+`h` and `picked` (how tall it is, below), `colorLocked` (optional `true` → don't
+tint, keep original colors), `oneColor` (optional `true` on a color-locked mark →
+it can still be drawn all in one color the user chooses), `models`
 (optional lowercase model-name substrings that prefer this variant), and
 `tintableColors` (optional SVG paint colors that follow the template while other
 spot colors remain intact). Product lockups may also declare `covers`, such as
@@ -82,9 +84,19 @@ are bold. `frameLogos.test.js` checks every built-in `h` against the rule. A
 compact mark in a wordmark slot (a brand with no wordmark, as Xiaomi, or a
 square logo of mine) is capped at `SYMBOL_IN_WORDMARK_SLOT`.
 
-The brand is auto-detected from EXIF and bound to the logo slot. In the UI the
-user can switch **variants within that same brand** only — never swap to another
-brand (the watermark must reflect the actual camera).
+`picked` (optional) is that fraction where the user picks the mark in place of
+the one the slot was made for: a wide wordmark (Hasselblad's, 0.38) or a mark of
+several lines (its Christmas one, 1.9) is too small to read at `h` in a slot made
+for the symbol. Without it `h` is used. A picked `lockup` is held to the
+room it has: the height of the band it is in, or on the photo what is free
+between the lines around it (`doc/resolveInstance.js`).
+
+The brand is auto-detected from EXIF and bound to the logo slot. The editor's
+frame panel shows the marks of that camera side by side, and a press puts one in
+place of the one there: **variants of that same brand**, and any logo of the
+user's own set for it (the last cell), never another brand's (the watermark must
+reflect the actual camera). Its color is the user's: automatic, white, black or
+any other.
 
 User-imported logos live in a separate user-data dir with the same shape; the
 registry is the union of (bundled here) ∪ (user-imported).

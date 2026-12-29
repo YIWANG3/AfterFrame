@@ -1,4 +1,4 @@
-// What the layer renderer draws (drawLayers.js) of a document's texts, pictures and washes: the
+// What the layer renderer draws (drawLayers.js) of a document's texts, pictures and shapes: the
 // drawn nodes. Each has what it is drawn by (DRAWN_FIELDS) and nothing else, so that a name, a
 // lock, or where a node is pinned makes no other one of it, and nothing is drawn again for that:
 //   what it looks like, with the words, the camera's logo and the colours the layout gives it
@@ -16,13 +16,14 @@
 // a plan.
 
 import { affine, makeFrames, placeDriver } from "../../../../shared/editGeometry.mjs";
-import { valueEquals } from "../../../../shared/editDocument.mjs";
+import { isWash, valueEquals } from "../../../../shared/editDocument.mjs";
 import { sameItems } from "../doc/commands";
 import { sizeWays, sizesOnTarget } from "../doc/nodeSizes";
 import { drawnPath } from "../doc/pictures";
 import { projectAttached } from "../doc/projectLayers";
 import { seenLeaves, seenOf } from "../doc/seenNodes";
 import { TEXT_STYLE_KEYS } from "../textState";
+import { editedSrc, lookOfPicture, seenSizeOf } from "./editedPicture";
 import { drawnNodes, imageOf } from "./renderPlan";
 
 const LOOK = {
@@ -33,15 +34,24 @@ const LOOK = {
     "shadow", "shadowX", "shadowY", "shadowBlur", "shadowColor", "shadowOpacity",
     "glow", "glowColor", "glowBlur", "glowOpacity", "glowIntensity",
   ],
-  // Not its `rotation`: a wash is not turned, whatever its node says.
-  shape: ["mode", "color", "opacity", "gradient", "edge", "coverage"],
+  shape: [
+    "shape", "width", "height", "rotation", "opacity",
+    "fillEnabled", "fillMode", "fillColor", "fillOpacity", "gradientFrom", "gradientFromOpacity", "gradientTo", "gradientToOpacity", "gradientAngle",
+    "strokeEnabled", "strokeWidth", "strokeColor", "strokeOpacity", "cornerRadius", "sides", "points", "inner",
+    "shadow", "shadowX", "shadowY", "shadowBlur", "shadowColor", "shadowOpacity",
+  ],
+  // Not its `rotation`: a wash is not turned, whatever its node says. Nor its `shape`: of the drawn
+  // nodes it is the one without.
+  wash: ["mode", "color", "opacity", "gradient", "edge", "coverage"],
 };
+const kindOf = (node) => (isWash(node) ? "wash" : node.type);
 
-/** The fields of a drawn node, by its type: all that is read of one to draw it. */
+/** The fields of a drawn node, by its type, a wash's by themselves: all that is read of one to draw it. */
 export const DRAWN_FIELDS = Object.freeze({
   text: Object.freeze(["id", "type", "x", "y", ...LOOK.text, "z"]),
   image: Object.freeze(["id", "type", "src", "natural", "x", "y", ...LOOK.image, "z"]),
-  shape: Object.freeze(["id", "type", "rect", ...LOOK.shape, "z"]),
+  shape: Object.freeze(["id", "type", "x", "y", ...LOOK.shape, "z"]),
+  wash: Object.freeze(["id", "type", "rect", ...LOOK.wash, "z"]),
 });
 
 const widthOf = ([a, , , b]) => Math.hypot(a, b);
@@ -72,17 +82,19 @@ const NO_SIZE = Object.freeze({ w: 0, h: 0 });
  */
 export function drawnNode(node, { rect, turn = 0, k, asStored = false, blobs, ...ctx }) {
   const drawn = { id: node.id, type: node.type };
-  for (const field of LOOK[node.type]) if (node[field] !== undefined) drawn[field] = node[field];
+  for (const field of LOOK[kindOf(node)]) if (node[field] !== undefined) drawn[field] = node[field];
   if (!node.place && node.occlusion?.z != null) drawn.z = node.occlusion.z;
-  if (node.type === "shape") return { ...drawn, rect };
+  if (isWash(node)) return { ...drawn, rect };
 
   const { x, y } = node.place ? middleOnTarget(node, ctx) : projectAttached(node, ctx);
   Object.assign(drawn, { x, y });
   if (turn) drawn.rotation = (node.rotation ?? 0) + turn;
   if (node.type === "image") {
-    // A path or a data: URL: what the pictures loaded are kept by.
-    drawn.src = node.src ?? drawnPath(node, blobs);
-    drawn.natural = node.natural ?? NO_SIZE;
+    // A path or a data: URL, with what is done to it (editedPicture.js): what the pictures loaded
+    // are kept by.
+    const look = lookOfPicture(node);
+    drawn.src = editedSrc(node.src ?? drawnPath(node, blobs), look);
+    drawn.natural = seenSizeOf(look, node.natural ?? NO_SIZE);
     if (node.place) drawn.scale = widthOf(ctx.layout.boxes[node.id].matrix);
   }
   if (asStored && !node.place) return drawn;

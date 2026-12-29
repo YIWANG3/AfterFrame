@@ -1,6 +1,6 @@
 // The panel on react-dom, with its tool and the observer of its cells played by the test: the
-// cells asking for their thumbnails, what is rendered again and what isn't, the keys, and what
-// the panel is as a page of the photo's.
+// cells asking for their thumbnails, what is rendered again and what isn't, the keys, and the
+// ways out of the panel.
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -83,7 +83,6 @@ const textOf = (node) => (node.nodeType === 3 ? node.data : node.childNodes.map(
 const all = (node) => (node.nodeType === 3 ? [] : [node, ...node.childNodes.flatMap(all)]);
 const propsOf = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
 const byId = (id) => all(container).find((node) => node.attributes["data-testid"] === id);
-const byTitle = (title) => all(container).find((node) => node.nodeName === "BUTTON" && node.attributes.title === title);
 const press = (node, event = {}) => act(async () => propsOf(node).onClick({ currentTarget: node, ...event }));
 
 let drawn; // the cells rendered, in order
@@ -103,7 +102,7 @@ let scrolledTo;
 let wanting; // how many cells want the LUT's thumbnail, as the hook counts them
 let tool;
 let given; // the panel's props
-const onBack = vi.fn();
+const onDone = vi.fn();
 const requestThumb = vi.fn(() => { wanting += 1; });
 const cancelThumb = vi.fn(() => { wanting -= 1; });
 function toolOf(groups) {
@@ -132,10 +131,10 @@ beforeEach(() => {
   observers = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   [drawn, scrolledTo, wanting] = [[], [], 0];
-  onBack.mockClear();
+  onDone.mockClear();
   requestThumb.mockClear();
   cancelThumb.mockClear();
-  given = { lut: null, base: null, onBack };
+  given = { lut: null, base: null, onDone };
   root = createRoot(container);
 });
 afterEach(async () => {
@@ -287,32 +286,30 @@ describe("the arrow keys", () => {
   });
 });
 
-describe("as a page of the photo's panel", () => {
+describe("as a panel of the editor", () => {
   beforeEach(() => {
     tool = toolOf([packOf([lutOf("a"), lutOf("b")])]);
   });
 
-  it("Escape in the search goes back, but not one an IME has, one held down from before, nor another key", async () => {
+  it("Escape in the search closes it, but not one an IME has, one held down from before, nor another key", async () => {
     await show();
     const typed = (key, { isComposing = false, repeat = false } = {}) => {
       const event = { key, repeat, nativeEvent: { isComposing }, preventDefault: vi.fn() };
       search.props.onKeyDown(event);
-      return [onBack.mock.calls.length, event.preventDefault.mock.calls.length];
+      return [onDone.mock.calls.length, event.preventDefault.mock.calls.length];
     };
     expect([typed("a"), typed("Escape", { isComposing: true }), typed("Escape", { repeat: true }), typed("Escape")])
       .toEqual([[0, 0], [0, 0], [0, 0], [1, 1]]);
   });
 
-  it("has Undo, Redo and the library's folder at its foot, and leaves its title and Add LUTs to the row over it", async () => {
-    const [onUndo, onRedo] = [vi.fn(), vi.fn()];
-    await show({}, { onUndo, onRedo, canUndo: true, canRedo: false });
+  it("has the library's folder and Done at its foot, and leaves its title and Add LUTs to the row over it", async () => {
+    await show({}, { lut: { id: "a", name: "a", strength: 1 } });
     const foot = byId("lut-panel").childNodes.at(-1);
-    expect(all(foot)).toEqual(expect.arrayContaining([byTitle("undo"), byTitle("redo"), byId("lut-library-footer")]));
-    await press(byTitle("undo"));
-    expect([onUndo.mock.calls.length, propsOf(byTitle("undo")).disabled, propsOf(byTitle("redo")).disabled]).toEqual([1, false, true]);
-    await show({}, { canRedo: true });
-    await press(byTitle("redo"));
-    expect(onRedo).toHaveBeenCalledTimes(1);
+    expect(all(foot).filter(({ nodeName }) => nodeName === "BUTTON")).toEqual([byId("lut-library-footer"), byId("panel-done")]);
+    const button = byId("panel-done");
+    await press(button);
+    expect(onDone.mock.calls).toEqual([[button]]);
+    expect(tool.select).not.toHaveBeenCalled(); // the LUT stays on
     expect([byId("lut-add"), textOf(container).includes("title")]).toEqual([undefined, false]);
   });
 

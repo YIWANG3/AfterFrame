@@ -76,7 +76,7 @@ test.afterAll(async () => {
 });
 
 test("the next text starts with the look of the last one styled", async () => {
-  await openEditor("inspect");
+  await openEditor("none");
   const first = await addTextWithButton();
   expect(first.fontFamily).toBe("Plus Jakarta Sans");
   expect(first.shadow).toBe(false);
@@ -106,7 +106,7 @@ test("the next text starts with the look of the last one styled", async () => {
 // an undo past a crop shows other numbers for the same look. That is not a look
 // to remember: 260 would be, after the redo, on the next whole photo.
 test("an undo and a redo past a crop leave the remembered look as it was", async () => {
-  await openEditor("inspect");
+  await openEditor("none");
   const text = await addTextWithButton();
   expect(text.fontSize).toBeCloseTo(130, 0);
   const size = ctx.window.locator('[data-editor-section="Font"] input[type="number"]').first();
@@ -137,7 +137,7 @@ test("an undo and a redo past a crop leave the remembered look as it was", async
   expect((await editorState()).leaves[0].fontSize).toBe(text.fontSize);
   await closeEditor();
 
-  await openEditor("inspect");
+  await openEditor("none");
   const next = await addTextWithButton();
   expect(next.fontSize).toBeCloseTo(130, 0);
   expect(next.fontFamily).toBe("Space Mono");
@@ -157,8 +157,10 @@ test("the collage keeps its canvas and export width", async () => {
 test("the split keeps its panel ratio, the gallery its layout, Settings its tab", async () => {
   await openEditor("split");
   await expect.poll(splitAspect).toBe("3:4");
-  await ctx.window.getByRole("button", { name: "1:1" }).click();
+  const square = ctx.window.locator("[data-editor-panel='split'] [data-aspect='1:1']");
+  await square.click();
   await expect.poll(splitAspect).toBe("1:1");
+  await expect(square).toHaveAttribute("aria-pressed", "true");
   await closeEditor();
 
   await makeRoomForGalleryControls();
@@ -195,7 +197,7 @@ test("after a restart, everything comes back", async () => {
   await ctx.window.keyboard.press("Escape");
   await expect(settingsTabs()).toHaveCount(0);
 
-  await openEditor("inspect");
+  await openEditor("none");
   const text = await addTextWithButton();
   expect(text.fontFamily).toBe("Space Mono");
   expect(text.italic).toBe(true);

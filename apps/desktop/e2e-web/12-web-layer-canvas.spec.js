@@ -82,7 +82,7 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   await page.keyboard.press("e");
   await expect(page.getByText(`Crop ${SIZE.width} × ${SIZE.height}`)).toBeVisible({ timeout: 20_000 });
 
-  await openTool(page, "inspect");
+  await openTool(page, "none");
   const id = "web-words";
   await putLayers(page, [{
     id, type: "text", text: "WEB", anchor: { u: 0.5, v: 0.5 }, rotation: 0, opacity: 100, align: "center",
@@ -106,7 +106,7 @@ test("under StrictMode the stage's one layer canvas draws a text and settles, an
   // Crop takes the layer canvas down; the compositor keeps what it made.
   await openTool(page, "crop");
   await expect(page.locator("canvas[data-layer-canvas]")).toHaveCount(0);
-  await openTool(page, "inspect");
+  await openTool(page, "none");
   await expect.poll(async () => (await settledNode(page, id))?.drawn ?? false, { timeout: 15_000 }).toBe(true);
   expect(await page.locator("canvas[data-layer-canvas]").count(), "layer canvases on the stage").toBe(1);
   expect((await api(page, "getLayerCanvas")).rasters, "pictures made again").toBe(rasters);

@@ -8,7 +8,7 @@ import { geometryFromLegacy, legacyFromGeometry, makeFrames, sharpLattice } from
 import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { isOffBoard } from "../doc/boardLayers";
 import { createBoardLayout } from "../doc/boardLayout";
-import { boardOf, photoOf } from "../doc/commands";
+import { boardOf, photoOf, setNodeFields } from "../doc/commands";
 import { cameraOf } from "../doc/layout";
 import { lutOf } from "../doc/canvasCommands";
 import { photoDoc } from "../doc/photoDoc";
@@ -126,6 +126,20 @@ describe("the main process's save of a plan", () => {
     }
     expect(argsOf(named("layers/lut"), { grade: async (canvas) => canvas })).toBeNull();
     expect(argsOf(named("layers/lut"))).not.toBeNull();
+  });
+
+  // The main process cuts no corners off: the background shows in them.
+  it("is not where the photo has round corners, though nothing is around it", () => {
+    const entry = named("source/changed-bare");
+    const styled = (style) => {
+      const [board] = entry.doc.artboards;
+      const doc = setNodeFields(entry.doc, photoOf(entry.doc).id, { style });
+      expect(boardOf(doc).size).toEqual(board.size);
+      return sharpArgsOf(planOf(entry, doc).plan, { api: API, pixelPath: "/p.jpg" });
+    };
+    expect(styled({ radius: 20 })).toBeNull();
+    // A shadow falls on the margins alone, and there are none.
+    expect(styled({ radius: 0, shadow: 40 })).not.toBeNull();
   });
 
   // R2's question 8: nothing of it is in the file.

@@ -6,7 +6,7 @@
 // All template sizes/insets are fractions of one LAYOUT REFERENCE length
 // (WREF, see layoutRef()), so output is resolution-independent.
 
-import { brandIdForExif, logoHeightFor, pickVariant } from "./frameLogos";
+import { brandIdForExif, lockupGrowth, logoHeightFor, pickVariant } from "./frameLogos";
 import { resolveCanvasPad } from "../imageMath";
 import { mockupById } from "../mockups";
 import { mockupBodyPad, mockupLayout } from "./mockupLayout";
@@ -81,6 +81,8 @@ export function coveredFieldsFromLogoVariants(variants) {
 // keep their SVG colors regardless.
 const NEUTRAL_LOGO_COLORS = new Set([undefined, "#141414", "#f4f4f4", "#ffffff"]);
 function logoColorFor(el, variant, override) {
+  // One the user chose for this logo is over a mark's own.
+  if (el.own && el.color && canTint(variant)) return el.color;
   // User override (黑/白/灰/金) wins — except color-locked marks (Leica) that
   // can't be cleanly re-tinted; those keep their original.
   if (override && !variant?.colorLocked) return override;
@@ -91,6 +93,9 @@ function logoColorFor(el, variant, override) {
   if (!variant?.colorLocked && variant?.color && NEUTRAL_LOGO_COLORS.has(el.color)) return variant.color;
   return base;
 }
+
+/** Whether a mark can be drawn in a colour that is chosen for it. */
+export const canTint = (variant) => !!variant && (!variant.colorLocked || !!variant.oneColor);
 
 /** Return the rotated visual bounds of a logo and optionally keep them inside
  *  the canvas vertically. `scale` and width are output-width fractions; height
@@ -138,15 +143,15 @@ export function collectLogoNeeds(template, exif, registry, geom, logoColor) {
     });
     if (!variant) continue;
     const color = logoColorFor(el, variant, logoColor);
-    const colorLocked = !!variant.colorLocked;
+    const colorLocked = !!variant.colorLocked && !(el.own && el.color && canTint(variant));
     const key = `${brandId}:${variant.id}:${colorLocked ? "orig" : color}`;
     // Prepare at a generous size so the same cached logo stays crisp in both the
     // small thumbnails and the big preview (cache is keyed by color, not size).
-    const heightPx = Math.min(1400, Math.max(320,
+    const heightPx = Math.min(1400, Math.max(Math.round(320 * lockupGrowth(variant)),
       Math.round((el.style?.size || 0.05) * logoHeightFor(variant, el) * (geom?.outH || 1600) * 2.5)));
     needs.push({
       brandId, variant, color, colorLocked, tintableColors: variant.tintableColors,
-      key, heightPx, file: variant.file,
+      key, heightPx, file: variant.file, own: !colorLocked && !!el.own,
       // One of my logos standing in for the brand's (withBrandLogos): its id.
       personal: variant.personal || null,
     });

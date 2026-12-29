@@ -2,7 +2,7 @@
 // stage. The view is never part of the edit: nothing here is saved or undone.
 
 import {
-  canvasActive, CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getOutputView,
+  CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getOutputView, isFramed,
   getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, transformOutputView,
 } from "../imageMath";
 import { clamp } from "../../../utils/math";
@@ -68,10 +68,9 @@ export function movesView(kind) {
 }
 
 // Whether the frame is drawn, and the photo in it: its background, the photo's
-// corners and shadow, the camera. A photo style kept from when there were margins
-// is not drawn without them, as it is not saved.
-export function showsFrame(kind, canvas) {
-  return kind === "artboard" && canvasActive(canvas);
+// corners and shadow, the camera. Round corners alone are enough: the background is behind them.
+export function showsFrame(kind, canvas, style = null) {
+  return kind === "artboard" && isFramed(canvas, style);
 }
 
 // The zoom of the crop tool's view, as the kind goes by it. The output has none but

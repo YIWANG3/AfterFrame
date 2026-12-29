@@ -109,7 +109,8 @@ function overlay() {
     .af-demo-cursor { position: fixed; left: 0; top: 0; z-index: 2147483647; pointer-events: none;
       width: 22px; height: 22px; transition: transform .55s cubic-bezier(.4,.0,.2,1), opacity .3s; }
     .af-demo-cursor.press { scale: .86; }
-    .af-demo-caption { position: fixed; left: 50%; bottom: 18px; translate: -50% 0; z-index: 2147483647;
+    /* Over the editor's add bar. */
+    .af-demo-caption { position: fixed; left: 50%; bottom: 58px; translate: -50% 0; z-index: 2147483647;
       pointer-events: none; padding: 8px 14px; border-radius: 999px; font: 500 13px/1.4 -apple-system, "PingFang SC", system-ui, sans-serif;
       color: #fff; background: rgba(20,20,22,.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       box-shadow: 0 6px 24px rgba(0,0,0,.25); transition: opacity .3s; white-space: nowrap; }
@@ -333,7 +334,7 @@ const byTestId = (id) => () => {
 // A button of the editor's insert bar, once it can be pressed: the photo is there to edit.
 const insertButton = (what) => () => document.querySelector(`[data-testid="insert-${what}"]:not([aria-disabled])`);
 const textPreset = (name) => () => document.querySelector(`[data-text-preset="${name}"]`);
-// The nth of the frame templates: on their page, or in the artboard's panel once one is on.
+// The nth of the frame templates, in the frame's panel.
 const frameTemplate = (n) => () => [...document.querySelectorAll("[data-frame-template] > button")].filter(visible)[n];
 
 // A style card in the repaint panel, by the start of its name.
@@ -347,7 +348,7 @@ async function inRepaint() {
   await addRepaintPhoto();
   await inEditor(REPAINT_STEM);
   await click(byTestId("crop-done"));
-  await click(byTestId("image-repaint"));
+  await click(byTestId("tool-repaint"));
   await waitFor(styleCard("Baroque"));
 }
 
@@ -409,8 +410,8 @@ const peopleOpen = {
 async function inHandwriting() {
   await inLibrary();
   await inEditor(handwritingDemo().photo);
-  await click(insertButton("sticker"));
-  await click(byTestId("sticker-handwriting"));
+  await putText();
+  await click(byTestId("text-handwriting"));
   await waitFor(byTestId("handwriting-text-input"));
 }
 
@@ -552,14 +553,19 @@ async function inEditor(stem) {
   await waitFor(insertButton("text"));
 }
 
-// A text put on the photo and selected, its looks in its panel, not yet the title.
+// A text put on the photo and selected, its panel open. Its words can be typed at once, once
+// they have the focus: left as they are. By the event itself, which the browser doesn't send
+// while its window is not the one in front.
+async function putText() {
+  await click(insertButton("text"));
+  fire(await waitFor(() => document.activeElement?.closest("[data-text-editor]")), FocusEvent, "focusout");
+}
+
+// A text, its looks in its panel, not yet the title.
 async function inText() {
   await inLibrary();
   await inEditor("sample-05");
-  await click(insertButton("text"));
-  // Its words can be typed at once, once they have the focus: left as they are. By the event
-  // itself, which the browser doesn't send while its window is not the one in front.
-  fire(await waitFor(() => document.activeElement?.closest("[data-text-editor]")), FocusEvent, "focusout");
+  await putText();
   await waitFor(textPreset("Dune"));
 }
 
@@ -581,30 +587,25 @@ const addText = {
   },
 };
 
-// A slider in the panel, by its label.
-const sliderOf = (label) => () => {
-  const text = [...document.querySelectorAll("span, div, label")].find((el) => el.children.length === 0 && el.textContent.trim() === label && visible(el));
-  for (let row = text; row && row !== document.body; row = row.parentElement) {
-    const input = row.querySelector('input[type="range"]');
-    if (input) return input;
-  }
-  return null;
+// How deep in the photo the title is, once that has a depth.
+const depthSlider = () => {
+  const row = document.querySelector('[data-testid="depth-position"]');
+  return row && (row.matches("input") ? row : row.querySelector('input[type="range"]'));
 };
 
 // The title on the canvas, the one layer there is before the frame (its wrapper is as
 // large as the photo).
 const titleOnCanvas = () => document.querySelector("[data-editor-layer-wrapper] > div");
 
-// The depth is the photo's, made in its panel; where the title is in it, the title's.
+// The depth is the photo's, made in the title's panel, which has where in it that is.
 const behindSubject = {
   title: t("放到主体后面", "Behind the subject"),
   async run() {
-    await click(() => document.querySelector('[data-layer-row="photo"]'));
-    await click(byText("button", i18n.t("editor:text.depth.generate")));
-    await waitFor(byText("button", i18n.t("editor:text.depth.ready")));
-    await sleep(700);
     await click(titleOnCanvas);
-    await slide(sliderOf(i18n.t("editor:text.depthPosition")), 1);
+    await click(byText("button", i18n.t("editor:text.depth.generate")));
+    await waitFor(byText("button", i18n.t("editor:text.depth.again")));
+    await sleep(700);
+    await slide(depthSlider, 1);
     await sleep(2200);
   },
 };
@@ -612,7 +613,7 @@ const behindSubject = {
 const addFrame = {
   title: t("套一个相框", "Put it in a frame"),
   async run() {
-    await click(insertButton("frame"));
+    await click(byTestId("tool-frame"));
     await sleep(800);
     for (const n of [2, 0]) {
       await click(frameTemplate(n));
@@ -795,7 +796,7 @@ const LENGTHS = {
   tags: [10900, 11260],
   "find-by-list": [12360, 14280],
   collage: [19080, 19080],
-  tools: [25642, 25642],
+  tools: [24402, 24402],
   ai: [11320, 11320],
   people: [19740, 21540],
   handwriting: [13990, 15250],

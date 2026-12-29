@@ -9,13 +9,12 @@ import { patchPhotoStyle } from "../photoStyle";
 import { carriedNodes, turnEdit } from "../state/cropGestures";
 import { resolveTokens } from "../render/frameRender";
 import { newGroupId } from "../textState";
-import { rotateArtboard, setExportScale } from "./artboardCommands";
+import { setExportScale } from "./artboardCommands";
 import { createBoardLayout, layOutColoured } from "./boardLayout";
 import { lutOf, sameEditState, setBackground, setCrop, setFill, setLut, setMargins, setPhotoStyle, setRatio } from "./canvasCommands";
 import { addAttached, boardOf, featherOf, patchPhoto, photoOf, removeNode, setGeometry, setNodeFields, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { componentOf, detachElement, frameOf, patchOverride, restoreAll, restoreElement, setOverride, unitOf, withCameraPad } from "./frameCommands";
-import { resolveArtboard } from "./layout";
 import { deleteNodes } from "./layerCommands";
 import { createEditHistory, sameView } from "./editHistory";
 import { setLook, setWords } from "./fieldCommands";
@@ -31,6 +30,7 @@ import { startGesture, transformed } from "./transformNodes";
 import { adding, carryOver, copiedOf, movedTo, numbersOf, onOutput, onTurned, placedOf, put, settingsOf, withGeometry } from "./testing/edit";
 import { putNodes } from "./testing/givenNodes";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { turnedBoard } from "./testing/turnedBoard";
 
 const S1 = { w: 6048, h: 4024 };
 const PHOTO = { s1: S1, source: { assetId: 1, path: "/a.jpg" } };
@@ -586,7 +586,6 @@ describe("U2's commands", () => {
   beforeAll(() => vi.stubGlobal("document", stubbedDocument()));
   afterAll(() => vi.unstubAllGlobals());
   const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
-  const layoutOf = (doc) => resolveArtboard(doc, ENV);
   beforeEach(() => {
     h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
     open();
@@ -601,7 +600,6 @@ describe("U2's commands", () => {
     ["restoreElement", framed, (doc) => restoreElement(doc, "model")],
     ["restoreAll", framed, restoreAll],
     ["detachElement", framed, (doc) => detachElement(doc, "lens", { env: ENV, seen: layOutColoured(doc, ENV), id: "mine" })],
-    ["rotateArtboard", () => {}, (doc) => rotateArtboard(doc, layoutOf(doc))],
     ["setExportScale", () => {}, (doc) => setExportScale(doc, { mode: "long-edge", px: 2048 })],
     ["setOcclusion", () => {}, (doc) => setOcclusion(doc, "a", 0.4)],
   ])("%s is one step, which Undo takes back", (_name, before, make) => {
@@ -619,9 +617,7 @@ describe("U2's commands", () => {
     expect([h.index, h.live.doc]).toEqual([at + 1, made]);
   });
 
-  it("there and back is not Edited: turned twice, the size back to the photo's own, in front again", () => {
-    h.command((doc) => rotateArtboard(doc, layoutOf(doc)));
-    h.command((doc) => rotateArtboard(doc, layoutOf(doc)));
+  it("there and back is not Edited: the size back to the photo's own, in front again", () => {
     h.command((doc) => setExportScale(doc, { mode: "long-edge", px: 2048 }));
     h.command((doc) => setExportScale(doc, { mode: "native" }));
     h.command((doc) => setOcclusion(doc, "a", 0.4));
@@ -1467,7 +1463,7 @@ describe("a change on its way", () => {
 
   it("is none for the inner border slid out and back, and there is no step and nothing edited", () => {
     const index = h.index;
-    for (const photo of [{ innerBorderWidth: 12 }, { innerBorderWidth: 40 }, patchPhotoStyle({ innerBorderWidth: 40 }, { innerBorderWidth: 0 })]) {
+    for (const photo of [{ innerBorderWidth: 12 }, { innerBorderWidth: 40 }, patchPhotoStyle({ innerBorderWidth: 40 }, { innerBorderWidths: { top: 0, right: 0, bottom: 0, left: 0 } })]) {
       h.apply(styled(photo));
     }
     h.record(styled(null));
@@ -1876,7 +1872,7 @@ describe("what follows the photo's shape", () => {
   });
 
   it("is the photo's own ratio turned, of the photo and the margins there are", () => {
-    h.command((doc) => rotateArtboard(doc, h.layoutOf(doc)));
+    h.command((doc) => turnedBoard(doc, h.layoutOf));
     expect(size().aspect).toEqual({ w: 1, h: 6048 / 4024 });
     h.record(withGeometry(HALF));
     expect(size().aspect).toEqual({ w: 1, h: 6048 / 2012 });

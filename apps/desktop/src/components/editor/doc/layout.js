@@ -6,7 +6,7 @@
 //
 // Every length is in R. The artboard is the plane (0, 0) to (size.w, size.h).
 
-import { LEAST, walkNodes } from "../../../../shared/editDocument.mjs";
+import { DEFAULT_GEOMETRY, LEAST, isWash, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
 import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
 import { mockupById, resolveMockupSpec } from "../mockups";
@@ -46,7 +46,7 @@ const ratioOf = ({ w, h }) => w / h;
 
 /** How wide to its height a picture is seen that is itself of the shape `size` { w, h }: as
  *  its node has it turned and cropped. */
-export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry, { s1: soundSize(size) }).s3);
+export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry ?? DEFAULT_GEOMETRY, { s1: soundSize(size) }).s3);
 
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
@@ -175,7 +175,7 @@ export const isNativeScale = ({ mode, k }) => mode === "native" || (mode === "fa
  * nothing is capped. Not to the last bit: the very size typed in (a margin of 0.1 on a
  * 3000 px photo is 3400) is a little short of it in R. A factor is not capped: only an
  * agent writes one. In R, as near as R tells it: where the photo's pixels are known, the
- * save, the header and the artboard's row go by render/renderPlan.js savedScaleOf, which
+ * save and the header go by render/renderPlan.js savedScaleOf, which
  * tells it in whole pixels, as the artboard's export sizes are held to it.
  */
 export function effectiveScale(scale, size, native) {
@@ -188,7 +188,7 @@ export function effectiveScale(scale, size, native) {
 /** The export's px to the R by its scale ({ mode, px, k }), of an artboard `size` (in R):
  *  a width or a long edge in px, else of the photo's own px to the R (`native`, null where
  *  it is not known), times k; never more than that for a width or a long edge
- *  (effectiveScale). The artboard row's size goes by it too (layers/exportSize). */
+ *  (effectiveScale). The header's size goes by it too (layers/exportSize). */
 export function exportPxPerR(scale, size, native) {
   const { mode, px, k } = effectiveScale(scale, size, native);
   if (mode === "width") return px / size.w;
@@ -313,7 +313,7 @@ function layOut(board, layout, context) {
 
   function attachedBox(node, frames) {
     const shown = projectAttached(node, { frames, toTarget: frames.M("S3", "A"), target: { w: 1, h: 1 } });
-    if (node.type !== "shape") return boxAbout(shown, sizeOf(shown), shown.rotation);
+    if (!isWash(node)) return boxAbout(shown, sizeOf(shown), shown.rotation);
     const { x, y, width: w, height: h } = shown.rect;
     return boxAbout({ x: x + w / 2, y: y + h / 2 }, { w, h }, shown.rotation);
   }
@@ -381,7 +381,8 @@ function layOut(board, layout, context) {
   }
 
   const BOX_OF = new Map([
-    ["image", imageBox], ["text", (node, parent) => placedBox(withWords(node), parent)], ["shape", (_node, parent) => boxOfRect(parent)],
+    ["image", imageBox], ["text", (node, parent) => placedBox(withWords(node), parent)],
+    ["shape", (node, parent) => (isWash(node) ? boxOfRect(parent) : placedBox(node, parent))],
     ["group", groupBox], ["instance", instanceBox],
   ]);
   function layOutAll(nodes, parent) {

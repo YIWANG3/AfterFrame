@@ -15,7 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, lacks, openTool } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, lacks, openTool, wideStage, layersPanelAsLaunched } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
 const { addTextLayer, atPhoto, command, mockupOf, nodeIn, putLayers } = require("./helpers/document");
 
@@ -87,7 +87,7 @@ async function drawn() {
 
 // These and the photo, and nothing of a template's own.
 async function show(...layers) {
-  await openTool(window, "inspect");
+  await openTool(window, "none");
   await drawn();
   const elements = (await state()).leaves.filter(({ kind }) => kind === "element");
   await command(window, "deleteNodes", elements.map(({ id }) => id));
@@ -99,7 +99,7 @@ async function show(...layers) {
 // The editor, fresh on the photo, with the test's field and the sticker.
 async function fresh({ depth = field, layers = [sticker()] } = {}) {
   if (await hook("getEditorOpen")) await closeEditor(window);
-  await openEditorOn(window, FIX, "inspect");
+  await openEditorOn(window, FIX, "none");
   if (depth) await hook("loadTestDepth", depth);
   await show(...layers);
 }
@@ -229,10 +229,12 @@ async function check(name) {
 
 // ── Edits, as a user makes them ──────────────────────────────────────────────
 
+// The photo's: with a picture selected, Crop is of that.
 async function inCrop(edit) {
+  await hook("selectLayers", []);
   await openTool(window, "crop");
   await edit();
-  await openTool(window, "inspect");
+  await openTool(window, "none");
   await drawn();
 }
 
@@ -390,7 +392,7 @@ const FRAMES = [
     await expect.poll(async () => (await state()).board.size.pad.bottom).toBe(0.35);
   }],
   ["bar-id", async () => {
-    await openTool(window, "artboard");
+    await openTool(window, "frame");
     await hook("applyFramePreset", "bar-id");
     await expect.poll(async () => (await state()).board.size.pad.bottom).toBeGreaterThan(0.1);
   }],
@@ -400,12 +402,12 @@ const FRAMES = [
     await expect.poll(async () => (await state()).board.size.aspect).toBe("1:1");
   }],
   ["a camera's screen", async () => {
-    await openTool(window, "artboard");
+    await openTool(window, "frame");
     await hook("applyFramePreset", "camera-screen-plain");
     await expect.poll(async () => mockupOf(await state())?.layout).toBe("screen");
   }],
   ["a camera above the photo", async () => {
-    await openTool(window, "artboard");
+    await openTool(window, "frame");
     await hook("applyFramePreset", "camera-screen-stack-plain");
     await expect.poll(async () => mockupOf(await state())?.layout).toBe("stack");
   }],
@@ -449,7 +451,7 @@ test("the frame's own text is never hidden", async () => {
   if (await hook("getEditorOpen")) await closeEditor(window);
   const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
     .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon EOS R6 Mark II
-  await openEditorOn(window, row, "artboard");
+  await openEditorOn(window, row, "frame");
   await hook("applyFramePreset", "bar-id");
   await expect.poll(async () => (await state()).leaves.some((l) => l.kind !== "attached" && l.text === "Canon EOS R6 Mark II")).toBe(true);
   await inCrop(() => turn(1));
@@ -501,7 +503,7 @@ test("undo and redo take the mask along", async () => {
 test("a template's thumbnail hides the layer where the photo is near, mirrored as the photo is", async () => {
   await fresh();
   await inCrop(flipH);
-  await openTool(window, "artboard");
+  await openTool(window, "frame");
   const thumb = window.locator('[data-frame-template="overlay-exif"] img');
   await expect(thumb).toHaveCount(1, { timeout: 30_000 });
   // Fractions of the thumbnail, which overlay-exif fills with the photo, above its scrim and
@@ -530,10 +532,13 @@ test("a resized window and a zoomed crop: the screen and the file still agree", 
   const win = await app.browserWindow(window);
   const size = await win.evaluate((w) => w.getSize());
   const minimum = await win.evaluate((w) => w.getMinimumSize());
+  // The width says how large the photo is in a small window with the layers panel open, whatever
+  // its height.
+  await wideStage(window);
+  await drawn();
   try {
     const before = (await state()).outputContentRect.width;
-    // The CI display can clamp growth to its work area: shrink instead, and by enough that
-    // the height says how large the photo is, in a window where the width did.
+    // The CI display can clamp growth to its work area: shrink instead.
     await win.evaluate((w, [width, height]) => {
       w.setMinimumSize(800, 480);
       w.setSize(width, height - 204);
@@ -551,6 +556,7 @@ test("a resized window and a zoomed crop: the screen and the file still agree", 
   } finally {
     await win.evaluate((w, [to, min]) => { w.setMinimumSize(...min); w.setSize(...to); }, [size, minimum]);
     await win.dispose();
+    await layersPanelAsLaunched(window);
   }
   // Zoomed in under the crop box.
   await inCrop(async () => {
@@ -566,18 +572,23 @@ test("a resized window and a zoomed crop: the screen and the file still agree", 
 test.describe("with the depth section (macOS)", () => {
   test.skip(process.platform !== "darwin" || lacks("depth"), "the panel has no depth section here (electron/capabilities.js)");
 
-  const generate = () => window.getByRole("button", { name: /Generate scene depth/i });
-  const ready = () => window.getByRole("button", { name: /Depth ready/i });
+  // One button: it makes the photo's depth, says so meanwhile, and then makes it again.
+  const depthButton = (says) => window.locator('[data-editor-panel="layer"]').getByTestId("depth-make").filter({ hasText: says });
+  const generate = () => depthButton(/^Generate$/);
+  const ready = () => depthButton(/^Regenerate$/);
   const inferring = () => window.getByText(/Inferring depth/i);
   const layerMask = () => hook("getLayerMask", LAYER);
-  // The depth section is the photo's, in Properties' panel of it.
-  const toDepth = () => hook("openTool", "image");
+  // The depth is the photo's, in the panel of what can go behind something in it.
+  const toDepth = async () => {
+    await hook("selectLayers", [LAYER]);
+    await openTool(window, "inspect");
+  };
 
   test("the soft edge is as wide on a turned photo, and goes the photo's way", async () => {
     await fresh({ depth: ramp });
     for (const [soft, turns] of [[8, 0], [30, 0], [30, 1]]) {
       await toDepth();
-      const slider = window.getByRole("slider", { name: "Soft", exact: true });
+      const slider = window.getByTestId("depth-feather");
       await slider.evaluate((el, value) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(value));
         el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -600,8 +611,10 @@ test.describe("with the depth section (macOS)", () => {
     }
   });
 
+  // It is on the stage while the panel it is asked for in is open. The layer of it is hidden, so
+  // that neither it nor its handles are over the map.
   test("the depth map lies on the photo", async () => {
-    await fresh({ layers: [] });
+    await fresh({ layers: [sticker({ visible: false })] });
     await inCrop(async () => {
       await turn(1);
       await flipH();
@@ -610,10 +623,13 @@ test.describe("with the depth section (macOS)", () => {
     await toDepth();
     await window.getByText(/Show depth map/i).click();
     await expect(window.locator("[data-depth-map]")).toBeVisible();
-    // Another panel of Properties keeps it: the photo let go of, the artboard's.
+    // Gone with that panel, and there again with it.
     await hook("selectLayers", []);
-    await expect.poll(async () => (await state()).panel).toBe("artboard");
+    await expect.poll(async () => (await state()).panel).toBe(null);
+    await expect(window.locator("[data-depth-map]")).toHaveCount(0);
+    await toDepth();
     await expect(window.locator("[data-depth-map]")).toBeVisible();
+    await drawn();
     const s = await state();
     const points = gridOf(showsIn(s.outputContentRect, s));
     expect(points.length).toBeGreaterThan(20);
@@ -622,13 +638,12 @@ test.describe("with the depth section (macOS)", () => {
       const shown = await captureComposed(app, window);
       return wrongAt(points, (fx, fy) => shown(fx, fy)[0] < 128);
     }, { timeout: 15_000 }).toEqual([]);
-    await toDepth();
     await window.getByText(/Show depth map/i).click();
     await expect(window.locator("[data-depth-map]")).toHaveCount(0);
   });
 
   test("with margins the depth map stays on the photo: the margins keep their colour", async () => {
-    await fresh({ layers: [] });
+    await fresh({ layers: [sticker({ visible: false })] });
     await hook("openTool", "artboard");
     await hook("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
@@ -659,7 +674,6 @@ test.describe("with the depth section (macOS)", () => {
         .map(([fx, fy]) => `the margin at ${fx.toFixed(2)},${fy.toFixed(2)}: ${shown(fx, fy)}`);
       return [...offColour, ...wrongAt(onPhoto, (fx, fy) => shown(fx, fy)[0] < 128)];
     }, { timeout: 15_000 }).toEqual([]);
-    await toDepth();
     await window.getByText(/Show depth map/i).click();
     await expect(window.locator("[data-depth-map]")).toHaveCount(0);
   });
@@ -722,7 +736,7 @@ test.describe("with the depth section (macOS)", () => {
     await expect.poll(() => app.evaluate(() => globalThis.__depthGate.inferring)).toBe(1);
 
     await closeEditor(window);
-    await openEditorOn(window, FIX_B, "inspect");
+    await openEditorOn(window, FIX_B, "none");
     await show(sticker());
     await toDepth();
     await expect(generate()).toBeVisible();
@@ -736,7 +750,7 @@ test.describe("with the depth section (macOS)", () => {
 
     // It is there on the photo it was for.
     await closeEditor(window);
-    await openEditorOn(window, FIX, "inspect");
+    await openEditorOn(window, FIX, "none");
     await show(sticker());
     await toDepth();
     await expect(ready()).toBeVisible();
@@ -769,7 +783,7 @@ test.describe("with the depth section (macOS)", () => {
       await fresh({ depth: null });
       await expect.poll(() => window.evaluate(() => window.__heldFields.length)).toBeGreaterThan(0);
       await closeEditor(window);
-      await openEditorOn(window, FIX_B, "inspect");
+      await openEditorOn(window, FIX_B, "none");
       await show(sticker());
       await toDepth();
       await expect(generate()).toBeVisible();

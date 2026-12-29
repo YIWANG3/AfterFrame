@@ -97,7 +97,9 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
   await page.keyboard.press("e");
   await pickTool(page, "repaint");
   await isSeen(RED);
-  await expect(rows).toHaveText(["OriginalIn use", /^Repaint \w+ \d+, /]);
+  await expect(rows).toHaveText(["Original", /^Repaint \w+ \d+, /]);
+  await expect(rows.nth(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "false");
   expect(errors).toEqual([]);
 });
 
@@ -107,7 +109,7 @@ test("a repaint that runs on after the editor was closed has a card and a row in
   const card = page.getByTestId("job-dock-card");
   await page.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
-  await expect(page.locator("[data-editor-panel='repaint']").getByText("Generating")).toBeVisible();
+  await expect(page.locator("[data-editor-panel='repaint']").getByRole("button", { name: /^Generating/ })).toBeVisible();
   await callIn(page)("closeEditor");
   await expect(card).toContainText("AI Repaint");
   await expect(card.getByRole("button")).toHaveCount(0);

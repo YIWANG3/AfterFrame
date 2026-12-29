@@ -1,23 +1,20 @@
-// The artboard, in its own panel: its ratio (null: the photo's) and a button that turns it the
-// other way round, the margins around the photo (four scrub inputs with a link: linked moves
-// all four together, an asymmetric margin unlinks them), the background (a colour, a
-// gradient, or made from the photo: its colours or a blur of it), the size it is exported at,
-// and Split, which has the stage to itself. Margins are fractions of the photo's short edge; a
-// scrub, or a drag of a slider or in the colour picker, is live, and one step when it is let
-// go of.
+// How the photo lies in its frame, in the frame's panel: the ratio of the whole (null: the
+// photo's), the margins around the photo (EdgeInputs.jsx), and the background (a colour, a
+// gradient, or made from the photo: its colours or a blur of it). Margins are fractions of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
+// and one step when it is let go of.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link2, Link2Off, RectangleHorizontal, RectangleVertical } from "lucide-react";
-import { Chip, NumberInput, SliderRow } from "../../../../ui";
+import AspectChoice from "../../../AspectChoice";
+import { SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { backgroundMode, isOfPhoto } from "../../doc/canvasCommands";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
-import { CANVAS_ASPECTS, aspectWords } from "../../imageMath";
-import { SegGroup } from "../../text/controls";
-import ToolRow from "../../inspect/ToolRow";
+import { CANVAS_ASPECTS, aspectRatioOf } from "../../imageMath";
+import EdgeInputs from "./EdgeInputs";
+import Swatch from "./Swatch";
 import { EDGES } from "./edges";
 
 const toPct = (v) => Math.round((v || 0) * 100);
@@ -25,49 +22,19 @@ const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity
 const SWATCHES = [["white", "#ffffff"], ["black", "#000000"], ["lightGray", "#f2f2f2"]];
 // Backgrounds made from the photo itself, in the order the row shows them.
 const PHOTO_BGS = ["palette", "blur"];
-
-// The long edges the export size offers besides the photo's own and one typed in.
-const EXPORT_EDGES = [2048, 4096];
-// The least long edge one typed in can be.
-const LEAST_EDGE = 256;
-
-/** Which of the export size's chips a scale (board.export.scale) is: "native", a long edge
- *  of EXPORT_EDGES ("2048"), or "custom" for any other: one typed in, or an agent's width
- *  or factor. */
-export function exportChoiceOf(scale) {
-  if (!scale || scale.mode === "native") return "native";
-  return scale.mode === "long-edge" && EXPORT_EDGES.includes(scale.px) ? String(scale.px) : "custom";
-}
+const named = (aspect) => CANVAS_ASPECTS.find((key) => Math.abs(aspectRatioOf(key) / aspectRatioOf(aspect) - 1) < 0.002) ?? null;
 
 export default function ArtboardSection({
   // The artboard's own (doc/commands.js boardOf): its size, of which the margins and the ratio
   // are here, and its background.
   size, onPad, onPadCommit, onAspect, fill = null, onFill, onFillCommit, palette = null, paletteNow,
-  // Which ratio cell the artboard is, and whether the other way round (orientationOf); null:
-  // by its ratio alone. `landscape`: wider than tall, which the button turns upright.
-  // `rotateLocked`: a camera is around the photo, which its own Holding turns.
-  orientation = null, landscape = false, onRotate, rotateLocked = false,
-  // The export's scale as it is asked (board.export.scale), the size it is saved at ("3000
-  // × 2000") and that size's long edge, and the long edge it is never larger than
-  // (exportLimitOf); null where not known.
-  exportScale = null, exportSize = null, exportEdge = null, exportLimit = null, onExportScale,
-  // Split opened from here (丙 15), given the button pressed. `canOpen`: whether the edit has
-  // begun, before which the row is greyed.
-  onSplit, canOpen,
+  // Which of the ratios it is (artboardCommands.orientationOf); null: by its words alone.
+  orientation = null,
 }) {
   const { t } = useTranslation("editor");
-  const [linked, setLinked] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
-  // The scale (as JSON) the Custom chip was opened on, its box shown before anything is
-  // typed in it; none once a size is chosen, and closed by itself once the scale is another.
-  const [typingOn, setTypingOn] = useState(null);
   const swatchRef = useRef(null);
-  const { pad: p, aspect } = size;
-  // An asymmetric pad (e.g. a bottom-bar preset) auto-unlinks the edges —
-  // otherwise the first linked edit would flatten the preset's layout to a
-  // uniform border.
-  const edgesEqual = (p.top || 0) === (p.right || 0) && (p.top || 0) === (p.bottom || 0) && (p.top || 0) === (p.left || 0);
-  useEffect(() => { if (!edgesEqual) setLinked(false); }, [edgesEqual]);
+  const { aspect } = size;
   const bgMode = backgroundMode(fill) === "gradient" ? "gradient" : "solid";
   const photoBg = isOfPhoto(fill) ? fill.mode : null;
   const bgColor = fill?.color || "#ffffff";
@@ -76,88 +43,29 @@ export default function ArtboardSection({
   const { kind: _kind, from: _from, mode: _mode, ...kept } = fill ?? {};
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(fill && !photoBg ? fill : { kind: "solid", color: bgColor });
-  // A ratio the other way round lights the cell it is the other way of.
-  const lit = (key) => (orientation ? orientation.cell === (key || "photo") : aspectWords(aspect) === key);
-  const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
-
-  const scaleKey = JSON.stringify(exportScale ?? null);
-  const typing = typingOn === scaleKey;
-  const chosen = typing ? "custom" : exportChoiceOf(exportScale);
-  const chooseScale = (scale) => {
-    setTypingOn(null);
-    onExportScale(scale);
-  };
+  // The photo's own the other way round, in numbers, is an older edit's: that ratio's then, if it has one.
+  const isTurned = !orientation || orientation.inverted;
+  const lit = !isTurned ? orientation.cell : aspect == null ? "photo" : named(aspect);
 
   return (
     <div className="flex flex-col gap-3.5" data-frame-canvas="true">
       {onAspect && (
-        <div className="flex items-center gap-2" data-frame-aspect="true">
-          <span className="min-w-[48px] text-[10px] text-muted2">{t("border.aspect")}</span>
-          <SegGroup
-            // The cells are as wide as their words need, and share what is left: of one
-            // width, "Photo" had no room beside it.
-            className="min-w-0 flex-1 [&>button]:flex-auto [&>button]:px-1"
-            options={[null, ...CANVAS_ASPECTS].map((key) => ({
-              key: key || "photo",
-              label: key || t("border.aspectPhoto"),
-              active: lit(key),
-              onClick: () => onAspect(key),
-            }))}
+        <div data-frame-aspect="true">
+          <div className="mb-1.5 text-[10px] text-muted2">{t("overlay.aspectRatio")}</div>
+          <AspectChoice
+            label={t("overlay.aspectRatio")}
+            options={[{ key: "photo", label: t("border.aspectPhoto") }, ...CANVAS_ASPECTS.map((key) => ({ key }))]}
+            value={lit}
+            onPick={(key) => onAspect(key === "photo" ? null : key)}
           />
-          {onRotate && (
-            // Not dimmed past taking the pointer: its title says why it can't be pressed.
-            <button
-              type="button"
-              data-testid="artboard-rotate"
-              aria-label={t("artboard.rotate")}
-              title={rotateLocked ? t("artboard.rotateCamera") : t("artboard.rotate")}
-              aria-pressed={!!orientation?.inverted}
-              disabled={rotateLocked}
-              onClick={onRotate}
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors disabled:cursor-default disabled:opacity-40 ${
-                orientation?.inverted
-                  ? "border-[rgb(var(--accent-color)/0.5)] bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]"
-                  : "border-border/60 text-muted enabled:hover:bg-hover enabled:hover:text-text"
-              }`}
-            >
-              <TurnIcon className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       )}
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between text-[10px] text-muted2">
-          <span>{t("border.margin")}</span>
-          <button
-            type="button"
-            title={linked ? t("border.linked") : t("border.unlinked")}
-            aria-pressed={linked}
-            onClick={() => setLinked((v) => !v)}
-            className={`flex h-5 w-5 items-center justify-center rounded transition ${linked ? "bg-[rgb(var(--accent-color)/0.16)] text-[rgb(var(--accent-color))]" : "text-muted2 hover:bg-hover hover:text-text"}`}
-          >
-            {linked ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-        <div role="group" aria-label={t("border.margin")} className="flex items-center justify-between gap-1">
-          {EDGES.map(([edge, Icon]) => (
-            <div key={edge} className="flex items-center gap-1" title={t(`border.${edge}`)}>
-              <Icon className="h-3 w-3 shrink-0 text-muted2" />
-              <NumberInput
-                drag
-                className="w-9"
-                ariaLabel={t(`border.${edge}`)}
-                min={0} max={100}
-                value={toPct(p[edge])}
-                onChange={(v) => {
-                  const f = v / 100;
-                  onPad(linked ? { top: f, right: f, bottom: f, left: f } : { [edge]: f });
-                }}
-                onCommit={onPadCommit}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
+      <EdgeInputs
+        label={t("border.margin")}
+        values={Object.fromEntries(EDGES.map(([edge]) => [edge, toPct(size.pad[edge])]))}
+        onChange={(patch) => onPad(Object.fromEntries(Object.entries(patch).map(([edge, v]) => [edge, v / 100])))}
+        onCommit={onPadCommit}
+      />
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2">
@@ -165,18 +73,7 @@ export default function ArtboardSection({
           <div className="flex items-center gap-1.5">
             {SWATCHES.map(([name, c]) => {
               const isOn = !photoBg && bgMode === "solid" && bgColor.toLowerCase() === c;
-              return (
-                <button
-                  key={c} type="button" data-bg-color={c}
-                  aria-label={t(`border.bg.${name}`)}
-                  aria-pressed={isOn}
-                  onClick={() => onFill({ kind: "solid", color: c })}
-                  className={`h-[18px] w-[18px] rounded-full border transition ${
-                    isOn ? "border-[rgb(var(--accent-color))] ring-1 ring-[rgb(var(--accent-color))]" : "border-border/70 hover:border-muted"
-                  }`}
-                  style={{ background: c }}
-                />
-              );
+              return <Swatch key={c} color={c} isOn={isOn} label={t(`border.bg.${name}`)} data-bg-color={c} onClick={() => onFill({ kind: "solid", color: c })} />;
             })}
             <button
               ref={swatchRef} type="button" title={t("text.editColor")}
@@ -250,57 +147,6 @@ export default function ArtboardSection({
           testId="frame-bg-blur"
         />
       )}
-
-      {onExportScale && (
-        <div className="flex flex-col gap-1.5" data-export="true">
-          <div className="flex items-center justify-between text-[10px] text-muted2">
-            <span>{t("artboard.export")}</span>
-            {exportSize && <span className="tabular-nums" data-export-pixels="true">{exportSize}</span>}
-          </div>
-          <div className="grid grid-cols-2 gap-1">
-            <Chip variant="option" on={chosen === "native"} aria-pressed={chosen === "native"} data-export-size="native" onClick={() => chooseScale({ mode: "native" })}>
-              {t("artboard.exportNative")}
-            </Chip>
-            {EXPORT_EDGES.map((px) => {
-              const on = chosen === String(px);
-              // Past the photo's own size it would be that size: not offered, but the one
-              // chosen stays as it is, the size it comes to beside it.
-              const larger = exportLimit != null && px > exportLimit && exportChoiceOf(exportScale) !== String(px);
-              return (
-                <Chip
-                  key={px} variant="option" on={on} aria-pressed={on} data-export-size={px}
-                  disabled={larger} title={larger ? t("artboard.exportLarger") : undefined}
-                  onClick={() => chooseScale({ mode: "long-edge", px })}
-                >
-                  {t("artboard.exportLongEdge", { px })}
-                </Chip>
-              );
-            })}
-            <Chip variant="option" on={chosen === "custom"} aria-pressed={chosen === "custom"} data-export-size="custom" onClick={() => setTypingOn(chosen === "custom" ? typingOn : scaleKey)}>
-              {t("artboard.exportCustom")}
-            </Chip>
-          </div>
-          {chosen === "custom" && (
-            <NumberInput
-              testId="export-px"
-              ariaLabel={t("artboard.exportCustom")}
-              className="w-16"
-              suffix="px"
-              // Opened by its chip, it is typed in at once; shown for a size there is, it waits.
-              autoFocus={typing}
-              min={Math.min(LEAST_EDGE, exportLimit ?? LEAST_EDGE)}
-              max={exportLimit ?? undefined}
-              value={exportEdge ?? exportScale?.px ?? null}
-              onCommit={(value) => {
-                const px = Math.round(value);
-                if (px >= 1) chooseScale({ mode: "long-edge", px });
-              }}
-            />
-          )}
-        </div>
-      )}
-
-      <ToolRow testId="artboard-split" label={t("overlay.tools.split")} onOpen={onSplit} locked={!canOpen} />
     </div>
   );
 }

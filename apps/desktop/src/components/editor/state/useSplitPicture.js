@@ -35,6 +35,7 @@ import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { docEquals } from "../../../../shared/editDocument.mjs";
 import { backgroundMode, lutOf } from "../doc/canvasCommands";
 import { patchBoard, photoOf } from "../doc/commands";
+import { lutsOfPictures } from "../doc/pictureEdits";
 import { sliceInputsOf } from "../doc/slices";
 import { loadMockupImage } from "../mockups";
 import { blockToS1 } from "../render/blockDecode";
@@ -137,7 +138,8 @@ const gradedOf = ({ content, rect = null }) => ({ content, rect });
  *   preview, source: the photo's preview and its full-size picture
  *   env: depth (the photo's field, or null), grade (the LUT tool's grader: lut → the save's
  *     step, or null), lutVersion (id → the version of the LUT's file, useLutTool's
- *     versionOf), pictures (drawLayers.layerDrawer), blobs, measure, pictureSize; palette: a
+ *     versionOf), pictures (drawLayers.layerDrawer; another of them for each drawing: what is
+ *     made of the pictures for one goes with it), blobs, measure, pictureSize; palette: a
  *     palette background's colours { key, ready, get() }, the window view's (丙 9), used
  *     where nothing is graded; roi: the window's last raster (useRoiRaster's `kept`);
  *     decodeBlock: blockDecode.decodeBlock where blocks are decoded off the main thread,
@@ -224,11 +226,14 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
   const lutKey = lutNow && lutNow.strength > 0 && grader
     ? `${lutNow.id}:${lutVersion?.(lutNow.id) ?? "?"}@${lutNow.strength}`
     : null;
+  // And of which version of its file each LUT of the pictures added to it is.
+  const pictureLuts = useMemo(() => (bare ? lutsOfPictures(bare) : []), [bare]);
+  const picturesKey = pictureLuts.map((id) => `${id}:${lutVersion?.(id) ?? "?"}`).join("|");
   const usesPalette = !!bare && backgroundMode(bare.artboards[0]?.fill) === "palette";
   const shownPalette = usesPalette && !lutKey ? palette : null;
   const key = useMemo(
-    () => (bare && layout && long ? { bare, layout, long, preview, source, depth, grader, pictures, palette: shownPalette, lutKey } : null),
-    [bare, layout, long, preview, source, depth, grader, pictures, shownPalette, lutKey],
+    () => (bare && layout && long ? { bare, layout, long, preview, source, depth, grader, pictures, palette: shownPalette, lutKey, picturesKey } : null),
+    [bare, layout, long, preview, source, depth, grader, pictures, shownPalette, lutKey, picturesKey],
   );
 
   useEffect(() => {
@@ -264,7 +269,7 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       const previewPicture = key.preview ? {
         base: key.preview, graded: null, toS1: affine.scale(s1.w / key.preview.width, s1.h / key.preview.height),
       } : null;
-      const res = { depth: key.depth, pictures: key.pictures, mockupImage, blobs, trace: null };
+      const res = { depth: key.depth, pictures: key.pictures.another?.() ?? key.pictures, mockupImage, blobs, trace: null };
       // Its colours are read in a worker; the key changes as they come. Under a LUT there
       // are none: the background is of the picture's own (composeArtboard samples it).
       if (key.palette?.ready === false) return;

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup } from "../../../../shared/editDocument.mjs";
 import { hookHost } from "../../../testing/hookHost";
 import { boardOf, photoOf, setNodeFields } from "../doc/commands";
+import { newShape } from "../doc/newNodes";
 import { gathered, placeIn } from "../doc/nodeTree";
 import { margins, opened, put } from "../doc/testing/edit";
 import { stubbedDocument } from "../doc/testing/todaysFrame";
@@ -51,18 +52,20 @@ it("what is selected is copied, of every kind, and what is pasted is of that kin
     { ...WASH_LOOK, id: "w", type: "shape", shape: "wash", name: "Dusk", edge: "bottom", coverage: 0.4, color: "#123456", opacity: 70 },
     words("left", { anchor: MIDDLE }),
   ]);
-  copy("t", "s", "w");
+  put(h, [{ ...newShape({ shape: "star" }, { id: "star", width: 300 }), anchor: MIDDLE }]);
+  copy("t", "s", "w", "star");
   const { index } = h;
   paste();
   expect(h.index).toBe(index + 1);
-  expect(onPhoto().map(({ type }) => type)).toEqual(["text", "image", "shape", "text", "text", "image", "shape"]);
-  const [ofText, ofPicture, ofWash] = onPhoto().slice(-3);
+  expect(onPhoto().map(({ type }) => type)).toEqual(["text", "image", "shape", "text", "shape", "text", "image", "shape", "shape"]);
+  const [ofText, ofPicture, ofWash, ofStar] = onPhoto().slice(-4);
   expect(ofText).toMatchObject({ id: expect.stringMatching(/^text-\d+$/), anchor: { u: 0.52, v: 0.52 }, text: "t", fontSize: 120 });
   expect(ofPicture).toMatchObject({ id: expect.stringMatching(/^sticker-\d+$/), source: { kind: "file", path: "/l/cat.png" }, natural: { w: 9, h: 6 }, name: "cat", scale: 0.2 });
   expect(ofPicture.anchor).toEqual({ u: expect.closeTo(0.32, 9), v: expect.closeTo(0.42, 9) });
   expect(ofWash.id).toMatch(/^overlay-\d+$/);
   expect({ ...ofWash, id: "w" }).toEqual(nodeOf("w"));
-  expect(selected()).toEqual([ofText.id, ofPicture.id, ofWash.id]);
+  expect(ofStar).toMatchObject({ id: expect.stringMatching(/^shape-\d+$/), shape: "star" });
+  expect(selected()).toEqual([ofText.id, ofPicture.id, ofWash.id, ofStar.id]);
 });
 
 it("it is pasted with nothing selected too, on the side it is a copy of", () => {

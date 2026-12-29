@@ -6,6 +6,7 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createImageLayer } from "../../../../shared/editDocument.mjs";
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { componentFromBuiltin } from "../doc/components";
 import { resolveArtboard } from "../doc/layout";
@@ -14,6 +15,8 @@ import { framed } from "../doc/testing/boardEdit";
 import { ENV, S1, having, opened as openedPhoto } from "../doc/testing/edit";
 import { EXIF } from "../doc/testing/todaysFrame";
 import { photoOf } from "../doc/commands";
+import { attachNode } from "../doc/newNodes";
+import { setPictureLut } from "../doc/pictureEdits";
 import { blockToS1 } from "../render/blockDecode";
 import { drawOrder, imageOf, planDocument } from "../render/renderPlan";
 import { noteDrawnWhole } from "../render/roiRaster";
@@ -436,6 +439,29 @@ describe("when it is drawn", () => {
     await show(live());
     expect(cuts).toHaveLength(3);
     expect(grade).toHaveBeenLastCalledWith(expect.objectContaining({ strength: 0.8 }));
+  });
+
+  // What a drawing has of them is graded at their full size: it is let go of with the drawing.
+  it("has the pictures on the photo by the version of their LUT's file, made for each drawing by itself", async () => {
+    let version = 1;
+    const another = vi.fn(() => ({ of: another.mock.calls.length }));
+    const prepare = vi.fn(async () => ({ assets: true }));
+    const cat = createImageLayer({ id: "cat", source: { kind: "file", path: "/cat.png" }, natural: { w: 9, h: 6 }, anchor: { u: 0.5, v: 0.5 }, scale: 0.4 });
+    h.command((doc) => setPictureLut(attachNode(doc, cat), "cat", { id: "a", name: "A", strength: 0.5 }));
+    const env = { ...props.env, prepare, pictures: { another }, lutVersion: () => version };
+    await show({ ...live(), env });
+    await show({ ...live(), env: { ...env, lutVersion: () => version } });
+    expect(draws).toHaveLength(1);
+    version = 2;
+    await show({ ...live(), env: { ...env, lutVersion: () => version } });
+    expect([draws.length, hook.status]).toEqual([2, "ready"]);
+    expect(prepare.mock.calls.map(([, res]) => res.pictures)).toEqual([{ of: 1 }, { of: 2 }]);
+    // At no strength it is drawn with none.
+    h.command((doc) => setPictureLut(doc, "cat", { id: "a", name: "A", strength: 0 }));
+    await show(live());
+    version = 3;
+    await show({ ...live(), env: { ...env, lutVersion: () => version } });
+    expect(draws).toHaveLength(3);
   });
 
   // Where there is no step to grade with (no LUT tool) it is as the save is without one.

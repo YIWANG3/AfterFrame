@@ -9,8 +9,10 @@
 // insets (0.05 of 1.5 × the short edge). Everything is in output pixels
 // (frameUserTemplates.outputGeometry).
 
+import { isWash } from "../../../shared/editDocument.mjs";
 import { LOGO_SCALE } from "./render/frameLogos";
 import { parseCssColor } from "./render/canvasHelpers";
+import { shapeSize } from "./shapes";
 
 const INSET = 0.075; // of the short edge: the built-in bars' 0.05 × 1.5
 const IN_BAND = 0.4 * LOGO_SCALE; // of the band's height, on the marks' scale
@@ -28,7 +30,7 @@ export function bandEdge(pad) {
   return p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
 }
 
-/** The rectangles the texts and pictures on the photo cover, in output px, as if none were
+/** The rectangles the texts, pictures and shapes on the photo cover, in output px, as if none were
  *  turned and none of the bold ones wider. `nodes`: each with its place `x`, `y` and its sizes
  *  on the photo as it is turned (doc/newNodes.js seenAttached). A wash covers nothing a logo
  *  would collide with. `measure(text, font)` gives a text's width. */
@@ -36,7 +38,7 @@ export function layerBoxes(nodes, geom, measure) {
   const g = geom;
   const boxes = [];
   for (const node of nodes) {
-    if (node.type === "shape") continue;
+    if (isWash(node)) continue;
     const cx = node.x * g.fullW - g.cropX + g.left;
     const cy = node.y * g.fullH - g.cropY + g.top;
     let w;
@@ -44,6 +46,9 @@ export function layerBoxes(nodes, geom, measure) {
     if (node.type === "image") {
       w = (node.scale ?? 0.4) * g.fullW;
       h = node.natural?.w && node.natural.h ? (w * node.natural.h) / node.natural.w : w;
+    } else if (node.type === "shape") {
+      ({ w, h } = shapeSize(node));
+      [w, h] = [w, h].map((size) => (size * g.fullW) / TEXT_SIZE_BASIS);
     } else {
       const fontPx = ((node.fontSize ?? 0) * g.fullW) / TEXT_SIZE_BASIS;
       const text = String(node.text ?? "");
@@ -88,10 +93,11 @@ function slide({ from, left, right, cy, width, height, occupied, gap }) {
  * @param {object} args.geom      outputGeometry() of the photo being edited
  * @param {object} args.pad       canvas margins (short-edge fractions)
  * @param {number} args.aspect    the logo's width / height
+ * @param {number} [args.growth]  how much taller than others it is (frameLogos.lockupGrowth)
  * @param {Array}  [args.occupied] layerBoxes() of what is already there
  * @returns {{ cx: number, cy: number, width: number, height: number, region: "bottom"|"top"|"photo" }}
  */
-export function placeLogo({ geom, pad, aspect, occupied = [] }) {
+export function placeLogo({ geom, pad, aspect, growth = 1, occupied = [] }) {
   const g = geom;
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
   const inset = INSET * g.short;
@@ -102,7 +108,7 @@ export function placeLogo({ geom, pad, aspect, occupied = [] }) {
     const band = edge === "bottom"
       ? { y: g.top + g.contentH, h: p.bottom * g.short }
       : { y: 0, h: p.top * g.short };
-    let height = band.h * IN_BAND;
+    let height = band.h * Math.min(0.8, IN_BAND * growth);
     let width = height * aspect;
     if (width > g.outW * MAX_BAND_WIDTH) {
       width = g.outW * MAX_BAND_WIDTH;
@@ -114,7 +120,7 @@ export function placeLogo({ geom, pad, aspect, occupied = [] }) {
     return { ...spot, width, height, region: edge };
   }
 
-  let height = CORNER * g.short;
+  let height = CORNER * growth * g.short;
   let width = height * aspect;
   if (width > g.contentW * MAX_CORNER_WIDTH) {
     width = g.contentW * MAX_CORNER_WIDTH;

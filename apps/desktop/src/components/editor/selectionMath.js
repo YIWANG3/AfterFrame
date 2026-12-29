@@ -65,3 +65,58 @@ export function snapAxis(center, half, targets, thresh) {
   }
   return best;
 }
+
+// [x, y] turned by `deg`.
+const turnedBy = ([x, y], deg) => affine.apply(affine.rotateDeg(deg), [x, y]);
+
+/**
+ * What a handle of a shape's own box makes of it, as doc/transformNodes.js takes a move but for
+ * `dx` and `dy`, px here: how many times as wide and as high it is, and how far its middle goes for
+ * the side across from the handle to stay where it is.
+ * @param {{ w, h, rotation }} box  as it was pressed, px, before it is turned
+ * @param {[number, number]} side  which handle: -1, 0 or 1 across and down
+ * @param {[number, number]} by  how far the pointer has gone, px
+ * @param {object} how
+ *   keepsShape: it is as many times as wide as it is high
+ *   aboutMiddle: its middle stays, and both sides move
+ *   least: no side of it is made shorter than this, px
+ */
+export function boxDrag({ w, h, rotation = 0 }, [sx, sy], by, { keepsShape = false, aboutMiddle = false, least = 1 } = {}) {
+  const [x, y] = turnedBy(by, -rotation).map((v) => (aboutMiddle ? 2 * v : v));
+  const sized = (size, side, along) => (side && size > 0 ? Math.max(Math.min(least, size), size + side * along) / size : 1);
+  let [kw, kh] = [sized(w, sx, x), sized(h, sy, y)];
+  if (keepsShape) {
+    const grown = sx && sy ? boxScale([sx * w + x, sy * h + y], [sx * w, sy * h], [0, 0]) : sx ? kw : kh;
+    const shorter = Math.min(w, h);
+    kw = Math.max(grown, Math.min(1, shorter > 0 ? least / shorter : 0));
+    kh = kw;
+  }
+  const [dx, dy] = aboutMiddle ? [0, 0] : turnedBy([(sx * (kw - 1) * w) / 2, (sy * (kh - 1) * h) / 2], rotation);
+  return { kw, kh, dx, dy };
+}
+
+const LINE_SNAP = 45;
+
+/**
+ * What one end of a line taken `by` px makes of it, the other end staying: as boxDrag's, `kw` how
+ * many times as long, `turn` by how many degrees. `end`: 1 for the one it goes to, -1 for the one
+ * it comes from. snaps: it lies at a whole 45°.
+ */
+export function endDrag({ w, rotation = 0 }, end, by, { snaps = false, least = 1 } = {}) {
+  const half = turnedBy([(end * w) / 2, 0], rotation);
+  const fixed = half.map((v) => -v);
+  const way = half.map((v, i) => v + by[i] - fixed[i]);
+  // Along the line, from the end it comes from.
+  let angle = (Math.atan2(end * way[1], end * way[0]) * 180) / Math.PI;
+  let length = Math.hypot(...way);
+  if (snaps) {
+    const to = Math.round(angle / LINE_SNAP) * LINE_SNAP;
+    length *= Math.cos(((angle - to) * Math.PI) / 180);
+    angle = to;
+  } else angle = snapAngle(angle, 1);
+  length = Math.max(least, length);
+  const [mx, my] = turnedBy([(end * length) / 2, 0], angle);
+  // The way round that is the shorter.
+  const turn = ((((angle - rotation) % 360) + 540) % 360) - 180;
+  return { kw: w > 0 ? length / w : 1, turn, dx: fixed[0] + mx, dy: fixed[1] + my };
+}

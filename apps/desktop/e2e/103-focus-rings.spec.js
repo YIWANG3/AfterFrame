@@ -6,7 +6,7 @@
 // a ring.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, closeEditor, galleryCards, insert, insertText, openTool } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, closeEditor, galleryCards, insertText, pickTool } = require("./helpers/app");
 
 test.describe("Keyboard focus", () => {
   let app, window, userDataDir;
@@ -50,16 +50,15 @@ test.describe("Keyboard focus", () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
     await openEditorOn(window, row);
 
-    // The insert bar: clicked, then a key that does nothing to the photo.
-    await insert(window, "frame");
-    await expect(window.locator('[data-editor-panel="frames"] [data-frame-template]').first()).toBeVisible();
+    // The rail: clicked, then a key that does nothing to the photo.
+    await pickTool(window, "frame");
+    await expect(window.locator('[data-editor-panel="frame"] [data-frame-template]').first()).toBeVisible();
     await expect.poll(async () => (await focus()).onBody).toBe(true);
     await window.keyboard.press("ArrowRight");
     expect((await focus()).anyVisible).toBe(false);
 
-    // A template of the artboard's panel, clicked, then Space held and let go (the hand tool). Left
+    // A template of the frame's panel, clicked, then Space held and let go (the hand tool). Left
     // focused, the button would take the Space as a second press.
-    await openTool(window, "artboard");
     const template = window.locator("[data-frame-templates] [data-frame-template] > button").nth(1);
     await template.evaluate((el) => {
       window.__templateClicks = 0;
@@ -101,7 +100,7 @@ test.describe("Keyboard focus", () => {
 
   test("a clicked layer row draws no ring, and an arrow after it nudges the layer", async () => {
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
-    await openEditorOn(window, row, "inspect");
+    await openEditorOn(window, row, "none");
     const state = () => window.evaluate(() => window.__afterframeTest.getState());
     await window.evaluate(() => window.__afterframeTest.setLayersPanel(true));
     try {

@@ -19,7 +19,7 @@ const dataUrl = (bytes) => `data:image/png;base64,${bytes.toString("base64")}`;
 const assetOf = (bytes, ext = "png") => ({ kind: "asset", sha1: sha1(bytes), ext });
 
 // A library, a folder of the user's, one that is nobody's business, and what the app has.
-async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {}) {
+async function setup(t, { transcodeToJpeg = async () => null, hasDb = true, platform = process.platform } = {}) {
   t.mock.method(console, "warn", () => {});
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "af-edit-assets-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
@@ -60,7 +60,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg,
     getUserDataPath: () => userData,
-    dialogs, t: () => (key) => key,
+    dialogs, platform, nativeBin: dir, t: () => (key) => key,
   });
   const doc = structuredClone(EXAMPLES.framed);
   doc.sources.s1 = { ...doc.sources.s1, path: photo, fingerprint: null, orientation: 1 };
@@ -369,6 +369,28 @@ test("a LUT whose file was replaced since is stored with the hash of what the pi
   assert.equal(lutOf(stored).hash, "a".repeat(40));
 });
 
+test("the LUT of a picture added to the photo is stored with its hash too, and found by it once it was moved", async (t) => {
+  const { services, stored, call, add, doc, put } = await setup(t);
+  const [item] = findNode(doc, "photo").node.adjustments;
+  const source = { kind: "file", path: put("photos/star.png", await picture("red")) };
+  const graded = (id) => [{ ...item, lut: { ...item.lut, id, name: id, hash: null } }];
+  for (const [id, lut] of [["one", "warm"], ["two", "warm"], ["three", "cold"]]) add(id, { source, adjustments: graded(lut) });
+  const asked = [];
+  services.luts = { read: async (id) => { asked.push(id); return { hash: sha1(`the file of ${id}`) }; } };
+  // The window knows what it graded two of them by; of the rest it is the file as it is.
+  const request = { doc, sources: { s1: {} }, lutHashes: { warm: "a".repeat(40) } };
+  const { doc: ready } = await call("prepare-edit-recipe", request);
+  const hashes = (of) => ["photo", "one", "two", "three"].map((id) => findNode(of, id).node.adjustments[0].lut.hash);
+  assert.deepEqual(hashes(ready), [sha1(`the file of ${item.lut.id}`), "a".repeat(40), "a".repeat(40), sha1("the file of cold")]);
+  assert.deepEqual(asked.sort(), ["cold", item.lut.id].sort());
+
+  const file = { format: "jpeg", quality: 92, width: 8, height: 6, fingerprint: { size: 1, mtimeMs: 1, quick: "0".repeat(40) } };
+  stored.text = JSON.stringify(createRecipe({ doc: ready, file }));
+  services.luts = { read: async (id) => ({ hash: id === "warm" ? null : sha1(`the file of ${id}`) }), idOfHash: async (hash) => (hash === "a".repeat(40) ? "moved" : null) };
+  const answer = await call("get-edit-recipe", "out1");
+  assert.deepEqual([answer.lut.state, findNode(answer.doc, "two").node.adjustments[0].lut.id], ["same", "moved"]);
+});
+
 // It is drawn from there and saved from there: what the user sees is what is kept.
 test("a picture chosen for the artboard is the library's from then on, whatever becomes of its file", async (t) => {
   const { dir, put, add, prepare, call, picking, keptFiles } = await setup(t);
@@ -391,12 +413,24 @@ test("a picture chosen for the artboard is the library's from then on, whatever 
   const [options] = picking.asked;
   assert.equal(options.title, "dialog.layerImageTitle");
   assert.deepEqual(options.properties, ["openFile"]);
-  assert.deepEqual(options.filters[0].extensions, ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif",
-    ...(process.platform === "darwin" ? ["jxl"] : [])]);
   // The dialog opens the next time where it was used last.
   assert.deepEqual([options.defaultPath, picking.asked[1].defaultPath], [undefined, path.join(dir, "private")]);
   picking.filePaths = [];
   assert.equal(await call("pick-layer-image"), null);
+});
+
+test("a JPEG XL can be chosen where the computer decodes it, on macOS 14 and later", async (t) => {
+  const release = t.mock.method(os, "release", () => "23.0.0");
+  const offered = async (platform, version) => {
+    release.mock.mockImplementation(() => version);
+    const { call, picking } = await setup(t, { platform });
+    await call("pick-layer-image");
+    return picking.asked[0].filters[0].extensions;
+  };
+  const all = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
+  assert.deepEqual(await offered("darwin", "23.0.0"), [...all, "jxl"]);
+  assert.deepEqual(await offered("darwin", "22.6.0"), all);
+  assert.deepEqual(await offered("win32", "10.0.26100"), all);
 });
 
 test("a picture chosen is what media:// shows of a HEIC; one that can't be read has a name and no path", async (t) => {

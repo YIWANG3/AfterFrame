@@ -45,7 +45,7 @@
       "pictures_other": "有 {{count}} 张图片找不到了。",
       "lutMissing": "这个 LUT 找不到了。",
       "lutChanged": "这个 LUT 的文件换过。",
-      "depth": "这次编辑的景深算不出来，清除景深以后才能保存。",
+      "depth": "这次编辑的场景深度算不出来，清除以后才能保存。",
       "fonts": "这台电脑没有字体 {{names}}。"
     },
     "version": {
@@ -136,7 +136,6 @@
     "failed": "切图导出失败",
     "notReady": "还有资源没加载完，没有导出。请稍后再试。",
     "reveal": "在 Finder 中显示",
-    "custom": "自定义",
     "customWidth": "自定义比例宽",
     "customHeight": "自定义比例高",
     "subfolder": "创建子目录",
@@ -180,9 +179,8 @@
     "size": "大小",
     "transform": "变换",
     "depthPosition": "深度位置",
-    "reset": "重置",
     "clear": "清除",
-    "noStickers": "还没有贴纸。选中照片，点「抠出主体」。",
+    "noStickers": "还没有贴纸。用右边的「抠图」抠一个。",
     "linkTopBottom": "链接上/下",
     "unlinkTopBottom": "取消链接上/下",
     "linkLeftRight": "链接左/右",
@@ -199,16 +197,14 @@
     },
     "depth": {
       "title": "场景深度",
-      "generate": "生成场景深度",
+      "generate": "生成",
+      "again": "重新生成",
+      "position": "位置",
       "inferring": "正在推断深度…",
-      "ready": "深度就绪，重新生成",
       "photoChanged": "照片文件在磁盘上变了，请关闭编辑器重新打开再生成深度。",
       "showMap": "显示深度图",
-      "model": "深度模型高级设置",
       "customModel": "自定义",
-      "selectModel": "选择 CoreML 深度模型",
-      "modelBundled": "内置",
-      "modelCustom": "自定义文件…"
+      "modelBundled": "内置"
     },
     "underline": "下划线",
     "strikethrough": "删除线",
@@ -240,11 +236,9 @@
     "hint": "滚动缩放 · 拖动平移 · Esc 关闭"
   },
   "border": {
-    "title": "边框",
     "margin": "边距",
     "linked": "四边联动，拖任意一边全部变",
     "unlinked": "四边单独调整",
-    "aspect": "比例",
     "aspectPhoto": "原图",
     "background": "底色",
     "bg": {
@@ -259,14 +253,6 @@
     "shadow": "阴影",
     "innerBorder": "内边框",
     "innerBorderColor": "内边框颜色",
-    "innerBorderSide": {
-      "top": "上侧内边框",
-      "bottom": "下侧内边框",
-      "left": "左侧内边框",
-      "right": "右侧内边框"
-    },
-    "presets": "预设",
-    "clear": "清除",
     "collapse": "收起",
     "expand": "展开",
     "top": "上",
@@ -285,6 +271,7 @@
     "templateSaved": "已存为模板",
     "templateSkipped": "{{count}} 个图层只有像素或是你的文件，没有存进模板",
     "templateOnPhoto": "{{count}} 个图层在照片上，没有存进模板。先「从照片分离」再存就会留下",
+    "templateUngraded": "{{count}} 张图片存进模板时不带 LUT",
     "templateFailed": "模板没能保存",
     "placeLogo": "放进边框",
     "dropLogo": "松开，导入为我的 logo",
@@ -386,9 +373,8 @@
   },
   "frame": {
     "templates": "模板",
-    "canvas": "画板",
-    "add": "加到边框里",
-    "info": "照片信息",
+    "canvas": "版面",
+    "info": "信息",
     "freeText": "文字",
     "newText": "文字",
     "placeCameraLogo": "放进边框",
@@ -397,8 +383,6 @@
     "logoNone": "无",
     "cameraLogos": "相机 logo",
     "customLogos": "自定义",
-    "levelBrand": "品牌",
-    "levelModel": "机型",
     "brandLogoFor": "{{name}} 的品牌 logo，所有机型都用",
     "modelLogoFor": "{{name}} 的机型 logo，只这个机型用",
     "followBrand": "跟随品牌",
@@ -406,11 +390,16 @@
     "uploadCustomHint": "上传签名、工作室标志等 SVG 或 PNG，可以一次选多张，所有照片都能用",
     "uploadCamera": "上传",
     "uploadCameraHint": "上传 SVG 或 PNG，作为这台相机的 logo",
-    "yours": "我的模板"
+    "title": "边框",
+    "back": "回到边框",
+    "none": "无",
+    "all": "全部",
+    "myLogo": "我的 logo",
+    "remove": "去掉{{name}}",
+    "style": "{{name}}的样式",
+    "templateName": "模板名"
   },
   "artboard": {
-    "rotate": "转横竖",
-    "rotateCamera": "机模用「方向」转",
     "export": "导出尺寸",
     "exportNative": "原尺寸",
     "exportLongEdge": "长边 {{px}}",
@@ -424,7 +413,6 @@
   },
   "image": {
     "lut": "LUT",
-    "lutNone": "无",
     "cutOut": "抠出主体",
     "unavailable": "不可用",
     "repainting": "重绘中…",
@@ -443,27 +431,24 @@
         "notInLibrary": "不在图库",
         "changed": "换过"
       }
-    },
-    "styleNeedsFrame": "照片外面要有边距、比例或机模",
-    "styleNeedsMargin": "照片外面要有边距"
+    }
   },
   "instance": {
-    "changed": "改过 {{count}} 项",
-    "removed": "已删掉 {{count}} 项",
-    "restoreAll": "全部恢复",
+    "restoreAll": "恢复模板原样",
     "restore": "恢复",
     "restoreNone": "没改过",
     "detach": "分离",
     "detachScrim": "蒙层不能分离",
     "detachLogo": "照片上的 logo 不能分离",
     "detachNotReady": "还没排好",
-    "switch": "换模板",
     "restoreField": "恢复{{field}}"
   },
   "layers": {
     "title": "图层",
     "artboard": "画板",
     "photo": "照片",
+    "mainPhoto": "主照片",
+    "mainPhotoHint": "主照片：画板的大小跟着它，固定在最底下",
     "names": {
       "empty": "空",
       "logo": "logo",
@@ -486,7 +471,8 @@
       "depth": "深度",
       "lut": "LUT",
       "z": "深度位置 {{value}}%",
-      "changed": "改过"
+      "changed": "改过",
+      "main": "主"
     },
     "menu": {
       "rename": "改名",
@@ -514,19 +500,40 @@
         "camera": "相机边框不能编组，也不能分离",
         "deep": "组不能再套了"
       }
-    }
+    },
+    "selected": "{{count}} 个图层"
   },
   "insert": {
-    "label": "插入",
+    "label": "添加",
     "text": "文字",
-    "frame": "边框",
     "sticker": "贴纸",
     "image": "图片",
     "shape": "形状",
     "imageFailed": "这张图片读不出来",
     "imageNotKept": "这张图片存不进图库"
   },
-  "panel": {
-    "back": "返回"
+  "rail": {
+    "label": "照片工具",
+    "crop": "裁剪",
+    "frame": "边框",
+    "lut": "LUT",
+    "cutout": "抠图",
+    "repaint": "重绘",
+    "split": "切图"
+  },
+  "shape": {
+    "rect": "矩形",
+    "ellipse": "椭圆",
+    "triangle": "三角形",
+    "polygon": "多边形",
+    "star": "星形",
+    "line": "直线",
+    "arrow": "箭头",
+    "wash": "蒙层",
+    "appearance": "外观",
+    "cornerRadius": "圆角",
+    "sides": "边数",
+    "points": "角数",
+    "inner": "内径 %"
   }
 }

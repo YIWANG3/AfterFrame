@@ -1,5 +1,5 @@
 {
-  "_note": "A brand = a set of variants. Drop files into <brand>/ subdir, then add to that brand's variants[]. file paths are relative to this dir. accent = approximate brand color for the optional dot/wordmark. colorLocked:true = keep original colors, do NOT tint (e.g. Leica red dot, Nikon yellow badge). See README.md / TRADEMARKS.md. match: the first needle found in the lowercased 'make model' wins, so specific needles come first; a needle mapped to null is no brand (FUJITSU is not Fujifilm). Brands tagged lens are matched on the lens fields, not here. h: the logo's height as a fraction of the template slot's size, at most frameLogos.logoHeightFactor(ink aspect) / ink fill (a test checks it): wordmarks 0.383, wider than 5.5:1 shorter by sqrt(5.5 / aspect), square marks 0.578; set lower by eye for a light or bold mark (Sony's α, DJI). ink: {fill, aspect} only for an SVG with padding around its ink (fill = ink height / SVG height), or a lockup, whose name line is sized as the wordmark (Luna Ultra). See README.md.",
+  "_note": "A brand = a set of variants. Drop files into <brand>/ subdir, then add to that brand's variants[]. file paths are relative to this dir. accent = approximate brand color for the optional dot/wordmark. colorLocked:true = keep original colors, do NOT tint (e.g. Leica red dot, Nikon yellow badge). See README.md / TRADEMARKS.md. match: the first needle found in the lowercased 'make model' wins, so specific needles come first; a needle mapped to null is no brand (FUJITSU is not Fujifilm). Brands tagged lens are matched on the lens fields, not here. h: the logo's height as a fraction of the template slot's size, at most frameLogos.logoHeightFactor(ink aspect) / ink fill (a test checks it): wordmarks 0.383, wider than 5.5:1 shorter by sqrt(5.5 / aspect), square marks 0.578; set lower by eye for a light or bold mark (Sony's α, DJI). ink: {fill, aspect} only for an SVG with padding around its ink (fill = ink height / SVG height), or a lockup, whose name line is sized as the wordmark (Luna Ultra). picked: the height it has beside the brand's others where the user picks it for one of them, in place of h (a wide wordmark or a lockup is too small to read at h where a template was made for the symbol). oneColor:true: a colorLocked mark that can be drawn all in one colour the user chooses. See README.md.",
   "logos": [
     {
       "id": "hasselblad",
@@ -23,6 +23,7 @@
           "file": "hasselblad/wordmark.svg",
           "aspect": 10.58,
           "h": 0.276,
+          "picked": 0.38,
           "ink": { "fill": 0.802, "aspect": 13.04 }
         },
         {
@@ -32,7 +33,9 @@
           "file": "hasselblad/christmas.svg",
           "aspect": 1.718,
           "h": 0.519,
-          "colorLocked": true
+          "picked": 1.9,
+          "colorLocked": true,
+          "oneColor": true
         }
       ]
     },

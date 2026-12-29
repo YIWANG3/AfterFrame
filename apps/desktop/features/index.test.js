@@ -30,7 +30,7 @@ describe("features/index.js", () => {
     for (const row of layerSources) expect(row.Page.$$typeof, row.id).toBe(Symbol.for("react.lazy"));
   });
 
-  it("has the pages of the photo's panel, each a feature's, and no other", () => {
+  it("has the editor's pages of the photo, each a feature's, and no other", () => {
     expect(editorToolFeatures.map((r) => r.key).sort()).toEqual([...PHOTO_PAGES].sort());
   });
 });

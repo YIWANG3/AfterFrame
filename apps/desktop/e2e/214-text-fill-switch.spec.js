@@ -110,7 +110,7 @@ test.beforeAll(async () => {
   ).toBeTruthy();
 });
 
-test.beforeEach(() => openEditorOn(page(), photo, "inspect"));
+test.beforeEach(() => openEditorOn(page(), photo, "none"));
 
 test.afterEach(async () => {
   await expectSoundDocument(page());
@@ -180,8 +180,8 @@ test("a gradient's fill goes off and on too, and a shadow is then the outline's 
   await step(() => switchOf("Fill").click());
   expect(await redOnStage(id), "filled again").toBeGreaterThan(200);
   // Riso: near white letters and a red shadow of theirs, no stroke. With the fill off nothing is
-  // drawn, so nothing casts one. (The shadow, 5 px of 1920 to the side, shows 213 red px in a
-  // window of 1024 x 684 at dpr 1, 304 with the layers panel open at dpr 2.)
+  // drawn, so nothing casts one. (The shadow, 5 px of 1920 to the side, shows a couple of
+  // hundred red px in a window of 1024 x 684 at dpr 1.)
   await step(() => page().locator("button").filter({ has: page().locator("span", { hasText: /^Riso$/ }) }).click());
   expect(await redOnStage(id), "Riso").toBeGreaterThan(100);
   await step(() => switchOf("Fill").click());

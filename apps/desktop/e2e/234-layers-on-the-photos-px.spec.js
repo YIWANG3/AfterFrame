@@ -133,7 +133,7 @@ for (const [what, kept, angle, at] of [
 ]) {
   const PART = { ...at, width: 300, height: 200 };
   test(`a picture of a part of a ${what} is over that part where the window has the photo off the screen's px`, async () => {
-    await openEditorOn(page(), path.join(dir, "waves.png"), "inspect");
+    await openEditorOn(page(), path.join(dir, "waves.png"), "none");
     await call("putLayers", [{
       id: "same", type: "image", src: `data:image/png;base64,${(await pictureOf(PART, angle)).toString("base64")}`,
       natural: { w: PART.width, h: PART.height }, scale: PART.width / W,
@@ -149,7 +149,7 @@ for (const [what, kept, angle, at] of [
     await call("loadDocument", doc);
     // Through Crop and back, which fits the view to it.
     await openTool(page(), "crop");
-    await openTool(page(), "inspect");
+    await openTool(page(), "none");
     const off = await sizeToHalfPx(kept, angle, PART.width);
 
     await expect.poll(async () => (await call("getLayerCanvas")).nodes.map(({ drawn }) => drawn)).toEqual([true]);

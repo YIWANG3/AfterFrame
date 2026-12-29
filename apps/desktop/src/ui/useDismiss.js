@@ -17,10 +17,12 @@ import { Z } from "./zIndex";
 // close the popover 0.2 ms after opening it (#70). Events older than the
 // listener are ignored.
 //
+// `isOwn`: the popover is a part of the view it is opened in (ui/layerStack.js).
+//
 // `onClose` and `refs` are read through refs: callers pass an inline closure
 // or an inline `[panelRef, buttonRef]` array and the listeners are not
 // re-attached (nor the opened-at stamp reset) on every render.
-export default function useDismiss(refs, onClose, { escape = true, enabled = true, z = Z.popover } = {}) {
+export default function useDismiss(refs, onClose, { escape = true, enabled = true, isOwn = false, z = Z.popover } = {}) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const refsRef = useRef(refs);
@@ -31,6 +33,7 @@ export default function useDismiss(refs, onClose, { escape = true, enabled = tru
   });
   const layer = useLayer(enabled, {
     kind: "popover",
+    isOwn,
     z,
     onEscape: escape ? (e) => onCloseRef.current?.(e) : null,
     contains: inside,

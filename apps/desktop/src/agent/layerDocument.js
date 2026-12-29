@@ -6,7 +6,7 @@
 
 import api from "../api";
 import { fullSizeParallelism, gradeCanvas } from "../../features/lut/renderer/lut/lutPool";
-import { walkNodes } from "../../shared/editDocument.mjs";
+import { PROCESS_VERSION, walkNodes } from "../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeometry.mjs";
 import { isAnyBehind, mapPictures } from "../../shared/editRecipe.mjs";
 import { exifOf, logoImage, logoNeed, naturalSize } from "../components/editor/doc/bindings";
@@ -14,9 +14,11 @@ import { createBlobStore } from "../components/editor/doc/blobStore";
 import { lutOf } from "../components/editor/doc/canvasCommands";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
 import { isShownIn, leavesOn } from "../components/editor/doc/nodeTree";
-import { logoRefOfPicture, pictureRef } from "../components/editor/doc/pictures";
+import { processOfPicture } from "../components/editor/doc/pictureEdits";
+import { drawnPath, logoRefOfPicture, pictureRef } from "../components/editor/doc/pictures";
 import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
+import { EditedPicture, editedSrc, lookOfPicture } from "../components/editor/render/editedPicture";
 import { logoHeightFactor } from "../components/editor/render/frameLogos";
 import { previewContent } from "../components/editor/render/renderContent";
 import { pictureCutOf } from "../components/editor/render/renderPlan";
@@ -43,6 +45,17 @@ function withTextDefaults(doc) {
     const left = Object.fromEntries(Object.entries(TEXT_DEFAULTS).filter(([field]) => node[field] === undefined));
     return Object.keys(left).length ? setNodeFields(next, node.id, left) : next;
   }, doc);
+}
+
+const isAdded = ({ type, source }) => type === "image" && source.kind !== "source";
+
+// A picture that is cropped, graded or rounded says which version of those fields it is of
+// (doc/pictureEdits.js), whoever put them there: an app that draws none of them opens the file
+// to look at, and not as if it did.
+function withProcesses(doc) {
+  const edited = [];
+  walkNodes(doc, (node) => { if (isAdded(node) && processOfPicture(node) !== PROCESS_VERSION) edited.push(node); });
+  return edited.reduce((next, node) => setNodeFields(next, node.id, { process: processOfPicture(node) }), doc);
 }
 
 const ratioOf = ({ w, h }) => (w / h).toFixed(3);
@@ -81,6 +94,18 @@ async function depthFor(doc, { pixelPath, size, needsDepth }) {
 function loadersWith(pictures, { logos, blobs }) {
   const loaders = frameLoaders({ logos: async () => logos, blobs: () => blobs });
   return { ...loaders, stickers: async (source) => pictures.get(source.path) ?? loaders.stickers(source) };
+}
+
+// Those of them that are cropped, graded or rounded, by what they are drawn by (editedPicture.js):
+// of the same loaded pictures.
+function editedPictures(doc, pictures, blobs) {
+  const edited = new Map();
+  walkNodes(doc, (node) => {
+    const look = isAdded(node) ? lookOfPicture(node) : null;
+    const path = look && drawnPath(node, blobs);
+    if (pictures.has(path)) edited.set(editedSrc(path, look), new EditedPicture(pictures.get(path), look, async () => true));
+  });
+  return edited;
 }
 
 // The LUT's file as it is now, as the editor's save grades with it (useLutTool's grader).
@@ -166,7 +191,7 @@ function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, 
 export async function readyToSave(doc, payload, { picture, loadImage, profile = {}, logos = null, limit }) {
   const { pixelPath, originPath = pixelPath, metadataPath = originPath, exifItem, madeOnExif, savePath, quality, needsDepth = true } = payload;
   const { width: w, height: h } = getSourceDimensions(picture);
-  let own = withTextDefaults(onPicture(doc, { w, h }));
+  let own = withProcesses(withTextDefaults(onPicture(doc, { w, h })));
   const photo = photoOf(own);
   const { sid } = photo.source;
   // Each picture once before it is laid out: there, one that fails counts as come.
@@ -198,7 +223,7 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
         sources: { [sid]: { picture, pixelPath, version: null } },
         depth,
         blobs,
-        pictures: layerDrawer(new Map([...pictures, ...frame.pictures])),
+        pictures: layerDrawer(new Map([...pictures, ...frame.pictures, ...editedPictures(own, pictures, blobs)])),
         grade: grader,
         measure,
         pictureSize,

@@ -21,6 +21,7 @@ import {
 import RepaintVersions from "./RepaintVersions";
 import { useRepaintJob } from "./useRepaintJob";
 import { versionRows } from "./versionRows";
+import AspectChoice from "../../../src/components/AspectChoice";
 import { Button, Checkbox, Modal, Select, SliderRow, TextArea, TextInput } from "../../../src/ui";
 import cx from "../../../src/ui/cx";
 import { fileName, localFileUrl } from "../../../src/utils/format";
@@ -41,10 +42,10 @@ const REFERENCE_PROMPT =
 const ASPECT_OPTIONS = [
   { value: "auto", label: "Auto" },
   { value: "1:1", label: "1:1" },
-  { value: "4:3", label: "4:3" },
   { value: "3:4", label: "3:4" },
-  { value: "16:9", label: "16:9" },
+  { value: "4:3", label: "4:3" },
   { value: "9:16", label: "9:16" },
+  { value: "16:9", label: "16:9" },
 ];
 
 const RESOLUTION_OPTIONS = [
@@ -87,9 +88,9 @@ function PanelLabel({ children }) {
   return <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{children}</div>;
 }
 
-function CollapsibleSection({ label, collapsed, onToggle, border = "border-b", className, children, trailing }) {
+function CollapsibleSection({ label, collapsed, onToggle, className, children, trailing }) {
   return (
-    <div className={cx(border, "border-border/60", className)}>
+    <div className={cx("border-b border-border/60", className)}>
       <div className="flex w-full items-center gap-2 px-4 py-3">
         <button
           type="button"
@@ -457,6 +458,12 @@ export default function AiRepaintPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* What came of it, in sight wherever the settings are scrolled to. */}
+      {generating || rows.some((row) => row.via) ? (
+        <div className="shrink-0 border-b border-border/60 px-4 pb-2 pt-1">
+          <RepaintVersions rows={rows} isMaking={generating} onUse={onUse} compareState={compareState} onCompareChange={onCompareChange} />
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto py-2">
         <CollapsibleSection label={t("provider")} collapsed={collapsedSections.has("provider")} onToggle={() => toggleSection("provider")}>
           <div className="flex items-center gap-2">
@@ -529,20 +536,15 @@ export default function AiRepaintPanel({
 
           <div className={cx("mt-4", isUpscaleModel && "opacity-40 pointer-events-none")}>
             <div className="text-[12px] text-text">{t("aspectRatio")}</div>
-            <Select
-              size="lg"
-              value={aspectRatio}
-              disabled={isUpscaleModel}
-              onChange={setAspectRatio}
-              className="mt-2 w-full"
-              aria-label={t("aspectRatio")}
-            >
-              {ASPECT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
+            <div className="mt-2">
+              <AspectChoice
+                label={t("aspectRatio")}
+                options={ASPECT_OPTIONS.map(({ value: key, label }) => ({ key, label: key === "auto" ? t("editor:split.auto") : label }))}
+                value={aspectRatio}
+                disabled={isUpscaleModel}
+                onPick={setAspectRatio}
+              />
+            </div>
           </div>
 
           <div className="mt-4">
@@ -701,12 +703,6 @@ export default function AiRepaintPanel({
             ))}
           </div>
         </CollapsibleSection>
-
-        {rows.some((row) => row.via) ? (
-          <CollapsibleSection label={t("versions")} border="border-t" collapsed={collapsedSections.has("versions")} onToggle={() => toggleSection("versions")}>
-            <RepaintVersions rows={rows} onUse={onUse} compareState={compareState} onCompareChange={onCompareChange} />
-          </CollapsibleSection>
-        ) : null}
 
       </div>
 

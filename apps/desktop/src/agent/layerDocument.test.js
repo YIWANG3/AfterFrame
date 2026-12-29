@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
 import { storedDoc } from "../../shared/editRecipe.mjs";
 import { registry } from "../components/editor/doc/testing/todaysFrame";
+import { EditedPicture, gradePicturesWith } from "../components/editor/render/editedPicture";
 import { cameraNamer, logoHeightFactor, withBrandLogos } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 import { TEXT_LOOK } from "../components/editor/textState";
@@ -73,6 +74,7 @@ class Picture {
   get src() { return this.url; }
 }
 
+const { gradeCanvas } = await import("../../features/lut/renderer/lut/lutPool");
 const { registerRenderBridge } = await import("./renderBridge");
 const { TEXT_DEFAULTS, readyToSave } = await import("./layerDocument");
 registerRenderBridge();
@@ -281,6 +283,35 @@ describe("what a document is drawn with", () => {
     expect((await ask("edit", { document: doc })).error).toBe(undefined);
     // The preview the frame's colours are of, whole; then the file.
     expect(calls("gradeCanvas")).toEqual([["k", 1, false], ["k", 0.7, true]]);
+    io.lut = new Error("unreadable");
+    expect((await ask("edit", { document: doc })).error).toBe("unreadable");
+    expect(calls("saveImage")).toEqual([]);
+  });
+
+  it("a picture's own LUT, crop and corners are drawn of the picture that was loaded, and say which version of them they are", async () => {
+    // As the LUT tool has it (useLutTool).
+    gradePicturesWith((canvas, id, { full }) => gradeCanvas(canvas, id, 1, { save: full }));
+    const drawn = [];
+    vi.spyOn(EditedPicture.prototype, "draw").mockImplementation(function draw() { drawn.push(this.picture.src); });
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    const source = { kind: "file", path: "/star.png" };
+    const lut = { id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k", name: "K", hash: null, input: "display" } };
+    const crop = { ...at(doc, "photo").geometry, crop: { cx: 0.5, cy: 0.5, w: 0.5, h: 0.5 } };
+    at(doc, "photo").children.push(
+      createImageLayer({ id: "graded", anchor: { u: 0.5, v: 0.5 }, scale: 0.2, source, adjustments: [lut] }),
+      createImageLayer({ id: "cut", anchor: { u: 0.2, v: 0.5 }, scale: 0.2, source, geometry: crop }),
+      createImageLayer({ id: "plain", anchor: { u: 0.8, v: 0.5 }, scale: 0.2, source }),
+    );
+    io.loads = [];
+    expect((await ask("edit", { document: doc })).error).toBe(undefined);
+    expect(calls("gradeCanvas").map(([id, strength]) => [id, strength])).toEqual([["k", 1]]); // in full: its strength is drawn
+    const [url, ...more] = io.loads.filter((loaded) => loaded.includes("/star.png"));
+    expect([url, more, new Set(drawn)]).toEqual([expect.stringMatching(/star\.png.*[?&]/), [], new Set([url])]);
+    expect(["graded", "cut", "plain"].map((id) => at(stored().doc, id).process)).toEqual([2, 2, 1]);
+    // Read back it is the same document: nothing more is written in it.
+    const again = copy(stored().doc);
+    expect((await ask("edit", { document: again })).error).toBe(undefined);
+    expect(stored().doc).toEqual(again);
     io.lut = new Error("unreadable");
     expect((await ask("edit", { document: doc })).error).toBe("unreadable");
     expect(calls("saveImage")).toEqual([]);

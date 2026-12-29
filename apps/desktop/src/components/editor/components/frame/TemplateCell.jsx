@@ -1,7 +1,6 @@
-// A frame template's cell, in a panel's strip of them and on the page of all of them: its
-// picture, which puts it on, marked while it is on (aria-current: pressed again it is put on
-// afresh, it is no toggle). One of the user's has its name under it, and a "⋯" to rename,
-// duplicate or delete it, which asks first.
+// A frame template's cell: its picture, which puts it on, marked while it is on (aria-current:
+// pressed again it is put on afresh, it is no toggle), and its name under it. One of the user's
+// has a "⋯" beside its name to rename, duplicate or delete it, which asks first.
 
 import { useTranslation } from "react-i18next";
 import { Copy, Pencil, Trash2 } from "lucide-react";
@@ -12,14 +11,12 @@ import MoreMenu from "./MoreMenu";
 
 /**
  * @param {object} props
- *   template; thumb: its picture, or none yet; cellAspect: a cell's width over its height
+ *   template; thumb: its picture, or none yet
  *   isOn: whether it is the one on
- *   isNamed: a built-in one has its name under it too, and all of them larger: the page's
- *     cells, which have the room
- *   nameField: on the page, the field its name is typed in, in the name's place, or null
+ *   nameField: the field its name is typed in, in the name's place, or null
  *   onApply(template), onRename(template), onDuplicate(id, name), onDelete(id)
  */
-export default function TemplateCell({ template, thumb, cellAspect, isOn = false, isNamed = false, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
+export default function TemplateCell({ template, thumb, isOn = false, nameField = null, onApply, onRename, onDuplicate, onDelete }) {
   const { t } = useTranslation("editor");
   const { id } = template;
   const isMine = isUserTemplate(template);
@@ -37,12 +34,10 @@ export default function TemplateCell({ template, thumb, cellAspect, isOn = false
         type="button" title={name}
         aria-current={isOn ? "true" : undefined}
         onClick={() => onApply?.(template)}
-        style={{ aspectRatio: String(cellAspect || 0.8) }}
-        // The picture fills the cell's box and is contained in it: a tall
-        // template (9:16, a camera held upright) shows whole, not cut.
+        // Square whatever the photo and the artboard are, so that nothing under the cells moves
+        // as the ratio changes; the picture shows whole in it, wide or tall.
         className={[
-          "relative block w-full shrink-0 overflow-hidden transition",
-          isNamed ? "rounded-app bg-[var(--fill)] hover:bg-[var(--fill-2)]" : "hover:bg-hover",
+          "relative block aspect-square w-full shrink-0 overflow-hidden rounded-app bg-[var(--fill)] transition hover:bg-[var(--fill-2)]",
           isOn ? "ring-1 ring-inset ring-[rgb(var(--accent-color))]" : "",
         ].join(" ")}
       >
@@ -55,10 +50,10 @@ export default function TemplateCell({ template, thumb, cellAspect, isOn = false
       {/* The "⋯" sits in the name's row: the picture's is the cell's one button of its own. */}
       {nameField ? (
         // Of the name's height, the field past it above and below: the cells under it stay.
-        <div className="mt-1 flex h-4 items-center" data-frame-template-name="true">{nameField}</div>
-      ) : (isMine || isNamed) && (
-        <div className={`flex items-center gap-0.5 pl-0.5 ${isNamed ? "mt-1 h-4" : ""}`}>
-          <div className={`min-w-0 flex-1 truncate text-center text-muted2 ${isNamed ? "text-[11px]" : "text-[9.5px]"}`}>{name}</div>
+        <div className="mt-0.5 flex h-4 items-center" data-frame-template-name="true">{nameField}</div>
+      ) : (
+        <div className="mt-0.5 flex h-4 items-center gap-0.5">
+          <div className="min-w-0 flex-1 truncate text-center text-[10px] leading-4 text-muted2">{name}</div>
           {isMine && (
             <MoreMenu
               title={t("border.more")}

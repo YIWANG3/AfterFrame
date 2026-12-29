@@ -23,7 +23,7 @@ const language = vi.hoisted(() => ({ language: "en" })); // the app's, whatever 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: said, i18n: language }) }));
 vi.mock("../../../src/api", () => ({ default: api }));
 vi.mock("../../../src/ui", () => ({
-  Button: () => null, Checkbox: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
+  Button: () => null, Checkbox: () => null, Chip: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
 }));
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? "oil" : fallback, () => {}] }));
 vi.mock("./providers", () => ({ ProviderModal: () => null }));
@@ -43,6 +43,9 @@ class FakeNode {
     this.namespaceURI = "http://www.w3.org/1999/xhtml";
   }
 
+  // Nothing here has a place or a size.
+  get children() { return this.childNodes; }
+  getBoundingClientRect() { return { left: 0, right: 0 }; }
   addEventListener() {}
   removeEventListener() {}
   appendChild(child) { this.insertBefore(child, null); }
@@ -467,7 +470,7 @@ describe("a repaint started elsewhere", () => {
 
 describe("the versions", () => {
   const original = { sid: "s1", via: null, number: 1, inUse: false, path: "/photos/shot.arw", assetId: "shot", state: "ready", canUse: true };
-  const repainted = { sid: "s2", via: "repaint", number: 1, inUse: true, path: "/photos/r1.png", assetId: "r1", at: "2026-12-23T08:00:00.000Z", state: "ready", canUse: true };
+  const repainted = { sid: "s2", via: "repaint", number: 1, inUse: true, path: "/photos/r1.png", previewPath: "/previews/r1.jpg", assetId: "r1", at: "2026-12-23T08:00:00.000Z", state: "ready", canUse: true };
   const row = (name) => versionButtons().find((node) => textOf(node).startsWith(name));
 
   it("are not listed while there is only the original", async () => {
@@ -475,18 +478,30 @@ describe("the versions", () => {
     expect(versionButtons()).toHaveLength(0);
   });
 
+  it("have a cell, after the original, for the repaint that runs", async () => {
+    const strip = () => all(container).filter((node) => ["repaint-version", "repaint-making"].includes(node.attributes["data-testid"])).map(textOf);
+    await show({ versions: [{ ...original, inUse: true }] });
+    await generate();
+    expect(strip()).toEqual(["Original", "generating"]);
+    await show({ versions: [original, repainted] });
+    expect(strip()).toEqual(["Original", "generating", "Repaint 1"]);
+    jobs.r1 = done("r1");
+    await poll();
+    expect(strip()).toEqual(["Original", "Repaint 1"]);
+  });
+
   it("puts the original, one of the edit or one only the library has in use by a press", async () => {
     api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", job_id: "j0", output_path: "/photos/older.png", finished_at: "2026-12-22 08:00:00" }]);
     await show({ versions: [original, repainted] });
     expect(versionButtons().map((node) => [textOf(node), propsOf(node)["aria-pressed"]])).toEqual([
-      ["Original", false], ["Repaint 1versionState.inUse", true], ["Repaint of 2026-12-22T08:00:00.000Z", false],
+      ["Original", false], ["Repaint 1", true], ["Repaint of 2026-12-22T08:00:00.000Z", false],
     ]);
     await press(row("Original"));
     await press(row("Repaint of 2026-12-22"));
     expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ jobId: "j0", assetId: "r0", path: "/photos/older.png", at: "2026-12-22T08:00:00.000Z" }]]);
   });
 
-  it("calls one only the library has by when it was made, in full and with its file by the row's title; one of the edit by its number", async () => {
+  it("calls one only the library has by when it was made, in full and with its file by the row's title; one of the edit by its number, also there", async () => {
     api.listRepaintHistory.mockResolvedValue([
       { asset_id: "r1", output_path: "/photos/r1.png", finished_at: "2026-12-23 08:00:00" },
       { asset_id: "r0", output_path: "/photos/older.png", finished_at: "2026-12-22 08:00:00" },
@@ -496,7 +511,7 @@ describe("the versions", () => {
     const titles = () => versionButtons().slice(1).map((node) => [textOf(node), node.attributes.title]);
     const at = new Date("2026-12-22T08:00:00.000Z");
     expect(titles()).toEqual([
-      ["Repaint 1", "useVersion"], ["Repaint of 2026-12-22T08:00:00.000Z", `${at.toLocaleString("en")}\nolder.png`], ["oldest.png", "oldest.png"],
+      ["Repaint 1", "Repaint 1\nuseVersion"], ["Repaint of 2026-12-22T08:00:00.000Z", `${at.toLocaleString("en")}\nolder.png`], ["oldest.png", "oldest.png"],
     ]);
     language.language = "zh-CN";
     await show({ versions: [{ ...original, inUse: true }] });
@@ -506,8 +521,9 @@ describe("the versions", () => {
   it("has one of the library's that could not be read as missing", async () => {
     api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", output_path: "/photos/older.png" }]);
     await show({ versions: [{ ...original, inUse: true }], unreadable: ["r0"] });
-    expect(textOf(row("older.png"))).toBe("older.pngimage.versions.state.missing");
-    await press(row("older.png"));
+    const [, gone] = versionButtons();
+    expect([textOf(gone), gone.attributes["aria-label"], gone.attributes.title]).toEqual(["image.versions.state.missing", "older.png, image.versions.state.missing", "older.png"]);
+    await press(gone);
     expect(editor.onUse).not.toHaveBeenCalled();
   });
 
@@ -520,24 +536,29 @@ describe("the versions", () => {
     expect(row("Repaint 1")).toBe(pressed);
   });
 
-  it("says what one was made with", async () => {
-    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", output_path: "/photos/older.png", prompt: "make it dusk", provider: "openai", model: "m1", temperature: 0 }]);
-    await show({ versions: [original] });
+  const ofLibrary = { asset_id: "r1", output_path: "/photos/r1.png" };
+
+  it("says what the one in use was made with, and nothing of the original", async () => {
+    api.listRepaintHistory.mockResolvedValue([{ ...ofLibrary, prompt: "make it dusk", provider: "openai", model: "m1", temperature: 0 }]);
+    await show({ versions: [{ ...original, inUse: true, size: { w: 60, h: 40 } }, { ...repainted, inUse: false }] });
+    expect(buttons().filter((node) => node.attributes.title === "versionDetails")).toEqual([]);
+    expect(shown()).toContain("Original · 60 × 40");
+    await show({ versions: [original, repainted] });
     const details = buttons().filter((node) => node.attributes.title === "versionDetails");
     expect(details).toHaveLength(1);
     expect(shown()).not.toContain("make it dusk");
     await press(details[0]);
-    for (const said of ["promptColon make it dusk", "fileColon older.png", "providerColon openai / m1", "temperatureColon 0"]) expect(shown()).toContain(said);
+    for (const said of ["promptColon make it dusk", "fileColon r1.png", "providerColon openai / m1", "temperatureColon 0"]) expect(shown()).toContain(said);
     expect(shown()).not.toContain("resolutionColon");
   });
 
   it("says when, in the app's language", async () => {
-    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", output_path: "/photos/older.png", finished_at: "2026-12-22 08:00:00" }]);
-    await show({ versions: [original] });
+    api.listRepaintHistory.mockResolvedValue([ofLibrary]);
+    await show({ versions: [original, repainted] });
     await press(buttons().find((node) => node.attributes.title === "versionDetails"));
     for (language.language of ["zh-CN", "en"]) {
-      await show({ versions: [original] });
-      expect(shown()).toContain(`createdColon ${new Date("2026-12-22T08:00:00.000Z").toLocaleString(language.language)}`);
+      await show({ versions: [original, repainted] });
+      expect(shown()).toContain(`createdColon ${new Date("2026-12-23T08:00:00.000Z").toLocaleString(language.language)}`);
     }
   });
 
@@ -546,9 +567,9 @@ describe("the versions", () => {
     editor.onUse.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
     await show({ versions: [original, repainted] });
     await press(row("Original"));
-    expect(textOf(row("Original"))).toBe("Originalimage.versions.state.preparing");
+    expect(versionButtons().map(textOf)).toEqual(["image.versions.state.preparing", "Repaint 1"]);
     await act(async () => settle(true));
-    expect(textOf(row("Original"))).toBe("Original");
+    expect(versionButtons().map(textOf)).toEqual(["Original", "Repaint 1"]);
   });
 
   it("keeps the one in use when it is pressed while another is on its way", async () => {
@@ -557,32 +578,32 @@ describe("the versions", () => {
     await press(row("Original"));
     await press(row("Repaint 1"));
     expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ sid: "s2" }]]);
-    expect(versionButtons().map(textOf)).toEqual(["Original", "Repaint 1versionState.inUse"]);
+    expect(versionButtons().map(textOf)).toEqual(["Original", "Repaint 1"]);
   });
 
   it("says why one can't be used, and lets a changed one be", async () => {
     const [gone, changed] = [{ ...repainted, inUse: false, state: "missing", canUse: false }, { ...repainted, sid: "s3", number: 2, assetId: "r2", inUse: false, state: "changed" }];
     await show({ versions: [{ ...original, inUse: true }, gone, changed] });
-    expect(textOf(row("Repaint 1"))).toBe("Repaint 1image.versions.state.missing");
-    expect(row("Repaint 1").attributes).toHaveProperty("aria-disabled");
-    await press(row("Repaint 1"));
+    const cells = Object.fromEntries(versionButtons().map((node) => [node.attributes["aria-label"], node]));
+    const [missing, other] = ["Repaint 1, image.versions.state.missing", "Repaint 2, image.versions.state.changed"].map((name) => cells[name]);
+    expect(missing.attributes).toHaveProperty("aria-disabled");
+    await press(missing);
     expect(editor.onUse).not.toHaveBeenCalled();
-    await press(row("Repaint 2"));
+    await press(other);
     expect(editor.onUse.mock.calls).toEqual([[{ sid: "s3" }]]);
   });
 
-  it("compares each whose file is there with the original, by buttons that are always there", async () => {
+  it("compares the one in use with the original, by buttons that are always there", async () => {
     const onCompareChange = vi.fn();
     const gone = { ...repainted, sid: "s3", number: 2, assetId: "r2", path: "/photos/r2.png", inUse: false, state: "missing", canUse: false };
     await show({ versions: [original, gone, repainted], onCompareChange });
     const compares = () => buttons().filter((node) => ["compareSide", "compareTopBottom", "exitCompare"].includes(node.attributes.title));
-    for (const button of compares()) expect(propsOf(button).className).not.toContain("opacity-0");
-    // Each says which version it is of to who can't see the row it is in; the pointer's words are short.
+    // Each says which version it is of to who can't see the cells; the pointer's words are short.
     expect(compares().map((node) => node.attributes["aria-label"])).toEqual(["compareSideOf Repaint 1", "compareTopBottomOf Repaint 1"]);
     const [side, stack] = compares();
     await press(side);
     await press(stack);
-    expect(onCompareChange.mock.calls).toEqual(["side", "stack"].map((layout) => [{ afterPath: "/photos/r1.png", layout, name: "Repaint 1" }]));
+    expect(onCompareChange.mock.calls).toEqual(["side", "stack"].map((layout) => [{ afterPath: "/photos/r1.png", afterPreview: "/previews/r1.jpg", layout, name: "Repaint 1" }]));
 
     await show({ versions: [original, gone, repainted], onCompareChange, compareState: { afterPath: "/photos/r1.png", layout: "side" } });
     const lit = compares().find((node) => node.attributes.title === "exitCompare");

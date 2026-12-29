@@ -368,10 +368,9 @@ export function photoShadow(photoStyle, short) {
  * @returns {object|null} { top, right, bottom, left }; null where no side has any
  */
 export function innerBorderPx(photoStyle, short, margins) {
-  const { width, sides } = innerBorderOf(photoStyle);
-  const most = (Math.min(100, width) / 100) * INNER_BORDER_FRACTION_AT_100 * short;
-  if (!(most > 0)) return null;
-  const px = Object.fromEntries(PHOTO_SIDES.map((side) => [side, sides.includes(side) ? Math.max(0, Math.min(most, margins[side])) : 0]));
+  const { widths } = innerBorderOf(photoStyle);
+  const wide = (side) => (Math.min(100, widths[side]) / 100) * INNER_BORDER_FRACTION_AT_100 * short;
+  const px = Object.fromEntries(PHOTO_SIDES.map((side) => [side, Math.max(0, Math.min(wide(side), margins[side]))]));
   return PHOTO_SIDES.some((side) => px[side] > 0) ? px : null;
 }
 

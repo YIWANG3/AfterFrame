@@ -9,14 +9,15 @@ import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopov
 import { sameLut } from "../../../src/components/editor/doc/same";
 import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
 import { cutoutPixels } from "./cutoutLayer";
+import StickerLibrary from "./StickerLibrary";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
-// Cut Out Subject, a page over the photo's panel (the sticker feature module): run VisionKit
+// Cut Out Subject, which the rail's Cut Out opens (the sticker feature module): run VisionKit
 // subject segmentation on the current image, pick an instance, then either put it on the
 // photo, over itself, as a layer (cutoutLayer.js), or, in the section under that, adjust its
-// outline, bake it to a PNG and save that to the library. The library's stickers are put on
-// the photo from their own page (StickersPage.jsx).
+// outline, bake it to a PNG and save that to the library, which is under it: a press on one of
+// its stickers puts that on the photo, as on their own page (StickersPage.jsx).
 //
 // What is segmented is a picture of what is on screen: `renderInput` (the
 // tool's hook, useStickerTool) draws the selection, or without one the photo as
@@ -25,13 +26,16 @@ import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 //
 // A subject that goes on the photo is as the photo is seen: `lut` is the edit's LUT
 // now ({ id, strength }, or null), `grader` useLutTool's. `onPlace(cut)` puts it there:
-// { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode).
+// { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode). `onPick(sticker)`: one of
+// the library's; `onBack()`: Escape in its search.
 
 export default function StickerPanel({
-  sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready, picture, lut, grader, onPlace,
+  sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready, picture, lut, grader, onPlace, onPick, onBack,
 }) {
   const { t } = useTranslation("sticker");
+  const [savedCount, setSavedCount] = useState(0); // the library is read again with each
   function handleSaved(entry) {
+    setSavedCount((count) => count + 1);
     pushToast?.({
       title: t("savedTitle"),
       message: entry.sourceLabel || t("savedMsg"),
@@ -56,13 +60,14 @@ export default function StickerPanel({
         grader={grader}
         onPlace={onPlace}
       />
+      <StickerLibrary version={savedCount} onPick={onPick} onEscape={onBack} />
     </div>
   );
 }
 
 /* ─── Create new ─────────────────────────────────────────────── */
 
-const DEFAULT_OUTLINE = { width: 8, color: "#ffffff" };
+const DEFAULT_OUTLINE = { width: 0, color: "#ffffff" };
 const checkOutline = (value) => {
   const outline = fields({ width: intIn(0, 32), color: hexColor })(value);
   return outline ? { ...DEFAULT_OUTLINE, ...outline } : undefined;

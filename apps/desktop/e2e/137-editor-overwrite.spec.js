@@ -219,7 +219,7 @@ test("the editor goes on: layers, undo, and another overwrite that does not ask"
   // Nothing new: the key neither asks nor writes.
   const written = fs.statSync(photo).mtimeMs;
   await window().keyboard.press("ControlOrMeta+s");
-  await openTool(window(), "inspect");
+  await openTool(window(), "none");
   await window().evaluate(() => window.__afterframeTest.addTextLayer("AB"));
   await window().evaluate(() => window.__afterframeTest.waitForRender());
   await expect(overwriteButton()).toBeEnabled();
@@ -279,7 +279,7 @@ test("opened again it starts from the file, and asks again", async () => {
   await expect(overwriteButton()).toBeDisabled();
   // Through the canvas, which draws the picture the editor has: not one
   // Chromium remembers from before.
-  await openTool(window(), "inspect");
+  await openTool(window(), "none");
   await window().evaluate(() => window.__afterframeTest.addTextLayer("CD"));
   await window().evaluate(() => window.__afterframeTest.waitForRender());
   await overwriteButton().click();
@@ -313,7 +313,7 @@ test("what is saved next to an overwrite is of the photo as it was, too", async 
     await dismissToasts();
 
     // Mirrored back: a frame alone is an edit, and without it there is none.
-    await openTool(window(), "artboard");
+    await openTool(window(), "frame");
     await expect(overwriteButton()).toBeDisabled();
     await expect(async () => {
       await window().evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
@@ -604,7 +604,7 @@ test("a frame with the author's name, the name changed in the profile, is someth
 
   await setAuthor("Ada Lovelace");
   try {
-    await openEditorOn(window(), detail, "artboard");
+    await openEditorOn(window(), detail, "frame");
     await window().evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
     await window().locator('[data-token="author"]').click();
     await expect.poll(async () => (await signature())?.text).toBe("Ada Lovelace");
@@ -614,10 +614,10 @@ test("a frame with the author's name, the name changed in the profile, is someth
     const first = fs.readFileSync(file);
     await dismissToasts();
 
-    // The profile is read again as Properties is come back to from Crop.
+    // The profile is read again as the frame's panel is come back to from Crop.
     await setAuthor("Grace Hopper");
     await pickTool(window(), "crop");
-    await pickTool(window(), "artboard");
+    await pickTool(window(), "frame");
     await expect.poll(async () => (await signature())?.text).toBe("Grace Hopper");
     await expect(overwriteButton()).toBeEnabled();
     const { box } = await signature();
@@ -643,7 +643,7 @@ test("overwritten with a text on it, the photo keeps its author, copyright and t
   expect(readExif(file)).toMatchObject(exif);
   const before = fs.readFileSync(file);
   await window().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), file);
-  await openEditorOn(window(), file, "inspect");
+  await openEditorOn(window(), file, "none");
   await window().evaluate(() => window.__afterframeTest.addTextLayer("AB"));
   await window().evaluate(() => window.__afterframeTest.waitForRender());
   await overwriteButton().click();

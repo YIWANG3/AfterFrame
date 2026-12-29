@@ -1,4 +1,4 @@
-// The artboard row's size: the file's, the render plan's whole pixels (render/renderPlan.js,
+// The top bar's size: the file's, the render plan's whole pixels (render/renderPlan.js,
 // latticeOf) of the photo's pixels; without them, the artboard in R times the export's px
 // to the R, as the layout gives it.
 

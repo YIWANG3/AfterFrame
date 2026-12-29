@@ -1,4 +1,4 @@
-// How softly a layer goes behind something near (the depth section's Soft, in the photo's
+// How softly a layer goes behind something near (the depth section's Soft, in the layer's
 // panel) is part of the photo's edit: one drag of the slider is one step, undo brings back
 // what it did to the mask, on screen and in the saved file, it outlasts the layers and the
 // depth, and another photo begins at the default. And "Edited", beside the photo's name,
@@ -30,7 +30,7 @@ const hook = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeT
 const state = () => hook("getState");
 const edited = () => window.getByText("Edited", { exact: true });
 const overwrite = () => window.locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
-const soft = () => window.getByRole("slider", { name: "Soft", exact: true });
+const soft = () => window.getByTestId("depth-feather");
 const reset = () => window.getByRole("button", { name: "Reset", exact: true });
 
 const sticker = () => ({
@@ -175,13 +175,25 @@ test.afterEach(async () => {
 test.describe("the softness", () => {
   test.skip(process.platform !== "darwin" || lacks("depth"), "the panel has no depth section here (electron/capabilities.js)");
 
-  // The depth's section is in the photo's panel in Properties.
-  const toDepth = () => hook("openTool", "image");
+  // The depth's section is in the panel of what can go behind something: the sticker's.
+  async function toDepth() {
+    await hook("selectLayers", [LAYER]);
+    await openTool(window, "inspect");
+  }
 
-  async function openWithDepth(photo = photos.a) {
-    await open(photo, "inspect");
-    await hook("loadTestDepth", ramp);
+  // The sticker, and its panel. It is larger than the photo, and so its handles are beside it.
+  async function putBehind() {
+    await step(() => putLayers(window, [sticker()]));
     await toDepth();
+    await drawn();
+  }
+
+  // The photo as it is, which is no edit yet, and the sticker on it: the first step.
+  async function openWithDepth(photo = photos.a) {
+    await open(photo, "none");
+    await expect(edited()).toHaveCount(0);
+    await hook("loadTestDepth", ramp);
+    await putBehind();
     await expect(soft()).toBeVisible();
     return rendered();
   }
@@ -192,16 +204,8 @@ test.describe("the softness", () => {
     await window.keyboard.press("Delete");
   }
 
-  // The sticker, and the photo selected again: its panel, the sticker let go of.
-  async function putBehind() {
-    await step(() => putLayers(window, [sticker()]));
-    await toDepth();
-    await drawn();
-  }
-
   test("a drag of Soft is one step, and undo brings the mask back, on screen and in the file", async () => {
     await openWithDepth();
-    await putBehind();
     await expect(soft()).toHaveValue(DEFAULT);
     const at = async () => {
       const { historyIndex, historyLength } = await rendered();
@@ -252,13 +256,13 @@ test.describe("the softness", () => {
       await window.mouse.move(x + width / 2, middle);
       await window.mouse.down();
       await window.mouse.move(x + width * 0.75, middle, { steps: 5 });
-      await expect(edited()).toBeVisible();
+      await expect(soft()).not.toHaveValue(DEFAULT);
       await window.waitForTimeout(600); // longer than a run of a layer's edits is waited for
-      expect(await rendered()).toMatchObject({ historyIndex: 0, historyLength: 1 });
+      expect(await rendered()).toMatchObject({ historyIndex: 1, historyLength: 2 });
       await window.mouse.move(x + width + 20, middle + 20, { steps: 5 });
       await window.mouse.up();
     });
-    expect(historyLength).toBe(2);
+    expect(historyLength).toBe(3);
     await expect(soft()).toHaveValue("30");
     await hook("undo");
     await expect(soft()).toHaveValue(DEFAULT);
@@ -266,25 +270,27 @@ test.describe("the softness", () => {
 
   test("is an edit by itself, and dragged there and back it is none", async () => {
     await openWithDepth();
-    await expect(edited()).toHaveCount(0);
-    const { historyLength } = await step(() => dragSoft(20, 30));
+    await step(() => dragSoft(20, 30));
+    const { historyLength } = await step(() => clearLayers(window));
     await expect(edited()).toBeVisible();
     // With nothing behind the subject the file would be the same.
     await expect(overwrite()).toBeDisabled();
 
     await hook("undo");
-    await expect(edited()).toHaveCount(0);
+    await hook("undo");
+    await toDepth();
     await expect(soft()).toHaveValue(DEFAULT);
-
     // No step is cut off by it, as none is made.
     await dragSoft(20, 30, 8);
-    expect(await rendered()).toMatchObject({ historyIndex: 0, historyLength });
+    expect(await rendered()).toMatchObject({ historyIndex: 1, historyLength });
+    await hook("undo");
     await expect(edited()).toHaveCount(0);
 
-    await putBehind();
+    await hook("redo");
+    await toDepth();
     await step(() => dragSoft(20));
-    await step(() => clearLayers(window));
     await step(() => dragSoft(30, 8));
+    await step(() => clearLayers(window));
     await expect(edited()).toHaveCount(0);
     await expect(overwrite()).toBeDisabled();
   });
@@ -295,30 +301,27 @@ test.describe("the softness", () => {
     await expect(edited()).toBeVisible();
     await openWithDepth(photos.b); // straight from one to the other
     await expect(soft()).toHaveValue(DEFAULT);
-    await expect(edited()).toHaveCount(0);
     await step(() => dragSoft(0));
     await expectSoundDocument(window);
     await closeEditor(window);
 
     await openWithDepth();
     await expect(soft()).toHaveValue(DEFAULT);
-    await expect(edited()).toHaveCount(0);
   });
 
-  // The depth stays, and the slider with it.
-  test("stays when the layers are deleted, which come back as soft", async () => {
+  // The slider goes with the last layer, which is what it is of.
+  test("stays when the layers are deleted, which come back as soft, and one put on after is as soft", async () => {
     await openWithDepth();
-    await putBehind();
     await step(() => dragSoft(30));
     await expect(overwrite()).toBeEnabled();
     const { leaves: layers } = await step(deleteLayers);
     expect(layers).toEqual([]);
-    await toDepth();
-    await expect(soft()).toHaveValue("30");
+    await expect(soft()).toHaveCount(0);
     await expect(edited()).toBeVisible();
     // With nothing behind the subject the file would be the same.
     await expect(overwrite()).toBeDisabled();
     // Pressed again, with the photo selected, it is no step.
+    await openTool(window, "photo");
     const { historyIndex, historyLength } = await rendered();
     await window.keyboard.press("Delete");
     expect(await rendered()).toMatchObject({ historyIndex, historyLength });
@@ -330,12 +333,16 @@ test.describe("the softness", () => {
     await expect(overwrite()).toBeEnabled();
     await drawn();
     expect(wrongBy(through(await maskOf()), 30)).toBeLessThan(0.12);
+
+    await step(deleteLayers);
+    await putBehind();
+    await expect(soft()).toHaveValue("30");
+    expect(wrongBy(through(await maskOf()), 30)).toBeLessThan(0.12);
   });
 
   // With the depth, the slider has gone: nothing is left to see of the softness.
   test("stays in the edit with the depth cleared and the layers deleted, and is there with the depth again", async () => {
     await openWithDepth();
-    await putBehind();
     await step(() => dragSoft(30));
     await window.locator('[data-editor-section="Scene Depth"]').getByRole("button", { name: "Clear", exact: true }).click();
     await expect(soft()).toHaveCount(0);
@@ -356,13 +363,12 @@ test.describe("the softness", () => {
     await expect(soft()).toHaveValue("30");
   });
 
-  test("stays at the artboard panel's Reset, with the layer and the depth", async () => {
+  test("stays at the frame panel's Reset, with the layer and the depth", async () => {
     await openWithDepth();
-    await putBehind();
     const before = await step(() => dragSoft(30));
-    await openTool(window, "artboard");
+    await openTool(window, "frame");
     const framed = await step(() => hook("applyFramePreset", "bar-id"));
-    expect(framed.panel).toBe("artboard");
+    expect(framed.panel).toBe("frame");
     expect(framed.board.size.pad.bottom).toBeGreaterThan(0.05);
     const after = await step(() => reset().click());
     expect([after.leaves, after.board.size.pad]).toEqual([before.leaves, before.board.size.pad]);
@@ -376,7 +382,6 @@ test.describe("the softness", () => {
   test("another one, of a layer the file has already, can be written over it again", async () => {
     test.setTimeout(90_000);
     await openWithDepth(photos.b);
-    await putBehind();
     await overwrite().click();
     await window.locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite", exact: true }).click();
     await expect(overwrite()).toBeDisabled({ timeout: 30_000 });
@@ -395,7 +400,7 @@ test.describe("Edited", () => {
   };
 
   test("is for a layer too, until it is undone or deleted", async () => {
-    await open(photos.a, "inspect");
+    await open(photos.a, "none");
     await says(false);
     await step(() => hook("addTextLayer", "Hello"));
     await says(true);
@@ -410,7 +415,7 @@ test.describe("Edited", () => {
   });
 
   test("is for a frame, until it is undone", async () => {
-    await open(photos.a, "artboard");
+    await open(photos.a, "frame");
     await step(() => hook("applyFramePreset", "bar-id"));
     await says(true);
     await hook("undo");
@@ -432,7 +437,7 @@ test.describe("Edited", () => {
 
   // Last, as the picture never comes.
   test("is not the photo before's while a RAW waits for its picture", async () => {
-    await open(photos.a, "inspect");
+    await open(photos.a, "none");
     await step(() => hook("addTextLayer", "Hello"));
     await says(true);
     await app.evaluate(({ ipcMain }) => {

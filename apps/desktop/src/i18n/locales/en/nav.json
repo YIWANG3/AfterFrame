@@ -207,7 +207,6 @@
     },
     "filters": "Filters",
     "status": "Status",
-    "statusAll": "All",
     "statusEmpty": "Empty",
     "statusRecent": "Changed in the last 30 days",
     "count": "Photos",
@@ -904,6 +903,7 @@
   },
   "tags": {
     "title": "Tags",
+    "more": "More",
     "search": "Search tags",
     "sort": {
       "usage": "Most used",

@@ -1,4 +1,4 @@
-// The photo's colours, for the artboard's panel's swatch of them.
+// The photo's colours, for the swatch of them among the backgrounds (ArtboardSection).
 
 import { useEffect, useRef, useState } from "react";
 

@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Include both sides independently so a missing file also fails the check.
@@ -55,17 +56,32 @@ describe("desktop translations", () => {
     });
   }
 
-  // Settings › Watermark sends the user into the editor by the names that stand there, all in
-  // the artboard's panel; the insert bar's Frame leads to none of them.
-  it.each(["en", "zh-CN"])("sends to the artboard's panel for the author and for templates (%s)", (lang) => {
+  // What the sidecar answers with, shown by its code alone: nothing in the renderer names it.
+  it.each([
+    ["nav", "reference", "reference_image.py", /"error": "(\w+)"/g],
+    ["app", "sources", "external/sync.py", /(?:SourceError\(|"error": |if "locked" in str\(exc\) else )"(\w+)"/g],
+  ])("has the text of each error of the sidecar's (%s: %s)", (file, group, source, codes) => {
+    const code = fs.readFileSync(new URL(`../../../../services/sidecar/src/media_workspace/${source}`, import.meta.url), "utf8");
+    const said = new Set([...code.matchAll(codes)].map(([, name]) => `${group}.${name}`));
+    expect(said.size).toBeGreaterThan(2);
+    for (const lang of ["en", "zh-CN"]) {
+      const keys = pairs.get(`./locales/{language}/${file}.json`)[lang].map(([key]) => key);
+      expect(keys, lang).toEqual(expect.arrayContaining([...said]));
+    }
+  });
+
+  // Settings › Watermark sends the user into the editor by the names that stand there, all of
+  // them in the frame's panel.
+  it.each(["en", "zh-CN"])("sends to the frame's panel for the author, templates and logos (%s)", (lang) => {
     const of = (file) => Object.fromEntries(pairs.get(`./locales/{language}/${file}.json`)[lang]);
     const [settings, editor] = [of("settings"), of("editor")];
     for (const [key, names] of [
-      ["watermark.profileSubtitle", ["frame.add", "frame.info", "text.tokens.author"]],
-      ["watermark.templatesSubtitle", ["frame.templates", "border.saveTemplate"]],
+      ["watermark.profileSubtitle", ["rail.frame", "frame.info", "text.tokens.author"]],
+      ["watermark.templatesSubtitle", ["rail.frame", "border.saveTemplate", "frame.templates"]],
+      ["watermark.logosSubtitle", ["rail.frame", "frame.info", "frame.myLogo"]],
     ]) {
-      for (const name of names) expect(settings[key]).toContain(editor[name]);
-      expect(settings[key]).not.toContain(`${editor["insert.frame"]} ›`);
+      for (const name of names) expect(settings[key], name).toContain(editor[name]);
+      expect(settings[key]).not.toContain(editor["layers.artboard"]);
     }
   });
 

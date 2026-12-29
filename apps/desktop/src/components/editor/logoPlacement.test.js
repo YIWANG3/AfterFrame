@@ -44,6 +44,34 @@ describe("where my logo goes", () => {
     expect(spot.height).toBeCloseTo(spot.width / 20, 6);
   });
 
+  it("one of several lines is as much taller, in the bar's height, and in the photo's corner", () => {
+    const geom = outputGeometry({ fullW: 3000, fullH: 2000, pad: BAR });
+    const [one, taller, tallest] = [1, 1.8, 4].map((growth) => placeLogo({ geom, pad: BAR, aspect: 1.5, growth }));
+    expect(taller.height).toBeCloseTo(one.height * 1.8, 9);
+    expect(taller.width).toBeCloseTo(taller.height * 1.5, 9);
+    expect(tallest.height).toBeCloseTo(0.8 * 0.12 * 2000, 9);
+    for (const { cx, cy, width } of [taller, tallest]) {
+      expect(cy).toBeCloseTo(one.cy, 9);
+      expect(cx + width / 2).toBeCloseTo(one.cx + one.width / 2, 9);
+    }
+    const bare = outputGeometry({ fullW: 3000, fullH: 2000 });
+    const [corner, large] = [1, 3].map((growth) => placeLogo({ geom: bare, pad: null, aspect: 1.5, growth }));
+    expect(large.height).toBeCloseTo(corner.height * 3, 9);
+    expect([large.cx + large.width / 2, large.cy + large.height / 2]).toEqual([corner.cx + corner.width / 2, corner.cy + corner.height / 2].map((v) => expect.closeTo(v, 9)));
+  });
+
+  it("clear of a shape, where that is; a wash covers nothing", () => {
+    const geom = outputGeometry({ fullW: 3000, fullH: 2000, pad: BAR });
+    const at = { x: 2800 / 3000, y: 2120 / 2000 };
+    const [box, ...more] = layerBoxes([
+      { type: "shape", shape: "rect", ...at, width: 192, height: 64 }, { type: "shape", shape: "wash", edge: "full" },
+    ], geom, measure);
+    expect(more).toEqual([]);
+    expect(box).toEqual({ x: expect.closeTo(2800 - 150, 9), y: expect.closeTo(2120 - 50, 9), w: expect.closeTo(300, 9), h: expect.closeTo(100, 9) });
+    const spot = placeLogo({ geom, pad: BAR, aspect: 3, occupied: [box] });
+    expect(spot.cx + spot.width / 2).toBeLessThanOrEqual(box.x);
+  });
+
   it("with only a top band, in the top band; with none, the photo's corner", () => {
     const top = { top: 0.1 };
     const topGeom = outputGeometry({ fullW: 2000, fullH: 3000, pad: top });

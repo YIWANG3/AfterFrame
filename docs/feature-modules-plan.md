@@ -323,7 +323,7 @@ export default {
 
 三份内置清单一同改用 `manifestVersion: 3`。
 
-- `editorTool` 从编辑器工具栏的一个按钮变成图片面板里的一页：`key` 是 `lut`、`cutout`、`repaint`（`src/components/editor/state/useRightCard.js` 的 `PHOTO_PAGES`）。移除 `labelKey`，渲染层不再导出 `icon`。
+- `editorTool` 是编辑器里对照片做的一页，由右边工具条的按钮打开（`src/components/editor/components/PhotoRail.jsx`；0.6.0 以前在图片面板里）：`key` 是 `lut`、`cutout`、`repaint`（`src/components/editor/state/useRightCard.js` 的 `PHOTO_PAGES`）。移除 `labelKey`，渲染层不再导出 `icon`。
 - `layerSource` 只剩 `id`，移除 `labelKey` 和 `hideLabelKey`。渲染层的 `layerSource` 只给 `{ Page }`，`list`、`thumbUrl`、`icon` 随贴纸选择弹层一起去掉。
 
 校验器拒绝旧版本号，并将去掉的字段视为未知字段。

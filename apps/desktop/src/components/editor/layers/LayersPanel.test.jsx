@@ -91,7 +91,7 @@ const amongSiblings = (doc) => (ids, to) => (
 );
 const anyAction = () => ({ group: null, ungroup: null, attach: null, detach: null, detachFrame: null });
 function panel(props = {}) {
-  const all = { shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), onPick: vi.fn(), t, size: "6000 × 4500", ...props };
+  const all = { shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), onPick: vi.fn(), t, ...props };
   return hookHost(LayersPanel, { allows: amongSiblings(all.doc), actionsOf: anyAction, ...all });
 }
 const rowsOf = (host) => elementsOf(host.tree).filter((el) => el.type === LayerRow).map((el) => el.props);
@@ -113,10 +113,6 @@ describe("the panel", () => {
     expect(stops(panel())).toEqual(["artboard"]);
     expect(stops(panel({ selectedIds: new Set(["a", "s"]) }))).toEqual(["s"]);
     expect(focusableId([], new Set())).toBeNull();
-  });
-
-  it("puts the export's size on the artboard's row only", () => {
-    expect(rowsOf(panel()).map(({ size }) => size)).toEqual(["6000 × 4500", null, null, null, null]);
   });
 
   it("gives the photo's picture to the photo's row only", () => {

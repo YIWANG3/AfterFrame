@@ -1,7 +1,7 @@
 // What of an artboard is told by its pixels, and what is drawn to read them off
 // (render/sampleBase.js): the frame under its text, without the text.
 
-import { BUILTIN_FRAME_FORMAT, walkNodes } from "../../../../shared/editDocument.mjs";
+import { BUILTIN_FRAME_FORMAT, isWash, walkNodes } from "../../../../shared/editDocument.mjs";
 import { isOverPhoto } from "./resolveInstance";
 
 /**
@@ -42,6 +42,6 @@ export function sampledBoard(doc, layout) {
     fill: board.fill ?? null,
     photoStyle: photo.style,
     mockup: instances.map(({ id }) => layout.mockups[id]?.spec).findLast(Boolean) ?? null,
-    washes: instances.flatMap(partsOf).filter(({ type, visible }) => type === "shape" && visible !== false),
+    washes: instances.flatMap(partsOf).filter((part) => isWash(part) && part.visible !== false),
   };
 }

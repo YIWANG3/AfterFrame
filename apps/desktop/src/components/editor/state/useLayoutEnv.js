@@ -125,7 +125,15 @@ export function useLayoutEnv({
   const { width: w, height: h } = getSourceDimensions(sourceImage);
   const all = sid ? [...new Set([...sids, sid])] : [];
   const sized = Object.fromEntries(all.map((of) => [of, sizes[of] ?? (of === sid ? { w, h } : null)]));
-  const logoImage = useCallback((need) => frame.get("logos", need), [frame]);
+  // In a colour that was chosen it is another picture: until that has come, it is drawn as it
+  // was, and not gone from the frame with every step of a drag in the picker.
+  const drawnLogos = useMemo(() => new Map(), [frame]); // eslint-disable-line react-hooks/exhaustive-deps
+  const logoImage = useCallback((need) => {
+    const image = frame.get("logos", need);
+    const mark = need.variant ? `${need.brandId}:${need.variant.id}` : `mine:${need.id}`;
+    if (image) drawnLogos.set(mark, image);
+    return image ?? (need.own ? drawnLogos.get(mark) ?? null : null);
+  }, [frame, drawnLogos]);
   const pictureSize = useCallback((source) => naturalSize(frame.get("stickers", source)), [frame]);
   const partsWith = (registry, exifAs) => envOf({
     sizes: sized, exif, labelled: exifAs, profile, logos: registry, logoImage, pictureSize, samples,
