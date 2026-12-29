@@ -15,6 +15,7 @@ from ..models import ImageCandidate, MatchDecision, RawMetadata
 from .collection_scope import members_subquery, scope_collection_ids
 from .core import RESOLVER_VERSION, _file_id, _json, _preview_cache_key
 from .locations import upsert_asset_location_from_metadata
+from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 
@@ -929,11 +930,6 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
     return results[::-1]
 
 
-# The user's "this RAW is not where the photo came from" (reject_match):
-# matching again never offers that RAW for that photo.
-NOT_SOURCE_OF = "not_source_of"
-
-
 def rejected_raw_sources(connection: sqlite3.Connection, image_asset_id: str) -> set[str]:
     return {
         str(row[0])
@@ -1002,7 +998,14 @@ def reject_match(
         candidates = json.loads(registry["candidate_json"] or "[]")
     except ValueError:
         candidates = []
-    remaining = [c for c in candidates if isinstance(c, dict) and str(c.get("raw_asset_id")) not in rejected]
+    remaining = [
+        c for c in candidates
+        if isinstance(c, dict) and str(c.get("raw_asset_id")) not in rejected
+        # Its source may have been removed since it was scored (raw_sources.py).
+        and connection.execute(
+            "SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ?", (str(c.get("raw_asset_id")),),
+        ).fetchone()
+    ]
     following = remaining[0] if remaining and float(remaining[0].get("score") or 0) >= manual_review else None
     status = "pending_confirmation" if following else "unmatched"
     next_raw = str(following["raw_asset_id"]) if following else None

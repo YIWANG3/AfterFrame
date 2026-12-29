@@ -100,6 +100,8 @@ def asset_detail(
         "match_status": row["match_status"],
         "score": row["score"],
         "raw_asset_id": row["raw_asset_id"],
+        "raw_linked": bool(row["raw_linked"]),
+        "raw_ruled_out": bool(row["raw_ruled_out"]),
         "raw_path": row["raw_path"],
         "raw_metadata": json.loads(row["raw_metadata_json"] or "{}") if row["raw_metadata_json"] else {},
         # The RAW shot with this JPG, shown as one photo with it (db/raw_pairs.py).

@@ -88,6 +88,7 @@ export default function Gallery({
   touch = false,
   // Only passed when the grid shows less than the whole library.
   onShowInAllAssets,
+  rawLinks,
   // Only passed where the look-alike index can answer (the desktop app).
   onFindSimilar,
 }) {
@@ -674,6 +675,7 @@ export default function Gallery({
           onFlag={onFlag ? (flag) => onFlag(flag, contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onAddTags={onAddTags ? () => onAddTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onRemoveTags={onRemoveTags ? () => onRemoveTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
+          rawLinks={rawLinks}
           onClose={closeContextMenu}
         />
       )}

@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import formats
+from . import formats, raw_sources
 from .ai_repaint import list_provider_models
 from .catalog import ensure_catalog, resolve_catalog
 from .config import Thresholds
@@ -384,6 +384,14 @@ def build_parser() -> argparse.ArgumentParser:
     reject = subparsers.add_parser("reject-match", parents=[common])
     reject.add_argument("--image-path", type=Path, required=True)
     reject.add_argument("--raw-asset-id", required=True)
+
+    # The RAW sources and what they are linked to (raw_sources.py)
+    subparsers.add_parser("raw-sources", parents=[common])
+    subparsers.add_parser("remove-raw-source", parents=[common]).add_argument("--path", required=True)
+    # {"asset_ids": [...]} or {"collection_id": ..., "dry_run": true}
+    subparsers.add_parser("unlink-raws", parents=[common]).add_argument("--request", required=True)
+    subparsers.add_parser("undo-unlink-raws", parents=[common]).add_argument("--batch", required=True)
+    subparsers.add_parser("rematch-raws", parents=[common]).add_argument("--request", required=True)
 
     # Collections
     subparsers.add_parser("list-collections", parents=[common])
@@ -2109,6 +2117,8 @@ def _browse_row_payload(row, catalog) -> dict:
         "match_status": row["match_status"],
         "score": row["score"],
         "raw_asset_id": row["raw_asset_id"],
+        "raw_linked": bool(row["raw_linked"]),
+        "raw_ruled_out": bool(row["raw_ruled_out"]),
         "raw_path": row["raw_path"],
         "raw_metadata": json.loads(row["raw_metadata_json"] or "{}") if row["raw_metadata_json"] else {},
         "pair_raw_asset_id": row["pair_raw_asset_id"],
@@ -2302,6 +2312,39 @@ def _cmd_confirm_match(args, connection, catalog, parser):
         "image_path": str(args.image_path.resolve()),
         "raw_asset_id": args.raw_asset_id,
     }))
+    return 0
+
+
+def _cmd_raw_sources(args, connection, catalog, parser):
+    print(json.dumps(raw_sources.list_raw_sources(connection), ensure_ascii=False))
+    return 0
+
+
+def _cmd_remove_raw_source(args, connection, catalog, parser):
+    try:
+        result = raw_sources.remove_raw_source(connection, catalog.root, args.path)
+    except raw_sources.RawSourcesBusy:
+        result = {"path": args.path, "busy": True}
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _cmd_unlink_raws(args, connection, catalog, parser):
+    request = json.loads(args.request)
+    print(json.dumps(raw_sources.unlink_raws(
+        connection, asset_ids=request.get("asset_ids"), collection_id=request.get("collection_id"),
+        dry_run=bool(request.get("dry_run")),
+    )))
+    return 0
+
+
+def _cmd_undo_unlink_raws(args, connection, catalog, parser):
+    print(json.dumps(raw_sources.undo_unlink_raws(connection, args.batch)))
+    return 0
+
+
+def _cmd_rematch_raws(args, connection, catalog, parser):
+    print(json.dumps(raw_sources.rematch_raws(connection, json.loads(args.request)["asset_ids"])))
     return 0
 
 
@@ -2742,6 +2785,11 @@ COMMAND_HANDLERS = {
     "list-pending": _cmd_list_pending,
     "confirm-match": _cmd_confirm_match,
     "reject-match": _cmd_reject_match,
+    "raw-sources": _cmd_raw_sources,
+    "remove-raw-source": _cmd_remove_raw_source,
+    "unlink-raws": _cmd_unlink_raws,
+    "undo-unlink-raws": _cmd_undo_unlink_raws,
+    "rematch-raws": _cmd_rematch_raws,
     "list-repaint-history": _cmd_list_repaint_history,
     "quick-register": _cmd_quick_register,
     "get-edit-recipe": _cmd_get_edit_recipe,
