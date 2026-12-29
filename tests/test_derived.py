@@ -9,7 +9,14 @@ from pathlib import Path
 from PIL import Image
 
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, delete_image_asset_from_catalog, init_db, repair_resource_sets, set_catalog_path
+from media_workspace.db import (
+    connect,
+    delete_image_asset_from_catalog,
+    init_db,
+    repair_resource_sets,
+    set_asset_locations,
+    set_catalog_path,
+)
 from media_workspace.derived import export_assets_to_dir, register_image_file
 
 
@@ -163,6 +170,18 @@ class ExportAssetsTest(unittest.TestCase):
             self.assertEqual(out.suffix, ".webp")
             with Image.open(out) as im:
                 self.assertEqual(max(im.size), 512)
+
+            # A photo put somewhere by hand: the encoded copy says so, a plain copy is the file.
+            set_asset_locations(connection, [registered["asset_id"]], latitude=-33.8688, longitude=151.2093)
+            for fmt in ("jpeg", "webp", "png"):
+                [placed] = export_assets_to_dir(connection, [registered["asset_id"]], dest, max_edge=256, fmt=fmt)
+                with Image.open(placed["path"]) as im:
+                    gps = im.getexif().get_ifd(0x8825)
+                self.assertEqual((gps[1], gps[3]), ("S", "E"))
+                for value, wanted in ((gps[2], 33.8688), (gps[4], 151.2093)):
+                    self.assertAlmostEqual(float(value[0]) + float(value[1]) / 60 + float(value[2]) / 3600, wanted, places=6)
+            [plain] = export_assets_to_dir(connection, [registered["asset_id"]], dest)
+            self.assertEqual(Path(plain["path"]).read_bytes(), source.read_bytes())
 
             # Unknown asset id reports a per-item error instead of raising
             bad = export_assets_to_dir(connection, ["nope"], dest)

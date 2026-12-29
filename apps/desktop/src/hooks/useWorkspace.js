@@ -1508,6 +1508,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     applyTagShortcut: assetMutations.applyTagShortcut,
     addTagsToAssets: assetMutations.addTagsToAssets,
     removeTagsFromAssets: assetMutations.removeTagsFromAssets,
+    locationsChanged: assetMutations.locationsChanged,
     collectRejected,
     collectView,
   };
