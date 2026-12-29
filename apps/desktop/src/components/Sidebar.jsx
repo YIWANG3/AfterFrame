@@ -12,8 +12,8 @@ import { moveSidebarEntry, openSidebarSettings, setSidebarHidden, useSidebarHidd
 import { useSidebarReorder } from "./sidebarReorder";
 import FaceMenu from "./FaceMenu";
 import InlineEdit from "./InlineEdit";
-import { SectionHeading, useSectionOpen } from "./SidebarSection";
-import { useSectionFloors } from "./sidebarSectionFloors";
+import { SectionHeading, useRevealRow, useSectionOpen } from "./SidebarSection";
+import { edgeScroll } from "../utils/edgeScroll";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { FOLDER_SORTS, canReorderFolders } from "./folderList";
 import { ancestorIds, canDropInto, parentIdOf, siblingIds, visibleTreeRows } from "./folderTree";
@@ -28,6 +28,9 @@ const FOLDER_SORT_KEY = "sidebar.folderSort"; // one of FOLDER_SORTS
 const FOLDER_EXPANDED_KEY = "sidebar.folderExpanded";
 // Dragging a folder over a closed one opens it after this long.
 const HOVER_EXPAND_MS = 600;
+// A drag this near the top or bottom of what scrolls moves it: less than a
+// row's height, so the rows beyond stay still to drop on.
+const DRAG_EDGE_PX = 32;
 
 function readExpanded(key) {
   try {
@@ -191,7 +194,7 @@ export default function Sidebar({
     ? t("sidebar.reorderNeedsCustom")
     : folderQuery.trim() ? t("sidebar.reorderNeedsNoSearch") : t("sidebar.reorderHint");
   // A new folder goes on top of the custom order; under another sort it lands
-  // wherever that puts it, so scroll it into view once the list has it.
+  // wherever that puts it, so it is scrolled into view once the list has it.
   const [revealFolderId, setRevealFolderId] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [dropTargetId, setDropTargetId] = useState(null);
@@ -227,18 +230,17 @@ export default function Sidebar({
   const order = useSidebarOrder(viewIds);
   const reorder = useSidebarReorder((id, target, place) => moveSidebarEntry(id, target, place, viewIds));
   const hoverExpandRef = useRef(null);
-  const folderScrollRef = useRef(null);
+  const folderListRef = useRef(null);
+  useRevealRow(folderListRef, "data-collection-id", revealFolderId);
+  useRevealRow(folderListRef, "data-collection-id", activeCollectionId);
+  // What scrolls: the entries and the sections, as one. Any drag over it can
+  // reach the rows out of view: a collection, a section or an entry on its
+  // way to another place, photos, files from Finder.
   const navRef = useRef(null);
-  useSectionFloors(navRef);
-  const folderScrollSpeed = useRef(0);
-  useEffect(() => {
-    if (!revealFolderId) return;
-    const row = [...(folderScrollRef.current?.querySelectorAll("[data-collection-id]") || [])]
-      .find((el) => el.dataset.collectionId === revealFolderId);
-    if (!row) return;
-    row.scrollIntoView?.({ block: "nearest" });
-    setRevealFolderId(null);
-  }, [revealFolderId, collections]);
+  const [dragScroll] = useState(() => edgeScroll(() => navRef.current, DRAG_EDGE_PX));
+  useEffect(() => () => dragScroll.stop(), [dragScroll]);
+  // Another library starts at its top.
+  useEffect(() => { navRef.current.scrollTop = 0; }, [info?.catalogPath]);
   // A drag that ends anywhere ends here too (one from the manager page's
   // cards never sends this tree its dragend).
   useEffect(() => {
@@ -248,16 +250,6 @@ export default function Sidebar({
     window.addEventListener("drop", end);
     return () => { window.removeEventListener("dragend", end); window.removeEventListener("drop", end); };
   }, [draggingIds.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!draggingFolderId) return undefined;
-    let frame;
-    const scroll = () => {
-      if (folderScrollRef.current) folderScrollRef.current.scrollTop += folderScrollSpeed.current;
-      frame = requestAnimationFrame(scroll);
-    };
-    frame = requestAnimationFrame(scroll);
-    return () => { cancelAnimationFrame(frame); folderScrollSpeed.current = 0; };
-  }, [draggingFolderId]);
 
   function clearHoverExpand() {
     if (hoverExpandRef.current) {
@@ -281,7 +273,6 @@ export default function Sidebar({
     endCollectionDrag();
     setFolderInsertion(null);
     setRootDrop(false);
-    folderScrollSpeed.current = 0;
   }
 
   // Where a dragged folder would land on this row: the top and bottom
@@ -503,7 +494,11 @@ export default function Sidebar({
 
   return (
     <aside
-      className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-border/40 bg-chrome px-3 py-3"
+      className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-border/40 bg-chrome px-3 pt-3"
+      onDragOverCapture={(event) => dragScroll.follow(dragScroll.depth(event.clientY))}
+      onDragLeaveCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) dragScroll.stop(); }}
+      onDropCapture={dragScroll.stop}
+      onDragEndCapture={dragScroll.stop}
     >
       {library && info?.catalogPath ? (
         <CatalogSwitcher current={info.catalogPath} count={browseCount(summary)} detail={rootSummary.length ? rootSummary.join(" · ") : t("sidebar.noAssets")} {...library} />
@@ -518,21 +513,18 @@ export default function Sidebar({
         </div>
       </div>}
 
-      <nav ref={navRef} className="flex min-h-0 flex-1 flex-col gap-4" {...reorder.container}>
-        <div className="shrink-0 space-y-1">
+      {/* The one thing that scrolls: the entries, then three sections, smart
+          collections (saved filters), collections (a tree the user arranges)
+          and folders on disk, in that order unless the user dragged them into
+          another by their headings. Each is as tall as its rows. The scrollbar
+          has its place in the pane's margin, clear of the handle that resizes
+          the sidebar, so the rows are as wide with it as without. */}
+      <nav ref={navRef} className="-mr-[7px] min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain pb-3 [scrollbar-gutter:stable]" {...reorder.container}>
+        <div className="space-y-1">
           {entryRows.all}
           {order.entries.map((id) => entryRows[id] || null)}
         </div>
 
-
-        {/* Three sections: smart collections (saved filters), collections (a
-            tree the user arranges) and folders on disk, top to bottom unless
-            the user dragged them into another order by their headings. Each
-            is as tall as its rows when everything fits; when together they
-            don't fit, short sections keep all their rows, a lone long section
-            expands to the foot of the sidebar, and competing long sections
-            share the remaining space evenly while keeping their first rows in
-            view (sidebarSectionFloors.js). The sidebar itself never scrolls. */}
         {arrangeSections({
         smartCollections: !hidden.has("smartCollections") && <SmartCollections
           headingProps={{ ...hideMenu("smartCollections", t("sidebar.smartCollections")), ...reorder.handle("sections", "smartCollections") }}
@@ -554,16 +546,13 @@ export default function Sidebar({
         collections: !hidden.has("collections") && (
         <div
           {...reorder.item("sections", "collections")}
-          className={[
-            foldersOpen ? "flex min-h-0 shrink flex-col" : "shrink-0",
-            // The highlight shows where a Finder drop lands: the whole section.
-            // Drawn on top, so a selected row's fill doesn't cover its sides;
-            // it reaches into the gap above as far as the heading's own gap
-            // below, so the heading sits centred at its top.
-            rootDrop && !draggingFolderId
-              ? "relative after:pointer-events-none after:absolute after:inset-x-0 after:-top-1.5 after:bottom-0 after:z-10 after:rounded-md after:ring-1 after:ring-inset after:ring-accent/45"
-              : "",
-          ].join(" ")}
+          // The highlight shows where a Finder drop lands: the whole section.
+          // Drawn on top, so a selected row's fill doesn't cover its sides;
+          // it reaches into the gap above as far as the heading's own gap
+          // below, so the heading sits centred at its top.
+          className={rootDrop && !draggingFolderId
+            ? "relative after:pointer-events-none after:absolute after:inset-x-0 after:-top-1.5 after:bottom-0 after:z-10 after:rounded-md after:ring-1 after:ring-inset after:ring-accent/45"
+            : ""}
           data-sidebar-folders="true"
           data-open={foldersOpen ? "true" : "false"}
           // A folder dragged in from Finder becomes a folder here. On a row it
@@ -638,7 +627,6 @@ export default function Sidebar({
                   setCreatingUnder(null);
                   showFolders();
                   setCreatingFolder(true);
-                  if (folderScrollRef.current) folderScrollRef.current.scrollTop = 0;
                 }}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -662,7 +650,7 @@ export default function Sidebar({
 
           {foldersOpen && (<>
           {searchingFolders && (
-            <div className="relative mx-2.5 mb-1.5 shrink-0">
+            <div className="relative mx-2.5 mb-1.5">
               <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted2" />
               <input
                 autoFocus
@@ -687,7 +675,7 @@ export default function Sidebar({
           )}
 
           <div
-            ref={folderScrollRef}
+            ref={folderListRef}
             data-testid="sidebar-folder-scroll"
             onDragOver={(event) => {
               const ids = dragIdsOf(event);
@@ -695,16 +683,9 @@ export default function Sidebar({
               // A drag from the manager page's cards: this tree takes it up.
               if (!draggingIds.length) setDraggingIds(ids);
               event.preventDefault();
-              const rect = event.currentTarget.getBoundingClientRect();
-              folderScrollSpeed.current = event.clientY < rect.top + 32 ? -7 : event.clientY > rect.bottom - 32 ? 7 : 0;
             }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                folderScrollSpeed.current = 0;
-                setFolderInsertion(null);
-              }
-            }}
-            className="min-h-0 shrink space-y-0.5 overflow-y-auto overscroll-contain pb-2"
+            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFolderInsertion(null); }}
+            className="space-y-0.5 pb-2"
           >
             {creatingFolder && (
               <div className="px-2.5 py-0.5">
@@ -859,7 +840,7 @@ export default function Sidebar({
                         const parent = parentIdOf(collections, col.collection_id);
                         if (!parent) return true;
                         onSelectCollection?.(parent);
-                        folderScrollRef.current?.querySelector(`[data-collection-id="${parent}"]`)?.focus();
+                        folderListRef.current?.querySelector(`[data-collection-id="${parent}"]`)?.focus();
                         return true;
                       }
                       return false;
@@ -1092,7 +1073,7 @@ export default function Sidebar({
         />
       )}
 
-      {api.capabilities.web && <div className="shrink-0 pt-2"><DesktopHint /></div>}
+      {api.capabilities.web && <div className="shrink-0 pb-3 pt-2"><DesktopHint /></div>}
     </aside>
   );
 }

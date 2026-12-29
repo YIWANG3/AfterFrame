@@ -1,10 +1,16 @@
 // A sidebar section's "⋯" beside its heading: what the section offers past
 // search and new (sort, list or covers, open in the manager, hide), so every
 // section's heading carries the same three tools and none crowds its title.
-import { useRef, useState } from "react";
+//
+// The menu is a `popover`: drawn over everything, so the sidebar that scrolls
+// doesn't cut it off, while it stays beside its button for Tab. It opens
+// under the button, or above it near the window's foot, and closes when the
+// sidebar scrolls the button away from it.
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, MoreHorizontal } from "lucide-react";
 import useDismiss from "../ui/useDismiss";
+import { popoverOrigin } from "../ui/surfaces";
 import { Z } from "../ui";
 
 // `sort`: { value, options: [{ value, label }], onChange, testId } or null.
@@ -13,10 +19,27 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
   const { t } = useTranslation("nav");
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const menuRef = useRef(null);
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const menu = menuRef.current;
+    menu.showPopover?.();
+    const button = ref.current.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = menu;
+    const left = Math.max(8, button.right - width);
+    const below = button.bottom + 4;
+    const top = below + height > window.innerHeight - 8 ? Math.max(8, button.top - 4 - height) : below;
+    Object.assign(menu.style, { left: `${left}px`, top: `${top}px`, transformOrigin: popoverOrigin(button, left, top) });
+    // The event of a scroll that ended before the press comes after it: only
+    // a button that moved counts.
+    const onScroll = () => { if (ref.current?.getBoundingClientRect().top !== button.top) setOpen(false); };
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, [open]);
   useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
   const run = (onClick) => { setOpen(false); onClick?.(); };
   return (
-    <span ref={ref} className="relative flex">
+    <span ref={ref} className="flex">
       <button
         type="button"
         data-testid={testId}
@@ -29,7 +52,7 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
         <MoreHorizontal className="h-3.5 w-3.5" />
       </button>
       {open && (
-        <div className="motion-popover motion-from-right absolute right-0 top-full z-30 mt-1 w-[184px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" data-section-more-menu="true">
+        <div ref={menuRef} popover="manual" className="motion-popover fixed inset-auto m-0 w-[184px] rounded-lg border border-border/60 bg-chrome p-1 text-text shadow-overlay" data-section-more-menu="true">
           {sort && (
             <div data-testid={sort.testId} className="pb-1">
               <div className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted2">{t("sidebar.sortBy")}</div>

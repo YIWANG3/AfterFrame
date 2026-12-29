@@ -12,6 +12,7 @@ import { Album } from "lucide-react";
 import { keyOwner } from "../ui/layers";
 import { cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
+import { edgeScroll } from "../utils/edgeScroll";
 import { localFileUrl } from "../utils/format";
 import { draggedPhotoIds, endGalleryDrag } from "./galleryDrag";
 import { collectionRows, quickJumpSearch } from "./quickJumpSearch";
@@ -24,7 +25,6 @@ const QUIET_MS = 1500;
 const LAND_MS = 380; // a dropped-on pocket stays this long
 const GONE_MS = 240; // the way down (index.css, .pockets)
 const EDGE_PX = 64;
-const EDGE_SPEED = 1100; // px a second at the very edge
 
 const idOf = (target, name) => target?.closest?.(`[data-${name}]`)?.getAttribute(`data-${name}`) || null;
 
@@ -42,7 +42,8 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const timers = useRef({});
-  const scroll = useRef({ speed: 0, raf: 0, armed: false, openedAt: 0 });
+  const [scroll] = useState(() => edgeScroll(() => listRef.current, EDGE_PX));
+  const panel = useRef({ armed: false, openedAt: 0 });
 
   const byId = useMemo(() => new Map(collectionRows(collections).filter((row) => row.kind === "manual")
     .map((row) => [row.id, { ...row, collection: collections.find((c) => c.collection_id === row.id) }])), [collections]);
@@ -71,14 +72,14 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
     setQuery("");
     setActive(0);
     setOver(null);
-    Object.assign(scroll.current, { armed: false, openedAt: performance.now() });
+    panel.current = { armed: false, openedAt: performance.now() };
     rise("panel");
     if (!pinyin) import("pinyin-pro").then((module) => setPinyin(() => module.pinyin), () => {});
   }
 
   function lower() {
     for (const name of ["dwell", "leave", "quiet", "land"]) later(name, null);
-    scroll.current.speed = 0;
+    scroll.stop();
     setUp(null);
     setOver(null);
     setParked(null);
@@ -93,32 +94,17 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
 
   // The panel's list follows a drag held near its top or bottom edge. Not at
   // once: the panel opens under a pointer that is already near the bottom.
-  function roll(now, before) {
-    const state = scroll.current;
-    const list = listRef.current;
-    state.raf = 0;
-    if (!state.speed || !list) return;
-    state.at = (Math.abs((state.at ?? -9) - list.scrollTop) > 2 ? list.scrollTop : state.at) + state.speed * Math.min(0.064, (now - before) / 1000);
-    state.at = Math.max(0, Math.min(state.at, list.scrollHeight - list.clientHeight));
-    list.scrollTop = state.at;
-    state.raf = requestAnimationFrame((next) => roll(next, now));
-  }
-
   function followEdges(event) {
-    const state = scroll.current;
-    const list = listRef.current?.getBoundingClientRect();
-    const panel = panelRef.current?.getBoundingClientRect();
-    if (!list || !panel) return;
+    const box = panelRef.current?.getBoundingClientRect();
+    if (!listRef.current || !box) return;
     const { clientX: x, clientY: y } = event;
-    const out = y < panel.top - LEAVE_PX || x < panel.left - LEAVE_PX || x > panel.right + LEAVE_PX;
+    const out = y < box.top - LEAVE_PX || x < box.left - LEAVE_PX || x > box.right + LEAVE_PX;
     if (!out) { later("leave", null); timers.current.leave = 0; }
     else if (!timers.current.leave) later("leave", () => { timers.current.leave = 0; if (!parked) rise("pockets"); }, LEAVE_MS);
-    const depth = y > list.bottom - EDGE_PX ? (y - list.bottom + EDGE_PX) / EDGE_PX
-      : y < list.top + EDGE_PX ? -(list.top + EDGE_PX - y) / EDGE_PX : 0;
-    if (!depth) state.armed = true;
-    const waits = !state.armed && performance.now() - state.openedAt < 900;
-    state.speed = out || waits ? 0 : Math.sign(depth) * Math.min(1, Math.abs(depth)) ** 1.6 * EDGE_SPEED;
-    if (state.speed && !state.raf) { const now = performance.now(); state.raf = requestAnimationFrame((next) => roll(next, now)); }
+    const depth = scroll.depth(y);
+    if (!depth) panel.current.armed = true;
+    const waits = !panel.current.armed && performance.now() - panel.current.openedAt < 900;
+    scroll.follow(out || waits ? 0 : depth);
   }
 
   const dragOver = useEffectEvent((event) => {
@@ -140,14 +126,13 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
     window.addEventListener("dragover", onOver, true);
     for (const type of ["dragleave", "dragend", "drop", "pointermove"]) window.addEventListener(type, onGone);
     const pending = timers.current;
-    const rolling = scroll.current;
     return () => {
       window.removeEventListener("dragover", onOver, true);
       for (const type of ["dragleave", "dragend", "drop", "pointermove"]) window.removeEventListener(type, onGone);
       for (const timer of Object.values(pending)) clearTimeout(timer);
-      cancelAnimationFrame(rolling.raf);
+      scroll.stop();
     };
-  }, []);
+  }, [scroll]);
 
   // One pair of handlers for the pockets and the panel alike.
   const target = {
@@ -170,7 +155,7 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
       const id = idOf(event.target, "pocket");
       for (const name of ["dwell", "leave", "quiet"]) later(name, null);
       if (id && id !== "all") { add(id, ids); return; }
-      scroll.current.speed = 0;
+      scroll.stop();
       setParked(ids);
       if (up !== "panel") openPanel();
     },
