@@ -14,6 +14,9 @@ const callTool = (name, args) => mcpTool(ctx.mcpPort, name, args);
 const scroll = () => w().getByTestId("sidebar-folder-scroll");
 const row = (name) => scroll().locator("[data-collection-id]").filter({ has: w().locator("span.truncate", { hasText: new RegExp(`^${name}$`) }) });
 const rowNames = () => scroll().locator("[data-collection-id]").evaluateAll((rows) => rows.map((r) => `${r.dataset.folderDepth}:${r.querySelector("span.truncate")?.textContent}`));
+// Away from the sidebar's top and foot: a drag near either scrolls it
+// (30-sidebar-scroll), which would carry the row off the point measured on it.
+const inTheMiddle = (target) => target.evaluate((el) => el.scrollIntoView({ block: "center" }));
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 const folders = async () => {
   const { collections } = await callTool("manage_collections", { action: "list" });
@@ -84,11 +87,10 @@ test("a chosen row drags the whole choice into another", async () => {
   await w().getByRole("button", { name: /All Assets/i }).first().click();
   await row("Snow").click({ modifiers: [mod] });
   await row("Food").click({ modifiers: [mod] });
-  // Still: a drag near the list's edges scrolls it (see the last test).
-  await scroll().evaluate((el) => { el.scrollTop = 0; });
+  const target = row("Beach");
+  await inTheMiddle(target);
   const transfer = await w().evaluateHandle(() => new DataTransfer());
   await row("Snow").dispatchEvent("dragstart", { dataTransfer: transfer });
-  const target = row("Beach");
   const box = await target.boundingBox();
   const point = { clientX: box.x + 24, clientY: box.y + box.height * 0.5 };
   await target.dispatchEvent("dragover", { dataTransfer: transfer, ...point });
@@ -173,15 +175,10 @@ test.describe("on the manager page", () => {
 
   test("a card dragged onto a collection in the sidebar goes inside it", async () => {
     await expect(location("Alps")).toHaveText("Beach");
-    // Trips is the list's first row, inside the band at its top edge where a
-    // drag scrolls the list up. Scrolled down at all (CI's smaller window
-    // leaves it so), the list would scroll under the drag and carry the row
-    // off the point measured here: the drop would land in its top quarter,
-    // "before Trips". At the top it has nowhere to go.
-    await scroll().evaluate((el) => { el.scrollTop = 0; });
+    const target = row("Trips");
+    await inTheMiddle(target);
     const transfer = await w().evaluateHandle(() => new DataTransfer());
     await card("Alps").dispatchEvent("dragstart", { dataTransfer: transfer });
-    const target = row("Trips");
     const box = await target.boundingBox();
     const point = { clientX: box.x + 24, clientY: box.y + box.height * 0.5 };
     await scroll().dispatchEvent("dragover", { dataTransfer: transfer, ...point });

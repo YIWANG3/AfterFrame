@@ -7,11 +7,11 @@
 // leads to others can be hidden as a level, its folders taking its place
 // (Lightroom's Hide This Parent), and shown again from them. The rows and
 // their order come from components/diskFolderTree.js.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Album, ChevronDown, ChevronRight, EyeOff, Folder, FolderCog, FolderSearch, FolderUp, FolderX, HardDrive, Plus, RefreshCw, Search, Trash2, FolderSync, Eye, X } from "lucide-react";
 import FaceMenu from "./FaceMenu";
-import { SectionHeading, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, useRevealRow, useSectionOpen } from "./SidebarSection";
 import { DISK_FOLDER_SORTS, ancestorsOf, canHideLevel, folderName, isSynced, isWithin, showsAutoSync, syncedBy, visibleRows } from "./diskFolderTree";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
@@ -40,6 +40,8 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
   }, [activePath, folders]);
 
   const rows = useMemo(() => visibleRows(folders, expanded, { sort, query }), [folders, expanded, sort, query]);
+  const listRef = useRef(null);
+  useRevealRow(listRef, "data-disk-folder", activePath);
   const toggle = (path) => setExpanded((current) => {
     const next = new Set(current);
     if (next.has(path)) next.delete(path); else next.add(path);
@@ -50,10 +52,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
 
   return (
     <div
-      className={[
-        !open ? "shrink-0" : "flex min-h-0 shrink flex-col",
-        dropActive ? "relative after:pointer-events-none after:absolute after:inset-x-0 after:-top-1.5 after:bottom-0 after:z-10 after:rounded-md after:ring-1 after:ring-inset after:ring-accent/45" : "",
-      ].join(" ")}
+      className={dropActive ? "relative after:pointer-events-none after:absolute after:inset-x-0 after:-top-1.5 after:bottom-0 after:z-10 after:rounded-md after:ring-1 after:ring-inset after:ring-accent/45" : ""}
       data-disk-folders="true"
       data-open={open ? "true" : "false"}
       data-import-drop={dropActive ? "true" : undefined}
@@ -108,7 +107,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
         />
       </SectionHeading>
       {open && searching && (
-        <div className="relative mx-2.5 mb-1.5 shrink-0">
+        <div className="relative mx-2.5 mb-1.5">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted2" />
           <input
             autoFocus
@@ -128,7 +127,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
         </div>
       )}
       {open && (
-        <div className="min-h-0 overflow-y-auto overscroll-contain" data-disk-folders-list="true">
+        <div ref={listRef}>
           {!folders?.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("diskFolders.empty")}</div>}
           {query.trim() && !rows.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("diskFolders.noMatches", { query: query.trim() })}</div>}
           {rows.map((row) => {

@@ -457,10 +457,9 @@ test("demoting a photo below a view's rating condition takes it out of the grid 
   await rate(second, "5");
 });
 
-// The sidebar's sections share its height dynamically (sidebarSectionFloors.js).
-// With many smart collections and short sections below, smart collections expand
-// into what the others leave and scroll inside while keeping every section in view.
-test("with many smart collections their section keeps to its share and the collections follow right under it", async () => {
+// The sidebar scrolls as one (30-sidebar-scroll): a section has the height of
+// all its rows, and the next one follows right under it.
+test("many smart collections all show, and the collections follow right under them", async () => {
   const tool = (name, args) => mcpCall(mcpPort, "tools/call", { name, arguments: args })
     .then((result) => JSON.parse(result.content[0].text));
   const made = [];
@@ -470,32 +469,25 @@ test("with many smart collections their section keeps to its share and the colle
   await expect(smartRow("Bulk 23")).toBeAttached();
   const section = window.locator("[data-smart-collections]");
   const nav = window.locator("aside nav");
-  const diskFolders = window.locator("[data-disk-folders]");
-  const sectionBox = await section.boundingBox();
-  // The rows overflow the section and scroll inside it.
-  const list = section.locator("[data-smart-collections-list]");
-  expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-  // The collections below still show their rows, right under it, and the
-  // sections fill down to the foot of the sidebar without overflowing it.
-  const snapshot = window.locator("[data-collection-id]").filter({ hasText: "Five stars (snapshot)" });
-  await expect(snapshot).toBeVisible();
-  const collections = window.locator("[data-sidebar-folders]");
-  expect((await collections.boundingBox()).y - (sectionBox.y + sectionBox.height)).toBeLessThanOrEqual(24);
-  const fitsNav = async () => {
-    const [navBox, lastBox] = await Promise.all([nav.boundingBox(), diskFolders.boundingBox()]);
-    return Math.abs((navBox.y + navBox.height) - (lastBox.y + lastBox.height));
-  };
-  await expect.poll(fitsNav).toBeLessThanOrEqual(2);
-  // A short window (the CI runner's screen): the smart collections shrink to
-  // fit the shorter sidebar, scroll inside, and keep the collections in view.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 560));
-  const shortWinHeight = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize()[1]);
-  await expect.poll(async () => (await nav.boundingBox()).height).toBeLessThan(shortWinHeight);
-  await expect.poll(fitsNav).toBeLessThanOrEqual(2);
-  expect(await list.evaluate((el) => el.clientHeight > 0 && el.scrollHeight > el.clientHeight)).toBe(true);
-  await expect(snapshot).toBeInViewport();
+  // In a tall window and in a short one (the CI runner's screen).
+  for (const height of [760, 560]) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(1000, size), height);
+    const contentHeight = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize()[1]);
+    await expect.poll(async () => (await nav.boundingBox()).height).toBeLessThan(contentHeight);
+    await nav.evaluate((el) => { el.scrollTop = 0; });
+    const box = await section.boundingBox();
+    const lastRow = await window.locator("[data-smart-collection]").last().boundingBox();
+    expect(Math.abs(box.y + box.height - (lastRow.y + lastRow.height))).toBeLessThanOrEqual(1);
+    const collections = await window.locator("[data-sidebar-folders]").boundingBox();
+    expect(collections.y - (box.y + box.height)).toBeLessThanOrEqual(24);
+    // The collections are further down, a scroll away.
+    const snapshot = window.locator("[data-collection-id]").filter({ hasText: "Five stars (snapshot)" });
+    await expect(snapshot).not.toBeInViewport();
+    await window.locator("[data-smart-collection]").first().hover();
+    await window.mouse.wheel(0, 9000);
+    await expect(snapshot).toBeInViewport();
+  }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 760));
-  await expect.poll(fitsNav).toBeLessThanOrEqual(2);
   for (const id of made) await tool("manage_collections", { action: "delete", collection_id: id });
   await expect(smartRow("Bulk 00")).toHaveCount(0);
 });
@@ -516,7 +508,7 @@ test("each section folds to its heading, and a folded section marks what is show
   await window.getByRole("button", { name: "All Assets" }).click();
   await expect(smartToggle.locator("[data-section-active]")).toHaveCount(0);
   await expect(smart).toHaveAttribute("data-open", "false");
-  // Folded, the folders give the smart collections the whole height.
+  // Unfolded, its rows are back.
   await smartToggle.click();
   await expect(smart).toHaveAttribute("data-open", "true");
   await expect(smartRow("Five stars")).toBeVisible();

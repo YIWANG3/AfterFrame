@@ -574,6 +574,17 @@ aside.border-r .border-t, aside.border-r .border-b, aside.border-r [class*="bord
 aside.border-r .bg-selected { background: var(--fill-2); }
 aside.border-r [class*="hover:bg-hover"]:hover { background: var(--fill); }
 aside.border-r .text-accent { color: rgb(var(--text-color)); }
+/* 侧栏整条滚动:滚到图库名下面的行渐隐,做法同网格顶部(滚动驱动,停在最上面时没有)。
+   行的焦点环画在行里面,行占满滚动区的宽度,画在外面会被裁掉 */
+@property --nav-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes sidebar-fade { to { --nav-fade: 20px; } }
+aside.border-r > nav {
+  scroll-padding: 20px 0 12px;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 var(--nav-fade)); mask-image: linear-gradient(180deg, transparent, #000 var(--nav-fade));
+  animation: sidebar-fade linear both; animation-timeline: scroll(self); animation-range: 0 20px;
+}
+@supports not (animation-timeline: scroll()) { aside.border-r > nav { animation: none; } }
+aside.border-r > nav .w-full:focus-visible { outline-offset: -2px; }
 
 /* ───────── 4b · 红绿灯安全区:盖住侧栏区域的全屏层,左上角让出 88 点(Tahoe 的灯占 x 16 至 76)───────── */
 /* 灯箱头部:文件名在红绿灯右边,离灯 12 点。让位按屏幕点算(--pt):界面缩放是页面缩放,灯不跟着缩,
@@ -1214,7 +1225,7 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 .ratio-input:hover { background: var(--fill-2); }
 .ratio-input:focus-visible { background: var(--fill-2); outline: 2px solid rgb(var(--text-color) / .35); outline-offset: 2px; }
 
-/* Inset insertion markers remain visible inside the folder scroll viewport. */
+/* Drawn inside the row, so the sidebar that scrolls never cuts the marker off. */
 .sidebar-folder-row[data-folder-insertion]::after {
   content: "";
   position: absolute;
@@ -1328,8 +1339,8 @@ html[data-compact] .noise-overlay > .grid > aside.border-r {
   transition: transform var(--motion-drawer) var(--motion-enter), visibility 0s var(--motion-drawer);
 }
 html[data-compact] .noise-overlay > .grid[data-drawer="open"] > aside.border-r { transform: none; visibility: visible; transition-delay: 0s; }
-/* 横着拿的手机放不下整条侧栏 */
-html[data-compact] .noise-overlay > .grid > aside.border-r > nav { overflow-y: auto; overscroll-behavior: contain; }
+/* 手机的滚动条不占宽度,不用伸进边距给它让位 */
+html[data-compact] aside.border-r > nav { margin-right: 0; scrollbar-gutter: auto; }
 .compact-scrim {
   position: fixed; inset: 0; z-index: 200; background: rgb(0 0 0 / .55); touch-action: none;
   opacity: 0; visibility: hidden; transition: opacity var(--motion-drawer) ease-out, visibility 0s var(--motion-drawer);

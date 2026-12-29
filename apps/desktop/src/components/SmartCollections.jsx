@@ -4,14 +4,14 @@
 // Like the other two sections the heading has a search, which narrows the rows
 // to the names that hold it (the same rule as the manager's Smart tab).
 import { coverImagePath } from "./galleryRepair";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EyeOff, FolderCog, Download, FileSpreadsheet, FolderInput, Image as ImageIcon, List, ListFilter, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import api from "../api";
 import { localFileUrl } from "../utils/format";
 import FaceMenu from "./FaceMenu";
 import InlineEdit from "./InlineEdit";
-import { SectionHeading, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, useRevealRow, useSectionOpen } from "./SidebarSection";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
 
@@ -38,6 +38,8 @@ export default function SmartCollections({ collections, activeId, view = "list",
   ].filter(Boolean);
   const smart = (collections || []).filter((c) => c.kind === "smart");
   const [open, toggleOpen, showSection] = useSectionOpen("smart");
+  const listRef = useRef(null);
+  useRevealRow(listRef, "data-smart-collection", activeId);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const closeSearch = () => { setSearching(false); setQuery(""); };
@@ -73,10 +75,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
   }, [view, open, coverKey]);
 
   return (
-    // Open, the section shares the sidebar dynamically with the other open
-    // sections (sidebarSectionFloors.js) and scrolls inside past its share.
     <div
-      className={!open ? "shrink-0" : "flex min-h-0 shrink flex-col"}
       data-smart-collections="true"
       data-open={open ? "true" : "false"}
       {...rootProps}
@@ -122,7 +121,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
         />
       </SectionHeading>
       {open && searching && (
-        <div className="relative mx-2.5 mb-1.5 shrink-0">
+        <div className="relative mx-2.5 mb-1.5">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted2" />
           <input
             autoFocus
@@ -142,7 +141,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
         </div>
       )}
       {open && (
-      <div className="min-h-0 overflow-y-auto overscroll-contain" data-smart-collections-list="true">
+      <div ref={listRef}>
       {!smart.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("sidebar.noSmart")}</div>}
       {smart.length > 0 && !shown.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("sidebar.noSmartMatches", { query: query.trim() })}</div>}
       {shown.map((col) => {
