@@ -113,6 +113,44 @@ test.describe("Apple's map", () => {
     await expect.poll(async () => (await mapState()).native.satellite).toBe(false);
   });
 
+  // MapKit's empty grid is no map: whether there is a picture of what is seen.
+  const pictured = async () => (await mapState()).native.pictured;
+
+  // After a leap to somewhere else MapKit at times never began to load.
+  test("a leap to a place it has no picture of is known at once, and drawn every time", async () => {
+    await jumpTo(PARIS, 9);
+    await expect.poll(pictured, { timeout: 15_000 }).toBe(true);
+    for (const place of [[-108, 38], [105, 30], [-60, -15], [25, -28], [-100, 41], [77, 25]]) {
+      await jumpTo(place, 7);
+      expect(await pictured()).toBe(false);
+      await expect.poll(pictured, { timeout: 10_000, intervals: [50] }).toBe(true);
+      await expect(stage()).toHaveAttribute("data-base", "apple");
+    }
+    // Closer in on the same place the picture there is does until the sharp one.
+    await jumpTo([77, 25], 9);
+    expect(await pictured()).toBe(true);
+    await expect(window.getByRole("button", { name: "Satellite" })).toBeVisible();
+  });
+
+  // MapKit stops 5 s after the window went out of sight, and has stayed so with
+  // the window back in front: an empty grid for a minute.
+  test("it goes on drawing while the window can't be seen", async () => {
+    await jumpTo(PARIS, 9);
+    await expect.poll(pictured, { timeout: 15_000 }).toBe(true);
+    const onWindow = (name) => app.evaluate(({ BrowserWindow }, what) => BrowserWindow.getAllWindows()[0][what](), name);
+    await onWindow("hide");
+    try {
+      await window.waitForTimeout(6_500);
+      await jumpTo([-3.7038, 40.4168], 9);
+      await expect.poll(pictured, { timeout: 15_000 }).toBe(true);
+    } finally {
+      await onWindow("showInactive");
+    }
+    await expect(stage()).toHaveAttribute("data-base", "apple");
+    await jumpTo(PARIS, 9);
+    await expectUnderThePage();
+  });
+
   // One of Apple's maps shows half the world at most: World is several.
   test("the whole world is Apple's map too, all the way out", async () => {
     await jumpTo(PARIS, 7);

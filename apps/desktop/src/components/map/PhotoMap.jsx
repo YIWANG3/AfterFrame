@@ -193,6 +193,9 @@ export default function PhotoMap({
   const [retryKey, setRetryKey] = useState(0);
   // What is under the photos: "offline", or the online base while it shows.
   const [base, setBase] = useState("offline");
+  // The online base is there, also while it has no picture yet of this place
+  // and the offline map is what is seen.
+  const [online, setOnline] = useState(false);
   const baseRef = useRef(null);
   const lookRef = useRef({});
   lookRef.current = { satellite, chinese, visible };
@@ -453,6 +456,7 @@ export default function PhotoMap({
         satellite: () => lookRef.current.satellite,
         onAvailable(available) {
           if (state.destroyed) return;
+          setOnline(available);
           const maxZoom = available ? ONLINE_MAX_ZOOM : OFFLINE_MAX_ZOOM;
           map.setMaxZoom(maxZoom);
           state.pointsGeneration = (state.pointsGeneration || 0) + 1;
@@ -661,6 +665,7 @@ export default function PhotoMap({
       baseRef.current?.destroy();
       baseRef.current = null;
       setBase("offline");
+      setOnline(false);
       for (const marker of markers.values()) marker.remove();
       markers.clear();
       if (window.__afterframeMapTest) delete window.__afterframeMapTest;
@@ -812,7 +817,7 @@ export default function PhotoMap({
           </div>
         </div>
       ) : null}
-      {base === "apple" ? (
+      {onlineBase === "apple" && online ? (
         <div className="photo-map-tools photo-map-tools--right">
           <div className="photo-map-levels">
             <button

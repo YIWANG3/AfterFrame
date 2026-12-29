@@ -1,7 +1,8 @@
 // Apple's map behind the page's photo map (native/map-view.mm). The renderer
 // (src/components/map/appleBase.js) keeps the camera and says on every move
 // where its map is and what it shows; one map per window. The page is told
-// when the map has drawn, and when it could not load.
+// when the map has drawn, when it has nothing to show yet of the place it was
+// moved to, and when it could not load.
 const path = require("node:path");
 
 const finite = (...values) => values.every(Number.isFinite);

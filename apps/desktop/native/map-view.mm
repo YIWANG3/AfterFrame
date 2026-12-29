@@ -27,9 +27,32 @@ static const CGFloat kBacking = 160;
 // under the page, and theirs is there.
 static const CGFloat kMark = 40;
 
+// How long a view may wait for its picture, from the last move of the camera,
+// before the page has its own map back over it. Apple's comes in 0.2 to 0.5 s.
+static const NSTimeInterval kPatience = 0.4;
+// MapKit says nothing when all it needs was there already: this long after the
+// last move with nothing on its way, the view has its picture.
+static const NSTimeInterval kQuiet = 0.3;
+
+// MapKit stops drawing and loading 5 s after macOS says that the window can't
+// be seen, and drops its picture: an empty grid is left. It has stayed so for a
+// minute with the window in front of its user. So a map that is shown goes on,
+// whatever macOS says; it draws only when something changes, so that costs a
+// covered window next to nothing. Not in MapKit's headers: where there is no
+// such method, the page's own map takes the grid's place (kPatience).
+@interface MKMapView (AFAwake)
+- (void)setContinueToRenderWhenOccluded:(BOOL)on;
+@end
+
 @interface AFMapView : MKMapView
 @property(nonatomic) BOOL drawn;
 @property(nonatomic) MKMapRect asked;
+// What it last had a complete picture of, in this style.
+@property(nonatomic) MKMapRect pictured;
+@property(nonatomic) BOOL loading;
+// Its last leap, or change of style, has had no picture yet; something came.
+@property(nonatomic) BOOL leapt;
+@property(nonatomic) BOOL arrived;
 @end
 @implementation AFMapView
 // The page owns the pointer.
@@ -57,6 +80,9 @@ static const CGFloat kMark = 40;
 @property(nonatomic) BOOL satellite;
 @property(nonatomic) BOOL dark;
 @property(nonatomic) BOOL styled;
+@property(nonatomic) BOOL awake;
+// The page was told that there is nothing to show here yet.
+@property(nonatomic) BOOL waiting;
 @end
 
 static NSMutableDictionary<NSNumber *, AFMapSession *> *sessions;
@@ -94,13 +120,96 @@ static void stack(AFMapSession *s) {
   [CATransaction commit];
 }
 
+static BOOL canStayAwake() { return [MKMapView instancesRespondToSelector:@selector(setContinueToRenderWhenOccluded:)]; }
+
+static double area(MKMapRect rect) { return MKMapRectIsNull(rect) ? 0 : rect.size.width * rect.size.height; }
+
+// Whether most of what is seen has a picture, of this place and in this style.
+// Closer in, the picture from further out does until the sharp one is there.
+static BOOL hasPicture(AFMapSession *s) {
+  double all = 0, there = 0;
+  for (AFMapView *map in s.seen) {
+    all += area(map.asked);
+    if (map.drawn) there += area(MKMapRectIntersection(map.asked, map.pictured));
+  }
+  return there >= all / 2;
+}
+
+// MapKit may have dropped its pictures and stopped.
+static BOOL isAsleep(AFMapSession *s) {
+  NSWindow *window = s.backing.window;
+  return !canStayAwake() && window && !(window.occlusionState & NSWindowOcclusionStateVisible);
+}
+
+// Whether it went on, however far, from what it had a picture of.
+static BOOL movedOn(AFMapSession *s) { return [s.seen containsObject:s.maps.firstObject] && !s.maps.firstObject.leapt; }
+
+static BOOL isLoading(AFMapSession *s) {
+  for (AFMapView *map in s.seen) if (map.loading) return YES;
+  return NO;
+}
+
 @implementation AFMapSession
 - (void)mapViewDidFinishRenderingMap:(MKMapView *)view fullyRendered:(BOOL)full {
   if (!full) return;
-  ((AFMapView *)view).drawn = YES;
+  AFMapView *map = (AFMapView *)view;
+  map.drawn = YES;
+  [self picture:map];
   stack(self);
   for (AFMapView *each in self.seen) if (!each.drawn) return;
   self.drawn = YES;
+  if (!hasPicture(self)) return;
+  [self settle];
+  tell(self, "drawn");
+}
+- (void)mapViewWillStartLoadingMap:(MKMapView *)view {
+  ((AFMapView *)view).loading = YES;
+  if (self.drawn && !self.waiting && !hasPicture(self)) [self after:kPatience do:@selector(lose)];
+}
+- (void)mapViewDidFinishLoadingMap:(MKMapView *)view {
+  ((AFMapView *)view).loading = NO; ((AFMapView *)view).arrived = YES;
+  if (self.drawn) [self after:kQuiet do:@selector(quiet)];
+}
+// The parts show the world from so far out that what they have loaded once is
+// enough for all of it.
+- (void)picture:(AFMapView *)map {
+  map.pictured = map == self.maps.firstObject ? map.asked : MKMapRectWorld;
+  map.leapt = NO;
+}
+- (void)after:(NSTimeInterval)delay do:(SEL)what {
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:what object:nil];
+  [self performSelector:what withObject:nil afterDelay:delay inModes:@[NSRunLoopCommonModes]];
+}
+- (void)settle {
+  self.waiting = NO;
+  [NSObject cancelPreviousPerformRequestsWithTarget:self];
+}
+// After every move: the waits start again with each.
+- (void)expect {
+  if (!self.drawn) return;   // the page's own map is still up
+  [self after:kQuiet do:@selector(quiet)];
+  if (!hasPicture(self) || isAsleep(self)) {
+    if (!self.waiting) [self after:kPatience do:@selector(lose)];
+  } else if (self.waiting) {
+    // Back where there is a picture. Not from inside the page's own call.
+    [self settle];
+    dispatch_async(dispatch_get_main_queue(), ^{ if (!self.waiting) tell(self, "drawn"); });
+  }
+}
+- (void)lose {
+  if (self.waiting || self.backing.hidden) return;
+  // Nothing on its way after an ordinary move: all of it was there already.
+  if (!isAsleep(self) && (hasPicture(self) || (movedOn(self) && !isLoading(self)))) return;
+  self.waiting = YES;
+  tell(self, "waiting");
+}
+- (void)quiet {
+  if (isLoading(self) || isAsleep(self)) return;
+  if (movedOn(self)) [self picture:self.maps.firstObject];
+  if (!self.waiting) return;
+  for (AFMapView *map in self.seen) if (map.arrived) [self picture:map];
+  if (!hasPicture(self)) return;
+  [self settle];
   tell(self, "drawn");
 }
 - (void)mapViewDidFailLoadingMap:(MKMapView *)view withError:(NSError *)error { tell(self, "failed"); }
@@ -149,7 +258,13 @@ static void restyle(AFMapSession *s, BOOL dark, BOOL satellite) {
   s.styled = YES; s.dark = dark; s.satellite = satellite;
   CGFloat grey = dark ? 0.16 : 0.95;
   s.backing.layer.backgroundColor = [NSColor colorWithSRGBRed:grey green:grey blue:grey alpha:1].CGColor;
-  for (AFMapView *map in s.maps) style(map, dark, satellite);
+  for (AFMapView *map in s.maps) { style(map, dark, satellite); map.pictured = MKMapRectNull; map.leapt = YES; map.arrived = NO; }
+}
+
+static void stayAwake(AFMapSession *s, BOOL awake) {
+  if (s.awake == awake || !canStayAwake()) return;
+  s.awake = awake;
+  for (AFMapView *map in s.maps) [map setContinueToRenderWhenOccluded:awake];
 }
 
 static AFMapView *newMap() {
@@ -157,6 +272,7 @@ static AFMapView *newMap() {
   map.pitchEnabled = NO; map.rotateEnabled = NO;
   map.showsCompass = NO; map.showsZoomControls = NO; map.showsScale = NO;
   map.wantsLayer = YES;
+  map.pictured = MKMapRectNull;
   return map;
 }
 
@@ -170,17 +286,20 @@ static void stretch(CALayer *layer) {
 
 // Shows this part of the world (in worlds) in this frame. Asking again for the
 // same to a quarter of a point is not worth a drawing: the parts that wait
-// under a city hardly move.
-static void show(AFMapView *map, NSRect frame, double west, double north, double across, double down) {
+// under a city hardly move. Answers whether that is all of it somewhere else.
+static BOOL show(AFMapView *map, NSRect frame, double west, double north, double across, double down) {
   const double world = MKMapSizeWorld.width;
   MKMapRect rect = MKMapRectMake(west * world, north * world, across * world, down * world);
   const double near = across * world / frame.size.width / 4;
   MKMapRect was = map.asked;
   if (NSEqualRects(frame, map.frame) && fabs(was.origin.x - rect.origin.x) < near && fabs(was.origin.y - rect.origin.y) < near
-      && fabs(was.size.width - rect.size.width) < near && fabs(was.size.height - rect.size.height) < near) return;
+      && fabs(was.size.width - rect.size.width) < near && fabs(was.size.height - rect.size.height) < near) return NO;
   if (!NSEqualRects(frame, map.frame)) { map.frame = frame; stretch(map.layer); }
   map.asked = rect;
   [map setVisibleMapRect:rect animated:NO];
+  if (MKMapRectIntersectsRect(was, rect)) return NO;
+  map.leapt = YES; map.arrived = NO;
+  return YES;
 }
 
 static napi_value openMap(napi_env env, napi_callback_info info) {
@@ -207,6 +326,7 @@ static napi_value openMap(napi_env env, napi_callback_info info) {
     }
     s.backing.hidden = YES;
     s.drawn = NO;
+    s.waiting = NO;
     restyle(s, flag(env, arg, "dark"), flag(env, arg, "satellite"));
     for (AFMapView *map in s.maps) map.delegate = s;
     s.maps.firstObject.drawn = NO;
@@ -253,6 +373,7 @@ static napi_value state(napi_env env, AFMapSession *s) {
   setNumber(env, out, "y", s.backing.superview.isFlipped ? inParent.origin.y
     : s.backing.superview.bounds.size.height - NSMaxY(inParent));
   setBool(env, out, "drawn", s.drawn);
+  setBool(env, out, "pictured", hasPicture(s));
   setBool(env, out, "visible", !s.backing.hidden);
   setBool(env, out, "dark", s.dark);
   setBool(env, out, "satellite", s.satellite);
@@ -290,7 +411,11 @@ static napi_value camera(napi_env env, napi_callback_info info) {
       const bool wide = flag(env, arg, "wide");
       // Under a wide view it waits, as it will be when the view gets closer.
       const double half = fmin(0.5, across), tall = half * h / w;
-      show(whole, NSMakeRect(x - left, y - top, w, h), west + (across - half) / 2, north + (down - tall) / 2, half, tall);
+      // After a leap MapKit at times never begins to load the new place: an empty
+      // grid until the next move (one map on its own too, macOS 26.6). Given its
+      // style again it always does, and in half the time.
+      const BOOL leapt = show(whole, NSMakeRect(x - left, y - top, w, h), west + (across - half) / 2, north + (down - tall) / 2, half, tall);
+      if (leapt) style(whole, s.dark, s.satellite);
       napi_value parts = property(env, arg, "parts");
       uint32_t count = 0; napi_get_array_length(env, parts, &count);
       NSMutableArray<AFMapView *> *seen = [NSMutableArray new];
@@ -318,6 +443,8 @@ static napi_value camera(napi_env env, napi_callback_info info) {
     }
     if (s.backing.hidden == shown) s.backing.hidden = !shown;
     [CATransaction commit];
+    stayAwake(s, shown);
+    if (shown) [s expect];
     return state(env, s);
   }
 }
@@ -330,7 +457,9 @@ static napi_value readState(napi_env env, napi_callback_info info) {
 }
 
 static void stop(AFMapSession *s) {
-  for (AFMapView *map in s.maps) map.delegate = nil;
+  for (AFMapView *map in s.maps) { map.delegate = nil; map.loading = NO; }
+  [s settle];
+  stayAwake(s, NO);
   [s.backing removeFromSuperview];
   [spare addObject:s];
 }
@@ -344,7 +473,8 @@ static napi_value closeMap(napi_env env, napi_callback_info info) {
   }
 }
 
-// listen(callback): (id, "drawn" | "failed") from the views' delegates.
+// listen(callback): (id, "drawn" | "waiting" | "failed") from the views'
+// delegates. "waiting": this place has no picture yet, "drawn" comes with it.
 static napi_value listen(napi_env env, napi_callback_info info) {
   if (listener) napi_delete_reference(env, listener);
   napi_create_reference(env, argument(env, info), 1, &listener);

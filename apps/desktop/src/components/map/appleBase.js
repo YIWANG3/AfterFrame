@@ -25,9 +25,10 @@ function cutHole(rect) {
 }
 
 // onAvailable(boolean): there is a map to show.
-// onShown(boolean): it is what is seen right now (the drawer is open).
+// onShown(boolean): it is what is seen right now (the drawer is open, and it
+// has a picture of this place).
 export function createAppleBase({ map, container, dark, satellite, onAvailable, onShown }) {
-  let opened = false, drawn = false, visible = true, gone = false;
+  let opened = false, drawn = false, waiting = false, visible = true, gone = false;
   let available = false, shown = false;
   let last = null;
 
@@ -35,7 +36,7 @@ export function createAppleBase({ map, container, dark, satellite, onAvailable, 
     const nowAvailable = opened && drawn && navigator.onLine;
     if (nowAvailable !== available) { available = nowAvailable; onAvailable(available); }
     const rect = container.getBoundingClientRect();
-    const nowShown = available && visible;
+    const nowShown = available && visible && !waiting;
     cutHole(nowShown ? rect : null);
     if (nowShown !== shown) { shown = nowShown; onShown(shown); }
     return rect;
@@ -67,8 +68,10 @@ export function createAppleBase({ map, container, dark, satellite, onAvailable, 
 
   const unsubscribe = api.onNativeMap((what) => {
     // "drawn" is complete, without an error; after a failure it means that
-    // the map is back.
-    drawn = what === "drawn";
+    // the map is back. "waiting": it has no picture of this place yet, only an
+    // empty grid. The offline map does until it has; the rest stays as it is.
+    waiting = what === "waiting";
+    if (!waiting) drawn = what === "drawn";
     sync();
   });
   // Its place on the page changes with its size, or with that of anything
