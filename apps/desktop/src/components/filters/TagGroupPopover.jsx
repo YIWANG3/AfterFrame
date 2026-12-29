@@ -20,7 +20,7 @@ function Tick({ state }) {
   const Mark = state === "mixed" ? Minus : Check;
   return (
     <span className={["flex h-3 w-3 shrink-0 items-center justify-center rounded-[3px] border", state ? "border-accent/70 bg-accent/15" : "border-border"].join(" ")}>
-      {state && <Mark aria-hidden="true" className="h-2.5 w-2.5 text-accent" />}
+      {state && <Mark aria-hidden="true" className="h-2.5 w-2.5 text-accent stroke-[1.5]" />}
     </span>
   );
 }
