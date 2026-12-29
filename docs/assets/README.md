@@ -56,6 +56,7 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 - `film/title-zh.woff`、`film/title-latin.woff`：主页标题和字幕用的思源宋体与 Newsreader，只留两个主页上出现的字，使用独立字体名称 “AfterFrame Title”；改了标题或字幕后用 `site/scripts/film/fonts.py` 重新生成，许可证见 `film/OFL.txt`。
 - `film/lut*.webp`：主页影片里换 LUT 和切图用的照片，由 `site/scripts/film/luts.mjs` 用 App 自己的 LUT 代码算出；里面的 LUT 是脚本写的，App 不自带 LUT。
 - `film/map.json`、`film/wall.webp`：主页影片的地图轮廓（Natural Earth，公有领域）和全年照片墙，由 `site/scripts/film/map.cjs`、`wall.cjs` 生成。
+- `film/open-07.webp`、`film/open-near.webp`、`film/open-far.webp`：主页开场的整屏照片和拉远时外围的照片，由 `site/scripts/film/open.cjs` 从 `apps/desktop/web-photos/` 生成。
 - 官网首页与使用指南随系统主题和手动主题切换深浅配图。浅色背景的光影单独调整强度，截图本身不加色彩滤镜；README 使用深色配图。
 
 ## 更新与验证
