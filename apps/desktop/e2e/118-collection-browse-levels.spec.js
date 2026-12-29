@@ -216,3 +216,24 @@ test("on the manager page, level by level: double click goes inside, the trail a
   await w().getByTestId("folders-open-level").click();
   await expect(title()).toHaveText("Trips", { timeout: 10_000 });
 });
+
+test("the ones inside fill the row at any width, and one with no photos of its own says so", async () => {
+  const shoots = (await callTool("manage_collections", { action: "create", name: "Shoots" })).collection_id;
+  for (let n = 1; n <= 7; n += 1) await callTool("manage_collections", { action: "create", name: `Day ${n}`, parent_id: shoots });
+  await row("Shoots").click();
+  await expect(strip().locator("[data-subcollection-id]")).toHaveCount(7, { timeout: 10_000 });
+  await expect(w().getByTestId("gallery-empty-here")).toHaveText("No photos here");
+  // What is left beside the first row's last card, and the narrowest card.
+  const row1 = () => strip().evaluate((element) => {
+    const boxes = [...element.children].map((child) => child.getBoundingClientRect());
+    const first = boxes.filter(({ top }) => Math.abs(top - boxes[0].top) < 1);
+    const edge = element.getBoundingClientRect().right - parseFloat(getComputedStyle(element).paddingRight);
+    return { left: Math.round(edge - first.at(-1).right), narrowest: Math.round(Math.min(...boxes.map(({ width }) => width))), wraps: first.length < boxes.length };
+  });
+  for (const size of [[1440, 900], [1330, 900], [1180, 760]]) {
+    await atWindowSize(ctx, size, async () => {
+      await expect.poll(row1, { message: size.join(" by ") }).toMatchObject({ left: 0, wraps: true });
+      expect((await row1()).narrowest).toBeGreaterThanOrEqual(200);
+    });
+  }
+});

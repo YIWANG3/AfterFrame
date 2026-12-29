@@ -292,8 +292,6 @@
     "noCatalog": "尚未创建图库",
     "noCatalogHint": "新建或打开一个图库开始",
     "noAssets": "尚未索引任何素材",
-    "subcollections": "子合集",
-    "noPhotosHere": "这里没有照片",
     "assetsCount_other": "{{count}} 个素材",
     "updated": "更新于 {{time}}",
     "library": {
@@ -790,6 +788,8 @@
     "missing": "原音频文件离线或缺失。"
   },
   "gallery": {
+    "subcollections": "子合集",
+    "noPhotosHere": "这里没有照片",
     "loading": "加载中…",
     "noPreview": "无预览",
     "previewPending": "正在准备预览…",

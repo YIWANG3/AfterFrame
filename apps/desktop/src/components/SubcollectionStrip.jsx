@@ -49,7 +49,7 @@ export default function SubcollectionStrip({ collections, parentId, onOpen, onAd
   if (!parentId || !children.length) return null;
 
   return (
-    <div data-subcollections="true" aria-label={t("gallery.subcollections")} className="mb-3 flex flex-wrap gap-2 px-1">
+    <div data-subcollections="true" aria-label={t("gallery.subcollections")} className="mb-3 grid gap-2 px-1 [grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))]">
       {children.map((col) => {
         const cover = col.cover_preview_paths?.[0];
         const count = col.subtree_count ?? col.item_count ?? 0;
@@ -80,7 +80,7 @@ export default function SubcollectionStrip({ collections, parentId, onOpen, onAd
               else void onAddPhotos?.(col.collection_id, ids);
             }}
             className={cx(
-              "flex w-[200px] cursor-pointer items-center gap-2.5 rounded-lg bg-[var(--fill)] p-1.5 pr-3 text-left transition-colors hover:bg-hover",
+              "flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg bg-[var(--fill)] p-1.5 pr-3 text-left transition-colors hover:bg-hover",
               dropId === col.collection_id && "bg-hover ring-1 ring-inset ring-accent/45",
             )}
           >

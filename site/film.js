@@ -12,17 +12,21 @@
 const zh = typeof document === 'undefined' || document.documentElement.lang.startsWith('zh');
 const TEXT = zh ? {
   items: (n) => `${n} 张`, photos: (n) => `${n} 张`, found: (n) => `找到 ${n} 张`, add: (n) => `加入 ${n} 张`, clear: (n) => `清除 ${n}`,
+  cut: (n) => `导出 ${n} 张`,
   lens: '镜头', name: '林夏', untitled: '未命名', picks: '客户精选',
   listHint: '粘贴一组编号或文件名\n1723、1746 1754', list: '要这几张：0695、2675，4039 还有 7305',
+  say: '日落时的海边', months: Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
   ask: '把起雾的照片挑出来，放进一个新合集，然后在 AfterFrame 里给我看',
 } : {
   items: (n) => `${n} ${n === 1 ? 'item' : 'items'}`, photos: (n) => `${n} ${n === 1 ? 'photo' : 'photos'}`,
   found: (n) => `${n} ${n === 1 ? 'photo' : 'photos'} found`, add: (n) => `Add ${n} ${n === 1 ? 'Photo' : 'Photos'}`, clear: (n) => `Clear ${n}`,
+  cut: (n) => `Export ${n} panels`,
   lens: 'Lens', name: 'Lin Xia', untitled: 'Untitled', picks: 'Client picks',
   listHint: 'Paste a list of numbers or file names\n1723, 1746 1754', list: 'These please: 0695, 2675, 4039 and 7305',
+  say: 'the sea at sunset', months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
   ask: 'Pick out the foggy photos, put them in a new collection, and show them in AfterFrame',
 };
-const FIND_ASK = [...TEXT.ask], ASK = FIND_ASK.length;
+const SAY = [...TEXT.say], FIND_ASK = [...TEXT.ask], ASK = FIND_ASK.length;
 // LENS_X: the lens chip's left edge, in the window's pixels, once the filter
 // row has been scrolled. LOW: below this width the captions stand above the
 // site's links (film.css has the same numbers); English takes more room.
@@ -45,7 +49,7 @@ const squircle = (x0, y0, x1, y1, r) => {
 const rectMix = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), w: lerp(a.w, b.w, t), h: lerp(a.h, b.h, t) });
 
 // The film's own time, U. The page scrolls PACE screens for one of it.
-export const END = 20.66;
+export const END = 28.02;
 const PACE = .9;
 const T = {
   headOut: [.12, .4],
@@ -68,16 +72,19 @@ const FRAME_AT = (k) => 7.04 + 0.46 * k;
 const P = {
   pan1: 9.38, hand: [9.78], type: [9.88, 10.02], gen: 10.04, result: 10.14, write: [10.14, 10.64], handOut: 10.76,
   rep: [11.14], repPick: 11.34, repGo: 11.39, wipe: [11.44, 11.88], repOut: 11.96,
-  gather: 12.02, lay: 12.54, layPick: 12.66, morph: 12.68, layOut: 13.16,
-  stack: 13.22, side: 13.48, drag: 13.7, over: 13.98, drop: 14.1, counted: 14.2, sideOut: 14.38,
-  tags: 14.3, chips: 14.76, groups: 14.8, sort: 14.98, tagsOut: 15.74,
-  people: 15.88, ring: 16.36, lift: 16.54, merge: 17.02, name: 17.34, typeName: [17.42, 17.52], named: 17.58, peopleOut: 17.88,
-  grid: 18, dlg: 18.14, paste: 18.34, found1: [18.38, 18.5], dim: 18.52, found: 18.66, dlgOut: 19.14,
-  term: 19.28, ask: [19.4, 19.58], lines: [19.58, 19.86], asked: 19.66, termOut: 20.1,
-  end: 20.08, words: [20.42, 20.6],
+lut: 11.98, luts: [12.46, 12.66, 12.86], lutOut: 13.06, cut: 13.12, three: [13.36, 13.58], part: [13.76, 14.12], swipe: [14.04, 14.36],
+    gather: 14.42, lay: 14.94, layPick: 15.06, morph: 15.08, layOut: 15.56,
+  stack: 15.62, side: 15.88, drag: 16.1, over: 16.38, drop: 16.5, counted: 16.6, sideOut: 16.78,
+  tags: 16.7, chips: 17.16, groups: 17.2, sort: 17.38, tagsOut: 18.14,
+  people: 18.28, ring: 18.76, lift: 18.94, merge: 19.42, name: 19.74, typeName: [19.82, 19.92], named: 19.98, peopleOut: 20.28,
+  map: 20.38, near: [21.16, 21.7], wall: 22.06, far: [22.6, 23.26], back: [23.64, 24.12],
+  say: 23.9, sayType: [24.14, 24.34], sayDim: 24.4, sayHit: 24.45, sayOut: 25.16,
+  grid: 25.36, dlg: 25.5, paste: 25.7, found1: [25.74, 25.86], dim: 25.88, found: 26.02, dlgOut: 26.5,
+  term: 26.64, ask: [26.76, 26.94], lines: [26.94, 27.22], asked: 27.02, termOut: 27.46,
+  end: 27.44, words: [27.78, 27.96],
 };
 // Between two captions there is always one on the way.
-const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.26], [6.26, 7.04], [7.04, 9.46], [9.46, 10.92], [10.92, 12.08], [12.08, 13.26], [13.26, 14.46], [14.46, 15.92], [15.92, 17.94], [17.94, 19.2], [19.2, 20.12]];
+const CAPS = [[.96, 1.74], [1.74, 3.74], [3.74, 4.6], [4.6, 6.26], [6.26, 7.04], [7.04, 9.46], [9.46, 10.92], [10.92, 12.08], [12.08, 13.12], [13.12, 14.48], [14.48, 15.66], [15.66, 16.86], [16.86, 18.32], [18.32, 20.34], [20.34, 22.12], [22.12, 23.82], [23.82, 25.32], [25.32, 26.56], [26.56, 27.48]];
 
 // ── the library window, 1120 × 700 ──
 const GAL = { x: 208, y: 8 }, COL = 163.25, ROW = 167.44, TW = 151.25, TH = 113.44;
@@ -152,6 +159,83 @@ const END_PILE_PHONE = {
   '14': [1.0, .04, .5, 1], '04': [.46, .115, .2, .5], '03': [.74, .1, .11, 1],
 };
 
+// ── the map, the year, the words ──
+// Where each photo was taken, no closer than its town (the forest, 02, doesn't
+// say), and where its card stands off that once the map has gone in, in cards.
+const SPOTS = {
+  '07': [-122.6, 37.95, -1.5, -.72], '04': [-122.4, 37.8, -.36, -1.22], '01': [-121.7, 37.75, .82, -.86], '12': [-122.5, 37.78, -2.08, .5],
+  '03': [-122.4, 37.2, -1.1, 1.12], '10': [-121.8, 36.3, -.4, 1.5], '11': [-117.25, 32.87, -1.12, 0],
+  '09': [-74, 40.7], '06': [-74, 40.7], '08': [-74, 40.7], '05': [7.7, 46], '14': [114.2, 22.3], '13': [139.7, 35.7],
+};
+// The places on the world: which photos, the first on top, and on a phone
+// whether the card is over (-1) or under its place.
+const PLACES = {
+  ca: { at: [-121.2, 36.6], ids: ['07', '03', '10', '12', '11', '04', '01'], up: -1 }, ny: { at: [-74, 40.7], ids: ['08', '06', '09'], up: 1 },
+  ch: { at: [7.7, 46], ids: ['05'], up: -1 }, hk: { at: [114.2, 22.3], ids: ['14'], up: 1 }, jp: { at: [139.7, 35.7], ids: ['13'], up: -1 },
+};
+const TOWNS = { sf: [-122.4, 37.8], bs: [-121.8, 36.3], sd: [-117.25, 32.87] };
+const placeOf = (id) => Object.keys(PLACES).find((k) => PLACES[k].ids.includes(id));
+// Web Mercator, in degrees of longitude at the equator.
+const merc = ([lon, lat]) => [lon, -Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 180 / Math.PI];
+// The fourteen in the year's middle, and how full each month is.
+const BLOCK = ['04', '07', '12', '10', '11', '03', '05', '06', '09', '08', '13', '14', '02', '01'];
+const MONTHS = [.62, .5, .78, .92, 1, .88, .94, 1, .8, .96, .66, .48];
+const SAID = ['11', '12', '03']; // the sea at sunset
+
+function yearOf(L, area) {
+  const { wide, W, pad, ru } = L, per = wide ? 1 : 2, rows = 12 * per, label = wide ? 56 : 32;
+  const p = area.h / rows, cols = Math.max(8, Math.floor((W - 2 * pad - label) / p)), gap = Math.max(1, p * .045);
+  const [bc, br] = wide ? [5, 3] : [3, 5], c0 = Math.min(Math.round((cols - bc) / 2) - (wide ? 1 : 0), cols - bc), r0 = wide ? 5 : 10;
+  const x = (W - cols * p - label) / 2 + label, y = area.y;
+  const bp = Math.min((W - 2 * pad) / bc, area.h / br), bx = (W - bc * bp) / 2, by = area.y + (area.h - br * bp) / 2;
+  return { per, rows, cols, p, gap, label, x, y, bc, br, c0, r0, big: { p: bp, x: bx, y: by }, h: area.h, w: cols * p, ru };
+}
+// How far out the year is, t from the fourteen by themselves (0) to all of it.
+const yearAt = (Y, t) => {
+  const s0 = Y.big.p / Y.p, s = s0 ** (1 - t), u = Math.abs(s0 - 1) < 1e-6 ? t : (s - s0) / (1 - s0);
+  return { s, x: lerp(Y.big.x, Y.x + Y.c0 * Y.p, u), y: lerp(Y.big.y, Y.y + Y.r0 * Y.p, u) };
+};
+const mapAt = (M, t) => camMix(M.world, M.near, t);
+function mapOf({ W, H, wide, top, foot, pad }) {
+  const ah = H - top - foot, cy = top + ah / 2, a = merc([-140, 68]), b = merc([158, -38]);
+  const s = Math.min(W / (b[0] - a[0]), ah / (b[1] - a[1]) * 1.06), n = Math.min(ah * .092, W * .092), c = merc([-121.7, 35.75]);
+  return {
+    world: { s, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, ax: W / 2, ay: cy + (wide ? ah * .04 : 0) },
+    near: { s: n, cx: c[0] + (wide ? .3 : .75), cy: c[1], ax: W / 2, ay: cy },
+    card: wide ? clamp(Math.min(W * .058, H * .098), 46, 120) : clamp(W * .15, 48, 96), nearCard: wide ? clamp(ah * .16, 44, 180) : clamp(W * .17, 56, 130), sx: wide ? 1 : .78,
+  };
+}
+const onMap = (cam, at) => { const [x, y] = merc(at); return { x: cam.ax + (x - cam.cx) * cam.s, y: cam.ay + (y - cam.cy) * cam.s }; };
+// One photo from the map to the words: where it is, how much of it is there.
+function outing(id, U, L) {
+  const M = L.map, Y = L.year, go = smoother(seg(U, ...P.near)), cam = mapAt(M, go), key = placeOf(id), i = BLOCK.indexOf(id);
+  const y = yearAt(Y, smoother(seg(U, ...P.far)) * (1 - smoother(seg(U, ...P.back)))), p = Y.p * y.s, g = Y.gap * y.s ** .6;
+  let r = { x: y.x + i % Y.bc * p, y: y.y + Math.floor(i / Y.bc) * p, w: p - g, h: p - g, rad: clamp(p * .07, 2, 14), o: 1, b: 0 };
+  const w0 = P.wall + ((i * 5) % 14) * .009, t = smoother(seg(U, w0, w0 + .4));
+  if (!key) r.o = smooth(seg(U, w0 + .16, w0 + .4));
+  else if (t < 1) {
+    const pl = PLACES[key], k = pl.ids.indexOf(id), dot = onMap(cam, pl.at), size = lerp(M.card, M.nearCard, go), back = Math.min(k, 2) * size * .055;
+    const up = L.wide ? -1 : pl.up, c = { x: dot.x + back, y: dot.y + up * (size / 2 + size * .2) - back }, spot = SPOTS[id];
+    let o = k > 2 ? 0 : 1;
+    if (key === 'ca') {
+      const own = onMap(cam, spot), e = smoother(seg(U, P.near[0] + .08 + k * .02, P.near[1] - .08 + k * .02));
+      c.x = lerp(c.x, own.x + spot[2] * size * M.sx, e); c.y = lerp(c.y, own.y + spot[3] * size, e);
+      if (k > 2) o = smooth(clamp(e * 4));
+    }
+    // A phone is narrower than the world: the cards at its ends stand in, until the map goes past them.
+    if (!L.wide) c.x = lerp(c.x, clamp(c.x, L.pad + size / 2, L.W - L.pad - size / 2), key === 'ca' ? 1 : 1 - smooth(seg(go, 0, .3)));
+    const a = P.map + Object.keys(PLACES).indexOf(key) * .045 + (2 - Math.min(k, 2)) * .03, d = seg(U, a, a + .26), z = size * lerp(1.5, 1, out3(d));
+    const pin = { x: c.x - z / 2, y: c.y - z / 2 - size * .5 * (1 - out3(d)), w: z, h: z, rad: z * .17, o: o * smooth(clamp(d * 1.6)), b: 0 };
+    r = mix(pin, r, t);
+  }
+  // Said: the three it means come forward, the others go.
+  const h = SAID.indexOf(id);
+  if (h < 0) r.o *= 1 - .8 * smooth(seg(U, P.sayDim, P.sayDim + .12)) - .2 * smooth(seg(U, P.sayHit, P.sayHit + .2));
+  else r = mix(r, { ...L.said[h], rad: 14 * L.ru, o: 1 }, smoother(seg(U, P.sayHit + h * .025, P.sayHit + .34 + h * .025)));
+  const out = smooth(seg(U, P.sayOut + Math.max(0, h) * .02, P.sayOut + .16));
+  return { ...r, y: r.y - L.H * .05 * out, o: r.o * (1 - out) };
+}
+
 // ── the second half: everything on the stage is a list of moves ──
 // A move: from u0 to u1, go to these numbers. cast() is worked out once per
 // stage size; at(entry, U) is pure.
@@ -176,7 +260,7 @@ function cast(L) {
   const cy = top + (H - top - foot) / 2, ah = H - top - foot;
   const add = (id, from, moves) => { C[id] = { from, moves }; };
   const off = (r, dx, dy = 0) => ({ ...r, x: r.x + dx, y: r.y + dy });
-  const S2 = L.place(4 / 3, wide ? 606 : 390, 68), S3 = L.place(1511 / 1079, wide ? 640 : 300, 36, 1.15), S4 = L.place(1.5, 424, 40, 1.15);
+  const S2 = L.place(4 / 3, wide ? 606 : 390, 68), S3 = L.place(1511 / 1079, wide ? 640 : 300, 36, 1.15), S4 = L.place(1.5, 424, 40, 1.15), S5 = L.lutAt;
   const panel = (p) => ({ x: p.x, y: p.y, k: p.k, o: 0 });
   const show = (id, p, a, b) => add(id, { ...panel(p), y: p.y + 14 }, [[a, a + .18, { y: p.y, o: 1 }, out3], [b, b + .14, { o: 0 }, smooth]]);
 
@@ -184,6 +268,8 @@ function cast(L) {
   show('p-hand', S2.card, P.hand[0], P.handOut);
   show('p-rep', S3.card, P.rep[0] + .12, P.repOut);
   show('p-lay', S4.card, P.lay, P.layOut);
+  show('p-lut', S5.card, P.lut + .34, P.lutOut);
+  show('p-cut', L.cutCard, P.cut, P.part[0] - .06);
 
   // the collage: two layouts of the app's, six pictures
   const c4 = S4.photo, cw4 = Math.min(c4.w, c4.h * 1.5), c = { x: wide ? c4.x : (W - cw4) / 2, y: c4.y + (c4.h - cw4 / 1.5) / 2, w: cw4, h: cw4 / 1.5 };
@@ -212,7 +298,18 @@ function cast(L) {
     [P.drop + i * .012, P.drop + .16 + i * .012, { ...home, rad: 8 * sk, o: i ? 0 : 1 }],
   ];
   const pastDrop = P.sideOut + .16;
-  add('rep', { ...off(S3.photo, W), rad: 13 * ru, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], gather(2), ...rest(2)]);
+  add('rep', { ...off(S3.photo, W), rad: 13 * ru, o: 1 }, [[P.rep[0] - .3, P.rep[0] + .12, { ...S3.photo }], [P.lut, P.lut + .4, { ...off(S3.photo, -W * 1.02) }], [P.gather - .0101, P.gather - .01, { ...far[2], rad: rr }], gather(2), ...rest(2)]);
+
+  // the LUTs, then the same photo cut in three: side by side where there's
+  // room, gone through one by one on a phone, as they are in a post
+  const u5 = S5.photo;
+  add('lut', { ...off(u5, W), rad: 13 * ru, o: 1 }, [[P.lut, P.lut + .4, { ...u5 }], [P.part[0] + .04, P.part[0] + .2, { o: 0 }, smooth]]);
+  const g5 = wide ? Math.max(14, W * .016) : 12, w5 = wide ? Math.min((W - 2 * pad - 2 * g5) / 3, ah * .8 * .75) : Math.min(W * .7, ah * .75 * .75), h5 = w5 / .75;
+  for (let i = 0; i < 3; i += 1) {
+    const from = { x: u5.x + i * u5.w / 3, y: u5.y + (u5.h - u5.w / 2.25) / 2, w: u5.w / 3, h: u5.w / 2.25 }, x0 = W / 2 - w5 / 2 + (i - (wide ? 1 : 0)) * (w5 + g5);
+    const to = { x: x0, y: cy - h5 / 2, w: w5, h: h5, rad: 14 * ru }, gone = wide ? x0 : x0 - 2 * (w5 + g5);
+    add(`part${i}`, { ...from, rad: 0, o: 0 }, [[P.part[0], P.part[0] + .05, { o: 1 }, smooth], [P.part[0] + .04, P.part[1], { ...to }], ...(wide ? [] : [[...P.swipe, { x: gone }]]), [P.gather - .02 + i * .02, P.gather + .36 + i * .02, { x: gone - W * 1.05 }]]);
+  }
   const fin = L.fin;
   // A strip to the right, one framed photo in the middle at a time, the next
   // at the edge. `stripX` is how far along it is at each stop.
@@ -284,6 +381,9 @@ function cast(L) {
   add('p-dlg', { ...dlg, y: dlg.y + 20, o: 0 }, [[P.dlg, P.dlg + .2, { y: dlg.y, o: 1 }, out3], [P.dlgOut, P.dlgOut + .14, { o: 0 }, smooth]]);
   const tk = wide ? clamp(Math.min((W * .46 - pad) / 500, ah / 400), .6, 1.4) : Math.min(1, (W - 2 * pad) / 500);
   const term = wide ? { x: W * .26 - 250 * tk + pad * .4, y: cy - 150 * tk, k: tk } : { x: W / 2 - 250 * tk, y: H - foot - 300 * tk, k: tk };
+  // The year's size, and the words to look for: one control under the photos.
+  show('p-zoom', L.zoomCard, P.far[0] - .2, P.back[1] - .12);
+  show('p-say', L.sayCard, P.say, P.sayOut);
   add('p-term', { ...term, y: term.y + 20, o: 0 }, [[P.term, P.term + .2, { y: term.y, o: 1 }, out3], [P.termOut, P.termOut + .14, { o: 0 }, smooth]]);
   const ax = wide ? W * .52 : pad, aw = wide ? W * .48 - pad : W - 2 * pad, ay = wide ? top : top, ahh = wide ? ah : Math.min(dlg.y, term.y) - top - 16;
   const cols = 5, gg = wide ? 14 : 8, cw = Math.min((aw - (cols - 1) * gg) / cols, (ahh - 2 * gg) / 3 / .75), gx0 = ax + (aw - (cols * cw + (cols - 1) * gg)) / 2, gy0 = ay + (ahh - (3 * cw * .75 + 2 * gg)) / 2;
@@ -331,7 +431,7 @@ function cast(L) {
 }
 
 
-const HEAD_MID = .46;
+const HEAD_MID = .46, HEAD_WIDE = .45;
 export function layout(W, H, m = {}) {
   const headH = m.headH || 290;
   const wide = W / H > 1, phone = !wide && W <= 720, short = wide && H < 560;
@@ -364,13 +464,17 @@ export function layout(W, H, m = {}) {
   const ik = Math.min(aw / 320, 1.3, (H - foot - solo.y - solo.h - 14) / 186), infoAt = { x: W / 2 - 160 * ik, y: solo.y + solo.h + 14, k: ik };
   const finW = Math.min(W - 2 * pad, ah * .84 * HERO_AR), fin = { x: (W - finW) / 2, y: cy - (finW / HERO_AR + bandOf(finW)) / 2, w: finW, h: finW / HERO_AR };
   // Upright, the words are in the middle of it and the photos round them.
-  const headY = up ? H * HEAD_MID - headH / 2 : m.headY ?? (short ? 18 : Math.max(36, H * .065));
+  // Wide, they are in the middle too, and the picture takes what is left under
+  // them, down to the bar: no less than a sixth of the screen.
+  const gapH = clamp(H * .05, 30, 56), bar = Math.max(78, H * .09);
+  const headY = up ? H * HEAD_MID - headH / 2 : short ? m.headY ?? 18 : Math.max(28, Math.min(H * HEAD_WIDE - headH / 2, H - bar - H * .165 - gapH - headH));
+  const wideH = Math.min(H * .345, W * .31 / HERO_AR, H - bar - headY - headH - gapH);
   const room = H - (headY + headH + 36) - 24;
   // Upright: the room over the words, and under them to the bar.
   const over = [H * .02, headY - 24], under = [headY + headH + 22, H - 62], unit = Math.min(W, H * .56);
-  const hw = up ? Math.min(unit * .46, (under[1] - under[0]) * .56 * HERO_AR) : Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR));
-  const hero = { x: W / 2 - hw / 2, y: up ? lerp(under[0], under[1] - hw / HERO_AR, .07) : Math.max(H * .72 - hw / HERO_AR / 2, headY + headH + 36), w: hw, h: hw / HERO_AR };
-  if (!up) hero.y = Math.min(hero.y, Math.max(headY + headH + 30, H - 40 - hero.h));
+  const hw = up ? Math.min(unit * .46, (under[1] - under[0]) * .56 * HERO_AR) : short ? Math.min(W * .37, H * .46 * HERO_AR, Math.max(220, room * HERO_AR)) : wideH * HERO_AR;
+  const hero = { x: W / 2 - hw / 2, y: up ? lerp(under[0], under[1] - hw / HERO_AR, .07) : short ? Math.max(H * .72 - hw / HERO_AR / 2, headY + headH + 36) : headY + headH + gapH, w: hw, h: hw / HERO_AR };
+  if (short) hero.y = Math.min(hero.y, Math.max(headY + headH + 30, H - 40 - hero.h));
   const pile = {};
   for (const [id, [x, y, w, b = 0]] of Object.entries(up ? PILE_PHONE : PILE)) {
     const [a, z] = y < 1.01 ? over : under;
@@ -389,6 +493,18 @@ export function layout(W, H, m = {}) {
     pile[id] = r;
   }
   const L = { ru: clamp(Math.min(W, H * 1.6) / 1300, .5, 1.5), W, H, wide, phone, short, cols, winH, endH: m.endH || 150, top, foot, pad, whole, push, rows, row, near, big: big_, solo, framed, fin, card, frameAt, infoAt, hero, pile, headY, place, chips: m.chips || [], barScroll: m.barScroll ?? 243, sideW: m.sideW || 192, tripRow: m.tripRow || { x: 12, y: 130, w: 168, h: 52 }, tripCover: m.tripCover || { x: 22, y: 136, w: 40, h: 40 }, coverN: COVER_N };
+  L.zoomCard = place(1, 300, 28).card;
+  L.zoomCard.y = H - foot - 28 * L.zoomCard.k;
+  const area = { y: top, h: L.zoomCard.y - top - (wide ? 24 : 18) * clamp(H / 900, .7, 1.4) };
+  L.sayCard = { ...place(1, wide ? 380 : 330, 44).card };
+  L.sayCard.y = H - foot - 44 * L.sayCard.k + (wide ? 8 : 4);
+  L.map = mapOf(L);
+  L.year = yearOf(L, area);
+  { const g = wide ? 18 * L.ru : 10, h0 = L.sayCard.y - top - (wide ? 24 : 16), w = wide ? Math.min((aw - 2 * g) / 3, h0 * 4 / 3) : Math.min(aw, (h0 - 2 * g) / 3 * 4 / 3), h = w * .75;
+    L.said = [0, 1, 2].map((i) => (wide ? { x: (W - 3 * w - 2 * g) / 2 + i * (w + g), y: top + (h0 - h) / 2, w, h } : { x: (W - w) / 2, y: top + (h0 - 3 * h - 2 * g) / 2 + i * (h + g), w, h })); }
+  L.lutAt = place(1.5, wide ? 580 : 340, 92, wide ? 1.1 : 1);
+  // The split's own controls, where the LUTs were.
+  { const c = L.lutAt.card, w = 300; L.cutCard = { x: W / 2 - w / 2 * c.k, y: c.y + 26 * c.k, k: c.k }; }
   L.cast = cast(L);
   return L;
 }
@@ -473,6 +589,7 @@ export function state(U, L) {
   S.cast = {};
   if (S.p2) {
     for (const id in L.cast) S.cast[id] = at(L.cast[id], U);
+    if (U > P.map - .02 && U < P.grid - .04) for (const id of ORDER) S.cast[id === '05' ? 'hero' : id] = outing(id, U, L);
     const visible = (r, ar, fy) => { const f = cover(r, ar, fy); return { ...f, rad: r.rad || 0, o: r.o ?? 1 }; };
     for (const id of ORDER) {
       if (id === '05') continue;
@@ -483,6 +600,32 @@ export function state(U, L) {
     S.hero = { ...f, crop: f.cx, cropY: f.cy, cropB: f.cb, slot: S.hero.slot };
     S.heroO = h.o * (U < P.pan1 + .5 ? 1 - .62 * smooth(clamp(Math.abs(h.x + h.w / 2 - L.W / 2) / (L.W * .5))) : 1);
   } else S.heroO = 1;
+  S.map = null; S.wall = null; S.towns = {};
+  if (U > P.map - .1 && U < P.wall + .4) {
+    const M = L.map, go = smoother(seg(U, ...P.near)), cam = mapAt(M, go), o = smooth(seg(U, P.map - .1, P.map + .12)) * (1 - smooth(seg(U, P.wall + .04, P.wall + .3)));
+    const stems = [], card = (id) => { const r = outing(id, U, L); return { x: r.x + r.w / 2, y: r.y + r.h / 2, o: r.o }; };
+    const leave = 1 - smooth(seg(U, P.wall - .06, P.wall + .06));
+    for (const key in PLACES) {
+      const d = onMap(cam, PLACES[key].at), c = card(PLACES[key].ids[0]), one = key !== 'ca';
+      const there = c.o * leave * (one ? 1 : 1 - smooth(seg(go, .02, .2)));
+      stems.push([d.x, d.y, c.x, c.y, there]);
+      const up = L.wide ? -1 : PLACES[key].up;
+      const named = there * (one ? 1 - smooth(seg(go, .3, .6)) : 1);
+      S.towns[key] = { x: d.x, y: d.y + (up < 0 ? 12 : -30), o: L.wide ? named : 0 }; // no room for the names on a phone
+      const top_ = outing(PLACES[key].ids[Math.min(2, PLACES[key].ids.length - 1)], U, L);
+      S.towns[`n-${key}`] = { x: top_.x + top_.w, y: top_.y, o: named * smooth(seg(U, P.map + .3, P.map + .4)) };
+    }
+    const inn = smooth(seg(go, .72, .98)) * leave;
+    for (const id of PLACES.ca.ids) { const d = onMap(cam, SPOTS[id]), c = card(id); stems.push([d.x, d.y, c.x, c.y, inn]); }
+    for (const key in TOWNS) { const d = onMap(cam, TOWNS[key]); S.towns[key] = { x: L.wide ? d.x + 12 : Math.min(d.x + 12, L.W - L.pad - 62), y: d.y + (key === 'sf' || (key === 'sd' && !L.wide) ? 8 : -10), o: inn }; }
+    S.map = { cam, o, stems };
+  }
+  if (U > P.far[0] && U < P.back[1]) {
+    const y = yearAt(L.year, smoother(seg(U, ...P.far)) * (1 - smoother(seg(U, ...P.back))));
+    S.wall = { s: y.s, x: y.x - L.year.c0 * L.year.p * y.s, y: y.y - L.year.r0 * L.year.p * y.s, o: smooth(seg(U, P.far[0], P.far[0] + .16)) * (1 - smooth(seg(U, P.back[1] - .16, P.back[1]))) };
+  }
+  S.zoom = 1 - .96 * smoother(seg(U, ...P.far)) * (1 - smoother(seg(U, ...P.back)));
+  S.said = Math.round(SAY.length * seg(U, ...P.sayType)); S.saying = U >= P.say && U < P.sayHit;
   S.num = smooth(seg(U, P.found, P.found + .2)) * (1 - smooth(seg(U, P.dlgOut, P.dlgOut + .16)));
   S.typed = Math.round(11 * seg(U, ...P.type));
   S.hand = U < P.type[1] ? 'type' : U < P.gen ? 'A' : U < P.result ? 'busy' : 'B';
@@ -490,6 +633,10 @@ export function state(U, L) {
   S.rep = U < P.repPick ? 'idle' : U < P.repGo ? 'picked' : U < P.wipe[0] ? 'busy' : 'picked';
   S.wipe = smoother(seg(U, ...P.wipe));
   S.lay = U >= P.layPick ? 1 : 0;
+  S.lut = P.luts.filter((u) => U >= u).length - 1;
+  S.graded = P.luts.map((u) => smooth(seg(U, u, u + .08)));
+  S.cut = { o: smooth(seg(U, P.cut, P.cut + .12)) * (1 - smooth(seg(U, P.part[0] + .02, P.part[0] + .14))), three: smoother(seg(U, ...P.three)) };
+  S.panels = U >= P.three[0] ? 3 : 2;
   S.over = U >= P.over && U < P.drop + .06;
   S.dropped = U >= P.counted;
   S.badge = smooth(seg(U, P.stack + .36, P.stack + .46)) * (1 - smooth(seg(U, P.drop, P.drop + .06)));
@@ -522,6 +669,7 @@ export function state(U, L) {
   S.cursor = drag || { x: 0, y: 0, o: 0 };
   if (U <= 5) S.cursor = { x: tip.x, y: tip.y, o: smooth(seg(U, 1.92, 2)) * (1 - smooth(seg(U, 3.06, 3.16))), down: [T.stars, T.popOpen, T.pick].some((t) => U >= t - .02 && U < t + .03), slider: false };
   else if (U < 6.2) S.cursor = { slider: true, o: smooth(seg(U, 5.24, 5.34)) * (1 - smooth(seg(U, 5.94, 6.04))), down: U >= T.through[0] - .02 && U < T.through[1], pos: lerp(1, .01, go) };
+  else if (U > P.far[0] - .2 && U < P.back[1]) S.cursor = { zoom: true, slider: true, pos: S.zoom, o: smooth(seg(U, P.far[0] - .16, P.far[0] - .06)) * (1 - smooth(seg(U, P.far[1] + .02, P.far[1] + .12))), down: U >= P.far[0] - .02 && U < P.far[1] };
   return S;
 }
 
@@ -604,6 +752,76 @@ async function writeOn(canvas) {
   };
 }
 
+// The canvases: the land under the photos, and the year's other photos.
+const sized = (canvas, w, h, k = Math.min(devicePixelRatio || 1, 2)) => {
+  if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) { canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); canvas.style.width = `${w}px`; canvas.style.height = `${h}px`; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  return [ctx, k];
+};
+function mapPainter(canvas, { size, box, world, near, lines }) {
+  const path = (list, close) => { const p = new Path2D(); for (const r of list) { p.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) p.lineTo(r[i], r[i + 1]); if (close) p.closePath(); } return p; };
+  const land = path(world, true), fine = path(near, true), states = path(lines), around = new Path2D();
+  around.rect(-size, -size, size * 3, size * 3); around.rect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+  const deg = size / 360;
+  return ({ cam, stems }, { W, H }, light) => {
+    const [ctx, k] = sized(canvas, W, H), s = cam.s / deg, ink = light ? '0 0 0' : '255 255 255';
+    // The file's middle is 0°, 0°.
+    ctx.setTransform(k * s, 0, 0, k * s, k * (cam.ax - (cam.cx * deg + size / 2) * s), k * (cam.ay - (cam.cy * deg + size / 2) * s));
+    ctx.fillStyle = `rgb(${ink} / ${light ? .075 : .1})`;
+    ctx.save(); ctx.clip(around, 'evenodd'); ctx.fill(land); ctx.restore();
+    ctx.fill(fine);
+    const inside = clamp((cam.s - 12) / 24);
+    if (inside) { ctx.strokeStyle = `rgb(${ink} / ${.12 * inside})`; ctx.lineWidth = 1 / s; ctx.stroke(states); }
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.lineWidth = 1;
+    for (const [x, y, x1, y1, o] of stems) {
+      if (o < .01) continue;
+      ctx.strokeStyle = `rgb(${ink} / ${.4 * o})`; ctx.fillStyle = `rgb(${ink} / ${.9 * o})`;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+    }
+  };
+}
+// Which photo is where: shot in runs, as photos are. The same every time.
+export function yearTiles(Y, count) {
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const tiles = [];
+  let photo = 0, left = 0;
+  MONTHS.forEach((full, m) => {
+    const n = Math.round(full * Y.cols * Y.per);
+    for (let i = 0; i < n; i += 1) {
+      if (!left) { photo = (photo + 23) % count; left = 1 + Math.floor(rnd() * 4); }
+      left -= 1;
+      const col = i % Y.cols, row = m * Y.per + Math.floor(i / Y.cols), k = (row - Y.r0) * Y.bc + col - Y.c0;
+      const z = 1 - rnd() * .24, a = rnd(), b = rnd();
+      if (row >= Y.r0 && row < Y.r0 + Y.br && col >= Y.c0 && col < Y.c0 + Y.bc && k < BLOCK.length) continue;
+      tiles.push({ col, row, photo, z, a, b });
+    }
+  });
+  return tiles;
+}
+function wallPainter(canvas, sheet) {
+  const side = sheet.naturalWidth / 8, count = 57;
+  return ({ year: Y }, color) => {
+    const [ctx, k] = sized(canvas, Y.w + Y.label, Y.h, Math.max(Math.min(devicePixelRatio || 1, 2), Math.min(4, 128 / Y.p))); // sharp while it is still near
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.imageSmoothingQuality = 'high';
+    const w = Y.p - Y.gap, r = clamp(Y.p * .07, 2, 14);
+    for (const { col, row, photo, z, a, b } of yearTiles(Y, count)) {
+      const x = Y.label + col * Y.p, y = row * Y.p, s = side * z;
+      ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, w, r); ctx.clip();
+      ctx.drawImage(sheet, photo % 8 * side + (side - s) * a, Math.floor(photo / 8) * side + (side - s) * b, s, s, x, y, w, w);
+      ctx.restore();
+    }
+    ctx.fillStyle = color; ctx.globalAlpha = .55; ctx.textBaseline = 'middle';
+    ctx.font = `${Y.label > 40 ? 13 : 10}px -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif`;
+    TEXT.months.forEach((name, m) => ctx.fillText(name, 0, m * Y.per * Y.p + w / 2));
+  };
+}
+
 function start() {
   const root = document.documentElement;
   const film = document.querySelector('.film');
@@ -622,15 +840,15 @@ function start() {
     stars: $$('.lib-rate__stars .lib-star'), lens: $('[data-chip="lens"]'), badge: $('.lib-badge'), clear: $('.lib-clear'),
     pop: $('.lib-pop--lens'), popRow: $$('.lib-pop--lens .lib-pop__row')[2],
     frames: $$('.film-fr'), hand: $('.film-hand'), rep: $('.film-rep'), after: $('.film-rep__after'), afterImg: $('.film-rep__after img'), seam: $('.film-rep > i'),
-    mkHand: $('.mk-hand'), mkRep: $('.mk-rep'), handText: $('.mk-input__text'), handInput: $('.mk-input'), tpl: $$('.mk-tpl'),
+    lut: $('.film-lut'), graded: $$('.film-lut > img:not(:first-child)'), slice: $('.film-cut'), cutLines: $$('.film-cut i'), cutNums: $$('.film-cut b'), parts: $$('.film-part'), lutTiles: $$('.mk-lut span'), panels: $('.mk-cut b'), exportN: $('.mk-cut .mk-go'), mkHand: $('.mk-hand'), mkRep: $('.mk-rep'), handText: $('.mk-input__text'), handInput: $('.mk-input'), tpl: $$('.mk-tpl'),
     orgSide: $('.film-side .org-side'), trip: $('[data-id="trip"]'), drag: $('.film-badge'),
     groups: $$('.film-group'), grow: byId('.film-grow', 'tag'), chips: $$('.film-chip'),
     por: byId('.film-por'), face: byId('.film-face'), person: byId('.film-person'), nameField: $('.film-pop .ppl-pop'), nameText: $('.film-pop b'), namePop: $('.film-pop'),
-    dlg: $('.find-dlg'), term: $('.find-term'), note: $('.film-note'), svh: $('.film-svh'), end: $('.film-end'),
+    dlg: $('.find-dlg'), term: $('.find-term'), note: $('.film-note'), map: $('.film-map'), wall: $('.film-wall'), far: $('.film-far'), towns: byId('.film-town'), zoom: $('.film-p-zoom .film-range'), zoomCard: $('.film-p-zoom'), say: $('.film-say'), sayText: $('.film-say b'), svh: $('.film-svh'), end: $('.film-end'),
   };
   const soft = Object.fromEntries($$('.film-ph').map((el) => [el.dataset.id, [...el.querySelectorAll('img')]]));
   const photos = byId('.film-ph'), tiles = byId('.lib-tile');
-  const pieces = { 'p-hand': $('.film-p-hand'), 'p-rep': $('.film-p-rep'), 'p-lay': $('.film-p-lay'), 'p-dlg': $('.film-p-dlg'), 'p-term': $('.film-p-term'), side: $('.film-side'), pop: E.namePop };
+  const pieces = { 'p-hand': $('.film-p-hand'), 'p-rep': $('.film-p-rep'), 'p-lay': $('.film-p-lay'), 'p-lut': $('.film-p-lut'), 'p-cut': $('.film-p-cut'), 'p-dlg': $('.film-p-dlg'), 'p-term': $('.film-p-term'), 'p-zoom': $('.film-p-zoom'), 'p-say': $('.film-p-say'), side: $('.film-side'), pop: E.namePop };
   $$('.lib-insp__stars .lib-star').forEach((el) => el.classList.add('is-on'));
 
   // The big pictures after the first screen's, in the film's order; until a
@@ -667,7 +885,7 @@ function start() {
   }
   // The details, on the panel under the photo where there's no room beside it.
   for (const sec of [...$$('.film-rail .ed-sec')].slice(0, 3)) E.cardInfo.append(sec.cloneNode(true));
-  let layers = false, draw = null;
+  let layers = false, draw = null, drawMap = null, drawWall = null;
   const ready = (el) => { el.src = el.dataset.src; return el.decode().catch(() => {}); };
   const later = async () => {
     await Promise.all([...$$('.film-ph img')].map((img) => img.decode().catch(() => {})));
@@ -676,10 +894,14 @@ function start() {
     clock.put();
     // Everything else in the order the film comes to it.
     const full = $('.film-flat--full');
-    const first = [full, ...$$('.film-fr, .film-hand img, .mk-hand img, .film-rep img, .film-side img, .film-pors img')].filter((el) => !el.src);
+    const first = [full, ...$$('.film-fr, .film-hand img, .mk-hand img, .film-rep img, .film-lut img, .mk-lut img, .film-part img, .film-side img, .film-pors img')].filter((el) => !el.src);
     full.decode && ready(full).then(() => full.classList.add('is-ready'));
     for (const el of first.slice(1)) { if (el.closest('.film-pors')) el.fetchPriority = 'low'; el.src = el.dataset.src; }
     draw = await writeOn($('.film-hand canvas'));
+    clock.put();
+    const [land, sheet] = await Promise.all([fetch(E.map.dataset.src).then((r) => r.json()), (async () => { const img = new Image(); img.src = E.wall.dataset.src; await img.decode(); return img; })()]);
+    drawMap = mapPainter(E.map, land); drawWall = wallPainter(E.wall, sheet);
+    prev.map = prev.wall = null;
     clock.put();
   };
 
@@ -701,7 +923,7 @@ function start() {
     css(el, 'transform', `translate(${n(f.x)}px, ${n(f.y)}px) scale(${n5(k)})`);
     css(clip, 'clipPath', squircle(base * cx, h * cy, base * (1 - cx), h * (1 - cb), f.rad / k));
   };
-  let slider = { x: 0, y: 0, w: 0 }, L, top = 0, prev = {}, capAt = 0, capTimer = 0;
+  let slider = { x: 0, y: 0, w: 0 }, zoomer = slider, L, top = 0, prev = {}, capAt = 0, capTimer = 0;
 
   const caption = (i, jump) => {
     const shown = prev.capShown ?? -1;
@@ -800,7 +1022,7 @@ function start() {
       const q = C[id], el = pieces[id];
       if (see(el, q ? q.o : 0)) css(el, 'transform', `translate(${n(q.x)}px, ${n(q.y)}px) scale(${n5(q.k)})`);
     }
-    for (const [el, id, ar, base, fy] of [[E.hand, 'hand', 4 / 3, 1320, .2], [E.rep, 'rep', 1511 / 1079, 1320, .4]]) {
+    for (const [el, id, ar, base, fy] of [[E.hand, 'hand', 4 / 3, 1320, .2], [E.rep, 'rep', 1511 / 1079, 1320, .4], [E.lut, 'lut', 1.5, 1320, .5]]) {
       const q = C[id], on = q && q.x < L.W && q.x + q.w > 0 && q.y < L.H;
       const wait = id === 'hand' && q && U < P.pan1 + .42 ? 1 - .62 * smooth(clamp(Math.abs(q.x + q.w / 2 - L.W / 2) / (L.W * .5))) : 1;
       if (see(el, on ? q.o * wait : 0)) put(el, { ...cover(q, ar, fy), rad: q.rad }, base);
@@ -811,6 +1033,25 @@ function start() {
       const far = q ? clamp(Math.abs(q.x + q.w / 2 - L.W / 2) / (L.W * .5)) : 1;
       if (see(el, on ? (1 - .62 * smooth(far)) * smooth(seg(U, 6.94, 7.06)) : 0)) css(el, 'transform', `translate(${n(q.x)}px, ${n(q.y)}px) scale(${n5(q.w / 1200)})`);
     });
+    E.graded.forEach((el, i) => css(el, 'opacity', n(S.graded[i])));
+    E.parts.forEach((el, i) => {
+      const q = C[`part${i}`];
+      if (!see(el, q && q.x < L.W && q.x + q.w > 0 ? q.o : 0)) return;
+      const k = q.w / 440, x = i * 440, y = 440 / 3; // its third of the photo, 1320 across
+      css(el, 'transform', `translate(${n(q.x - x * k)}px, ${n(q.y - y * k)}px) scale(${n5(k)})`);
+      css(el, 'clipPath', squircle(x, y, x + 440, y + 440 / .75, q.rad / k));
+    });
+    if (see(E.slice, S.cut.o)) {
+      // Two panels are the whole of a 3:2 photo, three a band across it.
+      const r = L.lutAt.photo, t = S.cut.three, box = E.slice.firstElementChild, inset = (r.h - r.w / 2.25) / 2 * t;
+      css(E.slice, 'transform', `translate(${n(r.x)}px, ${n(r.y)}px)`); css(E.slice, 'width', `${n(r.w)}px`); css(E.slice, 'height', `${n(r.h)}px`); css(E.slice, 'borderRadius', `${n(13 * L.ru)}px`);
+      css(box, 'top', `${n(inset)}px`); css(box, 'bottom', `${n(inset)}px`);
+      const at = [0, lerp(1 / 2, 1 / 3, t), lerp(1, 2 / 3, t)];
+      E.cutLines.forEach((el, i) => { css(el, 'left', `${n(at[i + 1] * 100)}%`); css(el, 'opacity', i ? n(clamp(t * 8)) : 1); });
+      E.cutNums.forEach((el, i) => { css(el, 'left', `calc(${n(at[i] * 100)}% + 8px)`); css(el, 'opacity', i < 2 ? 1 : n(smooth(seg(t, .5, .9)))); });
+    }
+    once('lut', S.lut, (v) => E.lutTiles.forEach((el, i) => el.classList.toggle('is-on', i === v)));
+    once('panels', S.panels, (v) => { E.panels.textContent = v; E.exportN.textContent = TEXT.cut(v); });
     if (draw) once('write', S.write, (v) => draw(v));
     css(E.after, 'clipPath', `inset(0 ${n((1 - S.wipe) * 100)}% 0 0)`);
     css(E.seam, 'transform', `translateX(${n(1320 * S.wipe)}px)`); css(E.seam, 'opacity', S.wipe > 0 && S.wipe < 1 && E.afterImg.naturalWidth ? 1 : 0);
@@ -843,6 +1084,16 @@ function start() {
     S.named.forEach((v, i) => once(`named${i}`, v, () => { E.person[PEOPLE[i]].firstElementChild.dataset.state = v ? 'named' : 'unnamed'; }));
     once('nameTyped', S.nameTyped, (v) => { E.nameText.textContent = TEXT.name.slice(0, v); E.nameField.dataset.state = v ? 'typed' : 'empty'; });
     see(E.note, S.note);
+    // ── the map, the year, the words ──
+    if (see(E.map, S.map && drawMap ? S.map.o : 0)) { const light = root.dataset.theme === 'light'; once('map', JSON.stringify([S.map, L.W, L.H, light]), () => drawMap(S.map, L, light)); }
+    for (const id in E.towns) { const q = S.towns[id]; if (see(E.towns[id], q ? q.o : 0)) css(E.towns[id], 'transform', `translate(${n(q.x)}px, ${n(q.y)}px)`); }
+    if (see(E.far, S.wall && drawWall ? S.wall.o : 0)) {
+      once('cut', n(L.year.y + L.year.h), (v) => E.far.style.setProperty('--cut', `${v}px`));
+      once('wall', `${L.W},${L.H},${root.dataset.theme}`, () => drawWall(L, getComputedStyle(E.zoomCard).color));
+      css(E.wall, 'transform', `translate(${n(S.wall.x - L.year.label * S.wall.s)}px, ${n(S.wall.y)}px) scale(${n5(S.wall.s)})`);
+    }
+    once('zoom', n(S.zoom), (v) => E.zoom.style.setProperty('--v', v));
+    once('said', `${S.said},${S.saying}`, () => { E.sayText.textContent = SAY.slice(0, S.said).join(''); E.say.classList.toggle('is-empty', !S.said); E.say.classList.toggle('is-focus', S.saying); });
     once('dlg', `${S.paste}${S.keys}${S.dlgName}`, () => findDialog(E.dlg, { text: S.paste ? TEXT.list : '', found: S.keys, name: S.dlgName ? TEXT.picks : '' }));
     once('term', `${S.ask},${S.lines},${S.caret}`, () => findTerm(E.term, S.ask, S.lines, S.caret));
     // Always there for a keyboard or a screen reader; focus brings it on.
@@ -853,7 +1104,8 @@ function start() {
     css(E.scrim, 'opacity', n(S.scrim));
     caption(S.cap, jump);
     const p = S.cursor;
-    if (p.slider) { p.x = L.card.x + (slider.x + slider.w * p.pos) * CK; p.y = L.card.y + slider.y * CK; }
+    if (p.zoom) { p.x = L.zoomCard.x + (zoomer.x + zoomer.w * p.pos) * L.zoomCard.k; p.y = L.zoomCard.y + zoomer.y * L.zoomCard.k; }
+    else if (p.slider) { p.x = L.card.x + (slider.x + slider.w * p.pos) * CK; p.y = L.card.y + slider.y * CK; }
     if (see(E.cursor, p.o)) css(E.cursor, 'transform', `translate(${n(p.x)}px, ${n(p.y)}px)`);
     once('down', !!p.down, (v) => E.cursor.classList.toggle('is-down', v));
     // ── what switches ──
@@ -878,6 +1130,8 @@ function start() {
   const fit = () => {
     const k = inside(E.knob, E.card, 380);
     slider = { x: k.x + 9, y: k.y + k.h / 2, w: k.w - 18 };
+    const z = inside(E.zoom, E.zoomCard, E.zoomCard.offsetWidth);
+    zoomer = { x: z.x + 9, y: z.y + z.h / 2, w: z.w - 18 };
     const chips = E.chips.map((el) => {
       const to = E.grow[el.dataset.to], box = to.closest('.film-group'), r = inside(to, box, box.offsetWidth);
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
@@ -899,7 +1153,7 @@ function start() {
   film.style.setProperty('--film-screens', END * PACE + 1);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const frozen = new URLSearchParams(location.search).get('at');
-  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 5.3, 6.95, 7.48, 7.94, 8.4, 8.86, 9.32, 10.75, 11.94, 13.15, 14.29, 15.72, 17.86, 19.12, 20.08, END];
+  const RESTS = [0, 1.6, 2.92, 3.55, 4.5, 5.3, 6.95, 7.48, 7.94, 8.4, 8.86, 9.32, 10.75, 11.94, 13, 13.7, 14.38, 15.55, 16.69, 18.12, 20.26, 21.08, 21.92, 23.46, 25, 26.48, 27.44, END];
   const read = () => {
     if (frozen !== null) return clamp(+frozen, 0, END);
     const U = clamp((scrollY - top) / (L.H * PACE), 0, END);
@@ -915,7 +1169,7 @@ function start() {
   (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => later().catch(() => {}));
   const theme = () => { E.lib.dataset.theme = E.overLib.dataset.theme = root.dataset.theme === 'light' ? 'light' : 'dark'; };
   theme();
-  new MutationObserver(theme).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  new MutationObserver(() => { theme(); clock.put(); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
   // Promoted while they move; let go at rest, so they're drawn sharp.
   let raw = 0, vw = innerWidth;
   const keep = () => { if (innerWidth === vw && E.svh.offsetHeight === L.H) raw = (scrollY - top) / L.H; };
@@ -934,12 +1188,17 @@ function start() {
     if (frozen === null && raw > 0) scrollTo({ top: top + raw * L.H, behavior: 'instant' });
     clock.put();
   };
-  const sized = new ResizeObserver(resized);
-  sized.observe(pin);
-  sized.observe(E.svh);
+  const watch = new ResizeObserver(resized);
+  watch.observe(pin);
+  watch.observe(E.svh);
   keep();
   document.fonts?.ready.then(() => { fit(); clock.put(); });
 }
 if (typeof document !== 'undefined') {
-  try { start(); } catch (error) { document.documentElement.classList.remove('film-on'); throw error; }
+  try { start(); } catch (error) {
+    // The plain page, without the places the film had put things.
+    document.documentElement.classList.remove('film-on');
+    for (const el of document.querySelectorAll('.film-pin > [style]')) el.removeAttribute('style');
+    throw error;
+  }
 }
