@@ -55,9 +55,20 @@ test('both pages are the same film', async () => {
   const bones = (html) => [...html.slice(html.indexOf('<main')).matchAll(/<(\/?[a-z0-9]+)([^>]*)>/g)]
     .map(([, name, rest]) => `${name} ${rest.match(/class="([^"]*)"/)?.[1] ?? ''} ${rest.match(/(?:data-)?src="([^"]*)"/)?.[1] ?? ''}`);
   assert.deepEqual(bones(en), bones(zh));
-  assert.equal(captions(en).length, 14);
-  assert.equal(captions(zh).length, 14);
+  assert.equal(captions(en).length, 19);
+  assert.equal(captions(zh).length, 19);
   for (const line of captions(en)) assert.match(line, /^[A-Z][^.]*<b>[^.]+<\/b>$/, line);
+});
+
+test('the title face has every character of the titles and captions', async () => {
+  const faces = [...(await read('film.css')).matchAll(/font-family: "AfterFrame Title";.*?unicode-range: ([^;]+);/g)].map(([, list]) => list).join(', ');
+  const has = new Set(faces.split(', ').flatMap((run) => { const [a, b = a] = run.slice(2).split('-').map((hex) => parseInt(hex, 16)); return Array.from({ length: b - a + 1 }, (_, i) => String.fromCodePoint(a + i)); }));
+  for (const [file] of PAGES) {
+    const html = await read(file), titles = [...html.matchAll(/<h[12]>(.*?)<\/h[12]>/g)].map(([, line]) => line);
+    assert.equal(titles.length, 2);
+    const missing = [...new Set([...titles, ...captions(html)].join('').replace(/<[^>]+>/g, ''))].filter((c) => !has.has(c));
+    assert.deepEqual(missing, [], `${file}: run site/scripts/film/fonts.py`);
+  }
 });
 
 test('both pages ask for the same film.js and film.css', async () => {
@@ -146,7 +157,7 @@ for (const [file] of PAGES) {
         await page.evaluate((u) => scrollTo(0, u * .9 * document.querySelector('.film-pin').offsetHeight), U);
         await page.waitForFunction((text) => document.querySelector('.film-caps p.is-on .film-said')?.textContent === text, line);
       };
-      for (const [U, n] of [[1.6, 0], [2.92, 1], [5.6, 3], [10.8, 6], [13.1, 8], [15.7, 10], [19, 12], [20, 13], [13.1, 8], [1.6, 0]]) await shown(U, lines[n]);
+      for (const [U, n] of [[1.6, 0], [2.92, 1], [5.6, 3], [10.8, 6], [12.9, 8], [13.9, 9], [15.5, 10], [18.1, 12], [21.1, 14], [22.9, 15], [24.7, 16], [26.1, 17], [27.2, 18], [15.5, 10], [1.6, 0]]) await shown(U, lines[n]);
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.film-end')).opacity === '1');
       assert.deepEqual(problems, []);
@@ -200,10 +211,24 @@ for (const [file] of PAGES) {
     });
   });
 
+  test(`${file}: if the film breaks off, the plain page is whole`, { skip: !chromium }, async () => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) await inBrowser({ viewport }, async (page, base) => {
+      // One piece it needs isn't there: it stops with the first picture half laid out.
+      const html = await read(file), broken = html.replace('class="film-cursor"', 'class="gone"');
+      assert.notEqual(broken, html);
+      await page.route(`**/${file}`, (route) => route.fulfill({ body: broken, contentType: 'text/html' }));
+      const failed = page.waitForEvent('pageerror');
+      await page.goto(`${base}/${file}`);
+      await failed;
+      const at = await page.evaluate(() => ['.film-head h1', '.film-end h2'].map((q) => { const el = document.querySelector(q), r = el.getBoundingClientRect(); return { mid: (r.left + r.right) / 2 - innerWidth / 2, left: r.left, top: r.top + scrollY, seen: el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) }; }));
+      for (const { mid, left, top, seen } of at) assert.ok(seen && Math.abs(mid) < 20 && left >= 0 && top >= 0, JSON.stringify({ viewport, at }));
+    });
+  });
+
   test(`${file}: without JavaScript it is a page to read`, { skip: !chromium }, async () => {
     await inBrowser({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } }, async (page, base) => {
       await page.goto(`${base}/${file}`);
-      for (const part of ['.film-head h1', '.film-head .primary', '.film-still', '.film-caps p >> nth=0', '.film-caps p >> nth=13', '.film-end h2', '.film-end .primary']) assert.ok(await page.locator(part).isVisible(), part);
+      for (const part of ['.film-head h1', '.film-head .primary', '.film-still', '.film-caps p >> nth=0', '.film-caps p >> nth=18', '.film-end h2', '.film-end .primary']) assert.ok(await page.locator(part).isVisible(), part);
       assert.equal(await page.locator('.film-world').first().isVisible(), false);
     });
   });
