@@ -5,14 +5,15 @@
 // Windows the first canvas drawn on holds the page itself, which waits for it on its main
 // thread without a time limit: the window is frozen for good, and what was being edited with
 // it. Chromium ends a graphics process whose device was reset, and has a watchdog for one that
-// hangs; a window has stood still for minutes all the same (Windows, 2026-12-29: Intel
-// UHD 630, LiveKernelEvent 141 in igdkmd64.sys the moment a Save As began).
+// hangs; windows have stood still for good all the same, twice on 2026-12-29 on one Windows
+// computer (Intel UHD 630), as a Save As began and as a tool was changed, each time with a
+// fault of its display driver (LiveKernelEvent 141, igdkmd64.sys) within half a minute.
 //
 // So the page is asked for a frame every PING_MS. Where none has come for a while, although
 // neither the page nor the graphics process is at work (next to no CPU: both wait), and there
 // is no picture of the window to be had either (a page held by a dialog of its own gives one),
-// the graphics process is ended. Chromium starts another, the page goes on where it was, and draws its canvases
-// again (src/graphicsLoss.js).
+// the graphics process is ended. Chromium starts another, the page goes on where it was, and
+// draws its canvases again (src/graphicsLoss.js).
 
 const PING_MS = 2000;
 // Asked in vain so many times in a row. Counted, not timed: while the computer sleeps, or this
@@ -23,9 +24,6 @@ const UNANSWERED = 4;
 const WAITING_BELOW = 0.2;
 // A window that can be drawn gives its picture in a few frames.
 const DRAWN_WITHIN_MS = 3000;
-// A computer nobody has touched for so long, s, may have its display asleep, and one that is
-// locked draws nothing: neither is a window that stands still.
-const HERE_S = 60;
 
 // Answered at the next frame, or at once by a window nothing is drawn of (minimized, covered).
 const FRAME = `document.hidden || new Promise((answer) => {
@@ -35,10 +33,12 @@ const FRAME = `document.hidden || new Promise((answer) => {
 
 /**
  * @param {BrowserWindow} window
- * @param {object} deps  app, powerMonitor: electron's; kill, log, and `every`, `after`
- *   (setInterval, setTimeout): for the tests
+ * @param {object} deps  app: electron's; isSomebodyHere(): a computer nobody has touched for a
+ *   while may have its display asleep, and one that is locked draws nothing, which is no
+ *   window that stands still; kill, log, and `every`, `after` (setInterval, setTimeout): for
+ *   the tests
  */
-function watchStuckGraphics(window, { app, powerMonitor, kill = process.kill, log = console, every = setInterval, after = setTimeout }) {
+function watchStuckGraphics(window, { app, isSomebodyHere, kill = process.kill, log = console, every = setInterval, after = setTimeout }) {
   const contents = window.webContents;
   let asked = null; // the question there is no answer to yet
   let missed = 0;
@@ -60,7 +60,6 @@ function watchStuckGraphics(window, { app, powerMonitor, kill = process.kill, lo
     missed = 0;
     isEnded = false;
   };
-  const isSomebodyHere = () => powerMonitor.getSystemIdleState(HERE_S) === "active";
   // Not asked while there is nobody to answer (a page that loads, or is gone), while its
   // script is stopped in the developer tools, nor of a window that is not drawn or that nobody
   // is at.

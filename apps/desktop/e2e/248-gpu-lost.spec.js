@@ -1,6 +1,6 @@
 // The graphics process going away under an open editor, as when Windows resets a display
-// driver that faulted (2026-12-29, an Intel UHD 630: the window never answered again), and
-// it being there but stopped, which every canvas the page draws then waits for.
+// driver that faulted, and it being there but stopped, which every canvas the page draws then
+// waits for (2026-12-29, an Intel UHD 630: the window never answered again).
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -41,8 +41,6 @@ test.afterEach(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-// The window is only looked after while somebody is at the computer, which a test machine never is.
-const somebodyIsHere = () => ctx.app.evaluate(({ powerMonitor }) => { powerMonitor.getSystemIdleState = () => "active"; });
 const stage = async (kept) => {
   const png = await captureElement(ctx.app, ctx.window, ctx.window.locator("[data-editor-viewport='true']"));
   if (kept) fs.writeFileSync(kept, png);
@@ -61,6 +59,7 @@ function apart(a, b) {
   return { mean: sum / a.length, far: far / a.length };
 }
 
+const TIGHT = "a tight crop of a large photo";
 const EDITS = {
   "the photo, cropped": async () => {},
   "a text and a shape on it": async () => {
@@ -85,9 +84,16 @@ const EDITS = {
     await ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swapped']").click();
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getLutState().gradedReady), { timeout: 15_000 }).toBe(true);
   },
-  "the view zoomed in to its pixels": async () => {
+  // Of a photo larger than its preview (2200 px): what is seen is a raster of its own.
+  [TIGHT]: async () => {
+    await ctx.window.evaluate(() => {
+      const doc = window.__afterframeTest.getDocument();
+      doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = { cx: 0.5, cy: 0.5, w: 0.3, h: 0.3 };
+      window.__afterframeTest.loadDocument(doc);
+    });
+    await openTool(ctx.window, "crop");
+    await openTool(ctx.window, "artboard");
     await insertText(ctx.window, "Graphics lost");
-    await ctx.window.evaluate(() => window.__afterframeTest.setView({ zoom: 6 }));
     await sharpRaster();
   },
   "Split open": async () => {
@@ -100,6 +106,13 @@ const splitDrawn = () => expect.poll(() => ctx.window.evaluate(() => window.__af
 const sharpRaster = () => expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getRoi().shown), { timeout: 15_000 }).toBe(true);
 
 for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process ends with ${name}: the stage and the file are as they were`, async ({}, testInfo) => {
+  test.skip(name === "a LUT on it" && process.platform !== "darwin", "the LUTs are macOS-only for now");
+  if (name === TIGHT) {
+    const large = path.join(tmp, "large.jpg");
+    await sharp(photo).resize(6000).jpeg({ quality: 95 }).toFile(large);
+    await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), large);
+    photo = large;
+  }
   await openEditorOn(ctx.window, photo);
   await pickTool(ctx.window, "none");
   await edit();
@@ -112,7 +125,7 @@ for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process end
   await expect.poll(() => gpuPid(ctx.app), { timeout: 15_000 }).not.toBe(was);
   await expect.poll(() => gpuPid(ctx.app), { timeout: 15_000 }).toBeTruthy();
   await rendered();
-  if (name.includes("zoomed")) await sharpRaster();
+  if (name === TIGHT) await sharpRaster();
   if (name === "Split open") await splitDrawn();
   await ctx.window.waitForTimeout(1500);
   const [stageAfter, fileAfter] = [await stage(testInfo.outputPath("stage-after.png")), await saved("after.png")];
@@ -152,7 +165,6 @@ for (const waits of [[0, 5], [15, 30], [60, 120]]) test(`the graphics process en
 
 test("the graphics process stops: the window answers again by itself, with the edit", async () => {
   test.setTimeout(90_000);
-  await somebodyIsHere();
   await openEditorOn(ctx.window, photo);
   await pickTool(ctx.window, "none");
   await insertText(ctx.window, "Graphics stopped");
@@ -184,7 +196,6 @@ test("the graphics process stops: the window answers again by itself, with the e
 
 test("a window held by a dialog of its own, with the graphics well, is left alone", async () => {
   test.setTimeout(60_000);
-  await somebodyIsHere();
   const was = await gpuPid(ctx.app);
   // As long as it is open the page answers nothing, and uses no CPU.
   const asked = new Promise((resolve) => { ctx.window.once("dialog", resolve); });

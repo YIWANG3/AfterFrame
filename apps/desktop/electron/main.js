@@ -301,7 +301,9 @@ const appShell = createAppShell({
   devServerUrl,
   preloadPath: path.join(__dirname, "preload.js"),
   indexHtml: path.join(__dirname, "..", "dist", "index.html"),
-  screen, nativeTheme, powerMonitor,
+  screen, nativeTheme,
+  // Under test nobody ever is, and a window that stands still would stay so.
+  isSomebodyHere: () => process.env.AFTERFRAME_TEST_API === "1" || powerMonitor.getSystemIdleState(60) === "active",
   getShortcuts: () => readAppSettings()?.shortcuts || {},
   getRecentCatalogs: () => history.entries(readAppSettings(), catalog),
   stepUiScale: (direction) => uiScale.step(direction),

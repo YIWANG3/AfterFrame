@@ -7,7 +7,7 @@
 //   getLocale             current locale (main owns it; see main.js applyLocale)
 //   devServerUrl          VITE_DEV_SERVER_URL in dev, undefined when packaged
 //   preloadPath / indexHtml   what the window loads
-//   powerMonitor          electron (whether somebody is at the computer)
+//   isSomebodyHere        () => whether somebody is at the computer (stuckGraphics.js)
 //   screen, nativeTheme   electron (the window fits the work area; Windows
 //                         paints its first frame in the theme's colour)
 //   platform              process.platform (a parameter so tests can pick)
@@ -42,7 +42,7 @@ function isReloadOf(currentUrl, targetUrl) {
 
 function createAppShell({
   app, BrowserWindow, Menu, makeT, getLocale, devServerUrl, preloadPath, indexHtml,
-  screen, nativeTheme, powerMonitor, platform = process.platform, getShortcuts = () => ({}),
+  screen, nativeTheme, isSomebodyHere, platform = process.platform, getShortcuts = () => ({}),
   stepUiScale = () => {}, getRecentCatalogs = () => [],
 }) {
   const anyWindow = () => BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
@@ -106,7 +106,7 @@ function createAppShell({
     // timer of its own fires) leaves nothing else in the log.
     window.webContents.on("unresponsive", () => console.error("[renderer:unresponsive]"));
     window.webContents.on("responsive", () => console.log("[renderer:responsive]"));
-    watchStuckGraphics(window, { app, powerMonitor });
+    watchStuckGraphics(window, { app, isSomebodyHere });
     window.webContents.on("render-process-gone", (_event, details) => {
       console.error("[renderer:gone]", details);
     });

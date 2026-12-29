@@ -9,7 +9,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 // A window: whether its page answers and what share of a core it uses, whether it can be
 // drawn, and what is so of it, each as the test sets it.
 function setup({ kill } = {}) {
-  const now = { answers: true, share: 0, drawing: 0, drawn: false, crashed: false, loading: false, devTools: false, visible: true, minimized: false, destroyed: false, graphics: GRAPHICS, user: "active" };
+  const now = { answers: true, share: 0, drawing: 0, drawn: false, crashed: false, loading: false, devTools: false, visible: true, minimized: false, destroyed: false, graphics: GRAPHICS, here: true };
   const waiting = [];
   const [ended, logged] = [[], []];
   let cpu = 5;
@@ -30,7 +30,7 @@ function setup({ kill } = {}) {
         ...(now.graphics ? [{ pid: now.graphics, type: "GPU", cpu: { cumulativeCPUUsage: graphicsCpu } }] : []),
       ],
     },
-    powerMonitor: { getSystemIdleState: () => now.user },
+    isSomebodyHere: () => now.here,
     kill: kill ?? ((pid, signal) => ended.push([pid, signal])),
     every: (fn, ms) => { tick = fn; assert.equal(ms, PING_MS); return {}; },
     after: (fn) => setImmediate(fn),
@@ -115,7 +115,7 @@ test("an answer that is slow to come is one all the same", async () => {
 });
 
 test("nothing is asked of a window that is hidden, loads, crashed, is debugged or closed, nor with nobody at the computer", async () => {
-  for (const state of [{ visible: false }, { minimized: true }, { loading: true }, { crashed: true }, { devTools: true }, { user: "idle" }, { user: "locked" }]) {
+  for (const state of [{ visible: false }, { minimized: true }, { loading: true }, { crashed: true }, { devTools: true }, { here: false }]) {
     const { now, ended, pass } = setup();
     Object.assign(now, { answers: false }, state);
     await pass(30);
