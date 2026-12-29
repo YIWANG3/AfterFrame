@@ -250,6 +250,12 @@
     "dropFlatten": "全部放进一个合集",
     "dropKeepSubfolders": "按子文件夹分组"
   },
+  "pockets": {
+    "all": "全部",
+    "count_other": "{{count}} 个合集",
+    "filter": "筛选合集",
+    "none": "没有这个合集"
+  },
   "sidebar": {
     "hide": "隐藏侧栏",
     "show": "显示侧栏",

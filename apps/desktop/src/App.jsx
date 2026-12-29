@@ -30,6 +30,7 @@ import usePickList from "./hooks/usePickList";
 import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
+import CollectionPockets from "./components/CollectionPockets";
 import Sidebar from "./components/Sidebar";
 import SidebarToggle from "./components/SidebarToggle";
 import { useSidebarPanes } from "./components/sidebarSlide";
@@ -2496,6 +2497,10 @@ export default function App() {
                   onRemove={currentItems.length ? () => missingFiles.remove(missingTargets()) : undefined}
                 />
               ) : null}
+              {compact ? null : (
+                <CollectionPockets collections={workspace.collections} activeCollectionId={workspace.activeCollectionId}
+                  photoOf={(id) => itemById.get(id)} onAdd={workspace.dropIntoCollection} />
+              )}
               {dropActive && (
                 <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-app/85 backdrop-blur-sm">
                   <div className="rounded-xl border-2 border-dashed border-[rgb(var(--accent-color))] bg-chrome/90 px-8 py-6 text-center shadow-overlay">

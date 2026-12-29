@@ -256,13 +256,43 @@ export default function useCollections(bridgeRef, catalogKey = null) {
 
   async function addToCollection(collectionId, assetIds) {
     const bridge = bridgeRef.current;
-    await api.collectionAddItems(collectionId, assetIds);
+    const result = await api.collectionAddItems(collectionId, assetIds);
     setTargetFolder(collectionId);
     bridge.bumpCatalogRevision();
     await loadCollections();
     if (showsFolder(collectionId)) {
       await bridge.refreshBrowse(assetIds);
     }
+    return result;
+  }
+
+  // The same from a drag over the grid (CollectionPockets), where nothing else
+  // on screen changes: a toast says what happened. Undo takes out the photos
+  // this put in, not the ones that were there already.
+  async function dropIntoCollection(collectionId, assetIds) {
+    const bridge = bridgeRef.current;
+    const name = collections.find((c) => c.collection_id === collectionId)?.name || "";
+    let added;
+    try {
+      added = (await addToCollection(collectionId, assetIds))?.added_ids || [];
+    } catch (error) {
+      bridge.pushToast?.({ title: bridge.t("photosAddFailed"), message: String(error?.message || error), tone: "error" });
+      return;
+    }
+    if (!added.length) { bridge.pushToast?.({ title: bridge.t("photosAlreadyIn", { name }), ttl: 4000 }); return; }
+    bridge.pushToast?.({
+      title: bridge.t("photosAddedTo", { count: added.length, name }),
+      ttl: 8000,
+      actions: [{
+        label: bridge.t("undo"),
+        onClick: async () => {
+          await api.collectionRemoveItems(collectionId, added);
+          bridge.bumpCatalogRevision();
+          await loadCollections();
+          if (showsFolder(collectionId)) await bridge.refreshBrowse(added);
+        },
+      }],
+    });
   }
 
   // From the folder on screen while it shows its subfolders' photos, a photo
@@ -344,6 +374,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     renameCollection,
     deleteCollection,
     addToCollection,
+    dropIntoCollection,
     removeFromCollection,
     moveToCollection,
     removesFromSubtree,

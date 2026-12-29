@@ -273,6 +273,13 @@
     "dropFlatten": "Put Everything in One Collection",
     "dropKeepSubfolders": "Group by Subfolder"
   },
+  "pockets": {
+    "all": "All",
+    "count_one": "{{count}} collection",
+    "count_other": "{{count}} collections",
+    "filter": "Filter collections",
+    "none": "No collection by that name"
+  },
   "sidebar": {
     "hide": "Hide Sidebar",
     "show": "Show Sidebar",

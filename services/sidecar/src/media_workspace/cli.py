@@ -46,6 +46,7 @@ from .db import (
     list_similar_person_groups,
     locate_image_asset,
     merge_person_groups,
+    missing_from_collection,
     move_collection,
     move_collection_items,
     raw_pairs,
@@ -2645,8 +2646,10 @@ def _cmd_collection_contents(args, connection, catalog, parser):
 
 
 def _cmd_collection_add_items(args, connection, catalog, parser):
+    # Asked before the photos go in: an undo takes out only these.
+    fresh = missing_from_collection(connection, args.collection_id, args.asset_id)
     add_collection_items(connection, args.collection_id, args.asset_id)
-    print(json.dumps({"ok": True, "collection_id": args.collection_id, "added": args.asset_id}))
+    print(json.dumps({"ok": True, "collection_id": args.collection_id, "added": args.asset_id, "added_ids": fresh}))
     return 0
 
 
