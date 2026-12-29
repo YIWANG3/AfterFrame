@@ -164,6 +164,39 @@ async function inBrowser(options, run) {
   }
 }
 
+// A moment opened by itself (?at=) is drawn once; one that is scrolled to is
+// drawn over all that came before it, and nothing of that may be left behind.
+test('index.html: scrolled to, a moment looks as it does opened by itself', { skip: !chromium }, async () => {
+  const screen = { colorScheme: 'light', viewport: { width: 1440, height: 900 } };
+  await inBrowser(screen, async (page, base) => {
+    const look = (on) => on.evaluate(() => ({
+      page: document.documentElement.className,
+      bar: getComputedStyle(document.querySelector('.site-bar .brand')).color,
+      // Whether a picture has loaded (is-ready) is not the scroll's doing.
+      stage: [...document.querySelectorAll('.film-pin *')].map((el) => [...el.classList].filter((name) => !(name === 'is-ready' && el.matches('.film-flat--full'))).sort().join(' ')),
+    }));
+    const alone = await page.context().browser().newPage(screen), seen = new Map();
+    await page.goto(`${base}/index.html`);
+    await page.waitForSelector('.film-pin.is-set');
+    // 16.45: the photos are held over the folder; .55, 17.4: let go.
+    for (const U of [0, .55, 1.4, 6.95, 13, 16.45, 17.4, 23.46, END, 16.45, 15.55, .55, 0]) {
+      if (!seen.has(U)) {
+        await alone.goto(`${base}/index.html?at=${U}`);
+        await alone.waitForSelector('.film-pin.is-set');
+        seen.set(U, await look(alone));
+      }
+      await page.evaluate((u) => scrollTo(0, u * .9 * document.querySelector('.film-pin').offsetHeight), U);
+      await page.waitForFunction((u) => Math.abs(document.querySelector('.film-pin').dataset.u - u) < .002, U);
+      const now = await look(page), then = seen.get(U);
+      assert.deepEqual({ page: now.page, bar: now.bar }, { page: then.page, bar: then.bar }, `the page at ${U}`);
+      assert.deepEqual(now.stage.filter((name, i) => name !== then.stage[i]), [], `the stage at ${U}`);
+    }
+    // White over the first photo, and the theme's own ink after it.
+    assert.match(seen.get(0).bar, /^rgba?\(255, 255, 255/);
+    assert.doesNotMatch(seen.get(1.4).bar, /^rgba?\(255, 255, 255/);
+  });
+});
+
 for (const [file] of PAGES) {
   test(`${file}: the captions follow the scroll, forwards and back`, { skip: !chromium }, async () => {
     const lines = captions(await read(file)).map((line) => line.replace(/<\/?b>/g, ''));
