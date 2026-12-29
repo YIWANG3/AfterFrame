@@ -5,7 +5,7 @@
 // races) is only covered by E2E, and two of the bugs in the 2026-09-16 review
 // lived in exactly this logic.
 
-import { matchesTerms, needsSearchMode, searchTerms } from "../../shared/searchTerms.mjs";
+import { matchesTerms, searchTerms } from "../../shared/searchTerms.mjs";
 import { looksLikePickList } from "../utils/pickList";
 
 export const browseScopeKey = ({ status, collectionId, includeDescendants, search, sort, filters, base, similarTo }) => JSON.stringify({
@@ -80,7 +80,10 @@ export const folderBase = (path, includeDescendants = true) => ({
   status: "all", search: "", filters: { in_folder: path, in_folder_descendants: includeDescendants !== false },
 });
 
-const usesOldSearch = (scope, query) => scope.editingRules && query && query === scope.legacySearch;
+// A search saved before the text index (db/search_index.py) finds any run of
+// characters: `search_mode` "terms", or none in the oldest.
+const savedOldWay = (rules) => !!rules.search && rules.search_mode !== "words";
+const usesOldSearch = (scope, query) => scope.editingRules && query && query === scope.oldSearch?.search;
 
 // While editing an old search, let the original rule do the matching until
 // the user changes its text. Facets are still editable refinements. We put
@@ -88,7 +91,7 @@ const usesOldSearch = (scope, query) => scope.editingRules && query && query ===
 export function searchScopeOf(scope, query = scope.query) {
   const search = query.trim() || undefined;
   if (usesOldSearch(scope, search)) {
-    return { search: undefined, base: { status: scope.status, search, base: scope.base } };
+    return { search: undefined, base: { status: scope.status, ...scope.oldSearch, base: scope.base } };
   }
   // A nested base carries its own status. While editing its parent the
   // parent's status must still hold, including after changing the query.
@@ -178,7 +181,7 @@ export function rulesFromScope(scope, { hasSubfolders = false } = {}) {
   // Reference rankings are a one-time snapshot, never a saved rule.
   if (scope.folderPath || scope.base?.visual_ids) return null;
   const search = (scope.query || "").trim();
-  const text = needsSearchMode(search) && !usesOldSearch(scope, search) ? { search, search_mode: "terms" } : { search };
+  const text = usesOldSearch(scope, search) ? scope.oldSearch : { search, ...(search && { search_mode: "words" }) };
   const filters = savableFilters(scope.filters);
   const refined = !!search || activeFilterCount(filters) > 0;
   if (scope.collectionId) {
@@ -310,7 +313,7 @@ export function editScopeFromRules(collection, currentSort) {
     base: rules.base || null,
     editingRules: true,
     query: rules.search || "",
-    legacySearch: rules.search_mode !== "terms" && needsSearchMode(rules.search) ? rules.search : null,
+    oldSearch: savedOldWay(rules) ? { search: rules.search, ...(rules.search_mode && { search_mode: rules.search_mode }) } : null,
     filters: { ...(rules.filters || {}) },
     sort: sortOutsideFolder(currentSort || DEFAULT_SCOPE.sort),
   };
@@ -323,7 +326,7 @@ const stable = (value) => JSON.stringify(value, (_key, v) => {
 });
 const comparable = (rules) => (rules ? {
   status: rules.status || "all", search: rules.search || "", filters: savableFilters(rules.filters), base: rules.base ? comparable(rules.base) : null,
-  search_mode: needsSearchMode(rules.search) ? rules.search_mode : undefined,
+  search_mode: rules.search ? rules.search_mode : undefined,
 } : null);
 
 // While editing: do the bar's conditions differ from what is saved?

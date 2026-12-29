@@ -665,6 +665,19 @@ catalog is not copied). An upgraded catalog cannot be opened by an older app,
 so that copy is the way back. It is written as `<that name>.partial` and renamed
 when it is complete; without a complete copy the upgrade does not run.
 
+The search box looks words up in a text index, `db/search_index.py`: one FTS5
+row per photo, built from the tables that say something about it. It is derived
+and can be thrown away. Nothing that writes to those tables has to update it:
+triggers note the photo in `search_dirty`, the resident sidecar rebuilds the
+noted rows once it is idle, and until then a search looks through those photos'
+text directly. To make something new searchable, add it to `_documents` and a
+trigger for its table to `_TRIGGERS`, and raise `INDEX_VERSION`, which has every
+catalog build its rows again (also after a change to the place names or the
+tokenizing). A migration that rebuilds one of those tables drops its triggers;
+`init_db` puts them back, but doesn't know what the migration changed. Smart
+collections saved before the index (`search_mode` "terms", or none) keep the
+matching they were saved with, `browse._text_clause`.
+
 Place data (`media_workspace/data/`): `gazetteer.json.gz` (Wikidata, built by
 `research/gazetteer-lab/build_gazetteer.py`) and `countries.json.gz` (Natural
 Earth 50m borders, `research/gazetteer-lab/build_countries.py`). Country and

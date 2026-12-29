@@ -485,14 +485,28 @@ describe("two layers: where the user is, and the refinement inside it", () => {
     const changed = { ...edit, query: "night IMG_1234" };
     expect(searchScopeOf(changed)).toEqual({ search: changed.query, base: { status: "rated", base: urban } });
     const saved = rulesFromScope(changed);
-    expect(saved).toEqual({ ...rules, search: changed.query, search_mode: "terms" });
+    expect(saved).toEqual({ ...rules, search: changed.query, search_mode: "words" });
     expect(rulesDirty(editScopeFromRules({ collection_id: "new", rules: saved }), saved)).toBe(false);
-    expect(rulesFromScope(scope({ query: "DSC_0012", base: rules }))).toMatchObject({ search_mode: "terms", base: rules });
+    expect(rulesFromScope(scope({ query: "DSC_0012", base: rules }))).toMatchObject({ search_mode: "words", base: rules });
+  });
+
+  it("an old search keeps its own way of matching until its words change, a new one doesn't take it", () => {
+    for (const mode of [{}, { search_mode: "terms" }]) {
+      const rules = { status: "all", search: "cat", ...mode, filters: { rating_min: 4 } };
+      const edit = editScopeFromRules({ collection_id: "old", rules });
+      expect(searchScopeOf(edit).base).toEqual({ status: "all", search: "cat", ...mode, base: null });
+      expect(rulesFromScope({ ...edit, filters: {} })).toEqual({ status: "all", search: "cat", ...mode, filters: {} });
+      expect(rulesDirty(edit, rules)).toBe(false);
+    }
+    const rules = { status: "all", search: "cat", search_mode: "words", filters: {} };
+    const edit = editScopeFromRules({ collection_id: "new", rules });
+    expect(searchScopeOf(edit)).toEqual({ search: "cat", base: undefined });
+    expect(rulesDirty(edit, rules)).toBe(false);
   });
 
   it("a plain view saves its status, trimmed search and non-empty filters; the viewport never", () => {
     expect(rulesFromScope(scope({ status: "rated", query: "  neon ", filters: { rating_min: 4, camera: "", tag: null } })))
-      .toEqual({ status: "rated", search: "neon", filters: { rating_min: 4 } });
+      .toEqual({ status: "rated", search: "neon", search_mode: "words", filters: { rating_min: 4 } });
     const geo = { mode: "bounds", west: 0, south: 0, east: 1, north: 1 };
     expect(rulesFromScope(scope({ filters: { geo, tag: "night" } }))).toEqual({ status: "all", search: "", filters: { tag: "night" } });
     expect(rulesFromScope(scope({ filters: { geo } }))).toBeNull();

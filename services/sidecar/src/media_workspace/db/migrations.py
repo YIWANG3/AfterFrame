@@ -602,6 +602,13 @@ def _migrate_to_17(connection: sqlite3.Connection) -> None:
         ensure_column(connection, "collection_items", "catalog_source", "TEXT")
 
 
+def _migrate_to_18(connection: sqlite3.Connection) -> None:
+    """The text index of the search box (db/search_index.py): its tables and
+    triggers. They are installed with the latest schema, once every column the
+    triggers name exists, with every photo noted. The rows are built after the
+    catalog has opened."""
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     3: _migrate_to_3,
     4: _migrate_to_4,
@@ -618,6 +625,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     15: _migrate_to_15,
     16: _migrate_to_16,
     17: _migrate_to_17,
+    18: _migrate_to_18,
 }
 
 

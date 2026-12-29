@@ -4,7 +4,6 @@
 // why an output has no recipe.
 
 const { randomInt } = require("node:crypto");
-const { needsSearchMode } = require("../../../shared/searchTerms.mjs");
 
 function thumbnailUrl(port, assetId) {
   return `http://127.0.0.1:${port}/assets/${assetId}`;
@@ -180,7 +179,7 @@ function facetFiltersFrom(source, { groups = true } = {}) {
 function smartRulesFrom(rules) {
   if (!rules || typeof rules !== "object") throw new Error("rules is required for a smart collection.");
   const search = rules.query ? String(rules.query).trim() : "";
-  return { status: rules.status || "all", search, ...(needsSearchMode(search) && { search_mode: "terms" }), filters: facetFiltersFrom(rules) };
+  return { status: rules.status || "all", search, ...(search && { search_mode: "words" }), filters: facetFiltersFrom(rules) };
 }
 
 // The schema of the conditions above that search_assets and smart collection

@@ -33,11 +33,11 @@ test("MCP carries displayed dimension, ratio and byte filters into saved groups"
   assert.deepEqual(smartRulesFrom(filters).filters, filters);
 });
 
-test("MCP smart collections only need a newer reader for the new search syntax", () => {
+test("MCP smart collections with a search say it is one for words, which an older reader refuses", () => {
   const { smartRulesFrom } = require("../mcp/tools/shared");
-  assert.equal(smartRulesFrom({ query: "sunset" }).search_mode, undefined);
-  for (const query of ["京都 夜景", "DSC_1", "100%", '"sunset"']) {
-    assert.equal(smartRulesFrom({ query }).search_mode, "terms");
+  assert.equal(smartRulesFrom({ rating_min: 4 }).search_mode, undefined);
+  for (const query of ["sunset", "京都 夜景", "DSC_1", "100%", '"sunset"']) {
+    assert.equal(smartRulesFrom({ query }).search_mode, "words");
   }
 });
 

@@ -33,7 +33,7 @@ export function matchesRules(asset, rules, depth = 0) {
   if (!rules || depth >= 4) return true;
   if (rules.status === "rated" && !(asset.app_rating > 0)) return false;
   if (rules.status === "matched") return false;
-  if (rules.search && !matchesSearch(asset, rules.search, rules.search_mode !== "terms")) return false;
+  if (rules.search && !matchesSearch(asset, rules.search, !rules.search_mode)) return false;
   if (!matchesFacetFilters(asset, rules.filters || {})) return false;
   return matchesRules(asset, rules.base, depth + 1);
 }

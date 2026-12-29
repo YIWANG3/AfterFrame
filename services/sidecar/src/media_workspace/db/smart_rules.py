@@ -6,9 +6,12 @@ evaluated by the ordinary browse path. `collections.rules_json` holds:
 
     {"version": 1, "status": "all", "search": "", "filters": {...}, "sort": "...", "base": {...}?}
 
-Only layers using the new search syntax carry version 2 and search_mode
-"terms". An old reader then refuses the collection instead of silently
-interpreting its keywords as one LIKE pattern.
+A layer with a search says how it matches: search_mode "words" is the search
+box's own (the text index, browse._search_clause) and what is saved now;
+"terms", or none in the oldest, find any run of characters (_text_clause), and
+a collection saved with them keeps what it holds. The first two carry version
+2, so a reader that doesn't know them refuses the collection instead of
+matching it another way.
 
 The column's historical default is '[]', which reads as "no rules".
 """
@@ -106,9 +109,9 @@ def normalize_rules(rules: Any, _depth: int = 0) -> dict[str, Any]:
         raise ValueError("Smart collection rules are nested too deeply")
     search = str(rules.get("search") or "").strip()
     mode = rules.get("search_mode")
-    if mode not in (None, "terms"):
+    if mode not in (None, "terms", "words"):
         raise ValueError(f"Unsupported smart collection search mode: {mode}")
-    terms = bool(search) and mode == "terms"
+    terms = bool(search) and mode is not None
     version = rules.get("version", LEGACY_VERSION)
     if version != LEGACY_VERSION and not (version == TERMS_VERSION and terms):
         raise ValueError(f"Unsupported smart collection rules version: {version}")
@@ -123,7 +126,7 @@ def normalize_rules(rules: Any, _depth: int = 0) -> dict[str, Any]:
     # Older rules match one pattern. Preserve the distinction at each level,
     # including a new search saved inside an old smart collection.
     if terms:
-        out["search_mode"] = "terms"
+        out["search_mode"] = mode
     if rules.get("sort"):
         out["sort"] = str(rules["sort"])
     if rules.get("base"):

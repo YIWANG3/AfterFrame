@@ -64,6 +64,7 @@ from .db import (
     request_job_resume,
     resolve_ai_locations,
     row_tags,
+    search_index,
     selection_locations,
     set_asset_description,
     set_asset_flag,
@@ -138,6 +139,7 @@ def _serve_loop(args) -> int:
     catalog_arg = str(args.catalog)
     sys.stdout.write(json.dumps({"ready": True, "catalog": catalog_arg}) + "\n")
     sys.stdout.flush()
+    keeper = search_index.Keeper(resolve_catalog(args.catalog).db_path)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -150,6 +152,7 @@ def _serve_loop(args) -> int:
         errbuf = io.StringIO()
         code = 0
         error = None
+        keeper.busy()
         try:
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(errbuf):
                 code = main(["--catalog", catalog_arg, *[str(a) for a in request.get("argv", [])]])
@@ -164,6 +167,7 @@ def _serve_loop(args) -> int:
         response = {"id": request.get("id"), "code": code, "stdout": buf.getvalue(), "error": error}
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
         sys.stdout.flush()
+        keeper.idle()
     return 0
 
 
@@ -1173,6 +1177,8 @@ def main(argv: list[str] | None = None) -> int:
     if fresh_db:
         set_catalog_path(connection, catalog.root)
     try:
+        if getattr(args, "search", None):
+            search_index.catch_up(connection)
         return _dispatch(parser, args, catalog, connection)
     finally:
         # Serve mode re-enters main() per request — without an explicit close

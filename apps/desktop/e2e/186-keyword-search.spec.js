@@ -1,5 +1,5 @@
 // Words may match different fields on the same photo. Quotes keep a phrase
-// together. Punctuation in a camera filename is literal. Saving a search
+// together. A camera's filename is found as it is written. Saving a search
 // keeps those semantics without rewriting previously saved patterns.
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
@@ -46,7 +46,7 @@ test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
 });
 
-test("the gallery and MCP agree on separate words, quoted phrases and literal punctuation", async () => {
+test("the gallery and MCP agree on separate words, quoted phrases and filenames", async () => {
   await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
   for (const [query, expected] of [
     ["京都 nightwalk", ["001-red"]],
@@ -56,7 +56,8 @@ test("the gallery and MCP agree on separate words, quoted phrases and literal pu
     ['京都 "blue moon"', ["001-red"]],
     ["“Blue Moon” 京都", ["001-red"]],
     ["DSC_0012", ["001-red"]],
-    ["100%!", ["001-red"]],
+    // Punctuation is no part of a word: this is 100, as in CFV 100C.
+    ["100%!", ["001-red", "B0016108"]],
     ["京都 夜景 absent", []],
     ["--status", ["001-red"]],
   ]) {
@@ -146,4 +147,51 @@ test("editing a nested legacy query keeps the outer status and a wider search en
   await expect(empty).toContainText("All Assets");
   await expect(empty).toContainText("Filters applied");
   await expect(back).toHaveCount(0);
+});
+
+// The text index (db/search_index.py): everything the library knows about a
+// photo finds it, a word is a whole word, and a change is found at once.
+test("people, places, collections and dates are found, by whole words, as soon as they change", async () => {
+  const db = path.join(ctx.catalogDir, "catalog.sqlite3");
+  sqlite(db, `
+    UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_time', '2025-11-03T18:20:00', '$.lens_model', 'RF70-200mm F2.8 L IS USM')
+      WHERE stem = '004-green';
+    UPDATE assets SET user_description = 'A cat asleep' WHERE stem = '004-green';
+    UPDATE assets SET user_description = 'Cathedral, unknown location' WHERE stem = '005-teal';
+    INSERT INTO asset_locations (asset_id, latitude, longitude, min_latitude, max_latitude, min_longitude, max_longitude, source, precision_level, country_code, city_en, city_zh)
+      SELECT asset_id, 35.7, 139.7, 35.7, 35.7, 139.7, 139.7, 'manual', 'exact', 'JP', 'Tokyo', '东京都' FROM assets WHERE stem = '004-green'
+      ON CONFLICT(asset_id) DO UPDATE SET country_code = 'JP', city_en = 'Tokyo', city_zh = '东京都';
+    INSERT OR IGNORE INTO face_models (model_id, model_version, kind, manifest_hash) VALUES ('m', '1', 'arcface', 'h');
+    INSERT INTO person_groups (group_id, model_id, model_version, name, state) VALUES ('ann', 'm', '1', 'Annabel', 'confirmed');
+    INSERT INTO asset_faces (face_id, asset_id, model_id, model_version, bbox_json, landmarks_json, quality, detection_confidence, embedding_blob)
+      SELECT 'face', asset_id, 'm', '1', '[0,0,1,1]', '[]', 'standard', 0.9, x'00' FROM assets WHERE stem = '005-teal';
+    INSERT INTO person_group_faces (group_id, face_id) VALUES ('ann', 'face');
+    INSERT INTO collections (collection_id, name, kind) VALUES ('autumn', '秋天的旅行', 'manual');
+    INSERT INTO collection_items (collection_id, asset_id) SELECT 'autumn', asset_id FROM assets WHERE stem = '004-green';
+  `);
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  for (const [query, expected] of [
+    ["Annabel", ["005-teal"]],
+    // 002-orange was taken in Tokyo by its own GPS, and is described as 京都,
+    // which 东京都 is not.
+    ["东京", ["002-orange", "004-green"]],
+    ["日本 tokyo", ["002-orange", "004-green"]],
+    ["京都 日本", ["002-orange"]],
+    ["秋天", ["004-green"]],
+    ["2025年11月", ["004-green"]],
+    ["70-200", ["004-green", "0Y1A6707-9"]],
+    ["cat", ["004-green"]],
+    ["cath", ["005-teal"]],
+  ]) {
+    await search().fill(query);
+    await shown(...expected);
+    const result = await callToolOk(ctx.mcpPort, "search_assets", { query });
+    expect(result.assets.map((a) => a.stem).sort()).toEqual(expected);
+  }
+
+  await callToolOk(ctx.mcpPort, "update_person", { action: "rename", person_id: "ann", name: "Beatrice" });
+  await search().fill("Beatrice");
+  await shown("005-teal");
+  await search().fill("Annabel");
+  await shown();
 });

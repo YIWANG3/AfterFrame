@@ -40,7 +40,7 @@ module.exports = (ctx) => {
       // flags and can fold a moved file's two catalog records into one.
       effect: "modify",
       description:
-        "Search photos, videos and audio in the catalog. Free-text `query` matches filename, path, track title, artist, camera, lens, AI caption, OCR text and tags. " +
+        "Search photos, videos and audio in the catalog. Free-text `query` matches people's names, tags and their aliases, places (country, city, sight, in English and Chinese), collection names, the date taken (2025-11-03, November 2025, 2025年11月), filename and folders, track title, artist, camera, lens, description, AI caption and OCR text. " +
         "All filters are AND-combined. Returns compact records including a `thumbnail_url` " +
         "(fetchable over local HTTP) — use view_assets to actually look at the images. " +
         "Results are paginated via limit/offset.",
@@ -49,7 +49,7 @@ module.exports = (ctx) => {
         properties: {
           semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Rank up to 100 matches within your filters and keyword query. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
-          query: { type: "string", description: "Match all words across name, path, camera, lens, description, OCR text and tags. Double-quote a phrase. Underscores and % are literal." },
+          query: { type: "string", description: "Whole words, all of which have to match, each in any field; the last may be the start of a word. Double-quote a phrase. A number also matches inside a filename." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
           sort: { type: "string", enum: ["name-asc", "name-desc", "imported-desc", "imported-asc", "captured-desc", "captured-asc", "rating-desc"], description: "Default name-asc" },
           limit: { type: "number", description: "Max results, default 24" },

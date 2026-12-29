@@ -15,6 +15,7 @@ from hashlib import sha1
 from pathlib import Path
 
 from ..schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
+from . import search_index
 from .colors import mark_colors_current
 from .locations import PLACE_DATA_VERSION, refresh_place_fields
 from .migrations import SchemaMigrationError, ensure_column, migrate
@@ -118,7 +119,8 @@ def _init_stamp(sqlite_version: str) -> int:
     indexes before anything writes (_reindex_computed_indexes)."""
     return zlib.crc32(
         repr(
-            (SCHEMA_VERSION, SCHEMA_STATEMENTS, _LATEST_COLUMNS, _FACET_COLUMNS, _FACET_INDEXES, _DATA_FIXES, sqlite_version)
+            (SCHEMA_VERSION, SCHEMA_STATEMENTS, _LATEST_COLUMNS, _FACET_COLUMNS, _FACET_INDEXES, _DATA_FIXES,
+             search_index.DEFINITION, sqlite_version)
         ).encode()
     ) & 0x7FFFFFFF
 
@@ -340,6 +342,7 @@ def _apply_latest_schema(connection: sqlite3.Connection) -> None:
         )
     for index_sql in _FACET_INDEXES:
         connection.execute(index_sql)
+    search_index.install(connection)
 
 
 def _drop_hand_tag_stand_ins(connection: sqlite3.Connection) -> None:

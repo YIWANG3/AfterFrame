@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from media_workspace.db import SCHEMA_VERSION, init_db, raw_pairs
+from media_workspace.db import SCHEMA_VERSION, init_db, raw_pairs, search_index
 from media_workspace.db.migrations import MIGRATIONS, MIN_SUPPORTED_SCHEMA_VERSION, SchemaMigrationError
 from media_workspace.discover import set_reverse_geocoder_for_tests
 
@@ -392,6 +392,7 @@ class VersionedUpgradeTest(unittest.TestCase):
         cases = {
             16: (self._prepare_v15_faces_and_groups, self._check_people),
             17: (self._prepare_v16_ratings, self._check_ratings),
+            18: (self._prepare_v17_words, self._check_words),
         }
         self.assertEqual(set(cases), set(range(16, SCHEMA_VERSION + 1)),
                          "Register an old-catalog upgrade case for each new schema version")
@@ -428,6 +429,26 @@ class VersionedUpgradeTest(unittest.TestCase):
         row = connection.execute("SELECT app_rating, app_flag, rating_origin, flag_origin FROM assets").fetchone()
         self.assertEqual(tuple(row), (4, 0, "user", "user"))
         self.assertEqual(connection.execute("SELECT count(*) FROM catalog_sources").fetchone()[0], 0)
+
+    def _prepare_v17_words(self, connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
+            "fingerprint, file_size, modified_time) VALUES ('image_c', 'image', '/p/c.jpg', 'c', 'c', 'c', '.jpg', 'fp', 1, '2026-01-01')"
+        )
+        connection.execute("INSERT INTO asset_tags (asset_id, tag, source) VALUES ('image_c', '京都', 'user')")
+        for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'search%'").fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        for table in ("search_index", "search_docs", "search_dirty"):
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute("DELETE FROM app_settings WHERE setting_key = 'search_index_version'")
+
+    def _check_words(self, connection: sqlite3.Connection) -> None:
+        # Opening only notes the photos; the rows are built afterwards.
+        self.assertEqual([row[0] for row in connection.execute("SELECT asset_id FROM search_dirty")], ["image_c"])
+        self.assertEqual(connection.execute("SELECT tag FROM asset_tags").fetchone()[0], "京都")
+        self.assertEqual(search_index.refresh(connection), 1)
+        self.assertEqual(connection.execute("SELECT count(*) FROM search_index WHERE search_index MATCH ?",
+                                            (search_index.term_query("京都"),)).fetchone()[0], 1)
 
     def _prepare_v15_faces_and_groups(self, connection: sqlite3.Connection) -> None:
         # Pets (v16) added a subject to face rows and groups. All existing

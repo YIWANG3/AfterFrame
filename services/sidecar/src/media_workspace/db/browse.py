@@ -13,6 +13,7 @@ from collections import Counter
 # The facet filters (what the filter bar sends) live in facets.py: one registry
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
+from . import search_index
 from .collection_scope import members_join, members_subquery, scope_collection_ids
 from .facets import (
     _LOCATION_OWNER,
@@ -244,7 +245,8 @@ def _base_clause(base: dict | None, depth: int = 0) -> tuple[str, list[object]]:
         return "AND assets.asset_id IN (SELECT value FROM json_each(?))", [json.dumps(base["visual_ids"])]
     if depth >= _MAX_BASE_DEPTH:
         raise ValueError("Smart collection rules are nested too deeply")
-    search_clause, params = _search_clause(base.get("search") or None, legacy=base.get("search_mode") != "terms")
+    saved, mode = base.get("search") or None, base.get("search_mode")
+    search_clause, params = _search_clause(saved) if mode == "words" else _text_clause(saved, legacy=mode != "terms")
     facet_clause, facet_params = _facet_clauses(base.get("filters"))
     nested_clause, nested_params = _base_clause(base.get("base"), depth + 1)
     clause = f"AND ({_status_clause(base.get('status') or 'all')}) {search_clause} {facet_clause} {nested_clause}"
@@ -304,9 +306,73 @@ def _matches_term(pattern: str, alias: str) -> str:
     )
 
 
-def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, list[object]]:
-    """All terms must match the same asset, possibly across fields or tags.
-    Old smart collections retain their single LIKE pattern, wildcards included."""
+# Terms looked up one by one; what a longer text has past them goes into
+# one expression, each part short enough for FTS5's parser.
+_WORDS_APART = 6
+_WORDS_AT_ONCE = 32
+
+
+def _search_clause(search: str | None) -> tuple[str, list[object]]:
+    """The photos the search box finds: every term is a word (or the start of
+    one, for the last) in the text index, in any of its columns. A number is
+    also found inside a file name. A photo the index has yet to take in again
+    is looked up as text (_text_clause), in the same statement."""
+    if not search:
+        return "", []
+    terms = [match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(search)]
+    if not terms:
+        return "", []
+    old_clause, old_params = _text_clause(search)
+    queries = [(term, query) for term in dict.fromkeys(terms) if (query := search_index.term_query(term))]
+    if len(queries) < len(set(terms)):
+        # Punctuation alone names no word, but can be in a file name.
+        return old_clause, old_params
+    last = terms[-1] if not re.search(r'[\s"”]$', search) else ""
+    starts, stem_starts = search_index.starts_query(last), search_index.stem_starts_query(last)
+    found = "docs.doc_id IN (SELECT rowid FROM search_index WHERE search_index MATCH {})"
+    clauses: list[str] = []
+    params: list[object] = []
+    for term, query in queries[:_WORDS_APART]:
+        match = found.format("?")
+        if starts and term == last:
+            # The whole word if there is one, or "cat" would be Cathedral.
+            whole = "EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)"
+            match = found.format(f"CASE WHEN {whole} THEN ? ELSE ? END")
+            params += [query, query, starts]
+            if stem_starts:
+                text = " || ' ' || ".join(search_index.COLUMNS)
+                match = f"({match} OR (NOT {whole} AND {found.format('?')[:-1]} AND {text} LIKE ?)))"
+                params += [query, stem_starts, f"%{last}%"]
+        else:
+            params.append(query)
+        if any(char.isdigit() for char in term):
+            match = f"({match} OR docs.asset_id IN (SELECT asset_id FROM assets WHERE stem LIKE ? ESCAPE '!'))"
+            params.append(literal_like(term))
+        clauses.append(match)
+    rest = [query for _, query in queries[_WORDS_APART:]]
+    for start in range(0, len(rest), _WORDS_AT_ONCE):
+        clauses.append(found.format("?"))
+        params.append(" AND ".join(rest[start:start + _WORDS_AT_ONCE]))
+    # The inner statement has its own assets, registry and anno. CROSS JOIN
+    # keeps the noted photos, mostly none, outermost: left to choose, SQLite
+    # reads the whole registry for them.
+    return f"""AND assets.asset_id IN (
+        SELECT docs.asset_id FROM search_docs AS docs
+        WHERE {' AND '.join(clauses)} AND docs.asset_id NOT IN (SELECT asset_id FROM search_dirty)
+        UNION ALL
+        SELECT assets.asset_id FROM search_dirty
+        CROSS JOIN assets ON assets.asset_id = search_dirty.asset_id
+        CROSS JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
+        LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
+        WHERE 1 {old_clause}
+    )""", [*params, *old_params]
+
+
+def _text_clause(search: str | None, *, legacy: bool = False) -> tuple[str, list[object]]:
+    """The search before the text index: a term is any run of characters in a
+    field. Smart collections saved then keep it, so what they hold doesn't
+    change by itself: `terms` all of them, the oldest (`legacy`) their whole
+    text as a single LIKE pattern, wildcards included."""
     if not search:
         return "", []
     if legacy:

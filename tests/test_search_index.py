@@ -1,0 +1,324 @@
+"""What the search box finds, and that its text index (db/search_index.py)
+follows every change made to the catalog."""
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+from argparse import Namespace
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
+
+from media_workspace import cli
+from media_workspace.db import connect, init_db, search_index
+from media_workspace.db.browse import count_image_assets, list_image_assets
+from media_workspace.db.collections import (
+    add_collection_items,
+    create_collection,
+    delete_collection,
+    remove_collection_items,
+    update_collection,
+)
+from media_workspace.db.smart_rules import normalize_rules
+from media_workspace.db.tags import merge_tags, rename_tag
+
+PHOTOS = {  # asset_id: (path, metadata)
+    "tower": ("/photos/2025 Japan/DSC07153.jpg", {"capture_time": "2025-11-03T18:20:00", "camera_make": "Canon", "camera_model": "Canon EOS R5m2", "lens_model": "RF70-200mm F2.8 L IS USM"}),
+    "cat": ("/photos/home/IMG_0012.jpg", {"capture_time": "2024-02-09T08:00:00", "camera_make": "Hasselblad", "camera_model": "CFV 100C/907X", "lens_model": "XCD 35-75@35"}),
+    "church": ("/photos/trips/B0030659.jpg", {"capture_time": "2025-06-01T12:00:00", "camera_model": "FC9184"}),
+}
+
+
+class SearchTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "library.afcatalog" / "catalog.sqlite3"
+        self.db = connect(self.path)
+        self.addCleanup(self.db.close)
+        init_db(self.db)
+        for asset_id, (path, metadata) in PHOTOS.items():
+            self.add_photo(asset_id, path, metadata)
+        self.caption("tower", "A red tower over the city at night", "TOKYO 2025 大安売り")
+        self.caption("cat", "A cat asleep on a sofa", None)
+        self.caption("church", "Cathedral at an unknown location", None)
+        self.tags("tower", "night", "city")
+        self.tags("cat", "pet")
+        self.db.execute("INSERT INTO tag_aliases (alias, tag) VALUES ('夜景', 'night')")
+        self.place("tower", city_en="Tokyo", city_zh="东京都", admin1="Tokyo", country_code="JP", landmark="Tokyo Tower")
+        self.place("church", city_en="Kyoto", city_zh="京都市", admin1="Kyoto", country_code="JP")
+        self.db.execute("INSERT INTO face_models (model_id, model_version, kind, manifest_hash) VALUES ('m', '1', 'arcface', 'h')")
+        for group, name in (("p1", "Mimi"), ("p2", None)):
+            self.db.execute("INSERT INTO person_groups (group_id, model_id, model_version, name, state) VALUES (?, 'm', '1', ?, 'confirmed')", (group, name))
+        self.face("cat", "p1")
+        self.face("church", "p2")
+        self.db.commit()
+        self.album = create_collection(self.db, "秋天的旅行")["collection_id"]
+        add_collection_items(self.db, self.album, ["tower"])
+        search_index.refresh(self.db)
+
+    def add_photo(self, asset_id: str, path: str, metadata: dict) -> None:
+        file = Path(path)
+        self.db.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
+            "fingerprint, file_size, modified_time, metadata_json) VALUES (?, 'image', ?, ?, ?, ?, ?, 'fp', 1, 'm', ?)",
+            (asset_id, path, file.stem, file.stem.lower(), file.stem.lower(), file.suffix, json.dumps(metadata)))
+        self.db.execute("INSERT INTO image_lookup_registry (image_path, image_asset_id, match_status, score, feature_vector_json, resolver_version) "
+                        "VALUES (?, ?, 'unmatched', 0, '{}', 'v')", (path, asset_id))
+
+    def caption(self, asset_id: str, caption: str, seen: str | None) -> None:
+        self.db.execute("INSERT INTO asset_ai_annotations (asset_id, provider, model, schema_version, caption, detected_text) "
+                        "VALUES (?, 'p', 'm', 1, ?, ?)", (asset_id, caption, seen))
+
+    def tags(self, asset_id: str, *tags: str) -> None:
+        for tag in tags:
+            self.db.execute("INSERT OR IGNORE INTO tags (tag) VALUES (?)", (tag,))
+            self.db.execute("INSERT INTO asset_tags (asset_id, tag, source) VALUES (?, ?, 'user')", (asset_id, tag))
+
+    def place(self, asset_id: str, **fields: str) -> None:
+        self.db.execute(
+            f"INSERT INTO asset_locations (asset_id, latitude, longitude, min_latitude, max_latitude, min_longitude, max_longitude, "
+            f"source, precision_level, {', '.join(fields)}) VALUES (?, 1, 1, 1, 1, 1, 1, 'manual', 'exact', {', '.join('?' * len(fields))})", (asset_id, *fields.values()))
+
+    def face(self, asset_id: str, group: str) -> None:
+        self.db.execute(
+            "INSERT INTO asset_faces (face_id, asset_id, model_id, model_version, bbox_json, landmarks_json, quality, "
+            "detection_confidence, embedding_blob) VALUES (?, ?, 'm', '1', '[]', '[]', 'standard', 0.9, x'00')", (f"f_{asset_id}", asset_id))
+        self.db.execute("INSERT INTO person_group_faces (group_id, face_id) VALUES (?, ?)", (group, f"f_{asset_id}"))
+
+    def found(self, query: str, **options) -> set[str]:
+        rows = {row["asset_id"] for row in list_image_assets(self.db, "all", 50, 0, query, **options)}
+        self.assertEqual(count_image_assets(self.db, "all", query, **options), len(rows), query)
+        return rows
+
+    def assertFinds(self, expected: dict[str, set[str]]) -> None:
+        for query, photos in expected.items():
+            with self.subTest(query=query):
+                self.assertEqual(self.found(query), photos)
+
+
+class SearchWordsTest(SearchTestCase):
+    def test_everything_known_of_a_photo_finds_it_in_either_language(self) -> None:
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 0)
+        self.assertFinds({
+            "mimi": {"cat"}, "MIMI": {"cat"},
+            "夜景": {"tower"}, "night": {"tower"},
+            "秋天": {"tower"}, "旅行": {"tower"},
+            "Tokyo": {"tower"}, "日本": {"tower", "church"}, "japan": {"tower", "church"},
+            "2025年11月": {"tower"}, "2025年11月3日": {"tower"}, "2025-11-03": {"tower"}, "november 2025": {"tower"}, "2025年": {"tower", "church"},
+            "大安売り": {"tower"}, "安売": {"tower"},
+            "hasselblad": {"cat"}, "907X": {"cat"}, "R5m2": {"tower"},
+            "70-200": {"tower"}, "70-200mm": {"tower"}, "f/2.8": {"tower"}, "F2.8": {"tower"}, "35-75": {"cat"},
+            "7153": {"tower"}, "0012": {"cat"}, "IMG_0012": {"cat"}, "B0030": {"church"},
+        })
+
+    def test_a_word_is_a_word(self) -> None:
+        # "cat" is neither Cathedral nor location; 京都 is not 东京都.
+        self.assertFinds({"cat": {"cat"}, "cats": {"cat"}, "京都": {"church"}, "东京": {"tower"}, "東京": {"tower"}})
+
+    def test_the_names_people_use(self) -> None:
+        self.db.execute("UPDATE asset_locations SET country_code = 'CN', city_en = 'San Francisco', city_zh = '旧金山' WHERE asset_id = 'church'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({
+            "中国": {"church"}, "China": {"church"}, "SF": {"church"},
+            "佳能": {"tower"}, "哈苏": {"cat"}, "R5 Mark II": {"tower"}, "R5 II": {"tower"}, "R5II": set(),
+            "Nov 2025": {"tower"}, "Jun 2025": {"church"}, "2025/11/3": {"tower"}, "2025.11.03": {"tower"},
+            "2025-6": {"church"}, "2025年06月": {"church"}, "2025年11月03日": {"tower"},
+            # In the name of the city, which says nothing of a mountain.
+            "山": set(), "旧金山": {"church"}, "秋": set(), "安": {"tower"},
+        })
+
+    def test_lenses_apertures_and_contractions(self) -> None:
+        for asset_id, lens in (("cat", "XF35mmF1.4 R"), ("church", "XF35mmF2 R WR")):
+            self.db.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.lens_model', ?) WHERE asset_id = ?", (lens, asset_id))
+        self.db.execute("UPDATE asset_ai_annotations SET detected_text = \"DON'T WALK\" WHERE asset_id = 'church'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({
+            "35mm": {"cat", "church"}, "f/1.4": {"cat"}, "F1.4": {"cat"}, "f/2": {"church"}, "f/2.8": {"tower"},
+            "XF35mmF2": {"church"}, "dont": {"church"}, "don't": {"church"}, "don’t walk": {"church"},
+        })
+
+    def test_a_word_typed_almost_to_its_end(self) -> None:
+        # The index has their stems: govern, commerci, fujiyama.
+        self.db.execute("UPDATE assets SET user_description = 'Government office' WHERE asset_id = 'cat'")
+        self.db.execute("UPDATE assets SET user_description = 'commercial parking, Fujiyama' WHERE asset_id = 'church'")
+        self.db.execute("UPDATE assets SET user_description = 'governor comes to a park' WHERE asset_id = 'tower'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        word = "government"
+        self.assertFinds({word[:n]: {"cat"} for n in range(7, len(word) + 1)})
+        self.assertFinds({"commercial"[:n]: {"church"} for n in range(5, 11)})
+        self.assertFinds({"parki": {"church"}, "fujiy": {"church"}, "governx": set(), "gov": {"cat", "tower"}})
+
+    def test_the_last_word_may_still_be_being_typed(self) -> None:
+        self.assertFinds({"cath": {"church"}, "japan tow": {"tower"}, "tow japan": set(), "cath ": set(), '"cath"': set()})
+
+    def test_every_term_has_to_be_there_wherever_it_is(self) -> None:
+        self.assertFinds({
+            "日本 night": {"tower"}, "mimi 夜景": set(), "日本 2025年6月": {"church"}, "东京R5m2": {"tower"},
+            '"red tower"': {"tower"}, '"tower red"': set(), "tower red": {"tower"}, "“red tower”": {"tower"},
+            # One value of a field doesn't run on into the next.
+            '"night city"': set(),
+        })
+
+    def test_what_a_query_language_would_trip_over(self) -> None:
+        for query in ('"', "*", "AND", "OR cat", "NOT", "tag:night", "(", "cat)", "a\"b", "-", "^cat", "cat*", "{", "%", "_", "\x00", "'", "🐈"):
+            with self.subTest(query=query):
+                self.found(query)
+        self.assertEqual(self.found(" ".join(f"w{n}" for n in range(300))), set())
+        self.assertEqual(self.found("tower " * 300), {"tower"})
+
+    def test_a_sight_is_found_by_both_its_names(self) -> None:
+        search_index._sight_names.cache_clear()
+        self.addCleanup(search_index._sight_names.cache_clear)
+        names = mock.Mock()
+        names.search.return_value = [{"en": "Tokyo Tower Museum", "zh": "铁塔博物馆"}, {"en": "Tokyo Tower", "zh": "东京铁塔"}]
+        with mock.patch("media_workspace.place_search.load_place_names", return_value=names):
+            self.db.execute("UPDATE asset_locations SET landmark = 'Tokyo Tower '")
+            self.db.commit()
+            search_index.refresh(self.db)
+        self.assertFinds({"铁塔": {"tower", "church"}, "博物馆": set()})
+
+
+class SearchFollowsTest(SearchTestCase):
+    def after(self, change, *, noted: set[str]) -> None:
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 0)
+        change()
+        self.db.commit()
+        self.assertEqual({row[0] for row in self.db.execute("SELECT asset_id FROM search_dirty")}, noted)
+        search_index.refresh(self.db)
+
+    def test_names_tags_places_and_collections_that_change(self) -> None:
+        run = self.db.execute
+        self.after(lambda: run("UPDATE person_groups SET name = 'Ann' WHERE group_id = 'p2'"), noted={"church"})
+        self.assertFinds({"ann": {"church"}})
+        self.after(lambda: run("UPDATE person_group_faces SET group_id = 'p1' WHERE face_id = 'f_church'"), noted={"church"})
+        self.assertFinds({"ann": set(), "mimi": {"cat", "church"}})
+        self.after(lambda: run("UPDATE person_group_faces SET membership_state = 'rejected' WHERE face_id = 'f_church'"), noted={"church"})
+        self.after(lambda: run("UPDATE person_groups SET state = 'ignored' WHERE group_id = 'p1'"), noted={"cat", "church"})
+        self.assertFinds({"mimi": set()})
+
+        self.after(lambda: rename_tag(self.db, "pet", "kitty"), noted={"cat"})
+        self.assertFinds({"kitty": {"cat"}})
+        self.after(lambda: merge_tags(self.db, ["city"], "night"), noted={"tower"})
+        self.after(lambda: run("DELETE FROM tag_aliases WHERE alias = '夜景'"), noted={"tower"})
+        self.assertFinds({"夜景": set()})
+
+        self.after(lambda: run("UPDATE asset_locations SET city_en = 'Osaka', city_zh = '大阪市' WHERE asset_id = 'church'"), noted={"church"})
+        self.assertFinds({"大阪": {"church"}, "京都": set()})
+        self.after(lambda: run("DELETE FROM asset_locations WHERE asset_id = 'church'"), noted={"church"})
+        self.assertFinds({"大阪": set()})
+
+        self.after(lambda: update_collection(self.db, self.album, name="红叶"), noted={"tower"})
+        self.assertFinds({"红叶": {"tower"}, "秋天": set()})
+        self.after(lambda: add_collection_items(self.db, self.album, ["cat"]), noted={"cat"})
+        self.after(lambda: remove_collection_items(self.db, self.album, ["tower"]), noted={"tower"})
+        self.assertFinds({"红叶": {"cat"}})
+        self.after(lambda: delete_collection(self.db, self.album), noted={"cat"})
+        self.assertFinds({"红叶": set()})
+
+    def test_photos_that_come_change_and_go(self) -> None:
+        self.after(lambda: self.add_photo("new", "/photos/new/HELLO.jpg", {}), noted={"new"})
+        self.assertFinds({"hello": {"new"}})
+        self.after(lambda: self.db.execute("UPDATE assets SET user_description = 'grandma' WHERE asset_id = 'new'"), noted={"new"})
+        self.assertFinds({"grandma": {"new"}})
+        # Rating or flagging a photo changes none of its words.
+        self.after(lambda: self.db.execute("UPDATE assets SET app_rating = 5, updated_at = 'now'"), noted=set())
+        self.after(lambda: (self.db.execute("DELETE FROM image_lookup_registry WHERE image_asset_id = 'new'"),
+                            self.db.execute("DELETE FROM assets WHERE asset_id = 'new'")), noted={"new"})
+        self.assertFinds({"hello": set()})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_docs").fetchone()[0], len(PHOTOS))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_index").fetchone()[0], len(PHOTOS))
+
+    def test_an_upsert_of_a_photo_already_noted(self) -> None:
+        # The trigger runs under the outer statement's conflict policy.
+        for _ in range(2):
+            self.db.execute("INSERT INTO asset_tags (asset_id, tag, source) VALUES ('cat', 'pet', 'ai') "
+                            "ON CONFLICT(asset_id, tag) DO UPDATE SET source = excluded.source")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 1)
+
+    def test_a_photo_not_taken_in_yet_is_found_all_the_same(self) -> None:
+        self.add_photo("new", "/photos/new/tower-2.jpg", {})
+        self.tags("cat", "tower")
+        self.db.commit()
+        self.assertFinds({"tower": {"tower", "new", "cat"}, "sofa tower": {"cat"}})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 2)
+
+    def test_refresh_leaves_the_catalog_to_whoever_is_writing(self) -> None:
+        self.tags("cat", "indoors")
+        self.db.commit()
+        with closing(connect(self.path)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            self.assertEqual(search_index.refresh(self.db, wait_ms=0), 0)
+            self.assertEqual(self.found("indoors"), {"cat"})
+            other.rollback()
+        self.assertEqual(self.db.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+        self.assertEqual(search_index.refresh(self.db, limit=1), 1)
+
+    def test_a_search_takes_in_a_few_changes_itself_and_leaves_many(self) -> None:
+        self.db.execute("UPDATE person_groups SET name = 'Ann' WHERE group_id = 'p2'")
+        self.db.commit()
+        with mock.patch.object(search_index, "AT_ONCE", 0):
+            search_index.catch_up(self.db)
+        self.assertEqual(self.found("ann"), set())
+        search_index.catch_up(self.db)
+        self.assertEqual(self.found("ann"), {"church"})
+
+    def test_another_version_of_the_index_is_built_anew(self) -> None:
+        self.db.execute("UPDATE app_settings SET value_json = '0' WHERE setting_key = 'search_index_version'")
+        self.db.execute("PRAGMA user_version = 0")
+        self.db.commit()
+        init_db(self.db)
+        self.assertFinds({"tower": {"tower"}})
+        self.assertEqual(search_index.refresh(self.db), len(PHOTOS))
+        self.assertFinds({"tower": {"tower"}, "mimi": {"cat"}})
+
+
+class SavedSearchTest(SearchTestCase):
+    def test_a_collection_saved_before_the_index_holds_what_it_held(self) -> None:
+        def held(**rules) -> set[str]:
+            return self.found("", base=normalize_rules({"status": "all", "filters": {}, **rules}))
+
+        self.assertEqual(held(search="cat"), {"cat", "church"})
+        self.assertEqual(held(search="asleep cat"), set())
+        self.assertEqual(held(search="cat asleep", version=2, search_mode="terms"), {"cat"})
+        self.assertEqual(held(search="cat", version=2, search_mode="terms"), {"cat", "church"})
+        self.assertEqual(held(search="cat", version=2, search_mode="words"), {"cat"})
+
+    def test_a_reader_without_the_index_refuses_the_new_kind(self) -> None:
+        saved = normalize_rules({"search": "cat", "search_mode": "words", "filters": {}})
+        self.assertEqual((saved["version"], saved["search_mode"]), (2, "words"))
+        with self.assertRaises(ValueError):
+            normalize_rules({"search": "cat", "search_mode": "other", "filters": {}})
+
+
+class ResidentSidecarTest(SearchTestCase):
+    def test_it_takes_photos_in_once_it_is_idle(self) -> None:
+        self.tags("cat", "indoors")
+        self.db.commit()
+
+        class Requests:
+            def __iter__(self):
+                yield json.dumps({"id": 1, "argv": ["list-active-jobs"]}) + "\n"
+                deadline = time.monotonic() + 20
+                with closing(sqlite3.connect(path)) as db:
+                    while time.monotonic() < deadline and db.execute("SELECT 1 FROM search_dirty LIMIT 1").fetchone():
+                        time.sleep(0.02)
+
+        path = self.path
+        with mock.patch.object(search_index.Keeper, "QUIET", 0.01), mock.patch.object(sys, "stdin", Requests()), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            cli._serve_loop(Namespace(catalog=self.path.parent))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 0)
+        self.assertFinds({"indoors": {"cat"}})
+
+
+if __name__ == "__main__":
+    unittest.main()
