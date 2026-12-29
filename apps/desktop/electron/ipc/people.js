@@ -7,7 +7,7 @@
 // settings. It also asks the sidecar to launch resumable indexing jobs.
 //
 // Pets ride along with faces when enabled. Keep the original DINOv2 key
-// whether the model came from an older bundle or from Local Models.
+// whether the model came from an older bundle or was downloaded.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");

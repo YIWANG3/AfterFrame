@@ -128,7 +128,7 @@ describe("desktop translations", () => {
     for (const [file, keys] of [
       ["annotation", ["consent.busy", "consent.sampleFailed", "consent.hide"]],
       ["nav", ["semantic.observing", "semantic.paused", "semantic.background"]],
-      ["settings", ["semantic.running", "annotation.importPolicy.stop", "library.colorsRunning", "people.indexSubtitle"]],
+      ["settings", ["semantic.running", "annotation.importPolicy.stop", "library.colorsRunning"]],
     ]) {
       const copy = of(file);
       for (const key of keys) expect(copy[key], key).toContain(title);

@@ -34,6 +34,11 @@ export function ModelItem({ id, icon: Icon, title, hint, action, children }) {
   );
 }
 
+export function ModelSource({ custom = false, system = false }) {
+  const { t } = useTranslation("settings");
+  return <span className="text-[11px] text-muted">{t(custom ? "models.custom" : system ? "models.system" : "people.builtIn")}</span>;
+}
+
 export function TransferButton({ progress, present, disabled, onAction }) {
   const { t } = useTranslation("settings", { keyPrefix: "semantic" });
   if (progress != null) {

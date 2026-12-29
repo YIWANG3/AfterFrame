@@ -16,7 +16,7 @@ app settings are the default and do not need a repeated label:
 | Library | Watched directories | Current Catalog | `.afcatalog/settings.json` |
 | Library | Assets, roots, tags, collections, annotations, jobs | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | Library | Merge RAW+JPG with the same name (`raw_pairs`, docs/raw-jpg-pairing-plan.md) | Current Catalog | `app_settings` in `.afcatalog/catalog.sqlite3` |
-| People | Face embeddings, groups, index progress/model version | Current Catalog | `.afcatalog/catalog.sqlite3` |
+| Photo Analysis | Face embeddings, groups, index progress/model version | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | General | Language | Global | OS display language until a choice is saved in app `settings.json` |
 | General | Theme and panel widths | Global | renderer `localStorage` |
 | First launch | Setup in progress or complete | Global | renderer `localStorage` (`afterframe.pref.setup.complete`) |
@@ -26,7 +26,9 @@ app settings are the default and do not need a repeated label:
 | AI Annotation | Automatic sending after import | Current Catalog on this device | Matching approvals in app and Catalog `settings.json` |
 | AI Annotation | Provider credentials | Global | encrypted app `settings.json` |
 | AI Repaint | Providers, models, credentials | Global | app `settings.json` |
-| People | Installed models, active model, update preference | Global | app support + app `settings.json` |
+| Photo Analysis | Installed models, active model, pet recognition, analysis after import (one switch: pets are included when pet recognition is on), automatic colour analysis | Global | app support + app `settings.json` |
+| Photo Analysis | Search by description: index | Current Catalog | `.afcatalog/catalog.sqlite3` |
+| Photo Analysis | Search by description: keeping the index up to date | Current Catalog | `.afcatalog/settings.json` |
 | Library | Generate HD previews on future imports | Global | app `settings.json` |
 | Library | Depth, sticker, and video-proxy caches | Global | app support directories |
 | Library | LUT library (imported .cube copies) and the LUT folders read in place | Global | `afterframe/luts/` in app support, `lutFolders` in app `settings.json`, header cache and Log marks in `afterframe/luts-index.json` |
@@ -162,7 +164,7 @@ under `afterframe.pref.*` (`src/utils/prefs.js`, `src/hooks/usePref.js`):
 | Sticker | Cut-out outline width and colour | |
 | Gallery | Display mode, thumbnail size, library sort (not a folder-only sort) | View, search, filters |
 | Compare | Side by side or top/bottom | |
-| Settings | Last tab | |
+| Settings | Last tab (`models` and `people`, tabs until 0.6.0, open Photo Analysis) | |
 
 Deliberately not remembered: the crop ratio (a remembered ratio would crop the
 next photo unasked), the frame template and the LUT itself (both would change

@@ -45,17 +45,18 @@ export default function SemanticSettings({ catalogPath }) {
       refresh();
     }
   }
+  const transfer = (present || available) && (
+    <TransferButton progress={progress} present={present} disabled={!!busy || job?.active}
+      onAction={(action) => {
+        if (action !== "cancel") return run(action);
+        api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));
+      }} />
+  );
   return (
     <div className="border-b border-border/50 last:border-b-0">
       <ModelItem id="semantic-model" icon={ScanSearch} title={t("title")}
         hint={t(!available ? "unavailable" : present ? (installed ? "installed" : "incomplete") : "model")}
-        action={(present || available) && (
-          <TransferButton progress={progress} present={present} disabled={!!busy || job?.active}
-            onAction={(action) => {
-              if (action !== "cancel") return run(action);
-              api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));
-            }} />
-        )}>
+        action={!installed && transfer}>
         <p className="text-[11px] text-muted">{t(installed ? "installedHint" : "subtitle")}</p>
         {available && (
           <div className="flex items-center gap-3 py-2">
@@ -65,8 +66,10 @@ export default function SemanticSettings({ catalogPath }) {
                 onClick={() => run("source")}>{t("source")}</button>
             </div>
             {!present && <SecondaryButton disabled={!!busy} onClick={() => run("import")}>{t("import")}</SecondaryButton>}
+            {installed && transfer}
           </div>
         )}
+        {installed && !available && <div className="py-2">{transfer}</div>}
       </ModelItem>
       {(stored > 0 || installed) && (
         <FieldRow data-testid="semantic-index" label={t("count", { indexed, total })}

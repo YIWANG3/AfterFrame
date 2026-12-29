@@ -479,7 +479,7 @@ npm --prefix apps/desktop run fetch:models
 npm --prefix apps/desktop run fetch:models -- depth
 ```
 
-DINOv2 Small for pets is available in Settings → Local Models, like Chinese-CLIP.
+DINOv2 Small for pets is available in Settings → Photo Analysis, like Chinese-CLIP.
 For the native pet tests run `npm --prefix apps/desktop run fetch:models -- pet`.
 That puts the package in native/ for tests only. Packaging excludes it even in a
 checkout with a cached copy.

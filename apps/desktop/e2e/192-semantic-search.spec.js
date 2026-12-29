@@ -11,7 +11,7 @@ const weights = process.env.AFTERFRAME_TEST_SEMANTIC;
 const shot = process.env.AF_SEMANTIC_SHOTS;
 
 async function settings(w) {
-  await w.evaluate(() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "models" } })));
+  await w.evaluate(() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "analysis" } })));
   await expect(w.getByTestId("semantic-model")).toBeVisible();
 }
 
@@ -271,6 +271,7 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
     await button("Update index").click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 30_000 });
     expect(sqlite(db, "SELECT json_extract(result_json,'$.indexed') FROM jobs WHERE job_type='semantic' ORDER BY rowid DESC LIMIT 1")).toBe("1");
+    await w.getByTestId("semantic-model").getByRole("button", { name: /Search by description/ }).click();
     await button("Remove model").click();
     await button("Confirm").click();
     await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toBeVisible();

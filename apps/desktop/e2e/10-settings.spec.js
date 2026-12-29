@@ -68,42 +68,47 @@ test("AI Repaint tab renders the provider list", async () => {
   await ctx.window.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("People tab without the bundled model offers choosing one", async () => {
+test("Photo Analysis holds each feature's model beside its switch; without a face model it offers choosing one", async () => {
   // This test also runs independently via --grep, where the earlier test that
   // opens the shared Settings overlay is intentionally skipped.
   if (!await ctx.window.getByRole("button", { name: "General" }).isVisible()) {
     await ctx.window.keyboard.press("ControlOrMeta+,");
   }
-  // Scope to the settings tab list — the app sidebar also has a "People & Pets" button.
-  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
-  await expect(ctx.window.getByText("Face model", { exact: true })).toBeVisible();
-  // A missing model points to Local Models. This pane now owns the
-  // analysis switches, not any install or download actions.
-  await expect(ctx.window.getByText("No face model. Choose one in Local Models.")).toBeVisible();
-  await expect(ctx.window.getByText("Install a pet model in Local Models.")).toBeVisible();
-  const choose = ctx.window.getByRole("button", { name: "Choose model…" });
-  await expect(choose).toHaveCount(0);
-  await expect(ctx.window.getByRole("button", { name: /Download/, includeHidden: true })).toHaveCount(0);
-  await expect(ctx.window.getByText("Index your library")).toBeVisible();
-  // Auto-analyze on import is opt-in, and cannot be switched on without a model.
-  const autoIndex = ctx.window.getByText("Analyze people and pets after import", { exact: true })
-    .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
-  await expect(autoIndex).toHaveAttribute("aria-checked", "false");
-  await expect(autoIndex).toBeDisabled();
-  if (!lacks("people")) {
-    await ctx.window.getByRole("button", { name: "Manage models" }).click();
-    await expect(ctx.window.getByRole("button", { name: "Choose model…", includeHidden: true })).toHaveCount(2);
-    await expect(choose).toHaveCount(0);
-    await ctx.window.getByTestId("face-model").getByRole("button", { name: /Face recognition/ }).click();
-    await expect(choose).toHaveCount(1);
-    await ctx.window.getByTestId("pet-model").getByRole("button", { name: /Pet recognition/ }).click();
-    await expect(choose).toHaveCount(2);
-    await expect(ctx.window.getByTestId("face-model").getByRole("button", { name: /Download/ })).toHaveCount(0);
-  } else {
-    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Local Models" }).click();
+  const tabs = ctx.window.getByRole("navigation", { name: "Settings" });
+  await tabs.getByRole("button", { name: "Photo Analysis" }).click();
+  // The two tabs it replaces are gone.
+  await expect(tabs.getByRole("button", { name: /Local Models|People & Pets/ })).toHaveCount(0);
+  const pane = ctx.window.locator("[data-settings-overlay]");
+  await expect(pane.getByText("People & Pets", { exact: true })).toBeVisible();
+  await expect(pane.getByText("Analyse colours automatically", { exact: true })).toBeVisible();
+  if (lacks("people")) {
+    // A build without recognition keeps the group and says what it needs.
+    await expect(pane.getByText(/macOS/).first()).toBeVisible();
     await expect(ctx.window.getByTestId("face-model")).toHaveCount(0);
     await expect(ctx.window.getByTestId("pet-model")).toHaveCount(0);
+    return;
   }
+  const face = ctx.window.getByTestId("face-model");
+  const pet = ctx.window.getByTestId("pet-model");
+  await expect(face).toContainText("Model file missing");
+  // Nothing to switch on yet: the pet row offers its model instead.
+  await expect(pet.getByRole("button", { name: "Download model" })).toBeVisible();
+  await expect(pet.getByRole("switch")).toHaveCount(0);
+  // One switch for people and pets on import. It is opt-in, and cannot be
+  // switched on without a model.
+  const autoIndex = pane.getByRole("switch", { name: "Analyze after import" });
+  await expect(autoIndex).toHaveCount(1);
+  await expect(autoIndex).toHaveAttribute("aria-checked", "false");
+  await expect(autoIndex).toBeDisabled();
+  await expect(pane.getByRole("button", { name: "Start analysis" })).toBeDisabled();
+  const choose = ctx.window.getByRole("button", { name: "Choose model…" });
+  await expect(ctx.window.getByRole("button", { name: "Choose model…", includeHidden: true })).toHaveCount(2);
+  await expect(choose).toHaveCount(0);
+  await face.getByRole("button", { name: /Face recognition/ }).click();
+  await expect(choose).toHaveCount(1);
+  await pet.getByRole("button", { name: /Pet recognition/ }).click();
+  await expect(choose).toHaveCount(2);
+  await expect(face.getByRole("button", { name: /Download/ })).toHaveCount(0);
 });
 
 test("Library tab renders catalog/cache groups + HD preview toggle", async () => {
@@ -130,7 +135,15 @@ test("Library tab renders catalog/cache groups + HD preview toggle", async () =>
     .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
   await expect(ctx.window.getByText("Generate HD previews (2000px)")).toBeVisible();
   await expect(hdToggle).toHaveAttribute("aria-checked", "false");
+  // Colour analysis moved to Photo Analysis.
+  await expect(ctx.window.getByText("Analyse colours automatically", { exact: true })).toHaveCount(0);
+});
 
+test("a switch that is on shows its knob in both themes", async () => {
+  if (!await ctx.window.getByRole("button", { name: "General" }).isVisible()) {
+    await ctx.window.keyboard.press("ControlOrMeta+,");
+  }
+  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
   // A switch that is on shows its knob against the track in both themes, at
   // the 3:1 WCAG asks of a control. The accent is monochrome (white in the
   // dark theme), and a white knob on it was 1.1:1.

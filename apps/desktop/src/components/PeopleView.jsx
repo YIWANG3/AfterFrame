@@ -631,7 +631,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenSettings?.(modelMissing ? "models" : "people")}
+                  onClick={() => onOpenSettings?.("analysis")}
                   className="flex h-8 items-center gap-1.5 rounded-md border border-border/65 px-3 text-[12px] text-muted transition hover:bg-hover hover:text-text"
                 >
                   <Settings2 className="h-4 w-4" />

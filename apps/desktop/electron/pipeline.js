@@ -21,7 +21,7 @@
 //      asked for meanwhile are noted and started then (tasks.js
 //      deferUntilImportsEnd);
 //   3. follows up the imports that ended (succeeded, cancelled or failed)
-//      with photos they added: people (Settings → People "after import") and
+//      with photos they added: people (Settings → Photo Analysis "after import") and
 //      annotation (Settings → AI "after import", only the photos those
 //      imports added, not every photo of the library without a caption).
 //      What it did is written to the import's job row, so each import is
