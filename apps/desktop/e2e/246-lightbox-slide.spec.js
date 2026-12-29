@@ -101,18 +101,22 @@ test("the bars wait beyond the window's edges and come in for the pointer", asyn
   const bottom = w().locator("[data-layer='lightbox'] > div[data-lightbox-control='bottom']").first();
   await w().mouse.move(at.x, at.y);
   await expect(lightbox(w())).toHaveAttribute("data-lightbox-controls-hidden", "true");
-  await expect(header).not.toBeInViewport();
+  // Above the lightbox: on Windows that is under the window's own title bar,
+  // which is drawn over it.
+  const edge = (await lightbox(w()).boundingBox()).y;
+  await expect.poll(async () => { const { y, height } = await header.boundingBox(); return y + height; }).toBeLessThanOrEqual(edge + 0.5);
   await expect(bottom).not.toBeInViewport();
   await revealLightboxControl(w(), w().getByRole("button", { name: "Pin preview controls", includeHidden: true }));
-  await expect(header).toBeInViewport({ ratio: 1 });
+  expect((await header.boundingBox()).y).toBeCloseTo(edge, 0);
   await expect(bottom).toBeInViewport();
 });
 
 test("with reduced motion the next photo is simply there", async () => {
   await w().emulateMedia({ reducedMotion: "reduce" });
+  const at = parseInt(await position().textContent(), 10);
   await watch();
   await w().keyboard.press("ArrowRight");
-  await shows(4);
+  await shows(at + 1);
   await atRest();
   expect(await slid()).toBe(0);
   await w().emulateMedia({ reducedMotion: null });
