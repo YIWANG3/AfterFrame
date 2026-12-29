@@ -34,6 +34,14 @@ const watch = () => w().evaluate(() => {
 });
 const slid = () => w().evaluate(() => window.__slide.filter((frame) => frame.away && frame.beside).length);
 const atRest = () => expect.poll(() => w().evaluate(() => window.__slide.at(-1))).toEqual({ away: 0, beside: 0 });
+// Watched from before the page was turned: it slid there, and has stopped. The
+// number changes before the first frame of the slide is drawn, and until then
+// the photos look at rest (CI's Mac, 2026-12-28).
+async function turnedTo(index) {
+  await shows(index);
+  await expect.poll(slid, { message: "frames with both photos on the screen" }).toBeGreaterThan(2);
+  await atRest();
+}
 
 test.beforeAll(async () => {
   ctx = await launchApp({ testName: "lightbox-slide" });
@@ -50,14 +58,12 @@ test.afterAll(async () => {
 test("an arrow key slides the next photo in, and the last one gives a little", async () => {
   await watch();
   await w().keyboard.press("ArrowRight");
-  await shows(2);
-  await atRest();
-  expect(await slid(), "frames with both photos on the screen").toBeGreaterThan(2);
+  await turnedTo(2);
 
   // Before the first there is nothing: it moves and comes back.
+  await watch();
   await w().keyboard.press("ArrowLeft");
-  await shows(1);
-  await atRest();
+  await turnedTo(1);
   await watch();
   await w().keyboard.press("ArrowLeft");
   await expect.poll(() => w().evaluate(() => window.__slide.some((frame) => frame.away > 0))).toBe(true);
@@ -90,9 +96,7 @@ test("two fingers sideways turn the page", async () => {
   await w().mouse.move(at.x, at.y);
   await watch();
   await w().mouse.wheel(at.width * 0.4, 0);
-  await shows(3);
-  await atRest();
-  expect(await slid()).toBeGreaterThan(2);
+  await turnedTo(3);
 });
 
 test("the bars wait beyond the window's edges and come in for the pointer", async () => {
