@@ -6,6 +6,7 @@ vi.mock("../../../api", () => ({ default: api }));
 
 import { useEffect, useState } from "react";
 import { effectHost } from "../../../testing/effectHost";
+import { graphicsBack, watchGraphics } from "../../../graphicsLoss";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { askRendition } from "./loadPicture";
 import { useDepthModel } from "./useDepthModel";
@@ -58,7 +59,42 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+// Each test's own are gone after it: what goes on in the page (lossOfAll) is told to all.
+const hosts = [];
+const mounted = (...given) => {
+  hosts.push(effectHost(...given));
+  return hosts.at(-1);
+};
+afterEach(() => {
+  for (const host of hosts.splice(0)) host.unmount();
+  vi.unstubAllGlobals();
+});
+
+// Every canvas of the page lost, and given back (graphicsLoss.js).
+let listening; // the page's canvas that is told, from one test to the next
+function lossOfAll() {
+  const { createElement } = document;
+  document.createElement = (...given) => {
+    const events = new EventTarget();
+    const canvas = Object.assign(createElement(...given), {
+      addEventListener(...on) {
+        listening = events;
+        events.addEventListener(...on);
+      },
+    });
+    const { getContext } = canvas;
+    canvas.getContext = (...on) => ({ ...getContext(...on), fillRect() {} });
+    return canvas;
+  };
+  watchGraphics();
+  return async () => {
+    const events = listening;
+    events.dispatchEvent(new Event("contextlost"));
+    events.dispatchEvent(new Event("contextrestored"));
+    await graphicsBack();
+    await settled();
+  };
+}
 
 const answerTo = (sourcePath, { outputPath = null, modelKey = BUNDLED, s1 = S1, ...rest } = {}) => ({
   outputPath, srcW: s1.w, srcH: s1.h, space: "S1", modelKey, renditionKey: `key of ${sourcePath.split("/").at(-1)}`, ...rest,
@@ -88,7 +124,7 @@ const shown = (host) => host.result.field?.canvas.url ?? null;
 const url = (name) => `media:///maps/${name}`;
 
 describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, strict) => {
-  const mount = (on = A) => effectHost(useSceneDepth, { open: true, photoChangedLabel: CHANGED, ...on }, { strict });
+  const mount = (on = A) => mounted(useSceneDepth, { open: true, photoChangedLabel: CHANGED, ...on }, { strict });
   // Open on a photo that has no cached map, in the model's words.
   async function opened(on = A, patch) {
     const host = mount(on);
@@ -381,6 +417,35 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(shown(host)).toBe(url("found.png"));
   });
 
+  it("has its field again once every canvas was lost, one being worked out as it comes, and none where it was cleared", async () => {
+    const lose = lossOfAll();
+    const host = await withField();
+    const was = host.result.field;
+    await lose();
+    expect(host.result.field).toBe(null);
+    await answer("lookup", { outputPath: "/maps/found.png" });
+    await decode();
+    expect(shown(host)).toBe(url("found.png"));
+    expect(host.result.field).not.toBe(was);
+
+    void host.result.compute({ force: true });
+    await answer("lookup");
+    const slow = nextAsk("inference");
+    await lose();
+    await answer("lookup"); // there is none yet
+    expect(host.result.generating).toBe(true);
+    slow.resolve(answerTo(A.sourcePath, { outputPath: "/maps/new.png" }));
+    await settled();
+    await decode();
+    expect(shown(host)).toBe(url("new.png"));
+
+    host.result.clear();
+    await lose();
+    await answer("lookup", { outputPath: "/maps/new.png" });
+    await decode();
+    expect(shown(host)).toBe(null);
+  });
+
   it("keeps nothing of a cached field that was still being decoded when the editor closed", async () => {
     const host = mount();
     await answer("lookup", { outputPath: "/maps/found.png" });
@@ -491,7 +556,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     }
     // On the original, whose field is in the cache, or is not (null).
     async function onOriginal(found = "original.png") {
-      const host = effectHost(useSeen, { open: true, photoChangedLabel: CHANGED, ...ORIGINAL }, { strict });
+      const host = mounted(useSeen, { open: true, photoChangedLabel: CHANGED, ...ORIGINAL }, { strict });
       await answer("lookup", { outputPath: found && `/maps/${found}` });
       if (found) await decode();
       return host;
@@ -664,7 +729,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       pickDepthModel: () => new Promise((resolve) => { choose = resolve; }),
     });
     const host = await opened(A);
-    const model = effectHost(useDepthModel, { onComputeDepth: host.result.compute, onError: host.result.setError }, { strict });
+    const model = mounted(useDepthModel, { onComputeDepth: host.result.compute, onError: host.result.setError }, { strict });
     void model.result.pickDepthModel();
     host.render(B);
     await answer("lookup");
@@ -790,7 +855,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
       pickDepthModel: async () => null,
       resetDepthModel: async () => ({ name: "bundled" }),
     });
-    const model = effectHost(useDepthModel, { onComputeDepth: compute, onError }, { strict });
+    const model = mounted(useDepthModel, { onComputeDepth: compute, onError }, { strict });
     await settled();
     await model.result.pickDepthModel();
     expect(compute).not.toHaveBeenCalled();
@@ -1037,7 +1102,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth and what i
   // Which picture and model the field shown is of.
   const fieldIs = (host) => host.result.field && [host.result.field.renditionKey, host.result.field.modelKey];
   async function withDepth() {
-    const host = effectHost(useBoth, { open: true, itemKey: "a", sourcePath: A.sourcePath }, { strict });
+    const host = mounted(useBoth, { open: true, itemKey: "a", sourcePath: A.sourcePath }, { strict });
     await rest();
     expect(fieldIs(host)).toBe(null);
     void host.result.compute();

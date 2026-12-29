@@ -13,6 +13,7 @@ vi.mock("../render/saveDocument", () => ({ saveDocument }));
 vi.mock("../../confirm", () => ({ confirm }));
 
 import { effectHost } from "../../../testing/effectHost";
+import { GraphicsLost } from "../../../graphicsLoss";
 import { timesReplaced } from "../../../utils/replacedFiles";
 import { boardOf, patchBoard, photoOf, setNodeFields } from "../doc/commands";
 import { PHOTO_ID } from "../../../../shared/editRecipe.mjs";
@@ -1545,5 +1546,36 @@ describe("the split tool's", () => {
       expect(await left).toBe(false);
       expect(pushToast).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("the canvases lost while a save is drawn", () => {
+  const said = () => pushToast.mock.calls.map(([toast]) => [toast.title, toast.message]);
+
+  it("Save As draws it once more, to the same place, and says nothing", async () => {
+    saveDocument.mockRejectedValueOnce(new GraphicsLost());
+    const host = mount({ layers: [layer("one")] });
+    await host.result.executeSaveRef.current("/out/copy.jpg", {});
+    expect(savesOf().map(({ savePath, layers }) => [savePath, layers[0].text])).toEqual([["/out/copy.jpg", "one"], ["/out/copy.jpg", "one"]]);
+    expect(onSaveComplete).toHaveBeenCalledOnce();
+    expect(said()).toEqual([]);
+  });
+
+  it("lost again, or any other save: it says so, and that it can be saved again", async () => {
+    saveDocument.mockRejectedValue(new GraphicsLost());
+    const host = mount({ layers: [layer("one")] });
+    await host.result.executeSaveRef.current("/out/copy.jpg", {});
+    expect(saveDocument).toHaveBeenCalledTimes(2);
+    await host.result.handleSave();
+    expect(saveDocument).toHaveBeenCalledTimes(3);
+    expect(said()).toEqual([1, 2].map(() => ["overlay.saveFailed", "overlay.graphicsLost"]));
+    expect(onSaveComplete).not.toHaveBeenCalled();
+  });
+
+  it("any other failure is not tried again", async () => {
+    saveDocument.mockRejectedValueOnce(new Error("no room"));
+    const host = mount({ layers: [layer("one")] });
+    await host.result.executeSaveRef.current("/out/copy.jpg", {});
+    expect([saveDocument.mock.calls.length, said()]).toEqual([1, [["overlay.saveFailed", "no room"]]]);
   });
 });

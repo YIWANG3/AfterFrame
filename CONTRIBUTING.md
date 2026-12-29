@@ -80,6 +80,11 @@ Describe what the user gets in plain words. CI checks the PR title
   remote service goes in `BACKGROUND_COMMANDS`
   (`apps/desktop/electron/sidecar/lanes.js`), which runs it in a second
   process; anything longer than a command belongs in a job.
+- **A canvas that is kept** goes blank, also in memory, whenever the graphics
+  process restarts (a display driver reset). Whatever keeps one lets go of it
+  on `onGraphicsBack`, whatever shows one draws it again by `useGraphicsBack`,
+  and a file is only written after `throwIfLost`
+  (`apps/desktop/src/graphicsLoss.js`, checked by `e2e/248-gpu-lost.spec.js`).
 - **Dev restarts.** `npm run dev` hot-reloads the renderer only. Changes in
   `apps/desktop/electron/` (main process) or `services/sidecar/` need the dev
   app restarted.

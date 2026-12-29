@@ -43,7 +43,8 @@ export function useRoiRaster({ open, active, busy, source, previewSource, viewTr
     [frames, source, previewSource],
   );
 
-  // One store per photo opened: made and cleared by the same effect.
+  // One store per photo opened, and per preview of it (another where the canvases were lost,
+  // graphicsLoss.js: the rasters are blank then): made and cleared by the same effect.
   const storeRef = useRef(null);
   const [made, setMade] = useState(null);
   useLayoutEffect(() => {
@@ -55,7 +56,7 @@ export function useRoiRaster({ open, active, busy, source, previewSource, viewTr
       store.clear();
       setMade(null);
     };
-  }, [open, source]);
+  }, [open, source, previewSource]);
 
   const roi = plan && made?.source === source && roiCovers(made, frames) ? made : null;
   const missing = plan && !(roi && roiServes(roi, plan)) ? plan : null;

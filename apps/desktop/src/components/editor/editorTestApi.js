@@ -45,6 +45,7 @@ import { newTextId } from "./textState";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop, turnedSize } from "./state/cropGestures";
 import { cameraOf } from "./state/usePlanView";
+import { graphicsBacks } from "../../graphicsLoss";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { adoptDepthField } from "./state/testing/adoptDepthField";
 import { TEST_ENCODE } from "../../testing/createTestHooks";
@@ -1099,6 +1100,9 @@ export function createEditorTestApi(latest, hooks) {
     // getState()'s cropRectRendered and imageRect are the last render's
     // (130-turn-keeps-crop).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
+    // How many times the page's canvases were lost and can be drawn on again (graphicsLoss.js):
+    // what was on them is made again from then on.
+    getGraphicsBacks: () => graphicsBacks(),
     // Canvases encoded so far, and how the last one was: { count, path: "worker" |
     // "main", format } (encodeCanvas), or of those `by` asked for ("save", "sticker").
     getLastEncode: (_h, by) => hooks.lastEncode(by),

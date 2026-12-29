@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import {
   Blend, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
 } from "lucide-react";
+import { useGraphicsBack } from "../../../graphicsLoss";
 import InlineEdit from "../../InlineEdit";
 import { PhotoFrame } from "../photoFrameIcon";
 import { SHAPE_ICONS } from "../shapeIcons";
@@ -82,6 +83,7 @@ export default function LayerRow({
   const z = row.marks.z;
   // A row taken away from under the pointer (into a group that is closed) is told of no leave,
   // and its layer would stay outlined on the canvas.
+  const graphics = useGraphicsBack(); // its picture is drawn anew where it was lost
   const hover = useRef(onHover);
   useEffect(() => { hover.current = onHover; });
   useEffect(() => () => hover.current?.(false), []);
@@ -159,7 +161,7 @@ export default function LayerRow({
           20 px, an icon 14 px in the middle of it. */}
       <span className="flex w-5 flex-none items-center justify-center">
         {thumb && row.icon === "photo" ? (
-          <PhotoThumb source={thumb} onDrawn={thumb.onDrawn} fallback={glyph} dimmed={dimmed} />
+          <PhotoThumb key={graphics} source={thumb} onDrawn={thumb.onDrawn} fallback={glyph} dimmed={dimmed} />
         ) : glyph}
       </span>
       {renaming ? (

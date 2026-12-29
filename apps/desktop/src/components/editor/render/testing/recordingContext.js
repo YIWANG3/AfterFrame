@@ -52,6 +52,7 @@ export function recorder() {
       // Not worked out: what is drawn moved is drawn on a group's canvas alone.
       getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
       getContextAttributes: () => ({ willReadFrequently: !!options?.willReadFrequently }),
+      isContextLost: () => false,
       // A text is as wide as its characters: 0.55 em each, at the font's px. The
       // font's box, whatever the text: 0.92 em above the baseline, 0.24 below.
       measureText(text) {

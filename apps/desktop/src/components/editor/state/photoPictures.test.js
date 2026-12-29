@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const files = vi.hoisted(() => ({ loadPicture: vi.fn(), askRendition: vi.fn() }));
-const canvases = vi.hoisted(() => ({ releaseCanvasImage: vi.fn(), buildTransformedCanvas: vi.fn((...given) => ({ given })) }));
+const canvases = vi.hoisted(() => ({ releaseCanvasImage: vi.fn(), buildTransformedCanvas: vi.fn((...given) => ({ given })), buildPreviewSource: vi.fn((image) => ({ drawnOf: image })) }));
 vi.mock("./loadPicture", async (original) => ({ ...(await original()), ...files }));
 vi.mock("../render/canvasHelpers", () => canvases);
 
@@ -224,5 +224,54 @@ describe("a preview turned", () => {
     expect(turnedPreview(preview, { q: 0, flop: true })).toBe(third);
     expect(turnedPreview(preview, upright)).not.toBe(first);
     expect(turnedPreview({ ...preview }, turned)).not.toBe(second);
+  });
+});
+
+describe("once every canvas was lost", () => {
+  it("a picture has a preview of its own again, drawn from the same image, for who asks and who waited", async () => {
+    const pictures = store();
+    await holding(pictures, ["a", "b"]);
+    const [was, other] = [pictures.heldOf("a"), pictures.heldOf("b")];
+    const told = vi.fn();
+    pictures.subscribe(told);
+    pictures.drawAgain();
+    const now = pictures.heldOf("a");
+    expect(now).toEqual({ ...was, preview: { drawnOf: was.image } });
+    expect(now).not.toBe(was);
+    expect(pictures.heldOf("b").preview).toEqual({ drawnOf: other.image });
+    expect(onLetGo.mock.calls).toEqual([[was.preview], [other.preview]]);
+    expect(told).toHaveBeenCalled();
+    expect(await pictures.hold("a")).toBe(now);
+    expect(files.loadPicture).toHaveBeenCalledTimes(2); // neither was read again
+  });
+
+  it("one that was on a canvas itself is read again, and keeps that it can be shown as it comes", async () => {
+    const pictures = store();
+    void pictures.hold("a");
+    loads.a.read({ downsampled: true });
+    await settled();
+    pictures.dressed("a");
+    const was = pictures.heldOf("a");
+    pictures.drawAgain();
+    expect(pictures.stateOf("a")).toMatchObject({ status: "loading", picture: null, isDressed: true });
+    expect(canvases.releaseCanvasImage).toHaveBeenCalledWith(was.image);
+    const again = pictures.hold("a");
+    loads.a.read({ downsampled: true });
+    expect(await again).toBe(pictures.heldOf("a"));
+    expect(pictures.heldOf("a")).not.toBe(was);
+  });
+
+  it("one still on its way, or that could not be read, is left as it is", async () => {
+    const pictures = store();
+    void pictures.hold("a");
+    pictures.hold("b").catch(() => {});
+    loads.b.fail(new Error("unreadable"));
+    await settled();
+    pictures.drawAgain();
+    expect(files.loadPicture).toHaveBeenCalledTimes(2);
+    expect(pictures.stateOf("b").status).toBe("failed");
+    loads.a.read();
+    await settled();
+    expect(pictures.heldOf("a").preview).toEqual({ preview: "a" });
   });
 });
