@@ -1085,6 +1085,7 @@
     "tooLarge": "Choose an image up to 32 MB and 64 megapixels.",
     "emptyClipboard": "Copy an image to the clipboard first.",
     "invalid": "Couldn’t read this image. Try a JPEG or PNG.",
+    "noIndex": "No indexed photos are available yet. Try again after the visual index finishes.",
     "failed": "Couldn’t compare this photo. Try again."
   },
   "findList": {

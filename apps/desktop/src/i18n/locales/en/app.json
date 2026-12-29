@@ -11,6 +11,7 @@
     "schema": "Unsupported or damaged catalog. Select a Lightroom Classic .lrcat, Capture One or TrackCrate catalog.",
     "unavailable": "Cannot read this catalog. Check its location and the available disk space.",
     "changed": "The catalog changed. Check the source again before applying.",
+    "identity": "This catalog does not match its saved identity or is already linked elsewhere.",
     "copy": "Choose a separate destination outside the catalog. Existing files will never be overwritten.",
     "incomplete": "Import did not finish. Previously indexed photos are safe to reuse. Check the catalog again.",
     "check": "Check Changes",

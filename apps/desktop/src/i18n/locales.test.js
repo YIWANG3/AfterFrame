@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Include both sides independently so a missing file also fails the check.
@@ -54,6 +55,20 @@ describe("desktop translations", () => {
       expect(zh.filter(([, value]) => invalidCopy(value)), "Use 文件夹 for .afcatalog and avoid ——").toEqual([]);
     });
   }
+
+  // What the sidecar answers with, shown by its code alone: nothing in the renderer names it.
+  it.each([
+    ["nav", "reference", "reference_image.py", /"error": "(\w+)"/g],
+    ["app", "sources", "external/sync.py", /(?:SourceError\(|"error": |if "locked" in str\(exc\) else )"(\w+)"/g],
+  ])("has the text of each error of the sidecar's (%s: %s)", (file, group, source, codes) => {
+    const code = fs.readFileSync(new URL(`../../../../services/sidecar/src/media_workspace/${source}`, import.meta.url), "utf8");
+    const said = new Set([...code.matchAll(codes)].map(([, name]) => `${group}.${name}`));
+    expect(said.size).toBeGreaterThan(2);
+    for (const lang of ["en", "zh-CN"]) {
+      const keys = pairs.get(`./locales/{language}/${file}.json`)[lang].map(([key]) => key);
+      expect(keys, lang).toEqual(expect.arrayContaining([...said]));
+    }
+  });
 
   // Settings › Watermark sends the user into the editor by the names that stand there, all of
   // them in the frame's panel.
