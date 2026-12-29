@@ -17,6 +17,11 @@ import { groupLabel, tagLabel, useTagGroups } from "./annotation/tagStore";
 
 const IMAGE_TYPES = ".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heif,.heic,.avif,.jxl";
 const ROW = "flex w-full items-center gap-2 px-2.5 text-left hover:bg-hover";
+// What drops from the box lies over the filter bar, whose "Save as smart
+// collection" begins right beside the box in a small window: it stays as wide
+// as the box, and what doesn't fit in a line goes on in the next.
+const DROP = "absolute left-0 top-full mt-1.5 w-full min-w-40 rounded-md border border-border/60 bg-chrome text-[12px] text-text shadow-overlay";
+const LABEL = "flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2";
 
 // The tags the text matches, for the rows below the box.
 function useTagHits(query, enabled) {
@@ -199,7 +204,7 @@ export default function SearchBox({
 
       {search.error ? (
         <div role="alert" data-testid="search-error" style={{ zIndex: Z.dropdown }}
-          className="motion-popover absolute left-0 top-full mt-1.5 flex w-full min-w-[260px] items-start gap-2 rounded-md border border-border/60 bg-chrome px-2.5 py-2 text-[12px] text-text shadow-overlay">
+          className={cx(DROP, "motion-popover flex items-start gap-2 px-2.5 py-2")}>
           <span className="min-w-0 flex-1">{t(search.error.kind === "image" ? `reference.${search.error.code}` : `search.${search.error.code}`)}</span>
           <button type="button" aria-label={t("search.dismiss")} onClick={search.clearError} className="mt-0.5 shrink-0 text-muted2 hover:text-text">
             <X className="h-3 w-3" />
@@ -209,29 +214,33 @@ export default function SearchBox({
         <div data-testid="search-suggestions" style={{ zIndex: Z.dropdown }}
           // The box keeps the focus, and with it these rows, until a row is used.
           onMouseDown={(event) => event.preventDefault()}
-          className="absolute left-0 top-full mt-1.5 w-full min-w-[260px] overflow-hidden rounded-md border border-border/60 bg-chrome py-1 shadow-overlay">
+          className={cx(DROP, "overflow-hidden py-1")}>
           {offersPictures && (ready ? (
             <button type="button" data-testid="search-pictures" onClick={submit} className={cx(ROW, "py-1.5 text-[12px] text-text")}>
               <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
-              <span className="min-w-0 flex-1 truncate">{t("search.submit")}</span>
-              {pictures.indexed < pictures.total && (
-                <span data-testid="search-prepared" className="shrink-0 text-[10.5px] tabular-nums text-muted2">
-                  {t("search.prepared", { indexed: pictures.indexed, total: pictures.total })}
-                </span>
-              )}
+              <span className={LABEL}>
+                {t("search.submit")}
+                {pictures.indexed < pictures.total && (
+                  <span data-testid="search-prepared" className="text-[10.5px] tabular-nums text-muted2">
+                    {t("search.prepared", { indexed: pictures.indexed, total: pictures.total })}
+                  </span>
+                )}
+              </span>
               <kbd className="shrink-0 text-[11px] text-muted2">⏎</kbd>
             </button>
           ) : (
             <button type="button" data-testid="search-set-up" onClick={() => { setClosed(true); onSetUp(); }} className={cx(ROW, "py-1.5 text-[12px] text-muted")}>
               <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-muted2" />
-              <span className="min-w-0 flex-1 truncate">{t(pictures.installed ? "search.notPrepared" : "search.notSetUp")}</span>
-              <span className="shrink-0 text-accent">{t("search.setUp")}</span>
+              <span className={LABEL}>
+                {t(pictures.installed ? "search.notPrepared" : "search.notSetUp")}
+                <span className="text-accent">{t("search.setUp")}</span>
+              </span>
             </button>
           ))}
           {names > 1 && (
             <button type="button" data-testid="search-as-list" onClick={() => { setClosed(true); onFindAsList(); }} className={cx(ROW, "py-1.5 text-[12px] text-text")}>
               <ListChecks aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 truncate">{t("search.asList", { count: names })}</span>
+              <span className="min-w-0 flex-1">{t("search.asList", { count: names })}</span>
             </button>
           )}
           {/* The tags the text matches: one click turns the word into a tag filter. */}

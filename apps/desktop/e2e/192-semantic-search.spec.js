@@ -541,3 +541,54 @@ test("without the model Enter stays a keyword search, and one line leads to its 
     await closeApp(app, userDataDir);
   }
 });
+
+// The rows and the line for an error lie over the filter bar, where a search
+// just typed can be saved: that button stays in reach of the pointer.
+test("in a small window nothing that drops from the box covers Save as smart collection", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-small" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    const save = w.locator("[data-filter-actions]").getByRole("button", { name: /^(Save as smart collection|存为智能合集)$/ });
+    // Save can be clicked, and no words of `drop` are cut off at its side.
+    const clear = async (drop) => {
+      await expect(drop).toBeVisible();
+      await save.click({ trial: true, timeout: 5_000 });
+      expect(await drop.evaluate((el) => {
+        const { right } = el.getBoundingClientRect();
+        return [...el.querySelectorAll("span")].filter((part) => part.getBoundingClientRect().right > right || part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent);
+      })).toEqual([]);
+    };
+    const rows = w.getByTestId("search-suggestions");
+    const setUp = async (info) => {
+      await app.evaluate((_, values) => { Object.assign(globalThis.search.info, values); }, info);
+      await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    };
+    await stubSearch(app, w, catalogDir, {});
+    await setUp({ installed: false, present: false, indexed: 0 });
+    for (const locale of ["en", "zh-CN"]) {
+      await w.evaluate((lang) => window.__afterframeTest.setLocale(lang), locale);
+      for (const size of [[1024, 684], [1200, 760]]) {
+        await atWindowSize({ app, window: w }, size, async () => {
+          await box(w).fill("red");
+          await expect(w.getByTestId("search-set-up")).toBeVisible();
+          await clear(rows);
+          await box(w).fill("");
+        });
+      }
+    }
+    await setUp({ installed: true, present: true, indexed: 5 });
+    for (const locale of ["zh-CN", "en"]) {
+      await w.evaluate((lang) => window.__afterframeTest.setLocale(lang), locale);
+      await atWindowSize({ app, window: w }, [1024, 684], async () => {
+        await box(w).fill("red");
+        await expect(w.getByTestId("search-prepared")).toBeVisible();
+        await clear(rows);
+        await look(w, "zzz nothing");
+        await clear(w.getByTestId("search-error"));
+        await box(w).fill("");
+      });
+    }
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
