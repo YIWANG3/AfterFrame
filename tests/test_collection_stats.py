@@ -13,6 +13,7 @@ from media_workspace.db.collections import (
     collection_stats,
     create_collection,
     list_collections,
+    missing_from_collection,
 )
 
 
@@ -135,6 +136,16 @@ class CollectionStatsTests(unittest.TestCase):
         self.assertEqual(rows[trips]["cover_relative_paths"], ["previews/a.jpg", "previews/c.jpg", "previews/b.jpg"])
         self.assertEqual(rows[trips]["captured_from"], "2024-12-31T09:00:00")
         self.assertEqual(rows[highway]["cover_relative_paths"], ["previews/b.jpg", "previews/a.jpg"])
+
+    def test_an_undo_knows_which_photos_were_not_in_the_collection_before(self):
+        connection = self.connection
+        for asset_id in ("a", "b", "c"):
+            seed_asset(connection, asset_id)
+        trip = create_collection(connection, "Trip")["collection_id"]
+        add_collection_items(connection, trip, ["b"])
+        self.assertEqual(missing_from_collection(connection, trip, ["c", "b", "a", "c"]), ["c", "a"])
+        add_collection_items(connection, trip, ["c", "a"])
+        self.assertEqual(missing_from_collection(connection, trip, ["a", "b", "c"]), [])
 
 
 if __name__ == "__main__":

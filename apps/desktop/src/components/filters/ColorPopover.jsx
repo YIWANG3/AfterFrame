@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import Popover, { ACTION_CHIP, EmptyNote } from "./Popover";
 import { setOrDelete, toList, fromList } from "./filterValues";
-import { TextInput } from "../../ui";
+import { SliderRow, TextInput } from "../../ui";
 
 // The colour filter takes any colour. This grid is the shortcut: the hue
 // wheel in two lightnesses, plus the neutrals. Anything else goes in the box.
@@ -23,17 +23,21 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
   const { t } = useTranslation("nav");
   const picked = toList(filters.color).map(normalizeHex);
   const tolerance = filters.color_tolerance || "normal";
+  // How much of the picture the colour covers at least, in percent; 0 is any
+  // dominant swatch, as it is without the condition.
+  const least = Math.round((Number(filters.color_share_min) || 0) * 100);
   const [draft, setDraft] = useState("");
-  const set = (colors, nextTolerance = tolerance) => onChange(setOrDelete(
-    setOrDelete(filters, "color", fromList(colors)),
-    "color_tolerance",
-    colors.length && nextTolerance !== "normal" ? nextTolerance : undefined,
-  ));
+  const set = (colors, { tolerance: nextTolerance = tolerance, least: nextLeast = least } = {}) => {
+    let next = setOrDelete(filters, "color", fromList(colors));
+    next = setOrDelete(next, "color_tolerance", colors.length && nextTolerance !== "normal" ? nextTolerance : undefined);
+    onChange(setOrDelete(next, "color_share_min", colors.length && nextLeast > 0 ? nextLeast / 100 : undefined));
+  };
   const toggle = (hex) => set(picked.includes(hex) ? picked.filter((c) => c !== hex) : [...picked, hex]);
   const summary = picked.length ? (
     <span className="flex items-center gap-1">
       {picked.slice(0, 3).map((hex) => <span key={hex} className="h-3 w-3 rounded-full border border-black/20" style={{ background: hex }} />)}
       {picked.length > 3 && <span>+{picked.length - 3}</span>}
+      {least > 0 && <span className="tabular-nums">≥{least}%</span>}
     </span>
   ) : undefined;
   return (
@@ -95,7 +99,7 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
           <button
             key={level}
             type="button"
-            onClick={() => picked.length && set(picked, level)}
+            onClick={() => picked.length && set(picked, { tolerance: level })}
             className={[
               "h-5 flex-1 rounded text-[10px] transition-colors",
               tolerance === level ? "bg-selected text-text" : "text-muted2 hover:text-text",
@@ -105,6 +109,11 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
           </button>
         ))}
       </div>
+      {picked.length > 0 && (
+        <SliderRow layout="stacked" className="mt-2.5" label={t("filter.colorShare")} ariaLabel={t("filter.colorShare")}
+          min={0} max={90} step={5} inputMax={100} value={least} suffix="%" testId="color-share"
+          onChange={(value) => set(picked, { least: value })} />
+      )}
     </Popover>
   );
 }

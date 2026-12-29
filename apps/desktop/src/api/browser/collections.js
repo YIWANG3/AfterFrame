@@ -147,15 +147,15 @@ export const collectionMethods = {
     if (!row) return { added: 0 };
     const have = new Set(row.asset_ids);
     const valid = new Set(assets.map((a) => a.asset_id));
-    let added = 0;
+    const added = [];
     for (const id of assetIds || []) {
-      if (valid.has(id) && !have.has(id)) { row.asset_ids.push(id); have.add(id); added += 1; }
+      if (valid.has(id) && !have.has(id)) { row.asset_ids.push(id); have.add(id); added.push(id); }
     }
-    if (added) {
+    if (added.length) {
       row.updated_at = new Date().toISOString();
       emitCollectionsChanged();
     }
-    return { added };
+    return { added: added.length, added_ids: added };
   },
   // `includeDescendants`: out of every folder under it too, like the sidecar's.
   collectionRemoveItems: async (collectionId, assetIds, { includeDescendants = false } = {}) => {

@@ -122,7 +122,7 @@ function PaletteStrip({ colors, onPick }) {
   if (!Array.isArray(colors) || colors.length === 0) return null;
   return (
     <div className="mb-4 flex justify-center">
-      <div className="flex items-center gap-1 rounded-full bg-app/70 px-2 py-1.5" data-testid="inspector-palette">
+      <div className="flex items-start gap-1 rounded-2xl bg-app/70 px-2 pb-1 pt-1.5" data-testid="inspector-palette">
         {colors.map((swatch) => (
           <button
             key={swatch.hex}
@@ -130,9 +130,14 @@ function PaletteStrip({ colors, onPick }) {
             title={t("colors.swatch", { hex: swatch.hex.toUpperCase(), share: Math.round((swatch.share || 0) * 100) })}
             onClick={() => onPick?.(swatch.hex)}
             data-swatch={swatch.hex}
-            style={{ background: swatch.hex }}
-            className="h-5 w-5 rounded-full border border-white/15 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] transition-transform hover:scale-110"
-          />
+            className="group flex w-6 flex-col items-center gap-0.5"
+          >
+            <span
+              style={{ background: swatch.hex }}
+              className="h-5 w-5 rounded-full border border-white/15 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] transition-transform group-hover:scale-110"
+            />
+            <span className="text-[9px] leading-none tabular-nums text-muted2">{Math.round((swatch.share || 0) * 100)}</span>
+          </button>
         ))}
       </div>
     </div>

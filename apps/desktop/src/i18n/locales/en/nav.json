@@ -273,7 +273,16 @@
     "dropFlatten": "Put Everything in One Collection",
     "dropKeepSubfolders": "Group by Subfolder"
   },
+  "pockets": {
+    "all": "All",
+    "count_one": "{{count}} collection",
+    "count_other": "{{count}} collections",
+    "filter": "Filter collections",
+    "none": "No collection by that name"
+  },
   "sidebar": {
+    "hide": "Hide Sidebar",
+    "show": "Show Sidebar",
     "open": "Open sidebar",
     "reorderHint": "Drag to reorder · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "Choose Custom order to drag collections",
@@ -311,6 +320,17 @@
     "assetsCount_one": "{{count}} asset",
     "assetsCount_other": "{{count}} assets",
     "updated": "updated {{time}}",
+    "library": {
+      "title": "Library",
+      "count_one": "{{count}} item",
+      "count_other": "{{count}} items",
+      "opening": "Opening…",
+      "reveal": "Show in Finder",
+      "missing": "Not found. Click to locate it",
+      "new": "New",
+      "open": "Open…",
+      "all": "All…"
+    },
     "webLibrary": "Browser Library",
     "webWelcomeHint": "Browse sample photos or drag in your own",
     "smartCollections": "Smart collections",
@@ -593,6 +613,7 @@
     "colorHexPlaceholder": "Hex, e.g. #3A7BD5",
     "colorAdd": "Add",
     "colorRemove": "Remove {{hex}}",
+    "colorShare": "Covers at least",
     "colorTolerance": {
       "strict": "Strict",
       "normal": "Normal",
@@ -826,6 +847,7 @@
     "offline": "Not connected",
     "offlineTip": "The drive or network share this photo is on isn't connected",
     "rawPair": "JPG+RAW",
+    "colorShare": "{{share}}%",
     "rawPairTip": "Shown together with its RAW",
     "hasPerson": "Contains a detected face",
     "menu": {

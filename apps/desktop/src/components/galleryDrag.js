@@ -120,6 +120,13 @@ export function startGalleryDrag(event, item, onPrepareDragSelection) {
   event.dataTransfer.setDragImage(preview.element, preview.offsetX, preview.offsetY);
 }
 
+// The photos of the drag in progress that began in this window's grid.
+export function draggedPhotoIds() {
+  const ids = window.__mediaWorkspaceDraggingAssetIds;
+  if (Array.isArray(ids) && ids.length) return ids;
+  return window.__mediaWorkspaceDraggingAssetId != null ? [window.__mediaWorkspaceDraggingAssetId] : [];
+}
+
 export function endGalleryDrag() {
   clearAssetDragMarkers();
   if (window.__mediaWorkspaceDragPreviewEl instanceof HTMLElement) {

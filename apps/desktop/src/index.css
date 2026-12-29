@@ -466,6 +466,27 @@ select {
   border: none; background: var(--pane);
 }
 .noise-overlay > .grid > div.bg-chrome { background: transparent; }
+/* 收起侧栏(sidebarSlide.js):列宽逐帧收到 0,侧栏宽度不变、贴着这一列的右边,所以整块从窗口左边滑出去。
+   开关按钮和工具栏让出的位置只有两端写在这里,中间由 JS 逐帧插值:
+   按钮在侧栏右上角,收起后是工具栏的第一个。macOS 窗口里它在图库名上方、和红绿灯同一行,收起后挨着红绿灯;
+   没有红绿灯的窗口(全屏、Windows、网页)它在图库名那一行的右端,图库名让出位置,工具栏不少一分宽度(1024 的窗口里标题只剩几十像素) */
+.noise-overlay > .grid[data-sidebar] {
+  --lead-shown: 12px; --lead-hidden: 52px;
+  --toggle-shown: calc(var(--sidebar) - 46px); --toggle-hidden: 20px; --toggle-down: 8px; --head-gap: 38px;
+}
+html.electron.platform-darwin:not(.fs) .noise-overlay > .grid[data-sidebar] {
+  --lead-hidden: calc(88 * var(--pt) + 32px); --toggle-hidden: calc(88 * var(--pt)); --toggle-down: 0px; --head-gap: 0px;
+}
+.grid[data-sidebar] > aside.border-r > .sidebar-head { margin-right: var(--head-gap); }
+.noise-overlay > .grid[data-sidebar] > aside.border-r { width: calc(var(--sidebar) - 8px); justify-self: end; }
+.noise-overlay > .grid[data-sidebar="hidden"]:not([data-sliding]) > aside.border-r { visibility: hidden; }
+.noise-overlay > .grid[data-sidebar] > section.bg-app .app-toolbar { padding-left: var(--lead-shown); }
+.noise-overlay > .grid[data-sidebar="hidden"] > section.bg-app .app-toolbar { padding-left: var(--lead-hidden); }
+.sidebar-toggle { top: 17px; transform: translate(var(--toggle-shown), var(--toggle-down)); }
+.grid[data-sidebar="hidden"] > .sidebar-toggle { transform: translate(var(--toggle-hidden), 0); }
+.grid[data-sidebar="hidden"] > .sidebar-resize { display: none; }
+.sidebar-toggle > button { height: 34px; width: 34px; min-width: 34px; border-radius: 999px; }
+[data-sliding] [data-gallery-item] > div { transition: none; }
 /* Keep the full-height hit area, revealing the divider only during resizing. */
 .pane-resize-handle { -webkit-app-region: no-drag; }
 .pane-resize-handle::before {
@@ -979,6 +1000,13 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .lightbox-filmstrip { animation: lightbox-filmstrip-in var(--motion-strip) var(--motion-enter) backwards; }
 @keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }
 @media (prefers-reduced-motion: reduce) { .lightbox-filmstrip { animation: none; } }
+/* 当前照片的白框。翻页时它跟着照片一起移动(--ring 由 Lightbox.jsx 的 Filmstrip 逐帧写),停下后还是画在缩略图自己身上。 */
+.lightbox-thumb-on { box-shadow: 0 0 0 2px #fff; }
+.lightbox-filmstrip[data-moving] .lightbox-thumb-on { box-shadow: none; }
+.lightbox-filmstrip[data-moving]::after {
+  content: ""; position: absolute; left: 0; top: 7px; width: 50px; height: 50px; border-radius: 6px;
+  box-shadow: 0 0 0 2px #fff; transform: translateX(var(--ring)); pointer-events: none;
+}
 .fixed.inset-0[data-layer="lightbox"] > [data-lightbox-viewport] { z-index: 1; margin-right: var(--lightbox-info, 0px); overflow: visible; }
 /* 校样和视频沿用两栏之间的照片区:视频的原生画面盖在网页之上,得给上下栏让出位置。 */
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-inset] > [data-lightbox-viewport] { margin-block: 84px 140px; }
@@ -986,8 +1014,12 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] {
   --lightbox-controls-opacity: 0;
   --lightbox-controls-visibility: hidden;
-  --lightbox-controls-fade-duration: 300ms;
+  --lightbox-controls-fade-duration: 200ms;
 }
+/* 上下栏从窗口边缘滑进滑出,后面的压色只淡入淡出(移动 backdrop-filter 每帧都要重算模糊)。
+   栏的内容离边缘最远的一边也要退到窗口外:底部的缩放行在胶片条上方。 */
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] > .lightbox-header { transform: translateY(-100%); }
+.fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] > [data-lightbox-control="bottom"] { transform: translateY(140px); }
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-floating][data-lightbox-controls-hidden] > [data-lightbox-control],
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-controls-hidden] > [data-lightbox-control] * { pointer-events: none; }
 .fixed.inset-0[data-layer="lightbox"][data-lightbox-floating] > [data-lightbox-control],
@@ -996,6 +1028,7 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
   opacity: var(--lightbox-controls-opacity, 1);
   visibility: var(--lightbox-controls-visibility, visible);
   transition: opacity var(--lightbox-controls-fade-duration, 160ms) ease-out,
+    transform var(--lightbox-controls-fade-duration, var(--motion-drawer)) var(--motion-enter),
     visibility var(--lightbox-controls-fade-duration, 160ms) ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1198,6 +1231,38 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 [data-reorder-group="sections"][data-reorder-drop="before"]::before { top: -9px; }
 [data-reorder-group="sections"][data-reorder-drop="after"]::before { bottom: -9px; }
 [data-reorder-dragging] { opacity: .5; }
+
+/* ───────── 拖照片时底边升起来的合集(CollectionPockets.jsx) ─────────
+   四个最近用过的合集 + 「全部」;「全部」展开成一整面。底色不透明,不用 backdrop 模糊:它们在照片上面移动 */
+.pockets, .pocket-panel { --pocket-back: 33 33 37; --pocket-front: 47 47 53; --pocket-hot: 66 66 74; }
+:root[data-theme="light"] :is(.pockets, .pocket-panel) { --pocket-back: 222 222 226; --pocket-front: 244 244 246; --pocket-hot: 255 255 255; }
+.pockets { pointer-events: none; transform: translateY(136px); transition: transform var(--motion-strip) var(--motion-enter); }
+.pockets[data-up="true"] { transform: none; }
+.pocket { position: relative; flex: 0 1 132px; min-width: 0; height: 104px; }
+.pockets[data-up="true"] > .pocket { pointer-events: auto; }
+.pocket-in { position: absolute; inset: 0; }
+.pocket-back { position: absolute; inset: 10px 0 0; border-radius: 14px; background: rgb(var(--pocket-back)); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.pocket-photo { position: absolute; top: 0; left: 14px; width: 74px; height: 56px; border-radius: 8px; object-fit: cover; transform: rotate(-4deg); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
+.pocket-photo + .pocket-photo { left: 44px; transform: rotate(5deg) translateY(3px); }
+.pocket-front { position: absolute; inset: 46px 0 0; padding: 9px 12px; border-radius: 12px 12px 14px 14px; background: rgb(var(--pocket-front)); transform-origin: 50% 100%; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12); }
+.pocket-many { position: absolute; inset: 18px 14px auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.pocket-many > span { height: 24px; }
+.pocket-in, .pocket-photo, .pocket-front, .pocket-many { transition: transform var(--motion-surface) var(--motion-enter); }
+.pocket[data-over="true"] .pocket-in { transform: scale(1.07); }
+.pocket[data-over="true"] .pocket-photo { transform: rotate(-8deg) translateY(-9px); }
+.pocket[data-over="true"] .pocket-photo + .pocket-photo { transform: rotate(9deg) translateY(-7px); }
+.pocket[data-over="true"] .pocket-front { background: rgb(var(--pocket-hot)); }
+.pocket[data-over="true"] .pocket-many { transform: translateY(-8px); }
+.noise-overlay .pocket-panel.bg-chrome { background: rgb(var(--chrome-bg)); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.pocket-panel { height: min(66%, 500px); border-radius: 18px; pointer-events: none; visibility: hidden; transform: translateY(105%);
+  transition: transform var(--motion-drawer) var(--motion-enter), visibility 0s var(--motion-drawer); }
+.pocket-panel[data-up="true"] { pointer-events: auto; visibility: visible; transform: none; transition: transform var(--motion-drawer) var(--motion-enter), visibility 0s; }
+@starting-style { .pockets[data-up="true"] { transform: translateY(136px); } }
+.pocket-list { flex: 1; min-height: 0; overflow: hidden auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; align-content: start; padding: 2px 12px 14px; }
+.pocket-list > button { display: flex; align-items: center; gap: 11px; height: 56px; min-width: 0; padding: 0 8px; border-radius: 12px; text-align: left; background: var(--fill); }
+.pocket-list > button:hover, .pocket-list > button[data-active="true"] { background: var(--fill-2); }
+.pocket-list > button[data-over="true"] { background: var(--fill-3); box-shadow: inset 0 0 0 1.5px rgb(var(--accent-color) / .75); }
+@media (prefers-reduced-motion: reduce) { .pockets, .pocket-panel, .pocket-in, .pocket-photo, .pocket-front, .pocket-many { transition: none; } }
 
 /* ───────── Windows 窗口外壳(html.platform-win32,见 electron/windowChrome.js) ─────────
    不透明窗口 + 36px 自绘标题条;原生最小化 / 最大化(含贴靠布局)/ 关闭按钮由 titleBarOverlay 画在标题条右端。

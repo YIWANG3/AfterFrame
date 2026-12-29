@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { entries, remember, change, checkExisting } = require("./catalogHistory");
+const { entries, remember, change, describe, overview, checkExisting } = require("./catalogHistory");
 
 const lib = (name) => path.resolve(name + ".afcatalog");
 const catalog = { scratchCatalogPath: lib("scratch"), samplePath: () => lib("sample"), hasDbAt: () => true };
@@ -124,4 +124,33 @@ test("what is certainly no library stays refused: no file, or a folder that can'
   if (process.platform === "win32") return; // no mode that hides a folder from its owner
   fs.chmodSync(target, 0o000);
   try { assert.equal(await checkExisting(target, true), false); } finally { fs.chmodSync(target, 0o755); }
+});
+
+test("a library keeps its count and covers for when it isn't open, and says when it is gone", async (t) => {
+  const sharp = require("sharp");
+  const { createCovers } = require("./libraryCovers");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-overview-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const [here, gone] = ["here", "gone"].map((name) => path.join(dir, `${name}.afcatalog`));
+  const picture = (folder) => {
+    fs.mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, "a.jpg");
+    return sharp({ create: { width: 300, height: 200, channels: 3, background: "#456" } }).jpeg().toFile(file).then(() => file);
+  };
+  const kept = () => createCovers({ dir: path.join(dir, "covers"), sharp });
+  const covers = kept();
+  let s = remember(remember({}, catalog, gone), catalog, here);
+  s = describe(s, catalog, gone, 12);
+  // A thumbnail of its own, and a file from elsewhere, which is not copied.
+  assert.equal((await covers.keep(gone, [await picture(path.join(gone, "previews")), await picture(path.join(dir, "elsewhere"))])).length, 1);
+  // Opened again: what was noted stays. Then its folder goes, and so does the app.
+  s = remember(remember(s, catalog, gone), catalog, here);
+  fs.rmSync(gone, { recursive: true });
+  fs.mkdirSync(here);
+  const rows = await overview(entries(s, catalog), kept());
+  assert.deepEqual(rows.map((row) => [row.path, row.count, row.covers.length, row.missing]), [[here, null, 0, false], [gone, 12, 1, true]]);
+  assert.match(rows[1].covers[0], /^data:image\/jpeg;base64,/);
+  assert.equal(describe(s, catalog, here, "many"), s);
+  await covers.forget([gone]);
+  assert.equal((await kept().read(gone)).length, 0);
 });
