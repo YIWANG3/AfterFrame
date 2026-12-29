@@ -69,33 +69,61 @@ export function SectionHeading({ id, label, open, onToggle, holdsActive = false,
   );
 }
 
-// The field a section's search opens under its heading, one for the three
-// sections: the app's own (ui/fields.jsx) with a magnifier, and an X once
-// something is typed. `label` is its placeholder and its name; Escape closes
-// the search.
-export function SectionSearch({ value, onChange, onClose, label, testId }) {
+// A section's search: whether it is on, what is typed, and the two ways it
+// ends. Folding the section ends it as well, so that the magnifier is lit only
+// while its field is on screen. `show` is useSectionOpen's.
+export function useSectionSearch(open, show) {
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const close = () => { setSearching(false); setQuery(""); };
+  if (searching && !open) close();
+  const toggle = () => { if (searching) close(); else { show(); setSearching(true); } };
+  return { searching, query, setQuery, close, toggle };
+}
+
+// The magnifier beside a section's heading.
+export function SectionSearchButton({ search, label }) {
+  return (
+    <button
+      type="button"
+      className={`rounded p-0.5 transition-colors hover:bg-hover hover:text-text ${search.searching ? "text-text" : "text-muted2"}`}
+      title={label}
+      aria-label={label}
+      aria-pressed={search.searching}
+      onClick={search.toggle}
+    >
+      <Search className="h-4 w-4" />
+    </button>
+  );
+}
+
+// The field it opens under the heading: the app's own (ui/fields.jsx) with a
+// magnifier, and an X once something is typed. `label` is its placeholder and
+// its name; Escape closes the search.
+export function SectionSearch({ search, label, testId }) {
   const { t } = useTranslation("nav");
+  const { query, setQuery, close } = search;
   return (
     <div className="relative mx-2.5 mb-1.5">
       <TextInput
         autoFocus
         size="md"
         leading={<Search className="h-3 w-3" />}
-        className={value ? "w-full pr-7" : "w-full"}
-        value={value}
-        onChange={onChange}
-        onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}
+        className={query ? "w-full pr-7" : "w-full"}
+        value={query}
+        onChange={setQuery}
+        onKeyDown={(event) => { if (event.key === "Escape") close(); }}
         placeholder={label}
         aria-label={label}
         data-testid={testId}
       />
-      {value && (
+      {query && (
         <button
           type="button"
           className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted2 hover:text-text"
           title={t("sidebar.clearFolderSearch")}
           aria-label={t("sidebar.clearFolderSearch")}
-          onClick={() => onChange("")}
+          onClick={() => setQuery("")}
         >
           <X className="h-3 w-3" />
         </button>

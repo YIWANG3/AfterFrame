@@ -6,12 +6,12 @@
 import { coverImagePath } from "./galleryRepair";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { EyeOff, FolderCog, Download, FileSpreadsheet, FolderInput, Funnel, Image as ImageIcon, List, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { EyeOff, FolderCog, Download, FileSpreadsheet, FolderInput, Funnel, Image as ImageIcon, List, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import api from "../api";
 import { localFileUrl } from "../utils/format";
 import FaceMenu from "./FaceMenu";
 import InlineEdit from "./InlineEdit";
-import { SectionHeading, SectionSearch, useRevealRow, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, SectionSearch, SectionSearchButton, useRevealRow, useSectionOpen, useSectionSearch } from "./SidebarSection";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
 
@@ -20,10 +20,10 @@ import { setSidebarHidden } from "./sidebarLayout";
 // `headingProps` go on the heading row (its right-click menu, the drag that
 // moves the section), `rootProps` on the section itself (where a dragged
 // section lands).
-// `onNew` starts a new one (the filter bar, whose conditions it saves);
+// A new one is saved from the filter bar, so this heading has no +.
 // `onToggleView` flips the list / covers switch; `onOpenManager` opens the
 // manager on its Smart Collections tab.
-export default function SmartCollections({ collections, activeId, view = "list", onOpen, onEditRules, onRename, onDelete, onSnapshot, onExportPickList, onExportTree, onNew, onToggleView, onOpenManager, headingProps = {}, rootProps = {} }) {
+export default function SmartCollections({ collections, activeId, view = "list", onOpen, onEditRules, onRename, onDelete, onSnapshot, onExportPickList, onExportTree, onToggleView, onOpenManager, headingProps = {}, rootProps = {} }) {
   const { t } = useTranslation("nav");
   const [editingId, setEditingId] = useState(null);
   // The row right-clicked: { col, x, y }. Its actions are in that menu.
@@ -40,10 +40,8 @@ export default function SmartCollections({ collections, activeId, view = "list",
   const [open, toggleOpen, showSection] = useSectionOpen("smart");
   const listRef = useRef(null);
   useRevealRow(listRef, "data-smart-collection", activeId);
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const closeSearch = () => { setSearching(false); setQuery(""); };
-  const needle = query.trim().toLowerCase();
+  const search = useSectionSearch(open, showSection);
+  const needle = search.query.trim().toLowerCase();
   const shown = needle ? smart.filter((c) => String(c.name).toLowerCase().includes(needle)) : smart;
 
   // Covers: the first photo the saved filter currently shows. Keyed on the
@@ -88,28 +86,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
         onToggle={toggleOpen}
         holdsActive={smart.some((c) => c.collection_id === activeId)}
       >
-        <button
-          type="button"
-          className={`rounded p-0.5 transition-colors hover:bg-hover hover:text-text ${searching ? "text-text" : "text-muted2"}`}
-          title={t("sidebar.searchSmart")}
-          aria-label={t("sidebar.searchSmart")}
-          aria-pressed={searching}
-          onClick={() => { if (searching) closeSearch(); else { showSection(); setSearching(true); } }}
-        >
-          <Search className="h-4 w-4" />
-        </button>
-        {onNew && (
-          <button
-            type="button"
-            className="rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
-            title={t("sidebar.newSmart")}
-            aria-label={t("sidebar.newSmart")}
-            // No search hides the one it makes.
-            onClick={() => { closeSearch(); onNew(); }}
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-        )}
+        <SectionSearchButton search={search} label={t("sidebar.searchSmart")} />
         <SectionMoreMenu
           testId="sidebar-more-smart"
           items={[
@@ -120,11 +97,11 @@ export default function SmartCollections({ collections, activeId, view = "list",
           ].filter((item) => item !== false && item !== undefined)}
         />
       </SectionHeading>
-      {open && searching && <SectionSearch value={query} onChange={setQuery} onClose={closeSearch} label={t("sidebar.searchSmart")} testId="smart-collection-search" />}
+      {open && search.searching && <SectionSearch search={search} label={t("sidebar.searchSmart")} testId="smart-collection-search" />}
       {open && (
       <div ref={listRef}>
       {!smart.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("sidebar.noSmart")}</div>}
-      {smart.length > 0 && !shown.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("sidebar.noSmartMatches", { query: query.trim() })}</div>}
+      {smart.length > 0 && !shown.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("sidebar.noSmartMatches", { query: search.query.trim() })}</div>}
       {shown.map((col) => {
         const active = activeId === col.collection_id;
         // Rules this version cannot read (written by a newer one): shown, but inert.

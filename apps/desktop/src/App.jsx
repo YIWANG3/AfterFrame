@@ -2127,7 +2127,6 @@ export default function App() {
           }}
           onImportToFolders={api.can("fileSystem") ? (paths) => workspace.addImagesFromPaths(paths) : undefined}
           onImportFolder={api.can("fileSystem") ? () => workspace.addImages("folders") : undefined}
-          onNewSmartCollection={newSmartCollection}
           targetFolderId={workspace.targetFolder?.collection_id || null}
           activeView={viewMode}
           peopleMode={viewMode === "people"}

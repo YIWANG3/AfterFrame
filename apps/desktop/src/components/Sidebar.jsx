@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, Tags, BarChart3, Album, EyeOff, Settings2, Plus, Unlink } from "lucide-react";
+import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, ChevronDown, ChevronRight, Tags, BarChart3, Album, EyeOff, Settings2, Plus, Unlink } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import CatalogSwitcher from "./CatalogSwitcher";
@@ -12,7 +12,7 @@ import { moveSidebarEntry, openSidebarSettings, setSidebarHidden, useSidebarHidd
 import { useSidebarReorder } from "./sidebarReorder";
 import FaceMenu from "./FaceMenu";
 import InlineEdit from "./InlineEdit";
-import { SectionHeading, SectionSearch, useRevealRow, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, SectionSearch, SectionSearchButton, useRevealRow, useSectionOpen, useSectionSearch } from "./SidebarSection";
 import { edgeScroll } from "../utils/edgeScroll";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { FOLDER_SORTS, canReorderFolders } from "./folderList";
@@ -61,7 +61,6 @@ export default function Sidebar({
   onEditSmartCollection,
   onSnapshotSmartCollection,
   // A new smart collection: the filter bar, whose conditions it saves.
-  onNewSmartCollection,
   onSelectCollection,
   // (name, parentId): parentId makes the folder inside that folder.
   onCreateCollection,
@@ -157,9 +156,8 @@ export default function Sidebar({
     setFolderSort(next);
     try { localStorage.setItem(FOLDER_SORT_KEY, next); } catch { /* private mode */ }
   };
-  const [searchingFolders, setSearchingFolders] = useState(false);
-  const [folderQuery, setFolderQuery] = useState("");
-  const closeFolderSearch = () => { setSearchingFolders(false); setFolderQuery(""); };
+  const folderSearch = useSectionSearch(foldersOpen, showFolders);
+  const { query: folderQuery, close: closeFolderSearch } = folderSearch;
   // The tree: which folders are open, remembered per catalog.
   const expandedKey = `${FOLDER_EXPANDED_KEY}:${info?.catalogPath || ""}`;
   const [expandedIds, setExpandedIds] = useState(() => readExpanded(expandedKey));
@@ -539,7 +537,6 @@ export default function Sidebar({
           onSnapshot={onSnapshotSmartCollection}
           onExportPickList={onExportPickList}
           onExportTree={onExportTree}
-          onNew={onNewSmartCollection}
           onToggleView={toggleFolderView}
           onOpenManager={onOpenFolders ? () => onOpenFolders("smart") : undefined}
         />,
@@ -606,15 +603,7 @@ export default function Sidebar({
               moveToRoot(ids);
             }}
           >
-              <button
-                type="button"
-                className={`rounded p-0.5 transition-colors hover:bg-hover hover:text-text ${searchingFolders ? "text-text" : "text-muted2"}`}
-                title={t("sidebar.searchFolders")}
-                aria-pressed={searchingFolders}
-                onClick={() => { if (searchingFolders) closeFolderSearch(); else { showFolders(); setSearchingFolders(true); } }}
-              >
-                <Search className="h-4 w-4" />
-              </button>
+              <SectionSearchButton search={folderSearch} label={t("sidebar.searchFolders")} />
               <button
                 type="button"
                 className="rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
@@ -649,7 +638,7 @@ export default function Sidebar({
           </SectionHeading>
 
           {foldersOpen && (<>
-          {searchingFolders && <SectionSearch value={folderQuery} onChange={setFolderQuery} onClose={closeFolderSearch} label={t("sidebar.searchFolders")} testId="collection-search" />}
+          {folderSearch.searching && <SectionSearch search={folderSearch} label={t("sidebar.searchFolders")} testId="collection-search" />}
 
           <div
             ref={folderListRef}
