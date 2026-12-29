@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, FolderOpen, FolderSearch, History, Images, Plus } from "lucide-react";
 import api from "../api";
 import { cx, Z } from "../ui";
+import { pressedByKeys } from "../ui/layers";
 import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { fileName, localFileUrl } from "../utils/format";
@@ -136,11 +137,17 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
 
   const [pos, setPos] = useState({ left: 0, top: 0 });
   useLayoutEffect(() => {
-    if (!open || !buttonRef.current) return;
-    const rect = buttonRef.current.getBoundingClientRect();
+    const button = buttonRef.current;
+    if (!open || !button) return undefined;
+    const rect = button.getBoundingClientRect();
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - 8 - PANEL_WIDTH));
     const top = rect.bottom + 6;
     setPos({ left, top, transformOrigin: popoverOrigin(rect, left, top), maxHeight: window.innerHeight - top - 12 });
+    // For the arrow keys: a button pressed with the pointer keeps no focus
+    // (ui/pointerFocus.js). One pressed with the keys gets it back at the end.
+    const back = pressedByKeys(button);
+    panelRef.current.focus({ preventScroll: true });
+    return () => { if (back && document.activeElement === document.body) button.focus({ preventScroll: true }); };
   }, [open]);
   useDismiss([buttonRef, panelRef], () => setOpen(false), { enabled: open });
 
@@ -166,7 +173,6 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
         aria-haspopup="dialog"
         title={shown}
         onClick={() => { if (!open) void load(); setOpen((was) => !was); }}
-        onKeyDown={(event) => { if (open) step(event); }}
         className={cx("flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-xl pl-[46px] pr-1.5 text-left transition-colors hover:bg-hover/70", open && "bg-hover/70")}
       >
         <span className="min-w-0 flex-1">
@@ -196,10 +202,11 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
         <div
           ref={panelRef}
           role="dialog"
+          tabIndex={-1}
           aria-label={t("title")}
           data-testid="library-panel"
           onKeyDown={step}
-          className="motion-popover fixed flex flex-col rounded-xl border border-border/60 bg-chrome p-2 shadow-overlay"
+          className="motion-popover fixed flex flex-col rounded-xl outline-none border border-border/60 bg-chrome p-2 shadow-overlay"
           style={{ ...pos, width: PANEL_WIDTH, zIndex: Z.popover }}
         >
           <div className="flex items-center gap-3 p-1.5">
