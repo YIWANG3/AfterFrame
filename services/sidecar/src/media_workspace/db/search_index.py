@@ -123,6 +123,9 @@ _IN_MODEL = re.compile(r"(?<=\d)(?=[A-Za-z])|(?<=[A-Za-z])(?=\d)|(?<=[a-z])(?=[A
 # One number: f/2 is not f/2.8. A date with dots is several.
 _DECIMAL = re.compile(r"(?<![\d.])(\d{1,3})\.(\d{1,2})(?![\d.])")
 _CONTRACTION = re.compile(r"(?<=[A-Za-z])['’](?=(?:t|s|re|ve|ll|d|m)\b)", re.IGNORECASE)
+# A character that is a word by itself, as in "36 张": kept once more, marked.
+_ALONE = re.compile(f"(?<![{_CJK}])[{_CJK}](?![{_CJK}])")
+_ALONE_MARK = "q"
 _BREAK = " \x1f "  # between two values of one column
 _BREAK_WORD = "zxbreakxz"  # what a phrase can't reach across
 
@@ -137,7 +140,9 @@ def spaced(text: object) -> str:
 
 
 def _joined(values: Iterable[object]) -> str:
-    return spaced(_BREAK.join(dict.fromkeys(str(value) for value in values if value)))
+    texts = dict.fromkeys(str(value) for value in values if value)
+    alone = {char: None for text in texts for char in _ALONE.findall(text)}
+    return " ".join((spaced(_BREAK.join(texts)), *(f"{_BREAK_WORD} {spaced(char).strip()}{_ALONE_MARK}" for char in alone)))
 
 
 def _phrase(text: str) -> str | None:
@@ -145,29 +150,49 @@ def _phrase(text: str) -> str | None:
     return f'"{" ".join(words.split())}"' if any(char.isalnum() for char in words) else None
 
 
+# Names are not inflected: marking is no Mark II, marching no March and roses
+# are no Rose. The tokenizer reduces every word to its stem, but not one that
+# ends in a digit, so in these columns a word of letters is written with one.
+_NAMES = ("who", "gear", "taken")
+_LETTERS = re.compile(r"\b[A-Za-z]{3,}\b")
+
+
+def _as_named(text: str) -> str:
+    return _LETTERS.sub(r"\g<0>0", text)
+
+
+def _anywhere(text: str) -> str | None:
+    """A phrase in any column, however that one spells it."""
+    whole = _phrase(text)
+    if whole is None or (named := _as_named(whole)) == whole:
+        return whole
+    return f"({whole} OR {{{' '.join(_NAMES)}}} : {named})"
+
+
 # One Chinese character is part of too many names of places, and of folders
-# and collections called after them: 山 is in 旧金山.
+# and collections called after them: 山 is in 旧金山. There it has to be alone.
 _ONE_CHARACTER = "{who tag seen caption}"
 
 
 def term_query(term: str) -> str | None:
     """The FTS5 expression for one term; None when it holds no word at all."""
-    whole = _phrase(term)
+    whole = _anywhere(term)
     if whole is None:
         return None
     if len(term) == 1 and _CJK_CHAR.match(term):
-        return f"{_ONE_CHARACTER} : {whole}"
+        char = spaced(term).strip()
+        return f'({_ONE_CHARACTER} : {whole} OR "{char}{_ALONE_MARK}")'
     ways = [whole]
     if date := _WRITTEN_DATE.fullmatch(term):
         ways.append(f"taken : {_phrase('-'.join(part.zfill(2) for part in date.groups() if part))}")
     elif _DATE.search(term):  # one date, not a number and a word
         ways.append(f"taken : {_phrase(re.sub(r'(?<=[年月])0(?=[1-9])', '', term))}")
     else:
-        runs = [phrase for run in _SCRIPT_RUN.findall(term) if (phrase := _phrase(run))]
+        runs = [phrase for run in _SCRIPT_RUN.findall(term) if (phrase := _anywhere(run))]
         if len(runs) > 1:  # "R5M2纽约" are two words
             ways.append(f"({' AND '.join(runs)})")
         if (apart := _IN_MODEL.sub(" ", term)) != term:
-            ways.append(f"gear : {_phrase(apart)}")
+            ways.append(f"gear : {_as_named(_phrase(apart) or '')}")
     ways = list(dict.fromkeys(ways))
     return f"({' OR '.join(ways)})" if len(ways) > 1 else whole
 
@@ -178,12 +203,17 @@ def starts_query(term: str) -> str | None:
     if len(term) < 2 or not (term[-1].isascii() and term[-1].isalnum()):
         return None
     whole = _phrase(term)
-    return f"{whole} *" if whole else None
+    if whole is None:
+        return None
+    if stem_starts_query(term):  # which finds the names
+        return f"{{{' '.join(column for column in COLUMNS if column not in _NAMES)}}} : {whole} *"
+    return f"{whole} *"
 
 
 def stem_starts_query(term: str) -> str | None:
     """Words are kept by their stem, so one typed almost to its end can be
-    longer than what is kept: "governmen" and govern. What its stem surely
+    longer than what is kept: "governmen" and govern. And it is taken for one
+    itself: "marking" would find what starts with mark. What its stem surely
     starts with, for a caller that then looks for the letters themselves."""
     if len(term) < 4 or not (term.isascii() and term.isalpha()):
         return None
@@ -256,7 +286,7 @@ def _taken(stamp: str | None) -> str:
         return ""
     year, month, day = (int(part) for part in match.groups())
     name = _MONTHS[month - 1]
-    return _BREAK.join((f"{year}年{month}月{day}日", match[0], f"{name} {year}", f"{name[:3]} {year}"))
+    return _BREAK.join((f"{year}年{month}月{day}日", match[0], match[0].replace("-", ""), f"{name} {year}", f"{name[:3]} {year}"))
 
 
 def _documents(connection: sqlite3.Connection, asset_ids: list[str]) -> list[tuple[str, tuple[str, ...]]]:
@@ -305,15 +335,15 @@ def _documents(connection: sqlite3.Connection, asset_ids: list[str]) -> list[tup
         folders = re.split(r"[\\/]", str(path or ""))[:-1]
         sound = (title, artist) if kind == "audio" else ()
         found.append((asset_id, (
-            _joined(people.get(asset_id, ())),
+            _as_named(_joined(people.get(asset_id, ()))),
             _joined(tags.get(asset_id, ())),
             _joined(places.get(asset_id, ())),
             _joined(albums.get(asset_id, ())),
             _joined((seen, read)),
             _joined((own, caption, *sound)),
             _joined((stem, *folders, str(extension or "").lstrip("."))),
-            _joined(_gear(make, model, lens)),
-            spaced(_taken(taken)),
+            _as_named(_joined(_gear(make, model, lens))),
+            _as_named(spaced(_taken(taken))),
         )))
     return found
 

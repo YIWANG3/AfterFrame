@@ -157,6 +157,27 @@ class SearchWordsTest(SearchTestCase):
         self.assertFinds({"commercial"[:n]: {"church"} for n in range(5, 11)})
         self.assertFinds({"parki": {"church"}, "fujiy": {"church"}, "governx": set(), "gov": {"cat", "tower"}})
 
+    def test_one_character_is_a_word_where_it_stands_alone(self) -> None:
+        for name, asset_id in {"6 批量 36 张": "cat", "旧金山张家": "church"}.items():
+            add_collection_items(self.db, create_collection(self.db, name)["collection_id"], [asset_id])
+        search_index.refresh(self.db)
+        self.assertFinds({"6 批量 36 张": {"cat"}, "张": {"cat"}, "張": {"cat"}, "张家": {"church"}, "山": set(), "36张": {"cat"}})
+
+    def test_a_name_is_not_an_inflected_word(self) -> None:
+        self.db.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_time', '2025-03-09T10:00:00') WHERE asset_id = 'cat'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({
+            "Mark": {"tower"}, "R5 Mark II": {"tower"}, '"Mark II"': {"tower"}, "March": {"cat"}, "March 2025": {"cat"}, "20250309": {"cat"},
+            # No photo has these words: not typed to the end, nor inflected.
+            "marking": set(), "markings": set(), "marched": set(), "marching": set(), "Canons": set(),
+            "hassel": {"cat"}, "Hasselbla": {"cat"}, "marc": {"cat"},
+        })
+        self.db.execute("UPDATE assets SET user_description = 'road markings, a marching band' WHERE asset_id = 'church'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({"marking": {"church"}, "marching": {"church"}})
+
     def test_the_last_word_may_still_be_being_typed(self) -> None:
         self.assertFinds({"cath": {"church"}, "japan tow": {"tower"}, "tow japan": set(), "cath ": set(), '"cath"': set()})
 
