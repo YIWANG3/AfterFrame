@@ -49,8 +49,11 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Import pipeline with automatic metadata extraction and preview generation; on a large import, photos show up a batch at a time, thumbnails included. On a Mac, drop photos, videos, audio files or folders on the Dock icon to import them. Importing a folder again reads only the files that changed
 - Metadata read with [ExifTool](https://exiftool.org/): camera, lens, exposure, capture time, GPS and colour space from JPEG, HEIF and RAW files, CR3 and IIQ included
 - RAW files from 1,200+ cameras read with [LibRaw](https://www.libraw.org/): the camera's embedded preview when it's big enough, a full decode when it isn't; RAW HD previews are made when you open the photo, not at import
+- **Come over from Lightroom Classic or Capture One**: File → Import and Sync Catalogs… brings in a catalog's photos, left where they are, with their ratings, flags, keywords, collections and albums. The other catalog is only read, and its later changes can be fetched by hand
+- **Several catalogs**: File → Open Recent has the last ones, and All Catalogs… lists every one, to search, pin or locate
 - Two preview tiers: fast 512px thumbnails always, plus optional 2000px HD previews (toggle in Settings → Library, off by default to save disk)
 - Optional RAW source indexing and matching by file name, or, for a RAW renamed and kept somewhere else, by the camera's serial number and shot number; a likely match waits in the Inspector for you to confirm or rule out
+- **RAW sources and links in your hands**: Settings → Library → RAW sources lists the folders RAWs were added from and takes one out again; Unlink RAW takes a wrong RAW off a photo, a selection or a collection, and Match RAW Again looks for another. Only the library changes, never a file
 - **A RAW+JPG shot is one photo**: a camera's RAW and JPG of one shot, side by side in a folder, show as one photo badged JPG+RAW, and a rating, flag or tag applies to both files. Settings → Library shows them as two again, per catalog
 - **Missing originals as a filter**: photos whose files were moved or deleted show under the Missing files filter (Add filter → Library), in All Assets or any collection, folder or smart collection, to relink them all from a folder (by file name, and only where the content matches) or remove them from the library
 - **A moved photo keeps its record**: import a file you moved or renamed in Finder, or let a synced folder find it, and the photo you already had follows it there, with its rating, tags, collections and versions, instead of a second photo being added
@@ -62,7 +65,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Interface scale** from 80 % to 125 % for the whole window, in Settings → General or View → Interface Scale
 - **Keyboard shortcuts you can rebind** in Settings → Shortcuts, the menu's included
 - Tools open on the settings you used last, after a restart too: text style, collage canvas and export, Split, LUT strength, AI styles, and the gallery's view and sort
-- **Backup & transfer** your settings to another Mac — AI provider configs, API keys and app preferences export to one passphrase-encrypted file (Settings → General), since keychain-encrypted keys do not survive a plain copy of the settings file
+- **Backup & transfer** your settings to another computer (Settings → General): AI services and app preferences in one file. API keys go in only if you ask for them, encrypted with a password, since keychain-encrypted keys do not survive a plain copy of the settings file
 - Local-first: your files stay on your drives, nothing is uploaded
 
 ![Library import and annotation actions](docs/assets/en/library-actions.webp)
@@ -77,6 +80,8 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Move photos and collections**: Move to Collection, or a ⌘-drag (Shift-drag on Windows) onto another collection, takes photos out of one collection into another; several collections chosen in the sidebar move together. Every move has Undo
 - The sidebar's Smart collections, Collections and Folders sections each fold down to their heading and can be searched. A row's actions (rename, delete, new collection inside it and the rest) are in its right-click menu
 - **The sidebar is yours to arrange**: drag an entry to another place, or a section by its heading; hide what you don't use from its right-click menu, and show it again in Settings → General → Sidebar
+- **Switch libraries from the sidebar**: press the library's name for the others, with their covers and counts. ⌥⌘S hides the sidebar and gives its room to the photos
+- **Drag photos to the bottom of the gallery** to drop them into one of the collections used last, or into any other
 - **Target collection**: the collection you last made or last added to is marked with a `B` in the sidebar, and **B** adds the selected photos to it (Shift+B adds one and moves on), like Lightroom's target collection
 - **One shoot, one collection**: drag a folder from Finder onto the sidebar or the Collections page and it is imported and becomes a collection of that name (onto a collection's row or card, a collection inside it). A folder with subfolders can keep them as nested collections. Deleting a collection can take the photos only it holds out of the library, or move their files to the Trash
 - **A page for your collections** shows every collection at once, with a mosaic of its newest photos, its count and the span of capture dates. Sort by last added or capture date too, filter by status, count or dates, switch to a sortable table, browse level by level, and select several to annotate, move or delete. Its Folders tab does the same for the folders on disk: select several to sync, save as collections or remove from the library
@@ -104,7 +109,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Keyword search across file name, path, camera and lens, description, tags and the text in the picture: each word can match anywhere, and double quotes keep a phrase together
 - **Text in photos**: recognize the Chinese and English text in photos on your computer (Apple Vision on a Mac, RapidOCR on Windows), then find it with the search box
 - **Search by image**: click the icon in the search box, then drop, choose or paste a picture, to find the photos most like it
-- **Search by meaning**: describe a photo in Chinese or English and find it, with an optional model that runs on your computer (Chinese-CLIP, 191 MB, Settings → Local Models). In the Apple Silicon macOS 14 build and on Windows
+- **Search by description**: describe a photo in Chinese or English and find it, with an optional model that runs on your computer (Chinese-CLIP, 191 MB, offered from the search box or in Settings → Local Models). In the Apple Silicon macOS 14 build and on Windows
 - Faceted filter bar: camera and lens, ISO / aperture / focal-length ranges, capture-date range, star rating, flag, orientation (landscape / portrait / square, as the photo shows), colour (any colour, matched against each photo's dominant colours), country and city, location source, people, faces and pets, pixel dimensions, aspect ratio, file size, media type, and description / text in the picture / path — combined live. Tick several values of one facet. The bar starts with eight facets; Add filter lists every facet by group, ticked where it is on the bar, and chips drag into your own order
 - Filters refine where you are: inside a collection or a folder, the filter bar and search cover it, with counts to match
 - Tag filtering: click any tag in the inspector, or pick from a list grouped the way your tags are, searchable across groups and aliases, matching any tag, one per group, all, or none
@@ -128,7 +133,8 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Save As or Overwrite**: Save As writes the edit to a new file and leaves the photo as it is; Overwrite writes it back over a JPEG, PNG or WebP photo, which keeps its place, rating and tags in the library
 - **Edit it again**: a file you saved opens from its original with the whole edit still there. Change the crop, the text, the frame or the LUT, then overwrite that version or save another; the original stays as it is
 - **Save as New Version**: the photo with its crop, LUT, text and stickers becomes a new file beside it, and the edit goes on from there with the frame still live
-- **Layers and Properties**: a layers panel lists the artboard, the photo, a frame template and every text, sticker, logo and overlay, to select, hide, lock, rename and reorder; Properties shows the settings of whatever is selected. The edit can be saved at the original size, a long edge of 2048 or 4096, or a size of your own
+- **Layers, and a panel for what is selected**: what is done to the photo is in a strip on the right (crop, frame, LUT, cut-out, repaint, split); a bar at the bottom adds text, stickers, pictures and shapes. A layers panel lists the artboard, the photo, a frame and everything you added, to select, hide, lock, rename and reorder; select one, and its settings open on the right. Layers can be grouped (⌘G), and several selected ones move, scale and turn together. Undo, redo, the photo's versions and the export size are in the top bar: the original size, a long edge of 2048 or 4096, or a size of your own
+- **Shapes and pictures**: put in a rectangle, ellipse, triangle, polygon, star, line or arrow with its own fill and stroke, or a picture file, which can then be cropped, graded with a LUT and given round corners, an outline and a shadow of its own
 - **Split** a wide photo into N seamless panels for social-media carousels — per-panel aspect presets (3:4, 4:5, 1:1, 9:16, 2:3 or custom), automatic or manual panel count, a draggable covered region, and full-resolution export of the whole edit, text, stickers, frame and LUT included, into a `<name>_split` folder with every panel registered as a version of the original
 
 ![Crop Editor](docs/assets/en/editor-crop.webp)
@@ -137,7 +143,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 ![Text Editor](docs/assets/en/editor-text.webp)
 
-- **AI Handwriting (BYOK)** — generate handwritten-calligraphy titles no font could give you. 17 built-in style presets (brush, pen signature, chalk, marker, English scripts — every preset ships its own reference image, all self-generated), or upload any handwriting sample as a style reference. The full prompt is visible and editable, long sentences auto-break at punctuation, and the result is matted locally into an alpha sticker you can recolor (solid or gradient) at any time — no re-generation needed. Works with Gemini, GPT Image, Seedream (Volcengine Ark), or Jimeng
+- **AI Handwriting (BYOK)** — generate handwritten-calligraphy titles no font could give you. 17 built-in style presets (brush, pen signature, chalk, marker, English scripts — every preset ships its own reference image, all self-generated), or upload any handwriting sample as a style reference. It starts from a text: press AI handwriting in the text's panel, and the result takes its place. The full prompt is visible and editable, long sentences auto-break at punctuation, and the result is matted locally into an alpha sticker you can recolor (solid or gradient) at any time — no re-generation needed. Works with Gemini, GPT Image, Seedream (Volcengine Ark), or Jimeng
 
 ![AI Handwriting](docs/assets/en/editor-handwriting.webp)
 
@@ -145,7 +151,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 - **LUT** (macOS) — apply `.cube` LUTs with a strength slider, from a grid that shows the photo through every LUT, grouped by pack and folder, with search, favorites and recently used. Import LUT files into AfterFrame's library or read a LUT folder where it is. Log LUTs are tagged so you can hide them, hold to see the original, and RAW files are graded on Apple's rendering instead of the camera's embedded JPEG
 
-- **Overlay layers** — stackable solid/gradient washes that dim the photo for readable titles. They are normal layers: reorder them against text and stickers, add several, and they are drawn into the file when you save
+- **Overlay layers** — under Shape in the bar at the bottom: stackable solid/gradient washes that dim the photo for readable titles. They are normal layers: reorder them against text and stickers, add several, and they are drawn into the file when you save
 
 - **Depth-aware Text** — on-device CoreML depth inference (Depth Anything V2) lets text sit behind subjects in the scene, iPhone-wallpaper style. Bring your own model via the model picker; preference is persisted
 
@@ -159,7 +165,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 ![Single collage editor](docs/assets/en/collage.webp)
 
-- **Frame** — brand-aware camera watermark frames driven by EXIF, chosen in the editor from the artboard's panel or with Frame in the insert bar. Pick from 20+ presets (bottom bars, dual-logo, and vertical side-strip layouts) or save your own as templates, rendered with real brand logos and colors for Hasselblad, Sony, Canon, Nikon, Leica, Fujifilm, Lumix, Ricoh, Pentax, Sigma, Olympus / OM System, Phase One, DJI, Insta360, GoPro, Apple, Xiaomi, OPPO, vivo, OnePlus, Huawei, Honor and more, plus a clean generic set. Import your own logos (a signature, a studio mark), or give a camera brand or one model a logo of your own. Camera model codes show as product names (DJI FC9184 as DJI Air 3S), and any camera can be renamed. Adaptive light/dark contrast, a logo color picker (original / black / white / grey / gold), text and margin scaling, and export at the original resolution. The canvas can be made from the photo (its own colours, or the photo blurred), held to a ratio (1:1, 4:5, 3:4, 9:16), and the photo given soft corners and a shadow. **Camera mockups** show the photo on the screen of one of 75 cameras, the photo's own by its EXIF. **The frame reflows with the photo**: after a crop, a turn, a mirror, new margins, another ratio or another camera it is laid out again from its template, and the words you changed, the logos you moved and what you added stay. A text dragged wholly off the photo into the margin becomes part of the frame
+- **Frame** — brand-aware camera watermark frames driven by EXIF, under Frame on the right of the editor, with the templates, what the frame says and its layout in one panel. Pick from 20+ presets (bottom bars, dual-logo, and vertical side-strip layouts) or save your own as templates, rendered with real brand logos and colors for Hasselblad, Sony, Canon, Nikon, Leica, Fujifilm, Lumix, Ricoh, Pentax, Sigma, Olympus / OM System, Phase One, DJI, Insta360, GoPro, Apple, Xiaomi, OPPO, vivo, OnePlus, Huawei, Honor and more, plus a clean generic set. Import your own logos (a signature, a studio mark), or give a camera brand or one model a logo of your own. Camera model codes show as product names (DJI FC9184 as DJI Air 3S), and any camera can be renamed. Adaptive light/dark contrast, logos in any color, margins for each side, and export at the original resolution. The canvas can be made from the photo (its own colours, or the photo blurred), held to a ratio (1:1, 4:5, 3:4, 2:3 and 9:16, upright or lying), and the photo given soft corners, a shadow and an inner border with a width for each side. **Camera mockups** show the photo on the screen of one of 75 cameras, the photo's own by its EXIF. **The frame reflows with the photo**: after a crop, a turn, a mirror, new margins, another ratio or another camera it is laid out again from its template, and the words you changed, the logos you moved and what you added stay. A text dragged wholly off the photo into the margin becomes part of the frame
 
 ![Frame — Hasselblad wordmark](docs/assets/en/frame-hasselblad.webp)
 
@@ -184,7 +190,7 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 - 25 built-in style prompts (oil painting, anime, watercolor, ink, concept art, and more)
 - Reference images: add one to four photos whose colours, tones and mood the repaint should take on (colour matching against another photographer's look, or your own earlier edit) while this photo's content stays as it is; also available to agents via the MCP `repaint_asset` tool
 - Side-by-side and stacked before/after comparison
-- In the editor the photo is drawn from the repaint as soon as it is done, with the crop, text, stickers, frame and LUT as they were. Undo takes it back, and the photo's panel lists the original and every version to switch between
+- In the editor the photo is drawn from the repaint as soon as it is done, with the crop, text, stickers, frame and LUT as they were. Undo takes it back, and the original and every version are there to switch between, as pictures in the AI Repaint panel and under the photo's name in the top bar
 - Version history for every repaint
 
 ![AI Repaint — Before & After](docs/assets/en/ai-repaint-compare.webp)
@@ -193,7 +199,8 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 Generate a caption, tags, and a location guess for your photos with your own LLM provider (Anthropic, OpenAI, or any OpenAI-compatible endpoint), or with your ChatGPT Plus or Pro plan instead of an API key. As with AI Repaint, requests go directly from your machine to the API.
 
 - Annotate one photo, a multi-selection, one or more collections, or every un-annotated asset — all as tracked background jobs with live progress
-- Optional auto-annotate on import, of the photos each import adds
+- Asks before every send, naming the service, the number of photos and what it receives; try one photo of a selection first
+- Optional auto-annotate on import, allowed library by library, of the photos each import adds
 - Bilingual tags (English / 中文), with configurable tag count and caption length
 - Hand-edit per-photo tags — remove a wrong one or add your own (with the same tag search)
 - Results power Search & Filter above; HEIC / RAW inputs handled

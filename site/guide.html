@@ -80,17 +80,17 @@
           <ol>
             <li>Create or open a catalog.</li>
             <li>Choose a folder containing a shoot.</li>
-            <li>Let the activity dock finish previews and metadata.</li>
+            <li>Let Background Activity finish previews and metadata.</li>
             <li>Sort, rate, tag, and collect.</li>
           </ol>
           <figure>
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/library-actions.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/en/light/library-actions.webp?v=20261229-sidebar" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
-              src="assets/en/library-actions.webp?v=20261001-window6"
+              src="assets/en/library-actions.webp?v=20261229-sidebar"
               alt="AfterFrame library actions in English"
-              width="3024"
-              height="1898"
+              width="4320"
+              height="2760"
               loading="lazy"
             />
           </picture>
@@ -129,10 +129,14 @@
           <p class="eyebrow">04 / Edit</p>
           <h2>Finish the image where you picked it.</h2>
           <p>
-            Crop, add type, make a collage, add stickers, or use a camera frame.
+            Press E on a photo to open the editor. What is done to the photo is
+            in the strip on the right, what you add to it is in the bar at the
+            bottom, and selecting something opens its panel.
+          </p>
+          <p>
             Save As writes a new file and leaves the original as it is; Overwrite
-            writes the edit back over a JPEG, PNG or WebP. Export at the size you
-            need.
+            writes the edit back over a JPEG, PNG or WebP. Both are in the top bar,
+            with undo, redo, the photo's versions and the export size.
           </p>
           <ul>
             <li><b>Crop:</b> presets, rotation, and flip.</li>
@@ -141,36 +145,43 @@
               placement.
             </li>
             <li>
-              <b>AI Handwriting:</b> calligraphy titles from your own AI key —
-              17 preset styles or your own handwriting sample as reference,
-              recolorable after generation.
+              <b>AI Handwriting:</b> calligraphy titles from your own AI key,
+              asked for in a text's panel — 17 preset styles or your own
+              handwriting sample as reference, recolorable after generation.
             </li>
             <li>
-              <b>Overlays &amp; glow:</b> stackable dimming washes and an
-              outer-glow effect for text and stickers.
+              <b>Shapes &amp; pictures:</b> rectangles, stars, lines, arrows and
+              more, or a picture of your own to crop, grade and round.
             </li>
-            <li><b>Frame:</b> EXIF-aware camera styles and brand marks.</li>
+            <li>
+              <b>Overlays &amp; glow:</b> stackable dimming washes, under Shape,
+              and an outer-glow effect for text and stickers.
+            </li>
+            <li>
+              <b>Frame:</b> EXIF-aware camera styles and brand marks, with the
+              templates, the words and the layout in one panel.
+            </li>
           </ul>
           <figure>
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/editor-handwriting.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/en/light/editor-handwriting.webp?v=20261228-editor" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
-              src="assets/en/editor-handwriting.webp?v=20261001-window6"
+              src="assets/en/editor-handwriting.webp?v=20261228-editor"
               alt="AfterFrame AI handwriting editor in English"
-              width="3024"
-              height="1898"
+              width="4320"
+              height="2760"
               loading="lazy"
             />
           </picture>
           </figure>
           <figure>
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/editor-text-depth.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/en/light/editor-text-depth.webp?v=20261228-editor" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
-              src="assets/en/editor-text-depth.webp?v=20261001-window6"
+              src="assets/en/editor-text-depth.webp?v=20261228-editor"
               alt="AfterFrame depth-aware text editor in English"
-              width="3024"
-              height="1898"
+              width="4320"
+              height="2760"
               loading="lazy"
             />
           </picture>
@@ -199,7 +210,10 @@
           <div class="rows">
             <div>
               <b>AI Repaint</b
-              ><span>Transform an image using a prompt or built-in style.</span>
+              ><span
+                >Transform an image using a prompt or built-in style, under
+                Repaint in the editor.</span
+              >
             </div>
             <div>
               <b>AI Annotation</b
@@ -218,7 +232,7 @@
           </div>
           <figure>
 <picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/ai-repaint.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
+            <source data-theme-light srcset="assets/en/light/ai-repaint.webp?v=20261228-editor" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
               src="assets/en/ai-repaint-compare.webp?v=20261001-window6"
               alt="AfterFrame AI Repaint tools"
@@ -255,7 +269,7 @@
           <pre><code>codex mcp add afterframe --url http://127.0.0.1:41706/mcp</code></pre>
           <p class="muted">
             The service only listens on 127.0.0.1. Agent jobs stay visible and
-            cancellable in the activity dock.
+            cancellable in Background Activity.
           </p>
         </section>
         <section class="end">
