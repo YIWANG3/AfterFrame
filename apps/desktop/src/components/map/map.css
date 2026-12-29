@@ -137,22 +137,21 @@
   color: rgb(var(--text-color) / 0.4);
 }
 
-/* Current-detail switcher (bottom-left): World · Region · City, the active
-   level lit by the stage's data-marker-mode; clicking jumps to that level. */
+/* The switches lie along the top: Apple's logo and Legal link have the bottom
+   left corner and may not be covered. Left, the current detail: World · Region
+   · City, the active level lit by the stage's data-marker-mode; clicking jumps
+   to that level. Right, the satellite pictures. */
 .photo-map-tools {
   position: absolute;
+  top: 10px;
   left: 10px;
-  bottom: 10px;
-  display: flex;
-  gap: 6px;
 }
 
-/* Clear of the Apple Maps logo and its Legal link, in the map's own corner. */
-.photo-map-stage[data-base="apple"] .photo-map-tools { left: 138px; }
+.photo-map-tools--right { left: auto; right: 10px; }
 
 .photo-map-legal {
   position: absolute;
-  left: 64px;
+  left: calc(var(--apple-mark, 0px) + 64px);
   bottom: 4px;
   width: 66px;
   height: 22px;

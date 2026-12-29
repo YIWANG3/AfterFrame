@@ -61,15 +61,23 @@ function register({
       return false;
     }
   });
-  // { x, y, width, height } in CSS px; { west, north, across } in worlds. The
-  // answer is what the map then shows, the same way round.
+  // { x, y, width, height } in CSS px; { west, north, across } in worlds, and
+  // the three parts a view of more than half the world (`wide`) is put together
+  // from. The answer is what the map then shows, the same way round.
   ipcMain.handle("app:native-map-camera", (event, view) => {
     const window = windowOf(event);
     const map = window && maps.get(event.sender.id);
     if (!map || !finite(view?.x, view?.y, view?.width, view?.height, view?.west, view?.north, view?.across)) return null;
     const zoom = window.webContents.getZoomFactor();
+    const parts = Array.isArray(view.parts) && view.parts.length === 3
+      && view.parts.every((part) => finite(part?.x, part?.width, part?.west, part?.across) && part.across > 0)
+      ? view.parts.map(({ x, width, west, across, seen, marked }) => ({
+        x: x * zoom, width: width * zoom, west, across, seen: seen === true, marked: marked === true,
+      }))
+      : [];
     return addon.camera({
       id: map.id, west: view.west, north: view.north, across: view.across,
+      wide: view.wide === true && parts.length > 0, parts,
       x: view.x * zoom, y: view.y * zoom, width: view.width * zoom, height: view.height * zoom,
       visible: view.visible === true, dark: view.dark === true, satellite: view.satellite === true,
     });

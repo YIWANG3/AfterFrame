@@ -48,7 +48,7 @@ test.describe("Apple's map", () => {
   test.afterAll(async () => closeApp(app, userDataDir));
 
   // Where Apple's map should be: under this one, to the pixel, showing the same.
-  async function expectUnderThePage() {
+  async function expectUnderThePage(within = 0.5) {
     await expect.poll(async () => {
       const { native, center: [lng, lat], zoom } = await mapState();
       const box = await window.getByTestId("photo-map").boundingBox();
@@ -61,7 +61,7 @@ test.describe("Apple's map", () => {
         native.across * size - box.width,
         native.x - box.x, native.y - box.y, native.width - box.width, native.height - box.height,
       ];
-      return native.visible && off.every((px) => Math.abs(px) < 0.5) ? "in place" : off.map((px) => px.toFixed(2)).join(" ");
+      return native.visible && off.every((px) => Math.abs(px) < within) ? "in place" : off.map((px) => px.toFixed(2)).join(" ");
     }, { timeout: 10_000 }).toBe("in place");
   }
 
@@ -113,14 +113,45 @@ test.describe("Apple's map", () => {
     await expect.poll(async () => (await mapState()).native.satellite).toBe(false);
   });
 
-  test("the whole world, more than Apple's map shows, is the offline map", async () => {
+  // One of Apple's maps shows half the world at most: World is several.
+  test("the whole world is Apple's map too, all the way out", async () => {
+    await jumpTo(PARIS, 7);
+    await stage().evaluate((element) => {
+      window.__bases = [];
+      new MutationObserver(() => window.__bases.push(element.dataset.base)).observe(element, { attributeFilter: ["data-base"] });
+    });
     await window.getByRole("button", { name: "World", exact: true }).click();
-    await expect(stage()).toHaveAttribute("data-base", "offline", { timeout: 10_000 });
-    expect((await mapPixel())[3]).toBe(255);
-    await expect(window.getByRole("button", { name: "Satellite" })).toHaveCount(0);
-    await window.getByRole("button", { name: "City", exact: true }).click();
-    await expect(stage()).toHaveAttribute("data-base", "apple", { timeout: 10_000 });
+    await expect.poll(async () => (await mapState()).zoom).toBeCloseTo(1.35, 5);
     await expectUnderThePage();
+    const worldParts = async () => (await mapState()).native.parts;
+    await expect.poll(async () => (await worldParts()).map((part) => part.drawn), { timeout: 15_000 }).toEqual([true, true]);
+    const [left, right] = await worldParts();
+    expect(right.x).toBe(left.width);
+    // The seam is where the page's own map has 25 degrees west.
+    expect(right.west).toBeCloseTo(155 / 360, 3);
+    expect(Math.abs(left.north - right.north)).toBeLessThan(0.0005);
+    expect([left.marked, right.marked]).toEqual([true, false]);
+    expect((await mapPixel())[3]).toBe(0);
+    // As far out as it goes, and at the world's lower edge, where Apple's ends a
+    // pixel before the page's.
+    await jumpTo([8, -84], 0);
+    await expectUnderThePage(1.5);
+    expect((await mapState()).zoom).toBeGreaterThanOrEqual(1);
+    await window.getByRole("button", { name: "City", exact: true }).click();
+    await expect.poll(async () => (await worldParts()).length).toBe(1);
+    await expectUnderThePage();
+    expect(await window.evaluate(() => window.__bases)).toEqual([]);
+  });
+
+  test("the switches are in the top corners, clear of Apple's mark and Legal link", async () => {
+    const box = await window.getByTestId("photo-map").boundingBox();
+    const world = await window.getByRole("button", { name: "World", exact: true }).boundingBox();
+    const satellite = await window.getByRole("button", { name: "Satellite" }).boundingBox();
+    for (const button of [world, satellite]) expect(button.y - box.y).toBeLessThan(30);
+    expect(world.x - box.x).toBeLessThan(30);
+    expect(box.x + box.width - satellite.x - satellite.width).toBeLessThan(30);
+    const legal = await window.getByRole("button", { name: "Apple Maps legal notices" }).boundingBox();
+    expect(box.y + box.height - legal.y - legal.height).toBeLessThan(10);
   });
 
   test("without a network the offline map is back, and with one Apple's", async () => {

@@ -3,7 +3,7 @@ import { loadMapCoreData, loadMapDetailData, loadMaplibre } from "./mapData";
 import { createMarkerElement, updateMarkerElement, sortPointsForCover } from "./PhotoClusterMarker";
 import { createAppleBase } from "./appleBase";
 import { createStreetBase } from "./streetBase";
-import { APPLE_LEGAL_URL, OFFLINE_MAX_ZOOM, ONLINE_MAX_ZOOM, STREET_CREDITS } from "./onlineBase";
+import { APPLE_LEGAL_URL, APPLE_MIN_ZOOM, OFFLINE_MAX_ZOOM, ONLINE_MAX_ZOOM, STREET_CREDITS } from "./onlineBase";
 import "./map.css";
 
 const MAX_DOM_MARKERS = 300;
@@ -238,7 +238,7 @@ export default function PhotoMap({
           container: containerRef.current,
           center: [8, 18],
           zoom: 1.35,
-          minZoom: 0.75,
+          minZoom: onlineBase === "apple" ? APPLE_MIN_ZOOM : 0.75,
           maxZoom: OFFLINE_MAX_ZOOM,
           attributionControl: false,
           renderWorldCopies: false,
@@ -810,18 +810,20 @@ export default function PhotoMap({
               </button>
             ))}
           </div>
-          {base === "apple" ? (
-            <div className="photo-map-levels">
-              <button
-                type="button"
-                className="photo-map-level photo-map-level--satellite"
-                aria-pressed={satellite}
-                onClick={() => onSatelliteChange?.(!satellite)}
-              >
-                {onlineLabels?.satellite}
-              </button>
-            </div>
-          ) : null}
+        </div>
+      ) : null}
+      {base === "apple" ? (
+        <div className="photo-map-tools photo-map-tools--right">
+          <div className="photo-map-levels">
+            <button
+              type="button"
+              className="photo-map-level photo-map-level--satellite"
+              aria-pressed={satellite}
+              onClick={() => onSatelliteChange?.(!satellite)}
+            >
+              {onlineLabels?.satellite}
+            </button>
+          </div>
         </div>
       ) : null}
       {base === "apple" ? (

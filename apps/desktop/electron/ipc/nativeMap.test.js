@@ -33,7 +33,7 @@ test("the page's CSS pixels become the window's points at the interface's zoom",
   const { ask, calls } = setup();
   assert.equal(ask("open", { dark: true }), true);
   assert.deepEqual(ask("camera", VIEW), { west: 0.5 });
-  assert.deepEqual(calls.at(-1), ["camera", { id: 1, west: 0.5, north: 0.3, across: 0.01, x: 125, y: 50, width: 1000, height: 500, visible: true, dark: true, satellite: false }]);
+  assert.deepEqual(calls.at(-1), ["camera", { id: 1, west: 0.5, north: 0.3, across: 0.01, wide: false, parts: [], x: 125, y: 50, width: 1000, height: 500, visible: true, dark: true, satellite: false }]);
 });
 
 test("a camera that is not numbers, or without a map open, is not passed on", () => {
@@ -44,6 +44,21 @@ test("a camera that is not numbers, or without a map open, is not passed on", ()
   assert.equal(ask("camera", { ...VIEW, west: NaN }), null);
   assert.equal(ask("camera", undefined), null);
   assert.equal(calls.length, count);
+});
+
+test("the three parts of a wide view go with it, in the window's points", () => {
+  const { ask, calls } = setup();
+  ask("open");
+  const part = { x: 0, width: 400, west: 0, across: 0.4, seen: true, marked: true };
+  const wide = { ...VIEW, wide: true, parts: [part, { ...part, marked: 1 }, { ...part, seen: false, more: 1 }] };
+  const last = () => { const { wide: isWide, parts } = calls.at(-1)[1]; return { isWide, parts }; };
+  ask("camera", wide);
+  const sent = { ...part, width: 500 };
+  assert.deepEqual(last(), { isWide: true, parts: [sent, { ...sent, marked: false }, { ...sent, seen: false }] });
+  for (const parts of ["all", undefined, [part], [part, part, null], [part, part, { ...part, across: 0 }], [part, part, { ...part, x: "1" }]]) {
+    ask("camera", { ...wide, parts });
+    assert.deepEqual(last(), { isWide: false, parts: [] });
+  }
 });
 
 test("the page hears of its own map, until it closes it", () => {

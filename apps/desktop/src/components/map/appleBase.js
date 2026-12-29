@@ -3,7 +3,7 @@
 // leaving a hole in the two backgrounds between it and the window (map.css,
 // data-map-hole). It follows this map's camera on every move.
 import api from "../../api";
-import { appleCanShow, worldView } from "./onlineBase";
+import { appleParts, worldView } from "./onlineBase";
 
 const HOLED = ["#root", ".noise-overlay > .grid > section.bg-app"];
 
@@ -24,8 +24,8 @@ function cutHole(rect) {
   }
 }
 
-// onAvailable(boolean): there is a map to show, at the zooms it has.
-// onShown(boolean): it is what is seen right now.
+// onAvailable(boolean): there is a map to show.
+// onShown(boolean): it is what is seen right now (the drawer is open).
 export function createAppleBase({ map, container, dark, satellite, onAvailable, onShown }) {
   let opened = false, drawn = false, visible = true, gone = false;
   let available = false, shown = false;
@@ -35,29 +35,32 @@ export function createAppleBase({ map, container, dark, satellite, onAvailable, 
     const nowAvailable = opened && drawn && navigator.onLine;
     if (nowAvailable !== available) { available = nowAvailable; onAvailable(available); }
     const rect = container.getBoundingClientRect();
-    const center = map.getCenter();
-    const fits = appleCanShow({ width: rect.width, height: rect.height, lat: center.lat, zoom: map.getZoom() });
-    const nowShown = available && visible && fits;
+    const nowShown = available && visible;
     cutHole(nowShown ? rect : null);
     if (nowShown !== shown) { shown = nowShown; onShown(shown); }
-    return { rect, center, fits };
+    return rect;
   };
 
   // The hole and the camera go together: the page paints the one as the main
   // process moves the other.
   function sync() {
     if (!opened || gone) return;
-    const { rect, center, fits } = settle();
+    const rect = settle();
     const { width, height } = rect;
     if (!width || !height) {
       api.nativeMapCamera({ x: 0, y: 0, width: 0, height: 0, west: 0, north: 0, across: 0, visible: false, dark: dark(), satellite: satellite() });
       return;
     }
+    const { lng, lat } = map.getCenter();
+    const view = worldView({ width, height, lng, lat, zoom: map.getZoom() });
+    const { wide, parts } = appleParts({ width, ...view });
+    // Where the map with Apple's mark begins: the page's link lies over it.
+    container.parentElement?.style.setProperty("--apple-mark", `${wide ? parts.find((part) => part.marked).x : 0}px`);
     Promise.resolve(api.nativeMapCamera({
       x: rect.left, y: rect.top, width, height,
-      ...worldView({ width, height, lng: center.lng, lat: center.lat, zoom: map.getZoom() }),
+      ...view, wide, parts,
       // Drawing under the page before it is let through, so that it is ready.
-      visible: visible && fits && navigator.onLine,
+      visible: visible && navigator.onLine,
       dark: dark(), satellite: satellite(),
     })).then((state) => { last = state; }).catch(() => {});
   }

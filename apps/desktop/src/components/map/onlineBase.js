@@ -32,14 +32,37 @@ export function worldView({ width, height, lng, lat, zoom }) {
   return { west: x - width / 2 / size, north: y - height / 2 / size, across: width / size };
 }
 
-// Apple's flat map never shows more than half the world across, nor anything
-// past its north and south edge. Beyond that it would not lie under the photos,
-// and the offline map, which has the whole world, is shown instead.
-export function appleCanShow({ width, height, lat, zoom }) {
-  if (!(width > 0 && height > 0)) return false;
-  const { north, across } = worldView({ width, height, lng: 0, lat, zoom });
-  const down = (across * height) / width;
-  return across <= 0.5 && north >= 0 && north + down <= 1;
+// Nor does Apple's map draw the world smaller than this zoom's 1024 points.
+export const APPLE_MIN_ZOOM = 1;
+
+// Apple's flat map never shows more than half the world across, whatever its
+// size. A wider view is three of them side by side, cut where no name is: down
+// the Atlantic, and between Australia and the Pacific's islands.
+const EDGES = [-180, -25, 155, 180].map((lng) => (lng + 180) / 360);
+// Room for the Apple Maps mark and its Legal link, which one of them shows.
+const MARK_WIDTH = 110;
+// What is kept of one that is out of the view, for when it comes in.
+const WAITING_WIDTH = 32;
+
+// The three, always: MapKit takes a moment to start drawing one, so they wait,
+// under the map that shows less than half the world (`wide` is false), as they
+// will be when the view gets there. Their x and width are in px of a map of
+// this width, their west and across in worlds.
+export function appleParts({ width, west, across }) {
+  const wide = across > 0.5;
+  const start = wide ? west : Math.min(0.5, Math.max(0, west + across / 2 - 0.25));
+  const span = wide ? across : 0.5;
+  const px = width / span;
+  const parts = EDGES.slice(1).map((to, i) => {
+    let low = Math.max(EDGES[i], start), high = Math.min(to, start + span);
+    const seen = (high - low) * px >= 1;
+    if (!seen && to <= start) [low, high] = [to - WAITING_WIDTH / px, to];
+    else if (!seen) [low, high] = [EDGES[i], EDGES[i] + WAITING_WIDTH / px];
+    return { x: (low - start) * px, width: (high - low) * px, west: low, across: high - low, seen, marked: false };
+  });
+  const seen = parts.filter((part) => part.seen);
+  (seen.find((part) => part.width >= MARK_WIDTH) || seen[0]).marked = true;
+  return { wide, parts };
 }
 
 // ── OpenFreeMap ──

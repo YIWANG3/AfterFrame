@@ -4,6 +4,10 @@
 // photos, the gestures and the camera, and this view only follows that camera.
 // Both draw Web Mercator, so the two line up to the pixel once a move settles.
 //
+// MapKit's flat map never shows more than half the world across. A wider view is
+// put together from three, side by side (onlineBase.js, appleParts). They are
+// there at every zoom, under the one that shows the rest, and come over it.
+//
 // Free for a native app and without a key. Everything here is called on the
 // main thread (Electron's main process).
 #import <AppKit/AppKit.h>
@@ -18,8 +22,14 @@
 // (a live resize): wider than the hole by this much, in place of the desktop,
 // which a transparent window would show there.
 static const CGFloat kBacking = 160;
+// Every map has Apple's mark and its Legal link in the bottom left corner. Of
+// several side by side one shows them; the others reach this much further down,
+// under the page, and theirs is there.
+static const CGFloat kMark = 40;
 
 @interface AFMapView : MKMapView
+@property(nonatomic) BOOL drawn;
+@property(nonatomic) MKMapRect asked;
 @end
 @implementation AFMapView
 // The page owns the pointer.
@@ -37,7 +47,12 @@ static const CGFloat kBacking = 160;
 
 @interface AFMapSession : NSObject <MKMapViewDelegate>
 @property(nonatomic, strong) AFMapBacking *backing;
-@property(nonatomic, strong) AFMapView *map;
+// The first shows up to half the world, the others are its three parts.
+@property(nonatomic, strong) NSArray<AFMapView *> *maps;
+// What is seen, left to right, and which of them has the mark.
+@property(nonatomic, strong) NSArray<AFMapView *> *seen;
+@property(nonatomic, weak) AFMapView *marked;
+@property(nonatomic) CGFloat height;
 @property(nonatomic) BOOL drawn;
 @property(nonatomic) BOOL satellite;
 @property(nonatomic) BOOL dark;
@@ -69,9 +84,22 @@ static void tell(AFMapSession *session, const char *what) {
   napi_close_handle_scope(theEnv, scope);
 }
 
+// What is seen lies over the rest, once it has something to show.
+static void stack(AFMapSession *s) {
+  [CATransaction begin]; [CATransaction setDisableActions:YES];
+  for (AFMapView *map in s.maps) {
+    CGFloat level = map == s.maps.firstObject ? 0 : [s.seen containsObject:map] && map.drawn ? 1 : -1;
+    if (map.layer.zPosition != level) map.layer.zPosition = level;
+  }
+  [CATransaction commit];
+}
+
 @implementation AFMapSession
 - (void)mapViewDidFinishRenderingMap:(MKMapView *)view fullyRendered:(BOOL)full {
   if (!full) return;
+  ((AFMapView *)view).drawn = YES;
+  stack(self);
+  for (AFMapView *each in self.seen) if (!each.drawn) return;
   self.drawn = YES;
   tell(self, "drawn");
 }
@@ -104,20 +132,55 @@ static AFMapSession *find(napi_env env, napi_value arg) {
   return sessions[@((uint32_t)number(env, arg, "id"))];
 }
 
-static void restyle(AFMapSession *s, BOOL dark, BOOL satellite) {
-  if (s.styled && s.dark == dark && s.satellite == satellite) return;
-  s.styled = YES; s.dark = dark; s.satellite = satellite;
-  s.map.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-  CGFloat grey = dark ? 0.16 : 0.95;
-  s.backing.layer.backgroundColor = [NSColor colorWithSRGBRed:grey green:grey blue:grey alpha:1].CGColor;
+static void style(AFMapView *map, BOOL dark, BOOL satellite) {
+  map.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
   if (@available(macOS 13.0, *)) {
     // Flat: the realistic one turns into a globe, which no Mercator map lies on.
-    s.map.preferredConfiguration = satellite
+    map.preferredConfiguration = satellite
       ? [[MKHybridMapConfiguration alloc] initWithElevationStyle:MKMapElevationStyleFlat]
       : [[MKStandardMapConfiguration alloc] initWithElevationStyle:MKMapElevationStyleFlat];
   } else {
-    s.map.mapType = satellite ? MKMapTypeHybrid : MKMapTypeStandard;
+    map.mapType = satellite ? MKMapTypeHybrid : MKMapTypeStandard;
   }
+}
+
+static void restyle(AFMapSession *s, BOOL dark, BOOL satellite) {
+  if (s.styled && s.dark == dark && s.satellite == satellite) return;
+  s.styled = YES; s.dark = dark; s.satellite = satellite;
+  CGFloat grey = dark ? 0.16 : 0.95;
+  s.backing.layer.backgroundColor = [NSColor colorWithSRGBRed:grey green:grey blue:grey alpha:1].CGColor;
+  for (AFMapView *map in s.maps) style(map, dark, satellite);
+}
+
+static AFMapView *newMap() {
+  AFMapView *map = [[AFMapView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+  map.pitchEnabled = NO; map.rotateEnabled = NO;
+  map.showsCompass = NO; map.showsZoomControls = NO; map.showsScale = NO;
+  map.wantsLayer = YES;
+  return map;
+}
+
+// A map redraws a frame after its size changes, and until then its last picture
+// lies in the middle of the new size with grey beside it: lines at the seams all
+// through a zoom. Stretched, that picture fills it.
+static void stretch(CALayer *layer) {
+  if ([layer isKindOfClass:CAMetalLayer.class] && layer.contentsGravity != kCAGravityResize) layer.contentsGravity = kCAGravityResize;
+  for (CALayer *each in layer.sublayers) stretch(each);
+}
+
+// Shows this part of the world (in worlds) in this frame. Asking again for the
+// same to a quarter of a point is not worth a drawing: the parts that wait
+// under a city hardly move.
+static void show(AFMapView *map, NSRect frame, double west, double north, double across, double down) {
+  const double world = MKMapSizeWorld.width;
+  MKMapRect rect = MKMapRectMake(west * world, north * world, across * world, down * world);
+  const double near = across * world / frame.size.width / 4;
+  MKMapRect was = map.asked;
+  if (NSEqualRects(frame, map.frame) && fabs(was.origin.x - rect.origin.x) < near && fabs(was.origin.y - rect.origin.y) < near
+      && fabs(was.size.width - rect.size.width) < near && fabs(was.size.height - rect.size.height) < near) return;
+  if (!NSEqualRects(frame, map.frame)) { map.frame = frame; stretch(map.layer); }
+  map.asked = rect;
+  [map setVisibleMapRect:rect animated:NO];
 }
 
 static napi_value openMap(napi_env env, napi_callback_info info) {
@@ -138,15 +201,18 @@ static napi_value openMap(napi_env env, napi_callback_info info) {
       s = [AFMapSession new];
       s.backing = [[AFMapBacking alloc] initWithFrame:NSZeroRect];
       s.backing.wantsLayer = YES;
-      s.map = [[AFMapView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-      s.map.pitchEnabled = NO; s.map.rotateEnabled = NO;
-      s.map.showsCompass = NO; s.map.showsZoomControls = NO; s.map.showsScale = NO;
-      [s.backing addSubview:s.map];
+      s.backing.layer.masksToBounds = YES;
+      s.maps = @[newMap(), newMap(), newMap(), newMap()];
+      for (AFMapView *map in s.maps) [s.backing addSubview:map];
     }
     s.backing.hidden = YES;
     s.drawn = NO;
-    s.map.delegate = s;
     restyle(s, flag(env, arg, "dark"), flag(env, arg, "satellite"));
+    for (AFMapView *map in s.maps) map.delegate = s;
+    s.maps.firstObject.drawn = NO;
+    s.seen = @[s.maps.firstObject];
+    s.marked = s.maps.firstObject;
+    stack(s);
     // Under the web contents, as Electron puts a window's vibrancy view.
     [parent addSubview:s.backing positioned:NSWindowBelow relativeTo:nil];
     uint32_t identifier = ++nextID;
@@ -158,14 +224,31 @@ static napi_value openMap(napi_env env, napi_callback_info info) {
 static napi_value state(napi_env env, AFMapSession *s) {
   napi_value out; napi_create_object(env, &out);
   const double world = MKMapSizeWorld.width;
-  MKMapRect seen = s.map.visibleMapRect;
-  setNumber(env, out, "west", seen.origin.x / world);
+  AFMapView *first = s.seen.firstObject, *marked = s.marked;
+  MKMapRect seen = marked.visibleMapRect;
+  double across = 0, width = 0; int over = 0;
+  napi_value parts; napi_create_array(env, &parts);
+  for (AFMapView *map in s.seen) {
+    MKMapRect part = map.visibleMapRect;
+    napi_value one; napi_create_object(env, &one);
+    setNumber(env, one, "x", map.frame.origin.x - first.frame.origin.x);
+    setNumber(env, one, "width", map.frame.size.width);
+    setNumber(env, one, "west", part.origin.x / world);
+    setNumber(env, one, "north", part.origin.y / world);
+    setNumber(env, one, "across", part.size.width / world);
+    setBool(env, one, "marked", map == marked);
+    setBool(env, one, "drawn", map.drawn);
+    napi_set_element(env, parts, over++, one);
+    across += part.size.width / world; width += map.frame.size.width;
+  }
+  napi_set_named_property(env, out, "parts", parts);
+  setNumber(env, out, "west", first.visibleMapRect.origin.x / world);
   setNumber(env, out, "north", seen.origin.y / world);
-  setNumber(env, out, "across", seen.size.width / world);
+  setNumber(env, out, "across", across);
   setNumber(env, out, "down", seen.size.height / world);
-  setNumber(env, out, "width", s.map.frame.size.width);
-  setNumber(env, out, "height", s.map.frame.size.height);
-  NSRect inParent = [s.map convertRect:s.map.bounds toView:s.backing.superview];
+  setNumber(env, out, "width", width);
+  setNumber(env, out, "height", s.height);
+  NSRect inParent = [first convertRect:first.bounds toView:s.backing.superview];
   setNumber(env, out, "x", inParent.origin.x);
   setNumber(env, out, "y", s.backing.superview.isFlipped ? inParent.origin.y
     : s.backing.superview.bounds.size.height - NSMaxY(inParent));
@@ -178,8 +261,8 @@ static napi_value state(napi_env env, AFMapSession *s) {
 
 // Where the page's map is (points from the window's top left) and what it
 // shows: its top left corner and its width in worlds (0..1, Web Mercator).
-// Answers with what the view then shows, which is not the same past MapKit's
-// own limits (it never shows more than half the world across).
+// `parts`: the three a view of more than half the world (`wide`) is made of.
+// Answers with what the maps then show.
 static napi_value camera(napi_env env, napi_callback_info info) {
   @autoreleasepool {
     napi_value arg = argument(env, info);
@@ -200,11 +283,38 @@ static napi_value camera(napi_env env, napi_callback_info info) {
       top = fmax(top, fmin(y, 40)); bottom = fmin(bottom, fmax(y + h, window.height - 40));
       NSRect backing = NSMakeRect(left, parent.isFlipped ? top : window.height - bottom, right - left, bottom - top);
       if (!NSEqualRects(backing, s.backing.frame)) s.backing.frame = backing;
-      NSRect frame = NSMakeRect(x - left, y - top, w, h);
-      if (!NSEqualRects(frame, s.map.frame)) s.map.frame = frame;
-      const double world = MKMapSizeWorld.width;
-      [s.map setVisibleMapRect:MKMapRectMake(number(env, arg, "west") * world, number(env, arg, "north") * world,
-                                             across * world, across * h / w * world) animated:NO];
+      s.height = h;
+      const double west = number(env, arg, "west"), north = number(env, arg, "north");
+      const double down = across * h / w;
+      AFMapView *whole = s.maps.firstObject;
+      const bool wide = flag(env, arg, "wide");
+      // Under a wide view it waits, as it will be when the view gets closer.
+      const double half = fmin(0.5, across), tall = half * h / w;
+      show(whole, NSMakeRect(x - left, y - top, w, h), west + (across - half) / 2, north + (down - tall) / 2, half, tall);
+      napi_value parts = property(env, arg, "parts");
+      uint32_t count = 0; napi_get_array_length(env, parts, &count);
+      NSMutableArray<AFMapView *> *seen = [NSMutableArray new];
+      if (!wide) s.marked = whole;
+      // Whole points wide: MapKit places a map of any other width a little off,
+      // and two of them meet without a line between.
+      auto snap = [&](double at) { return x + (at > w - 0.5 && at < w + 0.5 ? std::ceil(w) : std::round(at)); };
+      for (uint32_t i = 0; i < count && i + 1 < s.maps.count; i++) {
+        napi_value part; napi_get_element(env, parts, i, &part);
+        AFMapView *map = s.maps[i + 1];
+        const double from = number(env, part, "x"), size = number(env, part, "width");
+        const double points = size / number(env, part, "across");   // of the whole world, here
+        const double x0 = snap(from), x1 = fmax(x0 + 1, snap(from + size));
+        const double high = fmax(0, fmin(1 - h / points, north + down / 2 - h / points / 2));
+        const bool marked = flag(env, part, "marked");
+        const double below = marked ? 0 : fmax(0, fmin(kMark, (0.999 - high) * points - h));   // MapKit's world ends there
+        show(map, NSMakeRect(x0 - left, y - top, x1 - x0, h + below),
+             number(env, part, "west") + (x0 - x - from) / points, high, fmin(0.5, (x1 - x0) / points), (h + below) / points);
+        if (!wide || !flag(env, part, "seen")) continue;
+        [seen addObject:map];
+        if (marked) s.marked = map;
+      }
+      s.seen = wide ? seen : @[whole];
+      stack(s);
     }
     if (s.backing.hidden == shown) s.backing.hidden = !shown;
     [CATransaction commit];
@@ -220,7 +330,7 @@ static napi_value readState(napi_env env, napi_callback_info info) {
 }
 
 static void stop(AFMapSession *s) {
-  s.map.delegate = nil;
+  for (AFMapView *map in s.maps) map.delegate = nil;
   [s.backing removeFromSuperview];
   [spare addObject:s];
 }
