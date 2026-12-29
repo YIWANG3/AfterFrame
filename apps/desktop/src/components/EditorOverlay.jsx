@@ -1,5 +1,6 @@
 import api from "../api";
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useGraphicsBack } from "../graphicsLoss";
 import { useTranslation } from "react-i18next";
 import { DEFAULT_GEOMETRY, isWash } from "../../shared/editDocument.mjs";
 import { FRAME_ID } from "../../shared/editRecipe.mjs";
@@ -245,6 +246,8 @@ export default function EditorOverlay({
   // api's getPlanCanvas, which the benchmarks read); none in the product.
   const countPlanDraw = testHooks()?.planDrawn;
   // The stage's picture of the photo (PlanCanvas), whichever is mounted, for the test api.
+  // The stage's canvases by it: they are put up anew once all were lost.
+  const graphics = useGraphicsBack();
   const planCanvasRef = useRef(null);
   const editorRootRef = useRef(null);
   const panelRef = useRef(null);
@@ -1997,6 +2000,7 @@ export default function EditorOverlay({
                       in that window, which clips it. */}
                   {framed && (
                     <PlanCanvas
+                      key={graphics}
                       mode="artboard"
                       ref={planCanvasRef}
                       rect={stageRect}
@@ -2034,6 +2038,7 @@ export default function EditorOverlay({
                           raster of the crop where it serves, each in its own part of it. */}
                       {!framed && (
                         <PlanCanvas
+                          key={graphics}
                           mode="photo"
                           ref={planCanvasRef}
                           rect={wholeInWindow}
@@ -2045,6 +2050,7 @@ export default function EditorOverlay({
                       )}
                       {depthMapShown && (
                         <PlanDepthMap
+                          key={graphics}
                           field={depthField}
                           preview={previewSize}
                           orient={orient}
@@ -2076,8 +2082,9 @@ export default function EditorOverlay({
                   }}
                 >
                   {/* The whole photo, turned: what Crop and the cut-out and repaint pages take hold of. */}
-                  {cropSubject ? <CropPicture picture={cropSubject.shown} rect={wholeBox} hit={photoHit} /> : (
+                  {cropSubject ? <CropPicture key={graphics} picture={cropSubject.shown} rect={wholeBox} hit={photoHit} /> : (
                     <PlanCanvas
+                      key={graphics}
                       mode="photo"
                       ref={planCanvasRef}
                       rect={wholeBox}
@@ -2092,6 +2099,7 @@ export default function EditorOverlay({
                       turn: pixel-aligned with it at any zoom. */}
                   {depthMapShown && (
                     <PlanDepthMap
+                      key={graphics}
                       field={depthField}
                       preview={previewSize}
                       orient={orient}
@@ -2202,6 +2210,7 @@ export default function EditorOverlay({
                     <SplitSoft soft={splitPicture.soft} box={splitBox} />
                   ) : (
                     <PlanCanvas
+                      key={graphics}
                       mode="artboard"
                       rect={splitBox}
                       contentRect={splitPhotoRectOf(editLayout, splitBox)}
@@ -2212,7 +2221,7 @@ export default function EditorOverlay({
                   )}
                 </div>
               )}
-              {mode === "split" && splitBox && <SplitPicture picture={splitPicture} box={splitBox} />}
+              {mode === "split" && splitBox && <SplitPicture key={graphics} picture={splitPicture} box={splitBox} />}
               {mode === "split" && splitTool.rectPx && (
                 <SplitOverlay
                   rect={splitTool.rectPx}

@@ -40,6 +40,7 @@
 import api from "../../../api";
 import { exportOptions, saveTarget } from "../../../exports/presets";
 import { useRef, useState } from "react";
+import { GraphicsLost, graphicsBack } from "../../../graphicsLoss";
 import { confirm } from "../../confirm";
 import { copyPathOf } from "../copyName";
 import { flattenedPart, onFlattened } from "../doc/flattened";
@@ -279,7 +280,8 @@ export function useEditorSave({
       const said = error instanceof OverwriteRefused ? t(`overlay.overwriteRefused.${error.reason}`)
         : error instanceof LayerTooLarge ? t(kind === "saveAs" ? "overlay.layerTooLarge" : "overlay.layerTooLargeFullSize")
           // The one save that asks for no place to write to.
-          : kind === "version" && isNotWritable(error) ? t("newVersion.notWritable") : null;
+          : kind === "version" && isNotWritable(error) ? t("newVersion.notWritable")
+            : error instanceof GraphicsLost ? t("overlay.graphicsLost") : null;
       say(t("overlay.saveFailed"), said || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
     } finally {
       busyRef.current = false;
@@ -300,8 +302,18 @@ export function useEditorSave({
   const executeSave = (savePath, options) => save("saveAs", async () => {
     // Of the edit as it is once that has come, not as it was pressed on.
     if (!(await ready(original.stay))) return;
-    const edit = takeEdit();
-    const saved = await original.using(usingPicture(edit, writeDocument(edit, savePath, { options })));
+    const written = () => {
+      const edit = takeEdit();
+      return original.using(usingPicture(edit, writeDocument(edit, savePath, { options })));
+    };
+    // Once more where the canvases were lost while it was drawn (graphicsLoss.js): nothing was
+    // written, and what it is drawn with is made again by then.
+    const saved = await written().catch(async (error) => {
+      if (!(error instanceof GraphicsLost)) throw error;
+      await graphicsBack();
+      if (!(await ready(original.stay))) throw error;
+      return written();
+    });
     await joinFolderRef.current?.([saved?.assetId]);
     saySmaller(saved);
     onSaveComplete?.(saved?.path ?? savePath, saveNotice(saved, t));

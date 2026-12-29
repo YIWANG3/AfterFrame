@@ -9,6 +9,7 @@
 // replaced makes another: on the stage the one there was is shown until that has come.
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { onGraphicsBack } from "../../../graphicsLoss";
 import { lutOf } from "../doc/canvasCommands";
 import { areaOf, isEmpty, meet, wholePx } from "./areas";
 import { releaseCanvasImage } from "./canvasHelpers";
@@ -69,7 +70,10 @@ const STAGE_EDGE = 2048;
 const KEPT = 3;
 
 let grader = null; // (canvas, id, { full }) → Promise of a canvas of its own, graded in full
-let versionOf = () => null;
+let fileVersionOf = () => null;
+// A grade made before the canvases were lost (graphicsLoss.js) is blank: of another version.
+let losses = 0;
+const versionOf = (id) => (losses ? `${fileVersionOf(id)}#${losses}` : fileVersionOf(id));
 // The picture → { luts, holders }. luts: a Map, a LUT's id → { version, stage, file, last }, the
 // last asked for last: its grades by that version of the LUT's file, each { version, canvas, made },
 // and the canvas of the version before until one of them is there. holders: the EditedPictures of it
@@ -81,7 +85,7 @@ const grades = new WeakMap();
  *  grade by another is made again. */
 export function gradePicturesWith(grade, { versionOf: version = () => null } = {}) {
   grader = grade;
-  versionOf = version;
+  fileVersionOf = version;
 }
 
 /** Which version of its file a picture is graded by with this LUT. */
@@ -95,6 +99,10 @@ export function lutsReplaced() {
   replacedCount += 1;
   for (const listener of [...listeners]) listener();
 }
+onGraphicsBack(() => {
+  losses += 1;
+  lutsReplaced();
+});
 const stateOf = (id) => `${versionOf(id)}|${replacedCount}`;
 export function onLutsReplaced(listener) {
   listeners.add(listener);

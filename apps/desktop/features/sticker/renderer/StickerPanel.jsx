@@ -10,6 +10,7 @@ import { sameLut } from "../../../src/components/editor/doc/same";
 import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
 import { cutoutPixels } from "./cutoutLayer";
 import StickerLibrary from "./StickerLibrary";
+import { useGraphicsBack } from "../../../src/graphicsLoss";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
@@ -450,6 +451,7 @@ function OutlinePreview({ src, width, color }) {
   const canvasRef = useRef(null);
   const [loaded, setLoaded] = useState(null);
   const [side, setSide] = useState(0);
+  const graphics = useGraphicsBack(); // drawn again where it was lost
   const picture = loaded?.src === src ? loaded.image : null;
 
   useEffect(() => {
@@ -470,7 +472,7 @@ function OutlinePreview({ src, width, color }) {
     const canvas = canvasRef.current;
     if (!picture || !(side > 0) || typeof canvas?.getContext !== "function") return;
     drawOutlinePreview(canvas, picture, { width, color, side, dpr: window.devicePixelRatio || 1 });
-  }, [picture, side, width, color]);
+  }, [picture, side, width, color, graphics]);
 
   return <canvas ref={canvasRef} data-outline-preview="" className="block h-full w-full" />;
 }

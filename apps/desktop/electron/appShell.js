@@ -2,11 +2,12 @@
 // hands us through open-file (dock drop / Finder "Open With"). Extracted from
 // main.js (review 2026-09-16 §2). Everything renderer-facing here is a
 // webContents.send to a channel preload.js subscribes to.
-//   BrowserWindow, Menu   electron
+//   app, BrowserWindow, Menu   electron
 //   makeT                 i18n — the menu follows the app language
 //   getLocale             current locale (main owns it; see main.js applyLocale)
 //   devServerUrl          VITE_DEV_SERVER_URL in dev, undefined when packaged
 //   preloadPath / indexHtml   what the window loads
+//   isSomebodyHere        () => whether somebody is at the computer (stuckGraphics.js)
 //   screen, nativeTheme   electron (the window fits the work area; Windows
 //                         paints its first frame in the theme's colour)
 //   platform              process.platform (a parameter so tests can pick)
@@ -16,6 +17,7 @@
 
 const { windowChromeOptions, WIN_SYMBOL_COLOR } = require("./windowChrome");
 const { splitsImport } = require("./importDialog");
+const { watchStuckGraphics } = require("./stuckGraphics");
 const { menuAccelerator } = require("../shared/shortcuts.mjs");
 
 // Menu roles that only mean something on macOS; elsewhere they are omitted.
@@ -39,8 +41,8 @@ function isReloadOf(currentUrl, targetUrl) {
 }
 
 function createAppShell({
-  BrowserWindow, Menu, makeT, getLocale, devServerUrl, preloadPath, indexHtml,
-  screen, nativeTheme, platform = process.platform, getShortcuts = () => ({}),
+  app, BrowserWindow, Menu, makeT, getLocale, devServerUrl, preloadPath, indexHtml,
+  screen, nativeTheme, isSomebodyHere, platform = process.platform, getShortcuts = () => ({}),
   stepUiScale = () => {}, getRecentCatalogs = () => [],
 }) {
   const anyWindow = () => BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
@@ -104,6 +106,7 @@ function createAppShell({
     // timer of its own fires) leaves nothing else in the log.
     window.webContents.on("unresponsive", () => console.error("[renderer:unresponsive]"));
     window.webContents.on("responsive", () => console.log("[renderer:responsive]"));
+    watchStuckGraphics(window, { app, isSomebodyHere });
     window.webContents.on("render-process-gone", (_event, details) => {
       console.error("[renderer:gone]", details);
     });

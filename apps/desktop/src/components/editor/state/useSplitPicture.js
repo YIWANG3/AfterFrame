@@ -179,7 +179,8 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
   atHandRef.current = { roi, decodeBlock };
 
   // The pictures made of this photo, sharp and plain or cut and graded, and the blocks being
-  // decoded: one store a photo opened, made and cleared by the same effect.
+  // decoded: one store a photo opened, and a preview of it (as useRoiRaster's), made and
+  // cleared by the same effect.
   const storeRef = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
@@ -189,7 +190,7 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       if (storeRef.current === held) storeRef.current = null;
       held.store.clear();
     };
-  }, [open, source]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, source, preview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The document but for its slices, as the same object while that is the same.
   const bareRef = useRef(null);

@@ -19,6 +19,7 @@
 import { useRef, useState } from "react";
 import api from "../../../api";
 import { testHooks } from "../../../testHooks";
+import { GraphicsLost } from "../../../graphicsLoss";
 import { exportDirectory, exportName, exportOptions } from "../../../exports/presets";
 import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
@@ -159,7 +160,9 @@ export function useSplitExport({
         // None of the panels was written (saveDocument draws the artboard once, first). The
         // slices are of the photo's own size, or as large as a canvas draws where that is past
         // it: there is no smaller size to save them at, so only the layer can be made smaller.
-        message: error instanceof LayerTooLarge ? t("overlay.layerTooLargeFullSize") : error instanceof Error ? error.message : String(error),
+        message: error instanceof LayerTooLarge ? t("overlay.layerTooLargeFullSize")
+          : error instanceof GraphicsLost ? t("overlay.graphicsLost")
+            : error instanceof Error ? error.message : String(error),
         ttl: 20_000,
       });
       return null;
