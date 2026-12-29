@@ -251,6 +251,8 @@
     "dropKeepSubfolders": "按子文件夹分组"
   },
   "sidebar": {
+    "hide": "隐藏侧栏",
+    "show": "显示侧栏",
     "open": "打开侧栏",
     "reorderHint": "拖拽排序 · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "选择“自定义顺序”后可拖拽排序",

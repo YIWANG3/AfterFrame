@@ -31,6 +31,8 @@ import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
 import Sidebar from "./components/Sidebar";
+import SidebarToggle from "./components/SidebarToggle";
+import { useSidebarPanes } from "./components/sidebarSlide";
 import Toolbar, { DISPLAY_MODE_KEYS } from "./components/Toolbar";
 import Gallery from "./components/Gallery";
 import Inspector from "./components/Inspector";
@@ -1206,13 +1208,20 @@ export default function App() {
   // On a small screen there is no room beside the gallery for it either.
   const inspectorHidden = compact || viewMode === "folders" || viewMode === "tags" || viewMode === "stats";
   const layoutStyle = {
-    gridTemplateColumns: compact ? "minmax(0, 1fr)" : [
-      `${workspace.sidebarWidth}px`,
+    // Beside a sidebar the columns are sidebarSlide.js's to write.
+    ...(compact ? { gridTemplateColumns: "minmax(0, 1fr)" } : null),
+    gridTemplateRows: "minmax(0, 1fr)",
+    "--sidebar": `${workspace.sidebarWidth}px`,
+  };
+  const panesRef = useRef(null);
+  useSidebarPanes(panesRef, {
+    width: workspace.sidebarWidth,
+    columns: compact ? null : (sidebar) => [
+      `${sidebar}px`,
       "minmax(0, 1fr)",
       ...(inspectorHidden ? [] : [`${workspace.inspectorWidth}px`]),
     ].join(" "),
-    gridTemplateRows: "minmax(0, 1fr)",
-  };
+  });
 
   function openLightboxForItem(assetId) {
     if (!assetId) return;
@@ -2054,7 +2063,7 @@ export default function App() {
           onSkip={() => setSetupComplete(true)}
         />
       ) : (
-      <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
+      <div ref={panesRef} className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
         {compact ? (
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
         ) : null}
@@ -2513,11 +2522,12 @@ export default function App() {
           <Inspector {...inspectorProps} />
         )}
 
+        {!compact && <SidebarToggle />}
         {!compact && (
           <div
             data-value={workspace.sidebarWidth}
             onMouseDown={resizeSidebar}
-            className="pane-resize-handle absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
+            className="pane-resize-handle sidebar-resize absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
             style={{ left: `${workspace.sidebarWidth}px` }}
           />
         )}

@@ -274,6 +274,8 @@
     "dropKeepSubfolders": "Group by Subfolder"
   },
   "sidebar": {
+    "hide": "Hide Sidebar",
+    "show": "Show Sidebar",
     "open": "Open sidebar",
     "reorderHint": "Drag to reorder · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "Choose Custom order to drag collections",

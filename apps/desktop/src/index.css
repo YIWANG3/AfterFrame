@@ -466,6 +466,26 @@ select {
   border: none; background: var(--pane);
 }
 .noise-overlay > .grid > div.bg-chrome { background: transparent; }
+/* 收起侧栏(sidebarSlide.js):列宽逐帧收到 0,侧栏宽度不变、贴着这一列的右边,所以整块从窗口左边滑出去。
+   开关按钮和工具栏让出的位置只有两端写在这里,中间由 JS 逐帧插值:
+   macOS 窗口里按钮在侧栏右上角,收起后挨着红绿灯;没有红绿灯的窗口(全屏、Windows、网页)按钮一直是工具栏的第一个 */
+.noise-overlay > .grid[data-sidebar] {
+  --lead-shown: 52px; --lead-hidden: 52px;
+  --toggle-shown: calc(var(--sidebar) + 20px); --toggle-hidden: 20px;
+}
+html.electron.platform-darwin:not(.fs) .noise-overlay > .grid[data-sidebar] {
+  --lead-shown: 12px; --lead-hidden: calc(88 * var(--pt) + 32px);
+  --toggle-shown: calc(var(--sidebar) - 46px); --toggle-hidden: calc(88 * var(--pt));
+}
+.noise-overlay > .grid[data-sidebar] > aside.border-r { width: calc(var(--sidebar) - 8px); justify-self: end; }
+.noise-overlay > .grid[data-sidebar="hidden"]:not([data-sliding]) > aside.border-r { visibility: hidden; }
+.noise-overlay > .grid[data-sidebar] > section.bg-app .app-toolbar { padding-left: var(--lead-shown); }
+.noise-overlay > .grid[data-sidebar="hidden"] > section.bg-app .app-toolbar { padding-left: var(--lead-hidden); }
+.sidebar-toggle { top: 17px; transform: translateX(var(--toggle-shown)); }
+.grid[data-sidebar="hidden"] > .sidebar-toggle { transform: translateX(var(--toggle-hidden)); }
+.grid[data-sidebar="hidden"] > .sidebar-resize { display: none; }
+.sidebar-toggle > button { height: 34px; width: 34px; min-width: 34px; border-radius: 999px; }
+[data-sliding] [data-gallery-item] > div { transition: none; }
 /* Keep the full-height hit area, revealing the divider only during resizing. */
 .pane-resize-handle { -webkit-app-region: no-drag; }
 .pane-resize-handle::before {
