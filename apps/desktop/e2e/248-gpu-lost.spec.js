@@ -90,14 +90,20 @@ const EDITS = {
     await ctx.window.evaluate(() => window.__afterframeTest.setView({ zoom: 6 }));
     await sharpRaster();
   },
+  "Split open": async () => {
+    await insertText(ctx.window, "Graphics lost");
+    await openTool(ctx.window, "split");
+    await splitDrawn();
+  },
 };
+const splitDrawn = () => expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getSplitState()?.picture?.status), { timeout: 15_000 }).toBe("ready");
 const sharpRaster = () => expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getRoi().shown), { timeout: 15_000 }).toBe(true);
 
 for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process ends with ${name}: the stage and the file are as they were`, async ({}, testInfo) => {
   await openEditorOn(ctx.window, photo);
   await pickTool(ctx.window, "none");
   await edit();
-  await pickTool(ctx.window, "none");
+  if (name !== "Split open") await pickTool(ctx.window, "none");
   await rendered();
   await ctx.window.waitForTimeout(800);
   const [stageBefore, fileBefore] = [await stage(testInfo.outputPath("stage-before.png")), await saved("before.png")];
@@ -107,6 +113,7 @@ for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process end
   await expect.poll(() => gpuPid(ctx.app), { timeout: 15_000 }).toBeTruthy();
   await rendered();
   if (name.includes("zoomed")) await sharpRaster();
+  if (name === "Split open") await splitDrawn();
   await ctx.window.waitForTimeout(1500);
   const [stageAfter, fileAfter] = [await stage(testInfo.outputPath("stage-after.png")), await saved("after.png")];
   const said = { stage: apart(stageBefore, stageAfter), file: apart(fileBefore, fileAfter) };
