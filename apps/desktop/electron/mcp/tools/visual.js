@@ -67,6 +67,9 @@ module.exports = (ctx) => {
         requireCatalog();
         if (!deps.startVisualTask) throw new Error("Look-alike indexing unavailable.");
         const status = await deps.startVisualTask({ force: args.force === true });
+        if (status.paused) {
+          return { job_id: status.jobId, status: "paused", missing: status.missing || 0, note: "Paused by the user. resume_job goes on with it." };
+        }
         // Nothing to do comes back as the last job's snapshot, not running.
         const jobId = status.running ? status.jobId : null;
         if (jobId) deps.broadcastCatalogChanged?.("jobs", { jobId, jobType: "visual" });

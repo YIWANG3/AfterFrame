@@ -280,10 +280,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const onSemanticStarted = ({ detail }) => {
       pokeJobs({ jobId: detail.jobId, jobType: "semantic" });
     };
+    // Settings ▸ Photo Analysis, which says the type.
+    const onAnalysisStarted = ({ detail }) => pokeJobs(detail);
+    window.addEventListener("analysis:started", onAnalysisStarted);
     window.addEventListener("semantic:started", onSemanticStarted);
     window.addEventListener("people-index:started", onPeopleIndexStarted);
     window.addEventListener("colors:started", onColorsStarted);
     return () => {
+      window.removeEventListener("analysis:started", onAnalysisStarted);
       window.removeEventListener("semantic:started", onSemanticStarted);
       window.removeEventListener("people-index:started", onPeopleIndexStarted);
       window.removeEventListener("colors:started", onColorsStarted);

@@ -45,7 +45,11 @@ const rect = () => photo().evaluate((image) => {
 const photoAt = (x, y) => w().evaluate(([px, py]) => document.elementsFromPoint(px, py)
   .some((el) => el.matches("[data-lightbox-layer='preview']")), [x, y]);
 const nextFrame = () => w().evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-const loaded = () => expect.poll(() => photo().evaluate((image) => image.complete && image.naturalWidth > 0 && !!image.style.width)).toBe(true);
+// Its picture is in, and it is where it stays: a page turned in the test before
+// may still be sliding it there (stripMotion.js moves the layers by `translate`
+// and clears it at rest).
+const loaded = () => expect.poll(() => photo().evaluate((image) => image.complete && image.naturalWidth > 0 && !!image.style.width
+  && !image.closest("[data-lightbox-viewport]").querySelector("[style*='translate:']"))).toBe(true);
 const setPinned = async (on) => {
   if ((await pin().getAttribute("aria-pressed")) === String(on)) return;
   await clickLightboxControl(w(), pin());

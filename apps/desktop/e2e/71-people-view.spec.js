@@ -53,17 +53,16 @@ test.describe("with the built-in face model", () => {
 
   test("Settings shows the built-in model as active and not removable", async () => {
     await ctx.window.keyboard.press("ControlOrMeta+,");
-    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
-    await expect(ctx.window.getByText(/Built into AfterFrame · 125 MB/)).toBeVisible();
-    await expect(ctx.window.getByRole("button", { name: /Download/ })).toHaveCount(0);
-    await ctx.window.getByRole("button", { name: "Manage models" }).click();
-    await expect(ctx.window.getByText("Installed models", { exact: true })).toBeHidden();
-    await ctx.window.getByTestId("face-model").getByRole("button", { name: /Face recognition/ }).click();
-    await expect(ctx.window.getByText("Installed models", { exact: true })).toBeVisible();
+    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
+    const face = ctx.window.getByTestId("face-model");
+    await expect(face).toContainText(/ArcFace R100.* · 125 MB/);
+    await expect(face.getByText("Built in", { exact: true })).toBeVisible();
+    await expect(face.getByRole("button", { name: /Download/ })).toHaveCount(0);
+    await face.getByRole("button", { name: /Face recognition/ }).click();
+    await expect(face.getByRole("button", { name: "Choose model…" })).toBeVisible();
+    // The only model there is: the row itself, not a list of one under it.
+    await expect(ctx.window.getByText("Installed models", { exact: true })).toHaveCount(0);
     await expect(ctx.window.getByTitle("Remove model")).toHaveCount(0);
-    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
-    const autoIndex = ctx.window.getByText("Analyze people and pets after import", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
-    await expect(autoIndex).toBeEnabled();
+    await expect(ctx.window.getByRole("switch", { name: "Analyze after import" })).toBeEnabled();
   });
 });

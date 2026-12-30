@@ -112,7 +112,7 @@ module.exports = (ctx) => {
         "Run face recognition over the library (or specific assets) using the app's local Core ML model, " +
         "and pet recognition (cats and dogs) in the same pass when enabled with a pet model installed. " +
         "Fully offline. Long-running: returns a job_id — poll get_job_status. Fails with guidance when no " +
-        "face model is installed (the user sets one up in Settings → Local Models).",
+        "face model is installed (the user sets one up in Settings → Photo Analysis).",
       inputSchema: {
         type: "object",
         properties: {

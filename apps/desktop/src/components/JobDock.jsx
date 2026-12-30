@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { JOB_META, isCancellable, jobLine } from "./ActivityCenter";
 import { Activity, Pause, Play } from "lucide-react";
 import { Z } from "../ui";
+import { PAUSABLE_JOBS } from "../../shared/jobs.mjs";
 
 // `inline` skips the fixed positioning so the dock can live inside a shared
 // bottom-corner container (alongside the ToastStack) without overlapping it.
@@ -24,7 +25,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
         const Icon = meta.icon;
         const cancelling = !!job.cancel_requested;
         const isImport = job.jobType === "import";
-        const pausable = ["people_index", "local_ocr", "semantic"].includes(job.jobType) && !cancelling;
+        const pausable = PAUSABLE_JOBS.has(job.jobType) && !cancelling;
         const paused = job.status === "paused";
         return (
           <div

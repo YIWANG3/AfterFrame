@@ -186,6 +186,8 @@ export const CORE_IPC_METHODS = [
   ["startVisualAnalysis", "workspace:visual-start", 1],
   ["find", "workspace:find", 1],
   ["warmFind", "workspace:warm-find", 0],
+  ["getAnalysisStatus", "workspace:analysis-status", 0],
+  ["setTextAutoOnImport", "workspace:set-text-auto", 1],
   ["findSimilar", "workspace:find-similar", 1],
   ["searchReference", "workspace:search-reference", 1],
   ["cancelReference", "workspace:cancel-reference", 1],

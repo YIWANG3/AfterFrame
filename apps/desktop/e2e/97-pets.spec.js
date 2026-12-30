@@ -2,7 +2,7 @@
 // renamed People & Pets, pet tiles with a paw and an All / People / Pets
 // switch, a named pet opening its photos, corrections that never mix species,
 // the Person or pet filter's faces / cats / dogs rows, the Inspector listing
-// a photo's pet, the Recognize pets
+// a photo's pet, the Pet recognition
 // setting (off by default, with the built-in model ready), and the one-time
 // prompt for a library analyzed before pets once pets are on.
 //
@@ -193,30 +193,24 @@ test("while pets are off, the wall doesn't offer to analyze them", async () => {
   await expect(ctx.window.getByTestId("pets-prompt")).toHaveCount(0);
 });
 
-test("Recognize pets is off by default with the built-in pet model ready, and stays on once turned on", async () => {
+test("Pet recognition is off by default with the built-in pet model ready, and stays on once turned on", async () => {
+  const pet = ctx.window.getByTestId("pet-model");
+  const toggle = pet.getByRole("switch", { name: "Pet recognition" });
   const openTab = async () => {
     await ctx.window.keyboard.press("ControlOrMeta+,");
-    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
+    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
   };
-  const toggle = () => ctx.window.getByText("Recognize pets", { exact: true })
-    .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
   await openTab();
-  await expect(ctx.window.getByText("Pet model", { exact: true })).toBeVisible();
-  await expect(toggle()).toBeVisible();
-  await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeHidden();
-  await ctx.window.getByRole("button", { name: "Manage models" }).click();
-  const pet = ctx.window.getByTestId("pet-model");
-  await expect(pet.getByText("DINOv2 Small · Core ML", { exact: true })).toBeHidden();
+  await expect(pet).toContainText("DINOv2 Small · Core ML");
   await pet.getByRole("button", { name: /Pet recognition/ }).click();
-  await expect(pet.getByText("DINOv2 Small · Core ML", { exact: true })).toBeVisible();
+  await expect(pet.getByRole("button", { name: "Choose model…" })).toBeVisible();
   await expect(pet.getByRole("button", { name: /download|remove/i })).toHaveCount(0);
-  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
-  await expect(toggle()).toHaveAttribute("aria-checked", "false");
-  await toggle().click();
-  await expect(toggle()).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await ctx.window.keyboard.press("Escape");
   await openTab();
-  await expect(toggle()).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await ctx.window.keyboard.press("Escape");
 });
 

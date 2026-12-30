@@ -131,6 +131,14 @@ def list_assets_missing_visual(
     return connection.execute(sql, params).fetchall()
 
 
+def visual_source(connection: sqlite3.Connection, asset_id: str) -> sqlite3.Row | None:
+    """The kind and the preview of a photo the job has on its list."""
+    row: sqlite3.Row | None = connection.execute(
+        f"SELECT assets.asset_type, preview_entries.relative_path {_WITH_PREVIEW} AND assets.asset_id = ?", (asset_id,)
+    ).fetchone()
+    return row
+
+
 def visual_status(connection: sqlite3.Connection, *, embedding_model: str | None = None) -> dict[str, int]:
     hashed = connection.execute("SELECT COUNT(*) FROM asset_visual WHERE phash IS NOT NULL").fetchone()[0]
     embedded = connection.execute("SELECT COUNT(*) FROM asset_visual WHERE embedding IS NOT NULL").fetchone()[0]
@@ -139,6 +147,15 @@ def visual_status(connection: sqlite3.Connection, *, embedding_model: str | None
     ).fetchone()[0]
     groups = connection.execute("SELECT COUNT(DISTINCT dup_group) FROM asset_visual WHERE dup_group IS NOT NULL").fetchone()[0]
     return {"hashed": int(hashed), "embedded": int(embedded), "missing": int(missing), "duplicate_groups": int(groups)}
+
+
+def visual_progress(connection: sqlite3.Connection, *, embedding_model: str | None = None) -> dict[str, int]:
+    """Of the photos with a preview, how many the job has nothing left to do for."""
+    total = connection.execute(f"SELECT COUNT(*) {_WITH_PREVIEW}").fetchone()[0]
+    missing = connection.execute(
+        f"SELECT COUNT(*) {_WITH_PREVIEW}{_missing_clause(embedding_model)}", _missing_params(embedding_model)
+    ).fetchone()[0]
+    return {"done": int(total) - int(missing), "total": int(total)}
 
 
 class VisualIndex:

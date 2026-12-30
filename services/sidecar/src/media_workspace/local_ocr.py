@@ -15,6 +15,7 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
+from .db.analysis import list_assets_for_text
 from .db.browse import browse_collection
 from .file_types import is_raw_file
 from .local_image_job import run_local_image_job
@@ -130,6 +131,8 @@ def _one(connection: sqlite3.Connection, asset_id: str, get_reader: Callable[[],
 
 
 def _targets(connection: sqlite3.Connection, payload: dict) -> list[str]:
+    if "asset_ids" not in payload and (payload.get("library") or payload.get("import_job_ids")):
+        return list_assets_for_text(connection, force=bool(payload.get("force")), import_job_ids=payload.get("import_job_ids"))
     if payload.get("collection_id"):
         rows = browse_collection(connection, payload["collection_id"], limit=-1, ids_only=True,
                                  include_descendants=bool(payload.get("include_descendants")))
@@ -138,6 +141,8 @@ def _targets(connection: sqlite3.Connection, payload: dict) -> list[str]:
 
 
 def run_local_ocr_job(connection: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+    """A selection, a collection, the photos some imports added, or the whole
+    library (Settings ▸ Photo Analysis): see _targets."""
     get_reader = cache(_reader)
     return run_local_image_job(connection, job_id, "local_ocr", _targets,
                                lambda asset_id, force: _one(connection, asset_id, get_reader, force))

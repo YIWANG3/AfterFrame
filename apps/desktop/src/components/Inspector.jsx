@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
-import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, MapPinOff, Pencil, ScanSearch, Unlink, RefreshCw } from "lucide-react";
+import { Star, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, MapPinOff, Pencil, ScanSearch, Unlink, RefreshCw } from "lucide-react";
 import { FlagOff } from "../ui/washedIcons";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
@@ -123,7 +123,7 @@ function PaletteStrip({ colors, onPick }) {
   if (!Array.isArray(colors) || colors.length === 0) return null;
   return (
     <div className="mb-4 flex justify-center">
-      <div className="flex items-start gap-1 rounded-2xl bg-app/70 px-2 pb-1 pt-1.5" data-testid="inspector-palette">
+      <div className="flex items-center gap-1 rounded-full bg-app/70 px-2 py-1.5" data-testid="inspector-palette">
         {colors.map((swatch) => (
           <button
             key={swatch.hex}
@@ -131,14 +131,9 @@ function PaletteStrip({ colors, onPick }) {
             title={t("colors.swatch", { hex: swatch.hex.toUpperCase(), share: Math.round((swatch.share || 0) * 100) })}
             onClick={() => onPick?.(swatch.hex)}
             data-swatch={swatch.hex}
-            className="group flex w-6 flex-col items-center gap-0.5"
-          >
-            <span
-              style={{ background: swatch.hex }}
-              className="h-5 w-5 rounded-full border border-white/15 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] transition-transform group-hover:scale-110"
-            />
-            <span className="text-[9px] leading-none tabular-nums text-muted2">{Math.round((swatch.share || 0) * 100)}</span>
-          </button>
+            style={{ background: swatch.hex }}
+            className="h-5 w-5 rounded-full transition-transform hover:scale-110"
+          />
         ))}
       </div>
     </div>
@@ -639,28 +634,6 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     </Section>
   );
 
-  const duplicatesSection = detail.duplicates?.length > 0 ? (
-    <Section title={t("sections.duplicates")}>
-      <div className="mt-1 space-y-1.5">
-        {detail.duplicates.map((dup) => (
-          <button
-            key={dup.asset_id}
-            type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
-            onClick={() => void api.revealPath(dup.image_path)}
-            title={t("reveal")}
-          >
-            <Copy className="h-3 w-3 shrink-0 text-muted2" />
-            <div className="min-w-0 flex-1 select-text">
-              <div className="truncate text-[12px] text-text">{dup.stem}</div>
-              <div className="truncate text-[10px] text-muted">{escapePathLabel(dup.image_path)}</div>
-            </div>
-          </button>
-        ))}
-      </div>
-    </Section>
-  ) : null;
-
   return (
     <aside
       className={`flex h-full flex-col overflow-hidden border-l ${lightbox ? "border-transparent" : "border-border/40 bg-chrome"}`}
@@ -788,7 +761,6 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
               {exposureSection}
               {datesSection}
               {locationSection}
-              {duplicatesSection}
             </>
           )}
 

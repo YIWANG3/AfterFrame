@@ -60,7 +60,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, JPEG XL (on macOS 14 and later), 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
 - Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place and can be cancelled
 - **Room on the disk**: imports and background jobs pause when the catalog's drive is nearly full and go on once space is freed, and saves and exports check the destination first. Settings → Library → Cache & storage shows what a catalog takes on disk
-- **Local models**: Settings → Local Models lists the models that run on your computer. Face recognition, scene depth and text recognition come with the app; pet recognition (about 40 MB) and search by what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
+- **Local models**: Settings → Photo Analysis has each model that runs on your computer beside the feature that uses it. Face recognition, scene depth and text recognition come with the app; pet recognition (about 40 MB) and search by what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
 - Bilingual interface (English / 简体中文) — switch live in Settings → General
 - **Interface scale** from 80 % to 125 % for the whole window, in Settings → General or View → Interface Scale
 - **Keyboard shortcuts you can rebind** in Settings → Shortcuts, the menu's included
@@ -110,7 +110,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Text in photos**: recognize the Chinese and English text in photos on your computer (Apple Vision on a Mac, RapidOCR on Windows), then find it with the search box
 - **Search by image**: click the icon in the search box, then drop, choose or paste a picture, to find the photos most like it
 - **One search box**: type anything and the best matches come first: names, places, tags, dates, file names, text in the photo. Conditions in a sentence ("last summer", "4 stars", "portrait") become chips you can take off
-- **Search by what photos show**: describe a photo in Chinese or English, tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB, offered from the search box or in Settings → Local Models). In the Apple Silicon macOS 14 build and on Windows
+- **Search by what photos show**: describe a photo in Chinese or English, tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB, offered from the search box or in Settings → Photo Analysis). In the Apple Silicon macOS 14 build and on Windows
 - Faceted filter bar: camera and lens, ISO / aperture / focal-length ranges, capture-date range, star rating, flag, orientation (landscape / portrait / square, as the photo shows), colour (any colour, matched against each photo's dominant colours), country and city, location source, people, faces and pets, pixel dimensions, aspect ratio, file size, media type, and description / text in the picture / path — combined live. Tick several values of one facet. The bar starts with eight facets; Add filter lists every facet by group, ticked where it is on the bar, and chips drag into your own order
 - Filters refine where you are: inside a collection or a folder, the filter bar and search cover it, with counts to match
 - Tag filtering: click any tag in the inspector, or pick from a list grouped the way your tags are, searchable across groups and aliases, matching any tag, one per group, all, or none
@@ -122,8 +122,8 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Review and name suggested groups, choose a cover, merge matches by dragging one group onto another, or move incorrectly grouped faces
 - Select and delete multiple incorrect groups at once; deleted groups stay excluded from later rescans
 - Filter the gallery by person or open every matching photo directly from the People view
-- **Pets**: cats and dogs are recognized too, each animal's photos grouped on the same wall, with an All / People / Pets switch and a Pets filter. Off by default: download the pet model (about 40 MB) in Settings → Local Models, then turn it on in Settings → People & Pets
-- Optionally analyze faces right after import (People & Pets settings)
+- **Pets**: cats and dogs are recognized too, each animal's photos grouped on the same wall, with an All / People / Pets switch and a Pets filter. Off by default: download the pet model (about 40 MB) in Settings → Photo Analysis, then turn it on in the same row
+- Optionally analyze faces right after import, and pets when they are on (Settings → Photo Analysis)
 
 ![People recognition](docs/assets/en/people.webp)
 

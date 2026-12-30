@@ -16,7 +16,9 @@ const ICONS = { status: Images, view: Compass, manual: Album, smart: Sparkles, f
 const PAGE = 50;
 const keyOf = (row) => row.kind + ":" + row.id;
 
-function useDestinations({ collections, folders, summary }) {
+// `ready`: the catalog's own rows (its collections) are in. Quick Jump opens before, as the
+// app starts, with what doesn't need them.
+function useDestinations({ ready, collections, folders, summary }) {
   const { t, i18n } = useTranslation("nav");
   const [extra, setExtra] = useState(null);
   const [dictionary, setDictionary] = useState(null);
@@ -57,7 +59,7 @@ function useDestinations({ collections, folders, summary }) {
     rows.push({ kind: "action", id: "newSmart", name: t("sidebar.newSmart") });
     rows.push({ kind: "settings", id: "home", name: t("settings:title") });
     for (const tab of SETTINGS_TABS) {
-      if (api.can(tab.cap)) rows.push({ kind: "settings", id: tab.id, name: t(tab.labelKey ?? `settings:tabs.${tab.key}`) });
+      if (api.can(tab.cap)) rows.push({ kind: "settings", id: tab.id, name: t(tab.labelKey ?? `settings:tabs.${tab.key}`), aliases: tab.aliases?.map((key) => t(`settings:${key}`)) });
     }
     for (const row of collectionRows(collections)) rows.push(row);
     for (const { path, name } of folders) rows.push({ kind: "folder", id: path, name: name || folderName(path), path });
@@ -70,7 +72,7 @@ function useDestinations({ collections, folders, summary }) {
     return quickJumpSearch(rows, dictionary?.pinyin);
   }, [collections, folders, summary, extra, dictionary, i18n.language, t]);
   const warning = dictionary === false ? t("quickJump.pinyinError") : extra?.partial && t("quickJump.unavailable");
-  return { search, loading: !extra || dictionary === null, warning };
+  return { search, loading: !ready || !extra || dictionary === null, warning };
 }
 
 export default function QuickJump({ onChoose, onClose, ...sources }) {

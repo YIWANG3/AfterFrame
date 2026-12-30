@@ -771,6 +771,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_visual_job_parser.add_argument("--limit", type=int)
     run_visual_job_parser.add_argument("--force", action="store_true", help="re-analyse photos that already have a hash")
 
+    # How far each analysis of the photos has got (Settings ▸ Photo Analysis).
+    analysis_status_parser = subparsers.add_parser("analysis-status", parents=[common])
+    analysis_status_parser.add_argument("--helper-path", type=Path)
+    for option in ("--model-id", "--model-version", "--pet-model-id", "--pet-model-version"):
+        analysis_status_parser.add_argument(option)
+
     visual_status_parser = subparsers.add_parser("visual-status", parents=[common])
     visual_status_parser.add_argument("--helper-path", type=Path)
 
@@ -1889,6 +1895,20 @@ def _cmd_visual_status(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_analysis_status(args, connection, catalog, parser):
+    from .db.analysis import analysis_status
+    from .visual import HELPERS, helper_path_from_env
+
+    helper = helper_path_from_env(args.helper_path)  # as visual-status
+    print(json.dumps(analysis_status(
+        connection,
+        model=(args.model_id, args.model_version) if args.model_id and args.model_version else None,
+        pet=(args.pet_model_id, args.pet_model_version) if args.pet_model_id and args.pet_model_version else None,
+        embedding_model=HELPERS.model(helper) if helper else None,
+    )))
+    return 0
+
+
 def _cmd_find_similar(args, connection, catalog, parser):
     from .db.visual import similar_assets
 
@@ -2856,6 +2876,7 @@ COMMAND_HANDLERS = {
     "clear-local-text": _cmd_clear_local_text,
     "run-visual-job": _cmd_run_visual_job,
     "visual-status": _cmd_visual_status,
+    "analysis-status": _cmd_analysis_status,
     "find-similar": _cmd_find_similar,
     "list-lookalikes": _cmd_list_lookalikes,
     "generate-previews": _cmd_generate_previews,

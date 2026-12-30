@@ -146,7 +146,7 @@ describe("the model it is made with", () => {
     const opened = [];
     vi.stubGlobal("window", { dispatchEvent: ({ type, detail }) => opened.push([type, detail]) });
     row({ hasSceneDepth: true }).onClick();
-    expect(opened).toEqual([["afterframe:open-settings", { tab: "models" }]]);
+    expect(opened).toEqual([["afterframe:open-settings", { tab: "analysis" }]]);
   });
 });
 

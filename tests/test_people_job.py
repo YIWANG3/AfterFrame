@@ -6,7 +6,10 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from collections.abc import Iterator
+from itertools import chain, repeat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -271,20 +274,40 @@ class PeopleIndexJobTest(unittest.TestCase):
     def _slow_first_worker(self, root: Path) -> Path:
         """A worker that logs "pid id" per request, each process in a file of
         its own (two processes appending to one file can overwrite each
-        other's line on Windows); asset-1, the first photo of the job, takes
-        a second, the rest next to none."""
+        other's line on Windows). asset-1, the first photo of the job, is
+        answered once the test lets it finish (_checks), the rest at once: a
+        time instead would have to outlast the start of the other workers,
+        which takes over a second on a busy machine."""
         embedding = [1.0 / math.sqrt(512)] * 512
         return self._write_worker(root, f'''import json, os, pathlib, sys, time
 embedding = {json.dumps(embedding)}
-log = pathlib.Path({json.dumps(str(root))}) / f"worker-requests-{{os.getpid()}}.log"
+root = pathlib.Path({json.dumps(str(root))})
+log = root / f"worker-requests-{{os.getpid()}}.log"
 for line in sys.stdin:
     request = json.loads(line)
     with log.open("a") as fh:
         fh.write(f"{{os.getpid()}} {{request['id']}}\\n")
-    time.sleep(1.0 if request["id"] == "asset-1" else 0.05)
+    limit = time.monotonic() + 60
+    while request["id"] == "asset-1" and not (root / "asset-1-may-finish").exists():
+        if time.monotonic() > limit:
+            sys.exit("the test never let asset-1 finish")
+        time.sleep(0.01)
     face = {{"bounding_box": [0.1, 0.1, 0.5, 0.5], "landmarks": [0.1, 0.1, 0.2, 0.1, 0.15, 0.2, 0.1, 0.3, 0.2, 0.3], "confidence": 1.0, "quality": "standard", "embedding": embedding}}
     print(json.dumps({{"id": request["id"], "ok": True, "skipped": False, "input_hash": "h-" + request["id"], "image_size": {{"width": 100, "height": 100}}, "faces": [face], "error": None}}), flush=True)
 ''')
+
+    def _checks(self, root: Path, *outcomes: Exception | None) -> Iterator[Exception | None]:
+        """What a patched _check_cancel or _check_pause does, call by call.
+        The job calls them each time it is about to take a photo, with every
+        answer before that recorded. The last of these calls lets asset-1
+        finish, once its worker has begun it."""
+        yield from outcomes[:-1]
+        limit = time.monotonic() + 60
+        while not any(request[-1] == "asset-1" for request in self._requests(root)):
+            self.assertLess(time.monotonic(), limit, "no worker began asset-1")
+            time.sleep(0.01)
+        (root / "asset-1-may-finish").touch()
+        yield outcomes[-1]
 
     def _requests(self, root: Path) -> list[tuple[str, str]]:
         return [
@@ -306,7 +329,10 @@ for line in sys.stdin:
             connection, _ = self._seed_catalog(root, assets=6)
             worker = self._slow_first_worker(root)
             job = create_job(connection, "people_index")
-            result = self._index(connection, worker, job["job_id"], workers=3)
+            # The first photo is still running when the sixth is taken.
+            checks = chain(self._checks(root, *[None] * 6), repeat(None))
+            with patch("media_workspace.job_runner._check_cancel", side_effect=checks):
+                result = self._index(connection, worker, job["job_id"], workers=3)
             self.assertEqual((result["analyzed"], result["faces"], result["processed"]), (6, 6, 6))
             requests = self._requests(root)
             self.assertEqual(sorted(asset for _, asset in requests), [f"asset-{index}" for index in range(1, 7)])
@@ -315,8 +341,8 @@ for line in sys.stdin:
             connection.close()
 
     def test_a_cancel_keeps_the_photos_done_past_the_one_still_running(self) -> None:
-        # The first photo takes a second; the next two finish meanwhile and
-        # the cancel comes before the fourth. The resume point stays at the
+        # The first photo is still running when the next two are done and
+        # the cancel comes, before the fourth. The resume point stays at the
         # first, with the two after it recorded as done, and a resumed run
         # asks only for the first and the fourth.
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -324,7 +350,7 @@ for line in sys.stdin:
             connection, _ = self._seed_catalog(root, assets=4)
             worker = self._slow_first_worker(root)
             job = create_job(connection, "people_index")
-            with patch("media_workspace.job_runner._check_cancel", side_effect=[None, None, None, JobCancelled()]):
+            with patch("media_workspace.job_runner._check_cancel", side_effect=self._checks(root, None, None, None, JobCancelled())):
                 cancelled = self._index(connection, worker, job["job_id"], workers=2)
             order = get_job(connection, job["job_id"])["payload"]["resolved_asset_ids"]
             self.assertEqual(order[0], "asset-1")
@@ -346,7 +372,7 @@ for line in sys.stdin:
             connection, _ = self._seed_catalog(root, assets=3)
             worker = self._slow_first_worker(root)
             job = create_job(connection, "people_index")
-            with patch("media_workspace.job_runner._check_pause", side_effect=[None, None, JobPaused()]):
+            with patch("media_workspace.job_runner._check_pause", side_effect=self._checks(root, None, None, JobPaused())):
                 paused = self._index(connection, worker, job["job_id"], workers=2)
             self.assertEqual((paused["processed"], paused["faces"]), (2, 2))
             self.assertEqual(get_job(connection, job["job_id"])["status"], "paused")
@@ -368,6 +394,65 @@ for line in sys.stdin:
                 self.assertEqual(job_runner.people_worker_count(), expected)
         with patch.dict(os.environ, {"PEOPLE_WORKERS": "2"}):
             self.assertEqual(job_runner.people_worker_count(), 2)
+
+    def test_analyzing_everything_again_keeps_names_and_goes_on_after_a_pause(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            connection, _ = self._seed_catalog(root, assets=3)
+            worker = self._slow_first_worker(root)
+            (root / "asset-1-may-finish").touch()
+            self._index(connection, worker, create_job(connection, "people_index")["job_id"])
+            old = {row["asset_id"]: row["face_id"] for row in connection.execute("SELECT asset_id, face_id FROM asset_faces")}
+            (group_id,) = connection.execute("SELECT group_id FROM person_groups").fetchone()
+            connection.execute("UPDATE person_groups SET name = 'Ann', state = 'confirmed'")
+            connection.commit()
+
+            def asked() -> list[str]:
+                ids = [asset for _, asset in self._requests(root)]
+                for log in root.glob("worker-requests-*.log"):
+                    log.unlink()
+                return sorted(ids)
+
+            asked()
+            # Nothing changed: an ordinary run asks for none of them.
+            self.assertEqual(self._index(connection, worker, create_job(connection, "people_index")["job_id"])["skipped"], 3)
+            self.assertEqual(asked(), [])
+
+            job = create_job(connection, "people_index", payload={"force": True})
+            with patch("media_workspace.job_runner._check_pause", side_effect=[None, JobPaused()]):
+                paused = self._index(connection, worker, job["job_id"], workers=1)
+            self.assertEqual((paused["processed"], paused["analyzed"]), (1, 1))
+            self.assertTrue(get_job(connection, job["job_id"])["payload"]["force"])
+            self.assertEqual(asked(), ["asset-1"])
+            request_job_resume(connection, job["job_id"])
+            result = self._index(connection, worker, job["job_id"], workers=1)
+            self.assertEqual((result["processed"], result["analyzed"], result["skipped"]), (3, 3, 0))
+            self.assertEqual(asked(), ["asset-2", "asset-3"])
+
+            new = {row["asset_id"]: row["face_id"] for row in connection.execute("SELECT asset_id, face_id FROM asset_faces")}
+            self.assertFalse(set(old.values()) & set(new.values()))
+            named = connection.execute(
+                "SELECT face_id FROM person_group_faces JOIN person_groups USING (group_id) WHERE group_id = ? AND name = 'Ann'", (group_id,)
+            )
+            self.assertEqual({row["face_id"] for row in named}, set(new.values()))
+            connection.close()
+
+    def test_cancelling_a_second_analysis_leaves_no_face_out_of_the_people(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            connection, _ = self._seed_catalog(root, assets=3)
+            worker = self._slow_first_worker(root)
+            (root / "asset-1-may-finish").touch()
+            self._index(connection, worker, create_job(connection, "people_index")["job_id"])
+            job = create_job(connection, "people_index", payload={"force": True})
+            with patch("media_workspace.job_runner._check_pause", side_effect=[None, None, JobCancelled()]):
+                self._index(connection, worker, job["job_id"], workers=1)
+            self.assertEqual(get_job(connection, job["job_id"])["status"], "cancelled")
+            grouped = connection.execute(
+                "SELECT COUNT(*) FROM asset_faces JOIN person_group_faces USING (face_id)"
+            ).fetchone()[0]
+            self.assertEqual(grouped, 3)
+            connection.close()
 
     def _seed_catalog(self, root: Path, *, assets: int):
         catalog = ensure_catalog(root / "demo.afcatalog")

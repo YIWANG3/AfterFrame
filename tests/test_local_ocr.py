@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from media_workspace.db import connect, init_db, list_image_assets, search_index
+from media_workspace.db.analysis import analysis_status
 from media_workspace.db.browse import browse_collection, count_image_assets
 from media_workspace.db.detail import asset_detail
 from media_workspace.db.jobs import create_job, get_job, request_job_cancel, request_job_pause, request_job_resume
@@ -88,6 +89,53 @@ class LocalTextTests(unittest.TestCase):
         self.assertEqual(get_job(self.db, job)["status"], "succeeded")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM asset_local_text").fetchone()[0], 2)
         self.assertEqual(self.process(job, Mock(side_effect=AssertionError)), {})
+
+    def test_the_library_reads_what_is_missing_and_goes_on_after_a_pause(self):
+        self.process(self.start(asset_ids=["a"]), lambda _: ("one", "test"))
+        # Neither a RAW nor a photo that isn't there is waited for.
+        self.db.execute("""
+            INSERT INTO assets (asset_id,asset_type,canonical_path,stem,normalized_stem,stem_key,extension,fingerprint,file_size,modified_time,exists_on_disk)
+            VALUES ('raw','image','/x.nef','x','x','x','.NEF','f',1,'2026',1), ('gone','image','/y.jpg','y','y','y','.jpg','f',1,'2026',0)
+        """)
+        self.db.commit()
+        text = lambda: analysis_status(self.db)["text"]  # noqa: E731
+        self.assertEqual(text(), {"done": 1, "total": 3})
+        job = self.start(library=True)
+        def pause(_):
+            request_job_pause(self.db, job)
+            return "", "test"
+        self.assertEqual(self.process(job, pause)["total"], 2)
+        self.assertEqual(text(), {"done": 2, "total": 3})
+        request_job_resume(self.db, job)
+        self.assertEqual(self.process(job, lambda _: ("three", "test"))["processed"], 2)
+        self.assertEqual(text(), {"done": 3, "total": 3})
+        self.assertEqual(self.process(self.start(library=True), Mock(side_effect=AssertionError))["total"], 0)
+        # A photo whose file changed is one to read again.
+        self.db.execute("UPDATE assets SET fingerprint='edited' WHERE asset_id='b'")
+        self.assertEqual(text(), {"done": 2, "total": 3})
+
+    def test_reading_the_library_again_says_so_while_it_runs_and_when_it_fails(self):
+        self.process(self.start(asset_ids=["a", "b", "c"]), lambda _: ("old", "test"))
+        job = self.start(library=True, force=True)
+        seen = []
+        def read(_):
+            seen.append(get_job(self.db, job)["payload"]["force"])
+            return "new", "test"
+        self.assertEqual(self.process(job, read)["recognized"], 3)
+        self.assertEqual(seen, [True] * 3)
+        self.assertEqual(len(self.query(search="new")), 3)
+        failed = self.start(library=True, force=True)
+        with patch("media_workspace.local_ocr._reader", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            run_local_ocr_job(self.db, failed)
+        self.assertTrue(get_job(self.db, failed)["payload"]["force"])
+
+    def test_after_an_import_only_the_photos_it_added_are_read(self):
+        self.db.execute("UPDATE assets SET created_at='2020-01-01 00:00:00' WHERE asset_id='a'")
+        self.db.commit()
+        done = create_job(self.db, "import", payload={"image_dirs": [str(self.root)]})["job_id"]
+        result = self.process(self.start(import_job_ids=[done]), lambda _: ("sign", "test"))
+        self.assertEqual(result["recognized"], 2)
+        self.assertEqual(set(self.query(search="sign")), {"b", "c"})
 
     def test_cancel_keeps_work_and_empty_results_are_cached(self):
         job = self.start(asset_ids=["a", "b"])

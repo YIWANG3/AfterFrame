@@ -6,7 +6,8 @@ import { SecondaryButton } from "./SettingsPrimitives";
 
 // The name opens the technical details. Keep the main action next to it,
 // outside the disclosure so it is always reachable, including by keyboard.
-export function ModelItem({ id, icon: Icon, title, hint, action, children }) {
+// `below`: a progress bar, in view whether or not the details are.
+export function ModelItem({ id, icon: Icon, title, hint, action, below, children }) {
   const [open, setOpen] = useState(false);
   const Header = children ? "button" : "div";
   return (
@@ -29,9 +30,15 @@ export function ModelItem({ id, icon: Icon, title, hint, action, children }) {
         </Header>
         {action && <div className="settings-actions flex shrink-0 items-center gap-2">{action}</div>}
       </div>
+      {below}
       {children && <div hidden={!open} className="pb-2 pl-11">{children}</div>}
     </div>
   );
+}
+
+export function ModelSource({ custom = false, system = false }) {
+  const { t } = useTranslation("settings");
+  return <span className="text-[11px] text-muted">{t(custom ? "models.custom" : system ? "models.system" : "people.builtIn")}</span>;
 }
 
 // `begun`: how much of a download that was stopped is there (0 to 1).

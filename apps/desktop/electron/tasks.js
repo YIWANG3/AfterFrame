@@ -69,6 +69,8 @@ function createTaskStarters({
         imageDirs: [],
         mode: null,
         kind: null,
+        redo: false,
+        auto: false,
         phaseResults: [],
         progress: 0,
         result: null,
@@ -100,6 +102,11 @@ function createTaskStarters({
       imageDirs: Array.isArray(payload.image_dirs) ? payload.image_dirs : [],
       mode: payload.mode || null,
       kind: payload.kind || null,
+      // Every photo of the library again, not a selection of them nor just
+      // the ones with something left to do.
+      redo: payload.force === true && (job.job_type !== "local_ocr" || payload.library === true) && payload.scope !== "selection",
+      // Started by the app itself, which then says less when it ends.
+      auto: payload.auto === true,
       phaseResults: Array.isArray(result.phase_results) ? result.phase_results : [],
       progress: Number(job.progress || 0),
       result,
@@ -145,8 +152,8 @@ function createTaskStarters({
     }));
   }
 
-  // People, semantic and OCR jobs checkpoint and exit on pause. Relaunch their
-  // workers on resume. This is the common routing for the
+  // People, semantic, OCR and look-alike jobs checkpoint and exit on pause.
+  // Relaunch their workers on resume. This is the common routing for the
   // Activity Center button and the MCP resume_job tool.
   async function resumeJob(jobId) {
     const catalogPath = getCatalogPath();
@@ -161,9 +168,10 @@ function createTaskStarters({
       if (getCatalogPath() !== catalogPath) throw new Error("Catalog changed");
       return launchSemantic(() => commands.resumeJob(jobId));
     }
-    if (job?.job_type === "local_ocr" && job.status === "paused") {
+    const relaunch = { local_ocr: jobArgv.localOcrJob, visual: jobArgv.visualJob }[job?.job_type];
+    if (relaunch && job.status === "paused") {
       const resumed = await commands.resumeJob(jobId);
-      if (resumed?.status === "queued") launchSidecarJob(jobArgv.localOcrJob({ jobId }));
+      if (resumed?.status === "queued") launchSidecarJob(relaunch({ jobId }));
       return resumed;
     }
     return await commands.resumeJob(jobId);
@@ -340,18 +348,25 @@ function createTaskStarters({
     }));
   }
 
+  // What to read: a selection, a collection, the whole library (Settings ▸
+  // Photo Analysis), or what some imports added (./pipeline.js, `auto`).
   let startingOcr = false;
-  async function startLocalOcrTask({ assetIds, collectionId, includeDescendants, force } = {}, checkCatalog = () => {}) {
+  async function startLocalOcrTask(
+    { assetIds, collectionId, includeDescendants, library, importJobIds, force, auto = false } = {}, checkCatalog = () => {},
+  ) {
     if (startingOcr) return { busy: true };
     const ids = Array.isArray(assetIds) ? assetIds.filter((id) => typeof id === "string" && id) : [];
     const folder = typeof collectionId === "string" && collectionId;
-    if (!folder && !ids.length) throw new Error("Choose images or a collection");
+    const imports = Array.isArray(importJobIds) ? importJobIds.map(String) : [];
+    if (!folder && !ids.length && !library && !imports.length) throw new Error("Choose images or a collection");
     startingOcr = true;
     try {
       if ((await latestJobStatus("local_ocr")).active) return { busy: true };
       checkCatalog();
-      const scope = folder ? { collection_id: folder, include_descendants: !!includeDescendants } : { asset_ids: ids };
-      const job = await createJob("local_ocr", { ...scope, force: force === true });
+      const scope = folder ? { collection_id: folder, include_descendants: !!includeDescendants }
+        : ids.length ? { asset_ids: ids } : imports.length ? { import_job_ids: imports } : { library: true };
+      const job = await createJob("local_ocr", { ...scope, force: force === true, ...(auto ? { auto: true } : {}) },
+        { priority: auto ? PRIORITY.auto : PRIORITY.user });
       checkCatalog();
       launchSidecarJob(jobArgv.localOcrJob({ jobId: job.job_id }));
       return formatJobStatus(job);
@@ -364,10 +379,11 @@ function createTaskStarters({
   // whose preview has none yet: the catch-up after an import. Nothing to do
   // is answered without a job; `force` redoes every photo.
   // `auto`: the catch-up on opening a catalog (an agent's index_lookalikes is
-  // asked for).
+  // asked for). One the user paused is the answer too: opening the catalog
+  // again must not start another beside it.
   async function startVisualTask({ force = false, auto = false } = {}) {
     const current = await latestJobStatus("visual");
-    if (current.running) {
+    if (current.active) {
       return current;
     }
     const deferred = auto ? await deferredForImport("visual", { force, auto }) : null;

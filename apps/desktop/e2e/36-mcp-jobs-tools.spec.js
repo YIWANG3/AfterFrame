@@ -3,7 +3,7 @@
 // generate_previews, delete_assets, pause_job / resume_job / cancel_job,
 // index_people, plus the preview job runner (run-preview-job) through the
 // renderer bridge. People indexing itself needs the 300 MB face model and
-// stays out of e2e — here it must fail with the Settings → People guidance.
+// stays out of e2e — here it must fail with the Settings → Photo Analysis guidance.
 //
 // The fixture is launched with every HD preview stripped so preview
 // generation has real work to do instead of reporting "skipped".
@@ -134,7 +134,7 @@ test("pause_job flags a running import, cancel_job ends it, resume_job is a no-o
   }
 });
 
-test("index_people refuses with the Settings → People guidance when no face model is installed", async () => {
+test("index_people refuses with the Settings → Photo Analysis guidance when no face model is installed", async () => {
   const result = await mcpCall(ctx.mcpPort, "tools/call", { name: "index_people", arguments: {} });
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toMatch(/face model/i);

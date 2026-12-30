@@ -15,8 +15,8 @@ const STATS_SECTIONS = ["overview", "gear", "exposure", "orientation", "formats"
 const FIND_KEYWORD_MAX = 500;
 // Why a described photo was looked for by its words alone (find.py `pictures`).
 const PICTURES_OFF = {
-  missing: "Words only: the picture model is not installed. The user can add it in Settings > Local Models.",
-  empty: "Words only: no photo is indexed for picture search yet. The user can start it in Settings > Local Models.",
+  missing: "Words only: the picture model is not installed. The user can add it in Settings > Photo Analysis.",
+  empty: "Words only: no photo is indexed for picture search yet. The user can start it in Settings > Photo Analysis.",
 };
 
 module.exports = (ctx) => {

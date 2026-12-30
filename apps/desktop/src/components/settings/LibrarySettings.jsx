@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Cpu, FolderOpen, FolderInput, FolderPlus, RefreshCw, Trash2, Palette } from "lucide-react";
+import { FolderOpen, FolderInput, FolderPlus, Trash2 } from "lucide-react";
 import api from "../../api";
 import { AdvancedOptions } from "../../ui";
 import { baseName, fileName } from "../../utils/format";
@@ -30,43 +30,6 @@ function FormatList({ kind }) {
         <span key={ext} className="rounded bg-hover px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted2">{ext}</span>
       ))}
     </div>
-  );
-}
-
-// Dominant colours: how many photos have them, and the two ways to run the
-// job by hand — the missing ones (normally done on open), or every photo
-// again (after the extraction changed).
-function ColorAnalysisRow() {
-  const { t } = useTranslation("settings");
-  const [status, setStatus] = useState(null);
-  const refresh = useCallback(async () => {
-    try { setStatus(await api.getColorsStatus()); } catch { setStatus(null); }
-  }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
-  // While a run is going, keep the numbers moving.
-  useEffect(() => {
-    if (!status?.running) return undefined;
-    const timer = setInterval(refresh, 2000);
-    return () => clearInterval(timer);
-  }, [status?.running, refresh]);
-  const start = async (force) => {
-    const started = await api.startColorAnalysis({ force, priority: 5 });
-    window.dispatchEvent(new CustomEvent("colors:started", { detail: started }));
-    await refresh();
-  };
-  const total = (status?.analyzed || 0) + (status?.missing || 0);
-  const hint = status?.running
-    ? t("library.colorsRunning")
-    : t("library.colorsHint", { analyzed: status?.analyzed || 0, missing: status?.missing || 0 });
-  return (
-    <FieldRow label={t("library.colors")} hint={hint}>
-      <SecondaryButton onClick={() => start(false)} disabled={!status || status.running || !(status.missing > 0 || status.stale)}>
-        <span className="inline-flex items-center gap-1.5"><Palette className="h-4 w-4" />{t("library.colorsAnalyzeMissing")}</span>
-      </SecondaryButton>
-      <SecondaryButton icon={RefreshCw} onClick={() => start(true)} disabled={!status || status.running || total === 0}>
-        {t("library.colorsReanalyze")}
-      </SecondaryButton>
-    </FieldRow>
   );
 }
 
@@ -119,10 +82,9 @@ function OpenFolderButton({ kind, label }) {
   return <FinderButton onClick={() => void api.openCacheDir(kind)} label={label} />;
 }
 
-export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose, rawSources }) {
+export default function LibrarySettings({ info, summary, onSwitchCatalog, onClose, rawSources }) {
   const { t } = useTranslation("settings");
   const [generateHd, setGenerateHd] = useState(false);
-  const [analyzeColors, setAnalyzeColors] = useState(true);
   const [switching, setSwitching] = useState(false);
   const [watched, setWatched] = useState([]);
 
@@ -131,7 +93,6 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
     (async () => {
       const stored = (await api.getPreviewSettings()) || {};
       if (!cancelled) setGenerateHd(stored.generateHd === true);
-      if (!cancelled) setAnalyzeColors(stored.analyzeColors !== false);
       const dirs = await api.getWatchedDirs?.();
       if (!cancelled) setWatched(Array.isArray(dirs) ? dirs : []);
     })();
@@ -141,10 +102,6 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
   const setHd = useCallback((value) => {
     setGenerateHd(value);
     void api.savePreviewSettings({ generateHd: value });
-  }, []);
-  const setColors = useCallback((value) => {
-    setAnalyzeColors(value);
-    void api.savePreviewSettings({ analyzeColors: value });
   }, []);
 
   const catalogPath = info?.catalogPath || null;
@@ -194,7 +151,7 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
 
   return (
     <div>
-      <Group title={t("library.currentCatalog")} scope={t("scope.catalog")}>
+      <Group title={t("library.currentCatalog")}>
         <FieldRow
           label={isScratch ? t("library.catalogScratch") : catalogName(catalogPath)}
           hint={isScratch ? t("library.catalogScratchHint") : catalogPath}
@@ -262,19 +219,6 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
           <Toggle on={generateHd} onChange={setHd} />
         </FieldRow>
       </Group>
-      {api.can("colors") && (
-        <Group title={t("library.analysisTitle")}>
-          <FieldRow label={t("library.colorsAuto")} hint={t("library.colorsAutoHint")}>
-            <Toggle on={analyzeColors} onChange={setColors} />
-          </FieldRow>
-          <ColorAnalysisRow />
-          {catalogPath && api.has("semanticStatus") && (
-            <FieldRow label={t("semantic.title")}>
-              <SecondaryButton icon={Cpu} onClick={onModels}>{t("models.manage")}</SecondaryButton>
-            </FieldRow>
-          )}
-        </Group>
-      )}
       {/* The feature modules' groups on this tab (today: the LUT library), each
           shown only where its feature is available. */}
       {settingsGroups("library").map(({ id, capability, SettingsGroup }) => (api.can(capability) ? <SettingsGroup key={id} /> : null))}

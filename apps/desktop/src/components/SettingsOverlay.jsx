@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X, Cpu, Download, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
+import { X, Download, FolderOpen, Info, Languages, Plug, ScanSearch, Stamp, Keyboard } from "lucide-react";
 import { Brain } from "../ui/washedIcons";
 import api from "../api";
 import { DesktopOnlyPane, LOCKED_HINT_KEY } from "./DesktopOnly";
@@ -8,13 +8,12 @@ import { TOP_LAYER_ATTR } from "../utils/topLayer";
 import { oneOf, readPref, writePref } from "../utils/prefs";
 import ExportSettings from "./settings/ExportSettings";
 import GeneralSettings from "./settings/GeneralSettings";
+import AnalysisSettings from "./settings/AnalysisSettings";
 import AnnotationSettings from "./settings/AnnotationSettings";
 import { settingsTabs } from "../../features/index.js";
 import LibrarySettings from "./settings/LibrarySettings";
 import IntegrationsSettings from "./settings/IntegrationsSettings";
 import AboutSettings from "./settings/AboutSettings";
-import ModelSettings from "./settings/ModelSettings";
-import PeopleSettings from "./settings/PeopleSettings";
 import WatermarkSettings from "./settings/WatermarkSettings";
 import ShortcutsSettings from "./settings/ShortcutsSettings";
 import { Button, Modal, cx } from "../ui";
@@ -30,35 +29,42 @@ import useUpdateState, { hasUpdate } from "../hooks/useUpdateState";
 // DesktopOnlyPane, advertising what the desktop app offers.
 // The host's tabs; the feature modules add theirs (features/index.js
 // `settingsTabs`, today AI Repaint), and TAB_ORDER puts them in order.
+// `aliases`: what else ⌘K finds the tab by (QuickJump).
 const CORE_TABS = [
   { id: "general", key: "general", icon: Languages },
-  { id: "export", key: "export", icon: Download, cap: "fileSystem" },
   { id: "shortcuts", key: "shortcuts", icon: Keyboard },
-  { id: "ai", key: "ai", icon: Brain, cap: "annotation" },
-  { id: "models", key: "models", icon: Cpu, cap: "libraryManagement" },
-  { id: "people", key: "people", icon: UsersRound, cap: "people" },
-  { id: "watermark", key: "watermark", icon: Stamp },
   { id: "library", key: "library", icon: FolderOpen, cap: "libraryManagement" },
+  { id: "analysis", key: "analysis", icon: ScanSearch, cap: "libraryManagement", aliases: ["people.title", "analysis.models"] },
+  { id: "ai", key: "ai", icon: Brain, cap: "annotation" },
+  { id: "export", key: "export", icon: Download, cap: "fileSystem" },
+  { id: "watermark", key: "watermark", icon: Stamp },
   { id: "integrations", key: "integrations", icon: Plug, cap: "integrations" },
   { id: "about", key: "about", icon: Info },
 ];
 
-// Top to bottom. Every tab, core or feature, has its place here: a new
-// feature adds its id, or Settings refuses to open.
-const TAB_ORDER = ["general", "export", "shortcuts", "ai", "repaint", "models", "people", "watermark", "library", "integrations", "about"];
+// Top to bottom, a little air between the groups: the app itself, the
+// photos, the AI services, what leaves the app, the rest. Every tab, core or
+// feature, has its place here: a new feature adds its id, or Settings refuses
+// to open.
+const TAB_GROUPS = [["general", "shortcuts"], ["library", "analysis"], ["ai", "repaint"], ["export", "watermark"], ["integrations", "about"]];
+const TAB_ORDER = TAB_GROUPS.flat();
 
 const tabById = new Map([...CORE_TABS, ...settingsTabs].map((entry) => [entry.id, entry]));
 const unplacedTabs = [...tabById.keys()].filter((id) => !TAB_ORDER.includes(id));
-if (unplacedTabs.length) throw new Error(`SettingsOverlay: no place for the ${unplacedTabs.join(", ")} tab — add it to TAB_ORDER`);
+if (unplacedTabs.length) throw new Error(`SettingsOverlay: no place for the ${unplacedTabs.join(", ")} tab — add it to TAB_GROUPS`);
 
-const TABS = TAB_ORDER.map((id) => tabById.get(id)).filter(Boolean);
+const TABS = TAB_GROUPS.flatMap((ids) => ids.map((id) => tabById.get(id)).filter(Boolean)
+  .map((entry, index) => ({ ...entry, startsGroup: index === 0 && ids !== TAB_GROUPS[0] })));
 
 export { TABS as SETTINGS_TABS };
 
 // Settings opens on the tab it was left on (utils/prefs.js), unless the
 // caller asks for one.
 const TAB_PREF = "settings.tab";
-const rememberedTab = () => readPref(TAB_PREF, "general", oneOf(TABS.map((entry) => entry.id)));
+// Until 0.6.0 the models and People & Pets were tabs of their own.
+const MOVED_TABS = { models: "analysis", people: "analysis" };
+const currentTab = (id) => MOVED_TABS[id] || id;
+const rememberedTab = () => readPref(TAB_PREF, "general", (id) => oneOf(TABS.map((entry) => entry.id))(currentTab(id)));
 
 export default function SettingsOverlay({
   open,
@@ -76,13 +82,13 @@ export default function SettingsOverlay({
   summary,
   onSwitchCatalog,
 }) {
-  const [tab, setTab] = useState(() => initialTab || rememberedTab());
+  const [tab, setTab] = useState(() => currentTab(initialTab) || rememberedTab());
   const { t } = useTranslation("settings");
   const rootRef = useRef(null);
   // About carries a dot while a new version waits (electron/updater.js).
   const updateWaiting = hasUpdate(useUpdateState());
 
-  useEffect(() => { if (open) setTab(initialTab || rememberedTab()); }, [open, initialTab]);
+  useEffect(() => { if (open) setTab(currentTab(initialTab) || rememberedTab()); }, [open, initialTab]);
 
   // A layout effect: a key pressed in the same frame Settings appears (an e2e
   // sees "Appearance" and sends Escape; a busy renderer can leave passive
@@ -135,6 +141,7 @@ export default function SettingsOverlay({
                 onClick={() => selectTab(entry.id)}
                 title={locked ? t(LOCKED_HINT_KEY, { ns: "common" }) : undefined}
                 className={cx(
+                  entry.startsGroup && "mt-3",
                   "mb-0.5 flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors",
                   active ? "bg-accent/10 text-accent" : locked ? "text-muted2 hover:bg-hover" : "text-muted hover:bg-hover hover:text-text",
                 )}
@@ -157,11 +164,10 @@ export default function SettingsOverlay({
                 {tab === "shortcuts" && <ShortcutsSettings key={info?.catalogPath} tagShortcuts={tagShortcuts} />}
                 {tab === "ai" && <AnnotationSettings catalogPath={info?.catalogPath} initialConnection={initialConnection} onReturn={onClose} />}
                 {settingsTabs.map(({ id, Pane }) => (tab === id ? <Pane key={id} /> : null))}
-                {tab === "models" && <ModelSettings catalogPath={info?.catalogPath} onPeople={() => selectTab("people")} />}
-                {tab === "people" && <PeopleSettings onModels={() => selectTab("models")} />}
+                {tab === "analysis" && <AnalysisSettings catalogPath={info?.catalogPath} />}
                 {tab === "watermark" && <WatermarkSettings />}
                 {tab === "library" && (
-                  <LibrarySettings onModels={() => selectTab("models")} info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} rawSources={rawSources} />
+                  <LibrarySettings info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} rawSources={rawSources} />
                 )}
                 {tab === "integrations" && <IntegrationsSettings editors={editors} onEditorsChange={onEditorsChange} />}
                 {tab === "about" && <AboutSettings />}
