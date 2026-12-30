@@ -21,17 +21,44 @@ export const MAX_KEYWORDS = 500;
 
 // ".3FR", ".jpeg", ".CR3" after a name: 2 to 5 letters and digits with a
 // letter among them. "1723.1746" keeps both numbers: that dot separates.
-const EXTENSION = /(?<=[A-Za-z0-9_])\.(?=[A-Za-z0-9]{0,4}[A-Za-z])[A-Za-z0-9]{2,5}(?![A-Za-z0-9_])/g;
+const EXTENSION = String.raw`\.(?=[a-z0-9]{0,4}[a-z])[a-z0-9]{2,5}(?![a-z0-9_])`;
+// Where a path starts: D:\DCIM, /My Photos/100, //nas/photos, \\nas\photos.
+const ON_DISK = String.raw`(?:\/\/?[^/\s][^/]*\/|[a-z]:[\\/]|\\\\)`;
+// One file, whatever numbers are in its name (tests/disk_names.json has what
+// the search takes for one): between quotation marks, with its path, which
+// may end in a folder, or IMG_1234-5678.jpg as it is. A name starts where a
+// word or a name before it ends, and a path has an end: no matter how much is
+// pasted, it is read through once.
+const FILES = new RegExp([
+  String.raw`["“][^"“”]*${EXTENSION}["”]|["“]${ON_DISK}[^"“”]*["”]`,
+  String.raw`(?<![^\s,、;"“])${ON_DISK}(?:[^"“”,、;|]{0,1000}?${EXTENSION}(?=$|[\s,、;|"”])|(?:(?!\s${ON_DISK})[^"“”,、;|])*)`,
+  String.raw`(?:(?<![^\s,、;:|/\\"“”])|(?<=${EXTENSION}))[^\s,、;:|/\\"“”]+?${EXTENSION}`,
+].join("|"), "gi");
 const NAME_PIECES = /[A-Za-z0-9_]+/g;
+// NFKC: full-width digits, letters and commas (１７２３， typed with a Chinese IME).
+const plainOf = (text) => String(text || "").normalize("NFKC");
+
+// What a file is looked up by. A bare name may have words run into it:
+// 还有B0016108.JPG.
+function nameOf(file) {
+  const bare = !/["“/\\]/.test(file);
+  const stem = file.replace(/["“”]/g, "").replace(/^.*[/\\]/, "").replace(new RegExp(`${EXTENSION}$`, "i"), "").trim();
+  return bare ? stem.match(/[a-z0-9_-]+/gi)?.findLast((piece) => /\d/.test(piece)) || "" : stem;
+}
 
 export function parsePickList(text) {
-  // NFKC: full-width digits and letters (１７２３, typed with a Chinese IME).
-  const plain = String(text || "").normalize("NFKC").replace(EXTENSION, " ");
   const keywords = [];
   const seen = new Set();
-  for (const piece of plain.match(NAME_PIECES) || []) {
-    const keyword = piece.replace(/^_+|_+$/g, "");
-    if (keyword.length < MIN_KEYWORD_LENGTH || !/\d/.test(keyword)) continue;
+  const pieces = [];
+  let at = 0;
+  const plain = plainOf(text);
+  for (const file of plain.matchAll(FILES)) {
+    pieces.push(...(plain.slice(at, file.index).match(NAME_PIECES) || []), nameOf(file[0]));
+    at = file.index + file[0].length;
+  }
+  for (const piece of [...pieces, ...(plain.slice(at).match(NAME_PIECES) || [])]) {
+    const keyword = piece.replace(/^[_-]+|(?<![_-])[_-]+$/g, "");
+    if (keyword.replaceAll("-", "").length < MIN_KEYWORD_LENGTH || !/\d/.test(keyword)) continue;
     const folded = keyword.toLowerCase();
     if (seen.has(folded)) continue;
     seen.add(folded);
@@ -43,27 +70,21 @@ export function parsePickList(text) {
 
 // Is this text a list of photos, rather than words to search for? The search
 // box asks as the user types, so it must not take "Canon R5M2 2025", a
-// "100-400mm", "100%" or "the summers of 2024 and 2025" for one. Two numbers of three
+// "RF100-400mm", "100%" or "the summers of 2024 and 2025" for one. Two numbers of three
 // digits or more make a list. A year counts only among numbers and nothing
 // else ("1723 2024"), the name of a camera never.
 const YEAR = /^(?:19|20)\d\d$/;
-// One file, whatever numbers are in it (tests/disk_names.json has what the
-// search takes for one): D:\DCIM\100CANON\IMG_1234.JPG, /My Photos/100/1.jpg.
-// Several are a list.
-const ON_DISK = /(?<![^\s,，、;；"“])(?:\/\/?[^/\s][^/]*\/|[a-z]:[\\/]|\\\\)/gi;
-// IMG_1234-5678.jpg, and any name between quotation marks.
-const ONE_FILE = /^(?:[^\s,，、;；|/\\"“”]+|"[^"]+|“[^”]+)\.(?=[a-z0-9]*[a-z])[a-z0-9]{2,5}["”]?$/i;
-const NOT_A_NAME = /(?<![\w-])[1-9]\d{1,2}\s?-\s?[1-9]\d{2}(?:mm)?(?![\w-])|\d+\s?%/gi;
+const NOT_A_NAME = /(?<![\w-])[1-9]\d{1,2}\s?-\s?[1-9]\d{2}(?:mm)?(?![\w-])|(?<!\d)[1-9]\d{1,2}-[1-9]\d{2}mm(?![\w-])|(?<!\d)\d+\s?%/gi;
 
 export function looksLikePickList(text) {
-  const whole = String(text || "").trim();
-  const paths = [...whole.matchAll(ON_DISK)];
-  if ((paths.length === 1 && paths[0].index <= 1) || ONE_FILE.test(whole)) return false;
-  const plain = String(text || "").normalize("NFKC").replace(EXTENSION, " ").replace(NOT_A_NAME, " ");
+  const whole = plainOf(text);
+  const files = (whole.match(FILES) || []).filter((file) => /\d{3}/.test(nameOf(file))).length;
+  const plain = whole.replace(FILES, " ").replace(NOT_A_NAME, " ");
   const keywords = parsePickList(plain);
   const years = keywords.filter((keyword) => YEAR.test(keyword)).length;
   const numbers = keywords.filter((keyword) => /\d{3}/.test(keyword)).length - years;
-  if (numbers >= 2) return true;
+  if (files + numbers >= 2) return true;
+  if (files) return false; // "IMG_1234.jpg 2024": that file, of that year
   if (keywords.length < (numbers ? 2 : 3) || numbers + years < keywords.length) return false;
   return !/\p{L}/u.test(keywords.reduce((rest, keyword) => rest.replaceAll(keyword, " "), plain));
 }

@@ -72,10 +72,10 @@ def score_text(found: Sequence[int], must: set[int], right: set[int], *, nothing
     if judged is not None and not judged:
         return Score(None, None, None, None, count)
     told = found if judged is None else [photo for photo in found if photo in judged]
-    if judged is not None and not must:  # marked, and every one of them wrong: what is right, nobody said
-        return Score(None, 0.0 if told else None, None, None, count)
-    recall = len(must.intersection(found)) / len(must) if must else None
     precision = sum(photo in right for photo in told) / len(told) if told else None
+    if not must:  # marked, and every one of them wrong: what is right, nobody said
+        return Score(None, precision, None, None, count)
+    recall = len(must.intersection(found)) / len(must)
     first = first_page(found, must, right)
     return Score(recall, precision, first, (balance(recall, precision) + (first or 0.0)) / 2, count, rank=rank(found, right))
 

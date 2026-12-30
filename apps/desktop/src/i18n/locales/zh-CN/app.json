@@ -403,7 +403,8 @@
     "noneHint": "新建一个合集，或先用右键菜单加入一次，之后按 {{key}} 就会加到那里。",
     "failed": "加入「{{name}}」失败"
   },
-  "searchNotRead": "刚才没有读懂这次搜索，存下来会丢掉里面的条件。请再试一次。",
+  "searchNotRead": "刚才没有读懂这次搜索，请再试一次。",
+  "listNotRead": "刚才没有查成这份清单，请再试一次。",
   "smartCollectionRulesLost": "筛选条件没有存进去。请完全退出并重新打开 AfterFrame,再保存一次。",
   "flagFailed": "旗标保存失败",
   "tagShortcut": {

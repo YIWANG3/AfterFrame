@@ -162,6 +162,57 @@ test("a list and the filter bar narrow together, and leaving either leaves the o
   await expect(box()).toHaveValue("");
 });
 
+test("a list that cannot be looked up changes and saves nothing, and one still looked up is saved as it was at the click", async () => {
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:find-by-keywords";
+    const find = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    globalThis.lists = { fail: true, held: null };
+    ipcMain.handle(channel, async (...given) => {
+      if (globalThis.lists.fail) throw new Error("Injected lookup failure");
+      await globalThis.lists.held;
+      return find(...given);
+    });
+    globalThis.mendLists = () => { ipcMain.removeHandler(channel); ipcMain.handle(channel, find); };
+  });
+  const saveButton = w().getByRole("button", { name: "Save as smart collection" });
+  const saveAs = async (name) => {
+    await saveButton.click();
+    await w().locator("[data-smart-name-input] input").fill(name);
+    await w().keyboard.press("Enter");
+  };
+  const rulesOf = async (name) => (await collections()).find((c) => c.name === name)?.rules;
+  const refused = w().getByTestId("toast-card").filter({ hasText: "could not be looked up" });
+
+  await box().fill("001 red");
+  await expect(saveButton).toBeVisible(); // it is searched for, not only typed
+  await expect(cards()).toHaveCount(1);
+  await box().fill("003 6707");
+  await expect(refused).toBeVisible();
+  await expect(box()).toHaveValue("003 6707");
+  await expect.poll(cardStems).toEqual(["001-red"]);
+  await saveAs("Refused");
+  await expect(refused).toHaveCount(2);
+  expect(await rulesOf("Refused")).toBeUndefined();
+
+  // Enter tries again. It takes its time, and the user goes on typing.
+  await ctx.app.evaluate(() => {
+    globalThis.lists.fail = false;
+    globalThis.lists.held = new Promise((resolve) => { globalThis.lists.release = resolve; });
+  });
+  await box().press("Enter");
+  await saveAs("Two of them");
+  await expect(saveButton).toBeDisabled();
+  await box().fill("003 6707 010");
+  await ctx.app.evaluate(() => globalThis.lists.release());
+  await expect(w().locator("[data-smart-collection]").filter({ hasText: "Two of them" })).toHaveClass(/bg-selected/);
+  expect((await rulesOf("Two of them")).filters).toEqual({ name_contains: ["003", "6707"] });
+  await expect(cards()).toHaveCount(2);
+  await ctx.app.evaluate(() => globalThis.mendLists());
+  await sidebar("All Assets").click();
+  await expect(cards()).toHaveCount(14);
+});
+
 test("a list saved in a smart collection is a chip among its conditions, and opens in the box again", async () => {
   await box().fill("B0016108 6707");
   await expect(cards()).toHaveCount(2);

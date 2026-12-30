@@ -167,6 +167,21 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     return rulesFromScope(scope, { hasSubfolders: !!scope.collectionId && descendantIds(collections, scope.collectionId).length > 0 });
   };
 
+  // One at a time: what is saved may be waited for, and a second click means
+  // the same.
+  const savingRef = useRef(null);
+  const [savingSmartCollection, setSavingSmartCollection] = useState(false);
+  function saveOnce(save) {
+    if (!savingRef.current) {
+      setSavingSmartCollection(true);
+      savingRef.current = save().finally(() => {
+        savingRef.current = null;
+        setSavingSmartCollection(false);
+      });
+    }
+    return savingRef.current;
+  }
+
   async function saveSmartCollection(name) {
     const bridge = bridgeRef.current;
     const rules = await rulesOnScreen();
@@ -368,8 +383,9 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     createCollection,
     moveCollection,
     moveCollections,
-    saveSmartCollection,
-    updateSmartCollectionRules,
+    savingSmartCollection,
+    saveSmartCollection: (name) => saveOnce(() => saveSmartCollection(name)),
+    updateSmartCollectionRules: (collectionId) => saveOnce(() => updateSmartCollectionRules(collectionId)),
     snapshotSmartCollection,
     reorderCollections,
     reorderingCollections,

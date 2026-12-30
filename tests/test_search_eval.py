@@ -16,6 +16,7 @@ import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "search-eval"))
 
@@ -256,6 +257,28 @@ class WorkDirectoryTests(unittest.TestCase):
             with work_directory(self.data) as other:
                 self.assertNotEqual(one, other)
             self.assertTrue((one / "copy").exists())
+
+    def test_only_the_directory_that_was_looked_at_is_removed(self):
+        with work_directory(self.data) as work:
+            left = self.data / "work-left"
+            shutil.copytree(work, left)
+        (left / ".running").write_text(f"npm run eval:search work-left {left.stat().st_ino}\n")
+        (left / "copy").touch()
+        import fcntl
+
+        flock = fcntl.flock
+
+        def swapped(held, how):
+            if not (self.data / "moved").exists():  # as soon as its mark was found
+                left.rename(self.data / "moved")
+                left.mkdir()
+                (left / "notes.txt").write_text("mine")
+            return flock(held, how)
+
+        with patch("fcntl.flock", swapped), work_directory(self.data):
+            pass
+        self.assertEqual((left / "notes.txt").read_text(), "mine")
+        self.assertTrue((self.data / "moved" / "copy").exists())
 
     def test_the_copies_can_be_kept(self):
         with redirect_stdout(StringIO()), work_directory(self.data, keep=True) as work:
@@ -532,8 +555,33 @@ class LibraryTests(unittest.TestCase):
         """Without its notes a photo still has a person, a place, a date and a
         camera: what the words find by those is not the pictures' doing."""
         question = Question("box-with", "2025 cat", {1, 2}, {1, 2, 3, 4}, judged={1, 2, 3, 4})
-        self.assertEqual(only_seen(question, {2, 3, 4, 5}, [[3, -1], [], {"error": "broken"}]), {2, 4})
-        self.assertEqual(only_seen(question, {2, 3, 4, 5}, []), {2, 3, 4})
+        self.assertEqual(only_seen(question, {2, 3, 4, 5}, [[3, -1], []]), {2, 4})
+        self.assertEqual(only_seen(question, {2, 3, 4, 5}, [[], []]), {2, 3, 4})
+        # One that could not be asked found nothing that anybody knows of.
+        for unknown in ({"error": "broken"}, None):
+            self.assertIsNone(only_seen(question, {2, 3, 4, 5}, [[3, -1], unknown]))
+            self.assertEqual(only_seen(question, {5}, [unknown]), set())  # and here there is nothing to know
+
+    def test_a_question_nobody_can_say_it_of_counts_for_neither_version(self):
+        tower, bridge, cat = (self.library.index[name] for name in ("d-tower", "a-bridge", "b-cat"))
+        box = [Question("box-with", text, {tower, bridge}, {tower, bridge}, judged={tower, bridge, cat}) for text in ("night", "2025 night")]
+        # And one whose every right photo was marked wrong: it is not wrong to find none.
+        tag = [Question("tag", text, {tower}, {tower}) for text in ("fog", "sea")]
+        answer = {"photos": [tower], "strong": 1, "pictures": "used"}
+        version = {"name": "", "path": "", "branch": "", "commit": "", "dirty": False, "digest": "", "prepared": {}, "loading": None, "pictureTimes": [], "times": [],
+                   "hand": {}, "visual": {}, "box": {"night": answer, "2025 night": answer}}
+        run = {"made": "2026-01-01T00:00:00", "catalog": "", "bare": [tower, bridge], "batch": 0, "remarks": [], "notes": [tower, bridge, cat], "timed": [],
+               "photos": [[photo.asset_id, photo.stem, photo.caption, photo.taken, photo.place, photo.preview] for photo in self.library.photos],
+               "questions": [pack(question) for question in (*box, *tag)],
+               "versions": [{**version, "words": {"night": [bridge], "2025 night": []}, "text": {"fog": [cat], "sea": [tower]}},
+                            {**version, "words": {"night": [bridge], "2025 night": {"error": "broken"}}, "text": {"fog": [], "sea": [tower]}}]}
+        result = evaluate(run, {"tag:fog": {"d-tower": False}})
+        by = {category["key"]: category for category in result["categories"]}
+        self.assertEqual([[row["unnoted"] for row in question["versions"]] for question in result["questions"][:2]], [[1.0, 1.0], [None, None]])
+        self.assertTrue(any("有 1 道搜索框的题" in note for note in result["notes"]))
+        self.assertEqual([(version["questions"], version["scored"], version["total"]) for version in by["tag"]["versions"]], [(2, 1, 1.0)] * 2)
+        self.assertEqual(by["tag"]["changes"], {"better": 0, "worse": 0, "same": 1, "unknown": 1})
+        self.assertEqual([version["pictures"] for version in result["questions"][0]["versions"]], ["used"] * 2)
 
     def test_a_run_is_scored_again_with_marks(self):
         tower, bridge, cat = (self.library.index[name] for name in ("d-tower", "a-bridge", "b-cat"))

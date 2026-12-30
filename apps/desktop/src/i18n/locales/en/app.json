@@ -433,7 +433,8 @@
     "noneHint": "Make a collection, or add to one from the menu once; {{key}} then adds there.",
     "failed": "Adding to “{{name}}” failed"
   },
-  "searchNotRead": "The search could not be read just now, so its conditions would be lost. Try again.",
+  "searchNotRead": "The search could not be read just now. Try again.",
+  "listNotRead": "The list could not be looked up just now. Try again.",
   "smartCollectionRulesLost": "Its conditions were not stored. Quit and reopen AfterFrame, then save it again.",
   "flagFailed": "Could not save flag",
   "tagShortcut": {

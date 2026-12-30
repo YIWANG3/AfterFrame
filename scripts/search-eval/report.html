@@ -249,12 +249,15 @@ const grid = (text, photos, mark) => el("div", { class: "grid" }, photos.map((ph
 const legend = () => el("div", { class: "legend" }, [["good", "该出现"], ["also", "也算对"], ["bad", "不对"], ["unknown", "没有答案"]]
   .map(([tone, name]) => el("span", {}, el("i", { style: `background: var(--${tone})` }), name)));
 
+// The whole search is asked, which takes some texts for names and dates only.
+const looked = (v) => (v.pictures ? (v.pictures === "used" ? "，比了画面" : "，没比画面") : "");
+
 function questionView(q) {
   const facts = q.nothing ? "应该没有结果" : `该出现 ${q.must} 张，也算对 ${q.right - q.must} 张`;
   return [
     el("p", { class: "title" }, q.t), el("div", { class: "facts" }, `${names[q.c]}　${facts}`), legend(),
     el("div", { class: "columns" + (q.versions.length === 2 ? " two" : "") }, q.versions.map((v, at) => el("div", {},
-      el("h3", {}, R.versions[at].name, [`${v.count} 张`, ...MEASURES.map(([key, name]) => `${name} ${percent(v[key])}`)].map((text) => el("span", {}, text))),
+      el("h3", {}, R.versions[at].name, [`${v.count} 张${looked(v)}`, ...MEASURES.map(([key, name]) => `${name} ${percent(v[key])}`)].map((text) => el("span", {}, text))),
       v.error && el("p", { class: "remark" }, v.error),
       grid(q.marks, v.found),
       v.weaker[0] > 0 && [el("h3", {}, "在“再显示”后面", el("span", {}, `${v.weaker[0]} 张`)), grid(q.marks, v.weaker[1])],
@@ -319,7 +322,7 @@ function showHand(text) {
   listHand();
   if (!text) return;
   $("hand").replaceChildren(el("p", { class: "title" }, handed(text)),
-    el("div", { class: "facts" }, byHand.get(text).map((q) => q.versions.map((v, at) => `${q.c === "hand" ? "文字" : "画面"} ${R.versions[at].name} ${v.count} 张`).join("，")).join("　")),
+    el("div", { class: "facts" }, byHand.get(text).map((q) => q.versions.map((v, at) => `${R.versions[at].name} ${v.count} 张${looked(v)}`).join("，")).map((found, at) => `${names[byHand.get(text)[at].c].replace(/^.*（|）$/g, "")}：${found}`).join("　")),
     el("h3", {}, "各种查法的前 20 名"), grid(text, candidates(text), -1),
     live && el("div", { class: "rest" },
       el("button", { onclick: () => rest(true) }, "其余都对"), el("button", { onclick: () => rest(false) }, "其余都不对"),

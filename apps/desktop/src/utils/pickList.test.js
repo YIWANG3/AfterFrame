@@ -54,7 +54,28 @@ describe("parsePickList", () => {
       for (const text of [name, `"${name}"`, `“${name}”`, ` ${name}\n`]) expect(looksLikePickList(text), text).toBe(false);
     }
     for (const name of ['"2025-01-02 1234.jpg"', "“IMG 1234 5678.3FR”"]) expect(looksLikePickList(name), name).toBe(false);
+    for (const [before, name, after] of names.with_words) {
+      for (const text of [`${before}"${name}"${after}`, `${before}“${name}”${after}`]) expect(looksLikePickList(text), text).toBe(false);
+    }
+    // Without quotation marks too, where nothing else can be meant.
+    for (const text of ["My IMG_1234-5678.jpg", "IMG_1234-5678.jpg cat", "2025年 四星 IMG_1234-5678.jpg", "/My Photos/100CANON/IMG_1234.JPG 四星"]) expect(looksLikePickList(text), text).toBe(false);
     for (const list of [...names.several, "1723/1746/1754", '"IMG_1234.jpg" "IMG_1240.jpg"']) expect(looksLikePickList(list), list).toBe(true);
+  });
+
+  it("takes no file's name apart", () => {
+    expect(parsePickList("IMG_1234-5678.jpg 1754，/My Photos/100CANON/IMG_1240.JPG")).toEqual(["IMG_1234-5678", "1754", "IMG_1240"]);
+    expect(parsePickList('"D:\\2025 11\\1234 5678.jpg" "1234 5679.jpg"')).toEqual(["1234 5678", "1234 5679"]);
+    expect(parsePickList("还有B0016108.JPG、2025年猫.jpg 1723-1746")).toEqual(["B0016108", "2025", "1723", "1746"]);
+    // Two names run together are two.
+    expect(parsePickList("B0001723.3FR和B0001724.3FR")).toEqual(["B0001723", "B0001724"]);
+  });
+
+  it("reads what is pasted by mistake as fast as anything else", () => {
+    const pasted = ["a.b.c.", "a", "/a b/c ", "/x/", '"abc ', "_", "1", " ", "word ", "a.jpg", "。", "/a/ "].map((piece) => `/a/${piece.repeat(20_000)}`);
+    pasted.push(...pasted.map((text) => text.slice(3)));
+    const started = performance.now();
+    for (const text of pasted) looksLikePickList(text);
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   it("lists a keyword once, whatever its case", () => {
@@ -82,7 +103,7 @@ describe("telling a list from words to search for", () => {
       "", "red", "1723", "DSC_0012 夜景", "京都 Blue Moon DSC_0012 100%! --status",
       "2024 2025", "2024年到2025年的照片", "summer of 2023, 2024 and 2025",
       "Canon R5M2 2025", "Fixture X2D 2025", "R5M2 X2D", "2025年用哈苏拍的四星以上的蓝色夜空下的铁塔",
-      "100-400mm", "RF 100-400 2024", "sigma 150 - 600", "iPhone15 2024",
+      "100-400mm", "RF 100-400 2024", "RF100-500mm", "Canon RF100-500mm F4.5-7.1L", "F2.8 100.5mm", "sigma 150 - 600", "iPhone15 2024",
     ]) expect(looksLikePickList(text), text).toBe(false);
   });
 

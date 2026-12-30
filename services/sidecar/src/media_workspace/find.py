@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import picture_model, search_query
 from .db import search_index
-from .db.browse import _SEARCH_TERM, Found, _search_clause, _view_where, words_condition
+from .db.browse import Found, _search_clause, _view_where, search_terms, words_condition
 from .db.facets import _LOCATION_OWNER
 
 if TYPE_CHECKING:
@@ -208,7 +208,7 @@ def _docs(connection: sqlite3.Connection, query: str) -> set[int]:
 def _word_weights(connection: sqlite3.Connection, words: str) -> list[dict[int, float]]:
     """For each word, how much it says about the photos it was found in."""
     weights = []
-    terms = list(dict.fromkeys(match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(words)))[:_WORDS_WEIGHED]
+    terms = list(dict.fromkeys(search_terms(words)))[:_WORDS_WEIGHED]
     queries = [query for term in terms if (query := search_index.term_query(term))]
     # The last may be the start of a word, if it is none itself (browse.words_condition).
     if queries and (starts := search_index.starts_query(terms[-1])) and not _docs(connection, queries[-1]):

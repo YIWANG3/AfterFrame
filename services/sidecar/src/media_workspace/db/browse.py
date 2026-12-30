@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
@@ -327,25 +328,35 @@ def _found_order(connection: sqlite3.Connection, search: str | Found | None, sor
     return "captured-desc", f"COALESCE(found_rank(assets.asset_id), {len(search.ids)}), "
 
 
+def search_terms(search: str) -> list[str]:
+    """What there is to look up. Punctuation between words says nothing, as in
+    cats & dogs, unless it is quoted or all there is."""
+    found = [(match[1] or match[2], match[0]) for match in _SEARCH_TERM.finditer(search)]
+    terms = [quoted or term for quoted, term in found if quoted or search_index.ON_DISK.match(term) or not _is_punctuation(term)]
+    return terms or [term for _, term in found]
+
+
+def _is_punctuation(term: str) -> bool:
+    return all(kind[0] == "P" or kind == "Sm" for kind in map(unicodedata.category, term))
+
+
 def words_condition(search: str) -> tuple[str, list[object]]:
     """The photos the search box finds: every term is a word (or the start of
     one, for the last) in the text index, in any of its columns. A number is
-    also found inside a file name, and punctuation, which is no word, only
-    there; between words it says nothing: cats & dogs. What is written with a slash is also a part of the file's path; a
-    place on disk is nothing else. A whole file's name is that file's, and only
-    if there is none anything's that has its letters. "" where there is
-    nothing to look up."""
-    terms = [match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(search)]
+    also found inside a file name, and what is no word, 🌙 or "&", only there.
+    What is written with a slash is also a part of the file's path; a place on
+    disk is nothing else. A whole file's name is that file's, and only if there
+    is none anything's that has its letters. "" where there is nothing to look
+    up."""
+    terms = search_terms(search)
     if not terms:
         return "", []
-    last = terms[-1] if not re.search(r'[\s"”]$', search) else ""
+    last = terms[-1] if search.endswith(terms[-1]) else ""  # it may not be typed to its end
     plain: list[str] = []  # words of the index and nothing else, looked up together
     clauses: list[str] = []
     params: list[object] = []
-    queries = {term: search_index.term_query(term) for term in terms}
-    for term, query in queries.items():
-        if query is None and any(queries.values()):
-            continue
+    for term in dict.fromkeys(terms):
+        query = search_index.term_query(term)
         # A number, a path and a file's name are looked for in the files' names too.
         if query and term != last and not any(char.isdigit() or char in "/\\." for char in term):
             plain.append(query)

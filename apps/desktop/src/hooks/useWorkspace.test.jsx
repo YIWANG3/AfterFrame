@@ -495,6 +495,108 @@ describe("searching", () => {
     delete api.findByKeywords;
   });
 
+  describe("with a list still being looked up", () => {
+    const smart = { collection_id: "s", kind: "smart", rules: { status: "all", search: "sea", filters: {} } };
+    const listed = { limit: 9, keywords: [{ keyword: "1723", count: 1, matches: [] }, { keyword: "1746", count: 0, matches: [] }] };
+    const pick = { status: "all", search: "", filters: { name_contains: "1723" } };
+    let lookups; // [{ keywords, answer, fail }]
+    beforeEach(async () => {
+      lookups = [];
+      api.findByKeywords = vi.fn((asked) => new Promise((resolve, reject) => { lookups.push({ ...asked, answer: resolve, fail: reject }); }));
+      api.createCollection = vi.fn(async () => smart);
+      api.updateCollection = vi.fn(async () => ({}));
+      vi.spyOn(api, "listCollections").mockResolvedValue([smart]);
+      act(() => workspace.editSmartCollection(smart));
+      await settle();
+    });
+    afterEach(() => { for (const name of ["findByKeywords", "updateCollection"]) delete api[name]; });
+    const answerAll = async (found = listed) => {
+      for (let index = 0; index < lookups.length && index < 20; index += 1) {
+        await act(async () => lookups[index].answer(found));
+        await settle();
+      }
+    };
+
+    it.each([
+      ["over an old one", () => workspace.updateSmartCollectionRules("s"), () => api.updateCollection.mock.calls, [["s", { rules: pick }]]],
+      ["as a new one", () => workspace.saveSmartCollection("X"), () => api.createCollection.mock.calls, [["X", "smart", pick]]],
+    ])("saves what was in the box at the click, not what is typed after it: %s", async (_how, save, written, expected) => {
+      await type("1723 1746", 0);
+      let saving;
+      act(() => { saving = save(); });
+      await type("dog");
+      await answerAll();
+      await act(() => saving);
+      expect(written()).toEqual(expected);
+      expect(lookups).toHaveLength(1);
+    });
+
+    it("saves once for two clicks, and asks no more than it has to", async () => {
+      await type("1723 1746", 0);
+      let saving;
+      act(() => { saving = Promise.all([workspace.updateSmartCollectionRules("s"), workspace.updateSmartCollectionRules("s"), workspace.collectView()]); });
+      expect(workspace.savingSmartCollection).toBe(true);
+      await type("dog");
+      await answerAll();
+      await act(() => saving);
+      expect(api.updateCollection.mock.calls).toEqual([["s", { rules: pick }]]);
+      expect(lookups).toHaveLength(2);
+      expect(workspace.savingSmartCollection).toBe(false);
+    });
+
+    it("keeps nothing, and acts on nothing, when the list could not be looked up", async () => {
+      await type("cat");
+      await type("1723 1746");
+      browses.length = 0;
+      const fail = async (index) => { await act(async () => lookups.at(index).fail(new Error("busy"))); await settle(); };
+      await fail(0);
+      // What was typed is there, and so are the photos: nothing else is shown for the list.
+      expect([workspace.query, browses.length, workspace.list]).toEqual(["1723 1746", 0, null]);
+      for (const act of [() => workspace.updateSmartCollectionRules("s"), () => workspace.saveSmartCollection("X"), () => workspace.collectView()]) {
+        const refused = expect(act()).rejects.toThrow(/listNotRead/);
+        await settle();
+        await fail(-1);
+        await refused;
+      }
+      expect([api.updateCollection.mock.calls, api.createCollection.mock.calls, browses]).toEqual([[], [], []]);
+      act(() => workspace.searchNow());
+      await act(async () => lookups.at(-1).answer({ limit: 9, keywords: listed.keywords.map((entry) => ({ ...entry, count: 0 })) }));
+      await settle();
+      // Looked up, and there is none of them: that is an answer.
+      expect(browses.at(-1).filters).toEqual({ name_contains: ["1723", "1746"] });
+      await act(() => workspace.updateSmartCollectionRules("s"));
+      expect(api.updateCollection).toHaveBeenCalledWith("s", { rules: { ...pick, filters: { name_contains: ["1723", "1746"] } } });
+    });
+
+    it("takes the numbers for one photo's name where there is a photo called that", async () => {
+      await type("IMG 1234 5678.jpg");
+      await answerAll({ limit: 9, keywords: [{ keyword: "1234", count: 2, matches: [{ asset_id: "a", file_name: "IMG 1234 5678.JPG" }] }, { keyword: "5678", count: 1, matches: [] }] });
+      expect(workspace.list).toBe(null);
+      expect(browses.at(-1).search).toBe("IMG 1234 5678.jpg");
+      // Called a list by the user, it is one.
+      act(() => workspace.findAsList());
+      await act(async () => lookups.at(-1).answer({ limit: 9, keywords: [{ keyword: "1234", count: 1, matches: [{ asset_id: "a", file_name: "IMG 1234 5678.jpg" }] }] }));
+      expect(workspace.list.keywords).toHaveLength(1);
+    });
+  });
+
+  it("does not act on photos nobody has seen when what was typed last could not be read", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await type("sea");
+    await answer(0, { ids: ["a"] });
+    await type("四星 sky", 0);
+    const refused = expect(workspace.collectView()).rejects.toThrow(/searchNotRead/);
+    await settle();
+    const fail = () => act(async () => { for (const question of questions.slice(1)) question.fail(new Error("busy")); });
+    await fail();
+    await refused;
+    // The grid makes do with the words: those photos are on screen.
+    await settle(250);
+    await fail();
+    await settle();
+    await expect(workspace.collectView()).resolves.toHaveLength(2);
+  });
+
   it.each([0, 249, 251])("saves the text of a smart collection as it was typed last, %i ms later", async (wait) => {
     api.updateCollection = vi.fn(async () => ({}));
     const collection = { collection_id: "s", kind: "smart", rules: { status: "all", search: "sea", filters: {} } };
@@ -553,6 +655,20 @@ describe("searching", () => {
     await answer(1, { ids: ["a", "b"], alike: ["a", "b"] });
     expect(workspace.found.ids).toEqual(["a", "b", "c"]);
     expect(browses.at(-1).search.ids).toEqual(["a", "b", "c"]);
+  });
+
+  it("lands no answer of a search that was left and put again since", async () => {
+    await type("cat");
+    await answer(0, { ids: ["original"] });
+    await act(async () => catalogChanged({ scope: "search", reason: "indexed" }));
+    await settle();
+    await type("dog");
+    await answer(2, { ids: ["dog"] });
+    await type("cat");
+    await answer(3, { ids: ["latest"] });
+    await answer(1, { ids: ["old"] });
+    expect(workspace.found.ids).toEqual(["latest"]);
+    expect(browses.at(-1).search.ids).toEqual(["latest"]);
   });
 
   it("leaves open what was opened while it was asked again", async () => {

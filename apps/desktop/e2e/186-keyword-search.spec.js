@@ -153,6 +153,20 @@ test("quotation marks keep what is between them, and what is next to them still 
   await expect(conditions).toHaveText(["5★"]);
   await search().fill("五星 “full moon”");
   await expect(galleryCards(ctx.window)).toHaveCount(0);
+  // One file's name, whatever numbers are in it, is no list of photos.
+  for (const text of ['5 stars "IMG_1234-5678.jpg"', "5 stars IMG_1234-5678.jpg", "5 stars /My Photos/100CANON/IMG_1234.JPG"]) {
+    await search().fill(text);
+    await expect(galleryCards(ctx.window), text).toHaveCount(0);
+    await expect(ctx.window.getByTestId("pick-list"), text).toHaveCount(0);
+  }
+  await search().fill('"001-red.jpg" 5 stars');
+  await shown("001-red");
+  await expect(conditions).toHaveText(["5★"]);
+  // A sign between words says nothing; a picture sign is looked up.
+  await search().fill("blue & moon 100x!");
+  await shown("002-orange");
+  await search().fill("blue 🌙");
+  await expect(galleryCards(ctx.window)).toHaveCount(0);
   await search().fill('"5 stars"');
   await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
   await expect(conditions).toHaveCount(0);

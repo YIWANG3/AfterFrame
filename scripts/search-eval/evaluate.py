@@ -83,11 +83,17 @@ def unpack(item: dict, notes: set[int]) -> Question:
     return Question(item["category"], item["text"], set(item["must"]), set(item["right"]), item["nothing"], judged)
 
 
-def only_seen(question: Question, bare: set[int], worded: Iterable[dict | list]) -> set[int]:
+def only_seen(question: Question, bare: set[int], worded: Iterable[dict | list | None]) -> set[int] | None:
     """The right photos that only their look can find: their notes were taken
     away (`bare`), and by words alone no version finds them (`worded`). Who is
-    in a photo, where and when it was taken is known without notes too."""
-    return (question.right & bare).difference(*(found for found in worded if isinstance(found, list)))
+    in a photo, where and when it was taken is known without notes too. None:
+    nobody knows, as one version could not be asked by words alone."""
+    found = question.right & bare
+    for words in worded if found else ():
+        if not isinstance(words, list):
+            return None
+        found -= set(words)
+    return found
 
 
 def _score(question: Question, answer: dict | list, unnoted: set[int] = frozenset()) -> tuple[Score, list[int], list[int]]:
@@ -149,19 +155,20 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
     shown: set[int] = set()
     scores: dict[str, list[list[Score]]] = defaultdict(lambda: [[] for _ in versions])
     changes: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(("better", "worse", "same", "unknown"), 0))
-    rows = []
+    rows, untold = [], 0
     for question in questions:
         row: dict = {"c": question.category, "t": question.text, "must": len(question.must), "right": len(question.right),
                      "nothing": question.nothing, "versions": [], "marks": question.marked_as}
         own = []
-        unnoted = only_seen(question, bare, [version.get("words", {}).get(question.text, []) for version in versions]) if question.category in BOX_KEYS else frozenset()
+        unnoted = only_seen(question, bare, [version["words"].get(question.text) for version in versions]) if question.category in BOX_KEYS and versions[0]["box"] else set()
+        untold += unnoted is None
         for number, version in enumerate(versions):
             # A question of the user's own may be one that was made, too.
             kind = "visual" if question.category in VISUAL_KEYS else "box" if question.category in BOX_KEYS else "hand" if question.category == "hand" else "text"
             answer = version[kind].get(question.text)
             if answer is None:  # the pictures were not searched
                 break
-            score, found, weaker = _score(question, answer, unnoted)
+            score, found, weaker = _score(question, answer, unnoted or set())
             own.append(score)
             scores[question.category][number].append(score)
             first, more = ([[photo, _mark(question, photo)] for photo in photos[:FIRST] if photo >= 0] for photos in (found, weaker))
@@ -170,7 +177,7 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
             wrong = [photo for photo in found[FIRST:] if photo >= 0 and _mark(question, photo) == 0]
             row["versions"].append({
                 **as_dict(score), "found": first, "weaker": [len(weaker), more], "missed": [len(missed), missed[:MISSED]], "wrong": [len(wrong), wrong[:MISSED]],
-                **({"error": answer["error"]} if isinstance(answer, dict) and "error" in answer else {})})
+                **({key: answer[key] for key in ("error", "pictures") if key in answer} if isinstance(answer, dict) else {})})
             shown.update(photo for photo, _ in (*first, *more))
             shown.update(missed[:MISSED])
             shown.update(wrong[:MISSED])
@@ -193,7 +200,8 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
                  for name in MEASURES} for number in range(len(versions))]
 
     remarks = [*run["remarks"], *([f"有 {marked} 道自动出的题按你的标注改了答案，和没有标注时的分数不能直接比。"] if marked else []),
-               *([f"其中 {denied} 道“应该没有结果”的题，图库里其实有，不再算分。"] if denied else [])]
+               *([f"其中 {denied} 道“应该没有结果”的题，图库里其实有，不再算分。"] if denied else []),
+               *([f"有 {untold} 道搜索框的题，关掉画面再搜时有一版没搜成，不知道哪些照片光靠词就能找到，两版都不算进“无说明”。"] if untold else [])]
     return {
         "made": run["made"], "catalog": run["catalog"], "photoCount": len(run["photos"]), "notes": remarks,
         "versions": [{key: version[key] for key in ("name", "path", "branch", "commit", "dirty", "digest", "prepared", "loading")} | {"times": _times(run, number)}

@@ -35,7 +35,7 @@ BOX = (
     ("box-scene", "搜索框：景物和地标", 120), ("box-with", "搜索框：条件加景物", 120), ("box-sentence", "搜索框：整句描述", 80),
     ("box-absent", "搜索框：应该没有结果", 60),
 )
-HAND = (("hand", "手写查询（完整搜索框）", 0), ("hand-visual", "手写查询（只看画面）", 0))
+HAND = (("hand", "手写查询（完整搜索框）", 0), ("hand-visual", "手写查询（去掉标注）", 0))
 NAMES = {key: name for key, name, _ in (*TEXT, *VISUAL, *BOX, *HAND)}
 VISUAL_KEYS = {*(key for key, *_ in VISUAL), "hand-visual"}
 BOX_KEYS = {key for key, *_ in BOX}

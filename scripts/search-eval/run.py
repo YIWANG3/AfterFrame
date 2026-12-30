@@ -283,7 +283,7 @@ def run(options: argparse.Namespace, data: Path) -> dict:
         for about, found in zip(described, search_all(versions, text), strict=True):
             about["text"] = found
         for version, about in zip(versions, described, strict=True):
-            say(f"完整搜索框：{len({*visual})} 个描述只看画面，{len({*box})} 个词和画面都看，{len(own)} 个手写的（{about['name']}）")
+            say(f"完整搜索框：{len({*visual})} 个在没有标注的那份上，{len({*box})} 个在一半没有标注的那份上，{len(own)} 个手写的（{about['name']}）")
             for kind, copy, queries in (("visual", "bare", visual), ("box", "half", box), ("hand", "full", own)):
                 about[kind] = version.answers(copy, queries) if ready.pictures else {}
             about["words"] = version.by_words("half", box)

@@ -2355,6 +2355,7 @@ export default function App() {
                   }}
                   smart={{
                     canSave: workspace.canSaveSmartCollection,
+                    saving: workspace.savingSmartCollection,
                     dirty: workspace.smartCollectionDirty,
                     activeName: activeSmartCollection?.name || null,
                     onSave: async (name) => {

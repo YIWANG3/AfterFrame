@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 _OURS = ".running"  # locked for as long as the run that made the directory lives
 
@@ -23,29 +24,39 @@ def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
     nobody holds that."""
     import fcntl
 
-    def signed(path: Path) -> str:
-        return f"npm run eval:search {path.name} {path.stat().st_ino}\n"
+    def signed(path: Path, number: int) -> bytes:
+        return f"npm run eval:search {path.name} {number}\n".encode()
 
-    def hold(path: Path, mode: str) -> object | None:
-        held = path.open(mode)
+    def abandoned(left: Path) -> BinaryIO | None:
+        """Its mark, locked, if a run that was killed left it. Looked at
+        through what was opened: another may stand there a moment later."""
         try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            held.close()
+            directory = os.open(left, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                made = os.fstat(directory)
+                mark = open(os.open(_OURS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory), "rb")
+            finally:
+                os.close(directory)
+        except OSError:  # not a directory, no mark in it, or gone
             return None
-        return held
+        try:
+            fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if mark.read(1000) == signed(left, made.st_ino) and os.path.samestat(made, os.lstat(left)):
+                return mark
+        except OSError:  # held by its run, or gone
+            pass
+        mark.close()
+        return None
 
-    for left in data.glob("work-*"):  # by a run that was killed
-        mark = left / _OURS
-        if left.is_symlink() or not left.is_dir() or mark.is_symlink() or not mark.is_file():
-            continue
-        if mark.stat().st_size < 1000 and mark.read_bytes() == signed(left).encode() and (held := hold(mark, "r")):
+    for left in data.glob("work-*"):
+        if mark := abandoned(left):
             shutil.rmtree(left)
-            held.close()
+            mark.close()
     work = Path(tempfile.mkdtemp(prefix="work-", dir=data))
     # Locked before it has its name, so that no other run ever finds it open.
-    held = hold(work / f"{_OURS}.new", "w")
-    held.write(signed(work))
+    held = (work / f"{_OURS}.new").open("wb")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    held.write(signed(work, work.stat().st_ino))
     held.flush()
     os.rename(work / f"{_OURS}.new", work / _OURS)
     try:

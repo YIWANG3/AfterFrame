@@ -172,11 +172,13 @@ _NEGATIVE = re.compile(
     r"不(?!低于|超过)|并非|非(?!洲)|没在|没用|没有|未|别用|去掉|除去|除开|剔除|排除(?!的(?:照片|相片|图片|\s|$))|除了"
     r"|\b(?:no|not|non|never|neither|nor|except|without|exclud(?:e[ds]?|ing))\b|n['’]t\b", re.IGNORECASE)
 _OPEN_DATE = re.compile(
-    r"(?:年|月|日|号|\d)\s*(?:之前|之后|以前|以后|以来|[至到~–—]\s*\d)|(?:年|月|日|号|\d{4})\s*-\s*\d{4}"
+    r"(?:年|月|日|号|\d)\s*(?:之前|之后|以前|以后|以来|[至到~–—]\s*\d)|(?:年|月|日|号|(?<!\d)(?:19|20)\d\d)\s*-\s*\d{4}"
     r"|\b(?:before|after|since|until|between)\s+(?:last|this|\d)|\b\d{4}\b.*\b(?:to|through|until|and)\s+\d{4}\b", re.IGNORECASE)
 # Quotation marks ask for what is between them as it is written: a private
 # character stands for it while the rest is read.
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
+_FILES_LOOKED_FOR = 12  # each is a look at every photo's path
+_BARE = re.compile(r'[^\s"\ue000-\uf8ff]+')
 _HELD = re.compile("[\ue000-\uf8ff]")
 _RAW = re.compile(r"(?<![a-z0-9])raw(?![a-z0-9])(?:\s*(?:格式|原片|照片|图片|(?:photos?|images?|files?)\b))?", re.IGNORECASE)
 _SHAPES = (
@@ -265,13 +267,24 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     names = names or Vocabulary()
     today = today or date.today()
     typed = text.strip()
+
+    looks = iter(range(_FILES_LOOKED_FOR))
+
+    def is_file(name: str) -> bool:
+        return FILE_NAME.fullmatch(name) is not None and next(looks, None) is not None and names.is_file(name)
+
     path = _QUOTED.fullmatch(typed)
-    if ON_DISK.match(path[1] or path[2] if path else typed) or (
-            " " in typed and FILE_NAME.fullmatch(typed) and names.is_file(typed)):  # one, spaces and all: nothing in it is a date or to be seen
+    if ON_DISK.match(path[1] or path[2] if path else typed) or (" " in typed and is_file(typed)):  # one, spaces and all: nothing in it is a date or to be seen
         return Query(typed, typed if path or '"' in typed or " " not in typed else f'"{typed}"', "", None, False, (), ())
-    quoted = [match[0] for match in _QUOTED.finditer(typed)]
-    held = iter(range(len(quoted)))
-    left = _QUOTED.sub(lambda _match: f" {chr(0xE000 + next(held))} ", _HELD.sub(" ", typed))
+    quoted: list[str] = []
+
+    def hold(text: str) -> str:
+        quoted.append(text)
+        return f" {chr(0xE000 + len(quoted) - 1)} "
+
+    left = _QUOTED.sub(lambda match: hold(match[0]), _HELD.sub(" ", typed))
+    # Nor in the name of a file there is: 2025年猫.jpg.
+    left = _BARE.sub(lambda match: hold(f'"{match[0]}"') if is_file(match[0]) else match[0], left)
     conditions: list[Condition] = []
     taken: set[str] = set()
 

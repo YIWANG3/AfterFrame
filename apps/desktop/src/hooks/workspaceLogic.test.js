@@ -89,6 +89,9 @@ describe("filterItemsByQuery", () => {
     expect(filterItemsByQuery(rows, "“blue moon” 京都")).toEqual([a]);
     expect(filterItemsByQuery(rows, "DSC_0012 100%")).toEqual([a]);
     expect(filterItemsByQuery(rows, '""')).toEqual([]);
+    // A sign between words says nothing. Quoted, a path or a picture, it has to be there.
+    expect(filterItemsByQuery(rows, "moon & blue | 京都")).toEqual(rows);
+    for (const text of ['moon "&"', "moon 🌙", "moon /---/"]) expect(filterItemsByQuery(rows, text), text).toEqual([]);
     const song = item("song", { asset_type: "audio", image_metadata: { title: "Daylight", artist: "Jane" } });
     expect(filterItemsByQuery([a, song], "jane day")).toEqual([song]);
   });

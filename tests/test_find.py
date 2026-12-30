@@ -12,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 
 from media_workspace import find as finder
-from media_workspace import picture_model
+from media_workspace import picture_model, search_query
 from media_workspace.catalog import CatalogPaths
 from media_workspace.cli import main
 from media_workspace.db import connect, init_db, list_image_assets, locate_image_asset, search_index
@@ -333,6 +333,40 @@ class FindTests(unittest.TestCase):
         self.assertEqual((self.find('"/photos/" cat')["ids"], self.find('"/photos/" cat')["weaker"]), (["IMG_8888", "IMG_07153"], ["IMG_9999"]))
         self.photo("only-seen", seen={"cat": 0.13})
         self.assertIn("only-seen", self.find('"cat"')["ids"])
+
+    def test_no_date_or_star_is_read_out_of_a_files_name(self):
+        self.installed.return_value = False
+        for key in ("2025年猫", "猫", "四星", "2025年", "IMG_1234-5678", "Photo"):
+            self.photo(key, taken="2025-02-01T00:00:00")
+        for text, ids in (("2025年猫.jpg", ["2025年猫"]), ("2025年.JPG", ["2025年"]), ("四星.jpg", ["四星"]), ("2025年 2025年猫.jpg", ["2025年猫"]),
+                          ("2025年 四星 “IMG_1234-5678.jpg”", []), ("2025年 IMG_1234-5678.jpg", ["IMG_1234-5678"]), ("2024年 四星.jpg", []),
+                          # No file is called that: a year, and words.
+                          ("2025年 猫.jpg", ["猫"]), ("2025年IMG_1234-5678.jpg", ["IMG_1234-5678"])):
+            with self.subTest(text):
+                self.assertEqual(self.find(text)["ids"], ids)
+
+    def test_a_long_list_of_names_is_not_looked_up_one_by_one(self):
+        asked = []
+        names = search_query.Vocabulary(is_file=lambda name: asked.append(name) or True)
+        search_query.read(" ".join(f"{number}.jpg" for number in range(500)), names)
+        self.assertLess(len(asked), 20)
+
+    def test_what_is_not_only_punctuation_has_to_be_there(self):
+        self.installed.return_value = False
+        self.photo("A", caption="cat sky moon")
+        self.photo("B", caption="cat sky")
+        self.photo("moon🌙", caption="cat")
+        self.photo("cats & dogs", caption="cat")
+        self.db.execute("UPDATE assets SET canonical_path = '/📷/A.jpg' WHERE asset_id = 'A'")
+        self.db.commit()
+        for text, ids in (('"/📷/"', "A"), ('"/📷/" cat', "A"), ("cat /📷/", "A"), ('"/---/" cat', ""), ("cat 🌙", ["moon🌙"]), ("🌙 cat", ["moon🌙"]),
+                          ('cat "&"', ["cats & dogs"]), ("cat & sky", "AB"), ("cat & moon", ["A", "moon🌙"]), ("cat | sky → moon", "A")):
+            with self.subTest(text):
+                answer = self.find(text)
+                saved = {"status": "all", "search": answer["words"], "filters": {}}
+                self.assertCountEqual(answer["ids"], ids)
+                self.assertCountEqual([row["asset_id"] for row in list_image_assets(self.db, "all", base=saved)], ids)
+                self.assertEqual(count_image_assets(self.db, "all", base=saved), len(ids))
 
     def test_a_file_is_looked_up_by_all_of_its_name(self):
         """My is no word to look for, but it is a part of that name."""
