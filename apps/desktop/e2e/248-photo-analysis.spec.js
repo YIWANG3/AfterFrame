@@ -147,7 +147,7 @@ test("people say how many photos this model has done, and all of them can be don
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });
 
-test("search by description shows its run, and pauses it from the same row", async () => {
+test("picture search shows its run, and pauses it from the same row", async () => {
   // No model needed: an index made on another computer is counted all the same.
   const ctx = await launchApp({ testName: "analysis-semantic" });
   const { window: w } = ctx;
@@ -156,7 +156,7 @@ test("search by description shows its run, and pauses it from the same row", asy
     await expect(galleryCards(w).first()).toBeVisible();
     const { revision } = await w.evaluate(() => window.mediaWorkspace.semanticStatus(false));
     sqlite(db, `INSERT INTO asset_semantic (asset_id, model, vector, fingerprint, file_size, modified_time)
-      SELECT asset_id, 'chinese-clip-b16-u8:${revision}:1', zeroblob(1024), fingerprint, file_size, modified_time
+      SELECT asset_id, 'siglip2-base-patch16-224:${revision}:1', zeroblob(1536), fingerprint, file_size, modified_time
       FROM assets WHERE asset_type='image' ORDER BY stem LIMIT 5`);
     await openAnalysis(w);
     const row = w.getByTestId("semantic-index");
