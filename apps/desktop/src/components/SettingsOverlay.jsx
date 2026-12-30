@@ -155,7 +155,8 @@ export default function SettingsOverlay({
             );
           })}
         </nav>
-        <div key={tab} className="min-h-0 flex-1 overflow-y-auto bg-chrome px-7 py-6">
+        {/* pt-2 as the tab list has: the first card and the first tab start level. */}
+        <div key={tab} className="min-h-0 flex-1 overflow-y-auto bg-chrome px-7 pb-6 pt-2">
           {(() => {
             const pane = (
               <>

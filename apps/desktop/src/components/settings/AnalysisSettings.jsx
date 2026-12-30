@@ -96,7 +96,6 @@ export default function AnalysisSettings({ catalogPath }) {
   const reads = ["darwin", "win32"].includes(api.platform);
   return (
     <div>
-      <p className="mb-3 text-[11px] text-muted">{t("analysis.privacy")}</p>
       {analysis.status?.failed && (
         <FieldRow label={t("analysis.statusError")}><SecondaryButton onClick={refresh}>{t("semantic.retry")}</SecondaryButton></FieldRow>
       )}
