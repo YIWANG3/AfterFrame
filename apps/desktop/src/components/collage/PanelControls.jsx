@@ -10,7 +10,7 @@ import { fileName, localFileUrl } from "../../utils/format";
 // (batch mode): section chrome, template thumbnails, and the canvas/export
 // settings that are identical in both modes.
 
-export const ASPECT_OPTIONS = [
+const ASPECT_OPTIONS = [
   ...ASPECTS.map((key) => {
     const [w, h] = key.split(":").map(Number);
     return { value: w / h, label: key };

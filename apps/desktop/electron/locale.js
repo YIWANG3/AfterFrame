@@ -33,4 +33,4 @@ function createLocale({ ipcMain, readAppSettings, updateAppSettings, getSystemLa
   return { current, applyLocale };
 }
 
-module.exports = { createLocale, SUPPORTED_LOCALES };
+module.exports = { createLocale };

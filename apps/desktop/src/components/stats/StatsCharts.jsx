@@ -10,11 +10,11 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { cx, Z } from "../../ui";
 
-export const INK = (alpha) => `rgb(var(--text-color) / ${alpha})`;
+const INK = (alpha) => `rgb(var(--text-color) / ${alpha})`;
 const BAR = INK(0.42);
 const BAR_HOVER = INK(0.85);
 // The calendar's four steps above "no photos" (var(--fill)).
-export const SHADES = ["var(--fill)", INK(0.2), INK(0.38), INK(0.6), INK(0.88)];
+const SHADES = ["var(--fill)", INK(0.2), INK(0.38), INK(0.6), INK(0.88)];
 
 // ── hover tooltip ──────────────────────────────────────────────────────────
 const TipContext = createContext(null);

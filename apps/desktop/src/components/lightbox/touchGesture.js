@@ -5,7 +5,7 @@
 import { clamp } from "../../utils/format";
 
 // Moved less than this, a finger was a tap.
-export const TAP_SLOP = 8;
+const TAP_SLOP = 8;
 export const TAP_MS = 350;
 export const DOUBLE_TAP_MS = 280;
 const DOUBLE_TAP_SLOP = 40;

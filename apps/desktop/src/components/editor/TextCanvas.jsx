@@ -36,7 +36,7 @@ const SIZES = { image: ["scale"], text: ["fontSize"], shape: ["width", "height",
 // A layer where it is drawn (R5 plan 丙4): its place and angle, and a text's size, a
 // sticker's or a shape's, those of `at` (the plan's layer of it, drawablesOf's); the rest its
 // own. As it is without `at`.
-export function shownLayer(layer, at) {
+function shownLayer(layer, at) {
   if (!at) return layer;
   const size = Object.fromEntries(SIZES[layer.type].map((field) => [field, at[field] ?? layer[field]]));
   return { ...layer, x: at.x, y: at.y, rotation: at.rotation ?? layer.rotation, ...size };

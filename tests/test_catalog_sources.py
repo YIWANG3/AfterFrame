@@ -14,7 +14,7 @@ from media_workspace.catalog import ensure_catalog
 from media_workspace.db.assets import set_asset_flag, set_asset_rating
 from media_workspace.db.core import connect, init_db
 from media_workspace.db.tags import add_asset_tag
-from media_workspace.external.snapshot import read
+from media_workspace.external.reader import read
 from media_workspace.external.sync import command, run
 
 

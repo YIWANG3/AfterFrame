@@ -1133,10 +1133,6 @@ def _index_file(connection, path: Path, kind: str | None, *, thresholds: Thresho
     return decision
 
 
-def is_raw(path: Path) -> bool:
-    return formats.kind_of(path) == "raw"
-
-
 def index_raw_file(connection, path: Path, commit: bool = True) -> MatchDecision:
     """Index a RAW as a browseable asset_type='raw' entry — EXIF + dims, no RAW
     matching. The original RAW can't be displayed by the renderer, so its preview

@@ -534,7 +534,7 @@ export function planRegion({ geometry, region = null, s1, maxEdge = REGION_MAX_E
 }
 
 /** S1 px → a region's raster px, of its frames and rasterize(frames, scale). */
-export function regionMatrix(frames, { size, photoMatrix, sharp }, scale) {
+function regionMatrix(frames, { size, photoMatrix, sharp }, scale) {
   if (scale === 1) {
     if (frames.angle || !sharp) return photoMatrix;
     // Not straightened, at its own size: whole numbers, so each pixel is copied

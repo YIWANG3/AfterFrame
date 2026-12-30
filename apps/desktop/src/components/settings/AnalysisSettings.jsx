@@ -7,9 +7,9 @@ import { useDepthModel } from "../editor/state/useDepthModel";
 import { RunBar, RunButton, RunError, RunLine, useAnalysisRun, useRedo } from "./AnalysisRun";
 import ColorSettings from "./ColorSettings";
 import { ModelItem, ModelSource } from "./ModelItem";
-import PeopleSettings, { ErrorNote } from "./PeopleSettings";
+import PeopleSettings from "./PeopleSettings";
 import SemanticSettings from "./SemanticSettings";
-import { FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import { ErrorNote, FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 function DepthModel() {
   const { t } = useTranslation("settings");

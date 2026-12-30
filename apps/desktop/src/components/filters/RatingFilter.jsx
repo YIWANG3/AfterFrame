@@ -4,13 +4,13 @@ import { Star } from "lucide-react";
 import { setOrDelete } from "./filterValues";
 
 // Stars compared at least / exactly / at most; "Unrated" is at most 0.
-export const RATING_MODES = ["ge", "eq", "le"];
+const RATING_MODES = ["ge", "eq", "le"];
 
-export const RATING_SIGNS = { ge: "≥", eq: "=", le: "≤" };
+const RATING_SIGNS = { ge: "≥", eq: "=", le: "≤" };
 
-export const RATING_TITLES = { ge: "filter.ratingAtLeast", eq: "filter.ratingExactly", le: "filter.ratingAtMost" };
+const RATING_TITLES = { ge: "filter.ratingAtLeast", eq: "filter.ratingExactly", le: "filter.ratingAtMost" };
 
-export function ratingModeOf(f) {
+function ratingModeOf(f) {
   if (f.rating_min != null && f.rating_min === f.rating_max) return "eq";
   if (f.rating_min == null && f.rating_max > 0) return "le";
   return "ge";

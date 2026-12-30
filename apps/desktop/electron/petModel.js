@@ -6,7 +6,7 @@
 // and offline tests. New builds install this exact archive on request.
 
 const path = require("node:path");
-const { canLoadBundledModel, modelKey } = require("./peopleModel");
+const { modelKey } = require("./peopleModel");
 
 const BUNDLED_DINOV2_SMALL = Object.freeze({
   id: "dinov2-small-coreml",
@@ -81,7 +81,5 @@ module.exports = {
   BUNDLED_PET_MODEL_KEY,
   bundledPetModelPath,
   bundledPetRecord,
-  // The pet model is an ML Program for macOS 14, like the face model.
-  canLoadBundledPetModel: canLoadBundledModel,
   isBundledPetModel,
 };

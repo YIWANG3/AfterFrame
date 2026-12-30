@@ -7,7 +7,6 @@ import { useSyncExternalStore } from "react";
 import api from "../api";
 import i18n from "../i18n";
 import {
-  SHORTCUT_ACTIONS,
   bindingsFor as bindingsForOverrides,
   defaultBindings,
   eventBinding,
@@ -137,5 +136,3 @@ export function shortcutLabel(id) {
 export function useShortcuts() {
   return useSyncExternalStore(subscribeShortcuts, () => version, () => version);
 }
-
-export { SHORTCUT_ACTIONS };

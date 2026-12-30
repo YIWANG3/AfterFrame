@@ -187,4 +187,4 @@ function register({
   }));
 }
 
-module.exports = { register, isSameFile };
+module.exports = { register };
