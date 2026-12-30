@@ -18,7 +18,8 @@ from media_workspace.db.import_followups import (
     new_asset_count,
     pending_import_followups,
 )
-from media_workspace.job_runner import JobCancelled, run_import_job
+from media_workspace.jobs.import_job import run_import_job
+from media_workspace.jobs.lifecycle import JobCancelled
 
 
 class ImportFollowupsTest(unittest.TestCase):
@@ -102,7 +103,7 @@ class ImportFollowupsTest(unittest.TestCase):
                 run_import_job(self.connection, self.root / "demo.afcatalog", name, [], [shoot],
                                mode="processed_only", generate_hd=False)
 
-            with patch("media_workspace.job_runner.resolve_image_batch", side_effect=interrupt):
+            with patch("media_workspace.jobs.import_job.resolve_image_batch", side_effect=interrupt):
                 if name == "failed":
                     with self.assertRaisesRegex(RuntimeError, "fixture"):
                         run()

@@ -5,11 +5,13 @@ import sqlite3
 from collections.abc import Callable
 from typing import Any
 
+# Loading it lets Pillow open the photos over 179 megapixels, also here.
+from . import preview_service  # noqa: F401
 from .analysis_pacing import AnalysisPacer
 from .db.jobs import get_job, is_cancel_requested, is_pause_requested, update_job
 from .disk_space import JobSpace
 from .imaging import register_heif
-from .job_runner import JobCancelled, _check_cancel, _lower_priority, _ProgressGate
+from .jobs.lifecycle import JobCancelled, _check_cancel, _lower_priority, _ProgressGate
 
 
 def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: str,

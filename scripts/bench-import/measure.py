@@ -114,7 +114,16 @@ def _connect(*args, **kwargs):
 
 sqlite3.connect = _connect
 
-from media_workspace import cli, exiftool, job_runner, metadata, preview_service, reverse_lookup  # noqa: E402
+from media_workspace import cli, exiftool, metadata, preview_service, reverse_lookup  # noqa: E402
+
+try:
+    from media_workspace.jobs import import_job, lifecycle, people_index_job
+except ImportError:  # an older checkout, with every job in one module
+    from media_workspace import job_runner as import_job
+
+    JOB_MODULES = (import_job,)
+else:
+    JOB_MODULES = (lifecycle, import_job, people_index_job)
 
 # ── indexing (resolve_image_batch's loop, main thread) ──────────────────────
 patch(reverse_lookup, "count_image_files", "index: walk #1 (count_image_files)")
@@ -134,7 +143,7 @@ for name in (
 ):
     patch(reverse_lookup, name, f"index: {name}")
 
-_real_resolve_batch = job_runner.resolve_image_batch
+_real_resolve_batch = import_job.resolve_image_batch
 
 
 def _resolve_batch(*args, **kwargs):
@@ -147,7 +156,7 @@ def _resolve_batch(*args, **kwargs):
         STATE["phase"] = "after-index"
 
 
-job_runner.resolve_image_batch = _resolve_batch
+import_job.resolve_image_batch = _resolve_batch
 
 # ── previews ────────────────────────────────────────────────────────────────
 _real_generate_batch = preview_service.PreviewService.generate_batch
@@ -184,7 +193,8 @@ patch(preview_service, "set_display_shape", "previews: set_display_shape")
 patch(preview_service, "preview_shape", "previews: preview_shape")
 patch(preview_service, "upsert_preview_entry", "previews: upsert_preview_entry")
 patch(preview_service, "list_assets_for_preview", "previews: list_assets_for_preview")
-patch(job_runner, "update_job", "job: update_job (progress writes)")
+for _module in JOB_MODULES:
+    patch(_module, "update_job", "job: update_job (progress writes)")
 if os.environ.get("BENCH_WORKERS"):
     preview_service._MAX_WORKERS = int(os.environ["BENCH_WORKERS"])
 

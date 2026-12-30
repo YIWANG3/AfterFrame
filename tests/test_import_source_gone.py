@@ -27,7 +27,8 @@ from media_workspace import reverse_lookup
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, create_job, get_job, init_db, request_job_cancel, set_catalog_path
 from media_workspace.db.import_followups import new_asset_count
-from media_workspace.job_runner import JobCancelled, run_import_job
+from media_workspace.jobs.import_job import run_import_job
+from media_workspace.jobs.lifecycle import JobCancelled
 from media_workspace.reverse_lookup import ImportSourceUnavailable, iter_image_files, resolve_image_batch
 
 
@@ -246,7 +247,7 @@ class ImportJobTest(Base):
         self.assertEqual(job["result"]["phase_results"][0]["result"]["indexed"], 1)
 
     def test_skipped_offline_watch_does_not_mask_a_drop_or_preview_the_catalog(self):
-        with self.drop_after_first_listing("dropped"), mock.patch("media_workspace.job_runner.PreviewService.generate_batch") as previews:
+        with self.drop_after_first_listing("dropped"), mock.patch("media_workspace.jobs.import_job.PreviewService.generate_batch") as previews:
             job = self.run_job(self.away, self.shoot, respect_tombstones=True)
         self.assertEqual(job["status"], "failed")
         self.assertEqual(job["result"]["failed_sources"], [str(self.shoot)])
@@ -276,10 +277,10 @@ class ImportJobTest(Base):
             waits.append((seconds, current["processed"], self.connection.in_transaction))
             spec(len(waits), job["job_id"])
 
-        # Only job_runner's sleeps: time.sleep itself is also what subprocess
+        # Only jobs/lifecycle.py's sleeps: time.sleep itself is also what subprocess
         # polls with while an ExifTool process exits.
         clock = mock.Mock(wraps=time, sleep=wait)
-        with mock.patch.dict(os.environ, env), mock.patch("media_workspace.job_runner.time", clock):
+        with mock.patch.dict(os.environ, env), mock.patch("media_workspace.jobs.lifecycle.time", clock):
             try:
                 run_import_job(
                     self.connection, self.catalog.root, job["job_id"], [], list(folders),

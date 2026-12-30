@@ -33,7 +33,9 @@ from media_workspace.db import (
 from media_workspace.db.collections import create_collection, delete_collection
 from media_workspace.db.jobs import STALL_MINUTES_BY_JOB_TYPE, STALL_MINUTES_DEFAULT
 from media_workspace.derived import register_image_file
-from media_workspace.job_runner import run_ai_repaint_job, run_enrichment_job, run_import_job
+from media_workspace.jobs.ai_repaint_job import run_ai_repaint_job
+from media_workspace.jobs.enrichment_job import run_enrichment_job
+from media_workspace.jobs.import_job import run_import_job
 from media_workspace.reverse_lookup import iter_image_files
 from media_workspace.scanner import scan_raw_directory
 
@@ -174,7 +176,7 @@ class JobsTest(unittest.TestCase):
             set_catalog_path(connection, catalog.root)
             job = create_job(connection, "import", payload={})
 
-            with patch("media_workspace.job_runner.PreviewService.generate_batch", return_value={"generated": 1, "skipped": 0, "failed": 0}):
+            with patch("media_workspace.jobs.import_job.PreviewService.generate_batch", return_value={"generated": 1, "skipped": 0, "failed": 0}):
                 result = run_import_job(connection, catalog.root, job["job_id"], [raw_dir], [export_dir])
 
             self.assertEqual(len(result["phase_results"]), 4)  # scan, match, preview, preview-hd
@@ -206,7 +208,7 @@ class JobsTest(unittest.TestCase):
                 return {"generated": 0, "skipped": 0, "failed": 0, "deferred": 0, "total": 0}
 
             with patch("media_workspace.reverse_lookup.IMPORT_BATCH_SIZE", 2), \
-                    patch("media_workspace.job_runner.PreviewService.generate_batch", autospec=True, side_effect=record):
+                    patch("media_workspace.jobs.import_job.PreviewService.generate_batch", autospec=True, side_effect=record):
                 run_import_job(connection, catalog.root, job["job_id"], [], [photos], mode="processed_only", generate_hd=False)
             connection.close()
 
@@ -235,14 +237,14 @@ class JobsTest(unittest.TestCase):
             init_db(connection)
             set_catalog_path(connection, catalog.root)
             waits: list[tuple[float, bool]] = []
-            # job_runner's own name for the module, not time.sleep itself: the
+            # jobs/lifecycle.py's own name for the module, not time.sleep itself: the
             # reader threads sleep too, when subprocess waits for an ExifTool
             # process that has read its share of files to exit.
             clock = Mock(wraps=time, sleep=lambda s: waits.append((s, connection.in_transaction)))
 
             def run(folder: Path, env: dict[str, str]) -> None:
                 job = create_job(connection, "import", payload={})
-                with patch.dict("os.environ", env), patch("media_workspace.job_runner.time", clock):
+                with patch.dict("os.environ", env), patch("media_workspace.jobs.lifecycle.time", clock):
                     run_import_job(connection, catalog.root, job["job_id"], [], [folder], mode="processed_only", generate_hd=False)
 
             run(photos, {})
@@ -291,7 +293,7 @@ class JobsTest(unittest.TestCase):
         self.addCleanup(connection.close)
         runs = [([], [trip], "processed_only"), ([trip], [trip], "combined")]
         statuses = []
-        with patch("media_workspace.job_runner.PreviewService.generate_batch", return_value={"generated": 0, "skipped": 0, "failed": 0}):
+        with patch("media_workspace.jobs.import_job.PreviewService.generate_batch", return_value={"generated": 0, "skipped": 0, "failed": 0}):
             for raw_dirs, image_dirs, mode in (runs if folder_first else runs[::-1]):
                 job = create_job(connection, "import", payload={})
                 run_import_job(connection, catalog.root, job["job_id"], raw_dirs, image_dirs, mode=mode, generate_hd=False)
@@ -332,7 +334,7 @@ class JobsTest(unittest.TestCase):
         set_catalog_path(connection, catalog.root)
         self.addCleanup(connection.close)
         statuses = []
-        with patch("media_workspace.job_runner.PreviewService.generate_batch", return_value={"generated": 0, "skipped": 0, "failed": 0}):
+        with patch("media_workspace.jobs.import_job.PreviewService.generate_batch", return_value={"generated": 0, "skipped": 0, "failed": 0}):
             for _ in range(2):
                 job = create_job(connection, "import", payload={})
                 run_import_job(connection, catalog.root, job["job_id"], [trip], [trip], mode="combined", generate_hd=False)
@@ -474,7 +476,7 @@ class AiRepaintOriginTest(AiRepaintCase):
         # place to go, and it is paid for.
         gone = self.root / "ejected" / "trip"
         job = create_job(self.connection, "ai_repaint")["job_id"]
-        with patch("media_workspace.job_runner.run_openai_repaint") as provider:
+        with patch("media_workspace.jobs.ai_repaint_job.run_openai_repaint") as provider:
             with self.assertRaisesRegex(FileNotFoundError, "ejected"):
                 run_ai_repaint_job(
                     self.connection, self.catalog.root, job, provider="openai", input_path=self.source, api_key="k",

@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, create_job, get_job, init_db, request_job_resume, set_catalog_path
-from media_workspace.job_runner import JobCancelled, JobPaused, run_people_index_job
+from media_workspace.jobs.lifecycle import JobCancelled, JobPaused
+from media_workspace.jobs.people_index_job import run_people_index_job
 
 
 class PeopleIndexJobTest(unittest.TestCase):
@@ -134,7 +135,7 @@ class PeopleIndexJobTest(unittest.TestCase):
             job = create_job(connection, "people_index")
             # Simulate a user pause after the first face set committed. This is
             # the exact checkpoint boundary used by the production loop.
-            with patch("media_workspace.job_runner._check_pause", side_effect=[None, JobPaused()]):
+            with patch("media_workspace.jobs.people_index_job._check_pause", side_effect=[None, JobPaused()]):
                 paused = run_people_index_job(
                     connection,
                     job["job_id"],
@@ -191,8 +192,8 @@ class PeopleIndexJobTest(unittest.TestCase):
             # With cluster_every=1 the runner re-clusters after every analyzed
             # asset, so candidates surface mid-scan instead of only at the end:
             # two interim passes plus the final one.
-            import media_workspace.job_runner as job_runner_module
-            real_rebuild = job_runner_module.rebuild_candidate_groups
+            import media_workspace.jobs.people_index_job as people_index_job_module
+            real_rebuild = people_index_job_module.rebuild_candidate_groups
             calls: list[int] = []
 
             def counting_rebuild(*args, **kwargs):
@@ -200,7 +201,7 @@ class PeopleIndexJobTest(unittest.TestCase):
                 return real_rebuild(*args, **kwargs)
 
             job = create_job(connection, "people_index")
-            with patch.object(job_runner_module, "rebuild_candidate_groups", side_effect=counting_rebuild):
+            with patch.object(people_index_job_module, "rebuild_candidate_groups", side_effect=counting_rebuild):
                 result = run_people_index_job(
                     connection,
                     job["job_id"],
@@ -331,7 +332,7 @@ for line in sys.stdin:
             job = create_job(connection, "people_index")
             # The first photo is still running when the sixth is taken.
             checks = chain(self._checks(root, *[None] * 6), repeat(None))
-            with patch("media_workspace.job_runner._check_cancel", side_effect=checks):
+            with patch("media_workspace.jobs.people_index_job._check_cancel", side_effect=checks):
                 result = self._index(connection, worker, job["job_id"], workers=3)
             self.assertEqual((result["analyzed"], result["faces"], result["processed"]), (6, 6, 6))
             requests = self._requests(root)
@@ -350,7 +351,7 @@ for line in sys.stdin:
             connection, _ = self._seed_catalog(root, assets=4)
             worker = self._slow_first_worker(root)
             job = create_job(connection, "people_index")
-            with patch("media_workspace.job_runner._check_cancel", side_effect=self._checks(root, None, None, None, JobCancelled())):
+            with patch("media_workspace.jobs.people_index_job._check_cancel", side_effect=self._checks(root, None, None, None, JobCancelled())):
                 cancelled = self._index(connection, worker, job["job_id"], workers=2)
             order = get_job(connection, job["job_id"])["payload"]["resolved_asset_ids"]
             self.assertEqual(order[0], "asset-1")
@@ -372,7 +373,7 @@ for line in sys.stdin:
             connection, _ = self._seed_catalog(root, assets=3)
             worker = self._slow_first_worker(root)
             job = create_job(connection, "people_index")
-            with patch("media_workspace.job_runner._check_pause", side_effect=self._checks(root, None, None, JobPaused())):
+            with patch("media_workspace.jobs.people_index_job._check_pause", side_effect=self._checks(root, None, None, JobPaused())):
                 paused = self._index(connection, worker, job["job_id"], workers=2)
             self.assertEqual((paused["processed"], paused["faces"]), (2, 2))
             self.assertEqual(get_job(connection, job["job_id"])["status"], "paused")
@@ -380,20 +381,20 @@ for line in sys.stdin:
             connection.close()
 
     def test_how_many_workers_a_mac_gets(self) -> None:
-        from media_workspace import job_runner
+        from media_workspace.jobs import people_worker
 
         def machine(cores: int, gigabytes: float):
             pages = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": int(gigabytes * 2**30 / 4096)}
-            return (patch.object(job_runner.os, "cpu_count", return_value=cores),
+            return (patch.object(people_worker.os, "cpu_count", return_value=cores),
                     # Windows has no os.sysconf: the Mac's is made up there.
-                    patch.object(job_runner.os, "sysconf", side_effect=lambda name: pages[name], create=True))
+                    patch.object(people_worker.os, "sysconf", side_effect=lambda name: pages[name], create=True))
 
         for cores, gigabytes, expected in ((12, 18, 3), (8, 16, 2), (8, 8, 1), (4, 64, 1), (24, 128, 3)):
             cpu, memory = machine(cores, gigabytes)
             with self.subTest(cores=cores, gigabytes=gigabytes), cpu, memory, patch.dict(os.environ, {"PEOPLE_WORKERS": ""}):
-                self.assertEqual(job_runner.people_worker_count(), expected)
+                self.assertEqual(people_worker.people_worker_count(), expected)
         with patch.dict(os.environ, {"PEOPLE_WORKERS": "2"}):
-            self.assertEqual(job_runner.people_worker_count(), 2)
+            self.assertEqual(people_worker.people_worker_count(), 2)
 
     def test_analyzing_everything_again_keeps_names_and_goes_on_after_a_pause(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -419,7 +420,7 @@ for line in sys.stdin:
             self.assertEqual(asked(), [])
 
             job = create_job(connection, "people_index", payload={"force": True})
-            with patch("media_workspace.job_runner._check_pause", side_effect=[None, JobPaused()]):
+            with patch("media_workspace.jobs.people_index_job._check_pause", side_effect=[None, JobPaused()]):
                 paused = self._index(connection, worker, job["job_id"], workers=1)
             self.assertEqual((paused["processed"], paused["analyzed"]), (1, 1))
             self.assertTrue(get_job(connection, job["job_id"])["payload"]["force"])
@@ -445,7 +446,7 @@ for line in sys.stdin:
             (root / "asset-1-may-finish").touch()
             self._index(connection, worker, create_job(connection, "people_index")["job_id"])
             job = create_job(connection, "people_index", payload={"force": True})
-            with patch("media_workspace.job_runner._check_pause", side_effect=[None, None, JobCancelled()]):
+            with patch("media_workspace.jobs.people_index_job._check_pause", side_effect=[None, None, JobCancelled()]):
                 self._index(connection, worker, job["job_id"], workers=1)
             self.assertEqual(get_job(connection, job["job_id"])["status"], "cancelled")
             grouped = connection.execute(
