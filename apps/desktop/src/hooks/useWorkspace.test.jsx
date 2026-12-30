@@ -822,6 +822,37 @@ describe("searching", () => {
     expect(workspace).toMatchObject({ query: "", found: null, revealAssetRequest: { assetId: "version" } });
   });
 
+  // On the Windows machine, where the first question took two seconds: the
+  // words looked up meanwhile took the grid from the version clicked, and the
+  // click came to nothing.
+  it.each([["clicked before", 0], ["clicked shortly before", 1400]])("shows a photo %s the search has taken long", async (_, before) => {
+    await type("sea");
+    await settle(before);
+    vi.spyOn(api, "locateImageAsset").mockImplementation(async () => ({ index: 1 }));
+    act(() => { void workspace.revealAsset("a"); });
+    await settle(2000);
+    expect(browses).toEqual([]); // the grid is the reveal's
+    await answer(0, { ids: ["b", "a"] });
+    await answer(1, { ids: ["b", "a"] });
+    await settle(2000);
+    expect(browses.map(({ search }) => search.ids)).toEqual([["b", "a"]]);
+    expect(workspace).toMatchObject({ query: "sea", found: { ids: ["b", "a"] }, searchPending: false, browserLoading: false, revealAssetRequest: { assetId: "a" } });
+  });
+
+  it("looks the words up when the photo clicked meanwhile can't be shown, or the text is typed over", async () => {
+    vi.spyOn(api, "locateImageAsset").mockRejectedValue(new Error("no"));
+    await type("sea");
+    act(() => { void workspace.revealAsset("a"); });
+    await settle(2000);
+    await answer(1, { ids: ["a"] }); // the reveal's own question; the box's is still out
+    expect(browses.map(({ search }) => search)).toEqual(["sea"]);
+    act(() => { void workspace.revealAsset("a"); });
+    await type("sky");
+    await settle(2000);
+    await answer(2, { ids: ["a"] }); // the second click's, typed over by now
+    expect(browses.map(({ search }) => search)).toEqual(["sea", "sky"]);
+  });
+
   it("keeps a search and its answer when the photo to show is in it", async () => {
     await type("sea");
     vi.spyOn(api, "locateImageAsset").mockImplementation(async () => ({ index: 1 }));
