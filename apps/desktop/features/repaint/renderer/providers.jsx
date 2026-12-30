@@ -14,7 +14,7 @@ function PanelLabel({ children }) {
   return <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{children}</div>;
 }
 
-export const PROVIDER_TYPES = [
+const PROVIDER_TYPES = [
   {
     type: "nanobanana",
     label: "Nanobanana",

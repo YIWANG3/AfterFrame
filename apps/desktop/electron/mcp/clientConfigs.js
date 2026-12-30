@@ -280,4 +280,4 @@ function removeServer(format, text, { name, url }) {
   return FORMATS[format].remove(text, names);
 }
 
-module.exports = { ConfigError, mcpState, addServer, removeServer, scanToml, parseKeyPath };
+module.exports = { ConfigError, mcpState, addServer, removeServer };

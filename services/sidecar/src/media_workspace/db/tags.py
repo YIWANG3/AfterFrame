@@ -46,7 +46,6 @@ BUILTIN_GROUPS: tuple[tuple[str, str, int], ...] = (
     # The user's own bookkeeping (to edit, portfolio, client): never the model's.
     ("workflow", "Workflow", 0),
 )
-BUILTIN_GROUP_IDS = frozenset(group_id for group_id, _, _ in BUILTIN_GROUPS)
 
 VOCABULARY_PATH = Path(__file__).parent.parent / "data" / "tag_vocabulary.json"
 

@@ -17,7 +17,6 @@ import {
   needsBrowserTranscode,
   saveFilters,
   mediaMime,
-  videoMime,
 } from "./formats.mjs";
 
 test("a file's kind comes from its extension, whatever its case or path style", () => {
@@ -69,13 +68,13 @@ test("standalone audio is watched and streamed, never decoded as a photo", () =>
 });
 
 test("video MIME types for the range server", () => {
-  assert.equal(videoMime("a.mp4"), "video/mp4");
-  assert.equal(videoMime("a.M4V"), "video/mp4");
-  assert.equal(videoMime("a.mov"), "video/quicktime");
-  assert.equal(videoMime("a.mkv"), "video/x-matroska");
-  assert.equal(videoMime("00001.MTS"), "video/mp2t");
-  assert.equal(videoMime("a.3gp"), "video/3gpp");
-  assert.equal(videoMime("a.bin"), "application/octet-stream");
+  assert.equal(mediaMime("a.mp4"), "video/mp4");
+  assert.equal(mediaMime("a.M4V"), "video/mp4");
+  assert.equal(mediaMime("a.mov"), "video/quicktime");
+  assert.equal(mediaMime("a.mkv"), "video/x-matroska");
+  assert.equal(mediaMime("00001.MTS"), "video/mp2t");
+  assert.equal(mediaMime("a.3gp"), "video/3gpp");
+  assert.equal(mediaMime("a.bin"), "application/octet-stream");
 });
 
 test("an edited copy keeps a JPEG, PNG or WebP extension and becomes a JPEG otherwise", () => {

@@ -12,7 +12,6 @@ import {
   formatDayRange,
   formatTimestamp,
   localFileUrl,
-  mergeRoots,
   navItems,
   pathSeparator,
 } from "./format";
@@ -29,8 +28,8 @@ describe("path helpers", () => {
     ])).toEqual(["/photos", "/photoshop"]);
   });
 
-  it("normalizes Windows separators and merges roots", () => {
-    expect(mergeRoots(["C:\\Photos"], ["C:\\Photos\\2026", "D:\\Exports"])).toEqual([
+  it("normalizes Windows separators", () => {
+    expect(collapseRootPaths(["C:\\Photos", "C:\\Photos\\2026", "D:\\Exports"])).toEqual([
       "C:/Photos",
       "D:/Exports",
     ]);

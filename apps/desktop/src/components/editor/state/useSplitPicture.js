@@ -47,10 +47,10 @@ import { drawnWhole, noteDrawnWhole, planRoi, roiCovers, roiDense, sourceId } fr
 import { createViewStore } from "../render/viewStore";
 
 /** How long another size of box waits before it is drawn at: a window being resized. */
-export const RESIZE_WAIT_MS = 150;
+const RESIZE_WAIT_MS = 150;
 
 /** The document as it is drawn: the slices are none of the picture. */
-export const withoutSlices = (doc) => (doc ? patchBoard(doc, { slices: null }) : null);
+const withoutSlices = (doc) => (doc ? patchBoard(doc, { slices: null }) : null);
 
 const sizeOf = (picture) => {
   const { width, height } = picture ? getSourceDimensions(picture) : {};

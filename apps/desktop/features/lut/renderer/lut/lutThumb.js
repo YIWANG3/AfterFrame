@@ -7,7 +7,7 @@ import { contentKey0 } from "../../../../src/components/editor/render/contentKey
 import { planDocument } from "../../../../src/components/editor/render/renderPlan";
 import { sourceId } from "../../../../src/components/editor/render/roiRaster";
 
-export const THUMB_EDGE = 280; // px, long edge: a ~140 px cell (two columns) at 2× density
+const THUMB_EDGE = 280; // px, long edge: a ~140 px cell (two columns) at 2× density
 
 // The preview stands for the photo here: its px are the plan's S1.
 const s1Of = (source) => ({ w: source.width, h: source.height });

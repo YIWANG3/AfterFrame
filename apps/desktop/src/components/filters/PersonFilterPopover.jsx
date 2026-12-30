@@ -110,7 +110,7 @@ export default function PersonFilterPopover({
   );
 }
 
-export function PersonFilterOptions({ value, onSelect, onLoaded, hideAny = false }) {
+function PersonFilterOptions({ value, onSelect, onLoaded, hideAny = false }) {
   const { t } = useTranslation("nav");
   const [groups, setGroups] = useState(null);
   useEffect(() => {

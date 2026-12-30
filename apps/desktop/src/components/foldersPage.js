@@ -12,15 +12,13 @@ export const FOLDER_PAGE_SORTS = ["lastAdded", ...FOLDER_SORTS, "captured"];
 export const DEFAULT_FOLDER_PAGE_SORT = "lastAdded";
 
 // "Changed recently" means a photo joined within this many days.
-export const RECENT_DAYS = 30;
+const RECENT_DAYS = 30;
 
 // The page's facets, as filter keys (the same shape FilterBar's popovers take):
 //   status            "empty" | "recent" (absent = all)
 //   count_min/max     photos in the folder
 //   date_from/to, date_within_days   the folder's capture span overlaps
 //   added_within_days                a photo joined within N days
-const FILTER_KEYS = ["status", "count_min", "count_max", "date_from", "date_to", "date_within_days", "added_within_days"];
-
 export function folderFilterCount(filters) {
   const f = filters || {};
   let n = 0;
@@ -29,10 +27,6 @@ export function folderFilterCount(filters) {
   if (f.date_from || f.date_to || f.date_within_days) n += 1;
   if (f.added_within_days) n += 1;
   return n;
-}
-
-export function hasFolderFilters(filters) {
-  return FILTER_KEYS.some((key) => filters?.[key] != null && filters[key] !== "");
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

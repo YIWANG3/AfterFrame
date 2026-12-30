@@ -11,7 +11,7 @@ import api from "../api";
 import { spaceMessage } from "../api/spaceError";
 import { folderName } from "../components/diskFolderTree";
 
-export function transferSummary(result, t) {
+function transferSummary(result, t) {
   const move = result.mode === "move";
   const title = result.photos
     ? t(move ? "transfer.moved" : "transfer.copied", { count: result.photos, folder: folderName(result.dest) })

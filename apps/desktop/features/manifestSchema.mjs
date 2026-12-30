@@ -8,17 +8,17 @@
 // the manifests.
 import { FEATURE_NAMES } from "../shared/capabilities.mjs";
 
-export const MANIFEST_VERSION = 3;
+const MANIFEST_VERSION = 3;
 
 // Where a feature may declare itself available (`platforms`); null means everywhere.
-export const PLATFORMS = ["darwin", "win32", "linux"];
+const PLATFORMS = ["darwin", "win32", "linux"];
 // What the UI does with a contribution whose capability is false.
-export const UNAVAILABLE = ["locked", "hidden"];
+const UNAVAILABLE = ["locked", "hidden"];
 // The Settings tabs that render feature groups (LibrarySettings.jsx is the
 // only one so far).
-export const SETTINGS_GROUP_TABS = ["library"];
+const SETTINGS_GROUP_TABS = ["library"];
 // IPC rows: [method, channel, arity], the shape of shared/ipcChannels.mjs.
-export const IPC_MAX_ARITY = 3;
+const IPC_MAX_ARITY = 3;
 
 const IDENT = /^[a-z][a-z0-9-]*$/; // ids, keys, helper names
 const METHOD = /^[a-z][A-Za-z0-9]*$/; // bridge method names (api.<method>)

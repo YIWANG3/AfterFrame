@@ -43,7 +43,7 @@ export function showsAutoSync(folder, watchedDirs = []) {
 }
 
 // The folders the given one holds directly.
-export function childrenOf(folders, path) {
+function childrenOf(folders, path) {
   return (folders || []).filter((folder) => folder.parent === path);
 }
 

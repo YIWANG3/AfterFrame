@@ -14,13 +14,13 @@ const CHANGED = "afterframe:sidebar-hidden";
 // The entries that can be hidden, in the sidebar's own order before anyone
 // moves them. A feature module's view (the sticker library) is named by its
 // own id, between Look-alikes and People.
-export const SIDEBAR_ENTRIES = Object.freeze([
+const SIDEBAR_ENTRIES = Object.freeze([
   "discover", "recent", "rated", "lookalikes", "@views", "people", "tags", "stats",
   "smartCollections", "collections", "diskFolders",
 ]);
 // The three sections under the entries. Entries move among entries, and
 // sections among sections.
-export const SIDEBAR_SECTIONS = Object.freeze(["smartCollections", "collections", "diskFolders"]);
+const SIDEBAR_SECTIONS = Object.freeze(["smartCollections", "collections", "diskFolders"]);
 const NEVER_HIDDEN = new Set(["all"]);
 
 const isNameList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
