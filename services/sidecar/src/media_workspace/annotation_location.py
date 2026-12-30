@@ -6,6 +6,7 @@ Never present a nearest town/state as a verified address or infer a landmark.
 import json
 from functools import lru_cache
 
+from .db.annotations import metadata_json
 from .db.locations import _valid_coordinates
 
 
@@ -55,8 +56,7 @@ def gps_location(metadata: dict | str | None) -> dict | None:
 
 
 def asset_gps_location(connection, asset_id: str) -> dict | None:
-    row = connection.execute("SELECT metadata_json FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
-    return gps_location(row["metadata_json"]) if row else None
+    return gps_location(metadata_json(connection, asset_id))
 
 
 def effective_location(metadata, guess):

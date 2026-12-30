@@ -20,20 +20,46 @@ from typing import Any
 from .config import Thresholds
 from .db import rejected_raw_sources
 from .db.collection_scope import subtree_ids
-from .db.folders import folder_clause
-from .db.raw_links import MADE_FROM_RAW, NOT_SOURCE_OF
+from .db.raw_links import NOT_SOURCE_OF
+from .db.raw_sources import (
+    active_roots,
+    copies_in,
+    count_links,
+    count_pending,
+    delete_raw_records,
+    drop_link,
+    drop_root,
+    forget_ruled_out,
+    forget_unlinks_of_gone_raws,
+    gone_raw_ids,
+    holds_photos,
+    import_is_running,
+    is_auto_bound,
+    is_smart_collection,
+    link_photo,
+    linked_photos,
+    list_gone_raws,
+    make_image_root,
+    move_raw,
+    photos_of_gone_raws,
+    photos_without_raw,
+    raws_outside,
+    rows_with_candidates,
+    ruled_out_for,
+    ruled_out_in,
+    set_candidates,
+    source_counts,
+    stop_matching_gone_raws,
+    unlink_gone_raws,
+    unlink_photo,
+    unused_gone_raws,
+)
 from .db.resource_sets import link_assets
 from .metadata import normalize_stem, stem_key
 from .reverse_lookup import rematch_unchanged_image, resolve_image
 from .source_presence import probe, probe_all
 
 COMMIT_EVERY = 200
-# Photos whose RAW was found by matching. Needs the `registry` alias.
-_LINKED = f"registry.raw_asset_id IS NOT NULL AND NOT {MADE_FROM_RAW}"
-_UNLINKED = (
-    "raw_asset_id = NULL, match_status = 'unmatched', score = 0, feature_vector_json = '{}', "
-    "confirmed_at = NULL, updated_at = CURRENT_TIMESTAMP"
-)
 
 
 class RawSourcesBusy(RuntimeError):
@@ -43,29 +69,13 @@ class RawSourcesBusy(RuntimeError):
 
 # ── the sources ─────────────────────────────────────────────────────────────
 
-def _within(column: str, root: str) -> tuple[str, list[object]]:
-    """`column` is the file or folder `root`, or inside it."""
-    clause, params = folder_clause(root)
-    return f"({column} = ? OR {clause.replace('assets.canonical_path', column)})", [root, *params]
-
-
-def _within_any(column: str, roots: list[str]) -> tuple[str, list[object]]:
-    if not roots:
-        return "0", []
-    clauses, params = zip(*(_within(column, root) for root in roots), strict=True)
-    return f"({' OR '.join(clauses)})", [value for group in params for value in group]
-
-
 def _source_roots(connection: sqlite3.Connection) -> list[str]:
     """The folders RAWs are matched from. A path is on the import's list once,
     as what it was last added as: a source folder imported as photos since is
     there as an image folder, its RAWs still matched from. Those count too."""
-    rows = connection.execute("SELECT root_type, path FROM catalog_roots WHERE is_active = 1 ORDER BY path").fetchall()
+    rows = active_roots(connection)
     sources = [str(row["path"]) for row in rows if row["root_type"] == "raw"]
-    covered, params = _within_any("cache.path", sources)
-    left = [str(row[0]) for row in connection.execute(
-        f"SELECT cache.path FROM raw_metadata_cache AS cache WHERE NOT {covered}", params,
-    )]
+    left = raws_outside(connection, sources)
     # Deepest first: the folder itself, not one above it.
     for root in sorted((str(row["path"]) for row in rows if row["root_type"] != "raw"), key=len, reverse=True):
         if not left:
@@ -83,20 +93,6 @@ def _contains(folder: str, path: str) -> bool:
     return folder != path and path.lower().startswith((prefix + "/", prefix + "\\"))
 
 
-def _only_in(root: str, roots: list[str]) -> tuple[str, list[object]]:
-    """The RAWs that stop being matched from when `root` goes: those no other
-    source holds as well, the file itself or a copy of it."""
-    inside, params = _within("cache.path", root)
-    left = [other for other in roots if other != root]
-    others, other_params = _within_any("cache.path", left)
-    copies, copy_params = _within_any("files.path", left)
-    return (
-        f"{inside} AND NOT {others} AND NOT EXISTS "
-        f"(SELECT 1 FROM asset_files AS files WHERE files.asset_id = cache.raw_asset_id AND {copies})",
-        [*params, *other_params, *copy_params],
-    )
-
-
 def _copies_left(connection: sqlite3.Connection, root: str, roots: list[str]) -> dict[str, str]:
     """RAWs in `root` that another source holds a copy of, with its path. The
     same bytes are one RAW to the catalog, wherever they are, and it keeps the
@@ -104,29 +100,11 @@ def _copies_left(connection: sqlite3.Connection, root: str, roots: list[str]) ->
     left = [other for other in roots if other != root]
     if not left:
         return {}
-    inside, params = _within("cache.path", root)
-    others, other_params = _within_any("cache.path", left)
-    copies, copy_params = _within_any("files.path", left)
-    found = {str(row[0]): str(row[1]) for row in connection.execute(
-        "SELECT cache.raw_asset_id, files.path FROM raw_metadata_cache AS cache "
-        "JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id "
-        f"WHERE {inside} AND NOT {others} AND {copies}",
-        [*params, *other_params, *copy_params],
-    )}
+    found = copies_in(connection, root, left)
     # A path is kept after its file is gone. One on a drive that isn't
     # connected may well be there.
     states = probe_all(list(found.values()))
     return {raw_id: path for raw_id, path in found.items() if states[path][0] != "missing"}
-
-
-def _move_raw(connection: sqlite3.Connection, raw_id: str, path: str) -> None:
-    stem = Path(path).stem
-    connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, raw_id))
-    for table, column, key in (("raw_metadata_cache", "path", "raw_asset_id"), ("assets", "canonical_path", "asset_id")):
-        connection.execute(
-            f"UPDATE {table} SET {column} = ?, stem = ?, normalized_stem = ?, stem_key = ? WHERE {key} = ?",
-            (path, stem, normalize_stem(stem), stem_key(stem), raw_id),
-        )
 
 
 def list_raw_sources(connection: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -135,24 +113,15 @@ def list_raw_sources(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     (fewer when another source holds the same RAWs: `inside` names one)."""
     roots = _source_roots(connection)
     states = probe(roots)
-    linked_from = (
-        "SELECT COUNT(*) FROM image_lookup_registry AS registry "
-        "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
-        f"WHERE {_LINKED} AND "
-    )
-    sources = []
-    for root in roots:
-        inside, params = _within("cache.path", root)
-        only, only_params = _only_in(root, roots)
-        sources.append({
+    return [
+        {
             "path": root,
             "state": states[root][0],
-            "raws": int(connection.execute(f"SELECT COUNT(*) FROM raw_metadata_cache AS cache WHERE {inside}", params).fetchone()[0]),
-            "photos": int(connection.execute(linked_from + inside, params).fetchone()[0]),
-            "unlinks": int(connection.execute(linked_from + only, only_params).fetchone()[0]),
+            **source_counts(connection, root, [other for other in roots if other != root]),
             "inside": max((other for other in roots if _contains(other, root)), key=len, default=None),
-        })
-    return sources
+        }
+        for root in roots
+    ]
 
 
 def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: str) -> dict[str, Any]:
@@ -168,58 +137,23 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
     copies = _copies_left(connection, root, roots)
     with connection:
         connection.execute("BEGIN IMMEDIATE")
-        if connection.execute(
-            "SELECT 1 FROM jobs WHERE job_type IN ('import', 'enrichment') "
-            "AND status IN ('queued', 'running', 'paused') LIMIT 1"
-        ).fetchone() is not None:
+        if import_is_running(connection):
             raise RawSourcesBusy("an import is running")
         for raw_id, copy in copies.items():
-            _move_raw(connection, raw_id, copy)
-        inside, params = _within("cache.path", root)
-        others, other_params = _within_any("cache.path", [other for other in roots if other != root])
-        connection.execute("CREATE TEMP TABLE IF NOT EXISTS gone_raws (asset_id TEXT PRIMARY KEY)")
-        connection.execute("DELETE FROM gone_raws")
-        raws = connection.execute(
-            f"INSERT INTO gone_raws SELECT cache.raw_asset_id FROM raw_metadata_cache AS cache WHERE {inside} AND NOT {others}",
-            [*params, *other_params],
-        ).rowcount
-        photos = [(str(row[0]), str(row[1])) for row in connection.execute(
-            f"SELECT registry.image_asset_id, registry.image_path FROM image_lookup_registry AS registry "
-            f"WHERE {_LINKED} AND registry.raw_asset_id IN (SELECT asset_id FROM gone_raws)"
-        )]
-        # In one statement: this holds the catalog's write lock.
-        connection.execute(
-            f"UPDATE image_lookup_registry AS registry SET {_UNLINKED}, candidate_json = '[]' "
-            f"WHERE {_LINKED} AND registry.raw_asset_id IN (SELECT asset_id FROM gone_raws)"
-        )
-        # Every link to them but a made-from one, which the registry still has.
-        connection.execute(
-            "DELETE FROM asset_links WHERE relation_type = 'source_of' "
-            "AND parent_asset_id IN (SELECT asset_id FROM gone_raws) AND NOT EXISTS ("
-            "SELECT 1 FROM image_lookup_registry AS r "
-            "WHERE r.image_asset_id = asset_links.child_asset_id AND r.raw_asset_id = asset_links.parent_asset_id)"
-        )
+            stem = Path(copy).stem
+            move_raw(connection, raw_id, copy, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem))
+        raws = list_gone_raws(connection, root, [other for other in roots if other != root])
+        photos = photos_of_gone_raws(connection)
+        unlink_gone_raws(connection)
         _drop_candidates(connection)
-        # An unlink of one of them can't be undone any more; that the user
-        # ruled it out for a photo stands, should the folder come back.
-        connection.execute(
-            "UPDATE asset_links SET recipe_json = '{}' WHERE relation_type = ? AND recipe_json != '{}' "
-            "AND parent_asset_id IN (SELECT asset_id FROM gone_raws)",
-            (NOT_SOURCE_OF,),
-        )
-        connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id IN (SELECT asset_id FROM gone_raws)")
+        forget_unlinks_of_gone_raws(connection)
+        stop_matching_gone_raws(connection)
         # The app shows files only under a folder on the import's list: one
         # that holds photos of the library stays there, as theirs.
-        inside, params = _within("assets.canonical_path", root)
-        if connection.execute(
-            f"SELECT 1 FROM assets JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id "
-            f"WHERE {inside} LIMIT 1", params,
-        ).fetchone():
-            connection.execute(
-                "UPDATE catalog_roots SET root_type = 'image', updated_at = CURRENT_TIMESTAMP WHERE path = ?", (root,),
-            )
+        if holds_photos(connection, root):
+            make_image_root(connection, root)
         else:
-            connection.execute("DELETE FROM catalog_roots WHERE path = ?", (root,))
+            drop_root(connection, root)
     _forget_raws(connection, catalog_root)
     found = _match_again(connection, photos)
     return {"path": root, "raws": raws, "unlinked": len(photos), "relinked": sum(1 for row in found.values() if row)}
@@ -227,20 +161,14 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
 
 def _drop_candidates(connection: sqlite3.Connection) -> None:
     """RAWs that are gone are no candidates for any photo either."""
-    gone = {str(row[0]) for row in connection.execute("SELECT asset_id FROM gone_raws")}
+    gone = gone_raw_ids(connection)
     if not gone:
         return
-    rows = connection.execute(
-        "SELECT image_path, candidate_json FROM image_lookup_registry WHERE candidate_json != '[]'"
-    ).fetchall()
-    for row in rows:
+    for row in rows_with_candidates(connection):
         candidates = _parsed(row["candidate_json"], [])
         left = [entry for entry in candidates if not (isinstance(entry, dict) and str(entry.get("raw_asset_id")) in gone)]
         if len(left) < len(candidates):
-            connection.execute(
-                "UPDATE image_lookup_registry SET candidate_json = ? WHERE image_path = ?",
-                (json.dumps(left), row["image_path"]),
-            )
+            set_candidates(connection, row["image_path"], json.dumps(left))
 
 
 def _forget_raws(connection: sqlite3.Connection, catalog_root: Path) -> None:
@@ -248,36 +176,9 @@ def _forget_raws(connection: sqlite3.Connection, catalog_root: Path) -> None:
     matched from. One imported as a photo, or that anything still names (an
     edit made from it, a photo it was ruled out for), keeps its record. No
     tombstone: the user removed a source, not these files."""
-    orphans = [str(row[0]) for row in connection.execute(
-        """
-        SELECT asset_id FROM gone_raws WHERE
-            NOT EXISTS (SELECT 1 FROM image_lookup_registry AS r WHERE r.image_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM image_lookup_registry AS r WHERE r.raw_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM asset_links AS l WHERE l.parent_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM asset_links AS l WHERE l.child_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM raw_pairs AS p WHERE p.raw_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM collection_items AS c WHERE c.asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM resource_set_items AS i WHERE i.asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM resource_set_items AS i WHERE i.parent_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM resource_sets AS s WHERE s.primary_asset_id = gone_raws.asset_id)
-            AND NOT EXISTS (SELECT 1 FROM resource_sets AS s WHERE s.raw_asset_id = gone_raws.asset_id)
-        """
-    )]
+    orphans = unused_gone_raws(connection)
     for start in range(0, len(orphans), 500):
-        chunk = orphans[start:start + 500]
-        marks = ",".join("?" for _ in chunk)
-        previews = [str(row[0]) for row in connection.execute(
-            f"SELECT relative_path FROM preview_entries WHERE asset_id IN ({marks}) AND relative_path != ''", chunk,
-        )]
-        connection.execute(f"DELETE FROM preview_entries WHERE asset_id IN ({marks})", chunk)
-        connection.execute(f"DELETE FROM asset_files WHERE asset_id IN ({marks})", chunk)
-        # The cascade would clear asset_locations but not the R*Tree's rows.
-        connection.execute(
-            "DELETE FROM asset_location_rtree WHERE location_id IN "
-            f"(SELECT location_id FROM asset_locations WHERE asset_id IN ({marks}))", chunk,
-        )
-        connection.execute(f"DELETE FROM asset_locations WHERE asset_id IN ({marks})", chunk)
-        connection.execute(f"DELETE FROM assets WHERE asset_id IN ({marks})", chunk)
+        previews = delete_raw_records(connection, orphans[start:start + 500])
         connection.commit()
         for relative in previews:
             try:
@@ -304,28 +205,15 @@ def unlink_raws(
     put back (undo_unlink_raws with the `batch` returned, rematch_raws).
     `dry_run` counts: `linked`, the photos this would unlink, and
     `rematchable`, those without a RAW that rematch_raws may find one for."""
+    folders = None
     if collection_id is not None:
-        smart = connection.execute("SELECT 1 FROM collections WHERE collection_id = ? AND kind = 'smart'", (collection_id,))
-        if smart.fetchone():
+        if is_smart_collection(connection, collection_id):
             raise ValueError("a smart collection holds no photos of its own: give the photos' ids")
         folders = subtree_ids(connection, collection_id)
-        chosen = f"SELECT asset_id FROM collection_items WHERE collection_id IN ({','.join('?' for _ in folders)})"
-        params: list[object] = [*folders]
-    else:
-        chosen = "SELECT value FROM json_each(?)"
-        params = [json.dumps([str(asset_id) for asset_id in asset_ids or []])]
     if dry_run:
-        linked, rematchable = connection.execute(
-            f"SELECT COALESCE(SUM({_LINKED}), 0), COALESCE(SUM(registry.raw_asset_id IS NULL AND EXISTS ("
-            "SELECT 1 FROM asset_links AS l WHERE l.child_asset_id = registry.image_asset_id AND l.relation_type = ?)), 0) "
-            f"FROM image_lookup_registry AS registry WHERE registry.image_asset_id IN ({chosen})",
-            [NOT_SOURCE_OF, *params],
-        ).fetchone()
-        return {"unlinked": 0, "linked": int(linked), "rematchable": int(rematchable), "batch": None}
-    rows = connection.execute(
-        f"SELECT registry.* FROM image_lookup_registry AS registry WHERE {_LINKED} AND registry.image_asset_id IN ({chosen})",
-        params,
-    ).fetchall()
+        linked, rematchable = count_links(connection, asset_ids or [], folders)
+        return {"unlinked": 0, "linked": linked, "rematchable": rematchable, "batch": None}
+    rows = linked_photos(connection, asset_ids or [], folders)
     if not rows:
         return {"unlinked": 0, "linked": 0, "batch": None}
     batch = uuid.uuid4().hex
@@ -341,29 +229,19 @@ def unlink_raws(
                     "confirmed_at": row["confirmed_at"],
                 }},
             )
-            connection.execute(
-                "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = 'source_of'",
-                (raw_id, asset_id),
-            )
+            drop_link(connection, raw_id, asset_id, "source_of")
             ruled_out = rejected_raw_sources(connection, asset_id)
             candidates = [
                 entry for entry in _parsed(row["candidate_json"], [])
                 if isinstance(entry, dict) and str(entry.get("raw_asset_id")) not in ruled_out
             ]
-            connection.execute(
-                f"UPDATE image_lookup_registry SET {_UNLINKED}, candidate_json = ? WHERE image_asset_id = ?",
-                (json.dumps(candidates), asset_id),
-            )
+            unlink_photo(connection, asset_id, json.dumps(candidates))
     return {"unlinked": len(rows), "linked": len(rows), "batch": batch}
 
 
 def undo_unlink_raws(connection: sqlite3.Connection, batch: str) -> dict[str, int]:
     """Put an unlink back as it was, for the photos that have no RAW since."""
-    links = connection.execute(
-        "SELECT parent_asset_id, child_asset_id, recipe_json FROM asset_links "
-        "WHERE relation_type = ? AND json_valid(recipe_json) AND json_extract(recipe_json, '$.unlinked') = ?",
-        (NOT_SOURCE_OF, batch),
-    ).fetchall()
+    links = ruled_out_in(connection, batch)
     with connection:
         restored = sum(
             _restore(connection, str(link["child_asset_id"]), str(link["parent_asset_id"]), _parsed(link["recipe_json"], {}))
@@ -377,44 +255,27 @@ def rematch_raws(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[s
     candidates once more. The way back from an unlink: where matching finds
     none, or is unsure about a photo the user had confirmed, the link it was
     unlinked from is put back. Photos that have a RAW are left as they are."""
-    rows = connection.execute(
-        "SELECT registry.image_asset_id, registry.image_path FROM image_lookup_registry AS registry "
-        "JOIN assets ON assets.asset_id = registry.image_asset_id "
-        "WHERE registry.raw_asset_id IS NULL AND assets.asset_type = 'image' "
-        "AND registry.image_asset_id IN (SELECT value FROM json_each(?))",
-        (json.dumps([str(asset_id) for asset_id in asset_ids]),),
-    ).fetchall()
-    photos = [(str(row[0]), str(row[1])) for row in rows]
+    photos = photos_without_raw(connection, asset_ids)
     before: dict[str, tuple[str, dict[str, Any]]] = {}
     with connection:
         for asset_id, _ in photos:
-            links = connection.execute(
-                "SELECT parent_asset_id, recipe_json FROM asset_links WHERE child_asset_id = ? AND relation_type = ?",
-                (asset_id, NOT_SOURCE_OF),
-            ).fetchall()
-            unlinked = [(str(link["parent_asset_id"]), _parsed(link["recipe_json"], {})) for link in links]
+            unlinked = [
+                (str(link["parent_asset_id"]), _parsed(link["recipe_json"], {})) for link in ruled_out_for(connection, asset_id)
+            ]
             unlinked = [entry for entry in unlinked if entry[1].get("was")]
             if unlinked:
                 before[asset_id] = max(unlinked, key=lambda entry: float(entry[1].get("at") or 0))
-            connection.execute(
-                "DELETE FROM asset_links WHERE child_asset_id = ? AND relation_type = ?", (asset_id, NOT_SOURCE_OF),
-            )
+            forget_ruled_out(connection, asset_id)
     found = _match_again(connection, photos, read_files=True)
     with connection:
         for asset_id, (raw_id, note) in before.items():
-            sure = connection.execute(
-                "SELECT 1 FROM image_lookup_registry WHERE image_asset_id = ? AND match_status = 'auto_bound'", (asset_id,),
-            ).fetchone()
+            sure = is_auto_bound(connection, asset_id)
             by_hand = note["was"].get("match_status") == "manual_confirmed"
             if found[asset_id] is None or (by_hand and not sure):
                 if _restore(connection, asset_id, raw_id, note, over=True):
                     found[asset_id] = raw_id
-    pending = connection.execute(
-        "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status = 'pending_confirmation' "
-        "AND image_asset_id IN (SELECT value FROM json_each(?))",
-        (json.dumps([asset_id for asset_id, _ in photos]),),
-    ).fetchone()[0]
-    return {"photos": len(photos), "linked": sum(1 for raw_id in found.values() if raw_id), "pending": int(pending)}
+    pending = count_pending(connection, [asset_id for asset_id, _ in photos])
+    return {"photos": len(photos), "linked": sum(1 for raw_id in found.values() if raw_id), "pending": pending}
 
 
 def _match_again(
@@ -450,22 +311,9 @@ def _restore(
     was = note.get("was") or {}
     if not was:
         return False
-    changed = connection.execute(
-        f"""
-        UPDATE image_lookup_registry
-        SET raw_asset_id = ?, match_status = ?, score = ?, feature_vector_json = ?, candidate_json = ?,
-            confirmed_at = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE image_asset_id = ? {'' if over else 'AND raw_asset_id IS NULL'}
-        """,
-        (raw_id, was["match_status"], was["score"], was["feature_vector_json"], was["candidate_json"],
-         was["confirmed_at"], asset_id),
-    ).rowcount
-    if not changed:
+    if not link_photo(connection, asset_id, raw_id, was, over=over):
         return False
-    connection.execute(
-        "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = ?",
-        (raw_id, asset_id, NOT_SOURCE_OF),
-    )
+    drop_link(connection, raw_id, asset_id, NOT_SOURCE_OF)
     if was["match_status"] in ("auto_bound", "manual_confirmed"):
         by_hand = was["match_status"] == "manual_confirmed"
         link_assets(
