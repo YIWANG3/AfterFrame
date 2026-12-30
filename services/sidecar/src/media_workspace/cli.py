@@ -101,6 +101,7 @@ from .job_runner import (
 )
 from .metadata import extract_image_candidate, iso_mtime
 from .preview_service import PreviewService
+from .processes import let_go_of_inherited_pipes
 from .scanner import enrich_raw_assets, scan_raw_directory
 from .source_presence import is_local_path
 from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
@@ -1159,6 +1160,7 @@ def _get_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
+        let_go_of_inherited_pipes()
         _utf8_stdio()
     parser = _get_parser()
     args = parser.parse_args(argv)
